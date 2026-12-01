@@ -77,11 +77,11 @@ export function EdgeCard({ trades }: { trades: TradeWithTags[] }) {
           things. */}
       <p className="mt-2 text-[10px] leading-snug text-muted-foreground" data-testid="edge-sample">
         Over {e.measured} measured {e.measured === 1 ? "trade" : "trades"}, management is{" "}
-        <span className={e.totalR >= 0 ? "text-emerald-400" : "text-primary"} data-testid="edge-total">
+        <span className={e.totalR >= 0 ? "text-emerald-400" : "text-loss"} data-testid="edge-total">
           {e.totalR > 0 ? "+" : ""}
           {e.totalR.toFixed(1)}R
         </span>{" "}
-        net, <span className={e.totalDollars >= 0 ? "text-emerald-400" : "text-primary"} data-testid="edge-total-dollars">{fmtMoney(e.totalDollars)}</span>{" "}
+        net, <span className={e.totalDollars >= 0 ? "text-emerald-400" : "text-loss"} data-testid="edge-total-dollars">{fmtMoney(e.totalDollars)}</span>{" "}
         in money.
         {e.unmeasured > 0 &&
           ` ${e.unmeasured} more closed ${e.unmeasured === 1 ? "trade has" : "trades have"} no plan outcome yet and are left out.`}
@@ -89,7 +89,7 @@ export function EdgeCard({ trades }: { trades: TradeWithTags[] }) {
       {term.measured > 0 && (
         <p className="mt-1 text-[10px] leading-snug text-muted-foreground" data-testid="edge-terminal">
           From the terminal alone, where every move was logged as it was made: {term.measured} measured, management{" "}
-          <span className={term.totalR >= 0 ? "text-emerald-400" : "text-primary"}>
+          <span className={term.totalR >= 0 ? "text-emerald-400" : "text-loss"}>
             {term.totalR > 0 ? "+" : ""}
             {term.totalR.toFixed(1)}R
           </span>{" "}
@@ -143,7 +143,7 @@ function Column({
                 <span className="text-[11px] font-medium">{b.label}</span>
                 <span
                   className={`shrink-0 font-mono text-xs font-semibold ${
-                    b.kind === "edge" ? "text-emerald-400" : "text-primary"
+                    b.kind === "edge" ? "text-emerald-400" : "text-loss"
                   }`}
                 >
                   {b.r > 0 ? "+" : ""}

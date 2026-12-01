@@ -1,3 +1,4 @@
+import { said as saidOf } from "@/lib/format";
 import { benchmarkLabel } from "@shared/sectors";
 import { parseLooseNumber } from "@shared/loose-number";
 import { useEffect, useRef, useState } from "react";
@@ -374,7 +375,7 @@ const SUMMARY_TONE: [RegExp, string][] = [
 function CoinSummary({ coin }: { coin: string }) {
   const q = useScreenerCoinSummary(coin, true);
   const lines = (q.data?.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
-  const said = String((q.error as any)?.message ?? "").replace(/^\d{3}:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1");
+  const said = q.error ? saidOf(q.error) : "";
   return (
     <div className="mt-3 rounded-md border border-border/70 bg-secondary/30 p-3" data-testid="screener-coin-summary">
       <p className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-muted-foreground">

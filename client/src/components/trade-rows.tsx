@@ -96,7 +96,7 @@ export function OpenTradeRow({
         <div className="flex items-center gap-2 pr-[4.75rem]">
           <span
             className={`flex h-6 w-6 items-center justify-center rounded ${
-              t.direction === "long" ? "bg-emerald-500/15 text-emerald-400" : "bg-primary/15 text-primary"
+              t.direction === "long" ? "bg-emerald-500/15 text-emerald-400" : "bg-loss/15 text-loss"
             }`}
           >
             {t.direction === "long" ? (
@@ -122,7 +122,7 @@ export function OpenTradeRow({
         </div>
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
           <span>
-            SL <span className="text-primary">{num(t.initialStop)}</span>
+            SL <span className="text-loss">{num(t.initialStop)}</span>
           </span>
           <span data-testid={`text-tps-${t.id}`}>
             TP{" "}
@@ -145,7 +145,7 @@ export function OpenTradeRow({
               {standing.currentR != null && (
                 <>
                   {" · "}
-                  <span className={standing.currentR >= 0 ? "text-emerald-400" : "text-primary"}>
+                  <span className={standing.currentR >= 0 ? "text-emerald-400" : "text-loss"}>
                     {fmtR(standing.currentR)}
                   </span>
                 </>
@@ -164,7 +164,7 @@ export function OpenTradeRow({
         {/* Evidence, not proof: a mid through a level is very likely a fill,
             and the journal writes nothing on evidence alone — it asks. */}
         {standing?.crossedStop && (
-          <p className="mt-1 text-[10px] text-primary" data-testid={`text-crossed-${t.id}`}>
+          <p className="mt-1 text-[10px] text-loss" data-testid={`text-crossed-${t.id}`}>
             Price is through the stop — still open?
           </p>
         )}
@@ -183,7 +183,7 @@ export function OpenTradeRow({
         {scaled && (
           <span className="font-mono text-[10px] text-muted-foreground" data-testid={`text-ledger-${t.id}`}>
             avg {num(led.avgEntry)} · {num(led.openQty)} on ·{" "}
-            <span className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-primary"}>
+            <span className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-loss"}>
               {fmtMoney(led.realizedPnL)} banked
             </span>
           </span>
@@ -480,14 +480,14 @@ export function ClosedTradeRow({
         <div className="ml-auto flex shrink-0 items-center gap-2">
         <span
           className={`shrink-0 font-mono text-sm font-bold ${
-            win ? "text-emerald-400" : "text-primary"
+            win ? "text-emerald-400" : "text-loss"
           }`}
           data-testid={`text-actual-r-${t.id}`}
         >
           {fmtR(m.actualR)}
         </span>
         <span
-          className={`shrink-0 font-mono text-xs ${win ? "text-emerald-400/80" : "text-primary/80"}`}
+          className={`shrink-0 font-mono text-xs ${win ? "text-emerald-400/80" : "text-loss/80"}`}
           title={m.fees > 0 ? `net of ${fmtFees(m.fees)} fees` : undefined}
         >
           {fmtMoney(m.actualPnL)}
@@ -621,7 +621,7 @@ export function ClosedTradeRow({
         <span>No-mgmt {fmtR(m.potentialR)}</span>
         <span
           className={
-            (m.managementDeltaR ?? 0) < 0 ? "text-primary/90" : "text-emerald-400/90"
+            (m.managementDeltaR ?? 0) < 0 ? "text-loss/90" : "text-emerald-400/90"
           }
         >
           Δ {fmtR(m.managementDeltaR)}

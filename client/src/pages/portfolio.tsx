@@ -1,3 +1,4 @@
+import { fmtPctOf, said as saidOf } from "@/lib/format";
 import { Section, Sections } from "@/components/sections";
 import { SigilSection } from "@/components/portfolio/sigil";
 import { AstekzSection } from "@/components/portfolio/astekz";
@@ -23,12 +24,7 @@ import { amountsHidden, WITHHELD } from "@shared/redact";
 
 type Page = PortfolioRead & { history: { at: string; value: number; pnl: number }[]; change24?: number | null; change24Why?: string | null };
 
-/** What a failed request said, without the status and the JSON around it. */
-const said = (err: unknown) =>
-  String((err as any)?.message ?? err)
-    .replace(/^\d+:\s*/, "")
-    .replace(/^\{"message":"|"\}$/g, "")
-    .slice(0, 160);
+const said = (err: unknown) => saidOf(err).slice(0, 160);
 
 /** A phone's width: the tables become lists, with the asset, its value and its P&L first. */
 const NARROW = "(max-width: 639px)";
@@ -49,7 +45,7 @@ const usd = (x: number | null | undefined, signed = false) => {
   if (x == null || !Number.isFinite(x)) return "—";
   return signed ? fmtMoney(x) : fmtAmount(x, Math.abs(x) >= 1000 ? 0 : 2);
 };
-const pct = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? "—" : `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%`);
+const pct = (x: number | null | undefined) => fmtPctOf(x, 1);
 const qty = (x: number) => {
   // A quantity next to a public price is the value by one multiplication: withheld with the amounts.
   if (amountsHidden()) return WITHHELD;

@@ -116,7 +116,7 @@ describe("the line it shows back to you", () => {
 
   it("says the direction when it is not the usual one", () => {
     expect(describeScalp(ok("btc short -20 40"))).toBe(
-      "BTC short -$20.00, risked $40.00, so -0.50R",
+      "BTC short −$20.00, risked $40.00, so −0.50R",
     );
   });
 });

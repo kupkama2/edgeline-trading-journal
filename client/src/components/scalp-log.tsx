@@ -200,11 +200,11 @@ export function ScalpLog({
             <span className="text-muted-foreground">
               {totals.count} {totals.count === 1 ? "scalp" : "scalps"} today
             </span>
-            <span className={totals.pnl > 0 ? "text-emerald-400" : totals.pnl < 0 ? "text-primary" : ""}>
+            <span className={totals.pnl > 0 ? "text-emerald-400" : totals.pnl < 0 ? "text-loss" : ""}>
               {fmtMoney(totals.pnl)}
             </span>
             {totals.measured > 0 && (
-              <span className={totals.r > 0 ? "text-emerald-400" : totals.r < 0 ? "text-primary" : ""}>
+              <span className={totals.r > 0 ? "text-emerald-400" : totals.r < 0 ? "text-loss" : ""}>
                 {totals.r > 0 ? "+" : ""}
                 {totals.r.toFixed(2)}R
               </span>
@@ -269,7 +269,7 @@ export function ScalpLog({
           )}
 
           {totals.count >= 3 && totals.pnl < 0 && (
-            <p className="text-[11px] font-semibold text-primary" data-testid="text-scalp-down">
+            <p className="text-[11px] font-semibold text-loss" data-testid="text-scalp-down">
               {totals.count} scalps and {fmtMoney(totals.pnl)} down. Is the next one a trade, or just
               the next one?
             </p>
@@ -322,7 +322,7 @@ function ScalpChip({ trade, onUndo }: { trade: TradeWithTags; onUndo: () => void
   return (
     <span
       className={`group flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-        up ? "border-emerald-500/40 text-emerald-400" : "border-primary/40 text-primary"
+        up ? "border-emerald-500/40 text-emerald-400" : "border-loss/40 text-loss"
       }`}
       data-testid={`chip-scalp-${trade.id}`}
     >

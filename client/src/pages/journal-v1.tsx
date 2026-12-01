@@ -341,7 +341,7 @@ export default function JournalV1() {
                   total, different position. */}
               <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1">
                 <SideChip label="long" side={exposure.long} tone="text-emerald-400" />
-                <SideChip label="short" side={exposure.short} tone="text-primary" />
+                <SideChip label="short" side={exposure.short} tone="text-loss" />
                 {exposure.oneWay.side && (
                   <span className="text-muted-foreground" data-testid="open-risk-one-way">
                     {exposure.long.trades === 0 || exposure.short.trades === 0 ? (

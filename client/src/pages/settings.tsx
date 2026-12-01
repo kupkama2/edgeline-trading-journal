@@ -1238,7 +1238,7 @@ export default function Settings() {
                         </Badge>
                       ) : null}
                       <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                        {c ? `-${fmtMoney(c.cost).replace("+", "")}` : "—"}
+                        {c ? fmtMoney(-Math.abs(c.cost)) : "—"}
                       </span>
                       <Button
                         size="icon"

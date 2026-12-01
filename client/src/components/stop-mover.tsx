@@ -89,7 +89,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
         <div>
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Stop now</p>
-          <p className="font-mono text-sm font-semibold text-primary" data-testid="text-stop-now">
+          <p className="font-mono text-sm font-semibold text-loss" data-testid="text-stop-now">
             {num(stop)}
             {moves.length > 0 && (
               <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
@@ -101,7 +101,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
         <div>
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Still at risk</p>
           <p
-            className={`font-mono text-sm font-semibold ${risky ? "text-primary" : "text-emerald-400"}`}
+            className={`font-mono text-sm font-semibold ${risky ? "text-loss" : "text-emerald-400"}`}
             data-testid="text-risk-left"
           >
             {left == null ? "—" : risky ? fmtAmount(left) : "nothing"}

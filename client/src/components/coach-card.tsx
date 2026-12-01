@@ -75,7 +75,7 @@ export function CoachCard() {
         </button>
         <span className="font-mono text-[11px] text-muted-foreground">
           {reviews.length} {reviews.length === 1 ? "book" : "books"} · about{" "}
-          <span className="text-primary">{totalCost.toFixed(1)}R</span> in reach
+          <span className="text-loss">{totalCost.toFixed(1)}R</span> in reach
         </span>
         <Button
           variant="ghost"
@@ -131,7 +131,7 @@ export function CoachCard() {
                             {f.costR > 0 && (
                               <Badge
                                 variant="outline"
-                                className="border-primary/40 font-mono text-[10px] font-normal text-primary"
+                                className="border-loss/40 font-mono text-[10px] font-normal text-loss"
                               >
                                 {f.costR.toFixed(1)}R
                               </Badge>

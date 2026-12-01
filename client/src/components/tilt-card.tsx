@@ -1,3 +1,4 @@
+import { fmtR } from "@shared/metrics";
 import { Card } from "@/components/ui/card";
 import { Skull } from "lucide-react";
 import { fmtMoney } from "@shared/metrics";
@@ -105,7 +106,7 @@ function BookColumn({ title, totals, tone }: { title: string; totals: BookTotals
         <Money v={totals.pnl} />
         <span className="text-muted-foreground">R</span>
         <span>
-          {totals.measured ? `${totals.r > 0 ? "+" : ""}${totals.r.toFixed(2)}R` : "—"}
+          {totals.measured ? fmtR(totals.r) : "—"}
           {totals.measured < totals.count && totals.count > 0 && (
             <span className="text-muted-foreground"> · {totals.count - totals.measured} unmeasured</span>
           )}
@@ -119,7 +120,7 @@ function BookColumn({ title, totals, tone }: { title: string; totals: BookTotals
 
 function Money({ v }: { v: number }) {
   return (
-    <span className={`font-mono ${v > 0 ? "text-emerald-400" : v < 0 ? "text-primary" : ""}`}>
+    <span className={`font-mono ${v > 0 ? "text-emerald-400" : v < 0 ? "text-loss" : ""}`}>
       {fmtMoney(v)}
     </span>
   );

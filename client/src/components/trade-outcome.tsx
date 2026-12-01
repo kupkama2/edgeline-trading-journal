@@ -22,6 +22,7 @@
  * Nothing is hidden that you could meaningfully answer, and nothing is asked
  * that you could not.
  */
+import { fmtWindow } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { EXIT_TIMING_MEANINGFUL_R } from "@shared/metrics";
 import { FormSection, LABEL_ROW, TimeField } from "@/components/trade-shared";
@@ -36,11 +37,6 @@ import { aftermathWindowMs } from "@shared/aftermath";
 const LABEL = "text-[10px] uppercase tracking-wider text-muted-foreground";
 
 /** "2 hours", "3 days" — how long a trade's aftermath window runs. */
-function fmtWindow(ms: number): string {
-  const hours = Math.round(ms / (60 * 60 * 1000));
-  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"}`;
-  return `${Math.round(hours / 24)} days`;
-}
 
 /** An empty box is not a price of zero. */
 const numOrNull = (v: string) => {

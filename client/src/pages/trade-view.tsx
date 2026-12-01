@@ -1,3 +1,6 @@
+import { ErrorBoundary, QueryError } from "@/components/error-boundary";
+import { said } from "@/lib/format";
+import { fmtWindow } from "@/lib/format";
 import { useAccountBalances } from "@/lib/data";
 import { CheckPreview, type CheckPreviewData } from "@/components/check-preview";
 import { NoteReadChips } from "@/components/note-read-chips";
@@ -138,14 +141,31 @@ function excursionHint(
   if (dollars == null) return `${direction} · not recorded`;
   if (risk == null || risk <= 0) return direction;
   const r = dollars / risk;
-  return `${direction} · ${r > 0 ? "+" : ""}${r.toFixed(2)}R`;
+  return `${direction} · ${fmtR(r)}`;
 }
 
 /** "2 hours", "3 days" — how long a trade's aftermath window runs. */
-function fmtWindow(ms: number): string {
-  const hours = Math.round(ms / (60 * 60 * 1000));
-  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"}`;
-  return `${Math.round(hours / 24)} days`;
+
+/** A finger has no double-click worth relying on: on a touch screen one tap opens an inline edit. */
+const COARSE = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+
+/**
+ * What makes a figure or a note that edits in place reachable without a
+ * mouse: it takes focus, Enter opens it as a double-click does, and on a
+ * touch screen a single tap does.
+ */
+function editKeys(open: () => void) {
+  return {
+    tabIndex: 0,
+    role: "button" as const,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      e.stopPropagation();
+      open();
+    },
+    onClick: COARSE ? open : undefined,
+  };
 }
 
 export function readEdit(
@@ -208,9 +228,11 @@ function Words({
     try {
       await update.mutateAsync({ id: trade.id, trade: { [field]: next || null } as any });
     } catch (err: any) {
+      // Not saved: the words go back in the box, where they can be sent again.
+      setTyping(next);
       toast({
         title: "That didn't save",
-        description: String(err?.message ?? err).slice(0, 160),
+        description: said(err).slice(0, 160),
         variant: "destructive",
       });
     } finally {
@@ -241,7 +263,7 @@ function Words({
           <div className="flex gap-2">
             <Button
               size="sm"
-              className="h-6 px-2 text-[10px]"
+              className="h-8 px-3 text-[11px] sm:h-6 sm:px-2 sm:text-[10px]"
               onClick={() => void commit()}
               data-testid={`inline-save-${field}`}
             >
@@ -250,7 +272,7 @@ function Words({
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-2 text-[10px] text-muted-foreground"
+              className="h-8 px-3 text-[11px] text-muted-foreground sm:h-6 sm:px-2 sm:text-[10px]"
               onClick={() => setTyping(null)}
             >
               Cancel
@@ -267,6 +289,7 @@ function Words({
             data-testid={`view-${field}`}
             onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
             onDoubleClick={() => setTyping(value ?? "")}
+            {...editKeys(() => setTyping(value ?? ""))}
           >
             {value || placeholder}
           </p>
@@ -387,7 +410,7 @@ function Fig({
       ) : (
         <p
           className={`font-mono text-sm ${
-            tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-primary" : ""
+            tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-loss" : ""
           } ${
             edit
               ? // A dotted underline that firms up on hover: enough to say
@@ -408,6 +431,7 @@ function Fig({
           onDoubleClick={
             edit ? () => setTyping(edit.current == null ? "" : String(edit.current)) : undefined
           }
+          {...(edit ? editKeys(() => setTyping(edit.current == null ? "" : String(edit.current))) : {})}
         >
           {value}
         </p>
@@ -418,7 +442,7 @@ function Fig({
         worth spending on the way to change it rather than on what it means.
       */}
       {edit && edit.current == null && typing == null ? (
-        <p className="text-[10px] text-muted-foreground/70">double-click to log it</p>
+        <p className="text-[11px] text-muted-foreground">{COARSE ? "tap to log it" : "double-click to log it"}</p>
       ) : (
         hint && <p className="text-[10px] text-muted-foreground">{hint}</p>
       )}
@@ -444,7 +468,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
   const [, navigate] = useLocation();
   const id = isNew ? NaN : Number(editParams?.id ?? params?.id);
   // Every chapter: a trade opened from the stats, or a link, may be from any.
-  const { data: trades, isLoading } = useAllTrades();
+  const { data: trades, isLoading, isError: listFailed, error: listError, refetch: refetchList } = useAllTrades();
 
   const editing = isEditRoute;
   const setEditing = (on: boolean) =>
@@ -458,9 +482,12 @@ export default function TradeView({ under = "/" }: { under?: string }) {
   const single = useQuery<TradeWithTags>({
     queryKey: [`/api/trades/${id}`],
     enabled: Number.isFinite(id) && !isLoading && !listed,
-    refetchInterval: 5_000,
+    // A trade that is gone, or a server that is not answering, is not asked for again every five seconds for as long as the window is open.
+    refetchInterval: (q) => (q.state.status === "error" ? false : 5_000),
     retry: false,
   });
+  // "Gone" is the server saying 404. Anything else is a read that failed, and saying "deleted" for it is a lie.
+  const loadFailed = !listed && !single.data && ((listFailed && !trades) || (single.isError && !/^404\b/.test(String((single.error as any)?.message ?? ""))));
   const trade = listed ?? single.data ?? null;
 
   /*
@@ -595,6 +622,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
           {/* Creating has an address too, so "log a trade" is a link rather
               than a state only the journal can reach. Same window as viewing
               and editing one. */}
+          <ErrorBoundary resetKey={`${id}:${editing}`} what="This trade">
           {isNew ? (
             <NewTradeCard
               defaultExpanded
@@ -605,6 +633,18 @@ export default function TradeView({ under = "/" }: { under?: string }) {
             <div className="space-y-4">
               <Skeleton className="h-8 w-40" />
               <Skeleton className="h-64 w-full" />
+            </div>
+          ) : !trade && loadFailed ? (
+            <div className="p-2">
+              <QueryError
+                what="This trade"
+                error={single.error ?? listError}
+                onRetry={() => {
+                  void refetchList();
+                  void single.refetch();
+                }}
+                testId="trade-load-error"
+              />
             </div>
           ) : !trade ? (
             <div className="p-4 text-center">
@@ -649,6 +689,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
               />
             )
           )}
+          </ErrorBoundary>
         </DialogContent>
       </Dialog>
 
@@ -883,7 +924,8 @@ export function TradeBody({
         ["Stand aside if", playbook.standAside],
       ].filter(([, v]) => v && String(v).trim()) as [string, string][])
     : [];
-  const win = (m.actualR ?? 0) >= 0;
+  // By the money, as the journal's row is: a trade with no stop has no R, and a loss with no R used to pass for a win here and show green.
+  const win = (m.actualPnL ?? m.actualR ?? 0) >= 0;
   const plannedRr =
     trade.initialStop != null && trade.initialTarget != null
       ? Math.abs(trade.initialTarget - trade.entryPrice) /
@@ -911,7 +953,7 @@ export function TradeBody({
           className={`flex h-7 w-7 items-center justify-center rounded ${
             trade.direction === "long"
               ? "bg-emerald-500/15 text-emerald-400"
-              : "bg-primary/15 text-primary"
+              : "bg-loss/15 text-loss"
           }`}
         >
           {trade.direction === "long" ? (
@@ -1198,11 +1240,11 @@ export function TradeBody({
                 trade.status === "closed"
                   ? win
                     ? "text-emerald-400"
-                    : "text-primary"
+                    : "text-loss"
                   : standing?.currentR != null
                     ? liveUp
                       ? "text-emerald-400"
-                      : "text-primary"
+                      : "text-loss"
                     : ""
               }`}
               data-testid="view-actual-r"
@@ -1238,11 +1280,11 @@ export function TradeBody({
                 trade.status === "closed"
                   ? win
                     ? "text-emerald-400"
-                    : "text-primary"
+                    : "text-loss"
                   : standing?.pnl != null
                     ? liveUp
                       ? "text-emerald-400"
-                      : "text-primary"
+                      : "text-loss"
                     : ""
               }`}
               data-testid="view-pnl"
@@ -1397,7 +1439,7 @@ export function TradeBody({
                       vs leaving the plan alone:{" "}
                       <span
                         className={
-                          m.managementDeltaR >= 0 ? "text-emerald-400" : "text-primary"
+                          m.managementDeltaR >= 0 ? "text-emerald-400" : "text-loss"
                         }
                       >
                         {fmtR(m.managementDeltaR)}

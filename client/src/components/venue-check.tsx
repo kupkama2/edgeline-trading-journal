@@ -233,7 +233,7 @@ export function VenueCheck() {
                         {v.direction === "long" ? (
                           <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" />
                         ) : (
-                          <ArrowDownRight className="h-3.5 w-3.5 text-primary" />
+                          <ArrowDownRight className="h-3.5 w-3.5 text-loss" />
                         )}
                         <span className="min-w-[4rem] font-mono font-semibold">{marketOf(v.symbol)}</span>
                         <span className="font-mono text-muted-foreground">

@@ -488,7 +488,7 @@ export function TradeEditor({
       // field, so correcting a commission left the R below it unmoved.
       fees: numOrNull(f.fees ?? ""),
     } as any);
-  }, [trade, f, direction, nmo]);
+  }, [trade, f, direction, nmo, sizeUnit]);
   // An open trade has no result yet; a row of dashes beside Save says nothing.
   const showFigures = previewMetrics != null && (previewMetrics.actualPnL != null || previewMetrics.actualR != null);
 
@@ -1495,14 +1495,14 @@ export function TradeEditor({
                     {previewMetrics.fees > 0 ? "net " : ""}
                     <span
                       className={`text-sm font-semibold ${
-                        (previewMetrics.actualPnL ?? 0) >= 0 ? "text-emerald-400" : "text-primary"
+                        (previewMetrics.actualPnL ?? 0) >= 0 ? "text-emerald-400" : "text-loss"
                       }`}
                       data-testid="edit-preview-pnl"
                     >
                       {previewMetrics.actualPnL != null ? fmtMoney(previewMetrics.actualPnL) : "—"}
                     </span>
                   </span>
-                  <span className={(previewMetrics.actualR ?? 0) >= 0 ? "text-emerald-400" : "text-primary"}>
+                  <span className={(previewMetrics.actualR ?? 0) >= 0 ? "text-emerald-400" : "text-loss"}>
                     {fmtR(previewMetrics.actualR)}
                   </span>
                   <span title="What the untouched plan would have made">

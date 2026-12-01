@@ -1,3 +1,4 @@
+import { fmtPctOf } from "@/lib/format";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -18,7 +19,7 @@ const SIDE = {
 } as const;
 
 const px = (n: number) => (n >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 0 }) : n >= 10 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
-const pct = (n: number | null) => (n == null ? "" : `${n >= 0 ? "+" : "−"}${Math.abs(n * 100).toFixed(2)}%`);
+const pct = (n: number | null) => fmtPctOf(n, 2, "");
 
 function Tile({ m }: { m: BiasMarket }) {
   const b = m.bias;

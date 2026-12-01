@@ -30,7 +30,7 @@ describe("with the amounts withheld", () => {
     // R divides the position size out, so it says how well the trade went
     // without saying how much was on it. Everything worth showing is here.
     expect(fmtR(2.4)).toBe("+2.40R");
-    expect(fmtR(-1)).toBe("-1.00R");
+    expect(fmtR(-1)).toBe("−1.00R");
   });
 
   it("hides whether a figure was ever recorded", () => {
@@ -72,7 +72,7 @@ describe("with it off, which is how it ships", () => {
   it("formats exactly as it always did", () => {
     expect(amountsHidden()).toBe(false);
     expect(fmtMoney(1234)).toBe("+$1,234");
-    expect(fmtMoney(-12.5)).toBe("-$12.50");
+    expect(fmtMoney(-12.5)).toBe("−$12.50");
     expect(fmtAmount(1234)).toBe("$1,234");
     expect(fmtFees(12.5)).toBe("$12.50");
     expect(fmtMoney(null)).toBe("—");

@@ -219,8 +219,8 @@ function WeeklyGate({
                   <Badge variant="outline" className={`shrink-0 text-[10px] ${tier.color}`}>
                     {tier.name}
                   </Badge>
-                  <span className="shrink-0 font-mono text-xs text-primary">
-                    -{fmtMoney(t.cost).replace("+", "")}
+                  <span className="shrink-0 font-mono text-xs text-loss">
+                    {fmtMoney(-Math.abs(t.cost))}
                   </span>
                 </div>
                 <Textarea
@@ -468,7 +468,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
                   (s as any).tone === "up"
                     ? "text-emerald-400"
                     : (s as any).tone === "down"
-                      ? "text-primary"
+                      ? "text-loss"
                       : "text-foreground"
                 }`}
                 data-testid={`stat-${s.label.toLowerCase().replace(/\s+/g, "-")}`}

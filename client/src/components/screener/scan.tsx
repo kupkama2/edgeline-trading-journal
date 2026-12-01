@@ -1,3 +1,4 @@
+import { said } from "@/lib/format";
 import { benchmarkLabel } from "@shared/sectors";
 import { useState } from "react";
 import { Loader2, ScanSearch, X } from "lucide-react";
@@ -80,7 +81,7 @@ export function ScreenerScanCard({ onOpen }: { onOpen: (coin: string) => void })
       {coin && scan.isLoading && <p className="mt-2 text-[11px] text-muted-foreground">Reading {coin.toUpperCase()}…</p>}
       {coin && scan.isError && (
         <p className="mt-2 text-[11px] text-amber-500" data-testid="screener-scan-error">
-          {String((scan.error as any)?.message ?? scan.error).replace(/^\d+:\s*/, "").replace(/^\{"message":"|"\}$/g, "")}
+          {said(scan.error)}
         </p>
       )}
       {scan.data && <ScanBody s={scan.data} onOpen={onOpen} />}

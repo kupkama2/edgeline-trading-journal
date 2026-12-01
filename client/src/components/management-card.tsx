@@ -8,6 +8,7 @@
  * for — would leaving the plan alone have paid more? — with the model's
  * read on the decisions under it once the trade is over.
  */
+import { fmtR as sharedR } from "@shared/metrics";
 import { useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,8 @@ import { useReviewTrade } from "@/lib/terminal";
 import { useToast } from "@/hooks/use-toast";
 import { num } from "@/components/trade-shared";
 
-const fmtR = (v: number | null | undefined, blank = "—") => (v == null ? blank : `${v >= 0 ? "+" : ""}${v.toFixed(2)}R`);
+// The shared one, with this card's own word for "not known": it never prints a NaN.
+const fmtR = (v: number | null | undefined, blank = "—") => (v == null || !Number.isFinite(v) ? blank : sharedR(v));
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export function ManagementCard({ trade }: { trade: TradeWithTags }) {
