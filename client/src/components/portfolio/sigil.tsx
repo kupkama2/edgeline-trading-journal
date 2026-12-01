@@ -519,6 +519,11 @@ export function SigilSection() {
           return seg || undefined;
         }}
         totalUsd={latest.portfolioValueUsd}
+        portfolio="sigil"
+        nowFor={(p) => {
+          const held = latest.positions.find((x) => `${x.name}|${x.symbol}` === p.key);
+          return held ? { price: held.priceUsd ?? (held.amount > 0 ? held.totalUsd / held.amount : null) } : undefined;
+        }}
         testId="sigil-moves"
         empty="Positions opened, added to, cut and closed show here from the second upload on."
       />

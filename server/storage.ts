@@ -1332,6 +1332,10 @@ export const sigilStore = {
       await tx`DELETE FROM sigil_history WHERE day NOT IN (SELECT day FROM sigil_history ORDER BY day DESC LIMIT ${d.keep})`;
     });
   },
+  /** Every snapshot kept, oldest first: a position's price and amount day by day. */
+  async snapshots(): Promise<{ day: string; body: string }[]> {
+    return sql<{ day: string; body: string }[]>`SELECT day, body FROM sigil_snapshots ORDER BY day`;
+  },
   async putSnapshot(day: string, capturedAt: string, body: string): Promise<void> {
     await sql`INSERT INTO sigil_snapshots (day, captured_at, body) VALUES (${day}, ${capturedAt}, ${body}) ON CONFLICT (day) DO UPDATE SET captured_at = EXCLUDED.captured_at, body = EXCLUDED.body`;
   },

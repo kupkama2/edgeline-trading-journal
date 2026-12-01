@@ -37,6 +37,12 @@ export interface MoveStep {
   pct: number | null;
   /** What the position was worth at the step, where the source says (for a close: what it was worth before). */
   valueUsd: number | null;
+  /**
+   * The price at the step, where the source's value and amount give one. It
+   * is the price on the day the change was SEEN, which stands in for the
+   * price paid or received: neither portfolio publishes its fills.
+   */
+  price: number | null;
 }
 
 export interface PositionMoves {
@@ -57,9 +63,28 @@ export interface PositionMoves {
   firstDate: string;
   lastDate: string;
   valueUsd: number | null;
+  /** The average price of everything bought on record, weighted by amount. Null when no buy has a price. */
+  avgEntry: number | null;
+  /** Whether that covers the whole position: false when it was already held before the record starts, so only the adds are in it. */
+  entryWhole: boolean;
+  /** The average price of everything sold on record, weighted by amount. */
+  avgExit: number | null;
 }
 
 const up = (k: StepKind) => k === "open" || k === "add";
+const priceOf = (valueUsd: number | null, amount: number) => (valueUsd != null && valueUsd > 0 && amount > 0 ? valueUsd / amount : null);
+/** The average price over steps one way, weighted by the amount each moved. */
+function weighted(steps: MoveStep[], buys: boolean): number | null {
+  let qty = 0;
+  let cost = 0;
+  for (const s of steps) {
+    if (up(s.kind) !== buys || s.price == null) continue;
+    const moved = Math.abs(s.to - s.from);
+    qty += moved;
+    cost += moved * s.price;
+  }
+  return qty > 0 ? cost / qty : null;
+}
 
 /** One record per position that was ever opened, closed or resized, the most recently touched first. */
 export function positionMoves(updates: MoveUpdate[]): PositionMoves[] {
@@ -71,12 +96,12 @@ export function positionMoves(updates: MoveUpdate[]): PositionMoves[] {
     by.set(key, p);
   };
   for (const u of ordered) {
-    for (const o of u.opened) push(o.key, o.name, o.symbol, { date: u.date, kind: "open", from: 0, to: o.amount, pct: null, valueUsd: o.valueUsd });
+    for (const o of u.opened) push(o.key, o.name, o.symbol, { date: u.date, kind: "open", from: 0, to: o.amount, pct: null, valueUsd: o.valueUsd, price: priceOf(o.valueUsd, o.amount) });
     for (const r of u.resized) {
       if (!(r.from > 0) || r.to === r.from) continue;
-      push(r.key, r.name, r.symbol, { date: u.date, kind: r.to > r.from ? "add" : "trim", from: r.from, to: r.to, pct: (r.to / r.from - 1) * 100, valueUsd: r.valueUsd });
+      push(r.key, r.name, r.symbol, { date: u.date, kind: r.to > r.from ? "add" : "trim", from: r.from, to: r.to, pct: (r.to / r.from - 1) * 100, valueUsd: r.valueUsd, price: priceOf(r.valueUsd, r.to) });
     }
-    for (const c of u.closed) push(c.key, c.name, c.symbol, { date: u.date, kind: "close", from: c.amount, to: 0, pct: -100, valueUsd: c.valueUsd });
+    for (const c of u.closed) push(c.key, c.name, c.symbol, { date: u.date, kind: "close", from: c.amount, to: 0, pct: -100, valueUsd: c.valueUsd, price: priceOf(c.valueUsd, c.amount) });
   }
   const out: PositionMoves[] = [];
   by.forEach((p, key) => {
@@ -101,6 +126,9 @@ export function positionMoves(updates: MoveUpdate[]): PositionMoves[] {
       firstDate: run[0].date,
       lastDate: last.date,
       valueUsd: last.valueUsd,
+      avgEntry: weighted(p.steps, true),
+      entryWhole: p.steps[0].kind === "open",
+      avgExit: weighted(p.steps, false),
     });
   });
   return out.sort((a, b) => b.lastDate.localeCompare(a.lastDate) || (b.valueUsd ?? 0) - (a.valueUsd ?? 0) || a.symbol.localeCompare(b.symbol));
@@ -142,7 +170,7 @@ export function astekzUpdates(changes: AstekzChange[]): MoveUpdate[] {
     date: c.date,
     opened: c.bought.map((b) => ({ key: b.ticker, name: b.name, symbol: b.ticker, amount: b.qty, valueUsd: b.valueUsd })),
     closed: c.sold.map((b) => ({ key: b.ticker, name: b.name, symbol: b.ticker, amount: b.qty, valueUsd: b.valueUsd })),
-    resized: c.resized.map((r) => ({ key: r.ticker, name: r.name, symbol: r.ticker, from: r.from, to: r.to, valueUsd: null })),
+    resized: c.resized.map((r) => ({ key: r.ticker, name: r.name, symbol: r.ticker, from: r.from, to: r.to, valueUsd: r.valueUsd ?? null })),
   }));
 }
 
