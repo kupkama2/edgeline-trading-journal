@@ -123,8 +123,8 @@ export function FollowedChip() {
       <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1rem)] p-3" data-testid="popover-followed">
         <div className="flex items-baseline justify-between gap-2">
           <p className="text-sm font-semibold">Followed portfolios</p>
-          <Link href="/portfolio" className="text-[11px] text-sky-400 underline-offset-2 hover:underline" onClick={() => setOpen(false)} data-testid="link-followed-portfolio">
-            Open portfolio
+          <Link href="/portfolio/following" className="text-[11px] text-sky-400 underline-offset-2 hover:underline" onClick={() => setOpen(false)} data-testid="link-followed-portfolio">
+            See what they are doing
           </Link>
         </div>
         <p className="text-[11px] text-muted-foreground">Positions opened and closed, by amount held.</p>

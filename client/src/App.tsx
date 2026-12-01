@@ -101,6 +101,7 @@ function AppRouter() {
         <Route path="/terminal" component={Terminal} />
         <Route path="/screener" component={Screener} />
         <Route path="/portfolio" component={Portfolio} />
+        <Route path="/portfolio/following" component={Portfolio} />
         {/* The Sunday pass. Both addresses: the bare one opens the week you
             are in, the dated one a week you were sent to. */}
         <Route path="/review" component={Review} />

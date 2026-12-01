@@ -12,7 +12,7 @@ import { ensureHyperliquid, readHlCandles } from "./hyperliquid";
 import { barsFromCloses, llamaKeyOf, type SeriesBar, type SeriesPoint } from "@shared/followed-series";
 import { astekzChanges, type AstekzSnapshot } from "@shared/astekz";
 import type { SigilChange } from "@shared/sigil";
-import { astekzUpdates, moveEvents, sigilUpdates, type MoveEvent } from "@shared/position-moves";
+import { astekzUpdates, followedMarks, moveEvents, sigilUpdates, type FollowedMark, type MoveEvent } from "@shared/position-moves";
 
 /** How far back the list goes, and how long it may be. */
 const WINDOW_DAYS = 45;
@@ -26,7 +26,8 @@ const parse = <T,>(raw: string): T | null => {
   }
 };
 
-export async function followedEvents(now = Date.now()): Promise<MoveEvent[]> {
+/** Both portfolios' changes over the window, as they are kept. */
+async function recentChanges(now: number) {
   const since = new Date(now - WINDOW_DAYS * 86400_000).toISOString().slice(0, 10);
   const sigil = (await sigilStore.changes()).map((b) => parse<SigilChange>(b)).filter((c): c is SigilChange => !!c && c.date >= since);
   const days = (await astekzStore.all(WINDOW_DAYS + 1))
@@ -35,7 +36,24 @@ export async function followedEvents(now = Date.now()): Promise<MoveEvent[]> {
       return snap ? { day: r.day, snap } : null;
     })
     .filter((d): d is { day: string; snap: AstekzSnapshot } => !!d);
-  const astekz = astekzChanges(days).filter((c) => c.date >= since);
+  return { sigil, astekz: astekzChanges(days).filter((c) => c.date >= since) };
+}
+
+/** How far back a move still marks a coin on the screener, from each portfolio's own latest update. */
+const MARK_DAYS = 30;
+
+/** The positions either portfolio has been building or leaving lately, for the screener to mark. */
+export async function followedPositions(now = Date.now()): Promise<FollowedMark[]> {
+  const { sigil, astekz } = await recentChanges(now);
+  const from = (dates: string[]) => {
+    const latest = dates.reduce((m, d) => (d > m ? d : m), "");
+    return latest ? new Date(new Date(`${latest}T12:00:00Z`).getTime() - MARK_DAYS * 86400_000).toISOString().slice(0, 10) : "9999";
+  };
+  return [...followedMarks("sigil", sigilUpdates(sigil), from(sigil.map((c) => c.date))), ...followedMarks("astekz", astekzUpdates(astekz), from(astekz.map((c) => c.date)))];
+}
+
+export async function followedEvents(now = Date.now()): Promise<MoveEvent[]> {
+  const { sigil, astekz } = await recentChanges(now);
   return [...moveEvents("sigil", sigilUpdates(sigil)), ...moveEvents("astekz", astekzUpdates(astekz))]
     .sort((a, b) => b.date.localeCompare(a.date) || a.portfolio.localeCompare(b.portfolio))
     .slice(0, MAX_EVENTS);
@@ -139,6 +157,9 @@ export function registerFollowedRoutes(app: Express): void {
   app.use("/api/followed", adminOnly);
   app.get("/api/followed/moves", async (_req: Request, res: Response) => {
     res.json({ events: await followedEvents() });
+  });
+  app.get("/api/followed/positions", async (_req: Request, res: Response) => {
+    res.json({ positions: await followedPositions() });
   });
   app.get("/api/followed/series", async (req: Request, res: Response) => {
     const portfolio = req.query.portfolio === "astekz" ? "astekz" : req.query.portfolio === "sigil" ? "sigil" : null;

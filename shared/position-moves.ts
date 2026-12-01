@@ -174,6 +174,36 @@ export function astekzUpdates(changes: AstekzChange[]): MoveUpdate[] {
   }));
 }
 
+/* ------------------------------ on the screener ------------------------------ */
+
+export interface FollowedMark {
+  portfolio: "sigil" | "astekz";
+  name: string;
+  symbol: string;
+  state: PositionMoves["state"];
+  fresh: boolean;
+  lastDate: string;
+  how: string;
+}
+
+/**
+ * The ticker a market and a holding are matched on: the venue's book prefix
+ * off ("xyz:NVDA"), its thousands prefix off ("kPEPE"), upper case. A
+ * ticker is not a name, so a match is a pointer to look, and the mark
+ * carries the holding's own name to check it by.
+ */
+export const tickerOf = (coin: string): string => {
+  const bare = coin.includes(":") ? coin.slice(coin.indexOf(":") + 1) : coin;
+  return (/^k[A-Z]/.test(bare) ? bare.slice(1) : bare).toUpperCase();
+};
+
+/** The positions a portfolio has moved lately, as marks for the screener: one per position, the latest run. */
+export function followedMarks(portfolio: FollowedMark["portfolio"], updates: MoveUpdate[], sinceDay: string): FollowedMark[] {
+  return positionMoves(updates)
+    .filter((p) => p.lastDate >= sinceDay)
+    .map((p) => ({ portfolio, name: p.name, symbol: p.symbol, state: p.state, fresh: p.fresh, lastDate: p.lastDate, how: howText(p) }));
+}
+
 /* --------------------------------- the events --------------------------------- */
 
 export interface MoveEvent {
