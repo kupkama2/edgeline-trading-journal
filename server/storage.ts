@@ -722,6 +722,18 @@ CREATE INDEX IF NOT EXISTS trading_styles_user_id ON trading_styles (user_id);
 CREATE INDEX IF NOT EXISTS mistake_tags_user_id ON mistake_tags (user_id);
 CREATE INDEX IF NOT EXISTS account_settings_user_id ON account_settings (user_id);
 CREATE INDEX IF NOT EXISTS weekly_reviews_user_id ON weekly_reviews (user_id);
+-- One review a week per account. Nothing enforced it, so two requests at once
+-- (a double press, two tabs) each found no row and each wrote one. Weeks
+-- already written twice are folded into their first row, which takes whatever
+-- the later ones had that it lacks, before the index goes on.
+UPDATE weekly_reviews k
+   SET plans = COALESCE(k.plans, d.plans), insights = COALESCE(k.insights, d.insights)
+  FROM weekly_reviews d
+ WHERE d.user_id = k.user_id AND d.week_start = k.week_start AND d.id > k.id
+   AND NOT EXISTS (SELECT 1 FROM weekly_reviews e WHERE e.user_id = k.user_id AND e.week_start = k.week_start AND e.id < k.id);
+DELETE FROM weekly_reviews a USING weekly_reviews b
+ WHERE a.user_id = b.user_id AND a.week_start = b.week_start AND a.id > b.id;
+CREATE UNIQUE INDEX IF NOT EXISTS weekly_reviews_user_week ON weekly_reviews (user_id, week_start);
 CREATE INDEX IF NOT EXISTS daily_notes_user_id ON daily_notes (user_id);
 
 -- The three tables that hang off a trade get real foreign keys, so a deleted
@@ -2483,21 +2495,11 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createWeeklyReview(r: InsertWeeklyReview): Promise<WeeklyReview> {
-    const [existing] = await db
-      .select()
-      .from(weeklyReviews)
-      .where(and(eq(weeklyReviews.weekStart, r.weekStart), this.owns(weeklyReviews)));
-    if (existing) {
-      const [row] = await db
-        .update(weeklyReviews)
-        .set(r as any)
-        .where(eq(weeklyReviews.id, existing.id))
-        .returning();
-      return row;
-    }
+    // One statement against the (user_id, week_start) unique index, as a day's note is written: two at once is one row.
     const [row] = await db
       .insert(weeklyReviews)
       .values({ ...(r as any), userId: this.userId })
+      .onConflictDoUpdate({ target: [weeklyReviews.userId, weeklyReviews.weekStart], set: r as any })
       .returning();
     return row;
   }
@@ -2508,18 +2510,6 @@ export class DatabaseStorage implements IStorage {
    * would silently wipe a "fix one" plan the trader wrote by hand.
    */
   async upsertWeeklyInsights(weekStart: string, insights: string): Promise<WeeklyReview> {
-    const [existing] = await db
-      .select()
-      .from(weeklyReviews)
-      .where(and(eq(weeklyReviews.weekStart, weekStart), this.owns(weeklyReviews)));
-    if (existing) {
-      const [row] = await db
-        .update(weeklyReviews)
-        .set({ insights })
-        .where(eq(weeklyReviews.id, existing.id))
-        .returning();
-      return row;
-    }
     const [row] = await db
       .insert(weeklyReviews)
       .values({
@@ -2528,6 +2518,7 @@ export class DatabaseStorage implements IStorage {
         submittedAt: new Date().toISOString(),
         userId: this.userId,
       } as any)
+      .onConflictDoUpdate({ target: [weeklyReviews.userId, weeklyReviews.weekStart], set: { insights } })
       .returning();
     return row;
   }

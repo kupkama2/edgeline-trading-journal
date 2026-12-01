@@ -121,6 +121,8 @@ export function openUserStream(opts: {
     } catch (err: any) {
       return scheduleReconnect(`no listen key: ${String(err?.message ?? err).slice(0, 200)}`);
     }
+    // Closed while the key was being asked for: no socket is opened that nothing would ever close.
+    if (closed) return;
     const socket = new WebSocket(streamUrl(opts.env, key));
     ws = socket;
     socket.on("open", () => {
@@ -152,6 +154,8 @@ export function openUserStream(opts: {
     socket.on("error", (err) => log(`socket error: ${String((err as any)?.message ?? err).slice(0, 200)}`));
     socket.on("close", (code) => {
       if (ws === socket) ws = null;
+      // This socket's keepalive ends with it, whether or not another is coming.
+      if (closed) stopTimers();
       scheduleReconnect(`socket closed (${code})`);
     });
   };

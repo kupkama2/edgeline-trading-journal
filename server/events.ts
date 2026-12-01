@@ -19,6 +19,8 @@ const listeners = new Map<number, Set<Response>>();
 const pending = new Map<string, NodeJS.Timeout>();
 const COALESCE_MS = 400;
 const HEARTBEAT_MS = 25_000;
+/** The most streams one account holds at a time. */
+export const MAX_STREAMS = 12;
 
 /** One tab's stream, kept until it closes. */
 export function subscribe(userId: number, res: Response): void {
@@ -32,6 +34,16 @@ export function subscribe(userId: number, res: Response): void {
   res.write(`retry: 3000\nevent: hello\ndata: {}\n\n`);
   let set = listeners.get(userId);
   if (!set) listeners.set(userId, (set = new Set()));
+  // A person has a handful of tabs. Past that, the oldest stream is ended: it is a tab long forgotten, or a script.
+  while (set.size >= MAX_STREAMS) {
+    const oldest = Array.from(set)[0];
+    set.delete(oldest);
+    try {
+      oldest.end();
+    } catch {
+      /* already gone */
+    }
+  }
   set.add(res);
   const beat = setInterval(() => {
     try {

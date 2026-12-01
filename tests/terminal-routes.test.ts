@@ -79,6 +79,8 @@ let nextId = 100;
 let nextTid = 5000;
 /** Every signed call, in order: method, path, params. */
 const calls: { method: string; path: string; params: Record<string, string> }[] = [];
+/** How many of the next bracket placements the venue refuses. */
+let refuseAlgo = 0;
 
 /** The test's hand on the venue: fill an order, and move the position accordingly. */
 function fillOrder(orderId: number, price: number, qty?: number) {
@@ -207,6 +209,10 @@ function startVenue(): Promise<string> {
         case "POST /fapi/v1/algoOrder": {
           // As the venue answers: algoType is mandatory, and the record comes
           // back in its own words (orderType, algoStatus, createTime, actualOrderId).
+          if (refuseAlgo > 0) {
+            refuseAlgo -= 1;
+            return json({ code: -2021, msg: "Order would immediately trigger." }, 400);
+          }
           if (params.algoType !== "CONDITIONAL") return json({ code: -1102, msg: "Mandatory parameter 'algotype' was not sent, was empty/null, or malformed." }, 400);
           if (!ALGO.has(params.type)) return json({ code: -1116, msg: "Invalid orderType." }, 400);
           if (params.stopPrice || params.newClientOrderId) return json({ code: -1104, msg: "Not all sent parameters were read." }, 400);
@@ -523,6 +529,43 @@ describe.skipIf(!DB)("the terminal against a stub venue", () => {
     // Put one back.
     const r = await send("POST", `/api/terminal/trades/${tradeId}/stop`, { price: 79600 });
     ref = JSON.parse((await r.json()).trade.terminal);
+    expect(ref.unprotected).toBe(false);
+  });
+
+  it("refuses a stop on the wrong side of the mark before anything comes off the book", async () => {
+    calls.length = 0;
+    // The mark is 80020 on the stub: a long's stop above it would trigger at once.
+    const r = await send("POST", `/api/terminal/trades/${tradeId}/stop`, { price: 80500 });
+    expect(r.status).toBe(400);
+    expect((await r.json()).message).toMatch(/losing side of the mark/);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(algos.find((a) => a.algoId === ref.stopOrderId)!.algoStatus).toBe("NEW");
+    const t = await send("POST", `/api/terminal/trades/${tradeId}/target`, { price: 79000 });
+    expect(t.status).toBe(400);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  it("puts the old stop back when the venue refuses the new one, and says so when it cannot", async () => {
+    const oldStop = ref.stopOrderId;
+    // The new stop is refused after the old one is off: the old price goes back on.
+    refuseAlgo = 1;
+    const r = await send("POST", `/api/terminal/trades/${tradeId}/stop`, { price: 79700 });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    let now = JSON.parse((await store.getTrade(tradeId)).terminal);
+    expect(now.stopOrderId).not.toBe(oldStop);
+    expect(now.unprotected).toBe(false);
+    const back = algos.find((a) => a.algoId === now.stopOrderId)!;
+    expect(back).toMatchObject({ algoStatus: "NEW", orderType: "STOP_MARKET", triggerPrice: "79600.0" });
+    // Refused twice, nothing rests: the record says the position has no stop.
+    refuseAlgo = 2;
+    const r2 = await send("POST", `/api/terminal/trades/${tradeId}/stop`, { price: 79700 });
+    expect(r2.status).toBeGreaterThanOrEqual(400);
+    now = JSON.parse((await store.getTrade(tradeId)).terminal);
+    expect(now).toMatchObject({ stopOrderId: null, unprotected: true });
+    // Put one back for what follows.
+    const ok = await send("POST", `/api/terminal/trades/${tradeId}/stop`, { price: 79600 });
+    expect(ok.status).toBe(200);
+    ref = JSON.parse((await ok.json()).trade.terminal);
     expect(ref.unprotected).toBe(false);
   });
 

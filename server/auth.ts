@@ -71,6 +71,15 @@ export function authConfigError(env: NodeJS.ProcessEnv): string | null {
   if (!env.OWNER_EMAIL?.trim() && !env.ALLOWED_EMAILS?.trim()) {
     return "OWNER_EMAIL is required in production — it decides which Google account owns the journal logged so far. Without it nobody can sign in. See DEPLOY.md.";
   }
+  /*
+   * The cookie's signature and the key that seals stored API secrets both
+   * come from it. Without one each is random per process: every restart
+   * signs everyone out and leaves every sealed exchange key unreadable for
+   * good, and the only notice was a line in the log.
+   */
+  if (!env.SESSION_SECRET?.trim()) {
+    return "SESSION_SECRET is required in production. Without it every restart signs everyone out and makes the stored exchange keys unreadable. Set it once to a long random value and keep it. See DEPLOY.md.";
+  }
   return null;
 }
 
@@ -375,6 +384,11 @@ async function requireUser(req: Request, res: Response, next: NextFunction) {
   // The demo account is on no allowlist: it is entered through its own door, on a session marked as the demo.
   const demo = req.session?.demo === true && isDemoEmail(user.email);
   if (isDemoEmail(user.email) && !demo) return res.status(401).json({ message: "Not signed in" });
+  // Switched off, the demo is off for the visitors already inside too: their cookie lasts thirty days.
+  if (demo && !demoEnabled()) {
+    req.session?.destroy(() => {});
+    return res.status(401).json({ message: "Not signed in" });
+  }
   if (authEnabled && !demo && !(await mayEnter(user.email))) {
     req.session?.destroy(() => {});
     return res.status(401).json({ message: "Access removed" });

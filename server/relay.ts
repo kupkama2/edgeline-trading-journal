@@ -165,7 +165,18 @@ export function attachRelay(httpServer: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true });
   httpServer.on("upgrade", (req: IncomingMessage, socket, head) => {
     const url = new URL(req.url ?? "/", "http://x");
-    if (url.pathname !== "/api/relay/ws") return;
+    if (url.pathname !== "/api/relay/ws") {
+      /*
+       * Not the relay's. In development the page's own hot-reload socket
+       * upgrades on this server and has its own listener to answer it; in
+       * production this is the only one, and a socket nobody answers stays
+       * open for good, one more for every request that asks.
+       */
+      if (httpServer.listenerCount("upgrade") <= 1) socket.destroy();
+      return;
+    }
+    // Once a socket is handed over for an upgrade, an error on it is ours to hear: unheard, a peer hanging up during the lookup below takes the process down.
+    socket.on("error", () => socket.destroy());
     const token = url.searchParams.get("token") ?? "";
     void accountByRelayToken(token).then(
       (acct) => {

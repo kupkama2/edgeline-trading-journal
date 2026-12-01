@@ -154,6 +154,25 @@ describe.skipIf(!DB)("the demo account", () => {
     expect(isDemoEmail("someone@example.com")).toBe(false);
     expect(demoEnabled()).toBe(true);
   });
+
+  it("refuses a demo visitor the reads that make the server do work for everyone", async () => {
+    const { demoReadOnly } = await import("../server/demo");
+    const read = (path: string, query: Record<string, string>, demo = true) => {
+      let status = 200;
+      let passed = false;
+      demoReadOnly({ method: "GET", path, query, session: { demo } } as any, { status: (s: number) => ((status = s), { json: () => {} }) } as any, () => (passed = true));
+      return { status, passed };
+    };
+    // Asking a venue again, and the four-request probe.
+    expect(read("/binance/status", { refresh: "1" })).toEqual({ status: 403, passed: false });
+    expect(read("/portfolio", { fresh: "1" })).toEqual({ status: 403, passed: false });
+    expect(read("/hyperliquid/probe", {})).toEqual({ status: 403, passed: false });
+    // The same reads without the forcing, and anything at all for someone signed in to their own.
+    expect(read("/binance/status", {})).toEqual({ status: 200, passed: true });
+    expect(read("/screener/coin/BTC", { tf: "4h" })).toEqual({ status: 200, passed: true });
+    expect(read("/binance/status", { refresh: "1" }, false)).toEqual({ status: 200, passed: true });
+    expect(read("/hyperliquid/probe", {}, false)).toEqual({ status: 200, passed: true });
+  });
 });
 
 describe("the demo's door", () => {

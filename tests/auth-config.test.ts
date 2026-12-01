@@ -48,9 +48,16 @@ describe("production refuses to run without sign-in", () => {
   it("boots when it is properly configured", () => {
     expect(
       authConfigError(
-        prod({ GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "y", OWNER_EMAIL: "me@example.com" }),
+        prod({ GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "y", OWNER_EMAIL: "me@example.com", SESSION_SECRET: "s".repeat(40) }),
       ),
     ).toBeNull();
+  });
+
+  it("refuses production without a session secret", () => {
+    // Random per process otherwise: every restart signs everyone out and leaves the sealed exchange keys unreadable.
+    const env = { GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "y", OWNER_EMAIL: "me@example.com" };
+    expect(authConfigError(prod(env))).toMatch(/SESSION_SECRET/);
+    expect(authConfigError(prod({ ...env, SESSION_SECRET: "  " }))).toMatch(/SESSION_SECRET/);
   });
 
   it("accepts an allowlist without a named owner", () => {
@@ -58,7 +65,7 @@ describe("production refuses to run without sign-in", () => {
     // in the database, and the running config only needs to say who may enter.
     expect(
       authConfigError(
-        prod({ GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "y", ALLOWED_EMAILS: "a@b.test" }),
+        prod({ GOOGLE_CLIENT_ID: "x", GOOGLE_CLIENT_SECRET: "y", ALLOWED_EMAILS: "a@b.test", SESSION_SECRET: "s".repeat(40) }),
       ),
     ).toBeNull();
   });
