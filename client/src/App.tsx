@@ -45,6 +45,7 @@ const Terminal = adminOnly(TerminalPage, NotFound);
 // The screener is the owner's, and shown, view-only, to a demo visitor.
 const Screener = adminOrDemo(ScreenerPage, NotFound);
 const Portfolio = adminOnly(PortfolioPageLazy, NotFound);
+const Vaults = adminOnly(lazy(() => import("@/pages/vaults")), NotFound);
 
 /** A page arriving over the network is a beat, not a blank screen. */
 function PageFallback() {
@@ -102,6 +103,8 @@ function AppRouter() {
         <Route path="/screener" component={Screener} />
         <Route path="/portfolio" component={Portfolio} />
         <Route path="/portfolio/following" component={Portfolio} />
+        <Route path="/portfolio/vaults" component={Vaults} />
+        <Route path="/portfolio/vaults/:address" component={Vaults} />
         {/* The Sunday pass. Both addresses: the bare one opens the week you
             are in, the dated one a week you were sent to. */}
         <Route path="/review" component={Review} />
