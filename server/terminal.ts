@@ -565,17 +565,31 @@ export async function applySnapshot(
    * yet counted adds its fee, so an entry that has aged out of the window
    * keeps the fee it paid when the exit's arrives.
    */
-  const feeFills = snap.fills.filter((f) => !f.foreign && f.commissionUsd);
-  if (ref.feeTids) {
+  const ownFills = snap.fills.filter((f) => !f.foreign);
+  const feeFills = ownFills.filter((f) => f.commissionUsd);
+  // Every fee in dollars, or none counted: one paid in a coin makes the sum a known-wrong figure, and a blank is better.
+  const feesKnown = ownFills.length > 0 && feeFills.length === ownFills.length;
+  /*
+   * The list keeps the ids still in the window and the newest of those that
+   * have left it. An id dropped while its fill is still being read would be
+   * "new" again on the next pass and its fee added a second time, pass
+   * after pass: so nothing in the window is ever dropped.
+   */
+  const remember = (ids: number[]) => {
+    const here = new Set(feeFills.map((f) => f.tid));
+    const gone = ids.filter((id) => !here.has(id)).slice(-600);
+    return [...gone, ...Array.from(here)];
+  };
+  if (ref.feeTids && feesKnown) {
     const counted = new Set(ref.feeTids);
     const fresh = feeFills.filter((f) => !counted.has(f.tid));
     delete (patch as any).fees;
     if (fresh.length) {
       (patch as any).fees = (t.fees ?? 0) + fresh.reduce((sum, f) => sum + f.commission, 0);
-      ref = { ...ref, feeTids: [...ref.feeTids, ...fresh.map((f) => f.tid)].slice(-600) };
+      ref = { ...ref, feeTids: remember(ref.feeTids) };
     }
-  } else if (feeFills.length) {
-    ref = { ...ref, feeTids: feeFills.map((f) => f.tid).slice(-600) };
+  } else if (!ref.feeTids && feesKnown) {
+    ref = { ...ref, feeTids: remember([]) };
   }
   // A target that took its share while the rest stayed on, a take from here,
   // an add: rows in the ledger, once each, by the venue's fill id.

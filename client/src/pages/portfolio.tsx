@@ -1,5 +1,6 @@
 import { fmtPctOf, said as saidOf } from "@/lib/format";
 import { Section, Sections } from "@/components/sections";
+import { VaultPerformanceList } from "@/components/portfolio/vault-stats";
 import { SigilMoney, SigilSection } from "@/components/portfolio/sigil";
 import { AstekzSection } from "@/components/portfolio/astekz";
 import { LuloSection } from "@/components/portfolio/lulo";
@@ -486,7 +487,7 @@ export default function PortfolioPage() {
 
       {/* ------------------------------ vaults ------------------------------ */}
       {d && vaults.length > 0 && (
-        <Section id="vaults" title="Hyperliquid vaults" hint="what is in each vault">
+        <Section id="vaults" title="Hyperliquid vaults" hint="what is in each vault, and how each has performed">
         <Card className="border-card-border bg-card p-4" data-testid="portfolio-vaults">
           {narrow ? (
             <ul className="mt-1 divide-y divide-border/40 text-xs" data-testid="portfolio-vault-list">
@@ -568,6 +569,8 @@ export default function PortfolioPage() {
           </div>
           )}
         </Card>
+        {/* How each vault has done on its own record: risk-adjusted return, drawdown, and the market's worst days. */}
+        <VaultPerformanceList vaults={vaults.map((v: VaultHolding) => ({ address: v.vaultAddress, name: v.name }))} />
         </Section>
       )}
 

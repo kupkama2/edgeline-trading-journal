@@ -67,11 +67,12 @@ async function listen(as?: string) {
   });
   const events: string[] = [];
   let buf = "";
-  const reader = res.body!.getReader();
+  // A declined stream has no body to read.
+  const reader = res.body?.getReader();
   const dec = new TextDecoder();
   void (async () => {
     try {
-      for (;;) {
+      for (; reader; ) {
         const { value, done } = await reader.read();
         if (done) break;
         buf += dec.decode(value, { stream: true });
@@ -90,20 +91,26 @@ async function listen(as?: string) {
 }
 
 describe.skipIf(!DB)("the page told when the record changes", () => {
-  it("holds a bounded number of streams for one account: the oldest is ended for a new one", async () => {
+  it("holds a bounded number of streams for one account: past that a new one is declined, and the ones open stay open", async () => {
     const { listening, MAX_STREAMS } = await import("../server/events");
     const tabs = [];
     for (let i = 0; i < MAX_STREAMS + 3; i++) tabs.push(await listen("other"));
-    const end = Date.now() + 2000;
-    while (listening(other) > MAX_STREAMS && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
     expect(listening(other)).toBe(MAX_STREAMS);
+    // 204 is the answer that tells an EventSource to stop asking, so a tab too many does not push another out.
+    expect(tabs.map((t) => t.res.status)).toEqual([...Array.from({ length: MAX_STREAMS }, () => 200), 204, 204, 204]);
     for (const t of tabs) t.close();
+    const end = Date.now() + 2000;
+    while (listening(other) > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+    // Room again once they have closed.
+    const again = await listen("other");
+    expect(again.res.status).toBe(200);
+    again.close();
   });
 
   it("takes no more trades in one pasted import than a statement holds", async () => {
     const row = { symbol: "CAPUSDT", direction: "long", size: 1, entryPrice: 100 };
     const send = (n: number) => fetch(`${base}/api/trades/import`, { method: "POST", headers: { "content-type": "application/json", "x-as": "other" }, body: JSON.stringify({ trades: Array.from({ length: n }, () => row) }) });
-    expect((await send(501)).status).toBe(400);
+    expect((await send(5001)).status).toBe(400);
     const ok = await send(2);
     expect(ok.status).toBe(201);
     expect((await ok.json()).imported).toBe(2);

@@ -24,6 +24,16 @@ export const MAX_STREAMS = 12;
 
 /** One tab's stream, kept until it closes. */
 export function subscribe(userId: number, res: Response): void {
+  /*
+   * A person has a handful of tabs. Past that the new stream is declined,
+   * with the answer that tells an EventSource to stop asking. Ending the
+   * oldest instead made a carousel: it reconnected three seconds later and
+   * pushed out the next, and each tab missed whatever was said in its gap.
+   */
+  if ((listeners.get(userId)?.size ?? 0) >= MAX_STREAMS) {
+    res.status(204).end();
+    return;
+  }
   res.status(200);
   res.setHeader("Content-Type", "text/event-stream");
   // no-transform: the compression layer must leave this alone, or events would sit in its buffer.
@@ -34,16 +44,6 @@ export function subscribe(userId: number, res: Response): void {
   res.write(`retry: 3000\nevent: hello\ndata: {}\n\n`);
   let set = listeners.get(userId);
   if (!set) listeners.set(userId, (set = new Set()));
-  // A person has a handful of tabs. Past that, the oldest stream is ended: it is a tab long forgotten, or a script.
-  while (set.size >= MAX_STREAMS) {
-    const oldest = Array.from(set)[0];
-    set.delete(oldest);
-    try {
-      oldest.end();
-    } catch {
-      /* already gone */
-    }
-  }
   set.add(res);
   const beat = setInterval(() => {
     try {
