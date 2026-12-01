@@ -8,6 +8,8 @@
  * are gone: this renders inside the trade's own surface, and "close this
  * trade" means filling in the exit.
  */
+import { ConfirmButton } from "@/components/confirm-button";
+import { failed } from "@/lib/report";
 import { useEffect, useMemo, useState, Suspense, lazy, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -1071,7 +1073,7 @@ export function TradeEditor({
                     onChange={(e) =>
                       setExtraTps((x) => x.map((v, j) => (j === i ? e.target.value : v)))
                     }
-                    className="h-9 font-mono text-sm"
+                    className="h-8 font-mono text-sm"
                     data-testid={`input-edit-extra-tp-${i}`}
                   />
                 </div>
@@ -1288,7 +1290,7 @@ export function TradeEditor({
                     data-testid="button-edit-log-partial"
                   >
                     <Minus className="h-3 w-3 text-emerald-500" />
-                    Took profit
+                    Take
                   </Button>
                   <Button
                     type="button"
@@ -1345,17 +1347,15 @@ export function TradeEditor({
                             minute: "2-digit",
                           })}
                         </span>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="ml-auto h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
-                          onClick={() => deleteFill.mutate(fl.id)}
+                        <ConfirmButton
+                          className="ml-auto"
+                          onConfirm={() => deleteFill.mutate(fl.id, { onError: failed("Fill delete") })}
                           disabled={deleteFill.isPending}
-                          aria-label="Remove this fill"
-                          data-testid={`button-edit-delete-fill-${fl.id}`}
+                          label="Remove this fill"
+                          testId={`button-edit-delete-fill-${fl.id}`}
                         >
                           <Trash2 className="h-3 w-3" />
-                        </Button>
+                        </ConfirmButton>
                       </li>
                     ))}
                 </ul>
@@ -1506,7 +1506,7 @@ export function TradeEditor({
                     {fmtR(previewMetrics.actualR)}
                   </span>
                   <span title="What the untouched plan would have made">
-                    no-mgmt {fmtR(previewMetrics.potentialR)}
+                    left alone {fmtR(previewMetrics.potentialR)}
                     {previewMetrics.potentialPnL != null && ` (${fmtMoney(previewMetrics.potentialPnL)})`}
                   </span>
                   <span title="How much of the best price while in you kept">

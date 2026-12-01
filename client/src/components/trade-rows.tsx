@@ -1,3 +1,5 @@
+import { failed } from "@/lib/report";
+import { ConfirmButton } from "@/components/confirm-button";
 import { markNote, standingOf, type Mark } from "@shared/marks";
 /**
  * One row per trade, in each of its three lives: open, waiting to fill, closed.
@@ -511,6 +513,7 @@ export function ClosedTradeRow({
             update.mutate(
               { id: t.id, trade: { tilt: !t.tilt } },
               {
+                onError: failed("Tilt"),
                 onSuccess: () =>
                   toast(
                     t.tilt
@@ -544,7 +547,7 @@ export function ClosedTradeRow({
             }`}
             onClick={(e) => {
               e.stopPropagation();
-              update.mutate({ id: t.id, trade: { wellTraded: !t.wellTraded } });
+              update.mutate({ id: t.id, trade: { wellTraded: !t.wellTraded } }, { onError: failed("Traded well") });
             }}
             aria-label={t.wellTraded ? "Not traded well after all" : "Mark as traded well"}
             aria-pressed={t.wellTraded === true}
@@ -591,19 +594,10 @@ export function ClosedTradeRow({
         >
           <Pencil className="h-3 w-3" />
         </Button>
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
-          onClick={(e) => {
-            e.stopPropagation();
-            del.mutate(t.id);
-          }}
-          aria-label="Delete trade"
-          data-testid={`button-delete-${t.id}`}
-        >
+        {/* Two presses, as on the trade's own page: one tap on a 24px bin used to delete a trade for good. */}
+        <ConfirmButton onConfirm={() => del.mutate(t.id, { onError: failed("Delete") })} disabled={del.isPending} ask="Delete?" label="Delete trade" testId={`button-delete-${t.id}`}>
           <Trash2 className="h-3 w-3" />
-        </Button>
+        </ConfirmButton>
         </div>
       </div>
       {/* A scalp has none of these, and a row of dashes reads as data that

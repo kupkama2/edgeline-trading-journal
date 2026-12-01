@@ -910,9 +910,9 @@ function ManagePanel({
           </div>
           {pos && !resting && (
             <div className="grid grid-cols-3 gap-x-3 text-right font-mono text-[11px] tabular-nums" data-testid="text-manage-position">
-              <div><div className="text-[9px] uppercase tracking-wider text-muted-foreground/70">mark</div>{num(pos.markPrice)}</div>
-              <div><div className="text-[9px] uppercase tracking-wider text-muted-foreground/70">liq</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
-              <div><div className="text-[9px] uppercase tracking-wider text-muted-foreground/70">on for</div>{heldFor ?? "—"}</div>
+              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">mark</div>{num(pos.markPrice)}</div>
+              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">liq</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
+              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">on for</div>{heldFor ?? "—"}</div>
             </div>
           )}
         </div>

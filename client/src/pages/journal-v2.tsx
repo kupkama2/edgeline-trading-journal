@@ -173,12 +173,12 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         </div>
       )}
       <div className="mt-3 flex items-center justify-between border-t border-border/50 pt-2">
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-[11px] text-muted-foreground">
           {card.count} closed{card.unmeasured > 0 ? ` · ${card.unmeasured} without a stop, so no R` : ""}
         </span>
         <Link
           href="/stats"
-          className="text-[10px] text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+          className="text-[11px] text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground hover:underline"
           data-testid="link-full-scorecard"
         >
           the working →
@@ -750,7 +750,7 @@ export default function JournalV2() {
                           type="button"
                           onClick={() => navigate(`/review/day/${g.key}`)}
                           title="Go over this day's trades"
-                          className={`rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider transition-colors ${
+                          className={`rounded px-2.5 py-1.5 text-[11px] sm:px-1.5 sm:py-0.5 sm:text-[10px] uppercase tracking-wider transition-colors ${
                             reviewedDays.has(g.key)
                               ? "text-emerald-400/80 hover:text-emerald-400"
                               : "text-muted-foreground hover:text-foreground"

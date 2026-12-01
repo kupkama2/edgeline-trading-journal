@@ -24,7 +24,7 @@ import {
   Skull,
   Star,
   ThumbsDown,
-  X,
+  Ban,
   Zap,
 } from "lucide-react";
 import { useUpdateTrade, useTrades, prefetchTradeCandles } from "@/lib/data";
@@ -282,7 +282,7 @@ export function ClosedTradeRowV2({
         {!t.tilt && (
           <button
             type="button"
-            className="rounded border border-border/60 px-1 py-0.5 font-mono text-[9px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+            className="rounded border border-border/60 px-1.5 py-1 font-mono text-[11px] sm:px-1 sm:py-0.5 sm:text-[10px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
             onClick={(e) => {
               e.stopPropagation();
               const ids = tiltFromHere(all, t.id);
@@ -527,7 +527,7 @@ export function OpenTradeRowV2({
           Add, Edit and the rest, and a second set on the row was the same
           buttons twice with the ticker between them. */}
       <span
-        className={`flex shrink-0 items-center gap-1 ${
+        className={`flex shrink-0 items-center gap-1.5 sm:gap-1 ${
           expanded
             ? "hidden"
             : "sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
@@ -537,7 +537,7 @@ export function OpenTradeRowV2({
           type="button"
           variant="outline"
           size="sm"
-          className="h-6 px-1.5 text-[10px]"
+          className="h-8 px-2 text-[11px] sm:h-6 sm:px-1.5 sm:text-[10px]"
           onClick={(e) => {
             e.stopPropagation();
             onTake();
@@ -554,7 +554,7 @@ export function OpenTradeRowV2({
           type="button"
           variant="outline"
           size="sm"
-          className="h-6 px-1.5 text-[10px]"
+          className="h-8 px-2 text-[11px] sm:h-6 sm:px-1.5 sm:text-[10px]"
           onClick={(e) => {
             e.stopPropagation();
             onAdd();
@@ -567,7 +567,7 @@ export function OpenTradeRowV2({
           type="button"
           size="icon"
           variant="ghost"
-          className="h-6 w-6 text-muted-foreground hover:text-foreground"
+          className="h-8 w-8 sm:h-6 sm:w-6 text-muted-foreground hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation();
             onEdit();
@@ -581,7 +581,7 @@ export function OpenTradeRowV2({
           type="button"
           size="icon"
           variant="ghost"
-          className="h-6 w-6 text-muted-foreground hover:text-destructive"
+          className="h-8 w-8 sm:h-6 sm:w-6 text-muted-foreground hover:text-destructive"
           onClick={(e) => {
             e.stopPropagation();
             onResolve();
@@ -589,7 +589,7 @@ export function OpenTradeRowV2({
           aria-label="Never became a position"
           data-testid={`button-v2-resolve-${t.id}`}
         >
-          <X className="h-3 w-3" />
+          <Ban className="h-3 w-3" />
         </Button>
       </span>
 

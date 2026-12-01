@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { said } from "@/lib/format";
 
 /**
  * Where a part of the page that threw stops, instead of taking the rest
@@ -53,7 +54,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
 
 /** A read that failed, said so, with a way to ask again: a failed load must not look like an empty journal. */
 export function QueryError({ what, error, onRetry, testId = "query-error" }: { what: string; error: unknown; onRetry: () => void; testId?: string }) {
-  const text = String((error as any)?.message ?? error ?? "").replace(/^\d{3}:\s*/, "").slice(0, 160);
+  const text = said(error).slice(0, 160);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs" role="alert" data-testid={testId}>
       <span className="flex min-w-0 items-center gap-1.5 text-amber-500">

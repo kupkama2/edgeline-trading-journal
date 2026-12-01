@@ -1,3 +1,4 @@
+import { ConfirmButton } from "@/components/confirm-button";
 import { ErrorBoundary, QueryError } from "@/components/error-boundary";
 import { said } from "@/lib/format";
 import { fmtWindow } from "@/lib/format";
@@ -978,18 +979,19 @@ export function TradeBody({
               ? "In the tilt book — click to put it back in the plan"
               : "Mark as tilt: it should not have been taken"
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
             trade.tilt
               ? "border-primary/50 bg-primary/10 text-primary"
               : "border-border text-muted-foreground hover:border-primary/50 hover:text-primary"
           }`}
+          aria-label="Tilt"
           data-testid="button-view-tilt"
         >
           <Skull className="h-3 w-3" />
-          {/* A word only once there is a verdict. Unset, three chips reading
+          {/* A word only once there is a verdict (always on a touch screen, which has no tooltip to say what a skull means). Unset, three chips reading
               "mark tilt · mark well traded · mark scalp" is a sentence about
               what you COULD say taking up more room than the trade. */}
-          {trade.tilt && "tilt"}
+          {(trade.tilt || COARSE) && "tilt"}
         </button>
         {/* The other verdict, on the execution rather than the idea. */}
         {!trade.tilt && (
@@ -1004,15 +1006,16 @@ export function TradeBody({
                 ? "Traded well — click to take it back"
                 : "Mark as traded well: waited for it, sized it, left it alone. Whatever it paid."
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
               trade.wellTraded
                 ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-400"
             }`}
+            aria-label="Traded well"
             data-testid="button-view-well"
           >
             <Star className={`h-3 w-3 ${trade.wellTraded ? "fill-current" : ""}`} />
-            {trade.wellTraded && "well traded"}
+            {(trade.wellTraded || COARSE) && "well traded"}
           </button>
         )}
         <button
@@ -1026,15 +1029,16 @@ export function TradeBody({
               ? "Traded poorly — click to take it back"
               : "Mark as traded poorly: chased it, sized it wrong, managed it badly. Whatever it paid."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
             trade.tradedPoorly
               ? "border-orange-500/50 bg-orange-500/10 text-orange-400"
               : "border-border text-muted-foreground hover:border-orange-500/50 hover:text-orange-400"
           }`}
+          aria-label="Traded poorly"
           data-testid="button-view-poorly"
         >
           <ThumbsDown className={`h-3 w-3 ${trade.tradedPoorly ? "fill-current" : ""}`} />
-          {trade.tradedPoorly && "traded poorly"}
+          {(trade.tradedPoorly || COARSE) && "traded poorly"}
         </button>
         {/*
           Scalp, after the fact.
@@ -1072,15 +1076,16 @@ export function TradeBody({
                 ? "Logged as a scalp — click to read it from its prices instead"
                 : "Treat this as a scalp: a result rather than a set of prices"
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
               trade.scalp
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/40 hover:text-amber-400"
             }`}
+            aria-label="Scalp"
             data-testid="button-view-scalp"
           >
             <Zap className="h-3 w-3" />
-            {trade.scalp && "scalp"}
+            {(trade.scalp || COARSE) && "scalp"}
           </button>
         )}
         {trade.account && (
@@ -1106,7 +1111,7 @@ export function TradeBody({
                 ? "Entered at market: took liquidity (a market order, a stop, or a limit through the book). Click to clear."
                 : "How was it entered? Click to mark it a limit entry; again for market."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
             trade.entryType === "limit"
               ? "border-sky-500/50 bg-sky-500/10 text-sky-400"
               : trade.entryType === "market"
@@ -1329,14 +1334,14 @@ export function TradeBody({
                 hint={m.riskDollars > 0 ? "risked" : "no risk recorded"}
               />
               <Fig
-                label="Best it showed ($)"
+                label="Best while in ($)"
                 value={m.mfeR != null ? fmtR(m.mfeR) : "—"}
                 hint={trade.netMfe != null ? fmtMoney(trade.netMfe) : "double-click to log it"}
                 edit={editable("netMfe", trade.netMfe)}
                 testId="view-mfe"
               />
               <Fig
-                label="Worst it showed ($)"
+                label="Worst while in ($)"
                 value={m.maeR != null ? fmtR(m.maeR) : "—"}
                 hint={trade.netMae != null ? fmtMoney(trade.netMae) : "double-click to log it"}
                 edit={editable("netMae", trade.netMae)}
@@ -1360,7 +1365,7 @@ export function TradeBody({
             hint={tps.length > 1 ? `${tps.length} targets` : undefined}
           />
           <Fig
-            label="Best reach"
+            label="Best while in"
             value={m.mfeR != null ? fmtR(m.mfeR) : "—"}
             /*
              * Both units, rather than the page-wide R/USD switch the stats
@@ -1387,7 +1392,7 @@ export function TradeBody({
             testId="view-mfe"
           />
           <Fig
-            label="Worst dip"
+            label="Worst while in"
             value={m.maeR != null ? fmtR(m.maeR) : "—"}
             hint={
               inDollars(m.maeR) ?? (trade.status === "closed" ? "heat taken" : "heat so far")
@@ -1765,7 +1770,7 @@ export function TradeBody({
                 edit={editable("mae", trade.mae)}
               />
               <Fig
-                label="Kept going your way"
+                label="After exit"
                 icon="ranAfter"
                 value={trade.postExitPeak != null ? num(trade.postExitPeak) : "—"}
                 hint={trade.direction === "short" ? "lowest after you left" : "highest after you left"}
@@ -1924,17 +1929,15 @@ export function TradeBody({
                         })}
                         {f.note ? ` · ${f.note}` : ""}
                       </span>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="ml-auto h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
-                        onClick={() => deleteFill.mutate(f.id, { onError: failed("Fill delete") })}
+                      <ConfirmButton
+                        className="ml-auto"
+                        onConfirm={() => deleteFill.mutate(f.id, { onError: failed("Fill delete") })}
                         disabled={deleteFill.isPending}
-                        aria-label="Remove this fill"
-                        data-testid={`button-view-delete-fill-${f.id}`}
+                        label="Remove this fill"
+                        testId={`button-view-delete-fill-${f.id}`}
                       >
                         <Trash2 className="h-3 w-3" />
-                      </Button>
+                      </ConfirmButton>
                     </li>
                   ))}
               </ul>
@@ -1942,7 +1945,7 @@ export function TradeBody({
               <p className="mt-2 font-mono text-[11px] text-muted-foreground" data-testid="view-ledger">
                 avg entry {num(led.avgEntry)}
                 {trade.status === "open" && ` · ${maskIfQuote(trade.sizeUnit, num(led.openQty))} still on`} ·{" "}
-                {fmtMoney(led.realizedPnL)} banked before the close
+                {fmtMoney(led.realizedPnL)} booked{trade.status === "open" ? " so far" : " before the close"}
               </p>
 
             </>
