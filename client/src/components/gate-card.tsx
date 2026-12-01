@@ -1,3 +1,4 @@
+import { fmtR } from "@shared/metrics";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -225,7 +226,6 @@ export function GateStatsCard({ trades }: { trades: TradeWithTags[] }) {
     () => gateReport(prefs.gate.questions, trades.map((t) => ({ gate: t.gate, status: t.status, r: computeMetrics(t).actualR }))),
     [trades, prefs.gate.questions],
   );
-  const fmtR = (r: number | null) => (r == null ? "—" : `${r >= 0 ? "+" : ""}${r.toFixed(2)}R`);
   if (report.passed.n + report.failed.n + report.signals.n === 0) return null;
   return (
     <Card className="border-card-border bg-card p-4 sm:p-5" data-testid="card-gate-stats">
@@ -311,7 +311,7 @@ export function GateSettingsCard() {
     <button
       type="button"
       onClick={() => edit({ [k]: !g[k] } as Partial<GateSettings>)}
-      className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${g[k] ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+      className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${g[k] ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-border text-muted-foreground hover:border-loss/40 hover:text-foreground"}`}
       title={says}
       data-testid={`button-gate-${k}`}
     >
@@ -371,7 +371,3 @@ export function GateSettingsCard() {
   );
 }
 
-/** A trade's gate, read for a row or a page. */
-export function gateOf(t: { gate?: string | null }): GateRecord | null {
-  return parseGate(t.gate);
-}

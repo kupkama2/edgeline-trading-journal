@@ -282,7 +282,7 @@ export function WeeklyReviewCard({
                   <span className="truncate font-mono text-xs font-semibold">{t.symbol}</span>
                   <span
                     className={`shrink-0 text-[10px] uppercase ${
-                      t.direction === "long" ? "text-emerald-400" : "text-primary"
+                      t.direction === "long" ? "text-emerald-400" : "text-loss"
                     }`}
                   >
                     {t.direction}
@@ -290,7 +290,7 @@ export function WeeklyReviewCard({
                 </div>
                 <p
                   className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
-                    r >= 0 ? "text-emerald-400" : "text-primary"
+                    r >= 0 ? "text-emerald-400" : "text-loss"
                   }`}
                 >
                   {fmtR(r)}

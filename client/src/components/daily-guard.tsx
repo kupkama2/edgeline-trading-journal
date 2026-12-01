@@ -353,7 +353,7 @@ function Stat({
       <p
         data-testid={testId}
         className={`font-mono text-sm font-bold ${
-          tone === "up" ? "text-emerald-400" : tone === "down" ? "text-primary" : "text-foreground"
+          tone === "up" ? "text-emerald-400" : tone === "down" ? "text-loss" : "text-foreground"
         }`}
       >
         {value}

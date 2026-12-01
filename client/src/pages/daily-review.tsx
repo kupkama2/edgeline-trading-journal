@@ -158,7 +158,7 @@ export default function DailyReview() {
       </Card>
 
       {/* Say it once for the whole day; it is filed onto the trades below. */}
-      {p.trades.length > 0 && <DayDebrief day={p.key} trades={p.trades} />}
+      {p.trades.length > 0 && <DayDebrief key={p.key} day={p.key} trades={p.trades} />}
 
       {p.trades.length === 0 ? (
         <Card className="border-card-border bg-card p-6 text-center">

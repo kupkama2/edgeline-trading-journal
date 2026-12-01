@@ -288,7 +288,7 @@ export default function Daily() {
                           m.tone === "good"
                             ? "text-emerald-400"
                             : m.tone === "bad"
-                              ? "text-primary"
+                              ? "text-loss"
                               : "text-foreground"
                         }`}
                       >

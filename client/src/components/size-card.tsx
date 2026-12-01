@@ -143,7 +143,7 @@ function Row({
       <td className="py-1.5 text-right font-mono tabular-nums">{Math.round(b.winRate * 100)}%</td>
       <td
         className={`py-1.5 text-right font-mono tabular-nums font-semibold ${
-          good ? "text-emerald-400" : "text-primary"
+          good ? "text-emerald-400" : "text-loss"
         }`}
         data-testid={`size-bucket-${b.index}-r`}
       >
@@ -159,7 +159,7 @@ function Row({
       </td>
       <td
         className={`py-1.5 text-right font-mono tabular-nums ${
-          b.totalPnL >= 0 ? "text-emerald-400/80" : "text-primary/80"
+          b.totalPnL >= 0 ? "text-emerald-400/80" : "text-loss/80"
         }`}
       >
         {fmtMoney(b.totalPnL)}
@@ -178,11 +178,11 @@ function ErrorBar({ b, scale }: { b: SizeBucket; scale: number }) {
     <div className="relative mt-1 h-1.5 w-full max-w-[13rem] rounded-full bg-secondary/50">
       <div className="absolute inset-y-0 left-1/2 w-px bg-border" />
       <div
-        className={`absolute inset-y-0 rounded-full ${good ? "bg-emerald-500/50" : "bg-primary/50"}`}
+        className={`absolute inset-y-0 rounded-full ${good ? "bg-emerald-500/50" : "bg-loss/50"}`}
         style={{ left: `${Math.min(lo, hi)}%`, width: `${Math.max(1.5, Math.abs(hi - lo))}%` }}
       />
       <div
-        className={`absolute inset-y-[-2px] w-px ${good ? "bg-emerald-400" : "bg-primary"}`}
+        className={`absolute inset-y-[-2px] w-px ${good ? "bg-emerald-400" : "bg-loss"}`}
         style={{ left: `${Math.max(0, Math.min(100, pct(b.expectancy.mean)))}%` }}
       />
     </div>
@@ -278,7 +278,7 @@ function FlatSized({
         </span>
         <span
           className={`ml-auto font-mono text-xs font-semibold ${
-            cost ? "text-primary" : "text-emerald-400"
+            cost ? "text-loss" : "text-emerald-400"
           }`}
           data-testid="size-flat-delta"
         >

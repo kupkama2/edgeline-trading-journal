@@ -140,7 +140,7 @@ describe("formatting small numbers", () => {
     // 3,000 units of a $0.0065 token moving 0.0011 settles for ~$3.30, and
     // whole-dollar rounding threw most of that away.
     expect(fmtMoney(3.3)).toBe("+$3.30");
-    expect(fmtMoney(-0.42)).toBe("-$0.42");
+    expect(fmtMoney(-0.42)).toBe("−$0.42");
     // Above the noise floor the cents stop earning their space.
     expect(fmtMoney(12000)).toBe("+$12,000");
     expect(fmtMoney(0)).toBe("$0.00");

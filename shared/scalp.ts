@@ -17,7 +17,7 @@
  * being typed the wrong way round; anything else is caught by the line of
  * plain English the form shows before you commit.
  */
-import { fmtAmount, fmtMoney } from "./metrics";
+import { fmtAmount, fmtMoney, fmtR } from "./metrics";
 
 export interface ScalpDraft {
   symbol: string;
@@ -134,6 +134,6 @@ export function describeScalp(s: ScalpDraft): string {
   const head = `${s.symbol}${s.direction === "short" ? " short" : ""} ${fmtMoney(s.netPnl)}`;
   if (s.riskAmount == null) return `${head}, no risk set, so money only`;
   const from = s.riskFrom === "default" ? " (your default)" : "";
-  const rTxt = r == null ? "" : `, so ${r > 0 ? "+" : ""}${r.toFixed(2)}R`;
+  const rTxt = r == null ? "" : `, so ${fmtR(r)}`;
   return `${head}, risked ${fmtAmount(s.riskAmount)}${from}${rTxt}`;
 }

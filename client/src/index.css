@@ -27,6 +27,9 @@
   --popover-foreground: 220 25% 10%;
   --popover-border: 220 12% 88%;
   --primary: 6 78% 50%;
+  /* A gain and a loss, the same in every theme: the accent changes with the theme, what red means does not. */
+  --gain: 161 94% 30%;
+  --loss: 6 78% 50%;
   --primary-foreground: 0 0% 98%;
   --secondary: 220 12% 91%;
   --secondary-foreground: 220 25% 10%;
@@ -125,6 +128,8 @@
   --popover-foreground: 210 16% 92%;
   --popover-border: 220 12% 18%;
   --primary: 6 85% 57%;
+  --gain: 158 64% 52%;
+  --loss: 6 85% 57%;
   --primary-foreground: 0 0% 99%;
   --secondary: 220 12% 16%;
   --secondary-foreground: 210 16% 92%;

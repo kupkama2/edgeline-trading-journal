@@ -1,3 +1,4 @@
+import { fmtR } from "@shared/metrics";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -310,7 +311,7 @@ export function PathBands({
   const rTag = (p: number) => {
     if (!axis.inR) return "";
     const r = axis.of(p);
-    return ` ${r > 0 ? "+" : ""}${r.toFixed(2)}R`;
+    return ` ${fmtR(r)}`;
   };
 
   const band = (

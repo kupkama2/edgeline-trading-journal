@@ -701,20 +701,6 @@ export async function readStaleNotes(window?: { from: string; to: string }) {
   return json as { ok: boolean; read: number; failed: number; left: number };
 }
 
-/** "What happened", read into the close form's fields. Null when it could not be read. */
-export async function readCloseNote(
-  text: string,
-  context: ReadCloseRequest["context"],
-): Promise<CloseRead | null> {
-  try {
-    const res = await apiRequest("POST", "/api/read-close", { text, context });
-    const json = await res.json();
-    return json?.ok && json.read ? (json.read as CloseRead) : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function analyzeRationale(text: string): Promise<string[]> {
   try {
     const res = await apiRequest("POST", "/api/analyze-rationale", { text });

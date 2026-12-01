@@ -514,9 +514,16 @@ export function getPrestige(count: number) {
   return { tier: PRESTIGE_TIERS[idx], level, prestigeNum: idx };
 }
 
+/**
+ * The one minus sign every figure is written with: the real one (U+2212),
+ * as wide as the plus it sits in a column with. A hyphen in one cell and a
+ * minus in the next made "−1.25R -$310" out of a single line.
+ */
+export const MINUS = "−";
+
 export function fmtR(v: number | null | undefined, digits = 2): string {
   if (v == null || !isFinite(v)) return "—";
-  return `${v >= 0 ? "+" : ""}${v.toFixed(digits)}R`;
+  return `${v >= 0 ? "+" : MINUS}${Math.abs(v).toFixed(digits)}R`;
 }
 
 export function fmtMoney(v: number | null | undefined): string {
@@ -526,7 +533,7 @@ export function fmtMoney(v: number | null | undefined): string {
   const masked = maskAmount();
   if (masked) return masked;
   if (v == null || !isFinite(v)) return "—";
-  const sign = v < 0 ? "-" : v > 0 ? "+" : "";
+  const sign = v < 0 ? MINUS : v > 0 ? "+" : "";
   return `${sign}${fmtAmount(v)}`;
 }
 

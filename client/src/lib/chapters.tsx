@@ -71,16 +71,6 @@ export function useStartChapter() {
   });
 }
 
-export function useUpdateChapter() {
-  return useMutation({
-    mutationFn: async (v: { id: number } & InsertChapter) => {
-      const { id, ...patch } = v;
-      return (await apiRequest("PATCH", `/api/chapters/${id}`, patch)).json() as Promise<Chapter>;
-    },
-    onSuccess: invalidate,
-  });
-}
-
 export function useDeleteChapter() {
   return useMutation({
     mutationFn: async (id: number) => {
