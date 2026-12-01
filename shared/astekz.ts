@@ -48,6 +48,8 @@ export interface AstekzHolding {
   priceUsd: number;
   /** Where the price came from: "CoinGecko", an exchange through it, "Fixed cash", or the page's own typed figure. */
   priceFrom: string;
+  /** The CoinGecko id the page prices it by, when it names one: what a price history is asked for under. */
+  coinId?: string;
   valueUsd: number;
   /** Share of the whole portfolio, in percent. */
   weight: number;
@@ -210,7 +212,8 @@ export function valueAstekz(config: AstekzConfig, prices: Map<string, number>, a
     if (priceUsd == null && h.cash) [priceUsd, priceFrom] = [1, "Fixed cash"];
     if (priceUsd == null) throw new AstekzUnreadable(`No price could be found for ${h.ticker}.`);
     const valueUsd = priceUsd * h.qty;
-    return { ticker: h.ticker, name: h.name, qty: h.qty, costUsd: h.costUsd, cash: h.cash, priceUsd, priceFrom, valueUsd, weight: 0, pnlUsd: valueUsd - h.costUsd, pnlPct: h.costUsd > 0 ? (valueUsd / h.costUsd - 1) * 100 : null };
+    const coinId = h.sources.find((s) => s.kind === "coingecko" && s.id)?.id ?? h.sources.find((s) => s.coinId)?.coinId;
+    return { ticker: h.ticker, name: h.name, qty: h.qty, costUsd: h.costUsd, cash: h.cash, priceUsd, priceFrom, ...(coinId ? { coinId } : {}), valueUsd, weight: 0, pnlUsd: valueUsd - h.costUsd, pnlPct: h.costUsd > 0 ? (valueUsd / h.costUsd - 1) * 100 : null };
   });
   const totalUsd = rows.reduce((s, r) => s + r.valueUsd, 0);
   const costUsd = rows.reduce((s, r) => s + r.costUsd, 0);
@@ -237,7 +240,7 @@ export interface AstekzChange {
   since: string;
   bought: { ticker: string; name: string; qty: number; valueUsd: number }[];
   sold: { ticker: string; name: string; qty: number; valueUsd: number }[];
-  resized: { ticker: string; name: string; from: number; to: number; pct: number }[];
+  resized: { ticker: string; name: string; from: number; to: number; pct: number; valueUsd?: number }[];
   /** How much cash moved, in dollars; zero when it did not. */
   cashDelta: number;
 }
@@ -253,7 +256,7 @@ export function diffAstekz(prev: { day: string; snap: AstekzSnapshot }, next: { 
   N.forEach((h, k) => {
     const q = P.get(k);
     if (!q) c.bought.push({ ticker: h.ticker, name: h.name, qty: h.qty, valueUsd: h.valueUsd });
-    else if (q.qty > 0 && Math.abs(h.qty - q.qty) / q.qty > RESIZE_MIN) c.resized.push({ ticker: h.ticker, name: h.name, from: q.qty, to: h.qty, pct: (h.qty / q.qty - 1) * 100 });
+    else if (q.qty > 0 && Math.abs(h.qty - q.qty) / q.qty > RESIZE_MIN) c.resized.push({ ticker: h.ticker, name: h.name, from: q.qty, to: h.qty, pct: (h.qty / q.qty - 1) * 100, valueUsd: h.valueUsd });
   });
   P.forEach((q, k) => {
     if (!N.has(k)) c.sold.push({ ticker: q.ticker, name: q.name, qty: q.qty, valueUsd: q.valueUsd });

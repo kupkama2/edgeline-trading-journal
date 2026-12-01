@@ -176,6 +176,26 @@ describe("what the venue's answer does to the trade", () => {
   const filled = { status: "FILLED", avgPrice: 79990, executedQty: 0.05, updateTime: 1 };
   const open = { status: "open", entryPrice: 79990, size: 0.05, fees: 0.1, direction: "long" };
 
+  it("keeps the entry on record when its first leg has aged out of the window: the legs still shown are not the whole entry", () => {
+    const DAY = 86400_000;
+    const entered = Date.UTC(2026, 10, 1, 9, 0);
+    // Filled 0.5 @100 and, two hours later, 0.5 @102: size 1 at 101. A week on, only the second leg is still returned.
+    const held = { status: "open", entryPrice: 101, size: 1, fees: 0.2, direction: "long", entryTime: new Date(entered).toISOString() };
+    const r1: TerminalRef = { ...ref, qty: 1 };
+    const late = { tid: 9001, orderId: 1, price: 102, qty: 0.5, time: entered + 2 * 3600_000, commission: 0.1, commissionUsd: true, realizedPnl: 0 };
+    const still = reconcilePatch(held, r1, { entry: { status: "FILLED", avgPrice: 102, executedQty: 0.5, updateTime: late.time }, fills: [late], positionAmt: 1, openOrderIds: [2] });
+    expect(still.patch?.size).toBeUndefined();
+    expect(still.patch?.entryPrice).toBeUndefined();
+    // And the close of the whole 1 closes it, where half the size on record would have left a take and an open trade.
+    const out = { tid: 9002, orderId: 9, price: 120, qty: 1, time: entered + 9 * DAY, commission: 0.1, commissionUsd: true, realizedPnl: 0 };
+    const closed = reconcilePatch(held, r1, { entry: null, fills: [late, out], positionAmt: 0, openOrderIds: [] });
+    expect(closed.patch).toMatchObject({ status: "closed", exitPrice: 120 });
+    expect(closed.partials).toEqual([]);
+    // With every leg in the window the entry still follows the fills.
+    const early = { ...late, tid: 9000, price: 100, time: entered };
+    expect(reconcilePatch({ ...held, entryPrice: 100, size: 0.5 }, r1, { entry: { status: "FILLED", avgPrice: 101, executedQty: 1, updateTime: late.time }, fills: [early, late], positionAmt: 1, openOrderIds: [2] }).patch).toMatchObject({ size: 1, entryPrice: 101 });
+  });
+
   it("leaves a resting limit alone until it fills, then opens the trade at the fill", () => {
     const pending = { status: "pending", entryPrice: 80000, size: 0.05, fees: null };
     expect(reconcilePatch(pending, ref, { entry: { status: "NEW", avgPrice: 0, executedQty: 0, updateTime: 0 }, fills: [], positionAmt: 0, openOrderIds: [1, 2, 3] }).patch).toBeNull();

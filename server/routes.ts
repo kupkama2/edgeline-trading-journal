@@ -53,6 +53,7 @@ import { syncBinance, verifyKey, verifyTradingKey } from "./binance-account";
 import { registerTerminalRoutes } from "./terminal";
 import { trackUser } from "./tracker";
 import { notify, subscribe } from "./events";
+import { chartsWanted } from "./chart-warm";
 import { registerScreenerRoutes } from "./screener-routes";
 import { registerPortfolioRoutes } from "./portfolio";
 import { registerSigilRoutes } from "./sigil";
@@ -357,7 +358,9 @@ const importBodySchema = z.object({
         entryTime: z.string().nullable().optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    // What a pasted statement or a screenshot holds; the CSV import, for whole histories, has its own and larger cap.
+    .max(500),
 });
 
 /**
@@ -613,6 +616,10 @@ export async function registerRoutes(
 
   /* ------------------------------- trades ------------------------------- */
   app.get("/api/trades", async (req, res) => {
+    // The journal being read is the cue for its charts: warmed for the people who are here (server/chart-warm.ts).
+    if (req.userId != null) chartsWanted(req.userId);
+    // Revalidated, never reused blind: the framework tags the reply, and a journal that has not changed since a tab last asked is answered with a 304 and no body.
+    res.setHeader("Cache-Control", "private, no-cache");
     res.json(await store(req).listTrades());
   });
 
@@ -647,6 +654,8 @@ export async function registerRoutes(
   /** The page told when the record changes (server/events.ts). */
   app.get("/api/events", (req, res) => {
     if (!req.userId) return res.status(401).json({ message: "No account on request" });
+    // Nothing in the demo journal changes, and every visitor shares its one account: no stream, and a 204 tells the page not to ask again.
+    if ((req as any).session?.demo === true) return res.status(204).end();
     subscribe(req.userId, res);
   });
 
@@ -676,7 +685,7 @@ export async function registerRoutes(
     const body = parsed.data.trade;
     const typed = (body.contract || body.symbol).trim().toUpperCase();
     const isContract = Boolean(contractFor(typed)) || looksLikeFuturesContract(typed);
-    const remembered = lastPointValueFor(typed, await store(req).listTrades());
+    const remembered = lastPointValueFor(typed, await store(req).pointValueHistory());
     /*
      * A crypto pair collapses to the coin. "LTC/USDT" off a screenshot,
      * "LTCUSDT.P" off a TradingView title and "LTC" typed by hand are one

@@ -41,7 +41,7 @@ function Row({
   if (na) {
     return (
       <div className="flex items-center gap-2" data-testid={`${testPrefix}-${axis}-na`}>
-        <span className="w-20 shrink-0 text-[11px] text-muted-foreground/60">
+        <span className="w-20 shrink-0 text-[11px] text-muted-foreground">
           {AXIS_LABELS[axis]}
         </span>
         <span className="flex-1 rounded-md border border-dashed border-border/60 px-2 py-1.5 text-[11px] text-muted-foreground/70">

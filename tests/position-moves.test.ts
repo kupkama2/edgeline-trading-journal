@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { astekzUpdates, howText, moveEvents, positionMoves, sigilUpdates, type MoveUpdate } from "../shared/position-moves";
 
 const u = (date: string, x: Partial<MoveUpdate>): MoveUpdate => ({ date, opened: [], closed: [], resized: [], ...x });
+import { barsFromCloses, llamaKeyOf } from "../shared/followed-series";
+
 const pos = (key: string, amount: number, valueUsd: number | null = null) => ({ key, name: key, symbol: key, amount, valueUsd });
 const size = (key: string, from: number, to: number) => ({ key, name: key, symbol: key, from, to, valueUsd: null });
 
@@ -72,5 +74,64 @@ describe("the two sources", () => {
     const ups = astekzUpdates([{ date: "2026-11-03", since: "2026-11-02", bought: [{ ticker: "HYPE", name: "Hyperliquid", qty: 10, valueUsd: 330 }], sold: [{ ticker: "BTC", name: "Bitcoin", qty: 0.1, valueUsd: 6000 }], resized: [{ ticker: "PEARL", name: "Pearl", from: 100, to: 60, pct: -40 }], cashDelta: 0 }]);
     expect(moveEvents("astekz", ups).map((e) => `${e.kind} ${e.symbol}`)).toEqual(["closed BTC", "opened HYPE"]);
     expect(positionMoves(ups).find((p) => p.symbol === "PEARL")).toMatchObject({ state: "exiting", runPct: 40 });
+  });
+});
+
+describe("the average entry and exit, from the days the changes were seen", () => {
+  const sized = (key: string, from: number, to: number, valueUsd: number) => ({ key, name: key, symbol: key, from, to, valueUsd });
+  it("weights every buy by the amount it added, and every sale by the amount it took off", () => {
+    // Opened 100 at 5.00, added 50 at 6.00 (150 worth 900), cut 75 at 8.00 (75 left worth 600), closed 75 at 10.00.
+    const [p] = positionMoves([
+      u("2026-11-01", { opened: [pos("AAA", 100, 500)] }),
+      u("2026-11-03", { resized: [sized("AAA", 100, 150, 900)] }),
+      u("2026-11-05", { resized: [sized("AAA", 150, 75, 600)] }),
+      u("2026-11-08", { closed: [pos("AAA", 75, 750)] }),
+    ]);
+    expect(p.steps.map((s) => s.price)).toEqual([5, 6, 8, 10]);
+    expect(p.avgEntry).toBeCloseTo((100 * 5 + 50 * 6) / 150, 9);
+    expect(p.avgExit).toBeCloseTo((75 * 8 + 75 * 10) / 150, 9);
+    expect(p.entryWhole).toBe(true);
+  });
+
+  it("says when the position was held before the record starts, so only the adds are in the average", () => {
+    const [p] = positionMoves([u("2026-11-03", { resized: [sized("OLD", 100, 150, 900)] })]);
+    expect(p).toMatchObject({ avgEntry: 6, entryWhole: false, avgExit: null });
+  });
+
+  it("has no average where the source gave no value", () => {
+    const [p] = positionMoves([u("2026-11-01", { opened: [pos("NIL", 10)] })]);
+    expect(p.avgEntry).toBeNull();
+  });
+});
+
+describe("what a price history is asked for under", () => {
+  it("a contract on a chain the history knows, a CoinGecko id, or the id in the asset's link", () => {
+    expect(llamaKeyOf({ slug: "sol", ca: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" })).toBe("solana:JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN");
+    expect(llamaKeyOf({ coinId: "pearl" })).toBe("coingecko:pearl");
+    expect(llamaKeyOf({ slug: null, ca: null, link: "https://www.coingecko.com/en/coins/aleo" })).toBe("coingecko:aleo");
+  });
+  it("nothing for a chain it does not cover, a private holding, or anything that is not an id", () => {
+    expect(llamaKeyOf({ slug: "robinhood", ca: "0xE0514A254B465C8c804F77230FB1059f84b21E18" })).toBeNull();
+    expect(llamaKeyOf({ slug: null, ca: null, link: null })).toBeNull();
+    expect(llamaKeyOf({ coinId: "../../etc" })).toBeNull();
+    expect(llamaKeyOf({ slug: "eth", ca: "0x123/../x" })).toBeNull();
+  });
+});
+
+describe("daily bars from daily closes", () => {
+  it("opens each day where the day before closed, one bar a day, with no wick it cannot know", () => {
+    const D = 86400_000;
+    const bars = barsFromCloses([
+      { t: 10 * D + 5, price: 100 },
+      { t: 11 * D + 9, price: 110 },
+      // Two readings on one day: the later one is the close.
+      { t: 12 * D + 1, price: 90 },
+      { t: 12 * D + 7, price: 95 },
+    ]);
+    expect(bars).toEqual([
+      { t: 10 * D, o: 100, h: 100, l: 100, c: 100 },
+      { t: 11 * D, o: 100, h: 110, l: 100, c: 110 },
+      { t: 12 * D, o: 110, h: 110, l: 95, c: 95 },
+    ]);
   });
 });

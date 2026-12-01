@@ -1,5 +1,6 @@
+import { QueryError } from "@/components/error-boundary";
 import { TrackedGateBanner } from "@/components/gate-card";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useCloseCardPaste } from "@/lib/close-paste";
 import { saysAnythingAboutClose, type CloseCard } from "@shared/close-card";
 import { useToast } from "@/hooks/use-toast";
@@ -37,16 +38,14 @@ import { dayKey } from "@shared/review";
 import { ReviewDebtBanner, ReviewGate, useReviewPressure } from "@/components/review-debt";
 import { Spark } from "@/components/scorecard-card";
 import { StyleSwitcher } from "@/components/style-switcher";
-import { ImportTradesDialog } from "@/components/import-trades";
 import { MissedTradeDialog } from "@/components/missed-trade";
-import { FillDialog } from "@/components/fill-dialog";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import type { ImportCandidate } from "@shared/import-parse";
 import { NewTradeCard } from "@/components/new-trade-card";
 import { ClosedTradeRowV2, OpenTradeRowV2 } from "@/components/trade-rows-v2";
 import { splitOpen, type ManagedWhy } from "@shared/managed";
-import { TradeBody } from "@/pages/trade-view";
-import { TradeEditor } from "@/components/trade-dialogs";
+// Opened, not landed on: these arrive when asked for (lib/lazy-parts.tsx).
+import { FillDialog, ImportTradesDialog, PartFallback, TradeBody, TradeEditor } from "@/lib/lazy-parts";
 import { PendingTradeRow } from "@/components/trade-rows";
 import { OwedCard } from "@/components/owed-card";
 import { HealthCard } from "@/components/health-card";
@@ -129,7 +128,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         <Fig
           label="today"
           value={s.total ? fmtMoney(s.pnl) : "—"}
-          tone={!s.total ? "text-muted-foreground" : s.pnl >= 0 ? "text-emerald-400" : "text-primary"}
+          tone={!s.total ? "text-muted-foreground" : s.pnl >= 0 ? "text-emerald-400" : "text-loss"}
           testId="fig-today"
         />
         <Fig
@@ -140,13 +139,13 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         <Fig
           label="net R"
           value={card.count ? fmtR(card.totalR) : "—"}
-          tone={card.totalR >= 0 ? "text-emerald-400" : "text-primary"}
+          tone={!card.count ? "text-muted-foreground" : card.totalR >= 0 ? "text-emerald-400" : "text-loss"}
           testId="fig-total-r"
         />
         <Fig
           label="net"
           value={card.count ? fmtMoney(card.totalPnL) : "—"}
-          tone={card.totalPnL >= 0 ? "text-emerald-400" : "text-primary"}
+          tone={!card.count ? "text-muted-foreground" : card.totalPnL >= 0 ? "text-emerald-400" : "text-loss"}
           testId="fig-total-pnl"
         />
         <Fig
@@ -157,7 +156,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         <Fig
           label="per trade"
           value={card.measured ? fmtR(card.expectancyR) : "—"}
-          tone={card.expectancyR >= 0 ? "text-emerald-400" : "text-primary"}
+          tone={!card.measured ? "text-muted-foreground" : card.expectancyR >= 0 ? "text-emerald-400" : "text-loss"}
           testId="fig-expectancy"
         />
       </div>
@@ -172,12 +171,12 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         </div>
       )}
       <div className="mt-3 flex items-center justify-between border-t border-border/50 pt-2">
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-[11px] text-muted-foreground">
           {card.count} closed{card.unmeasured > 0 ? ` · ${card.unmeasured} without a stop, so no R` : ""}
         </span>
         <Link
           href="/stats"
-          className="text-[10px] text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+          className="text-[11px] text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground hover:underline"
           data-testid="link-full-scorecard"
         >
           the working →
@@ -281,7 +280,9 @@ function AttentionRow({
 /* ================================ page ================================ */
 
 export default function JournalV2() {
-  const { data: trades, isLoading } = useTrades();
+  const { data: trades, isLoading, isError, error, refetch } = useTrades();
+  // Failed with nothing to show: said so, with a way to ask again. "Nothing open" would be a different, and wrong, statement.
+  const loadFailed = isError && !trades;
   const { data: accountSettings = [] } = useAccountSettings();
   const feeAccounts = new Set(
     accountSettings
@@ -380,6 +381,9 @@ export default function JournalV2() {
       const el = e.target as Element | null;
       if (!el?.closest) return;
       if (el.closest(`[data-trade-open="${openId}"]`) || el.closest(OVERLAY)) return;
+      // Mid-sentence in the trade's own note or a figure: a stray tap outside must not fold it away with the words in it.
+      const typing = document.activeElement as HTMLElement | null;
+      if (typing && (typing.tagName === "TEXTAREA" || typing.tagName === "INPUT") && typing.closest(`[data-trade-open="${openId}"]`)) return;
       setOpenId(null);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -484,6 +488,7 @@ export default function JournalV2() {
         {/* No header of its own: TradeBody's is the sticky one and carries
             the way out. A bar here as well put the ticker on screen three
             times — row, bar, header — with two sets of the same buttons. */}
+        <Suspense fallback={<PartFallback />}>
         {editingId === t.id ? (
           /* Cancel returns to the trade rather than closing the panel, which
              is the right destination: you came from the trade. */
@@ -509,6 +514,7 @@ export default function JournalV2() {
             }}
           />
         )}
+        </Suspense>
       </div>
     );
 
@@ -617,10 +623,11 @@ export default function JournalV2() {
               {exposure.trades > 0 && (
                 <>
                   {" · "}
-                  <span className="text-primary" data-testid="open-risk-r">
-                    −{exposure.r.toFixed(2)}R
+                  {/* Amber, not the loss colour: this is what the stops would cost, not money lost. */}
+                  <span className="font-semibold text-amber-500" data-testid="open-risk-r">
+                    {fmtR(-exposure.r)}
                   </span>{" "}
-                  <span className="text-primary" data-testid="open-risk-dollars">
+                  <span className="font-semibold text-amber-500" data-testid="open-risk-dollars">
                     {fmtMoney(-exposure.dollars)}
                   </span>{" "}
                   at risk
@@ -636,6 +643,8 @@ export default function JournalV2() {
           </div>
           {isLoading ? (
             <Skeleton className="h-10 w-full" />
+          ) : loadFailed ? (
+            <QueryError what="Your trades" error={error} onRetry={() => void refetch()} testId="journal-load-error" />
           ) : open.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>
           ) : (
@@ -708,7 +717,7 @@ export default function JournalV2() {
         </div>
 
         {showClosed &&
-          (closed.length === 0 ? (
+          (loadFailed ? null : closed.length === 0 ? (
             <p className="px-3 py-2 text-xs text-muted-foreground">Nothing closed yet.</p>
           ) : (
             <>
@@ -725,12 +734,12 @@ export default function JournalV2() {
                       </span>
                       <span className="ml-auto flex items-baseline gap-2 font-mono text-[11px] tabular-nums">
                         {g.r != null && (
-                          <span className={g.r >= 0 ? "text-emerald-400/80" : "text-primary/80"}>
+                          <span className={g.r >= 0 ? "text-emerald-400/80" : "text-loss/80"}>
                             {fmtR(g.r)}
                           </span>
                         )}
                         <span
-                          className={`font-semibold ${g.pnl >= 0 ? "text-emerald-400" : "text-primary"}`}
+                          className={`font-semibold ${g.pnl >= 0 ? "text-emerald-400" : "text-loss"}`}
                           data-testid={`day-pnl-${g.key}`}
                         >
                           {fmtMoney(g.pnl)}
@@ -741,7 +750,7 @@ export default function JournalV2() {
                           type="button"
                           onClick={() => navigate(`/review/day/${g.key}`)}
                           title="Go over this day's trades"
-                          className={`rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wider transition-colors ${
+                          className={`rounded px-2.5 py-1.5 text-[11px] sm:px-1.5 sm:py-0.5 sm:text-[10px] uppercase tracking-wider transition-colors ${
                             reviewedDays.has(g.key)
                               ? "text-emerald-400/80 hover:text-emerald-400"
                               : "text-muted-foreground hover:text-foreground"

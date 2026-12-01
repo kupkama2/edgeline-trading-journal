@@ -93,4 +93,12 @@ describe("edge score", () => {
     expect(s.previous).not.toBeNull();
     expect(s.score!).toBeGreaterThan(s.previous!);
   });
+
+  it("does not count a stop obeyed to the tick as a loss let run, when fees push it past 1R net", () => {
+    // Stopped exactly at the stop: -1R before costs. Fees worth 0.45R on top.
+    const obeyed = Array.from({ length: 20 }, (_, i) => t(i + 2, i % 2 ? -1 : 2, i % 2 ? { fees: 45 } : {}));
+    const s = edgeScore(obeyed, { now: NOW });
+    expect(part(s, "losses").detail).toMatch(/stayed near the 1R planned/);
+    expect(part(s, "losses").score).toBe(100);
+  });
 });

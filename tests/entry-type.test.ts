@@ -124,4 +124,22 @@ describe("limit against market", () => {
     ]);
     expect(e).toMatchObject({ unfilled: 3, unfilledResolved: 2, unfilledWouldHaveWon: 1 });
   });
+
+  it("closes a trade with takes logged by hand at the last leg out, and leaves its size to the ledger", () => {
+    // Long 2 @100; a take of 1 @110 was logged by hand; the venue then closes the last 1 @120.
+    const fills = parseUserFills([
+      { coin: "SOL", px: "100", sz: "2", side: "B", time: 1000, startPosition: "0", dir: "Open Long", closedPnl: "0", fee: "0.1", tid: 51, oid: 9, crossed: true },
+      { coin: "SOL", px: "110", sz: "1", side: "A", time: 2000, startPosition: "2", dir: "Close Long", closedPnl: "10", fee: "0.1", tid: 52, oid: 10, crossed: true },
+      { coin: "SOL", px: "120", sz: "1", side: "A", time: 3000, startPosition: "1", dir: "Close Long", closedPnl: "20", fee: "0.1", tid: 53, oid: 11, crossed: true },
+    ]);
+    const [v] = tradesFromFills(fills, "hl").trades;
+    const levels = { initialStop: null, initialTarget: null };
+    const withTake = trade({ status: "open", size: 2, entryPrice: 100, exitPrice: null, exitTime: null, externalId: v.externalId, fills: [{ id: 1, tradeId: 1, kind: "partial", price: 110, size: 1, time: new Date(2000).toISOString(), note: null }] });
+    const patch = closingPatch(withTake, v, levels)!;
+    // 115, the average of both legs, would settle the last unit at 115 on top of the take: 25 where 30 was made.
+    expect(patch).toMatchObject({ status: "closed", exitPrice: 120 });
+    expect(patch.size).toBeUndefined();
+    // Without a ledger the average is the exit, as before.
+    expect(closingPatch(trade({ status: "open", size: 2, entryPrice: 100, exitPrice: null, exitTime: null, externalId: v.externalId }), v, levels)).toMatchObject({ exitPrice: 115, size: 2 });
+  });
 });

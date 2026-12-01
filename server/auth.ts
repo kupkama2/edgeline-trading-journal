@@ -71,6 +71,15 @@ export function authConfigError(env: NodeJS.ProcessEnv): string | null {
   if (!env.OWNER_EMAIL?.trim() && !env.ALLOWED_EMAILS?.trim()) {
     return "OWNER_EMAIL is required in production — it decides which Google account owns the journal logged so far. Without it nobody can sign in. See DEPLOY.md.";
   }
+  /*
+   * The cookie's signature and the key that seals stored API secrets both
+   * come from it. Without one each is random per process: every restart
+   * signs everyone out and leaves every sealed exchange key unreadable for
+   * good, and the only notice was a line in the log.
+   */
+  if (!env.SESSION_SECRET?.trim()) {
+    return "SESSION_SECRET is required in production. Without it every restart signs everyone out and makes the stored exchange keys unreadable. Set it once to a long random value and keep it. See DEPLOY.md.";
+  }
   return null;
 }
 
@@ -207,25 +216,33 @@ export function setupAuth(app: Express) {
   // Sessions live in Postgres, not memory: Render's free tier spins the service
   // down when idle, and an in-memory store would log you out on every wake.
   const PgStore = connectPgSimple(session);
-  app.use(
-    session({
-      name: "edgeline.sid",
-      secret: process.env.SESSION_SECRET || randomBytes(32).toString("hex"),
-      resave: false,
-      saveUninitialized: false,
-      store: new PgStore({
-        conString: process.env.DATABASE_URL,
-        tableName: "user_sessions",
-        createTableIfMissing: true,
-      }),
-      cookie: {
-        httpOnly: true,
-        sameSite: "lax", // must survive the redirect back from Google
-        secure: isProd,
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      },
+  const sessions = session({
+    name: "edgeline.sid",
+    secret: process.env.SESSION_SECRET || randomBytes(32).toString("hex"),
+    resave: false,
+    saveUninitialized: false,
+    store: new PgStore({
+      conString: process.env.DATABASE_URL,
+      tableName: "user_sessions",
+      createTableIfMissing: true,
+      /*
+       * No write on a read. Left on, every request that changed nothing
+       * still ended with an UPDATE pushing the session's expiry out, which
+       * is one write per API call for a date nothing reads: the cookie is
+       * not a rolling one, so it and the row both end thirty days after
+       * sign-in either way.
+       */
+      disableTouch: true,
     }),
-  );
+    cookie: {
+      httpOnly: true,
+      sameSite: "lax", // must survive the redirect back from Google
+      secure: isProd,
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    },
+  });
+  // The built scripts and styles are public files with nobody's name on them: no session is read to send one.
+  app.use((req, res, next) => (req.path.startsWith("/assets/") ? next() : sessions(req, res, next)));
 
   if (!authEnabled) {
     console.warn(
@@ -375,6 +392,11 @@ async function requireUser(req: Request, res: Response, next: NextFunction) {
   // The demo account is on no allowlist: it is entered through its own door, on a session marked as the demo.
   const demo = req.session?.demo === true && isDemoEmail(user.email);
   if (isDemoEmail(user.email) && !demo) return res.status(401).json({ message: "Not signed in" });
+  // Switched off, the demo is off for the visitors already inside too: their cookie lasts thirty days.
+  if (demo && !demoEnabled()) {
+    req.session?.destroy(() => {});
+    return res.status(401).json({ message: "Not signed in" });
+  }
   if (authEnabled && !demo && !(await mayEnter(user.email))) {
     req.session?.destroy(() => {});
     return res.status(401).json({ message: "Access removed" });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtAmount } from "@shared/metrics";
@@ -11,6 +11,9 @@ import { howText, positionMoves, type MoveStep, type MoveUpdate, type PositionMo
  * a staircase up is scaling in, one down to an empty slot is a staged
  * exit, a single bar to nothing is a position dumped in one go.
  */
+// The candles need the charting library, which only an opened card asks for.
+const PositionChart = lazy(() => import("./position-chart"));
+
 const RANGES = [
   { id: "7", label: "7d", days: 7 },
   { id: "30", label: "30d", days: 30 },
@@ -21,6 +24,17 @@ const RANGES = [
 const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString([], { day: "numeric", month: "short" });
 const amount = (n: number) => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : Math.abs(n) >= 1 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : n.toLocaleString("en-US", { maximumSignificantDigits: 3 }));
 const pct = (n: number | null) => (n == null ? "" : `${n >= 0 ? "+" : "−"}${Math.abs(n) >= 100 ? Math.round(Math.abs(n)) : Math.abs(n).toFixed(1)}%`);
+/** A market price, as the holdings tables print one: two decimals from a dollar up, four significant figures below. */
+const price = (n: number) => (n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
+const tone = (n: number) => (n >= 0 ? "text-emerald-400" : "text-red-400");
+
+export interface PositionNow {
+  /** What it trades at now, when the portfolio still holds it. */
+  price: number | null;
+  /** The portfolio's own average cost, where it publishes one: better than one worked out from the days changes were seen. */
+  avgEntry?: number | null;
+}
+
 const STEP_WORD: Record<MoveStep["kind"], string> = { open: "Opened", add: "Added", trim: "Cut", close: "Closed" };
 
 /** The amount held after each step of the run, as bars against the most it held in it. */
@@ -41,14 +55,20 @@ function StepBars({ p }: { p: PositionMoves }) {
   );
 }
 
-function MoveCard({ p, note, testId }: { p: PositionMoves; note?: string; testId: string }) {
+function MoveCard({ p, note, testId, portfolio, now }: { p: PositionMoves; note?: string; testId: string; portfolio: "sigil" | "astekz"; now?: PositionNow }) {
+  const [opened, setOpened] = useState(false);
   const up = p.state === "building";
+  const avgEntry = now?.avgEntry ?? p.avgEntry;
+  const whole = now?.avgEntry != null || p.entryWhole;
+  const priceNow = p.state === "closed" ? null : (now?.price ?? null);
+  const since = avgEntry != null && priceNow != null && avgEntry > 0 ? (priceNow / avgEntry - 1) * 100 : null;
+  const exitVs = avgEntry != null && p.avgExit != null && avgEntry > 0 ? (p.avgExit / avgEntry - 1) * 100 : null;
   const badge = p.state === "closed" ? "closed" : up ? (p.fresh ? "new" : "adding") : "trimming";
   const headline =
     p.state === "closed" ? "Out" : p.runPct == null ? (p.valueUsd != null ? fmtAmount(p.valueUsd, 0) : "New") : up ? pct(p.runPct) : `${Math.round(p.runPct)}% sold`;
   return (
     <li className="rounded-md border border-border/60 bg-secondary/20 px-2.5 py-2" data-testid={`${testId}-${p.symbol}`}>
-      <details>
+      <details onToggle={(e) => setOpened((e.currentTarget as HTMLDetailsElement).open)}>
         <summary className="flex cursor-pointer select-none items-center gap-2.5 [&::-webkit-details-marker]:hidden">
           <StepBars p={p} />
           <span className="min-w-0 flex-1">
@@ -62,12 +82,39 @@ function MoveCard({ p, note, testId }: { p: PositionMoves; note?: string; testId
               {note ? ` · ${note}` : ""}
             </span>
             <span className="block text-[11px] leading-snug text-foreground/90">{howText(p)}</span>
+            {(avgEntry != null || p.avgExit != null) && (
+              <span className="block font-mono text-[11px]" data-testid={`${testId}-${p.symbol}-entry`}>
+                {avgEntry != null && (
+                  <span className="text-muted-foreground">
+                    {whole ? "avg entry" : "avg of adds"} <span className="text-foreground">{price(avgEntry)}</span>
+                  </span>
+                )}
+                {priceNow != null && (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · <span title="The price in the portfolio's latest update, which may be days old. The chart has today's.">last seen</span> <span className="text-foreground">{price(priceNow)}</span>
+                    {since != null && <span className={`font-semibold ${tone(since)}`}> {pct(since)}</span>}
+                  </span>
+                )}
+                {!up && p.avgExit != null && (
+                  <span className="text-muted-foreground">
+                    {avgEntry != null || priceNow != null ? " · " : ""}sold at <span className="text-foreground">{price(p.avgExit)}</span>
+                    {exitVs != null && <span className={`font-semibold ${tone(exitVs)}`}> {pct(exitVs)}</span>}
+                  </span>
+                )}
+              </span>
+            )}
             <span className="block font-mono text-[10px] text-muted-foreground">
               {p.firstDate === p.lastDate ? day(p.lastDate) : `${day(p.firstDate)} → ${day(p.lastDate)}`}
               {p.valueUsd != null && p.runPct != null ? ` · ${p.state === "closed" ? "was " : ""}${fmtAmount(p.valueUsd, 0)}` : ""}
             </span>
           </span>
         </summary>
+        {opened && (
+          <Suspense fallback={<p className="py-6 text-center text-[11px] text-muted-foreground">Loading the chart…</p>}>
+            <PositionChart portfolio={portfolio} p={p} avgEntry={avgEntry} />
+          </Suspense>
+        )}
         <ol className="mt-2 space-y-0.5 border-t border-border/50 pt-1.5 font-mono text-[11px]">
           {p.steps.map((s, i) => (
             <li key={i} className="flex items-baseline gap-2">
@@ -77,6 +124,7 @@ function MoveCard({ p, note, testId }: { p: PositionMoves; note?: string; testId
                 {s.kind === "open" ? amount(s.to) : s.kind === "close" ? `${amount(s.from)} → 0` : `${amount(s.from)} → ${amount(s.to)}`}
                 {s.kind === "add" || s.kind === "trim" ? <span className="text-muted-foreground"> ({pct(s.pct)})</span> : null}
               </span>
+              {s.price != null && <span className="hidden shrink-0 text-muted-foreground sm:inline">@ {price(s.price)}</span>}
               {s.valueUsd != null && <span className="shrink-0 text-muted-foreground">{fmtAmount(s.valueUsd, 0)}</span>}
             </li>
           ))}
@@ -97,7 +145,13 @@ export function MovesBoard({
   testId,
   empty,
   totalUsd = null,
+  portfolio,
+  nowFor,
 }: {
+  /** Which portfolio the positions are in: what a card's chart is asked for under. */
+  portfolio: "sigil" | "astekz";
+  /** A position's price now, and the portfolio's own average cost where it has one. */
+  nowFor?: (p: PositionMoves) => PositionNow | undefined;
   updates: MoveUpdate[];
   noteFor?: (p: PositionMoves) => string | undefined;
   testId: string;
@@ -142,7 +196,7 @@ export function MovesBoard({
         <>
           <ul className="space-y-1.5">
             {(more[up ? "up" : "down"] ? list : list.slice(0, FIRST)).map((p) => (
-              <MoveCard key={p.key} p={p} note={noteFor?.(p)} testId={`${testId}-card`} />
+              <MoveCard key={p.key} p={p} note={noteFor?.(p)} testId={`${testId}-card`} portfolio={portfolio} now={nowFor?.(p)} />
             ))}
           </ul>
           {list.length > FIRST && (
@@ -191,7 +245,7 @@ export function MovesBoard({
         </div>
       )}
       <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
-        <span>Each bar is the amount held after a step. Click a card for every step it has taken.</span>
+        <span>Each bar is the amount held after a step. Click a card for its chart, with every buy and sell marked.</span>
         {smallCount > 0 && (
           <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setSmall((v) => !v)} data-testid={`${testId}-small`}>
             {small ? `Hide the ${smallCount} small ones` : `${smallCount} under ${(SMALL_SHARE * 100).toFixed(2)}% of the portfolio hidden. Show them`}

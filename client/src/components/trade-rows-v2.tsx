@@ -24,7 +24,7 @@ import {
   Skull,
   Star,
   ThumbsDown,
-  X,
+  Ban,
   Zap,
 } from "lucide-react";
 import { useUpdateTrade, useTrades, prefetchTradeCandles } from "@/lib/data";
@@ -52,7 +52,7 @@ const VERDICT_TONE: Record<Verdict, string> = {
   tilt: "border-primary/50 bg-primary/10 text-primary",
   great: "border-amber-500/50 bg-amber-500/10 text-amber-400",
   win: "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
-  loss: "border-primary/40 bg-primary/5 text-primary/90",
+  loss: "border-loss/40 bg-loss/5 text-loss/90",
 };
 
 const VERDICT_TITLE: Record<Verdict, string> = {
@@ -101,8 +101,8 @@ export function ClosedTradeRowV2({
   // both on the row.
   // Both weights written out rather than composed: Tailwind reads the source
   // for class names, and "text-emerald-400" + "/80" is a string it never sees.
-  const money = won ? "text-emerald-400" : "text-primary";
-  const moneyDim = won ? "text-emerald-400/80" : "text-primary/80";
+  const money = won ? "text-emerald-400" : "text-loss";
+  const moneyDim = won ? "text-emerald-400/80" : "text-loss/80";
 
   return (
     <div
@@ -111,6 +111,8 @@ export function ClosedTradeRowV2({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
+        // The row's own key, not one from a button inside it: Enter on Take must take, not fold the row.
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onSelect();
@@ -280,7 +282,7 @@ export function ClosedTradeRowV2({
         {!t.tilt && (
           <button
             type="button"
-            className="rounded border border-border/60 px-1 py-0.5 font-mono text-[9px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+            className="rounded border border-border/60 px-1.5 py-1 font-mono text-[11px] sm:px-1 sm:py-0.5 sm:text-[10px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
             onClick={(e) => {
               e.stopPropagation();
               const ids = tiltFromHere(all, t.id);
@@ -396,9 +398,9 @@ export function OpenTradeRowV2({
   // what the thing is worth — a position with no live price shows a dash
   // rather than a zero, because flat and unknown are not the same news.
   const up = (standing?.pnl ?? 0) >= 0;
-  const tone = standing == null ? "text-muted-foreground" : up ? "text-emerald-400" : "text-primary";
+  const tone = standing == null ? "text-muted-foreground" : up ? "text-emerald-400" : "text-loss";
   const toneDim =
-    standing == null ? "text-muted-foreground" : up ? "text-emerald-400/80" : "text-primary/80";
+    standing == null ? "text-muted-foreground" : up ? "text-emerald-400/80" : "text-loss/80";
   /*
    * What is still at risk, against the stop as it stands TODAY.
    *
@@ -422,6 +424,7 @@ export function OpenTradeRowV2({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onSelect();
@@ -436,7 +439,7 @@ export function OpenTradeRowV2({
     >
       <span
         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${
-          long ? "bg-emerald-500/15 text-emerald-400" : "bg-primary/15 text-primary"
+          long ? "bg-emerald-500/15 text-emerald-400" : "bg-loss/15 text-loss"
         }`}
         title={long ? "Long" : "Short"}
       >
@@ -476,7 +479,7 @@ export function OpenTradeRowV2({
 
       {booked && (
         <span
-          className={`shrink-0 font-mono text-[11px] ${booked.booked >= 0 ? "text-emerald-400/90" : "text-primary/90"}`}
+          className={`shrink-0 font-mono text-[11px] ${booked.booked >= 0 ? "text-emerald-400/90" : "text-loss/90"}`}
           title={`${booked.partials} ${booked.partials === 1 ? "take" : "takes"} so far banked ${fmtMoney(booked.booked)}; ${Math.round(booked.leftPct)}% of the position is still on.`}
           data-testid={`row-v2-booked-${t.id}`}
         >
@@ -496,7 +499,7 @@ export function OpenTradeRowV2({
       )}
 
       {standing?.crossedStop && (
-        <span className="text-[10px] text-primary" data-testid={`row-v2-crossed-${t.id}`}>
+        <span className="text-[10px] text-loss" data-testid={`row-v2-crossed-${t.id}`}>
           through the stop — still open?
         </span>
       )}
@@ -524,7 +527,7 @@ export function OpenTradeRowV2({
           Add, Edit and the rest, and a second set on the row was the same
           buttons twice with the ticker between them. */}
       <span
-        className={`flex shrink-0 items-center gap-1 ${
+        className={`flex shrink-0 items-center gap-1.5 sm:gap-1 ${
           expanded
             ? "hidden"
             : "sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
@@ -534,7 +537,7 @@ export function OpenTradeRowV2({
           type="button"
           variant="outline"
           size="sm"
-          className="h-6 px-1.5 text-[10px]"
+          className="h-8 px-2 text-[11px] sm:h-6 sm:px-1.5 sm:text-[10px]"
           onClick={(e) => {
             e.stopPropagation();
             onTake();
@@ -551,7 +554,7 @@ export function OpenTradeRowV2({
           type="button"
           variant="outline"
           size="sm"
-          className="h-6 px-1.5 text-[10px]"
+          className="h-8 px-2 text-[11px] sm:h-6 sm:px-1.5 sm:text-[10px]"
           onClick={(e) => {
             e.stopPropagation();
             onAdd();
@@ -564,7 +567,7 @@ export function OpenTradeRowV2({
           type="button"
           size="icon"
           variant="ghost"
-          className="h-6 w-6 text-muted-foreground hover:text-foreground"
+          className="h-8 w-8 sm:h-6 sm:w-6 text-muted-foreground hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation();
             onEdit();
@@ -578,7 +581,7 @@ export function OpenTradeRowV2({
           type="button"
           size="icon"
           variant="ghost"
-          className="h-6 w-6 text-muted-foreground hover:text-destructive"
+          className="h-8 w-8 sm:h-6 sm:w-6 text-muted-foreground hover:text-destructive"
           onClick={(e) => {
             e.stopPropagation();
             onResolve();
@@ -586,7 +589,7 @@ export function OpenTradeRowV2({
           aria-label="Never became a position"
           data-testid={`button-v2-resolve-${t.id}`}
         >
-          <X className="h-3 w-3" />
+          <Ban className="h-3 w-3" />
         </Button>
       </span>
 

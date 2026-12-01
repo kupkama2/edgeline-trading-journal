@@ -62,6 +62,19 @@ export function ReviewRow({
   const { toast } = useToast();
   // The trade's one note (shared/notes.ts): the second look is added to it.
   const [note, setNote] = useState(t.notes ?? "");
+  /*
+   * Whether the box holds something typed here and not yet saved. Until it
+   * does, the box follows the trade: the day's debrief files a note onto
+   * each trade, and so does the trade's own page, and a row still holding
+   * the note it was opened with would send that stale one back with the
+   * next verdict pressed and wipe the newer note out.
+   */
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => {
+    // Exactly equal, not equal once trimmed: a space typed after a save is the start of the next word, not nothing.
+    if (!dirty) setNote(t.notes ?? "");
+    else if (note === (t.notes ?? "")) setDirty(false);
+  }, [t.notes, dirty, note]);
   const [reading, setReading] = useState(false);
   const [read, setRead] = useState<string | null>(null);
   const [showChart, setShowChart] = useState(chartOpen);
@@ -116,7 +129,7 @@ export function ReviewRow({
   };
 
   /** The note as typed, when it differs from what is saved: every press on the row takes it along, so none of them can leave it behind. */
-  const unsavedNote = () => (note.trim() !== (t.notes ?? "").trim() ? { notes: note.trim() || null } : {});
+  const unsavedNote = () => (dirty && note.trim() !== (t.notes ?? "").trim() ? { notes: note.trim() || null } : {});
 
   /**
    * Traded well and tilt are one answer, not two checkboxes.
@@ -187,10 +200,11 @@ export function ReviewRow({
 
   /** The note is the work; the stamp only records that the work happened. */
   async function mark() {
-    const changed = note.trim() !== "" && note.trim() !== (t.notes ?? "").trim();
+    const changed = dirty && note.trim() !== "" && note.trim() !== (t.notes ?? "").trim();
     const reviewedAt = done ? null : new Date().toISOString();
     setAhead((a) => ({ ...a, reviewedAt }));
-    await write({ notes: note.trim() || null, reviewedAt });
+    // The note goes along only when it was typed here: an untouched box is not a reason to write over the trade's note.
+    await write({ ...unsavedNote(), reviewedAt });
     // The server reads a closed trade's changed note on its own; say so.
     if (changed && t.status === "closed") setRead("reading the note — the grades follow in a moment");
   }
@@ -251,10 +265,10 @@ export function ReviewRow({
             </span>
           ) : (
             <>
-              <span className={`font-bold ${win ? "text-emerald-400" : "text-primary"}`}>
+              <span className={`font-bold ${win ? "text-emerald-400" : "text-loss"}`}>
                 {fmtR(m.actualR)}
               </span>
-              <span className={win ? "text-emerald-400/80" : "text-primary/80"}>
+              <span className={win ? "text-emerald-400/80" : "text-loss/80"}>
                 {fmtMoney(m.actualPnL)}
               </span>
             </>
@@ -396,7 +410,14 @@ export function ReviewRow({
       <div className="mt-2 flex flex-wrap items-end gap-2">
         <Textarea
           value={note}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => {
+            setNote(e.target.value);
+            setDirty(true);
+          }}
+          onBlur={() => {
+            // Left with nothing new in it: the box goes back to following the trade.
+            if (note.trim() === (t.notes ?? "").trim()) setDirty(false);
+          }}
           placeholder={
             miss
               ? "Was passing it right? What would have had to be different?"

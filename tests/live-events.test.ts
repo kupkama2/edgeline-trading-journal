@@ -90,6 +90,25 @@ async function listen(as?: string) {
 }
 
 describe.skipIf(!DB)("the page told when the record changes", () => {
+  it("holds a bounded number of streams for one account: the oldest is ended for a new one", async () => {
+    const { listening, MAX_STREAMS } = await import("../server/events");
+    const tabs = [];
+    for (let i = 0; i < MAX_STREAMS + 3; i++) tabs.push(await listen("other"));
+    const end = Date.now() + 2000;
+    while (listening(other) > MAX_STREAMS && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+    expect(listening(other)).toBe(MAX_STREAMS);
+    for (const t of tabs) t.close();
+  });
+
+  it("takes no more trades in one pasted import than a statement holds", async () => {
+    const row = { symbol: "CAPUSDT", direction: "long", size: 1, entryPrice: 100 };
+    const send = (n: number) => fetch(`${base}/api/trades/import`, { method: "POST", headers: { "content-type": "application/json", "x-as": "other" }, body: JSON.stringify({ trades: Array.from({ length: n }, () => row) }) });
+    expect((await send(501)).status).toBe(400);
+    const ok = await send(2);
+    expect(ok.status).toBe(201);
+    expect((await ok.json()).imported).toBe(2);
+  });
+
   it("hears a trade written through the route, uncompressed, once per burst", async () => {
     const tab = await listen();
     expect(tab.res.status).toBe(200);

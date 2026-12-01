@@ -591,7 +591,15 @@ describe.skipIf(!DB)("the journal following an account on its venue", () => {
     expect(by("hl:FARTCOIN:9601").fills.map((f: any) => f.kind).sort()).toEqual(["add", "add", "partial"]);
     // The round trip no pass saw is its own trade.
     expect(by("hl:FARTCOIN:9606")).toMatchObject({ status: "closed", exitPrice: 0.08867 });
-    expect(by("hl:FARTCOIN:9606").size).toBeCloseTo(169070.9, 6);
+    // The first leg in is the entry and the two after it are adds in the ledger: the whole 169,070.9 once, not once in the size and again in the adds.
+    const unseen = by("hl:FARTCOIN:9606");
+    expect(unseen.size).toBeCloseTo(56837.5, 6);
+    expect(unseen.size + unseen.fills.filter((f: any) => f.kind === "add").reduce((n: number, f: any) => n + f.size, 0)).toBeCloseTo(169070.9, 6);
+    {
+      const { computeMetrics } = await import("../shared/metrics");
+      // In at 0.08803, 0.0891 and 0.0891; all out at 0.08867.
+      expect(computeMetrics(unseen).grossPnL).toBeCloseTo(56837.5 * (0.08867 - 0.08803) + 112233.4 * (0.08867 - 0.0891), 4);
+    }
     // And the position on now is a third.
     expect(by("hl:FARTCOIN:9610")).toMatchObject({ status: "open" });
     expect(by("hl:FARTCOIN:9610").size).toBeCloseTo(113507.3, 6);
@@ -831,5 +839,91 @@ describe.skipIf(!DB)("the journal following an account on its venue", () => {
     expect(t).toMatchObject({ status: "closed", size: 2, exitPrice: 99 });
     expect(t.fills ?? []).toEqual([]);
     expect(computeMetrics(t).grossPnL).toBeCloseTo(-2, 6);
+  });
+
+  it("a fill that flips the position is split: the new trade is the part past zero, and it closes when that is covered", async () => {
+    const C = "FLIP";
+    const T = Date.now() - 30 * MIN;
+    const f = (tid: number, side: "B" | "A", px: string, sz: string, start: string, at: number) => ({ coin: C, px, sz, side, time: at, startPosition: start, dir: "x", closedPnl: "0", fee: "0.3", tid, oid: tid, crossed: true });
+    const keep = hlPositions.filter((p) => p.position.coin !== C);
+    // Long 1, then one sell of 3: flat and short 2 in the same fill.
+    hlFills.push(f(9951, "B", "100", "1", "0", T), f(9952, "A", "100", "3", "1", T + MIN));
+    hlPositions = [...keep, { position: { coin: C, szi: "-2", entryPx: "100", liquidationPx: "200", unrealizedPnl: "0", leverage: { type: "cross", value: 5 } } }];
+    await run();
+    await run();
+    let short = (await tradesOf(C, HL)).find((t: any) => t.direction === "short");
+    expect(short).toMatchObject({ status: "open", size: 2 });
+    // Covered: two bought back.
+    hlFills.push(f(9953, "B", "90", "2", "-2", T + 5 * MIN));
+    hlPositions = keep;
+    await run();
+    short = await get(`/api/trades/${short.id}`);
+    const { computeMetrics } = await import("../shared/metrics");
+    expect(short).toMatchObject({ status: "closed", size: 2, exitPrice: 90 });
+    expect(computeMetrics(short).grossPnL).toBeCloseTo(20, 6);
+    // Its fees are its share of the flip (two thirds of 0.3) and the cover's.
+    expect(short.fees).toBeCloseTo(0.2 + 0.3, 6);
+  });
+
+  it("a trade held past the week of fills and closed in one fill still closes, with both fees", async () => {
+    const C = "LONGHELD";
+    const now0 = Date.now();
+    const f = (tid: number, side: "B" | "A", px: string, start: string, at: number) => ({ coin: C, px, sz: "1", side, time: at, startPosition: start, dir: "x", closedPnl: "0", fee: "0.5", tid, oid: tid, crossed: true });
+    const keep = hlPositions.filter((p) => p.position.coin !== C);
+    // Met while the entry is still in the window, so its order is on record.
+    const entry = f(9961, "B", "100", "0", now0 - 60 * MIN);
+    hlFills.push(entry);
+    hlPositions = [...keep, { position: { coin: C, szi: "1", entryPx: "100", liquidationPx: "10", unrealizedPnl: "0", leverage: { type: "cross", value: 5 } } }];
+    await run();
+    const [t0] = await tradesOf(C, HL);
+    expect(ref(t0).entryOrderId).toBe(9961);
+    expect(t0.fees).toBeCloseTo(0.5, 6);
+    // Eight days on: the entry has aged out of what the venue returns, and one sell closes it.
+    hlFills.splice(hlFills.indexOf(entry), 1);
+    hlFills.push(f(9962, "A", "120", "1", now0 - MIN));
+    hlPositions = keep;
+    await run();
+    const t = await get(`/api/trades/${t0.id}`);
+    expect(t).toMatchObject({ status: "closed", exitPrice: 120, size: 1, entryPrice: 100 });
+    expect(t.fees).toBeCloseTo(1, 6);
+  });
+
+  it("a stop already through the entry when the position is met is followed, not taken as the risk", async () => {
+    const C = "BESTOP";
+    const T = Date.now() - 20 * MIN;
+    const keep = hlPositions.filter((p) => p.position.coin !== C);
+    const keepO = hlOrders.filter((o) => o.coin !== C);
+    hlFills.push({ coin: C, px: "100", sz: "1", side: "B", time: T, startPosition: "0", dir: "Open Long", closedPnl: "0", fee: "0.1", tid: 9971, oid: 9971, crossed: true });
+    hlPositions = [...keep, { position: { coin: C, szi: "1", entryPx: "100", liquidationPx: "10", unrealizedPnl: "0", leverage: { type: "cross", value: 5 } } }];
+    hlOrders = [...keepO, { coin: C, oid: 9979, side: "A", limitPx: "100.5", sz: "1", isTrigger: true, triggerPx: "100.5", orderType: "Stop Market", reduceOnly: true, isPositionTpsl: true, timestamp: T + MIN }];
+    await run();
+    await run();
+    const [t] = await tradesOf(C, HL);
+    expect(t.initialStop).toBeNull();
+    expect(ref(t)).toMatchObject({ stopOrderId: 9979, unprotected: false });
+    hlPositions = keep;
+    hlOrders = keepO;
+  });
+
+  it("a hand-logged trade sized in dollars is put in coins when it is taken under watch", async () => {
+    const C = "QUOTED";
+    const T = Date.now() - 20 * MIN;
+    const keep = hlPositions.filter((p) => p.position.coin !== C);
+    // "$5,000 of it at 100,000": 0.05 coins.
+    const hand = await store.createTrade({ symbol: C, direction: "long", size: 5000, sizeUnit: "quote", pointValue: 1, entryPrice: 100000, initialStop: 98000, initialTarget: 104000, entryTime: new Date(T + 30_000).toISOString(), status: "open", account: HL });
+    hlFills.push({ coin: C, px: "100000", sz: "0.05", side: "B", time: T, startPosition: "0", dir: "Open Long", closedPnl: "0", fee: "1", tid: 9981, oid: 9981, crossed: true });
+    hlPositions = [...keep, { position: { coin: C, szi: "0.05", entryPx: "100000", liquidationPx: "50000", unrealizedPnl: "0", leverage: { type: "cross", value: 5 } } }];
+    await run();
+    await run();
+    let t = await get(`/api/trades/${hand.id}`);
+    expect(t).toMatchObject({ sizeUnit: "base", status: "open" });
+    expect(t.size).toBeCloseTo(0.05, 9);
+    hlFills.push({ coin: C, px: "102000", sz: "0.05", side: "A", time: T + 5 * MIN, startPosition: "0.05", dir: "Close Long", closedPnl: "100", fee: "1", tid: 9982, oid: 9982, crossed: true });
+    hlPositions = keep;
+    await run();
+    t = await get(`/api/trades/${hand.id}`);
+    const { computeMetrics } = await import("../shared/metrics");
+    expect(t.status).toBe("closed");
+    expect(computeMetrics(t).grossPnL).toBeCloseTo(100, 6);
   });
 });

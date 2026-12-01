@@ -7,15 +7,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ChevronDown, ClipboardPaste, Eye, EyeOff } from "lucide-react";
 import { useAllTrades, useTrades, useMistakeTags } from "@/lib/data";
 import { filterByScope, useStyleFilter } from "@/lib/style-filter";
-import { type TradeWithTags } from "@shared/schema";
+import type { TradeWithTags } from "@shared/schema";
 import { computeMetrics } from "@shared/metrics";
 import { DailyGuardCard } from "@/components/daily-guard";
 import { ScorecardCard } from "@/components/scorecard-card";
 import { CoachCard } from "@/components/coach-card";
 import { StyleSwitcher } from "@/components/style-switcher";
-import { ImportTradesDialog } from "@/components/import-trades";
 import { MissedTradeDialog } from "@/components/missed-trade";
-import { FillDialog } from "@/components/fill-dialog";
+import { FillDialog, ImportTradesDialog } from "@/lib/lazy-parts";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { type ImportCandidate } from "@shared/import-parse";
 import { NewTradeCard } from "@/components/new-trade-card";
@@ -341,7 +340,7 @@ export default function JournalV1() {
                   total, different position. */}
               <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1">
                 <SideChip label="long" side={exposure.long} tone="text-emerald-400" />
-                <SideChip label="short" side={exposure.short} tone="text-primary" />
+                <SideChip label="short" side={exposure.short} tone="text-loss" />
                 {exposure.oneWay.side && (
                   <span className="text-muted-foreground" data-testid="open-risk-one-way">
                     {exposure.long.trades === 0 || exposure.short.trades === 0 ? (

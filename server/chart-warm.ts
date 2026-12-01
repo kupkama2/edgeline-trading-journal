@@ -8,6 +8,15 @@
  * closed in the last day, whose window does not. A venue that refuses
  * costs nothing here but a quick failure; the breaker in binance-ban.ts
  * sees to that.
+ *
+ * "Before anybody asks" needs somebody who might. The clock used to warm
+ * every account's charts every minute around the clock: a query for who has
+ * live trades, their trades, and a request to the venue for each open one,
+ * with nobody at the page for most of a day. It now warms for the people
+ * who are there: anyone with a tab open (the page's event stream says so)
+ * or who asked for their trades in the last few minutes, the latter warmed
+ * at once so the first chart of a visit is ready. With nobody there the
+ * tick does nothing at all.
  */
 import { inArray, or, and, gt, eq } from "drizzle-orm";
 import { trades } from "@shared/schema";
@@ -17,6 +26,7 @@ import { ensureCatalogue } from "./outcomes";
 import { hyperliquidAssets } from "./hyperliquid";
 import { pairForTradeAt, readCandlesAt } from "./candles";
 import { chartWindow } from "./chart-window";
+import { listeningUsers } from "./events";
 
 const RECENT_MS = 24 * 60 * 60_000;
 
@@ -51,22 +61,55 @@ export async function warmCharts(now = Date.now(), onlyUser?: number): Promise<{
 
 let timer: NodeJS.Timeout | null = null;
 let running = false;
+let everyMs = 0;
 
-/** Every minute, after a few seconds' grace at boot. `CHART_WARM_MS=0` turns it off. */
-export function startChartWarm(everyMs = Number(process.env.CHART_WARM_MS ?? "60000")): void {
+/** How long after somebody last asked for their trades their charts are still kept warm without a tab's stream to go by. */
+const INTEREST_MS = 10 * 60_000;
+/** userId → when they last asked, and when their charts were last warmed. */
+const interest = new Map<number, { seen: number; warmed: number }>();
+
+async function warmFor(userId: number, now = Date.now()): Promise<void> {
+  const mine = interest.get(userId) ?? { seen: 0, warmed: 0 };
+  interest.set(userId, { ...mine, warmed: now });
+  const r = await warmCharts(now, userId);
+  if (r.failed) console.error(`[charts] warmed ${r.warmed}, ${r.failed} could not be read`);
+}
+
+/**
+ * Somebody asked for their trades: their charts are wanted next. Warmed now
+ * if they have not been within the clock's period, and kept warm by the tick
+ * for a few minutes after. Nothing when the warm is switched off.
+ */
+export function chartsWanted(userId: number, now = Date.now()): void {
   if (!(everyMs > 0)) return;
-  let lastPrune = 0;
+  const mine = interest.get(userId) ?? { seen: 0, warmed: 0 };
+  interest.set(userId, { ...mine, seen: now });
+  if (now - mine.warmed < everyMs) return;
+  void warmFor(userId, now).catch((err: any) => console.error("[charts] warm:", String(err?.message ?? err).slice(0, 200)));
+}
+
+/** Every minute, for whoever is there. `CHART_WARM_MS=0` turns it off. */
+export function startChartWarm(every = Number(process.env.CHART_WARM_MS ?? "60000")): void {
+  if (!(every > 0)) return;
+  everyMs = every;
+  let lastPrune = Date.now();
   const tick = async () => {
     if (running) return;
     running = true;
     try {
+      const now = Date.now();
       // Rows past their time, gone — a few times a day is plenty.
-      if (Date.now() - lastPrune > 6 * 60 * 60_000) {
-        lastPrune = Date.now();
+      if (now - lastPrune > 6 * 60 * 60_000) {
+        lastPrune = now;
         await candleStore.prune().catch(() => 0);
       }
-      const r = await warmCharts();
-      if (r.failed) console.error(`[charts] warmed ${r.warmed}, ${r.failed} could not be read`);
+      const there = new Set<number>(listeningUsers());
+      Array.from(interest.entries()).forEach(([userId, i]) => {
+        if (now - i.seen <= INTEREST_MS) there.add(userId);
+        else if (!there.has(userId)) interest.delete(userId);
+      });
+      const users = Array.from(there);
+      for (let i = 0; i < users.length; i++) await warmFor(users[i], now);
     } catch (err: any) {
       console.error("[charts] warm:", String(err?.message ?? err).slice(0, 200));
     } finally {
@@ -75,10 +118,11 @@ export function startChartWarm(everyMs = Number(process.env.CHART_WARM_MS ?? "60
   };
   timer = setInterval(() => void tick(), everyMs);
   timer.unref();
-  setTimeout(() => void tick(), 5_000).unref();
 }
 
 export function stopChartWarm(): void {
   if (timer) clearInterval(timer);
   timer = null;
+  everyMs = 0;
+  interest.clear();
 }

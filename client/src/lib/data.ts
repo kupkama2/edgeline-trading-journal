@@ -225,6 +225,8 @@ export function useTradeCandles(tradeId: number | null, interval?: string) {
  * pointer only crosses asks once, and a trade already held asks nothing.
  */
 export function prefetchTradeCandles(tradeId: number): void {
+  // The page the candles are for, too: a row under the pointer is a trade about to be opened.
+  void import("@/lib/lazy-parts").then((m) => m.preloadTradeView()).catch(() => {});
   const path = `/api/trades/${tradeId}/candles`;
   void queryClient.prefetchQuery({ queryKey: [path], queryFn: () => candlesFor(path), staleTime: 5 * 60 * 1000 });
 }
@@ -697,20 +699,6 @@ export async function readStaleNotes(window?: { from: string; to: string }) {
   const json = await res.json();
   await invalidateTrades();
   return json as { ok: boolean; read: number; failed: number; left: number };
-}
-
-/** "What happened", read into the close form's fields. Null when it could not be read. */
-export async function readCloseNote(
-  text: string,
-  context: ReadCloseRequest["context"],
-): Promise<CloseRead | null> {
-  try {
-    const res = await apiRequest("POST", "/api/read-close", { text, context });
-    const json = await res.json();
-    return json?.ok && json.read ? (json.read as CloseRead) : null;
-  } catch {
-    return null;
-  }
 }
 
 export async function analyzeRationale(text: string): Promise<string[]> {

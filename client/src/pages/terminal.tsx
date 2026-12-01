@@ -13,6 +13,7 @@
  * The page exists only for the emails the server lists. Everyone else sees
  * one line saying so, and the API behind it answers 404.
  */
+import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bell, BellOff, Crosshair, ExternalLink, Loader2, X } from "lucide-react";
@@ -55,7 +56,7 @@ import {
   type Book as BookData,
   type VenueOrder,
 } from "@/lib/terminal";
-import { fmtAmount, fmtMoney } from "@shared/metrics";
+import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 
@@ -183,7 +184,7 @@ function HedgeModeBar({ account }: { account: string }) {
           enable
             .mutateAsync(account)
             .then(() => toast({ title: "Hedge mode on" }))
-            .catch((err: any) => toast({ title: "Not switched", description: String(err?.message ?? err).slice(0, 200), variant: "destructive" }))
+            .catch((err: any) => toast({ title: "Not switched", description: said(err).slice(0, 200), variant: "destructive" }))
         }
         data-testid="button-enable-hedge"
       >
@@ -408,7 +409,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         moveEntry
           .mutateAsync({ tradeId: live.t.id, price: p })
           .then(() => toast({ title: "Entry moved", description: `${symbol} resting at ${num(p)}.` }))
-          .catch((err: any) => toast({ title: "Not moved", description: String(err?.message ?? err).slice(0, 200), variant: "destructive" }));
+          .catch((err: any) => toast({ title: "Not moved", description: said(err).slice(0, 200), variant: "destructive" }));
         return;
       }
       const kind = field === "initialStop" ? "stop" : field === "initialTarget" ? "target" : null;
@@ -416,7 +417,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       move
         .mutateAsync({ tradeId: live.t.id, kind, price: p })
         .then(() => toast({ title: kind === "stop" ? "Stop moved" : "Target moved", description: `${symbol} ${kind} now ${num(p)}.` }))
-        .catch((err: any) => toast({ title: "Not moved", description: String(err?.message ?? err).slice(0, 200), variant: "destructive" }));
+        .catch((err: any) => toast({ title: "Not moved", description: said(err).slice(0, 200), variant: "destructive" }));
       return;
     }
     if (field === "entryPrice") setEntry(String(p));
@@ -446,7 +447,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       setTicketToo(false);
       setSelectedId(r.trade.id);
     } catch (err: any) {
-      toast({ title: "Not sent", description: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 300), variant: "destructive" });
+      toast({ title: "Not sent", description: said(err).slice(0, 300), variant: "destructive" });
     }
   }
 
@@ -814,6 +815,7 @@ function ManagePanel({
   ticketOpen: boolean;
 }) {
   const { toast } = useToast();
+  const arm = useArm();
   const [, navigate] = useLocation();
   const { t, ref } = live;
   const resting = t.status === "pending";
@@ -870,7 +872,7 @@ function ManagePanel({
   const mineLog = log.filter((l) => l.tradeId === t.id).slice(0, 6);
 
   const run = (title: string, p: Promise<unknown>, done: string) =>
-    p.then(() => toast({ title, description: done })).catch((err: any) => toast({ title: `${title} — not done`, description: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 220), variant: "destructive" }));
+    p.then(() => toast({ title, description: done })).catch((err: any) => toast({ title: `${title} — not done`, description: said(err).slice(0, 220), variant: "destructive" }));
   const digits = rule ? Math.max(0, Math.round(-Math.log10(rule.tickSize))) : 2;
   const fmt = (v: number) => v.toFixed(digits);
 
@@ -908,9 +910,9 @@ function ManagePanel({
           </div>
           {pos && !resting && (
             <div className="grid grid-cols-3 gap-x-3 text-right font-mono text-[11px] tabular-nums" data-testid="text-manage-position">
-              <div><div className="text-[9px] uppercase tracking-wider text-muted-foreground/70">mark</div>{num(pos.markPrice)}</div>
-              <div><div className="text-[9px] uppercase tracking-wider text-muted-foreground/70">liq</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
-              <div><div className="text-[9px] uppercase tracking-wider text-muted-foreground/70">on for</div>{heldFor ?? "—"}</div>
+              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">mark</div>{num(pos.markPrice)}</div>
+              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">liq</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
+              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">on for</div>{heldFor ?? "—"}</div>
             </div>
           )}
         </div>
@@ -989,9 +991,9 @@ function ManagePanel({
               <SectionLabel>Take profit</SectionLabel>
               <div className="flex flex-wrap items-center gap-1.5">
                 {[0.25, 0.5, 0.75].map((f) => (
-                  <Button key={f} size="sm" variant="outline" className={CHIP} disabled={busy || !pos}
-                    onClick={() => run(`Took ${Math.round(f * 100)}%`, reduce.mutateAsync({ tradeId: t.id, fraction: f }), `${fmt(held * f)} ${rule?.baseAsset ?? ""} off at market.`)} data-testid={`button-manage-take-${Math.round(f * 100)}`}>
-                    {Math.round(f * 100)}%
+                  <Button key={f} size="sm" variant="outline" className={`${CHIP} ${arm.armed === `take-${f}` ? ARMED : ""}`} disabled={busy || !pos}
+                    onClick={() => arm.press(`take-${f}`, () => run(`Took ${Math.round(f * 100)}%`, reduce.mutateAsync({ tradeId: t.id, fraction: f }), `${fmt(held * f)} ${rule?.baseAsset ?? ""} off at market.`))} data-testid={`button-manage-take-${Math.round(f * 100)}`}>
+                    {arm.armed === `take-${f}` ? `Sell ${fmt(held * f)}?` : `${Math.round(f * 100)}%`}
                   </Button>
                 ))}
                 <Input value={takeQty} onChange={(e) => setTakeQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[11px]" data-testid="input-manage-take-qty" />
@@ -1047,8 +1049,8 @@ function ManagePanel({
 
             <div className="grid grid-cols-[1fr_auto] gap-2 pt-1">
               <Button variant="outline" className="h-9 border-red-500/40 text-xs font-semibold text-red-400 hover:bg-red-500/10 hover:text-red-300" disabled={busy || !pos}
-                onClick={() => run("Closed at market", close.mutateAsync(t.id), "The position is flat and the brackets are off.")} data-testid="button-manage-close">
-                Close at market
+                onClick={() => arm.press("close", () => run("Closed at market", close.mutateAsync(t.id), "The position is flat and the brackets are off."))} data-testid="button-manage-close">
+                {arm.armed === "close" ? `Close ${fmt(held)} ${rule?.baseAsset ?? ""} at market? Press again` : "Close at market"}
               </Button>
               <Button variant="ghost" className="h-9 text-xs text-muted-foreground" onClick={onNewOrder} data-testid="button-manage-new-order">
                 {ticketOpen ? "Hide ticket" : "New order"}
@@ -1073,7 +1075,34 @@ function ManagePanel({
 }
 
 /** One scale for every small action on the desk. */
-const CHIP = "h-7 rounded-md border-border/60 bg-secondary/30 px-2.5 font-mono text-[11px] hover:bg-secondary/70 disabled:opacity-40";
+// Taller under the sm breakpoint: these send orders, and a thumb needs more than 28px to hit the right one.
+const CHIP = "h-9 sm:h-7 rounded-md border-border/60 bg-secondary/30 px-2.5 font-mono text-[11px] hover:bg-secondary/70 disabled:opacity-40";
+/** The look of a button that has been pressed once and will act on the second press. */
+const ARMED = "border-red-500/70 bg-red-500/15 text-red-300 hover:bg-red-500/25";
+
+/**
+ * Two presses for anything that sends a market order.
+ *
+ * Entering a position asks for the word SEND; leaving one took a single tap
+ * on a 28px chip beside two others. The first press arms the button, which
+ * then says what it is about to do, and the second within three seconds
+ * does it. Left alone, it goes back to what it was.
+ */
+function useArm(ms = 3000) {
+  const [armed, setArmed] = useState<string | null>(null);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(null), ms);
+    return () => clearTimeout(t);
+  }, [armed, ms]);
+  const press = (key: string, go: () => void) => {
+    if (armed === key) {
+      setArmed(null);
+      go();
+    } else setArmed(key);
+  };
+  return { armed, press };
+}
 
 function SectionLabel({ children, tone }: { children: React.ReactNode; tone?: string }) {
   return <span className={`block text-[10px] font-medium uppercase tracking-[0.12em] ${tone ?? "text-muted-foreground/80"}`}>{children}</span>;
@@ -1091,15 +1120,15 @@ function PlanWatchLine({ t, ref_, mark }: { t: TradeWithTags; ref_: NonNullable<
     const stop = plan.verdict === "stop_first";
     return (
       <p className={`mt-1 text-[11px] font-medium ${stop ? "text-red-400" : "text-emerald-400"}`} data-testid="text-manage-plan-hit">
-        Original {stop ? "stop" : "target"} hit{plan.at ? ` at ${hhmm(plan.at)}` : ""} — set and forget {plan.planR != null ? `${plan.planR >= 0 ? "+" : ""}${plan.planR.toFixed(2)}R` : ""}
-        {nowR != null && <span className="text-muted-foreground">; you are at {nowR >= 0 ? "+" : ""}{nowR.toFixed(2)}R</span>}
+        Original {stop ? "stop" : "target"} hit{plan.at ? ` at ${hhmm(plan.at)}` : ""} — set and forget {plan.planR != null ? fmtR(plan.planR) : ""}
+        {nowR != null && <span className="text-muted-foreground">; you are at {fmtR(nowR)}</span>}
       </p>
     );
   }
   return (
     <p className="mt-1 text-[10px] text-muted-foreground/80" data-testid="text-manage-plan-watch">
       {w ? "Neither original level reached yet" : "Watching the tape for the original levels"}
-      {nowR != null && ` · ${nowR >= 0 ? "+" : ""}${nowR.toFixed(2)}R now`}
+      {nowR != null && ` · ${fmtR(nowR)} now`}
     </p>
   );
 }
@@ -1198,6 +1227,7 @@ const TD = "px-2 py-2 font-mono text-[11px] tabular-nums whitespace-nowrap first
 
 function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }: { account: string; mine: Mine[]; book: ReturnType<typeof useTerminalBook>["data"]; selectedId: number | null; onSelect: (x: Mine) => void; unmanaged: VenuePositionRow[] }) {
   const { toast } = useToast();
+  const arm = useArm();
   const [, navigate] = useLocation();
   const close = useCloseTerminalTrade();
   const cancel = useCancelTerminalTrade();
@@ -1208,7 +1238,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
     (what === "close" ? close : cancel)
       .mutateAsync(id)
       .then((r) => toast({ title: what === "close" ? "Closed at market" : "Cancelled", description: `Trade #${id} is ${r.trade.status}.` }))
-      .catch((err: any) => toast({ title: "Not done", description: String(err?.message ?? err).slice(0, 200), variant: "destructive" }));
+      .catch((err: any) => toast({ title: "Not done", description: said(err).slice(0, 200), variant: "destructive" }));
   const positions = book?.positions ?? [];
   const posFor = (symbol: string, side: "LONG" | "SHORT") => positions.find((p) => p.symbol === symbol && p.positionSide === side);
   if (mine.length === 0 && unmanaged.length === 0) return <p className="px-3 py-6 text-center text-[11px] text-muted-foreground">No open positions.</p>;
@@ -1276,7 +1306,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                       {fmtMoney(p.unrealized)}
                       {roi != null && <span className="ml-1 text-[10px]">({roi >= 0 ? "+" : ""}{roi.toFixed(2)}%)</span>}
                     </div>
-                    <div className={`text-[10px] ${rNow == null ? "text-muted-foreground" : rNow >= 0 ? UP : DOWN}`}>{rNow != null ? `${rNow >= 0 ? "+" : ""}${rNow.toFixed(2)}R` : "—"}</div>
+                    <div className={`text-[10px] ${rNow == null ? "text-muted-foreground" : rNow >= 0 ? UP : DOWN}`}>{fmtR(rNow)}</div>
                   </>
                 ) : t.status === "pending" ? (
                   <span className="text-muted-foreground">resting</span>
@@ -1301,20 +1331,20 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                     <>
                       {p && stop0 != null && (long ? p.markPrice > t.entryPrice : p.markPrice < t.entryPrice) && br.stop?.stopPrice !== t.entryPrice && (
                         <Button size="sm" variant="ghost" className={CHIP} disabled={move.isPending} title="Stop to breakeven"
-                          onClick={() => move.mutateAsync({ tradeId: t.id, kind: "stop", price: t.entryPrice }).then(() => toast({ title: "Stop at breakeven" })).catch((err: any) => toast({ title: "Not moved", description: String(err?.message ?? err).slice(0, 200), variant: "destructive" }))}
+                          onClick={() => move.mutateAsync({ tradeId: t.id, kind: "stop", price: t.entryPrice }).then(() => toast({ title: "Stop at breakeven" })).catch((err: any) => toast({ title: "Not moved", description: said(err).slice(0, 200), variant: "destructive" }))}
                           data-testid={`button-terminal-be-${t.id}`}>
                           BE
                         </Button>
                       )}
                       {p && (
                         <Button size="sm" variant="ghost" className={CHIP} disabled={reduce.isPending} title="Take half off at market"
-                          onClick={() => reduce.mutateAsync({ tradeId: t.id, fraction: 0.5 }).then(() => toast({ title: "Took 50%" })).catch((err: any) => toast({ title: "Not taken", description: String(err?.message ?? err).slice(0, 200), variant: "destructive" }))}
+                          onClick={() => arm.press(`half-${t.id}`, () => void reduce.mutateAsync({ tradeId: t.id, fraction: 0.5 }).then(() => toast({ title: "Took 50%" })).catch((err: any) => toast({ title: "Not taken", description: said(err).slice(0, 200), variant: "destructive" })))}
                           data-testid={`button-terminal-half-${t.id}`}>
-                          50%
+                          {arm.armed === `half-${t.id}` ? "Sell half?" : "50%"}
                         </Button>
                       )}
-                      <Button size="sm" variant="ghost" className={`${CHIP} ${DOWN}`} onClick={() => void act("close", t.id)} disabled={close.isPending} data-testid={`button-terminal-close-${t.id}`}>
-                        Market
+                      <Button size="sm" variant="ghost" className={`${CHIP} ${arm.armed === `close-${t.id}` ? ARMED : DOWN}`} title="Close the whole position at market" onClick={() => arm.press(`close-${t.id}`, () => void act("close", t.id))} disabled={close.isPending} data-testid={`button-terminal-close-${t.id}`}>
+                        {arm.armed === `close-${t.id}` ? `Close ${t.symbol}?` : "Close"}
                       </Button>
                     </>
                   )}
@@ -1353,7 +1383,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                     adopt
                       .mutateAsync({ account, symbol: p.symbol, positionSide: p.positionSide as "LONG" | "SHORT" })
                       .then((r) => toast({ title: "Adopted", description: `Trade #${r.trade.id} now manages ${p.symbol} ${p.positionSide}.` }))
-                      .catch((err: any) => toast({ title: "Not adopted", description: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 200), variant: "destructive" }))
+                      .catch((err: any) => toast({ title: "Not adopted", description: said(err).slice(0, 200), variant: "destructive" }))
                   }
                   data-testid={`button-terminal-adopt-${p.symbol}`}>
                   Adopt
@@ -1426,7 +1456,7 @@ function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[];
                       cancel
                         .mutateAsync({ account, symbol: o.symbol, orderId: o.orderId })
                         .then(() => toast({ title: "Order cancelled", description: `${o.symbol} ${o.type.replace(/_/g, " ").toLowerCase()} is off the book.` }))
-                        .catch((err: any) => toast({ title: "Not cancelled", description: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 200), variant: "destructive" }))
+                        .catch((err: any) => toast({ title: "Not cancelled", description: said(err).slice(0, 200), variant: "destructive" }))
                     }
                     data-testid={`button-terminal-cancel-order-${o.orderId}`}
                   >

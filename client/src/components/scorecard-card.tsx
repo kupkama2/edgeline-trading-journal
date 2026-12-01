@@ -89,13 +89,13 @@ export function Spark({
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
           <stop
             offset="0%"
-            className={up ? "text-emerald-400" : "text-primary"}
+            className={up ? "text-emerald-400" : "text-loss"}
             stopColor="currentColor"
             stopOpacity="0.28"
           />
           <stop
             offset="100%"
-            className={up ? "text-emerald-400" : "text-primary"}
+            className={up ? "text-emerald-400" : "text-loss"}
             stopColor="currentColor"
             stopOpacity="0"
           />
@@ -166,7 +166,7 @@ function Figure({
       <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
       <p
         className={`font-mono text-lg font-bold leading-tight ${
-          tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-primary" : ""
+          tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-loss" : ""
         }`}
         data-testid={testId}
       >
@@ -219,7 +219,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div>
           <div className="mb-3 flex items-baseline gap-2">
-            <TrendingUp className={`h-4 w-4 ${up ? "text-emerald-400" : "text-primary"}`} />
+            <TrendingUp className={`h-4 w-4 ${up ? "text-emerald-400" : "text-loss"}`} />
             <h2 className="text-sm font-semibold tracking-tight">How it's going</h2>
             <span className="ml-auto font-mono text-[11px] text-muted-foreground">
               {s.count} closed
@@ -294,7 +294,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
                 Cumulative R
               </span>
               <span
-                className={`font-mono text-sm font-bold ${up ? "text-emerald-400" : "text-primary"}`}
+                className={`font-mono text-sm font-bold ${up ? "text-emerald-400" : "text-loss"}`}
                 data-testid="score-total-r"
               >
                 {fmtR(s.totalR)}{" "}
@@ -317,7 +317,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
                         ? "text-emerald-400"
                         : s.score >= 50
                           ? "text-foreground"
-                          : "text-primary"
+                          : "text-loss"
                     }
                   >
                     {s.score}

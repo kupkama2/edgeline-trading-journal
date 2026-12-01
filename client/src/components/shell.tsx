@@ -23,6 +23,7 @@ import { usePublicMode } from "@/lib/public-mode";
 import { ReviewTabBadge } from "@/components/review-debt";
 import { CURRENT, spanLabel, spanRange, useChapters } from "@/lib/chapters";
 import { AccountMenu } from "@/components/account-menu";
+import { ErrorBoundary } from "@/components/error-boundary";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -355,7 +356,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
       )}
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {/* A page that throws stops here: the header and the tabs stay, and another page is a fresh start. */}
+        <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>
+      </main>
       {/* The owner's chat: a window in the corner of every page. */}
       {session.data?.admin && <ChatDock />}
       <XpToaster />

@@ -4,14 +4,16 @@
  * the journal page so the entry card, the dialogs and the row lists can share
  * them without importing each other.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { CalendarDays, Camera, ChevronDown, Clock, Loader2, X, type LucideIcon } from "lucide-react";
+
+// The month grid and the date library under it are only wanted once a date field is opened.
+const Calendar = lazy(() => import("@/components/ui/calendar").then((m) => ({ default: m.Calendar })));
 
 /* ============================== helpers ============================== */
 
@@ -252,6 +254,7 @@ export function DateTime24({
           </button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-0" align="start">
+          <Suspense fallback={<div className="h-[19rem] w-[17.5rem]" />}>
           <Calendar
             mode="single"
             selected={picked}
@@ -264,6 +267,7 @@ export function DateTime24({
             }}
             initialFocus
           />
+          </Suspense>
           {value && (
             <div className="flex justify-end border-t border-border px-2 py-1.5">
               <button

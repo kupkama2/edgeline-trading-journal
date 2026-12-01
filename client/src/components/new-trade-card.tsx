@@ -1,3 +1,4 @@
+import { readNewTradeDraft, writeNewTradeDraft } from "@/lib/new-trade-draft";
 import { useAccountBalances } from "@/lib/data";
 import { usePrefs } from "@/lib/prefs";
 import { GateOverlay } from "@/components/gate";
@@ -15,7 +16,7 @@ import { store } from "@/lib/scoped-storage";
 import { useIdleCollapse } from "@/hooks/use-idle-collapse";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import * as z from "zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ import { useGuardRails } from "@/lib/prefs";
 import { ArrowDownRight, ArrowUpRight, Ban, CheckCircle2, ChevronDown, ClipboardList, Clock3, Loader2, Skull, Sparkles } from "lucide-react";
 import { useTrades, useMistakeTags, useStyles, useCreateTrade, useAddTradeImage, archiveDataUrl, parseScreenshot, fileToDownscaledDataUrl, analyzeRationale } from "@/lib/data";
 import { OWN_IDEA, styleColor, styleName, useStyleFilter } from "@/lib/style-filter";
-import { missingRisk, parsePlaybook } from "@shared/schema";
+import { missingRisk, parsePlaybook } from "@shared/trade-helpers";
 import { EXIT_REASON_LABELS, fmtAmount } from "@shared/metrics";
 import { maskAmount } from "@shared/redact";
 import { useDemonGuard, useTiltGuard } from "@/components/daily-guard";
@@ -148,9 +149,12 @@ export function NewTradeCard({
   const prefs = usePrefs();
   const [gate, setGate] = useState<GateRecord | null>(null);
   const gateUp = expanded && prefs.gate.entryCard && gate == null;
-  useEffect(() => {
-    if (!expanded) setGate(null);
-  }, [expanded]);
+  /*
+   * The answers stand until the trade they were given for is saved, or the
+   * card is shut by hand. They used to go whenever the card folded, and it
+   * folds on its own after thirty idle seconds: answer the questions, look
+   * at the chart on the exchange, come back, and be asked all over again.
+   */
   const hasDraftRef = useRef(false);
   /** What the last screenshot read wrote, so the next read can take it back. */
   const lastRead = useRef<{ fields: Record<string, string>; closed: boolean; pending: boolean } | null>(null);
@@ -345,6 +349,7 @@ export function NewTradeCard({
     );
   hasDraftRef.current = hasDraft;
 
+
   const rails = useGuardRails();
   const tiltSigns = useMemo(() => {
     const typed = v.entryTime ? new Date(v.entryTime) : new Date();
@@ -384,6 +389,58 @@ export function NewTradeCard({
   const [directionPicked, setDirectionPicked] = useState(false);
   // Limit or market, if said; nothing is assumed.
   const [entryType, setEntryType] = useState<EntryType | null>(null);
+
+  /*
+   * A half-typed trade, kept.
+   *
+   * Everything typed here lived in this component and nowhere else, so going
+   * to the screener to check a level, or clicking outside the new-trade
+   * window, unmounted it and the form came back empty. What is typed is now
+   * written down as it is typed and put back when the card mounts again;
+   * it is dropped the moment the trade is saved. The screenshot is not
+   * kept: it is large, and it can be pasted again.
+   */
+  const [draftReady, setDraftReady] = useState(false);
+  useEffect(() => {
+    if (draftReady) return;
+    setDraftReady(true);
+    const d = readNewTradeDraft();
+    if (!d) return;
+    form.reset({ ...form.getValues(), ...d.form } as any);
+    setLifecycle(d.lifecycle);
+    setSizeUnit(d.sizeUnit);
+    setExtraTps(d.extraTps);
+    setSource(d.source);
+    setEntryType(d.entryType);
+    setPickedStyleId(d.styleId);
+    setDirectionPicked(d.directionPicked);
+    setExitPrice(d.exitPrice);
+    setExitReason(d.exitReason);
+    setCloseNote(d.closeNote);
+    setGate(d.gate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const typedText = [v.symbol, v.size, v.entryPrice, v.initialStop, v.initialTarget, v.rationale, v.notes].some((x) => String(x ?? "").trim() !== "");
+  const draftJson = typedText
+    ? JSON.stringify({
+        form: { symbol: v.symbol, direction: v.direction, size: v.size, entryPrice: v.entryPrice, initialStop: v.initialStop, initialTarget: v.initialTarget, entryTime: v.entryTime, notes: v.notes, rationale: v.rationale },
+        lifecycle,
+        sizeUnit,
+        extraTps,
+        source,
+        entryType,
+        styleId: pickedStyleId,
+        directionPicked,
+        exitPrice,
+        exitReason,
+        closeNote,
+        gate,
+      })
+    : null;
+  useEffect(() => {
+    if (!draftReady) return;
+    writeNewTradeDraft(draftJson);
+  }, [draftJson, draftReady]);
   const levelRead = useMemo(
     () =>
       readDirection(priceOrNull(v.entryPrice), priceOrNull(v.initialStop), priceOrNull(v.initialTarget)),
@@ -923,6 +980,9 @@ export function NewTradeCard({
           : { title: "Trade open", description: `${data.symbol.toUpperCase()} logged.` },
     );
     if (created?.id) onCreated?.(created.id);
+    // Saved: the draft is the trade now, and the gate's answers went with it.
+    writeNewTradeDraft(null);
+    setGate(null);
     setLifecycle("open");
     setAutoClosed(false);
     setExitPrice("");
@@ -1043,7 +1103,13 @@ export function NewTradeCard({
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <button
           type="button"
-          onClick={() => setExpanded((e) => !e)}
+          onClick={() =>
+            setExpanded((e) => {
+              // Shut by hand: the next opening is a new trade, and is asked again.
+              if (e) setGate(null);
+              return !e;
+            })
+          }
           aria-expanded={expanded}
           className="group flex min-w-0 items-center gap-2 text-left"
           data-testid="button-toggle-entry"
@@ -1203,7 +1269,7 @@ export function NewTradeCard({
                         the one field whose sign flips every R in the trade. */}
                     {!directionPicked && levelRead.implied && (
                       <span
-                        className="min-w-0 truncate text-[9px] uppercase tracking-wider text-muted-foreground/70"
+                        className="min-w-0 truncate text-[10px] uppercase tracking-wider text-muted-foreground"
                         title={`Read from your ${levelRead.from.join(" and ")}`}
                         data-testid="text-direction-auto"
                       >

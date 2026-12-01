@@ -20,7 +20,7 @@
 import { GRADES, gradeLabel } from "./grades";
 import { HIGHLIGHT_TAXONOMY } from "./highlights";
 import { EXIT_REASON_LABELS } from "./metrics";
-import { exitReasonEnum, noManagementOutcomeEnum } from "./schema";
+import { exitReasonEnum, noManagementOutcomeEnum } from "./trade-helpers";
 
 export interface CloseRead {
   exitReason: string | null;

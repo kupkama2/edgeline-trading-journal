@@ -72,7 +72,7 @@ function Axis({ r }: { r: AxisReport }) {
                 </span>
                 <span className="font-mono text-muted-foreground">
                   {Math.round(b.share * 100)}% ·{" "}
-                  <span className={b.expectancyR >= 0 ? "text-emerald-400" : "text-primary"}>
+                  <span className={b.expectancyR >= 0 ? "text-emerald-400" : "text-loss"}>
                     {b.expectancyR >= 0 ? "+" : ""}
                     {b.expectancyR.toFixed(2)}R
                   </span>

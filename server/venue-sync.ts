@@ -185,10 +185,19 @@ export function closingPatch(existing: TradeWithTags, t: HlTrade, levels: Levels
    * and size — they are what the claim matched on, and the entry is half of
    * 1R. Only a trade the sync created follows the fills.
    */
-  const followsFills = !existing.claimedAt;
+  /*
+   * A trade with its own ledger (takes and adds logged by hand) settles the
+   * takes there and only what is left at the exit. Its exit is then the
+   * last leg out, not the average of every leg, and its size stays the
+   * entry's: the average and the venue's total on top of the ledger counted
+   * the takes and the adds twice.
+   */
+  const hasLedger = (existing.fills?.length ?? 0) > 0;
+  const lastOut = t.closes[t.closes.length - 1];
+  const followsFills = !existing.claimedAt && !hasLedger;
   if (existing.status === "open" && t.status === "closed") {
     patch.status = "closed";
-    patch.exitPrice = t.exitPrice;
+    patch.exitPrice = hasLedger && lastOut ? lastOut.px : t.exitPrice;
     patch.exitTime = t.exitTime != null ? new Date(t.exitTime).toISOString() : null;
     patch.exitReason = existing.exitReason ?? "other";
     if (followsFills || existing.fees == null) patch.fees = feesOf(t);
@@ -234,8 +243,10 @@ export function claimPatch(
   // venue just said. Only where nothing was chosen by hand already.
   if (!existing.pricePair && pricePair) patch.pricePair = pricePair;
   if (existing.status === "open" && t.status === "closed") {
+    const lastOut = t.closes[t.closes.length - 1];
     patch.status = "closed";
-    patch.exitPrice = t.exitPrice;
+    // With takes logged by hand, the exit is the last leg out: see closingPatch.
+    patch.exitPrice = (existing.fills?.length ?? 0) > 0 && lastOut ? lastOut.px : t.exitPrice;
     patch.exitTime = t.exitTime != null ? new Date(t.exitTime).toISOString() : null;
     patch.exitReason = existing.exitReason ?? "other";
   }

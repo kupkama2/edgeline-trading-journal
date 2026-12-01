@@ -7,7 +7,7 @@
  * is in the wrong place. The answers are stamped on the trade, so the
  * record can say which trades went in against the gate and what they cost.
  */
-import { z } from "zod";
+import * as z from "zod";
 
 export interface GateQuestion {
   id: string;
@@ -162,10 +162,11 @@ export function gateReport(
   questions: GateQuestion[],
   trades: { gate?: string | null; status: string; r: number | null }[],
 ): {
+  /** `n` is the trades the average is over: only those with an R. */
   passed: { n: number; avgR: number | null };
   failed: { n: number; avgR: number | null };
   /** Trades taken from a signal: outside green and red, with each source's own record. */
-  signals: { n: number; avgR: number | null; from: { name: string; n: number; avgR: number | null }[] };
+  signals: { n: number; measured: number; avgR: number | null; from: { name: string; n: number; avgR: number | null }[] };
   unanswered: number;
   red: { id: string; text: string; n: number }[];
 } {
@@ -200,6 +201,8 @@ export function gateReport(
   return {
     signals: {
       n: sources.reduce((a, x) => a + x.n, 0),
+      // A signal taken with no stop has no R: counted as a trade, left out of the average, and said so.
+      measured: sources.reduce((a, x) => a + x.rs.length, 0),
       avgR: avg(sources.flatMap((x) => x.rs)),
       from: sources.map((x) => ({ name: x.name, n: x.n, avgR: avg(x.rs) })).sort((a, b) => b.n - a.n),
     },

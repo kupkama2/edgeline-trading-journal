@@ -19,6 +19,8 @@ const listeners = new Map<number, Set<Response>>();
 const pending = new Map<string, NodeJS.Timeout>();
 const COALESCE_MS = 400;
 const HEARTBEAT_MS = 25_000;
+/** The most streams one account holds at a time. */
+export const MAX_STREAMS = 12;
 
 /** One tab's stream, kept until it closes. */
 export function subscribe(userId: number, res: Response): void {
@@ -32,6 +34,16 @@ export function subscribe(userId: number, res: Response): void {
   res.write(`retry: 3000\nevent: hello\ndata: {}\n\n`);
   let set = listeners.get(userId);
   if (!set) listeners.set(userId, (set = new Set()));
+  // A person has a handful of tabs. Past that, the oldest stream is ended: it is a tab long forgotten, or a script.
+  while (set.size >= MAX_STREAMS) {
+    const oldest = Array.from(set)[0];
+    set.delete(oldest);
+    try {
+      oldest.end();
+    } catch {
+      /* already gone */
+    }
+  }
   set.add(res);
   const beat = setInterval(() => {
     try {
@@ -74,6 +86,11 @@ export function notify(userId: number, kind: ChangeKind): void {
 /** The same word to every tab of every person: the screener's run landed. */
 export function notifyAll(kind: ChangeKind): void {
   for (const userId of Array.from(listeners.keys())) notify(userId, kind);
+}
+
+/** Everyone with a tab open now: who the server's own clocks have a reason to work for. */
+export function listeningUsers(): number[] {
+  return Array.from(listeners.keys());
 }
 
 /** How many tabs are listening, for tests and the status line. */

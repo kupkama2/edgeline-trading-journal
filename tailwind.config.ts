@@ -26,6 +26,9 @@ export default {
           foreground: "hsl(var(--popover-foreground) / <alpha-value>)",
           border: "hsl(var(--popover-border) / <alpha-value>)",
         },
+        // Money up and money down. Not the accent: a theme may be green or blue, a loss is red in all of them.
+        gain: "hsl(var(--gain) / <alpha-value>)",
+        loss: "hsl(var(--loss) / <alpha-value>)",
         primary: {
           DEFAULT: "hsl(var(--primary) / <alpha-value>)",
           foreground: "hsl(var(--primary-foreground) / <alpha-value>)",

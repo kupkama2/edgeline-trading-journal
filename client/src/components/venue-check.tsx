@@ -18,7 +18,8 @@ import { AccountPicker } from "@/components/trade-pickers";
 import { Dropzone, num } from "@/components/trade-shared";
 import { failed } from "@/lib/report";
 import { fmtMoney } from "@shared/metrics";
-import { missingRisk, type TradeWithTags } from "@shared/schema";
+import { missingRisk } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import { impliedFees } from "@shared/setup-read";
 import { marketOf, mergePositions, readHistory, reconcile, type ReconRow, type VenuePosition } from "@shared/reconcile";
 
@@ -233,7 +234,7 @@ export function VenueCheck() {
                         {v.direction === "long" ? (
                           <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" />
                         ) : (
-                          <ArrowDownRight className="h-3.5 w-3.5 text-primary" />
+                          <ArrowDownRight className="h-3.5 w-3.5 text-loss" />
                         )}
                         <span className="min-w-[4rem] font-mono font-semibold">{marketOf(v.symbol)}</span>
                         <span className="font-mono text-muted-foreground">

@@ -219,8 +219,8 @@ function WeeklyGate({
                   <Badge variant="outline" className={`shrink-0 text-[10px] ${tier.color}`}>
                     {tier.name}
                   </Badge>
-                  <span className="shrink-0 font-mono text-xs text-primary">
-                    -{fmtMoney(t.cost).replace("+", "")}
+                  <span className="shrink-0 font-mono text-xs text-loss">
+                    {fmtMoney(-Math.abs(t.cost))}
                   </span>
                 </div>
                 <Textarea
@@ -391,27 +391,29 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
     );
   }
 
+  // With nothing measured there is no rate and no average: a dash, as the journal's strip shows, not "0%" and "+0.00R".
+  const none = stats.measured === 0;
   const statStrip = [
-    { label: "Win rate", value: `${Math.round(stats.winRate * 100)}%` },
-    // Follows the page switch: same three trades, the other unit.
-    { label: "Expectancy", value: fig(stats.expectancyR, stats.expectancyPnL) },
-    { label: "Avg winner", value: fig(stats.avgWinnerR, stats.avgWinnerPnL) },
-    { label: "Avg loser", value: fig(stats.avgLoserR, stats.avgLoserPnL) },
-    {
-      label: "Profit factor",
-      value: isFinite(stats.profitFactor) ? stats.profitFactor.toFixed(2) : "∞",
-    },
-    { label: "Avg capture", value: `${Math.round(stats.avgCapture * 100)}%` },
-    /* Net R and Net P&L stay side by side whichever unit is on. They are the
-       page's headline pair and the whole reason for the switch is that they
-       can disagree — collapsing them into one would remove the comparison. */
-    { label: "Net R", value: fmtR(stats.totalR), tone: stats.totalR >= 0 ? "up" : "down" },
+    /* Net R and Net P&L lead, and larger: they are the page's headline pair,
+       and the whole reason for the unit switch is that they can disagree. */
+    { label: "Net R", value: none ? "—" : fmtR(stats.totalR), tone: none ? undefined : stats.totalR >= 0 ? "up" : "down", lead: true },
     {
       label: "Net P&L",
-      value: fmtMoney(stats.totalPnL),
-      tone: stats.totalPnL >= 0 ? "up" : "down",
+      value: stats.count === 0 ? "—" : fmtMoney(stats.totalPnL),
+      tone: stats.count === 0 ? undefined : stats.totalPnL >= 0 ? "up" : "down",
+      lead: true,
     },
-  ];
+    { label: "Win rate", value: none ? "—" : `${Math.round(stats.winRate * 100)}%` },
+    // Follows the page switch: same three trades, the other unit.
+    { label: "Expectancy", value: none ? "—" : fig(stats.expectancyR, stats.expectancyPnL), hint: "per trade" },
+    { label: "Avg winner", value: none ? "—" : fig(stats.avgWinnerR, stats.avgWinnerPnL) },
+    { label: "Avg loser", value: none ? "—" : fig(stats.avgLoserR, stats.avgLoserPnL) },
+    {
+      label: "Profit factor",
+      value: none ? "—" : isFinite(stats.profitFactor) ? stats.profitFactor.toFixed(2) : "∞",
+    },
+    { label: "Avg capture", value: none ? "—" : `${Math.round(stats.avgCapture * 100)}%` },
+  ] as { label: string; value: string; tone?: "up" | "down"; lead?: boolean; hint?: string }[];
 
   return (
     <div className="space-y-6">
@@ -462,14 +464,17 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
             <div key={s.label} className="min-w-0">
               <p className="truncate text-[10px] uppercase tracking-wider text-muted-foreground">
                 {s.label}
+                {s.hint && <span className="normal-case tracking-normal"> · {s.hint}</span>}
               </p>
               <p
-                className={`font-mono text-base font-bold tabular-nums ${
-                  (s as any).tone === "up"
+                className={`font-mono font-bold tabular-nums ${s.lead ? "text-2xl" : "text-sm"} ${
+                  s.tone === "up"
                     ? "text-emerald-400"
-                    : (s as any).tone === "down"
-                      ? "text-primary"
-                      : "text-foreground"
+                    : s.tone === "down"
+                      ? "text-loss"
+                      : s.value === "—"
+                        ? "text-muted-foreground"
+                        : "text-foreground"
                 }`}
                 data-testid={`stat-${s.label.toLowerCase().replace(/\s+/g, "-")}`}
               >

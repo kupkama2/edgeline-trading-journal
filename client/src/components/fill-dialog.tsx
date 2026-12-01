@@ -10,7 +10,8 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Minus, Plus } from "lucide-react";
-import { parseExtraTargets, type TradeWithTags } from "@shared/schema";
+import { parseExtraTargets } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import {
   addFromTotals,
   convertFillSize,
@@ -228,7 +229,7 @@ export function FillForm({
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Banked</p>
-              <p className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-primary"}>
+              <p className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-loss"}>
                 {fmtMoney(led.realizedPnL)}
               </p>
             </div>
@@ -401,7 +402,7 @@ export function FillForm({
           {preview != null && (
             <p className="font-mono text-[11px]" data-testid="fill-preview">
               This banks{" "}
-              <span className={preview >= 0 ? "text-emerald-400" : "text-primary"}>
+              <span className={preview >= 0 ? "text-emerald-400" : "text-loss"}>
                 {fmtMoney(preview)}
               </span>{" "}
               against avg {num(led.avgEntry)}.

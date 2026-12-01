@@ -17,7 +17,7 @@
  */
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
-import { accounts, storageFor, terminalUsers, trackedAccountsEverywhere, tradingAccountsEverywhere, type DatabaseStorage } from "./storage";
+import { accounts, storageFor, terminalUsers, trackedAccountsEverywhere, tradingAccountsEverywhere, watchedAccountSettings, type DatabaseStorage } from "./storage";
 import { openUserStream, worthAReadBack, type StreamHandle } from "./binance-stream";
 import { relayConnected, setRelayEventHandler, relayStreaming } from "./relay";
 import { oneAtATime } from "./venue-sync";
@@ -81,8 +81,7 @@ import {
   type TerminalMove,
   type TerminalPlan,
   type TerminalRef,
-  type VenueSnapshot,
-} from "@shared/terminal";
+  type VenueSnapshot, stopIsRisk, } from "@shared/terminal";
 import { addStopMove, currentStop, formatStopMoves } from "@shared/stops";
 import { computeMetrics } from "@shared/metrics";
 import { parseNoteRead } from "@shared/note-read";
@@ -560,6 +559,24 @@ export async function applySnapshot(
   const v = opts.v;
   const { patch: read, partials, adds } = reconcilePatch(t, ref, snap, ledgerOf(t.fills));
   const patch = read ?? {};
+  /*
+   * Fees, each fill's once. The first read takes the window's sum as it
+   * always did and notes which fills that was; from then on only a fill not
+   * yet counted adds its fee, so an entry that has aged out of the window
+   * keeps the fee it paid when the exit's arrives.
+   */
+  const feeFills = snap.fills.filter((f) => !f.foreign && f.commissionUsd);
+  if (ref.feeTids) {
+    const counted = new Set(ref.feeTids);
+    const fresh = feeFills.filter((f) => !counted.has(f.tid));
+    delete (patch as any).fees;
+    if (fresh.length) {
+      (patch as any).fees = (t.fees ?? 0) + fresh.reduce((sum, f) => sum + f.commission, 0);
+      ref = { ...ref, feeTids: [...ref.feeTids, ...fresh.map((f) => f.tid)].slice(-600) };
+    }
+  } else if (feeFills.length) {
+    ref = { ...ref, feeTids: feeFills.map((f) => f.tid).slice(-600) };
+  }
   // A target that took its share while the rest stayed on, a take from here,
   // an add: rows in the ledger, once each, by the venue's fill id.
   const already = new Set((t.fills ?? []).map((f) => f.note ?? ""));
@@ -624,7 +641,8 @@ export async function applySnapshot(
       }
       moves.splice(0, moves.length, ...moves.filter((m) => !legacy.includes(m)));
     }
-    const stopIsNew = ideaStop == null && b.stopPrice != null;
+    // On the losing side of the entry only: a first stop placed in profit is protection, not the risk the trade was taken with.
+    const stopIsNew = ideaStop == null && stopIsRisk(t.direction, t.entryPrice, b.stopPrice);
     const targetIsNew = ideaTargets.length === 0 && b.targetPrices.length > 0;
     if (stopIsNew) ideaStop = b.stopPrice;
     if (targetIsNew) ideaTargets = b.targetPrices;
@@ -739,9 +757,11 @@ async function reconcilePass(s: DatabaseStorage, userId: number, mode: PassMode)
   // The timed pass reads the trades still on; every closed terminal trade ever logged would be most of the read.
   const withClosed = mode === "full" || Date.now() - (lastClosedPass.get(userId) ?? 0) >= CLOSED_PASS_MS;
   if (withClosed) lastClosedPass.set(userId, Date.now());
-  const trades = await s.listTerminalTrades(!withClosed);
+  // With the closed ones: only those still owed the plan's answer (a week from the close) or a review, not every trade ever finished.
+  const trades = withClosed ? await s.listTerminalTradesOwed(new Date(Date.now() - PLAN_HORIZON_MS - HOUR_MS).toISOString(), llm != null) : await s.listTerminalTrades(true);
   const armedBy = new Map<string, Armed>();
-  const settings = mode === "light" ? await s.listAccountSettings() : [];
+  // Remembered between passes and forgotten on any settings write: the timed pass asked this every twenty seconds.
+  const settings = mode === "light" ? await watchedAccountSettings(userId) : [];
   const out: { id: number; status: string; error?: string }[] = [];
   const readInFull = new Set<string>();
   const failedOn = new Set<string>();
@@ -881,7 +901,13 @@ export async function ensureStreams(): Promise<void> {
   }
 }
 
-export function startTerminalWatch(intervalMs = 20_000): void {
+/**
+ * `firstAfterMs` puts the first pass a little after the start instead of in
+ * it. At boot the server has just woken for somebody's request, and the
+ * first pass (streams opened, every tracked wallet read) was competing with
+ * that request for a tenth of a processor.
+ */
+export function startTerminalWatch(intervalMs = 20_000, firstAfterMs = 0): void {
   streamsOn = true;
   // A user-data event forwarded by a relay is read back exactly like one from a stream opened here.
   setRelayEventHandler((userId, _account, msg) => {
@@ -913,7 +939,8 @@ export function startTerminalWatch(intervalMs = 20_000): void {
   };
   watchTimer = setInterval(() => void tick(), intervalMs);
   watchTimer.unref();
-  void tick();
+  if (firstAfterMs > 0) setTimeout(() => void tick(), firstAfterMs).unref();
+  else void tick();
 }
 
 /** Everything the watch holds open, let go — for tests and a clean shutdown. */
@@ -1306,10 +1333,35 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
         return res.json({ trade: after, order: null });
       }
       const mark = await markOf(venue, ref);
-      const next = await logged(store(req), "move-stop", ref.account, t.id, { price }, async () => {
-        if (ref.stopOrderId != null) await cancelBracket(venue, ref.symbol, ref.stopOrderId);
-        return placeOrder(venue, bracketAt("stop", price, rules, side, `${ref.tag}-s${Date.now().toString(36)}`));
-      });
+      /*
+       * Checked before anything comes off the book. The old stop is cancelled
+       * first and the new one placed second, and the venue refuses a stop on
+       * the wrong side of the mark: a mistyped price used to take the resting
+       * stop off and put nothing in its place.
+       */
+      if (mark != null && (side === "long" ? price >= mark : price <= mark)) {
+        throw httpError(400, `A stop has to sit on the losing side of the mark (${mark}). Nothing was changed.`);
+      }
+      const was = currentStop(t);
+      let next: Awaited<ReturnType<typeof placeOrder>>;
+      try {
+        next = await logged(store(req), "move-stop", ref.account, t.id, { price }, async () => {
+          if (ref.stopOrderId != null) await cancelBracket(venue, ref.symbol, ref.stopOrderId);
+          return placeOrder(venue, bracketAt("stop", price, rules, side, `${ref.tag}-s${Date.now().toString(36)}`));
+        });
+      } catch (err) {
+        // The cancel may have gone through and the placement not: the old stop goes back where it was, and if that fails too the record says the position has none.
+        const back =
+          ref.stopOrderId != null && was != null
+            ? await logged(store(req), "restore-stop", ref.account, t.id, { price: was }, () => placeOrder(venue, bracketAt("stop", was, rules, side, `${ref.tag}-s${Date.now().toString(36)}`))).catch(() => null)
+            : null;
+        if (ref.stopOrderId != null) {
+          await s.updateTrade(t.id, {
+            terminal: formatTerminalRef(back ? { ...ref, stopOrderId: back.orderId, unprotected: false } : { ...ref, stopOrderId: null, unprotected: true }),
+          } as any);
+        }
+        throw err;
+      }
       const to = Number(next.stopPrice ?? price);
       const moves = addStopMove(t.stopMoves, to, at, "terminal");
       const after = await s.updateTrade(t.id, {
@@ -1351,12 +1403,27 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
         return res.json({ trade: after, order: null });
       }
       const mark = await markOf(venue, ref);
-      const next = await logged(store(req), "move-target", ref.account, t.id, { price }, async () => {
-        for (const id of ref.targetOrderIds) await cancelBracket(venue, ref.symbol, id);
-        return placeOrder(venue, bracketAt("target", price, rules, side, `${ref.tag}-t${Date.now().toString(36)}`));
-      });
-      const to = Number(next.stopPrice ?? price);
+      // As for a stop: refused here, before the resting targets come off, where the venue would refuse it after.
+      if (mark != null && (side === "long" ? price <= mark : price >= mark)) {
+        throw httpError(400, `A target has to sit on the profit side of the mark (${mark}). Nothing was changed.`);
+      }
       const lastTarget = [...(ref.moves ?? [])].reverse().find((m) => m.kind === "target")?.to ?? t.initialTarget ?? null;
+      let next: Awaited<ReturnType<typeof placeOrder>>;
+      try {
+        next = await logged(store(req), "move-target", ref.account, t.id, { price }, async () => {
+          for (const id of ref.targetOrderIds) await cancelBracket(venue, ref.symbol, id);
+          return placeOrder(venue, bracketAt("target", price, rules, side, `${ref.tag}-t${Date.now().toString(36)}`));
+        });
+      } catch (err) {
+        // The targets may be off and the new one not on: the last one goes back, or the record stops naming orders that no longer rest.
+        const back =
+          ref.targetOrderIds.length && lastTarget != null
+            ? await logged(store(req), "restore-target", ref.account, t.id, { price: lastTarget }, () => placeOrder(venue, bracketAt("target", lastTarget, rules, side, `${ref.tag}-t${Date.now().toString(36)}`))).catch(() => null)
+            : null;
+        if (ref.targetOrderIds.length) await s.updateTrade(t.id, { terminal: formatTerminalRef({ ...ref, targetOrderIds: back ? [back.orderId] : [] }) } as any);
+        throw err;
+      }
+      const to = Number(next.stopPrice ?? price);
       const after = await s.updateTrade(t.id, {
         terminal: formatTerminalRef({
           ...ref,

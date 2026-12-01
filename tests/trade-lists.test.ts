@@ -84,6 +84,24 @@ describe.skipIf(!DB)("the filtered trade reads", () => {
     expect(names(theirs)).toEqual(names(await S.listTerminalTrades()));
   });
 
+  it("terminal trades still owed something: on, closed since the moment given, or closed with no review when one is wanted", async () => {
+    const since = new Date(Date.now() - 24 * H).toISOString();
+    // No reader set up: an old closed trade is finished business.
+    expect(names(await S.listTerminalTradesOwed(since, false))).toEqual(["closedNew", "open", "paperOpen", "pending"]);
+    // A reader set up: it is still owed its review...
+    expect(names(await S.listTerminalTradesOwed(since, true))).toEqual(["closedNew", "closedOld", "open", "paperOpen", "pending"]);
+    // ...until it has one. A failed attempt is not a review.
+    const old = (await S.getTrade(ids.closedOld))!;
+    const tried = JSON.stringify({ ...JSON.parse(old.terminal!), reviewTriedAt: new Date().toISOString() });
+    await S.updateTrade(ids.closedOld, { terminal: tried } as any);
+    expect(names(await S.listTerminalTradesOwed(since, true))).toContain("closedOld");
+    await S.updateTrade(ids.closedOld, { terminal: JSON.stringify({ ...JSON.parse(old.terminal!), review: { verdict: "kept", at: "x" } }) } as any);
+    expect(names(await S.listTerminalTradesOwed(since, true))).toEqual(["closedNew", "open", "paperOpen", "pending"]);
+    await S.updateTrade(ids.closedOld, { terminal: old.terminal } as any);
+    // Never wider than the whole list.
+    expect(names(await S.listTerminalTrades())).toEqual(["closedNew", "closedOld", "open", "paperOpen", "pending"]);
+  });
+
   it("a quiet update tells no page to reload; an ordinary one does", async () => {
     const { subscribe } = await import("../server/events");
     const events: string[] = [];

@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { DEFAULT_PREFS, type UpdateUserPrefs, type UserPrefs } from "@shared/schema";
+import { DEFAULT_PREFS } from "@shared/prefs-default";
+import type { UpdateUserPrefs, UserPrefs } from "@shared/schema";
 import type { GuardRails } from "@shared/guardrails";
 import { apiRequest, queryClient } from "./queryClient";
 

@@ -1,3 +1,7 @@
+import { ConfirmButton } from "@/components/confirm-button";
+import { ErrorBoundary, QueryError } from "@/components/error-boundary";
+import { said } from "@/lib/format";
+import { fmtWindow } from "@/lib/format";
 import { useAccountBalances } from "@/lib/data";
 import { CheckPreview, type CheckPreviewData } from "@/components/check-preview";
 import { NoteReadChips } from "@/components/note-read-chips";
@@ -54,7 +58,8 @@ import {
   useAllTrades,
   useUpdateTrade,
 } from "@/lib/data";
-import { parseExtraTargets, parsePlaybook, type TradeWithTags } from "@shared/schema";
+import { parseExtraTargets, parsePlaybook } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import { computeMetrics, fmtAmount, fmtFees, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
 import { positionLedger } from "@shared/fills";
 import { markNote, standingOf } from "@shared/marks";
@@ -138,14 +143,31 @@ function excursionHint(
   if (dollars == null) return `${direction} · not recorded`;
   if (risk == null || risk <= 0) return direction;
   const r = dollars / risk;
-  return `${direction} · ${r > 0 ? "+" : ""}${r.toFixed(2)}R`;
+  return `${direction} · ${fmtR(r)}`;
 }
 
 /** "2 hours", "3 days" — how long a trade's aftermath window runs. */
-function fmtWindow(ms: number): string {
-  const hours = Math.round(ms / (60 * 60 * 1000));
-  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"}`;
-  return `${Math.round(hours / 24)} days`;
+
+/** A finger has no double-click worth relying on: on a touch screen one tap opens an inline edit. */
+const COARSE = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
+
+/**
+ * What makes a figure or a note that edits in place reachable without a
+ * mouse: it takes focus, Enter opens it as a double-click does, and on a
+ * touch screen a single tap does.
+ */
+function editKeys(open: () => void) {
+  return {
+    tabIndex: 0,
+    role: "button" as const,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      e.stopPropagation();
+      open();
+    },
+    onClick: COARSE ? open : undefined,
+  };
 }
 
 export function readEdit(
@@ -208,9 +230,11 @@ function Words({
     try {
       await update.mutateAsync({ id: trade.id, trade: { [field]: next || null } as any });
     } catch (err: any) {
+      // Not saved: the words go back in the box, where they can be sent again.
+      setTyping(next);
       toast({
         title: "That didn't save",
-        description: String(err?.message ?? err).slice(0, 160),
+        description: said(err).slice(0, 160),
         variant: "destructive",
       });
     } finally {
@@ -241,7 +265,7 @@ function Words({
           <div className="flex gap-2">
             <Button
               size="sm"
-              className="h-6 px-2 text-[10px]"
+              className="h-8 px-3 text-[11px] sm:h-6 sm:px-2 sm:text-[10px]"
               onClick={() => void commit()}
               data-testid={`inline-save-${field}`}
             >
@@ -250,7 +274,7 @@ function Words({
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-2 text-[10px] text-muted-foreground"
+              className="h-8 px-3 text-[11px] text-muted-foreground sm:h-6 sm:px-2 sm:text-[10px]"
               onClick={() => setTyping(null)}
             >
               Cancel
@@ -267,6 +291,7 @@ function Words({
             data-testid={`view-${field}`}
             onMouseDown={(e) => e.detail > 1 && e.preventDefault()}
             onDoubleClick={() => setTyping(value ?? "")}
+            {...editKeys(() => setTyping(value ?? ""))}
           >
             {value || placeholder}
           </p>
@@ -387,7 +412,7 @@ function Fig({
       ) : (
         <p
           className={`font-mono text-sm ${
-            tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-primary" : ""
+            tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-loss" : ""
           } ${
             edit
               ? // A dotted underline that firms up on hover: enough to say
@@ -408,6 +433,7 @@ function Fig({
           onDoubleClick={
             edit ? () => setTyping(edit.current == null ? "" : String(edit.current)) : undefined
           }
+          {...(edit ? editKeys(() => setTyping(edit.current == null ? "" : String(edit.current))) : {})}
         >
           {value}
         </p>
@@ -418,7 +444,7 @@ function Fig({
         worth spending on the way to change it rather than on what it means.
       */}
       {edit && edit.current == null && typing == null ? (
-        <p className="text-[10px] text-muted-foreground/70">double-click to log it</p>
+        <p className="text-[11px] text-muted-foreground">{COARSE ? "tap to log it" : "double-click to log it"}</p>
       ) : (
         hint && <p className="text-[10px] text-muted-foreground">{hint}</p>
       )}
@@ -444,7 +470,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
   const [, navigate] = useLocation();
   const id = isNew ? NaN : Number(editParams?.id ?? params?.id);
   // Every chapter: a trade opened from the stats, or a link, may be from any.
-  const { data: trades, isLoading } = useAllTrades();
+  const { data: trades, isLoading, isError: listFailed, error: listError, refetch: refetchList } = useAllTrades();
 
   const editing = isEditRoute;
   const setEditing = (on: boolean) =>
@@ -458,9 +484,12 @@ export default function TradeView({ under = "/" }: { under?: string }) {
   const single = useQuery<TradeWithTags>({
     queryKey: [`/api/trades/${id}`],
     enabled: Number.isFinite(id) && !isLoading && !listed,
-    refetchInterval: 5_000,
+    // A trade that is gone, or a server that is not answering, is not asked for again every five seconds for as long as the window is open.
+    refetchInterval: (q) => (q.state.status === "error" ? false : 5_000),
     retry: false,
   });
+  // "Gone" is the server saying 404. Anything else is a read that failed, and saying "deleted" for it is a lie.
+  const loadFailed = !listed && !single.data && ((listFailed && !trades) || (single.isError && !/^404\b/.test(String((single.error as any)?.message ?? ""))));
   const trade = listed ?? single.data ?? null;
 
   /*
@@ -595,6 +624,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
           {/* Creating has an address too, so "log a trade" is a link rather
               than a state only the journal can reach. Same window as viewing
               and editing one. */}
+          <ErrorBoundary resetKey={`${id}:${editing}`} what="This trade">
           {isNew ? (
             <NewTradeCard
               defaultExpanded
@@ -605,6 +635,18 @@ export default function TradeView({ under = "/" }: { under?: string }) {
             <div className="space-y-4">
               <Skeleton className="h-8 w-40" />
               <Skeleton className="h-64 w-full" />
+            </div>
+          ) : !trade && loadFailed ? (
+            <div className="p-2">
+              <QueryError
+                what="This trade"
+                error={single.error ?? listError}
+                onRetry={() => {
+                  void refetchList();
+                  void single.refetch();
+                }}
+                testId="trade-load-error"
+              />
             </div>
           ) : !trade ? (
             <div className="p-4 text-center">
@@ -649,6 +691,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
               />
             )
           )}
+          </ErrorBoundary>
         </DialogContent>
       </Dialog>
 
@@ -883,7 +926,8 @@ export function TradeBody({
         ["Stand aside if", playbook.standAside],
       ].filter(([, v]) => v && String(v).trim()) as [string, string][])
     : [];
-  const win = (m.actualR ?? 0) >= 0;
+  // By the money, as the journal's row is: a trade with no stop has no R, and a loss with no R used to pass for a win here and show green.
+  const win = (m.actualPnL ?? m.actualR ?? 0) >= 0;
   const plannedRr =
     trade.initialStop != null && trade.initialTarget != null
       ? Math.abs(trade.initialTarget - trade.entryPrice) /
@@ -911,7 +955,7 @@ export function TradeBody({
           className={`flex h-7 w-7 items-center justify-center rounded ${
             trade.direction === "long"
               ? "bg-emerald-500/15 text-emerald-400"
-              : "bg-primary/15 text-primary"
+              : "bg-loss/15 text-loss"
           }`}
         >
           {trade.direction === "long" ? (
@@ -936,18 +980,19 @@ export function TradeBody({
               ? "In the tilt book — click to put it back in the plan"
               : "Mark as tilt: it should not have been taken"
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
             trade.tilt
               ? "border-primary/50 bg-primary/10 text-primary"
               : "border-border text-muted-foreground hover:border-primary/50 hover:text-primary"
           }`}
+          aria-label="Tilt"
           data-testid="button-view-tilt"
         >
           <Skull className="h-3 w-3" />
-          {/* A word only once there is a verdict. Unset, three chips reading
+          {/* A word only once there is a verdict (always on a touch screen, which has no tooltip to say what a skull means). Unset, three chips reading
               "mark tilt · mark well traded · mark scalp" is a sentence about
               what you COULD say taking up more room than the trade. */}
-          {trade.tilt && "tilt"}
+          {(trade.tilt || COARSE) && "tilt"}
         </button>
         {/* The other verdict, on the execution rather than the idea. */}
         {!trade.tilt && (
@@ -962,15 +1007,16 @@ export function TradeBody({
                 ? "Traded well — click to take it back"
                 : "Mark as traded well: waited for it, sized it, left it alone. Whatever it paid."
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
               trade.wellTraded
                 ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-400"
             }`}
+            aria-label="Traded well"
             data-testid="button-view-well"
           >
             <Star className={`h-3 w-3 ${trade.wellTraded ? "fill-current" : ""}`} />
-            {trade.wellTraded && "well traded"}
+            {(trade.wellTraded || COARSE) && "well traded"}
           </button>
         )}
         <button
@@ -984,15 +1030,16 @@ export function TradeBody({
               ? "Traded poorly — click to take it back"
               : "Mark as traded poorly: chased it, sized it wrong, managed it badly. Whatever it paid."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
             trade.tradedPoorly
               ? "border-orange-500/50 bg-orange-500/10 text-orange-400"
               : "border-border text-muted-foreground hover:border-orange-500/50 hover:text-orange-400"
           }`}
+          aria-label="Traded poorly"
           data-testid="button-view-poorly"
         >
           <ThumbsDown className={`h-3 w-3 ${trade.tradedPoorly ? "fill-current" : ""}`} />
-          {trade.tradedPoorly && "traded poorly"}
+          {(trade.tradedPoorly || COARSE) && "traded poorly"}
         </button>
         {/*
           Scalp, after the fact.
@@ -1030,15 +1077,16 @@ export function TradeBody({
                 ? "Logged as a scalp — click to read it from its prices instead"
                 : "Treat this as a scalp: a result rather than a set of prices"
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
               trade.scalp
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/40 hover:text-amber-400"
             }`}
+            aria-label="Scalp"
             data-testid="button-view-scalp"
           >
             <Zap className="h-3 w-3" />
-            {trade.scalp && "scalp"}
+            {(trade.scalp || COARSE) && "scalp"}
           </button>
         )}
         {trade.account && (
@@ -1064,7 +1112,7 @@ export function TradeBody({
                 ? "Entered at market: took liquidity (a market order, a stop, or a limit through the book). Click to clear."
                 : "How was it entered? Click to mark it a limit entry; again for market."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
             trade.entryType === "limit"
               ? "border-sky-500/50 bg-sky-500/10 text-sky-400"
               : trade.entryType === "market"
@@ -1198,11 +1246,11 @@ export function TradeBody({
                 trade.status === "closed"
                   ? win
                     ? "text-emerald-400"
-                    : "text-primary"
+                    : "text-loss"
                   : standing?.currentR != null
                     ? liveUp
                       ? "text-emerald-400"
-                      : "text-primary"
+                      : "text-loss"
                     : ""
               }`}
               data-testid="view-actual-r"
@@ -1238,11 +1286,11 @@ export function TradeBody({
                 trade.status === "closed"
                   ? win
                     ? "text-emerald-400"
-                    : "text-primary"
+                    : "text-loss"
                   : standing?.pnl != null
                     ? liveUp
                       ? "text-emerald-400"
-                      : "text-primary"
+                      : "text-loss"
                     : ""
               }`}
               data-testid="view-pnl"
@@ -1287,14 +1335,14 @@ export function TradeBody({
                 hint={m.riskDollars > 0 ? "risked" : "no risk recorded"}
               />
               <Fig
-                label="Best it showed ($)"
+                label="Best while in ($)"
                 value={m.mfeR != null ? fmtR(m.mfeR) : "—"}
                 hint={trade.netMfe != null ? fmtMoney(trade.netMfe) : "double-click to log it"}
                 edit={editable("netMfe", trade.netMfe)}
                 testId="view-mfe"
               />
               <Fig
-                label="Worst it showed ($)"
+                label="Worst while in ($)"
                 value={m.maeR != null ? fmtR(m.maeR) : "—"}
                 hint={trade.netMae != null ? fmtMoney(trade.netMae) : "double-click to log it"}
                 edit={editable("netMae", trade.netMae)}
@@ -1318,7 +1366,7 @@ export function TradeBody({
             hint={tps.length > 1 ? `${tps.length} targets` : undefined}
           />
           <Fig
-            label="Best reach"
+            label="Best while in"
             value={m.mfeR != null ? fmtR(m.mfeR) : "—"}
             /*
              * Both units, rather than the page-wide R/USD switch the stats
@@ -1345,7 +1393,7 @@ export function TradeBody({
             testId="view-mfe"
           />
           <Fig
-            label="Worst dip"
+            label="Worst while in"
             value={m.maeR != null ? fmtR(m.maeR) : "—"}
             hint={
               inDollars(m.maeR) ?? (trade.status === "closed" ? "heat taken" : "heat so far")
@@ -1397,7 +1445,7 @@ export function TradeBody({
                       vs leaving the plan alone:{" "}
                       <span
                         className={
-                          m.managementDeltaR >= 0 ? "text-emerald-400" : "text-primary"
+                          m.managementDeltaR >= 0 ? "text-emerald-400" : "text-loss"
                         }
                       >
                         {fmtR(m.managementDeltaR)}
@@ -1723,7 +1771,7 @@ export function TradeBody({
                 edit={editable("mae", trade.mae)}
               />
               <Fig
-                label="Kept going your way"
+                label="After exit"
                 icon="ranAfter"
                 value={trade.postExitPeak != null ? num(trade.postExitPeak) : "—"}
                 hint={trade.direction === "short" ? "lowest after you left" : "highest after you left"}
@@ -1882,17 +1930,15 @@ export function TradeBody({
                         })}
                         {f.note ? ` · ${f.note}` : ""}
                       </span>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        className="ml-auto h-6 w-6 shrink-0 text-muted-foreground hover:text-destructive"
-                        onClick={() => deleteFill.mutate(f.id, { onError: failed("Fill delete") })}
+                      <ConfirmButton
+                        className="ml-auto"
+                        onConfirm={() => deleteFill.mutate(f.id, { onError: failed("Fill delete") })}
                         disabled={deleteFill.isPending}
-                        aria-label="Remove this fill"
-                        data-testid={`button-view-delete-fill-${f.id}`}
+                        label="Remove this fill"
+                        testId={`button-view-delete-fill-${f.id}`}
                       >
                         <Trash2 className="h-3 w-3" />
-                      </Button>
+                      </ConfirmButton>
                     </li>
                   ))}
               </ul>
@@ -1900,7 +1946,7 @@ export function TradeBody({
               <p className="mt-2 font-mono text-[11px] text-muted-foreground" data-testid="view-ledger">
                 avg entry {num(led.avgEntry)}
                 {trade.status === "open" && ` · ${maskIfQuote(trade.sizeUnit, num(led.openQty))} still on`} ·{" "}
-                {fmtMoney(led.realizedPnL)} banked before the close
+                {fmtMoney(led.realizedPnL)} booked{trade.status === "open" ? " so far" : " before the close"}
               </p>
 
             </>

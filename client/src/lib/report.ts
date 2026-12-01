@@ -1,3 +1,4 @@
+import { said } from "@/lib/format";
 import { toast } from "@/hooks/use-toast";
 
 /**
@@ -11,7 +12,7 @@ import { toast } from "@/hooks/use-toast";
 export function reportFailure(what: string, err: unknown): void {
   toast({
     title: `${what} — not saved`,
-    description: String((err as any)?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 200),
+    description: said(err).slice(0, 200),
     variant: "destructive",
   });
 }

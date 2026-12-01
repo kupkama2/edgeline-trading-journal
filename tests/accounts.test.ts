@@ -86,6 +86,20 @@ describe.skipIf(!DB)("one account cannot reach another", () => {
       plans: "A's plan",
       submittedAt: "2026-08-03T18:00:00.000Z",
     } as any);
+    // Two at once for one week (a double press, two tabs) are one row, and the insights land on it without touching the plan.
+    await Promise.all([
+      A.createWeeklyReview({ weekStart: "2026-07-27", plans: "first", submittedAt: "2026-07-27T18:00:00.000Z" } as any),
+      A.createWeeklyReview({ weekStart: "2026-07-27", plans: "second", submittedAt: "2026-07-27T18:00:01.000Z" } as any),
+      A.upsertWeeklyInsights("2026-07-27", "{}"),
+      A.upsertWeeklyInsights("2026-07-20", "{}"),
+      A.upsertWeeklyInsights("2026-07-20", "{}"),
+    ]);
+    const weeks = (await A.listWeeklyReviews()).map((w: any) => w.weekStart);
+    expect(weeks.filter((w: string) => w === "2026-07-27")).toHaveLength(1);
+    expect(weeks.filter((w: string) => w === "2026-07-20")).toHaveLength(1);
+    const folded = (await A.listWeeklyReviews()).find((w: any) => w.weekStart === "2026-07-27")!;
+    expect(["first", "second"]).toContain(folded.plans);
+    expect(folded.insights).toBe("{}");
     await A.upsertAccountSettings({
       name: "Shared Broker Name",
       feeMode: "percent",
