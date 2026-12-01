@@ -259,7 +259,7 @@ export function ScreenerTable({
                     const share = m.weight != null ? ` ${m.weight >= 0.1 ? m.weight.toFixed(1) : "<0.1"}% of the portfolio.` : "";
                     return (
                       <span
-                        key={m.portfolio}
+                        key={`${m.portfolio}:${m.name}`}
                         className={`ml-1 inline-flex items-center rounded px-1 text-[9px] font-semibold uppercase ${held ? "bg-secondary text-muted-foreground" : up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}
                         title={
                           held

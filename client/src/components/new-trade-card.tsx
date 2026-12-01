@@ -99,6 +99,8 @@ const priceOrNull = (v: unknown): number | null => {
   return isFinite(n) ? n : null;
 };
 
+const SAVED_EVENT = "edgeline:new-trade-saved";
+
 export function NewTradeCard({
   onOrdersDetected,
   onPositionsDetected,
@@ -401,11 +403,18 @@ export function NewTradeCard({
    * kept: it is large, and it can be pasted again.
    */
   const [draftReady, setDraftReady] = useState(false);
+  const restoredUnit = useRef<{ symbol: string; unit: "base" | "quote" } | null>(null);
   useEffect(() => {
     if (draftReady) return;
     setDraftReady(true);
     const d = readNewTradeDraft();
     if (!d) return;
+    // Held for the symbol, or the unit would be put back to the ticker's default the moment the symbol lands: "0.2 coins" saved as twenty cents.
+    if (d.form.symbol.trim()) {
+      const held = { symbol: d.form.symbol.trim().toUpperCase(), unit: d.sizeUnit };
+      restoredUnit.current = held;
+      setReadUnit(held);
+    }
     form.reset({ ...form.getValues(), ...d.form } as any);
     setLifecycle(d.lifecycle);
     setSizeUnit(d.sizeUnit);
@@ -418,6 +427,33 @@ export function NewTradeCard({
     setExitReason(d.exitReason);
     setCloseNote(d.closeNote);
     setGate(d.gate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  /*
+   * Saved in the other copy of this form: what this one shows is that same
+   * draft, now a trade. Left on screen, the next keystroke would write it
+   * back as a draft and one more click would log the trade a second time.
+   */
+  const instance = useRef(Math.random().toString(36).slice(2));
+  useEffect(() => {
+    const onSaved = (e: Event) => {
+      if ((e as CustomEvent).detail === instance.current) return;
+      restoredUnit.current = null;
+      setGate(null);
+      setLifecycle("open");
+      setExitPrice("");
+      setExitReason(null);
+      setCloseNote("");
+      setPickedStyleId(null);
+      setExtraTps([]);
+      setSource("");
+      setReadUnit(null);
+      setDirectionPicked(false);
+      setEntryType(null);
+      form.reset({ symbol: "", direction: "long", size: "" as any, entryPrice: "" as any, initialStop: "" as any, initialTarget: "" as any, entryTime: localNow(), notes: "", rationale: "" });
+    };
+    window.addEventListener(SAVED_EVENT, onSaved);
+    return () => window.removeEventListener(SAVED_EVENT, onSaved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const typedText = [v.symbol, v.size, v.entryPrice, v.initialStop, v.initialTarget, v.rationale, v.notes].some((x) => String(x ?? "").trim() !== "");
@@ -527,7 +563,11 @@ export function NewTradeCard({
   const instrumentKey = spec?.root ?? (v.symbol?.trim() ? "unknown" : "");
   useEffect(() => {
     if (instrumentKey === "") return;
-    const read = readUnit && readUnit.symbol === (v.symbol ?? "").trim().toUpperCase() ? readUnit.unit : null;
+    const sym = (v.symbol ?? "").trim().toUpperCase();
+    // A restored draft's unit is held in a ref as well: the form shows the symbol a render before the state that holds the unit lands.
+    const held = restoredUnit.current && restoredUnit.current.symbol === sym ? restoredUnit.current.unit : null;
+    restoredUnit.current = null;
+    const read = held ?? (readUnit && readUnit.symbol === sym ? readUnit.unit : null);
     /*
      * An unrecognised ticker is usually a coin, sized in dollars — unless the
      * journal has logged it before as a contract (a point value other than 1),
@@ -982,6 +1022,8 @@ export function NewTradeCard({
     if (created?.id) onCreated?.(created.id);
     // Saved: the draft is the trade now, and the gate's answers went with it.
     writeNewTradeDraft(null);
+    // The form can be open twice (the journal's card and the overlay) over one draft: the other one is told the draft became a trade.
+    window.dispatchEvent(new CustomEvent(SAVED_EVENT, { detail: instance.current }));
     setGate(null);
     setLifecycle("open");
     setAutoClosed(false);

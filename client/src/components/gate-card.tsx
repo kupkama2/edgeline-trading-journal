@@ -311,7 +311,7 @@ export function GateSettingsCard() {
     <button
       type="button"
       onClick={() => edit({ [k]: !g[k] } as Partial<GateSettings>)}
-      className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${g[k] ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-border text-muted-foreground hover:border-loss/40 hover:text-foreground"}`}
+      className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${g[k] ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
       title={says}
       data-testid={`button-gate-${k}`}
     >

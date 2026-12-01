@@ -18,9 +18,10 @@
  * the visible one is mounted, so the heavy charts on the other side cost
  * nothing until asked for.
  */
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useRoute } from "wouter";
 import { BarChart3, Repeat } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StyleSwitcher } from "@/components/style-switcher";
 import { DenomToggle } from "@/lib/denom";
 import { CURRENT, ChapterSwitch, useChapters } from "@/lib/chapters";
@@ -29,7 +30,9 @@ import { useStyleScopedTrades } from "@/lib/style-filter";
 import { useTrades } from "@/lib/data";
 import { closedTrades } from "@shared/breakdowns";
 import Analysis from "@/pages/analysis";
-import Dashboard from "@/pages/dashboard";
+// The Habits half is the only place the charting library is used, and it is most of this page's weight: fetched when that half is first asked for, not with the Edge half everyone lands on.
+const loadDashboard = () => import("@/pages/dashboard");
+const Dashboard = lazy(loadDashboard);
 import { scrollToAnchor, takeJumpSection } from "@/lib/jump";
 
 /**
@@ -65,7 +68,10 @@ export default function Stats() {
   });
   useEffect(() => {
     if (pendingAnchor) {
-      scrollToAnchor(pendingAnchor);
+      // The card to scroll to may be in the half still being fetched.
+      const anchor = pendingAnchor;
+      if (half === "habits") void loadDashboard().then(() => scrollToAnchor(anchor), () => {});
+      else scrollToAnchor(anchor);
       pendingAnchor = null;
       return;
     }
@@ -129,6 +135,8 @@ export default function Stats() {
             role="tab"
             aria-selected={half === id}
             onClick={() => setHalf(id)}
+            // A pointer on its way to Habits starts the fetch before the click.
+            onPointerEnter={id === "habits" ? () => void loadDashboard().catch(() => {}) : undefined}
             data-testid={`tab-stats-${id}`}
             className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
               half === id
@@ -142,7 +150,13 @@ export default function Stats() {
         ))}
       </div>
 
-      {half === "edge" ? <Analysis embedded /> : <Dashboard embedded />}
+      {half === "edge" ? (
+        <Analysis embedded />
+      ) : (
+        <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+          <Dashboard embedded />
+        </Suspense>
+      )}
     </div>
   );
 }

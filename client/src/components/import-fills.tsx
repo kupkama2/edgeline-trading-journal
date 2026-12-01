@@ -266,7 +266,7 @@ export function FillLogReview({
                     <span
                       key={k}
                       className={`h-1.5 w-1.5 rounded-full ${
-                        k === at ? "bg-loss" : skip[k] ? "bg-border" : k < at ? "bg-emerald-500/60" : "bg-border"
+                        k === at ? "bg-primary" : skip[k] ? "bg-border" : k < at ? "bg-emerald-500/60" : "bg-border"
                       }`}
                     />
                   ))}

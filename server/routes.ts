@@ -59,6 +59,7 @@ import { registerPortfolioRoutes } from "./portfolio";
 import { registerSigilRoutes } from "./sigil";
 import { registerAstekzRoutes } from "./astekz";
 import { registerFollowedRoutes } from "./followed";
+import { registerVaultStatsRoutes } from "./vault-stats";
 import { registerLuloRoutes } from "./lulo";
 import { registerNetWorthRoutes } from "./networth";
 import { registerChatRoutes } from "./chat-routes";
@@ -360,7 +361,8 @@ const importBodySchema = z.object({
     )
     .min(1)
     // What a pasted statement or a screenshot holds; the CSV import, for whole histories, has its own and larger cap.
-    .max(500),
+    // As many as the CSV import takes in one go.
+    .max(5000),
 });
 
 /**
@@ -642,6 +644,7 @@ export async function registerRoutes(
   registerSigilRoutes(app);
   registerAstekzRoutes(app);
   registerFollowedRoutes(app);
+  registerVaultStatsRoutes(app);
   // The owner's Lulo deposit, and positions whose value they type in.
   registerLuloRoutes(app);
   // All of it as one figure.

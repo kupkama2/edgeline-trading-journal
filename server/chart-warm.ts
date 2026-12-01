@@ -92,7 +92,8 @@ export function chartsWanted(userId: number, now = Date.now()): void {
 export function startChartWarm(every = Number(process.env.CHART_WARM_MS ?? "60000")): void {
   if (!(every > 0)) return;
   everyMs = every;
-  let lastPrune = Date.now();
+  // From zero, so the first tick after every start prunes: this host sleeps, and a process that rarely lives six hours would otherwise never prune at all.
+  let lastPrune = 0;
   const tick = async () => {
     if (running) return;
     running = true;

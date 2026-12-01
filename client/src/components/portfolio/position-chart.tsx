@@ -95,7 +95,8 @@ export default function PositionChart({ portfolio, p, avgEntry }: { portfolio: "
 
     // From a month before the first step to the last bar: the run-up, the steps, and what price has done since.
     const first = Math.min(...p.steps.map((s) => new Date(`${s.date.slice(0, 10)}T00:00:00Z`).getTime()));
-    const from = Math.max(bars[0].t, first - 30 * DAY);
+    // Never past the last bar: a history that ends before the first step would otherwise ask for a range that runs backwards.
+    const from = Math.min(bars[bars.length - 1].t - DAY, Math.max(bars[0].t, first - 30 * DAY));
     chart.timeScale().setVisibleRange({ from: (from / 1000) as UTCTimestamp, to: (bars[bars.length - 1].t / 1000) as UTCTimestamp });
 
     chart.subscribeCrosshairMove((param) => {
@@ -109,6 +110,7 @@ export default function PositionChart({ portfolio, p, avgEntry }: { portfolio: "
   }, [bars, avgEntry, p.steps, theme]);
 
   if (q.isLoading) return <p className="py-6 text-center text-[11px] text-muted-foreground">Loading the price history…</p>;
+  if (q.isError) return <p className="py-4 text-center text-[11px] text-amber-500">The price history could not be read just now. Close the card and open it again to retry.</p>;
   if (bars.length < 2) return <p className="py-4 text-center text-[11px] text-muted-foreground">Not enough price history on record to draw this one yet.</p>;
   const last = bars[bars.length - 1];
   return (

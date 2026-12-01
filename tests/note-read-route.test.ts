@@ -185,8 +185,8 @@ describe.skipIf(!DB)("notes written before there was one note", () => {
       symbol: "BTC", direction: "long", size: 1, entryPrice: 100, initialStop: 98, entryTime: "2026-10-01T09:00:00.000Z", status: "open",
     } as any);
     await db.execute(sql`UPDATE trades SET rationale = 'vah retest', notes = 'closed by hand', review_note = 'UPDATE: good SL' WHERE id = ${t.id}`);
-    await initSchema();
-    await initSchema();
+    await initSchema({ force: true });
+    await initSchema({ force: true });
     const rows: any[] = await db.execute(sql`SELECT notes, rationale, review_note FROM trades WHERE id = ${t.id}`);
     expect(rows[0]).toMatchObject({ notes: "vah retest\n\nclosed by hand\n\nUPDATE: good SL", rationale: "vah retest", review_note: null });
   });

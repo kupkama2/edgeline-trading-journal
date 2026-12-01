@@ -2,6 +2,7 @@ import express from 'express';
 import type { Express } from 'express';
 import fs from "node:fs";
 import path from "node:path";
+import { precompressed } from "./precompressed";
 
 export function serveStatic(app: Express) {
   const distPath = path.resolve(__dirname, "public");
@@ -17,6 +18,8 @@ export function serveStatic(app: Express) {
    * the one that names them, and must be asked for every time, or a deploy
    * would leave a browser pointing at scripts that no longer exist.
    */
+  // A browser that takes brotli gets the copy the build left beside each asset (server/precompressed.ts).
+  app.use(precompressed(distPath));
   app.use(
     express.static(distPath, {
       index: false,

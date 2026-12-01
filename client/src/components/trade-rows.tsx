@@ -399,6 +399,8 @@ export function ClosedTradeRow({
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
+        // Only the row's own key: one from a button inside it is that button's.
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onSelect();

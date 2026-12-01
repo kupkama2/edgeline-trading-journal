@@ -50,7 +50,7 @@ import { collapseToInstrument } from "@shared/binance";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or } from "drizzle-orm";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { notify } from "./events";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -99,8 +99,18 @@ export const db = drizzle(sql);
  * so this stays a single idempotent statement — no migration tooling needed for
  * a single-user database, and no separate ensureColumn() helper.
  */
-export async function initSchema() {
-  await sql.unsafe(`
+/*
+ * THE SCHEMA SCRIPT. Every statement in it is safe to run again, and it used
+ * to run in full on every start: some hundreds of statements, a few of them
+ * scans, before the server would answer anything.
+ *
+ * It now runs only when it has changed. Its version is a hash of its own
+ * text, kept in the one row of schema_version: EDIT THE SCRIPT AND IT RUNS
+ * ON THE NEXT START, with nothing else to remember. A database that has no
+ * version, or another one, gets the whole script as before. To run it
+ * regardless (a table dropped by hand, say), start once with SCHEMA_FORCE=1.
+ */
+const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS trading_styles (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,
@@ -724,15 +734,16 @@ CREATE INDEX IF NOT EXISTS account_settings_user_id ON account_settings (user_id
 CREATE INDEX IF NOT EXISTS weekly_reviews_user_id ON weekly_reviews (user_id);
 -- One review a week per account. Nothing enforced it, so two requests at once
 -- (a double press, two tabs) each found no row and each wrote one. Weeks
--- already written twice are folded into their first row, which takes whatever
--- the later ones had that it lacks, before the index goes on.
+-- already written twice are folded into their LATEST row, the one last seen,
+-- which takes from the newest earlier one whatever it lacks, before the index
+-- goes on.
 UPDATE weekly_reviews k
-   SET plans = COALESCE(k.plans, d.plans), insights = COALESCE(k.insights, d.insights)
-  FROM weekly_reviews d
- WHERE d.user_id = k.user_id AND d.week_start = k.week_start AND d.id > k.id
-   AND NOT EXISTS (SELECT 1 FROM weekly_reviews e WHERE e.user_id = k.user_id AND e.week_start = k.week_start AND e.id < k.id);
+   SET plans = COALESCE(k.plans, (SELECT d.plans FROM weekly_reviews d WHERE d.user_id = k.user_id AND d.week_start = k.week_start AND d.id < k.id AND d.plans IS NOT NULL ORDER BY d.id DESC LIMIT 1)),
+       insights = COALESCE(k.insights, (SELECT d.insights FROM weekly_reviews d WHERE d.user_id = k.user_id AND d.week_start = k.week_start AND d.id < k.id AND d.insights IS NOT NULL ORDER BY d.id DESC LIMIT 1))
+ WHERE EXISTS (SELECT 1 FROM weekly_reviews e WHERE e.user_id = k.user_id AND e.week_start = k.week_start AND e.id < k.id)
+   AND NOT EXISTS (SELECT 1 FROM weekly_reviews e WHERE e.user_id = k.user_id AND e.week_start = k.week_start AND e.id > k.id);
 DELETE FROM weekly_reviews a USING weekly_reviews b
- WHERE a.user_id = b.user_id AND a.week_start = b.week_start AND a.id > b.id;
+ WHERE a.user_id = b.user_id AND a.week_start = b.week_start AND a.id < b.id;
 CREATE UNIQUE INDEX IF NOT EXISTS weekly_reviews_user_week ON weekly_reviews (user_id, week_start);
 CREATE INDEX IF NOT EXISTS daily_notes_user_id ON daily_notes (user_id);
 
@@ -823,7 +834,35 @@ UPDATE trades t
    AND t.entry_type IS NULL
    AND t.terminal IS NOT NULL
    AND substring(l.request from '"entryType":"(market|limit)"') IS NOT NULL;
-`);
+`;
+
+/** The script's own fingerprint: what the database is compared with. */
+export const SCHEMA_VERSION = createHash("sha256").update(SCHEMA_SQL).digest("hex").slice(0, 20);
+
+/** The version the database says it is at, or null when it has never been told (or the table is not there yet). */
+async function schemaVersionNow(): Promise<string | null> {
+  try {
+    const rows = await sql<{ version: string }[]>`SELECT version FROM schema_version WHERE id = 1`;
+    return rows[0]?.version ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the last initSchema ran the script or found it already applied: for the log and the tests. */
+export let schemaRan: boolean | null = null;
+
+export async function initSchema(opts: { /** Run the script whatever the database says: what a start with a changed script does. */ force?: boolean } = {}) {
+  const force = opts.force === true || process.env.SCHEMA_FORCE === "1";
+  if (force || (await schemaVersionNow()) !== SCHEMA_VERSION) {
+    await sql.unsafe(SCHEMA_SQL);
+    // Stamped only after the script went through: a start that failed part-way runs it all again.
+    await sql`CREATE TABLE IF NOT EXISTS schema_version (id INTEGER PRIMARY KEY, version TEXT NOT NULL, applied_at TEXT NOT NULL)`;
+    await sql`INSERT INTO schema_version (id, version, applied_at) VALUES (1, ${SCHEMA_VERSION}, ${new Date().toISOString()}) ON CONFLICT (id) DO UPDATE SET version = EXCLUDED.version, applied_at = EXCLUDED.applied_at`;
+    schemaRan = true;
+  } else {
+    schemaRan = false;
+  }
 
   await syncDemonTaxonomy();
   await promoteSourceTagsOnce();
@@ -2142,7 +2181,7 @@ export class DatabaseStorage implements IStorage {
       .values({ ...withTarget, userId: this.userId })
       .returning();
     if (tagIds.length) await this.setTags(row.id, tagIds);
-    notify(this.userId, "trades");
+    notify(this.userId, "trades", { id: row.id });
     return {
       ...row,
       mistakeTagIds: await this.tagIdsFor(row.id),
@@ -2199,7 +2238,7 @@ export class DatabaseStorage implements IStorage {
       if (stamped) Object.assign(row, stamped);
     }
     if (tagIds) await this.setTags(id, tagIds);
-    if (!opts.quiet) notify(this.userId, "trades");
+    if (!opts.quiet) notify(this.userId, "trades", { id });
     return {
       ...row,
       mistakeTagIds: await this.tagIdsFor(id),
@@ -2224,7 +2263,7 @@ export class DatabaseStorage implements IStorage {
       await tx.delete(tradeFills).where(eq(tradeFills.tradeId, id));
       await tx.delete(trades).where(and(eq(trades.id, id), this.owns(trades)));
     });
-    notify(this.userId, "trades");
+    notify(this.userId, "trades", { id, gone: true });
   }
 
   /* -------------------------------- fills ------------------------------- */
@@ -2246,7 +2285,7 @@ export class DatabaseStorage implements IStorage {
       .insert(tradeFills)
       .values({ tradeId, kind: f.kind, price: f.price, size: f.size, time: f.time, note: f.note ?? null })
       .returning();
-    notify(this.userId, "trades");
+    notify(this.userId, "trades", { id: tradeId });
     return row;
   }
 
@@ -2254,7 +2293,7 @@ export class DatabaseStorage implements IStorage {
     const [fill] = await db.select().from(tradeFills).where(eq(tradeFills.id, id));
     if (!fill || !(await this.ownsTrade(fill.tradeId))) return;
     await db.delete(tradeFills).where(eq(tradeFills.id, id));
-    notify(this.userId, "trades");
+    notify(this.userId, "trades", { id: fill.tradeId });
   }
 
   /* --------------------------- account settings -------------------------- */

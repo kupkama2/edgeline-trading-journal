@@ -578,7 +578,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
         {/* ------------------------------ right: the order form ------------------------------ */}
         <div className="grid min-w-0 content-start gap-px overflow-hidden">
-          {live && <ManagePanel live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
+          {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
               {/* margin mode · leverage · available */}

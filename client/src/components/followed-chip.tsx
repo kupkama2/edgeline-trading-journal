@@ -67,7 +67,9 @@ export function FollowedChip() {
   useEffect(() => {
     if (!q.data || readSet(SEEN_KEY) == null) return;
     const told = readSet(TOLD_KEY) ?? new Set<string>();
-    const fresh = unseen.filter((e) => !told.has(e.id));
+    // Against what is stored, not this render's state: on the first visit the old events are marked seen in this same pass, and the state has not caught up.
+    const stored = readSet(SEEN_KEY) ?? new Set<string>();
+    const fresh = events.filter((e) => !stored.has(e.id) && !told.has(e.id));
     if (!fresh.length) return;
     writeSet(TOLD_KEY, [...Array.from(told), ...fresh.map((e) => e.id)]);
     const title = fresh.length === 1 ? line(fresh[0]) : `${fresh.length} position changes in the followed portfolios`;
@@ -80,7 +82,7 @@ export function FollowedChip() {
         /* a tab that may not */
       }
     }
-  }, [q.data, unseen, toast]);
+  }, [q.data, events, unseen, toast]);
 
   const markAll = () => {
     const all = new Set([...Array.from(seen), ...events.map((e) => e.id)]);

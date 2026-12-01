@@ -9,10 +9,10 @@ import type { Express, Request, Response } from "express";
 import { adminOnly } from "./admin";
 import { astekzStore, sigilStore } from "./storage";
 import { ensureHyperliquid, readHlCandles } from "./hyperliquid";
-import { barsFromCloses, llamaKeyOf, type SeriesBar, type SeriesPoint } from "@shared/followed-series";
+import { barsFromCloses, llamaKeyOf, outcomeOf, recordOf, type MoveOutcome, type SeriesBar, type SeriesPoint } from "@shared/followed-series";
 import { astekzChanges, type AstekzSnapshot } from "@shared/astekz";
 import type { SigilChange } from "@shared/sigil";
-import { astekzUpdates, followedMarks, managedMarks, moveEvents, sigilUpdates, type FollowedMark, type MoveEvent } from "@shared/position-moves";
+import { astekzUpdates, followedMarks, managedMarks, moveEvents, positionMoves, sigilUpdates, type FollowedMark, type MoveEvent } from "@shared/position-moves";
 
 /** How far back the list goes, and how long it may be. */
 const WINDOW_DAYS = 45;
@@ -134,11 +134,8 @@ const noon = (day: string) => new Date(`${day.slice(0, 10)}T12:00:00Z`).getTime(
  * say: the price in each day's snapshot, which is as many points as there
  * are days on record.
  */
-export async function followedSeries(
-  portfolio: "sigil" | "astekz",
-  key: string,
-  now = Date.now(),
-): Promise<{ points: SeriesPoint[]; bars: SeriesBar[]; barsFrom: "venue" | "closes"; source: "market" | "records"; price: number | null }> {
+/** A position's daily prices alone: the market's where the asset can be named to it, the portfolio's own records otherwise. */
+async function followedPoints(portfolio: "sigil" | "astekz", key: string, now: number): Promise<{ points: SeriesPoint[]; source: "market" | "records" }> {
   const own: SeriesPoint[] = [];
   let ask: string | null = null;
   if (portfolio === "sigil") {
@@ -160,11 +157,87 @@ export async function followedSeries(
     }
   }
   const market = ask ? await llamaHistory(ask, now) : [];
-  const points = market.length >= 5 ? market : own;
+  return { points: market.length >= 5 ? market : own, source: market.length >= 5 ? "market" : "records" };
+}
+
+export async function followedSeries(
+  portfolio: "sigil" | "astekz",
+  key: string,
+  now = Date.now(),
+): Promise<{ points: SeriesPoint[]; bars: SeriesBar[]; barsFrom: "venue" | "closes"; source: "market" | "records"; price: number | null }> {
+  const { points, source } = await followedPoints(portfolio, key, now);
+  const market = source === "market" ? points : [];
   const price = points.length ? points[points.length - 1].price : null;
   const symbol = portfolio === "sigil" ? (key.split("|")[1] ?? "") : key;
   const venue = symbol ? await hyperliquidBars(symbol, price, now) : [];
   return { points, bars: venue.length >= 5 ? venue : barsFromCloses(points), barsFrom: venue.length >= 5 ? "venue" : "closes", source: market.length >= 5 ? "market" : "records", price };
+}
+
+/* ------------------------------ did the moves pay ------------------------------ */
+
+/** How many positions a record reads prices for: the largest, since each is a request to the price history. */
+const RECORD_POSITIONS = 40;
+const recordCache = new Map<string, { at: number; body: Awaited<ReturnType<typeof followedRecord>> }>();
+
+/**
+ * What the price did after each buy and each sale a portfolio made, and the
+ * tally: how often a buy was higher a week and a month on, how often a sale
+ * was lower. Over the positions that were ever worth a quarter of a percent
+ * of the portfolio, the largest forty, for the days the price history
+ * covers. Kept an hour.
+ */
+export async function followedRecord(portfolio: "sigil" | "astekz", now = Date.now()) {
+  const updates =
+    portfolio === "sigil"
+      ? sigilUpdates((await sigilStore.changes()).map((b) => parse<SigilChange>(b)).filter((c): c is SigilChange => !!c))
+      : astekzUpdates(
+          astekzChanges(
+            (await astekzStore.all())
+              .map((r) => {
+                const snap = parse<AstekzSnapshot>(r.body);
+                return snap ? { day: r.day, snap } : null;
+              })
+              .filter((d): d is { day: string; snap: AstekzSnapshot } => !!d),
+          ),
+        );
+  let total = 0;
+  if (portfolio === "sigil") total = parse<{ portfolioValueUsd: number }>((await sigilStore.latest())?.body ?? "")?.portfolioValueUsd ?? 0;
+  else total = parse<AstekzSnapshot>((await astekzStore.all(1))[0]?.body ?? "")?.totalUsd ?? 0;
+  const since = new Date(now - HISTORY_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const worth = (p: { steps: { valueUsd: number | null }[] }) => p.steps.reduce((m, s) => Math.max(m, s.valueUsd ?? 0), 0);
+  /*
+   * Cash is not a bet. Moving into a stablecoin or a currency says the fund
+   * raised cash, and "the price was higher a week on" means nothing for a
+   * dollar. Told by the asset's own record where it has one, and by a price
+   * that never leaves a dollar where it does not.
+   */
+  const records = portfolio === "sigil" ? await sigilStore.assets() : {};
+  const isCash = (p: { symbol: string; steps: { price: number | null }[] }) => {
+    const a = parse<{ kind?: string | null; segment?: string | null }>(records[p.symbol] ?? "");
+    if (a && (a.kind === "stable" || a.kind === "fiat" || a.segment === "Stablecoin" || a.segment === "Fiat")) return true;
+    const prices = p.steps.map((x) => x.price).filter((x): x is number => x != null);
+    return prices.length > 0 && prices.every((x) => x > 0.97 && x < 1.03);
+  };
+  const positions = positionMoves(updates)
+    .filter((p) => !isCash(p) && worth(p) >= total * 0.0025 && p.steps.some((s) => s.price != null && s.date >= since))
+    .sort((a, b) => worth(b) - worth(a))
+    .slice(0, RECORD_POSITIONS);
+  const outcomes: MoveOutcome[] = [];
+  // A few at a time: each is a request to the price history, and it is not ours to flood.
+  for (let i = 0; i < positions.length; i += 4) {
+    await Promise.all(
+      positions.slice(i, i + 4).map(async (p) => {
+        const { points } = await followedPoints(portfolio, p.key, now).catch(() => ({ points: [] as SeriesPoint[] }));
+        if (points.length < 2) return;
+        for (const s of p.steps) {
+          if (s.price == null || s.date < since) continue;
+          outcomes.push(outcomeOf({ key: p.key, name: p.name, symbol: p.symbol, date: s.date, side: s.kind === "open" || s.kind === "add" ? "buy" : "sell", price: s.price }, points, now));
+        }
+      }),
+    );
+  }
+  outcomes.sort((a, b) => b.date.localeCompare(a.date) || a.symbol.localeCompare(b.symbol));
+  return { portfolio, positions: positions.length, buys: recordOf(outcomes, "buy"), sells: recordOf(outcomes, "sell"), outcomes };
 }
 
 export function registerFollowedRoutes(app: Express): void {
@@ -174,6 +247,15 @@ export function registerFollowedRoutes(app: Express): void {
   });
   app.get("/api/followed/positions", async (_req: Request, res: Response) => {
     res.json({ positions: await followedPositions() });
+  });
+  app.get("/api/followed/record", async (req: Request, res: Response) => {
+    const portfolio = req.query.portfolio === "astekz" ? "astekz" : req.query.portfolio === "sigil" ? "sigil" : null;
+    if (!portfolio) return res.status(400).json({ message: "Which portfolio?" });
+    const have = recordCache.get(portfolio);
+    if (have && Date.now() - have.at < 3600_000) return res.json(have.body);
+    const body = await followedRecord(portfolio);
+    recordCache.set(portfolio, { at: Date.now(), body });
+    res.json(body);
   });
   app.get("/api/followed/series", async (req: Request, res: Response) => {
     const portfolio = req.query.portfolio === "astekz" ? "astekz" : req.query.portfolio === "sigil" ? "sigil" : null;
