@@ -470,6 +470,11 @@ beforeAll(async () => {
     (req as any).userId = account.id;
     // The owner, unless a test says otherwise: the screener is theirs alone.
     (req as any).account = { id: account.id, email: account.email, isOwner: req.headers["x-not-owner"] !== "1" };
+    // A demo visitor: not the owner, on a session marked as the demo's.
+    if (req.headers["x-demo"] === "1") {
+      (req as any).account.isOwner = false;
+      (req as any).session = { demo: true };
+    }
     next();
   });
   app = createServer(ex);
@@ -602,6 +607,21 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect(kept.rvolMin).toBe(2);
     const news = await (await fetch(`${base}/api/screener/news/kPEPE`, { method: "POST" })).json();
     expect(news.links.map((l: any) => l.label)).toEqual(["CoinGecko", "X: $PEPE", "Unlocks (DefiLlama)"]);
+  });
+
+  it("shows a demo visitor the run without what the owner risks a trade or has pinned", async () => {
+    const put = (body: unknown) => fetch(`${base}/api/screener/settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const before = await get("/api/screener/settings");
+    await put({ riskDollars: 1375 });
+    expect((await get("/api/screener/settings")).riskDollars).toBe(1375);
+    const asDemo = (path: string) => fetch(`${base}${path}`, { headers: { "x-demo": "1" } }).then((r) => r.json());
+    const seen = await asDemo("/api/screener/settings");
+    expect(seen.riskDollars).toBe(250);
+    expect(seen.pinned).toEqual([]);
+    expect((await asDemo("/api/screener")).settings.riskDollars).toBe(250);
+    // The plan a coin's page sizes is sized from the default too, never from the owner's figure.
+    expect(JSON.stringify(await asDemo("/api/screener/coin/SOL"))).not.toContain("1375");
+    await put({ riskDollars: before.riskDollars });
   });
 
   it("shows a demo visitor the stored run and nothing that asks the venue, starts a run or writes", async () => {

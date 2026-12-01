@@ -8,6 +8,7 @@ import { loggableError } from "./errors";
 import { setupAuth, setupAuthStub } from "./auth";
 import { serveStatic } from "./static";
 import { createServer } from "node:http";
+import { bodyParser } from "./body";
 
 const app = express();
 
@@ -20,22 +21,7 @@ const app = express();
 app.use(compression({ threshold: 1024 }));
 const httpServer = createServer(app);
 
-declare module "http" {
-  interface IncomingMessage {
-    rawBody: unknown;
-  }
-}
-
-app.use(
-  express.json({
-    limit: "25mb",
-    verify: (req, _res, buf) => {
-      req.rawBody = buf;
-    },
-  }),
-);
-
-app.use(express.urlencoded({ extended: false, limit: "25mb" }));
+// A request's body is read behind the sign-in wall, and large only where large is the point: see server/body.ts.
 
 export function log(message: string, source = "express") {
   const formattedTime = new Date().toLocaleTimeString("en-US", {
@@ -93,6 +79,9 @@ app.use((req, res, next) => {
   // registered after it.
   setupAuth(app);
   setupAuthStub(app);
+  // Behind the wall: whoever is refused there is refused before a byte of their body is read.
+  app.use(bodyParser);
+  app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 
   await registerRoutes(httpServer, app);
 

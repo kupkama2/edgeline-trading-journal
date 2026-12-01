@@ -1306,10 +1306,35 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
         return res.json({ trade: after, order: null });
       }
       const mark = await markOf(venue, ref);
-      const next = await logged(store(req), "move-stop", ref.account, t.id, { price }, async () => {
-        if (ref.stopOrderId != null) await cancelBracket(venue, ref.symbol, ref.stopOrderId);
-        return placeOrder(venue, bracketAt("stop", price, rules, side, `${ref.tag}-s${Date.now().toString(36)}`));
-      });
+      /*
+       * Checked before anything comes off the book. The old stop is cancelled
+       * first and the new one placed second, and the venue refuses a stop on
+       * the wrong side of the mark: a mistyped price used to take the resting
+       * stop off and put nothing in its place.
+       */
+      if (mark != null && (side === "long" ? price >= mark : price <= mark)) {
+        throw httpError(400, `A stop has to sit on the losing side of the mark (${mark}). Nothing was changed.`);
+      }
+      const was = currentStop(t);
+      let next: Awaited<ReturnType<typeof placeOrder>>;
+      try {
+        next = await logged(store(req), "move-stop", ref.account, t.id, { price }, async () => {
+          if (ref.stopOrderId != null) await cancelBracket(venue, ref.symbol, ref.stopOrderId);
+          return placeOrder(venue, bracketAt("stop", price, rules, side, `${ref.tag}-s${Date.now().toString(36)}`));
+        });
+      } catch (err) {
+        // The cancel may have gone through and the placement not: the old stop goes back where it was, and if that fails too the record says the position has none.
+        const back =
+          ref.stopOrderId != null && was != null
+            ? await logged(store(req), "restore-stop", ref.account, t.id, { price: was }, () => placeOrder(venue, bracketAt("stop", was, rules, side, `${ref.tag}-s${Date.now().toString(36)}`))).catch(() => null)
+            : null;
+        if (ref.stopOrderId != null) {
+          await s.updateTrade(t.id, {
+            terminal: formatTerminalRef(back ? { ...ref, stopOrderId: back.orderId, unprotected: false } : { ...ref, stopOrderId: null, unprotected: true }),
+          } as any);
+        }
+        throw err;
+      }
       const to = Number(next.stopPrice ?? price);
       const moves = addStopMove(t.stopMoves, to, at, "terminal");
       const after = await s.updateTrade(t.id, {
@@ -1351,12 +1376,27 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
         return res.json({ trade: after, order: null });
       }
       const mark = await markOf(venue, ref);
-      const next = await logged(store(req), "move-target", ref.account, t.id, { price }, async () => {
-        for (const id of ref.targetOrderIds) await cancelBracket(venue, ref.symbol, id);
-        return placeOrder(venue, bracketAt("target", price, rules, side, `${ref.tag}-t${Date.now().toString(36)}`));
-      });
-      const to = Number(next.stopPrice ?? price);
+      // As for a stop: refused here, before the resting targets come off, where the venue would refuse it after.
+      if (mark != null && (side === "long" ? price <= mark : price >= mark)) {
+        throw httpError(400, `A target has to sit on the profit side of the mark (${mark}). Nothing was changed.`);
+      }
       const lastTarget = [...(ref.moves ?? [])].reverse().find((m) => m.kind === "target")?.to ?? t.initialTarget ?? null;
+      let next: Awaited<ReturnType<typeof placeOrder>>;
+      try {
+        next = await logged(store(req), "move-target", ref.account, t.id, { price }, async () => {
+          for (const id of ref.targetOrderIds) await cancelBracket(venue, ref.symbol, id);
+          return placeOrder(venue, bracketAt("target", price, rules, side, `${ref.tag}-t${Date.now().toString(36)}`));
+        });
+      } catch (err) {
+        // The targets may be off and the new one not on: the last one goes back, or the record stops naming orders that no longer rest.
+        const back =
+          ref.targetOrderIds.length && lastTarget != null
+            ? await logged(store(req), "restore-target", ref.account, t.id, { price: lastTarget }, () => placeOrder(venue, bracketAt("target", lastTarget, rules, side, `${ref.tag}-t${Date.now().toString(36)}`))).catch(() => null)
+            : null;
+        if (ref.targetOrderIds.length) await s.updateTrade(t.id, { terminal: formatTerminalRef({ ...ref, targetOrderIds: back ? [back.orderId] : [] }) } as any);
+        throw err;
+      }
+      const to = Number(next.stopPrice ?? price);
       const after = await s.updateTrade(t.id, {
         terminal: formatTerminalRef({
           ...ref,

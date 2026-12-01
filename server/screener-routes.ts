@@ -26,7 +26,7 @@ import {
   unpinCoin,
 } from "./screener";
 import { screenerStore } from "./storage";
-import { blockCandles, CHART_WINDOW_MS, exitPlan, NOT_AN_ALT, ratioSeries, rebasedLine, TF_SPEC, TIMEFRAMES, type Timeframe } from "@shared/screener";
+import { blockCandles, CHART_WINDOW_MS, exitPlan, NOT_AN_ALT, ratioSeries, readScreenerSettings, rebasedLine, TF_SPEC, TIMEFRAMES, type Timeframe } from "@shared/screener";
 
 const fmtUsd = (x: number | null | undefined) => {
   if (x == null || !Number.isFinite(x)) return "—";
@@ -53,12 +53,24 @@ export function screenerGate(req: Request, res: Response, next: NextFunction): v
   res.status(404).json({ message: "Not found" });
 }
 
+/**
+ * The settings as the asker may see them. A demo visitor shares the owner's
+ * run, which is the point of the demo, but not what the owner risks a trade
+ * or which coins they have pinned: those read as the defaults.
+ */
+async function settingsFor(req: Request) {
+  const mine = await screenerSettings();
+  if ((req as any).session?.demo !== true) return mine;
+  const plain = readScreenerSettings({});
+  return { ...mine, riskDollars: plain.riskDollars, pinned: plain.pinned };
+}
+
 export function registerScreenerRoutes(app: Express): void {
   // The owner's tool: to anyone else none of this exists. The cron hook is registered earlier, with its own token.
   app.use("/api/screener", screenerGate);
   /** The latest run, the settings and whether a refresh may be asked for. */
-  app.get("/api/screener", async (_req, res) => {
-    const [run, settings] = await Promise.all([latestScreenerRun(), screenerSettings()]);
+  app.get("/api/screener", async (req, res) => {
+    const [run, settings] = await Promise.all([latestScreenerRun(), settingsFor(req)]);
     res.json({ run, settings, status: screenerStatus(run?.at), cooldownMs: COOLDOWN_MS });
   });
 
@@ -117,7 +129,7 @@ export function registerScreenerRoutes(app: Express): void {
     res.json({ started: true, status: screenerStatus(run?.at) });
   });
 
-  app.get("/api/screener/settings", async (_req, res) => res.json(await screenerSettings()));
+  app.get("/api/screener/settings", async (req, res) => res.json(await settingsFor(req)));
   app.put("/api/screener/settings", async (req, res) => {
     const body = z.object({ minVolume: z.number().optional(), rvolMin: z.number().optional(), stopLookback: z.number().optional(), riskDollars: z.number().optional(), oiJumpMin: z.number().optional(), builderBooks: z.boolean().optional(), minVolumeBooks: z.number().optional() }).strict().safeParse(req.body);
     if (!body.success) return res.status(400).json({ message: "Invalid settings", issues: body.error.issues });
@@ -252,7 +264,7 @@ export function registerScreenerRoutes(app: Express): void {
     const coin = String(req.params.coin);
     if (!COIN.test(coin)) return res.status(400).json({ message: "No such coin" });
     const tf = tfParam(req.query.tf);
-    const [run, settings, altStored] = await Promise.all([latestScreenerRun(), screenerSettings(), storedSeries(coin)]);
+    const [run, settings, altStored] = await Promise.all([latestScreenerRun(), settingsFor(req), storedSeries(coin)]);
     const to = run?.barsTo ?? Date.now();
     const alt = measuredSeries(altStored, to);
     const row = run?.rows.find((r) => r.coin === coin) ?? null;

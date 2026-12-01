@@ -44,6 +44,9 @@ declare module "express-session" {
 }
 
 let building: Promise<number> | null = null;
+/** When the journal was last found fresh, and whose it is. */
+let checked: { id: number; at: number } | null = null;
+const CHECK_MS = 5 * 60_000;
 
 async function candlesFor(coin: string, start: number, now: number): Promise<ScreenerCandle[]> {
   const raw = await hlInfo({ type: "candleSnapshot", req: { coin, interval: "1h", startTime: now - DAYS * DAY, endTime: now } }, 15_000, { lane: "background" });
@@ -56,13 +59,18 @@ async function candlesFor(coin: string, start: number, now: number): Promise<Scr
 /** The demo account, with a journal in it that is not stale. One build at a time. */
 export function demoAccount(nowFn: () => number = Date.now): Promise<number> {
   if (building) return building;
+  // Looked at a few minutes ago and found fresh: the door does not read the whole journal again for every visitor.
+  if (checked && nowFn() - checked.at < CHECK_MS && nowFn() >= checked.at) return Promise.resolve(checked.id);
   building = (async () => {
     const now = nowFn();
     const user = (await accounts.byGoogleSub(DEMO_SUB)) ?? (await accounts.create({ googleSub: DEMO_SUB, email: DEMO_EMAIL, name: "Demo trader", isOwner: false }));
     const s = storageFor(user.id);
     const have = await s.listTrades();
     const newest = have.reduce((m, t) => Math.max(m, new Date(t.entryTime).getTime()), 0);
-    if (have.length >= 20 && now - newest < STALE_MS) return user.id;
+    if (have.length >= 20 && now - newest < STALE_MS) {
+      checked = { id: user.id, at: now };
+      return user.id;
+    }
 
     const series = new Map<string, ScreenerCandle[]>();
     for (const [coin, start] of COINS) {
@@ -80,6 +88,7 @@ export function demoAccount(nowFn: () => number = Date.now): Promise<number> {
       await s.createTrade({ ...row, sizeUnit: "base", pointValue: 1, account: "Demo", pricePair: `hyperliquid:${t.symbol}`, targetSource: "manual", outcomeSource: t.noManagementOutcome ? "auto" : null } as any, tag ? [tag] : []);
     }
     console.log(`[demo] journal rebuilt: ${made.length} trades`);
+    checked = { id: user.id, at: now };
     return user.id;
   })().finally(() => {
     building = null;
@@ -95,7 +104,22 @@ export const isDemoEmail = (email: string | null | undefined): boolean => email 
  * anything else is refused in words the page can show.
  */
 export function demoReadOnly(req: Request, res: Response, next: NextFunction): void {
-  if (!req.session?.demo || req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") return next();
+  if (!req.session?.demo) return next();
+  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+    /*
+     * A read is not always only a read. Asking a venue again clears what the
+     * server has learned about being refused and rewrites its catalogues, and
+     * the probe costs four requests a time: work done for everyone, which an
+     * anonymous visitor could ask for in a loop.
+     */
+    const q = (req.query ?? {}) as Record<string, unknown>;
+    const forced = q.refresh != null || q.fresh != null || q.force != null;
+    if (forced || /^\/hyperliquid\/probe\/?$/.test(req.path ?? "")) {
+      res.status(403).json({ message: "This is the demo: it shows what was last read, and cannot ask for a fresh read." });
+      return;
+    }
+    return next();
+  }
   res.status(403).json({ message: "This is the demo: you can look at everything, but nothing is saved. Sign in for a journal of your own." });
 }
 
@@ -112,7 +136,14 @@ export function registerDemoDoor(app: Express): void {
     if (!demoEnabled()) return res.status(404).send("Not found");
     try {
       const id = await demoAccount();
-      // A new session, as on any sign-in; and never over a real account's.
+      /*
+       * Someone signed in to a journal of their own who follows a demo link
+       * keeps their session: the door used to replace it, signing them out of
+       * the real one. And a visitor already in the demo is not given another
+       * session row for every visit.
+       */
+      if (req.session?.userId && (req.session.demo !== true || req.session.userId === id)) return res.redirect(landing(req.query.to));
+      // A new session, as on any sign-in.
       req.session.regenerate((err) => {
         if (err) return res.redirect("/");
         req.session.userId = id;

@@ -356,7 +356,9 @@ const importBodySchema = z.object({
         entryTime: z.string().nullable().optional(),
       }),
     )
-    .min(1),
+    .min(1)
+    // What a pasted statement or a screenshot holds; the CSV import, for whole histories, has its own and larger cap.
+    .max(500),
 });
 
 /**
@@ -645,6 +647,8 @@ export async function registerRoutes(
   /** The page told when the record changes (server/events.ts). */
   app.get("/api/events", (req, res) => {
     if (!req.userId) return res.status(401).json({ message: "No account on request" });
+    // Nothing in the demo journal changes, and every visitor shares its one account: no stream, and a 204 tells the page not to ask again.
+    if ((req as any).session?.demo === true) return res.status(204).end();
     subscribe(req.userId, res);
   });
 
