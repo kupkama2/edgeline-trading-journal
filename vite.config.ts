@@ -16,6 +16,23 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        /*
+         * The libraries in files of their own. They change when a dependency
+         * is bumped, the app changes on every deploy: kept apart, a returning
+         * browser re-downloads the app's code and keeps the libraries it
+         * already has.
+         */
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "react";
+          if (/[\\/]node_modules[\\/]@radix-ui[\\/]/.test(id)) return "radix";
+          if (/[\\/]node_modules[\\/]@tanstack[\\/]/.test(id)) return "tanstack";
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     fs: {

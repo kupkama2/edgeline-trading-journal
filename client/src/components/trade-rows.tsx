@@ -10,7 +10,8 @@ import { ArrowDownRight, ArrowUpRight, Camera, CheckCircle2,  HelpCircle, Minus,
 import { useUpdateTrade, useDeleteTrade, useTrades } from "@/lib/data";
 import { tiltFromHere } from "@shared/tilt";
 import { isWellTraded } from "@shared/well-traded";
-import { parseExtraTargets, type TradeWithTags } from "@shared/schema";
+import { parseExtraTargets } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import { parseHighlights } from "@shared/highlights";
 import { computeMetrics, fmtAmount, fmtFees, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
 import { positionLedger } from "@shared/fills";

@@ -6,7 +6,8 @@
  * and those are worth reading, and testing, without a chart engine and a DOM
  * in the way.
  */
-import { parseExtraTargets, type TradeWithTags } from "@shared/schema";
+import { parseExtraTargets } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import { currentStop } from "@shared/stops";
 import { positionLedger } from "@shared/fills";
 

@@ -21,7 +21,7 @@
 
 import type { TradeWithTags } from "@shared/schema";
 import { store } from "@/lib/scoped-storage";
-import { parseExtraTargets } from "@shared/schema";
+import { parseExtraTargets } from "@shared/trade-helpers";
 import { parseHighlights } from "@shared/highlights";
 import { typedSymbol } from "@shared/symbols";
 import { parseTags, toLocalInput } from "@/components/trade-shared";

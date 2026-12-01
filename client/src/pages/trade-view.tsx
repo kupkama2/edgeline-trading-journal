@@ -54,7 +54,8 @@ import {
   useAllTrades,
   useUpdateTrade,
 } from "@/lib/data";
-import { parseExtraTargets, parsePlaybook, type TradeWithTags } from "@shared/schema";
+import { parseExtraTargets, parsePlaybook } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import { computeMetrics, fmtAmount, fmtFees, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
 import { positionLedger } from "@shared/fills";
 import { markNote, standingOf } from "@shared/marks";

@@ -1,5 +1,5 @@
 import { TrackedGateBanner } from "@/components/gate-card";
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useCloseCardPaste } from "@/lib/close-paste";
 import { saysAnythingAboutClose, type CloseCard } from "@shared/close-card";
 import { useToast } from "@/hooks/use-toast";
@@ -37,16 +37,14 @@ import { dayKey } from "@shared/review";
 import { ReviewDebtBanner, ReviewGate, useReviewPressure } from "@/components/review-debt";
 import { Spark } from "@/components/scorecard-card";
 import { StyleSwitcher } from "@/components/style-switcher";
-import { ImportTradesDialog } from "@/components/import-trades";
 import { MissedTradeDialog } from "@/components/missed-trade";
-import { FillDialog } from "@/components/fill-dialog";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import type { ImportCandidate } from "@shared/import-parse";
 import { NewTradeCard } from "@/components/new-trade-card";
 import { ClosedTradeRowV2, OpenTradeRowV2 } from "@/components/trade-rows-v2";
 import { splitOpen, type ManagedWhy } from "@shared/managed";
-import { TradeBody } from "@/pages/trade-view";
-import { TradeEditor } from "@/components/trade-dialogs";
+// Opened, not landed on: these arrive when asked for (lib/lazy-parts.tsx).
+import { FillDialog, ImportTradesDialog, PartFallback, TradeBody, TradeEditor } from "@/lib/lazy-parts";
 import { PendingTradeRow } from "@/components/trade-rows";
 import { OwedCard } from "@/components/owed-card";
 import { HealthCard } from "@/components/health-card";
@@ -484,6 +482,7 @@ export default function JournalV2() {
         {/* No header of its own: TradeBody's is the sticky one and carries
             the way out. A bar here as well put the ticker on screen three
             times — row, bar, header — with two sets of the same buttons. */}
+        <Suspense fallback={<PartFallback />}>
         {editingId === t.id ? (
           /* Cancel returns to the trade rather than closing the panel, which
              is the right destination: you came from the trade. */
@@ -509,6 +508,7 @@ export default function JournalV2() {
             }}
           />
         )}
+        </Suspense>
       </div>
     );
 

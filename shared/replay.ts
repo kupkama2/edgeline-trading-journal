@@ -10,7 +10,7 @@
  * moves; for any other trade it is the stop log, the fills and the exit.
  * Both read into the same list, so every trade can be replayed.
  */
-import { parseExtraTargets } from "./schema";
+import { parseExtraTargets } from "./trade-helpers";
 import { parseStopMoves } from "./stops";
 import { ideaOf, rAt, type TerminalRef } from "./terminal";
 
