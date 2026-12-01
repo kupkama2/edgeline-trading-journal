@@ -180,10 +180,38 @@ export interface FollowedMark {
   portfolio: "sigil" | "astekz";
   name: string;
   symbol: string;
-  state: PositionMoves["state"];
+  /** What it has been doing lately, or "held": in the portfolio now, untouched in the period. */
+  state: PositionMoves["state"] | "held";
   fresh: boolean;
+  /** The last change, or the day of the snapshot for one merely held. */
   lastDate: string;
   how: string;
+  /** What the holding is worth and its share of the portfolio, in percent, when it is still held. */
+  valueUsd?: number | null;
+  weight?: number | null;
+}
+
+/**
+ * Everything a portfolio is managing, for the screener: every position it
+ * holds now, each carrying what it has been doing lately where it has moved,
+ * plus the ones it closed in the period. One mark a position.
+ */
+export function managedMarks(
+  portfolio: FollowedMark["portfolio"],
+  holdings: { name: string; symbol: string; valueUsd: number | null; weight: number | null }[],
+  moved: FollowedMark[],
+  day: string,
+): FollowedMark[] {
+  const key = (x: { name: string; symbol: string }) => `${x.name}|${x.symbol}`;
+  const by = new Map(moved.map((m) => [key(m), m]));
+  const out: FollowedMark[] = holdings.map((h) => {
+    const m = by.get(key(h));
+    by.delete(key(h));
+    return m && m.state !== "closed" ? { ...m, valueUsd: h.valueUsd, weight: h.weight } : { portfolio, name: h.name, symbol: h.symbol, state: "held" as const, fresh: false, lastDate: day, how: "Held, no change in the period", valueUsd: h.valueUsd, weight: h.weight };
+  });
+  // What is left was moved and is no longer held: the closes.
+  by.forEach((m) => out.push(m));
+  return out;
 }
 
 /**

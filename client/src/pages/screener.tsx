@@ -117,12 +117,19 @@ export default function ScreenerPage() {
     for (const m of followedQ.data?.positions ?? []) by.set(m.symbol.toUpperCase(), [...(by.get(m.symbol.toUpperCase()) ?? []), m]);
     return by;
   }, [followedQ.data]);
-  const [followedOnly, setFollowedOnly] = useState(false);
-  const followedCount = useMemo(() => allRows.filter((r) => followed.has(tickerOf(r.coin))).length, [allRows, followed]);
-  const onlyFollowed = followedOnly && followedCount > 0;
+  // One button a portfolio: everything it is managing that trades here.
+  const [followedOf, setFollowedOf] = useState<FollowedMark["portfolio"] | null>(null);
+  const managedBy = (who: FollowedMark["portfolio"]) => (r: { coin: string }) => (followed.get(tickerOf(r.coin)) ?? []).some((m) => m.portfolio === who);
+  const followedCounts = useMemo(() => ({ sigil: allRows.filter(managedBy("sigil")).length, astekz: allRows.filter(managedBy("astekz")).length }), [allRows, followed]);
+  const followedTotals = useMemo(() => {
+    const all = followedQ.data?.positions ?? [];
+    const held = (who: FollowedMark["portfolio"]) => all.filter((m) => m.portfolio === who && m.state !== "closed").length;
+    return { sigil: held("sigil"), astekz: held("astekz") };
+  }, [followedQ.data]);
+  const onlyFollowed = followedOf != null && followedCounts[followedOf] > 0;
   const rows = useMemo(
-    () => (onlyFollowed ? allRows.filter((r) => followed.has(tickerOf(r.coin))) : shownUniverse === "all" ? allRows : allRows.filter((r) => assetClassOf(r.coin) === shownUniverse)),
-    [allRows, shownUniverse, onlyFollowed, followed],
+    () => (onlyFollowed ? allRows.filter(managedBy(followedOf!)) : shownUniverse === "all" ? allRows : allRows.filter((r) => assetClassOf(r.coin) === shownUniverse)),
+    [allRows, shownUniverse, onlyFollowed, followedOf, followed],
   );
   // What the rows on screen are measured against: one name when they share it, and a line saying which is which when they do not.
   const yards = useMemo(() => Array.from(new Set(rows.map((r) => benchmarkLabel(r.benchmark)))), [rows]);
@@ -397,7 +404,7 @@ export default function ScreenerPage() {
             <button
               key={u}
               type="button"
-              onClick={() => (setFollowedOnly(false), setUniverse(u))}
+              onClick={() => (setFollowedOf(null), setUniverse(u))}
               className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${!onlyFollowed && shownUniverse === u ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
               aria-pressed={!onlyFollowed && shownUniverse === u}
               data-testid={`screener-universe-${u}`}
@@ -405,18 +412,25 @@ export default function ScreenerPage() {
               {u === "all" ? "All" : ASSET_CLASS_LABEL[u]} <span className="font-mono text-[10px] text-muted-foreground">{u === "all" ? allRows.length : classCounts[u]}</span>
             </button>
           ))}
-          {followedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setFollowedOnly((v) => !v)}
-              className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${onlyFollowed ? "border-sky-500/60 bg-sky-500/10 text-foreground" : "border-border text-muted-foreground hover:border-sky-500/40 hover:text-foreground"}`}
-              aria-pressed={onlyFollowed}
-              title="Only the markets whose ticker Sigil Core or Astekz has opened, added to, cut or closed in the last 30 days. Matched on the ticker."
-              data-testid="screener-universe-followed"
-            >
-              Followed <span className="font-mono text-[10px] text-muted-foreground">{followedCount}</span>
-            </button>
-          )}
+          {(["sigil", "astekz"] as const)
+            .filter((who) => followedCounts[who] > 0)
+            .map((who) => {
+              const on = onlyFollowed && followedOf === who;
+              const name = who === "sigil" ? "Sigil" : "Astekz";
+              return (
+                <button
+                  key={who}
+                  type="button"
+                  onClick={() => setFollowedOf(on ? null : who)}
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${on ? "border-sky-500/60 bg-sky-500/10 text-foreground" : "border-border text-muted-foreground hover:border-sky-500/40 hover:text-foreground"}`}
+                  aria-pressed={on}
+                  title={`The markets here that ${name} is managing: what it holds, and what it has opened, added to, cut or closed in the last 30 days. ${followedCounts[who]} of the ${followedTotals[who]} positions it holds trade on this screener; the rest are on the Portfolio page under Following. Matched on the ticker.`}
+                  data-testid={`screener-universe-${who}`}
+                >
+                  {name} <span className="font-mono text-[10px] text-muted-foreground">{followedCounts[who]}</span>
+                </button>
+              );
+            })}
         </div>
       )}
 

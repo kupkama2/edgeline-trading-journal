@@ -12,7 +12,7 @@ import { ensureHyperliquid, readHlCandles } from "./hyperliquid";
 import { barsFromCloses, llamaKeyOf, type SeriesBar, type SeriesPoint } from "@shared/followed-series";
 import { astekzChanges, type AstekzSnapshot } from "@shared/astekz";
 import type { SigilChange } from "@shared/sigil";
-import { astekzUpdates, followedMarks, moveEvents, sigilUpdates, type FollowedMark, type MoveEvent } from "@shared/position-moves";
+import { astekzUpdates, followedMarks, managedMarks, moveEvents, sigilUpdates, type FollowedMark, type MoveEvent } from "@shared/position-moves";
 
 /** How far back the list goes, and how long it may be. */
 const WINDOW_DAYS = 45;
@@ -42,14 +42,28 @@ async function recentChanges(now: number) {
 /** How far back a move still marks a coin on the screener, from each portfolio's own latest update. */
 const MARK_DAYS = 30;
 
-/** The positions either portfolio has been building or leaving lately, for the screener to mark. */
+/**
+ * Everything either portfolio is managing, for the screener to mark: what
+ * each holds now, what it has been doing with it lately, and what it closed
+ * in the period.
+ */
 export async function followedPositions(now = Date.now()): Promise<FollowedMark[]> {
   const { sigil, astekz } = await recentChanges(now);
   const from = (dates: string[]) => {
     const latest = dates.reduce((m, d) => (d > m ? d : m), "");
     return latest ? new Date(new Date(`${latest}T12:00:00Z`).getTime() - MARK_DAYS * 86400_000).toISOString().slice(0, 10) : "9999";
   };
-  return [...followedMarks("sigil", sigilUpdates(sigil), from(sigil.map((c) => c.date))), ...followedMarks("astekz", astekzUpdates(astekz), from(astekz.map((c) => c.date)))];
+  const sigilRow = await sigilStore.latest();
+  const sigilSnap = sigilRow ? parse<{ portfolioValueUsd: number; positions: { name: string; symbol: string; totalUsd: number }[] }>(sigilRow.body) : null;
+  const sigilHeld = (sigilSnap?.positions ?? []).map((p) => ({ name: p.name, symbol: p.symbol, valueUsd: p.totalUsd, weight: sigilSnap!.portfolioValueUsd > 0 ? (p.totalUsd / sigilSnap!.portfolioValueUsd) * 100 : null }));
+  const astekzRow = (await astekzStore.all(1))[0];
+  const astekzSnap = astekzRow ? parse<AstekzSnapshot>(astekzRow.body) : null;
+  // Astekz is keyed by ticker, so the name a move carries is matched on the ticker alone.
+  const astekzHeld = (astekzSnap?.holdings ?? []).filter((h) => !h.cash).map((h) => ({ name: h.name, symbol: h.ticker, valueUsd: h.valueUsd, weight: h.weight }));
+  return [
+    ...managedMarks("sigil", sigilHeld, followedMarks("sigil", sigilUpdates(sigil), from(sigil.map((c) => c.date))), sigilRow?.day ?? ""),
+    ...managedMarks("astekz", astekzHeld, followedMarks("astekz", astekzUpdates(astekz), from(astekz.map((c) => c.date))), astekzRow?.day ?? ""),
+  ];
 }
 
 export async function followedEvents(now = Date.now()): Promise<MoveEvent[]> {
