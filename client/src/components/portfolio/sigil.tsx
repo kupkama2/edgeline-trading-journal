@@ -285,7 +285,54 @@ function Holdings({ positions, assets, lists, enrich, segment, eco, setSegment, 
  * changed since the export before, and where it has been building or
  * leaving. Dropping the day's file anywhere on the page takes it in.
  */
-export function SigilSection() {
+/**
+ * Sigil as money: what the stake in Core is worth and what it has made,
+ * with Stable's own typed figure under it. What the fund is DOING with its
+ * positions is the other tab's business; this is only what it is worth.
+ */
+export function SigilMoney({ followingHref }: { followingHref: string }) {
+  const { data: d } = useSigil();
+  const latest = d?.latest ?? null;
+  const entry = d?.entryUsd ?? ASSUMED_ENTRY_USD;
+  const since = latest ? latest.portfolioValueUsd - entry : null;
+  return (
+    <div className="space-y-3" data-testid="sigil-money">
+      <Card className="border-card-border bg-card p-3 sm:p-4">
+        {latest ? (
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+            <div>
+              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Sigil Core</p>
+              <p className="font-mono text-2xl font-bold" data-testid="sigil-money-value">
+                {fmtAmount(latest.portfolioValueUsd, 0)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Since entry, in at {fmtAmount(entry, 0)}</p>
+              <p className={`font-mono text-lg font-bold leading-tight ${tone(since)}`}>{`${since! >= 0 ? "+" : "−"}${fmtAmount(Math.abs(since!), 0)} (${pct(entry > 0 ? (since! / entry) * 100 : null, 1)})`}</p>
+            </div>
+            <p className="ml-auto text-right text-[11px] text-muted-foreground">
+              As of {latest.day}
+              <a href={followingHref} className="mt-0.5 block text-sky-400 underline-offset-2 hover:underline" data-testid="link-sigil-following">
+                What it is buying and selling →
+              </a>
+            </p>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No Sigil Core export yet.{" "}
+            <a href={followingHref} className="text-sky-400 underline-offset-2 hover:underline">
+              Upload one under Following
+            </a>
+            .
+          </p>
+        )}
+      </Card>
+      <TypedPositions group="sigil" suggest="Sigil Stable" testId="sigil-stable" blurb="Sigil Stable: your own figure, typed whenever you update it." />
+    </div>
+  );
+}
+
+export function SigilSection({ withStable = true }: { withStable?: boolean } = {}) {
   const page = useSigil();
   const upload = useSigilUpload();
   const seed = useSigilSeed();
@@ -400,7 +447,7 @@ export function SigilSection() {
       <div className="space-y-3" data-testid="sigil-root">
         {strip}
         <p className="text-xs text-muted-foreground">Nothing here yet. Load the seed pack to bring the history in, or upload the first export.</p>
-        <TypedPositions group="sigil" suggest="Sigil Stable" testId="sigil-stable" blurb="Sigil Stable: your own figure, typed whenever you update it." />
+        {withStable && <TypedPositions group="sigil" suggest="Sigil Stable" testId="sigil-stable" blurb="Sigil Stable: your own figure, typed whenever you update it." />}
       </div>
     );
 
@@ -498,7 +545,7 @@ export function SigilSection() {
       </Card>
 
       {/* Sigil Stable: the owner's own figure, typed when they update it, beside the fund read from the file. */}
-      <TypedPositions group="sigil" suggest="Sigil Stable" testId="sigil-stable" blurb="Sigil Stable: your own figure, typed whenever you update it. Sigil Core above comes from the uploaded file." />
+      {withStable && <TypedPositions group="sigil" suggest="Sigil Stable" testId="sigil-stable" blurb="Sigil Stable: your own figure, typed whenever you update it. Sigil Core above comes from the uploaded file." />}
       {stable.length > 0 && (
         <p className="px-1 font-mono text-[11px] text-muted-foreground" data-testid="sigil-combined">
           Core and Stable together: <span className="text-foreground">{fmtAmount(latest.portfolioValueUsd + stableValue, 0)}</span>

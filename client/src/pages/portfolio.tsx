@@ -1,10 +1,11 @@
 import { fmtPctOf, said as saidOf } from "@/lib/format";
 import { Section, Sections } from "@/components/sections";
-import { SigilSection } from "@/components/portfolio/sigil";
+import { SigilMoney, SigilSection } from "@/components/portfolio/sigil";
 import { AstekzSection } from "@/components/portfolio/astekz";
 import { LuloSection } from "@/components/portfolio/lulo";
 import { NetWorthSection } from "@/components/portfolio/networth";
 import { TypedPositions } from "@/components/portfolio/typed";
+import { Link, useRoute } from "wouter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ColorType, createChart, LineSeries, type IChartApi, type UTCTimestamp } from "lightweight-charts";
@@ -256,6 +257,8 @@ function CostCell({ p, onSave }: { p: Position; onSave: (key: string, cost: numb
 }
 
 export default function PortfolioPage() {
+  const [onFollowing] = useRoute("/portfolio/following");
+  const tab: "money" | "following" = onFollowing ? "following" : "money";
   const { toast } = useToast();
   const page = useQuery<Page>({ queryKey: ["/api/portfolio"], refetchInterval: 120_000 });
   const refresh = useMutation({
@@ -359,9 +362,29 @@ export default function PortfolioPage() {
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Portfolio</h1>
-          <p className="text-[11px] text-muted-foreground">{d ? `Read ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Hyperliquid vaults and accounts, EVM and Solana wallets · read-only` : page.isLoading ? "Reading…" : ""}</p>
+          {/* Two questions, two tabs: what is mine worth, and what are the portfolios I follow doing. */}
+          <div className="mt-1.5 flex gap-1" role="tablist" aria-label="Portfolio">
+            {(
+              [
+                ["money", "My money", "/portfolio"],
+                ["following", "Following", "/portfolio/following"],
+              ] as const
+            ).map(([id, label, href]) => (
+              <Link
+                key={id}
+                href={href}
+                role="tab"
+                aria-selected={tab === id}
+                className={`rounded-md border px-3 py-1 text-xs font-medium transition-colors ${tab === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+                data-testid={`portfolio-tab-${id}`}
+              >
+                {label}
+              </Link>
+            ))}
+          </div>
+          <p className="mt-1 text-[11px] text-muted-foreground">{tab === "following" ? "Sigil Core and Astekz: what they are building and leaving, by amount held" : d ? `Read ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Hyperliquid vaults and accounts, EVM and Solana wallets · read-only` : page.isLoading ? "Reading…" : ""}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className={`flex items-center gap-2 ${tab === "following" ? "hidden" : ""}`}>
           {(counts.hidden > 0 || counts.dust > 0) && (
             <Button size="sm" variant={showHidden ? "secondary" : "ghost"} className="h-8 text-xs" onClick={toggleHidden} aria-pressed={showHidden} data-testid="portfolio-show-hidden">
               {showHidden ? <EyeOff className="mr-1 h-3.5 w-3.5" /> : <Eye className="mr-1 h-3.5 w-3.5" />}
@@ -375,7 +398,18 @@ export default function PortfolioPage() {
         </div>
       </div>
 
-      {page.isError && !d && (
+      {tab === "following" && (
+        <Sections id="following">
+          <Section id="sigil" title="Sigil Core" hint="what the fund is doing, from the uploaded export">
+            <SigilSection withStable={false} />
+          </Section>
+          <Section id="astekz" title="Astekz" hint="the public portfolio, read once a day">
+            <AstekzSection />
+          </Section>
+        </Sections>
+      )}
+
+      {tab === "money" && page.isError && !d && (
         <Card className="flex flex-wrap items-center justify-between gap-2 border-amber-500/40 bg-card p-4 text-xs" data-testid="portfolio-failed">
           <span className="flex items-center gap-1.5 text-amber-500">
             <AlertTriangle className="h-3.5 w-3.5" /> The portfolio could not be read: {said(page.error)}
@@ -387,6 +421,7 @@ export default function PortfolioPage() {
       )}
 
       {/* Every part of the page folds under its name and can be moved: the order is the reader's. */}
+      {tab === "money" && (
       <Sections id="portfolio">
         <Section id="networth" title="Net worth" hint="everything on this page as one figure">
           <NetWorthSection />
@@ -667,8 +702,8 @@ export default function PortfolioPage() {
       </Card>
       </Section>
 
-        <Section id="sigil" title="Sigil" hint="Core from the uploaded export, Stable from your own updates">
-          <SigilSection />
+        <Section id="sigil" title="Sigil" hint="what the stake is worth: Core from the export, Stable from your own updates">
+          <SigilMoney followingHref="#/portfolio/following" />
         </Section>
         <Section id="typed" title="Other positions" hint="stakes and angel investments you value by hand">
           <TypedPositions />
@@ -676,10 +711,8 @@ export default function PortfolioPage() {
         <Section id="lulo" title="Lulo" hint="the deposit and what it has earned">
           <LuloSection />
         </Section>
-        <Section id="astekz" title="Astekz" hint="the public portfolio, read once a day">
-          <AstekzSection />
-        </Section>
       </Sections>
+      )}
     </div>
   );
 }

@@ -305,7 +305,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 location === href ||
                 (href === "/calendar" && location === "/daily") ||
                 // A day's or a week's review is still the Review tab.
-                (href === "/review" && location.startsWith("/review/"));
+                (href === "/review" && location.startsWith("/review/")) ||
+                (href === "/portfolio" && location.startsWith("/portfolio/"));
               return (
                 <Link
                   key={href}

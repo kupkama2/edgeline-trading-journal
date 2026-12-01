@@ -1,3 +1,5 @@
+import { tickerOf, type FollowedMark } from "@shared/position-moves";
+import { useQuery } from "@tanstack/react-query";
 import { BiasBoard } from "@/components/screener/bias";
 import { ScreenerScanCard } from "@/components/screener/scan";
 import { useEffect, useMemo, useState } from "react";
@@ -103,7 +105,32 @@ export default function ScreenerPage() {
   }, [allRows]);
   // A kind with nothing in this run shows everything rather than an empty page.
   const shownUniverse: Universe = universe !== "all" && !classCounts[universe] ? "all" : universe;
-  const rows = useMemo(() => (shownUniverse === "all" ? allRows : allRows.filter((r) => assetClassOf(r.coin) === shownUniverse)), [allRows, shownUniverse]);
+  /*
+   * What Sigil Core and Astekz have been building or leaving, matched to the
+   * markets here by ticker. Context beside the read, never part of the score:
+   * their updates come a day late at best and many of their positions are
+   * small. Owner-only on the server; anyone else gets nothing and sees none.
+   */
+  const followedQ = useQuery<{ positions: FollowedMark[] }>({ queryKey: ["/api/followed/positions"], retry: false, staleTime: 10 * 60_000 });
+  const followed = useMemo(() => {
+    const by = new Map<string, FollowedMark[]>();
+    for (const m of followedQ.data?.positions ?? []) by.set(m.symbol.toUpperCase(), [...(by.get(m.symbol.toUpperCase()) ?? []), m]);
+    return by;
+  }, [followedQ.data]);
+  // One button a portfolio: everything it is managing that trades here.
+  const [followedOf, setFollowedOf] = useState<FollowedMark["portfolio"] | null>(null);
+  const managedBy = (who: FollowedMark["portfolio"]) => (r: { coin: string }) => (followed.get(tickerOf(r.coin)) ?? []).some((m) => m.portfolio === who);
+  const followedCounts = useMemo(() => ({ sigil: allRows.filter(managedBy("sigil")).length, astekz: allRows.filter(managedBy("astekz")).length }), [allRows, followed]);
+  const followedTotals = useMemo(() => {
+    const all = followedQ.data?.positions ?? [];
+    const held = (who: FollowedMark["portfolio"]) => all.filter((m) => m.portfolio === who && m.state !== "closed").length;
+    return { sigil: held("sigil"), astekz: held("astekz") };
+  }, [followedQ.data]);
+  const onlyFollowed = followedOf != null && followedCounts[followedOf] > 0;
+  const rows = useMemo(
+    () => (onlyFollowed ? allRows.filter(managedBy(followedOf!)) : shownUniverse === "all" ? allRows : allRows.filter((r) => assetClassOf(r.coin) === shownUniverse)),
+    [allRows, shownUniverse, onlyFollowed, followedOf, followed],
+  );
   // What the rows on screen are measured against: one name when they share it, and a line saying which is which when they do not.
   const yards = useMemo(() => Array.from(new Set(rows.map((r) => benchmarkLabel(r.benchmark)))), [rows]);
   const yardstick = yards.length === 1 ? yards[0] : "its benchmark";
@@ -377,14 +404,33 @@ export default function ScreenerPage() {
             <button
               key={u}
               type="button"
-              onClick={() => setUniverse(u)}
-              className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${shownUniverse === u ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
-              aria-pressed={shownUniverse === u}
+              onClick={() => (setFollowedOf(null), setUniverse(u))}
+              className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${!onlyFollowed && shownUniverse === u ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+              aria-pressed={!onlyFollowed && shownUniverse === u}
               data-testid={`screener-universe-${u}`}
             >
               {u === "all" ? "All" : ASSET_CLASS_LABEL[u]} <span className="font-mono text-[10px] text-muted-foreground">{u === "all" ? allRows.length : classCounts[u]}</span>
             </button>
           ))}
+          {(["sigil", "astekz"] as const)
+            .filter((who) => followedCounts[who] > 0)
+            .map((who) => {
+              const on = onlyFollowed && followedOf === who;
+              const name = who === "sigil" ? "Sigil" : "Astekz";
+              return (
+                <button
+                  key={who}
+                  type="button"
+                  onClick={() => setFollowedOf(on ? null : who)}
+                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${on ? "border-sky-500/60 bg-sky-500/10 text-foreground" : "border-border text-muted-foreground hover:border-sky-500/40 hover:text-foreground"}`}
+                  aria-pressed={on}
+                  title={`The markets here that ${name} is managing: what it holds, and what it has opened, added to, cut or closed in the last 30 days. ${followedCounts[who]} of the ${followedTotals[who]} positions it holds trade on this screener; the rest are on the Portfolio page under Following. Matched on the ticker.`}
+                  data-testid={`screener-universe-${who}`}
+                >
+                  {name} <span className="font-mono text-[10px] text-muted-foreground">{followedCounts[who]}</span>
+                </button>
+              );
+            })}
         </div>
       )}
 
@@ -473,7 +519,7 @@ export default function ScreenerPage() {
           RS change is the alt-over-BTC ratio's move over the timeframe; the arrow says whether the last period beat the mean of the ones before. <b>Candidate</b> = top 10% and accelerating, RVOL ≥ {settings?.rvolMin ?? 1.5}, not leverage-driven. <b>Rtg</b> is the 1–99 rank over 1D, 1W and 1M; <b>Alpha</b> the move with BTC's beta taken out; <b>Hold</b> what it keeps on BTC's red hours. Click a row for the coin. Its name puts it on the chart or takes it off; a double click keeps only it.
         </p>
         <div className="mt-2">
-          <ScreenerTable rows={rows} tf={tf} filter={filter} search={search} sector={sector} flowNote={flowNote} rvolMin={settings?.rvolMin ?? 1.5} charted={charted} onToggleChart={toggle} onSolo={solo} onOpen={setOpen} />
+          <ScreenerTable followed={followed} rows={rows} tf={tf} filter={filter} search={search} sector={sector} flowNote={flowNote} rvolMin={settings?.rvolMin ?? 1.5} charted={charted} onToggleChart={toggle} onSolo={solo} onOpen={setOpen} />
           {q && matches === 0 && (
             <p className="px-2 pb-2 text-center text-xs" data-testid="screener-lookup">
               {lookup.isLoading ? <span className="text-muted-foreground">Looking it up…</span> : lookup.data ? <span className={lookup.data.where === "not-listed" ? "text-amber-500" : "text-foreground/90"}>{lookup.data.reason}</span> : null}

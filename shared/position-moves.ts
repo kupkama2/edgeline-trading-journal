@@ -174,6 +174,64 @@ export function astekzUpdates(changes: AstekzChange[]): MoveUpdate[] {
   }));
 }
 
+/* ------------------------------ on the screener ------------------------------ */
+
+export interface FollowedMark {
+  portfolio: "sigil" | "astekz";
+  name: string;
+  symbol: string;
+  /** What it has been doing lately, or "held": in the portfolio now, untouched in the period. */
+  state: PositionMoves["state"] | "held";
+  fresh: boolean;
+  /** The last change, or the day of the snapshot for one merely held. */
+  lastDate: string;
+  how: string;
+  /** What the holding is worth and its share of the portfolio, in percent, when it is still held. */
+  valueUsd?: number | null;
+  weight?: number | null;
+}
+
+/**
+ * Everything a portfolio is managing, for the screener: every position it
+ * holds now, each carrying what it has been doing lately where it has moved,
+ * plus the ones it closed in the period. One mark a position.
+ */
+export function managedMarks(
+  portfolio: FollowedMark["portfolio"],
+  holdings: { name: string; symbol: string; valueUsd: number | null; weight: number | null }[],
+  moved: FollowedMark[],
+  day: string,
+): FollowedMark[] {
+  const key = (x: { name: string; symbol: string }) => `${x.name}|${x.symbol}`;
+  const by = new Map(moved.map((m) => [key(m), m]));
+  const out: FollowedMark[] = holdings.map((h) => {
+    const m = by.get(key(h));
+    by.delete(key(h));
+    return m && m.state !== "closed" ? { ...m, valueUsd: h.valueUsd, weight: h.weight } : { portfolio, name: h.name, symbol: h.symbol, state: "held" as const, fresh: false, lastDate: day, how: "Held, no change in the period", valueUsd: h.valueUsd, weight: h.weight };
+  });
+  // What is left was moved and is no longer held: the closes.
+  by.forEach((m) => out.push(m));
+  return out;
+}
+
+/**
+ * The ticker a market and a holding are matched on: the venue's book prefix
+ * off ("xyz:NVDA"), its thousands prefix off ("kPEPE"), upper case. A
+ * ticker is not a name, so a match is a pointer to look, and the mark
+ * carries the holding's own name to check it by.
+ */
+export const tickerOf = (coin: string): string => {
+  const bare = coin.includes(":") ? coin.slice(coin.indexOf(":") + 1) : coin;
+  return (/^k[A-Z]/.test(bare) ? bare.slice(1) : bare).toUpperCase();
+};
+
+/** The positions a portfolio has moved lately, as marks for the screener: one per position, the latest run. */
+export function followedMarks(portfolio: FollowedMark["portfolio"], updates: MoveUpdate[], sinceDay: string): FollowedMark[] {
+  return positionMoves(updates)
+    .filter((p) => p.lastDate >= sinceDay)
+    .map((p) => ({ portfolio, name: p.name, symbol: p.symbol, state: p.state, fresh: p.fresh, lastDate: p.lastDate, how: howText(p) }));
+}
+
 /* --------------------------------- the events --------------------------------- */
 
 export interface MoveEvent {

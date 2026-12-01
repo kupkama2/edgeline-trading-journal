@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowDown, ArrowUp, Pin } from "lucide-react";
 import { CAPTURE_BAND, TIMEFRAMES, type ScreenerRow, type Timeframe } from "@shared/screener";
 import { cvdFor } from "@shared/flow";
 import { sectorOf } from "@shared/sectors";
+import { tickerOf, type FollowedMark } from "@shared/position-moves";
 import { ACCEL_ARROW, fmtPct, fmtUsd, fmtX, heat } from "@/lib/screener";
 import { useClickOrDouble } from "@/components/screener/chart";
 
@@ -65,6 +66,7 @@ export function ScreenerTable({
   onToggleChart,
   onSolo,
   onOpen,
+  followed,
 }: {
   rows: ScreenerRow[];
   tf: Timeframe;
@@ -81,6 +83,8 @@ export function ScreenerTable({
   /** A double click on a name keeps only that coin on the chart. */
   onSolo: (coin: string) => void;
   onOpen: (coin: string) => void;
+  /** What the followed portfolios have been doing with a coin of the same ticker, by ticker. */
+  followed?: Map<string, FollowedMark[]>;
 }) {
   const clicks = useClickOrDouble();
   const [sort, setSort] = useState<Sort>({ key: `rs:${tf}`, desc: true });
@@ -248,6 +252,27 @@ export function ScreenerTable({
                       <Pin className="h-2.5 w-2.5" />
                     </span>
                   )}
+                  {(followed?.get(tickerOf(r.coin)) ?? []).map((m) => {
+                    const up = m.state === "building";
+                    const held = m.state === "held";
+                    const who = m.portfolio === "sigil" ? "Sigil Core" : "Astekz";
+                    const share = m.weight != null ? ` ${m.weight >= 0.1 ? m.weight.toFixed(1) : "<0.1"}% of the portfolio.` : "";
+                    return (
+                      <span
+                        key={m.portfolio}
+                        className={`ml-1 inline-flex items-center rounded px-1 text-[9px] font-semibold uppercase ${held ? "bg-secondary text-muted-foreground" : up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}
+                        title={
+                          held
+                            ? `${who} holds ${m.name} (${m.symbol}), unchanged lately.${share} Matched on the ticker: check it is the same asset.`
+                            : `${who} ${m.state === "closed" ? "closed" : up ? (m.fresh ? "opened" : "is adding to") : "is cutting"} ${m.name} (${m.symbol}). ${m.how}. Last change ${m.lastDate}.${m.state === "closed" ? "" : share} Matched on the ticker: check it is the same asset.`
+                        }
+                        data-testid={`screener-followed-${r.coin}-${m.portfolio}`}
+                      >
+                        {m.portfolio === "sigil" ? "Sigil" : "Astekz"}
+                        {held ? "" : up ? " ▲" : " ▼"}
+                      </span>
+                    );
+                  })}
                   {r.error && (
                     <span className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-500/50 px-1 text-[9px] font-medium uppercase text-amber-500" title={r.error} data-testid={`screener-error-${r.coin}`}>
                       <AlertTriangle className="h-2.5 w-2.5" /> err

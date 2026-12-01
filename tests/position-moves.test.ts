@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { astekzUpdates, howText, moveEvents, positionMoves, sigilUpdates, type MoveUpdate } from "../shared/position-moves";
+import { astekzUpdates, followedMarks, howText, managedMarks, moveEvents, positionMoves, sigilUpdates, tickerOf, type MoveUpdate } from "../shared/position-moves";
 
 const u = (date: string, x: Partial<MoveUpdate>): MoveUpdate => ({ date, opened: [], closed: [], resized: [], ...x });
 import { barsFromCloses, llamaKeyOf } from "../shared/followed-series";
@@ -133,5 +133,50 @@ describe("daily bars from daily closes", () => {
       { t: 11 * D, o: 100, h: 110, l: 100, c: 110 },
       { t: 12 * D, o: 110, h: 110, l: 95, c: 95 },
     ]);
+  });
+});
+
+describe("the followed portfolios on the screener", () => {
+  it("matches a market to a holding on the bare ticker", () => {
+    expect(tickerOf("BTC")).toBe("BTC");
+    expect(tickerOf("xyz:NVDA")).toBe("NVDA");
+    expect(tickerOf("kPEPE")).toBe("PEPE");
+    expect(tickerOf("vntl:ANTHROPIC")).toBe("ANTHROPIC");
+    // A coin that merely starts with a k is left alone.
+    expect(tickerOf("kaito")).toBe("KAITO");
+  });
+
+  it("marks each position moved since the day asked for with its latest run, and leaves older ones out", () => {
+    const marks = followedMarks(
+      "sigil",
+      [u("2026-10-01", { opened: [pos("OLD", 5, 50)] }), u("2026-11-05", { opened: [pos("GNO", 1, 100)] }), u("2026-11-09", { resized: [{ key: "GNO", name: "GNO", symbol: "GNO", from: 1, to: 2, valueUsd: 210 }] }), u("2026-11-10", { closed: [pos("SOL", 3, 500)] })],
+      "2026-11-01",
+    );
+    expect(marks.map((m) => [m.symbol, m.state, m.fresh])).toEqual([
+      ["SOL", "closed", false],
+      ["GNO", "building", true],
+    ]);
+    expect(marks[1]).toMatchObject({ portfolio: "sigil", lastDate: "2026-11-09", how: "Opened, then added once over 4 days: +100%" });
+  });
+});
+
+describe("everything a portfolio is managing", () => {
+  it("is what it holds now, each with what it has been doing, plus what it closed", () => {
+    const moved = followedMarks("sigil", [u("2026-11-05", { opened: [pos("GNO", 1, 100)] }), u("2026-11-10", { closed: [pos("SOL", 3, 500)] })], "2026-11-01");
+    const marks = managedMarks(
+      "sigil",
+      [
+        { name: "GNO", symbol: "GNO", valueUsd: 90, weight: 0.3 },
+        { name: "BTC", symbol: "BTC", valueUsd: 9000, weight: 30 },
+      ],
+      moved,
+      "2026-11-15",
+    );
+    expect(marks.map((m) => [m.symbol, m.state, m.weight ?? null])).toEqual([
+      ["GNO", "building", 0.3],
+      ["BTC", "held", 30],
+      ["SOL", "closed", null],
+    ]);
+    expect(marks[1]).toMatchObject({ lastDate: "2026-11-15", how: "Held, no change in the period" });
   });
 });
