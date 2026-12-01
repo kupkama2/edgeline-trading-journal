@@ -8,6 +8,8 @@
 import type { Express, Request, Response } from "express";
 import { adminOnly } from "./admin";
 import { astekzStore, sigilStore } from "./storage";
+import { ensureHyperliquid, readHlCandles } from "./hyperliquid";
+import { barsFromCloses, llamaKeyOf, type SeriesBar, type SeriesPoint } from "@shared/followed-series";
 import { astekzChanges, type AstekzSnapshot } from "@shared/astekz";
 import type { SigilChange } from "@shared/sigil";
 import { astekzUpdates, moveEvents, sigilUpdates, type MoveEvent } from "@shared/position-moves";
@@ -42,23 +44,32 @@ export async function followedEvents(now = Date.now()): Promise<MoveEvent[]> {
 /* ------------------------------ one position's price over time ------------------------------ */
 
 const LLAMA = (process.env.LLAMA_BASE || "https://coins.llama.fi").replace(/\/+$/, "");
-/** The chains an asset record names, as the price history spells them. */
-const LLAMA_CHAIN: Record<string, string> = { sol: "solana", eth: "ethereum", base: "base", optimism: "optimism", arb: "arbitrum", matic: "polygon", bsc: "bsc", zksync: "era", hyperevm: "hyperliquid" };
 const DAY_MS = 86400_000;
 const HISTORY_DAYS = 120;
 
-export interface SeriesPoint {
-  t: number;
-  price: number;
-}
-
-/** What the price history is asked for under: a contract on its chain, or the CoinGecko id in the asset's link. */
-export function llamaKeyOf(a: { slug?: string | null; ca?: string | null; link?: string | null; coinId?: string | null }): string | null {
-  if (a.coinId && /^[a-z0-9-]{1,80}$/.test(a.coinId)) return `coingecko:${a.coinId}`;
-  const chain = a.slug ? LLAMA_CHAIN[a.slug] : undefined;
-  if (chain && a.ca && /^[A-Za-z0-9]{20,80}$/.test(a.ca)) return `${chain}:${a.ca}`;
-  const m = /coingecko\.com\/(?:[a-z]{2}\/)?coins\/([a-z0-9-]{1,80})/.exec(a.link ?? "");
-  return m ? `coingecko:${m[1]}` : null;
+const venueBars = new Map<string, { at: number; bars: SeriesBar[] }>();
+/**
+ * Real daily candles from Hyperliquid, when it lists a perp under the same
+ * ticker AND that perp trades near the price the portfolio's asset does: a
+ * ticker is not a name, and two different coins share one often enough.
+ */
+async function hyperliquidBars(symbol: string, near: number | null, now: number): Promise<SeriesBar[]> {
+  const have = venueBars.get(symbol);
+  if (have && now - have.at < 3600_000) return have.bars;
+  let bars: SeriesBar[] = [];
+  try {
+    const listed = (await ensureHyperliquid()).find((p) => !p.dex && !p.delisted && p.name.toUpperCase() === symbol.toUpperCase());
+    if (listed && near != null && near > 0) {
+      const read = await readHlCandles(listed.name, "1d", now - HISTORY_DAYS * DAY_MS, now, HISTORY_DAYS + 2);
+      const last = read.candles[read.candles.length - 1];
+      if (last && Math.abs(last.c / near - 1) <= 0.15) bars = read.candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
+    }
+  } catch {
+    /* the closes stand in */
+  }
+  if (venueBars.size > 300) venueBars.clear();
+  venueBars.set(symbol, { at: now, bars });
+  return bars;
 }
 
 const history = new Map<string, { at: number; points: SeriesPoint[] }>();
@@ -91,7 +102,11 @@ const noon = (day: string) => new Date(`${day.slice(0, 10)}T12:00:00Z`).getTime(
  * say: the price in each day's snapshot, which is as many points as there
  * are days on record.
  */
-export async function followedSeries(portfolio: "sigil" | "astekz", key: string, now = Date.now()): Promise<{ points: SeriesPoint[]; source: "market" | "records"; price: number | null }> {
+export async function followedSeries(
+  portfolio: "sigil" | "astekz",
+  key: string,
+  now = Date.now(),
+): Promise<{ points: SeriesPoint[]; bars: SeriesBar[]; barsFrom: "venue" | "closes"; source: "market" | "records"; price: number | null }> {
   const own: SeriesPoint[] = [];
   let ask: string | null = null;
   if (portfolio === "sigil") {
@@ -114,7 +129,10 @@ export async function followedSeries(portfolio: "sigil" | "astekz", key: string,
   }
   const market = ask ? await llamaHistory(ask, now) : [];
   const points = market.length >= 5 ? market : own;
-  return { points, source: market.length >= 5 ? "market" : "records", price: points.length ? points[points.length - 1].price : null };
+  const price = points.length ? points[points.length - 1].price : null;
+  const symbol = portfolio === "sigil" ? (key.split("|")[1] ?? "") : key;
+  const venue = symbol ? await hyperliquidBars(symbol, price, now) : [];
+  return { points, bars: venue.length >= 5 ? venue : barsFromCloses(points), barsFrom: venue.length >= 5 ? "venue" : "closes", source: market.length >= 5 ? "market" : "records", price };
 }
 
 export function registerFollowedRoutes(app: Express): void {

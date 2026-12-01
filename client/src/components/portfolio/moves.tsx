@@ -1,5 +1,4 @@
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtAmount } from "@shared/metrics";
@@ -12,6 +11,9 @@ import { howText, positionMoves, type MoveStep, type MoveUpdate, type PositionMo
  * a staircase up is scaling in, one down to an empty slot is a staged
  * exit, a single bar to nothing is a position dumped in one go.
  */
+// The candles need the charting library, which only an opened card asks for.
+const PositionChart = lazy(() => import("./position-chart"));
+
 const RANGES = [
   { id: "7", label: "7d", days: 7 },
   { id: "30", label: "30d", days: 30 },
@@ -31,100 +33,6 @@ export interface PositionNow {
   price: number | null;
   /** The portfolio's own average cost, where it publishes one: better than one worked out from the days changes were seen. */
   avgEntry?: number | null;
-}
-
-/**
- * The position's price over time with every step marked on it: a green
- * triangle where it was opened or added to, a red one where it was cut or
- * closed, and the average entry as a line across.
- */
-function PositionChart({ portfolio, p, avgEntry }: { portfolio: "sigil" | "astekz"; p: PositionMoves; avgEntry: number | null }) {
-  const q = useQuery<{ points: { t: number; price: number }[]; source: "market" | "records"; price: number | null }>({
-    queryKey: ["/api/followed/series", portfolio, p.key],
-    queryFn: async () => {
-      const r = await fetch(`/api/followed/series?portfolio=${portfolio}&key=${encodeURIComponent(p.key)}`, { credentials: "include" });
-      if (!r.ok) throw new Error(String(r.status));
-      return r.json();
-    },
-    staleTime: 30 * 60_000,
-    retry: false,
-  });
-  const [at, setAt] = useState<number | null>(null);
-  if (q.isLoading) return <p className="py-6 text-center text-[11px] text-muted-foreground">Loading the price history…</p>;
-  // The steps' own prices fill in where the history has nothing for the day.
-  const marks = p.steps.map((s) => ({ s, t: new Date(`${s.date.slice(0, 10)}T12:00:00Z`).getTime() }));
-  // From a month before the first step: the run-up to it, without months of history squeezing the steps together.
-  const from = Math.min(...marks.map((m) => m.t)) - 30 * 86400_000;
-  const base = (q.data?.points ?? []).filter((pt) => pt.t >= from);
-  const pts = (base.length >= 2 ? base : [...base, ...marks.filter((m) => m.s.price != null).map((m) => ({ t: m.t, price: m.s.price! }))]).sort((a, b) => a.t - b.t);
-  if (pts.length < 2) return <p className="py-4 text-center text-[11px] text-muted-foreground">Not enough price history on record to draw this one yet.</p>;
-  const W = 600;
-  const H = 170;
-  const PAD = 10;
-  const t0 = Math.min(pts[0].t, ...marks.map((m) => m.t));
-  const t1 = Math.max(pts[pts.length - 1].t, ...marks.map((m) => m.t));
-  const values = [...pts.map((x) => x.price), ...(avgEntry != null ? [avgEntry] : []), ...marks.map((m) => m.s.price).filter((v): v is number => v != null)];
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
-  const span = hi - lo || hi || 1;
-  const x = (t: number) => PAD + ((t - t0) / (t1 - t0 || 1)) * (W - 2 * PAD);
-  const y = (v: number) => H - PAD - ((v - lo) / span) * (H - 2 * PAD - 8);
-  const priceAt = (t: number) => pts.reduce((best, pt) => (Math.abs(pt.t - t) < Math.abs(best.t - t) ? pt : best), pts[0]).price;
-  const line = pts.map((pt, i) => `${i ? "L" : "M"}${x(pt.t).toFixed(1)},${y(pt.price).toFixed(1)}`).join(" ");
-  const shown = at != null ? pts[at] : pts[pts.length - 1];
-  const pick = (e: React.PointerEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    const t = t0 + ((((e.clientX - r.left) / r.width) * W - PAD) / (W - 2 * PAD)) * (t1 - t0);
-    let best = 0;
-    pts.forEach((pt, i) => {
-      if (Math.abs(pt.t - t) < Math.abs(pts[best].t - t)) best = i;
-    });
-    setAt(best);
-  };
-  return (
-    <div className="mt-2" data-testid={`moves-chart-${p.symbol}`}>
-      <p className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 font-mono text-[11px] text-muted-foreground">
-        <span>
-          {new Date(shown.t).toLocaleDateString([], { day: "numeric", month: "short" })} · <span className="text-foreground">{price(shown.price)}</span>
-          {avgEntry != null && <span className={tone(shown.price / avgEntry - 1)}> {pct((shown.price / avgEntry - 1) * 100)} vs avg entry</span>}
-        </span>
-        <span>{q.data?.source === "market" ? "daily market price" : "prices from the portfolio's own records"}</span>
-      </p>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-44 w-full touch-none" onPointerMove={pick} onPointerDown={pick} onPointerLeave={() => setAt(null)} role="img" aria-label={`${p.symbol} price with the portfolio's buys and sells marked`}>
-        <path d={line} fill="none" stroke="#94a3b8" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-        {avgEntry != null && (
-          <g>
-            <line x1={PAD} x2={W - PAD} y1={y(avgEntry)} y2={y(avgEntry)} stroke="#38bdf8" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-            <text x={W - PAD} y={y(avgEntry) - 4} textAnchor="end" fontSize="10" fill="#38bdf8">
-              avg entry {price(avgEntry)}
-            </text>
-          </g>
-        )}
-        {marks.map((m, i) => {
-          const buy = m.s.kind === "open" || m.s.kind === "add";
-          const cx = x(m.t);
-          const cy = y(m.s.price ?? priceAt(m.t));
-          // Buys point up from under the line, sells down from over it.
-          const d = buy ? `M${cx},${cy + 4} l6,10 l-12,0 z` : `M${cx},${cy - 4} l6,-10 l-12,0 z`;
-          return (
-            <path key={i} d={d} fill={buy ? "#34d399" : "#f87171"} stroke="#0b0f17" strokeWidth="1" vectorEffect="non-scaling-stroke">
-              <title>{`${day(m.s.date)}: ${STEP_WORD[m.s.kind]}${m.s.kind === "add" || m.s.kind === "trim" ? ` ${pct(m.s.pct)}` : ""}${m.s.price != null ? ` at about ${price(m.s.price)}` : ""}`}</title>
-            </path>
-          );
-        })}
-        {at != null && <line x1={x(shown.t)} x2={x(shown.t)} y1={PAD} y2={H - PAD} stroke="#64748b" strokeWidth="1" vectorEffect="non-scaling-stroke" />}
-      </svg>
-      <p className="flex flex-wrap gap-x-3 text-[10px] text-muted-foreground">
-        <span>
-          <span className="text-emerald-400">▲</span> opened or added
-        </span>
-        <span>
-          <span className="text-red-400">▼</span> cut or closed
-        </span>
-        <span>Marked on the day the change was seen, at that day's price.</span>
-      </p>
-    </div>
-  );
 }
 
 const STEP_WORD: Record<MoveStep["kind"], string> = { open: "Opened", add: "Added", trim: "Cut", close: "Closed" };
@@ -184,7 +92,7 @@ function MoveCard({ p, note, testId, portfolio, now }: { p: PositionMoves; note?
                 {priceNow != null && (
                   <span className="text-muted-foreground">
                     {" "}
-                    · now <span className="text-foreground">{price(priceNow)}</span>
+                    · <span title="The price in the portfolio's latest update, which may be days old. The chart has today's.">last seen</span> <span className="text-foreground">{price(priceNow)}</span>
                     {since != null && <span className={`font-semibold ${tone(since)}`}> {pct(since)}</span>}
                   </span>
                 )}
@@ -202,7 +110,11 @@ function MoveCard({ p, note, testId, portfolio, now }: { p: PositionMoves; note?
             </span>
           </span>
         </summary>
-        {opened && <PositionChart portfolio={portfolio} p={p} avgEntry={avgEntry} />}
+        {opened && (
+          <Suspense fallback={<p className="py-6 text-center text-[11px] text-muted-foreground">Loading the chart…</p>}>
+            <PositionChart portfolio={portfolio} p={p} avgEntry={avgEntry} />
+          </Suspense>
+        )}
         <ol className="mt-2 space-y-0.5 border-t border-border/50 pt-1.5 font-mono text-[11px]">
           {p.steps.map((s, i) => (
             <li key={i} className="flex items-baseline gap-2">

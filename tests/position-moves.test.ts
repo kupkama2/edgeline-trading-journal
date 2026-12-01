@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { astekzUpdates, howText, moveEvents, positionMoves, sigilUpdates, type MoveUpdate } from "../shared/position-moves";
 
 const u = (date: string, x: Partial<MoveUpdate>): MoveUpdate => ({ date, opened: [], closed: [], resized: [], ...x });
-import { llamaKeyOf } from "../server/followed";
+import { barsFromCloses, llamaKeyOf } from "../shared/followed-series";
 
 const pos = (key: string, amount: number, valueUsd: number | null = null) => ({ key, name: key, symbol: key, amount, valueUsd });
 const size = (key: string, from: number, to: number) => ({ key, name: key, symbol: key, from, to, valueUsd: null });
@@ -115,5 +115,23 @@ describe("what a price history is asked for under", () => {
     expect(llamaKeyOf({ slug: null, ca: null, link: null })).toBeNull();
     expect(llamaKeyOf({ coinId: "../../etc" })).toBeNull();
     expect(llamaKeyOf({ slug: "eth", ca: "0x123/../x" })).toBeNull();
+  });
+});
+
+describe("daily bars from daily closes", () => {
+  it("opens each day where the day before closed, one bar a day, with no wick it cannot know", () => {
+    const D = 86400_000;
+    const bars = barsFromCloses([
+      { t: 10 * D + 5, price: 100 },
+      { t: 11 * D + 9, price: 110 },
+      // Two readings on one day: the later one is the close.
+      { t: 12 * D + 1, price: 90 },
+      { t: 12 * D + 7, price: 95 },
+    ]);
+    expect(bars).toEqual([
+      { t: 10 * D, o: 100, h: 100, l: 100, c: 100 },
+      { t: 11 * D, o: 100, h: 110, l: 100, c: 110 },
+      { t: 12 * D, o: 110, h: 110, l: 95, c: 95 },
+    ]);
   });
 });
