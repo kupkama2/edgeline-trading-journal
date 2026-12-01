@@ -16,7 +16,8 @@
  *    did this make" keeps meaning "against what I first agreed to lose".
  *    An add that doubles the position does not quietly halve every R.
  */
-import { parseExtraTargets, type Trade, type TradeFill } from "./schema";
+import { parseExtraTargets } from "./trade-helpers";
+import type { Trade, TradeFill } from "./schema";
 
 /** A trade whose fills came along for the ride (TradeWithTags satisfies this). */
 export type TradeWithFills = Trade & { fills?: TradeFill[] };

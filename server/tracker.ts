@@ -50,6 +50,17 @@ export interface TrackSummary {
   error?: string;
 }
 
+/**
+ * How often a Hyperliquid account's "read through" mark is written when
+ * nothing has happened on it. The pass runs every twenty seconds and used to
+ * write the mark every time: some four thousand writes a day for a wallet
+ * that had not traded. The mark only has to be recent enough that the next
+ * pass's look back (it starts two minutes before the mark) is short, and an
+ * older mark only makes that look back longer, never shorter: nothing is
+ * missed by writing it less.
+ */
+const TRACKED_THROUGH_EVERY_MS = 5 * 60_000;
+
 /** How far back a pass looks for fills before its own start, so a round trip that straddles it is read whole. */
 const CATCHUP_SLACK_MS = 6 * 60 * 60_000;
 
@@ -944,6 +955,10 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
       }
     }
   }
-  await setTrackedThrough(acct.id, new Date(now).toISOString());
+  // The mark moves when there was something to read past, on the first pass, and otherwise every few minutes.
+  const through = acct.trackedThrough ? new Date(acct.trackedThrough).getTime() : null;
+  if (through == null || now - through >= TRACKED_THROUGH_EVERY_MS || fills.some((f) => f.time >= through - 2 * 60_000)) {
+    await setTrackedThrough(acct.id, new Date(now).toISOString());
+  }
   return out;
 }

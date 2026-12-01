@@ -36,7 +36,8 @@ import { TradeImageGallery } from "@/components/trade-images";
 const TradeChart = lazy(() =>
   import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })),
 );
-import { missingRisk, parseExtraTargets, parsePlaybook, type TradeWithTags } from "@shared/schema";
+import { missingRisk, parseExtraTargets, parsePlaybook } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import { type CloseCard, type CloseFill, closeFromCard, readHeadline, saysAnythingAboutClose } from "@shared/close-card";
 import { LevelLabel, LevelLadder, type LevelKind } from "@/components/levels";
 import { ClipboardList, Image as ImageIcon, Layers, LineChart, NotebookPen } from "lucide-react";

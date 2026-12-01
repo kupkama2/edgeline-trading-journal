@@ -736,6 +736,16 @@ DELETE FROM weekly_reviews a USING weekly_reviews b
 CREATE UNIQUE INDEX IF NOT EXISTS weekly_reviews_user_week ON weekly_reviews (user_id, week_start);
 CREATE INDEX IF NOT EXISTS daily_notes_user_id ON daily_notes (user_id);
 
+-- For the reads the server repeats on a clock, with nobody at the page.
+-- Every list of trades fetches its mistake tags by trade id.
+CREATE INDEX IF NOT EXISTS trade_mistakes_trade_id ON trade_mistakes (trade_id);
+-- The watch, the tracker and the chart warm ask for the trades that are on: a small part of a table that only grows.
+CREATE INDEX IF NOT EXISTS trades_live ON trades (user_id) WHERE status IN ('open', 'pending');
+-- The tracker and the syncs find a trade by the venue's id for it, once per position.
+CREATE INDEX IF NOT EXISTS trades_external_id ON trades (external_id) WHERE external_id IS NOT NULL;
+-- A coin's own history, newest first: the key is (at, coin), which serves a moment across coins and not this.
+CREATE INDEX IF NOT EXISTS screener_snapshots_coin_at ON screener_snapshots (coin, at);
+
 -- The three tables that hang off a trade get real foreign keys, so a deleted
 -- trade cannot leave them behind.
 --
@@ -960,9 +970,42 @@ const DEFAULT_STYLES: { name: string; color: string }[] = [
  * in, so it has to be able to ask across accounts; it then scopes every
  * write to the account it found.
  */
+/*
+ * The watch asks the same three questions of account_settings every twenty
+ * seconds, for everyone, whether or not anybody is at the page: who may
+ * trade, who is tracked, and one person's accounts. The answers change only
+ * when a settings row is written, and every such write is in this file, so
+ * they are remembered here and forgotten on any of them. The age limit is a
+ * second net for a row changed by hand in the database, nothing else.
+ */
+const SETTINGS_MEMO_MS = 60_000;
+let settingsMemo: { at: number; trading?: AccountSettings[]; tracked?: AccountSettings[]; byUser: Map<number, AccountSettings[]> } = { at: 0, byUser: new Map() };
+const settingsFresh = () => {
+  if (Date.now() - settingsMemo.at > SETTINGS_MEMO_MS) settingsMemo = { at: Date.now(), byUser: new Map() };
+  return settingsMemo;
+};
+/** Any write to account_settings calls this; the next question is asked of the database again. */
+export function forgetAccountSettings(): void {
+  settingsMemo = { at: 0, byUser: new Map() };
+}
+const copies = (rows: AccountSettings[]) => rows.map((r) => ({ ...r }));
+
 /** Every account with a key that may trade, across every user — each gets a user-data stream. */
 export async function tradingAccountsEverywhere(): Promise<AccountSettings[]> {
-  return db.select().from(accountSettings).where(eq(accountSettings.binanceTrade, true));
+  const memo = settingsFresh();
+  if (!memo.trading) memo.trading = await db.select().from(accountSettings).where(eq(accountSettings.binanceTrade, true));
+  return copies(memo.trading);
+}
+
+/** One person's accounts, for the watch's pass: the same rows listAccountSettings gives, remembered between passes. */
+export async function watchedAccountSettings(userId: number): Promise<AccountSettings[]> {
+  const memo = settingsFresh();
+  let rows = memo.byUser.get(userId);
+  if (!rows) {
+    rows = await db.select().from(accountSettings).where(eq(accountSettings.userId, userId)).orderBy(accountSettings.name);
+    memo.byUser.set(userId, rows);
+  }
+  return copies(rows);
 }
 
 /** A relay token: 32 random bytes, hex. Shown to the owner, given to the relay, never guessable. */
@@ -981,16 +1024,20 @@ export async function setRelayFacts(id: number, facts: { binanceEnv: "live" | "t
     .update(accountSettings)
     .set({ binanceEnv: facts.binanceEnv, binanceTrade: facts.binanceTrade, binanceKey: facts.binanceKeyHint || null, binanceSecret: null, binanceIpLocked: null })
     .where(eq(accountSettings.id, id));
+  forgetAccountSettings();
 }
 
 /** How far the tracker has read an account's fills; the next pass picks up here. */
 export async function setTrackedThrough(id: number, iso: string): Promise<void> {
   await db.update(accountSettings).set({ trackedThrough: iso }).where(eq(accountSettings.id, id));
+  forgetAccountSettings();
 }
 
 /** Every account anybody asked the journal to watch (server/tracker.ts). */
 export async function trackedAccountsEverywhere(): Promise<AccountSettings[]> {
-  return db.select().from(accountSettings).where(eq(accountSettings.track, true));
+  const memo = settingsFresh();
+  if (!memo.tracked) memo.tracked = await db.select().from(accountSettings).where(eq(accountSettings.track, true));
+  return copies(memo.tracked);
 }
 
 export async function terminalUsers(): Promise<number[]> {
@@ -1010,6 +1057,17 @@ export async function terminalUsers(): Promise<number[]> {
  * kept deliberately small and separate from DatabaseStorage, so there is no
  * instance anywhere that can read a trade without an owner attached.
  */
+/*
+ * The signed-in person's row is read at the top of every API request, to
+ * check the account still exists. It changes when they sign in, change a
+ * preference or are created, all of which are below and forget it; between
+ * those it is remembered for half a minute, so a page that makes a dozen
+ * requests reads it once. A row that is not there is never remembered.
+ */
+const USER_MEMO_MS = 30_000;
+const userMemo = new Map<number, { at: number; row: User }>();
+const forgetUser = (id?: number) => (id == null ? userMemo.clear() : void userMemo.delete(id));
+
 export const accounts = {
   async byGoogleSub(sub: string): Promise<User | undefined> {
     const [row] = await db.select().from(users).where(eq(users.googleSub, sub));
@@ -1017,8 +1075,12 @@ export const accounts = {
   },
 
   async byId(id: number): Promise<User | undefined> {
+    const had = userMemo.get(id);
+    if (had && Date.now() - had.at < USER_MEMO_MS) return { ...had.row };
     const [row] = await db.select().from(users).where(eq(users.id, id));
-    return row;
+    if (row) userMemo.set(id, { at: Date.now(), row });
+    else userMemo.delete(id);
+    return row ? { ...row } : row;
   },
 
   async count(): Promise<number> {
@@ -1049,6 +1111,7 @@ export const accounts = {
       next.reviewEnforcedSince = new Date().toISOString();
     }
     await db.update(users).set({ prefs: JSON.stringify(next) }).where(eq(users.id, id));
+    forgetUser(id);
     return next;
   },
 
@@ -1057,6 +1120,7 @@ export const accounts = {
       .update(users)
       .set({ lastLoginAt: new Date().toISOString() })
       .where(eq(users.id, id));
+    forgetUser(id);
   },
 
   /**
@@ -1115,6 +1179,7 @@ export const accounts = {
     await db.update(tradingStyles).set({ userId }).where(isNull(tradingStyles.userId));
     await db.update(mistakeTags).set({ userId }).where(isNull(mistakeTags.userId));
     await db.update(accountSettings).set({ userId }).where(isNull(accountSettings.userId));
+    forgetAccountSettings();
     await db.update(weeklyReviews).set({ userId }).where(isNull(weeklyReviews.userId));
     await db.update(dailyNotes).set({ userId }).where(isNull(dailyNotes.userId));
   },
@@ -1979,6 +2044,19 @@ export class DatabaseStorage implements IStorage {
     return this.tradesWhere(includePaper ? this.owns(trades) : and(this.owns(trades), eq(trades.paper, false)));
   }
 
+  /**
+   * What each logged trade was worth a point, and nothing else about it: the
+   * four columns the "last time this contract was logged" lookup reads
+   * (shared/symbols.ts). Saving a trade used to fetch the whole journal for
+   * it, every column of every trade with its fills and tags.
+   */
+  async pointValueHistory(): Promise<{ symbol: string; contract: string | null; pointValue: number | null; entryTime: string }[]> {
+    return db
+      .select({ symbol: trades.symbol, contract: trades.contract, pointValue: trades.pointValue, entryTime: trades.entryTime })
+      .from(trades)
+      .where(and(this.owns(trades), eq(trades.paper, false)));
+  }
+
   /** The trades on now. What the marks, the open-position checks and the tracker need, without the whole journal behind them. */
   async listOpenTrades(): Promise<TradeWithTags[]> {
     return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), eq(trades.status, "open")));
@@ -2221,7 +2299,7 @@ export class DatabaseStorage implements IStorage {
         .delete(accountSettings)
         .where(and(eq(accountSettings.name, a), this.owns(accountSettings)));
       return moved.length;
-    });
+    }).finally(forgetAccountSettings);
   }
 
   async upsertAccountSettings(s: UpsertAccountSettings): Promise<AccountSettings> {
@@ -2260,6 +2338,7 @@ export class DatabaseStorage implements IStorage {
         })
         .where(eq(accountSettings.id, existing.id))
         .returning();
+      forgetAccountSettings();
       return row;
     }
     const [row] = await db
@@ -2281,6 +2360,7 @@ export class DatabaseStorage implements IStorage {
         userId: this.userId,
       })
       .returning();
+    forgetAccountSettings();
     return row;
   }
 
@@ -2361,6 +2441,27 @@ export class DatabaseStorage implements IStorage {
     // A ref, not an empty string: a trade logged by hand carries "" there, and is nobody's errand.
     const base = and(this.owns(trades), isNotNull(trades.terminal), ne(trades.terminal, ""), ne(trades.status, "cancelled"));
     return this.tradesWhere(openOnly ? and(base, inArray(trades.status, ["open", "pending"])) : base);
+  }
+
+  /**
+   * The terminal trades the watch still has something to do for: the ones
+   * on, and the closed ones still owed an errand. A closed trade is owed its
+   * plan's answer while it closed after `since`, and, when a reader is set
+   * up (`wantReview`), its review for as long as it has none. Every other
+   * closed trade is finished business: the pass that took the closed ones
+   * read them all, fills and tags too, every five minutes, to do nothing
+   * with each, and for an account whose trades all come from the tracker
+   * that was the whole journal.
+   *
+   * The review is looked for in the ref's text, where it is written as a
+   * key of its own; "reviewTriedAt" is a different key and does not match.
+   */
+  async listTerminalTradesOwed(since: string, wantReview: boolean): Promise<TradeWithTags[]> {
+    const base = and(this.owns(trades), isNotNull(trades.terminal), ne(trades.terminal, ""), ne(trades.status, "cancelled"));
+    const closedAfter = sqlx`COALESCE(${trades.exitTime}, ${trades.entryTime}) > ${since}`;
+    const unreviewed = sqlx`${trades.terminal} NOT LIKE ${'%"review":%'}`;
+    const owed = wantReview ? or(closedAfter, unreviewed) : closedAfter;
+    return this.tradesWhere(and(base, or(inArray(trades.status, ["open", "pending"]), and(eq(trades.status, "closed"), owed))));
   }
 
   async logTerminal(row: Omit<typeof terminalLog.$inferInsert, "userId" | "id">): Promise<void> {

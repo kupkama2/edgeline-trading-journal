@@ -7,7 +7,7 @@
  * is in the wrong place. The answers are stamped on the trade, so the
  * record can say which trades went in against the gate and what they cost.
  */
-import { z } from "zod";
+import * as z from "zod";
 
 export interface GateQuestion {
   id: string;

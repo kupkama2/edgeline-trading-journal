@@ -968,11 +968,21 @@ async function ownerPortfolioTick(now = Date.now()): Promise<void> {
  * read that is refused or fails is not retried by every tick.
  */
 let aiTriedAt = 0;
+/*
+ * The last read's time as last seen in the database. A read only ever gets
+ * newer, so if the one remembered is recent enough that nothing is due, the
+ * real one is too, and the database is not asked: the minute's tick used to
+ * fetch the whole read to learn that. Only when the remembered one says
+ * "due" is the database asked, since a read may have been written since.
+ */
+let aiSeenAt = 0;
 export async function aiDueNow(now = Date.now()): Promise<boolean> {
   if (!process.env.ANTHROPIC_API_KEY) return false;
+  const due = (at: number) => aiReadDue(now, at ? new Date(at).toISOString() : null);
+  if (!due(Math.max(aiSeenAt, aiTriedAt))) return false;
   const last = await screenerAiStore.latest();
-  const lastAt = Math.max(last ? new Date(last.at).getTime() : 0, aiTriedAt);
-  return aiReadDue(now, lastAt ? new Date(lastAt).toISOString() : null);
+  aiSeenAt = Math.max(aiSeenAt, last ? new Date(last.at).getTime() : 0);
+  return due(Math.max(aiSeenAt, aiTriedAt));
 }
 
 /** Whatever is due now — the hourly run, the AI read's run — started; false when nothing is. */
@@ -1019,7 +1029,12 @@ export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_M
     // "previous" its OI change was then measured against. This one only fills in when no run has for over an hour.
     if (!status.running) await takeSnapshot().catch((err) => console.error(`[screener] snapshot: ${String(err?.message ?? err)}`));
   };
-  // The catch-up: a service that slept through a slot runs once it is up.
-  setTimeout(() => void tick(), 15_000).unref?.();
+  /*
+   * The catch-up: a service that slept through a slot runs once it is up.
+   * Two minutes up, not fifteen seconds: the run is a hundred coins' worth
+   * of requests on a small machine, and it was starting in the middle of the
+   * first page load of whoever had just woken the service.
+   */
+  setTimeout(() => void tick(), Number(process.env.SCREENER_CATCHUP_MS ?? "120000")).unref?.();
   setInterval(() => void tick(), everyMs).unref?.();
 }

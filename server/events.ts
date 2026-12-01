@@ -88,6 +88,11 @@ export function notifyAll(kind: ChangeKind): void {
   for (const userId of Array.from(listeners.keys())) notify(userId, kind);
 }
 
+/** Everyone with a tab open now: who the server's own clocks have a reason to work for. */
+export function listeningUsers(): number[] {
+  return Array.from(listeners.keys());
+}
+
 /** How many tabs are listening, for tests and the status line. */
 export function listening(userId: number): number {
   return listeners.get(userId)?.size ?? 0;

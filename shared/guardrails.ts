@@ -6,7 +6,7 @@
  * limit (the daily guard, the tilt meter, the entry form's signals) takes
  * these; the defaults are what the journal shipped with.
  */
-import { z } from "zod";
+import * as z from "zod";
 
 export interface GuardRails {
   /** Dollars down on the day at which the guard turns amber. */

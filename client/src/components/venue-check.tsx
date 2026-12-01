@@ -18,7 +18,8 @@ import { AccountPicker } from "@/components/trade-pickers";
 import { Dropzone, num } from "@/components/trade-shared";
 import { failed } from "@/lib/report";
 import { fmtMoney } from "@shared/metrics";
-import { missingRisk, type TradeWithTags } from "@shared/schema";
+import { missingRisk } from "@shared/trade-helpers";
+import type { TradeWithTags } from "@shared/schema";
 import { impliedFees } from "@shared/setup-read";
 import { marketOf, mergePositions, readHistory, reconcile, type ReconRow, type VenuePosition } from "@shared/reconcile";
 

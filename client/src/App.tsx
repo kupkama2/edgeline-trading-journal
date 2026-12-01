@@ -1,5 +1,5 @@
 import { useLiveUpdates } from "@/lib/live";
-import { Suspense, lazy, useRef } from "react";
+import { Suspense, lazy, useEffect, useRef } from "react";
 import { Switch, Route, Router, useLocation } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
 import { queryClient } from "./lib/queryClient";
@@ -17,17 +17,20 @@ import { LoginGate } from "@/components/login-gate";
 import NotFound from "@/pages/not-found";
 import { adminOnly, adminOrDemo } from "@/components/admin-only";
 import Journal from "@/pages/journal";
-import TradeView from "@/pages/trade-view";
+import { PartFallback, TradeView, preloadTradeView } from "@/lib/lazy-parts";
 
 /**
- * The journal and a trade load with the app; everything else arrives when it
- * is opened.
+ * The journal loads with the app; everything else arrives when it is opened.
  *
- * Those two ARE the app — you land on the journal and you click into a trade —
- * while Stats drags in a charting library, Daily a calendar and Settings a
- * pile of forms, none of which most sessions ever touch. Bundling them into
- * the first paint costs every visit to pay for the pages that a few of them
- * visit.
+ * You land on the journal, and Stats drags in a charting library, Daily a
+ * calendar and Settings a pile of forms, none of which most sessions ever
+ * touch. Bundling them into the first paint costs every visit to pay for
+ * the pages that a few of them visit.
+ *
+ * A trade is the one thing nearly every session does open, so it is not
+ * left for the click: it is fetched in the background once the journal is
+ * up (see lib/lazy-parts.tsx), which keeps it out of the first download
+ * without making the first trade wait.
  */
 const Daily = lazy(() => import("@/pages/daily"));
 const DailyReview = lazy(() => import("@/pages/daily-review"));
@@ -72,6 +75,11 @@ function AppRouter() {
   const onTrade = location.startsWith("/trade/");
   const lastPage = useRef("/");
   if (!onTrade) lastPage.current = location;
+  // The trade page, a few seconds after the journal: ready before the first click, and not in its way.
+  useEffect(() => {
+    const t = setTimeout(preloadTradeView, 2500);
+    return () => clearTimeout(t);
+  }, []);
 
   return (
     <>
@@ -105,7 +113,11 @@ function AppRouter() {
         <Route component={NotFound} />
       </Switch>
       </Suspense>
-      {onTrade && <TradeView under={lastPage.current} />}
+      {onTrade && (
+        <Suspense fallback={<PartFallback tall />}>
+          <TradeView under={lastPage.current} />
+        </Suspense>
+      )}
     </>
   );
 }

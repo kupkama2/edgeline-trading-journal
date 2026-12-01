@@ -87,8 +87,16 @@ app.use((req, res, next) => {
 
   // The terminal reads its live trades back on its own; see server/terminal.ts.
   const { startTerminalWatch } = await import("./terminal");
-  startTerminalWatch();
-  // The charts of what is on, and of what just closed, read before they are asked for.
+  /*
+   * The clocks start apart, not together. A sleeping service is woken by a
+   * request, and all three used to do their first round of work in the same
+   * few seconds as that request's page load: the watch at once, the charts
+   * at five seconds, the screener's catch-up run at fifteen. The watch now
+   * waits a few seconds, the charts wait to be asked (see chart-warm.ts),
+   * and the screener's catch-up waits two minutes.
+   */
+  startTerminalWatch(20_000, Number(process.env.TERMINAL_FIRST_PASS_MS ?? "6000"));
+  // The charts of what is on, and of what just closed, read for whoever is at the page.
   const { startChartWarm } = await import("./chart-warm");
   startChartWarm();
   // The relative-strength screener's clock: a run every hour, the AI read at 08:00 and 13:30 Prague, and a catch-up after a sleep.
