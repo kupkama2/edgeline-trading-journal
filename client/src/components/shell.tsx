@@ -13,7 +13,7 @@ import {
   LineChart,
   NotebookPen,
   Palette,
-  Settings2, BookOpen, Radar, Wallet } from "lucide-react";
+  Settings2, BookOpen, Radar, Wallet, PhoneCall, ArrowUpRight } from "lucide-react";
 import { ChatDock } from "@/components/chat-dock";
 import { useQuery } from "@tanstack/react-query";
 import type { SessionResponse } from "@/components/login-gate";
@@ -327,6 +327,22 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
+            {/* The owner's Call Sheet lives on a page of its own that refuses to be framed, so the tab is a way out to it. */}
+            {session.data?.admin && session.data.callSheet && (
+              <a
+                href={session.data.callSheet}
+                target="_blank"
+                rel="noreferrer"
+                title="Call sheet (opens in a new tab)"
+                aria-label="Call sheet, opens in a new tab"
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground xl:px-2.5"
+                data-testid="link-call-sheet"
+              >
+                <PhoneCall className="h-3.5 w-3.5" />
+                <span className={roomy ? "hidden xl:inline" : "hidden"}>Call sheet</span>
+                <ArrowUpRight className="h-3 w-3 opacity-60" />
+              </a>
+            )}
           </nav>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
