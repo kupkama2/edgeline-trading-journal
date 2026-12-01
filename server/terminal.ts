@@ -17,7 +17,7 @@
  */
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
-import { accounts, storageFor, terminalUsers, trackedAccountsEverywhere, tradingAccountsEverywhere, type DatabaseStorage } from "./storage";
+import { accounts, storageFor, terminalUsers, trackedAccountsEverywhere, tradingAccountsEverywhere, watchedAccountSettings, type DatabaseStorage } from "./storage";
 import { openUserStream, worthAReadBack, type StreamHandle } from "./binance-stream";
 import { relayConnected, setRelayEventHandler, relayStreaming } from "./relay";
 import { oneAtATime } from "./venue-sync";
@@ -739,9 +739,11 @@ async function reconcilePass(s: DatabaseStorage, userId: number, mode: PassMode)
   // The timed pass reads the trades still on; every closed terminal trade ever logged would be most of the read.
   const withClosed = mode === "full" || Date.now() - (lastClosedPass.get(userId) ?? 0) >= CLOSED_PASS_MS;
   if (withClosed) lastClosedPass.set(userId, Date.now());
-  const trades = await s.listTerminalTrades(!withClosed);
+  // With the closed ones: only those still owed the plan's answer (a week from the close) or a review, not every trade ever finished.
+  const trades = withClosed ? await s.listTerminalTradesOwed(new Date(Date.now() - PLAN_HORIZON_MS - HOUR_MS).toISOString(), llm != null) : await s.listTerminalTrades(true);
   const armedBy = new Map<string, Armed>();
-  const settings = mode === "light" ? await s.listAccountSettings() : [];
+  // Remembered between passes and forgotten on any settings write: the timed pass asked this every twenty seconds.
+  const settings = mode === "light" ? await watchedAccountSettings(userId) : [];
   const out: { id: number; status: string; error?: string }[] = [];
   const readInFull = new Set<string>();
   const failedOn = new Set<string>();
@@ -881,7 +883,13 @@ export async function ensureStreams(): Promise<void> {
   }
 }
 
-export function startTerminalWatch(intervalMs = 20_000): void {
+/**
+ * `firstAfterMs` puts the first pass a little after the start instead of in
+ * it. At boot the server has just woken for somebody's request, and the
+ * first pass (streams opened, every tracked wallet read) was competing with
+ * that request for a tenth of a processor.
+ */
+export function startTerminalWatch(intervalMs = 20_000, firstAfterMs = 0): void {
   streamsOn = true;
   // A user-data event forwarded by a relay is read back exactly like one from a stream opened here.
   setRelayEventHandler((userId, _account, msg) => {
@@ -913,7 +921,8 @@ export function startTerminalWatch(intervalMs = 20_000): void {
   };
   watchTimer = setInterval(() => void tick(), intervalMs);
   watchTimer.unref();
-  void tick();
+  if (firstAfterMs > 0) setTimeout(() => void tick(), firstAfterMs).unref();
+  else void tick();
 }
 
 /** Everything the watch holds open, let go — for tests and a clean shutdown. */

@@ -207,25 +207,33 @@ export function setupAuth(app: Express) {
   // Sessions live in Postgres, not memory: Render's free tier spins the service
   // down when idle, and an in-memory store would log you out on every wake.
   const PgStore = connectPgSimple(session);
-  app.use(
-    session({
-      name: "edgeline.sid",
-      secret: process.env.SESSION_SECRET || randomBytes(32).toString("hex"),
-      resave: false,
-      saveUninitialized: false,
-      store: new PgStore({
-        conString: process.env.DATABASE_URL,
-        tableName: "user_sessions",
-        createTableIfMissing: true,
-      }),
-      cookie: {
-        httpOnly: true,
-        sameSite: "lax", // must survive the redirect back from Google
-        secure: isProd,
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-      },
+  const sessions = session({
+    name: "edgeline.sid",
+    secret: process.env.SESSION_SECRET || randomBytes(32).toString("hex"),
+    resave: false,
+    saveUninitialized: false,
+    store: new PgStore({
+      conString: process.env.DATABASE_URL,
+      tableName: "user_sessions",
+      createTableIfMissing: true,
+      /*
+       * No write on a read. Left on, every request that changed nothing
+       * still ended with an UPDATE pushing the session's expiry out, which
+       * is one write per API call for a date nothing reads: the cookie is
+       * not a rolling one, so it and the row both end thirty days after
+       * sign-in either way.
+       */
+      disableTouch: true,
     }),
-  );
+    cookie: {
+      httpOnly: true,
+      sameSite: "lax", // must survive the redirect back from Google
+      secure: isProd,
+      maxAge: 30 * 24 * 60 * 60 * 1000,
+    },
+  });
+  // The built scripts and styles are public files with nobody's name on them: no session is read to send one.
+  app.use((req, res, next) => (req.path.startsWith("/assets/") ? next() : sessions(req, res, next)));
 
   if (!authEnabled) {
     console.warn(

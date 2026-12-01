@@ -54,6 +54,16 @@ export async function readAstekz(now = Date.now()): Promise<AstekzSnapshot> {
 
 let reading: Promise<{ ok: boolean; error: string | null }> | null = null;
 
+/*
+ * What the minute's tick already knows, so it does not ask the database
+ * again: the day that has its read, and how long to leave a failed attempt
+ * alone. Asked every minute, the two questions were a snapshot's whole body
+ * fetched some fourteen hundred times a day to learn that nothing was due.
+ * Both are only ever set from what the database or a read just said.
+ */
+let doneDay: string | null = null;
+let retryNotBefore = 0;
+
 /** Read and keep today's snapshot; a failure is recorded and nothing stored is touched. One at a time. */
 export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: string | null }> {
   if (reading) return reading;
@@ -63,11 +73,14 @@ export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: s
       const snap = await readAstekz(now);
       await astekzStore.save(at.slice(0, 10), at, JSON.stringify(snap));
       await astekzStore.tried(at, null);
+      doneDay = at.slice(0, 10);
+      retryNotBefore = 0;
       return { ok: true, error: null };
     } catch (err: any) {
       const error = String(err?.message ?? err).slice(0, 240);
       console.error(`[astekz] ${error}`);
       await astekzStore.tried(at, error).catch(() => {});
+      retryNotBefore = now + RETRY_MS;
       return { ok: false, error };
     } finally {
       reading = null;
@@ -81,10 +94,11 @@ export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: s
 export async function astekzTick(now = Date.now()): Promise<boolean> {
   if (!astekzEnabled() || reading) return false;
   const today = new Date(now).toISOString().slice(0, 10);
+  if (doneDay === today || now < retryNotBefore) return false;
   const days = await astekzStore.all(1);
-  if (days[0]?.day === today) return false;
+  if (days[0]?.day === today) return void (doneDay = today), false;
   const status = await astekzStore.status();
-  if (status && now - new Date(status.triedAt).getTime() < RETRY_MS) return false;
+  if (status && now - new Date(status.triedAt).getTime() < RETRY_MS) return void (retryNotBefore = new Date(status.triedAt).getTime() + RETRY_MS), false;
   void refreshAstekz(now);
   return true;
 }
