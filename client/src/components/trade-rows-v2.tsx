@@ -119,7 +119,7 @@ export function ClosedTradeRowV2({
         }
       }}
       className={`group flex cursor-pointer items-center gap-3 rounded-md border-l-2 px-3 py-2 transition-colors hover:bg-secondary/40 ${
-        t.tilt ? "border-l-primary/60 opacity-70" : won ? "border-l-emerald-500/50" : "border-l-primary/50"
+        t.tilt ? "border-l-primary/60 opacity-70" : won ? "border-l-emerald-500/50" : "border-l-loss/50"
       } ${expanded ? "bg-secondary/40" : ""}`}
       data-testid={`row-v2-closed-${t.id}`}
       data-verdict={verdict}

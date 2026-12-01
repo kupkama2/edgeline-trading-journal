@@ -133,7 +133,7 @@ export function GateQuestions({
       <div className={`mt-2 divide-y divide-border/60 rounded-lg border ${anyRed ? "border-red-500/60" : left === 0 ? "border-emerald-500/60" : "border-border"}`}>
         {questions.map((q) => {
           const a = answers[q.id];
-          const tone = (v: "yes" | "no") => (a !== v ? "border-border text-foreground hover:border-loss/40" : v === q.good ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-400" : "border-red-500/60 bg-red-500/15 text-red-400");
+          const tone = (v: "yes" | "no") => (a !== v ? "border-border text-foreground hover:border-primary/40" : v === q.good ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-400" : "border-red-500/60 bg-red-500/15 text-red-400");
           const buttons = (
             <div className={compact ? "flex shrink-0 gap-1" : "mt-1.5 flex gap-1.5"}>
               {(["yes", "no"] as const).map((v) => (

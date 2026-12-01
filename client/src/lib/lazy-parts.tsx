@@ -15,10 +15,35 @@ import type { FillDialog as FillDialogType } from "@/components/fill-dialog";
  *
  * One loader a module, so asking twice is one request.
  */
-const loadTradeView = () => import("@/pages/trade-view");
-const loadTradeDialogs = () => import("@/components/trade-dialogs");
-const loadImportTrades = () => import("@/components/import-trades");
-const loadFillDialog = () => import("@/components/fill-dialog");
+/*
+ * A part that will not load is asked for once more, and after that the page
+ * is reloaded once. A failed import is remembered by React for good, so
+ * "try again" could never work; and the usual cause is a new version having
+ * gone out while the tab was open, whose old files are gone and which only
+ * a reload can pick up.
+ */
+const RELOADED_KEY = "edgeline.part.reloaded";
+function sturdy<T>(load: () => Promise<T>): () => Promise<T> {
+  return () =>
+    load()
+      .catch(() => new Promise((r) => setTimeout(r, 1200)).then(load))
+      .catch((err) => {
+        try {
+          const last = Number(sessionStorage.getItem(RELOADED_KEY) ?? 0);
+          if (Date.now() - last > 60_000) {
+            sessionStorage.setItem(RELOADED_KEY, String(Date.now()));
+            window.location.reload();
+          }
+        } catch {
+          /* no storage: the error stands */
+        }
+        throw err;
+      });
+}
+const loadTradeView = sturdy(() => import("@/pages/trade-view"));
+const loadTradeDialogs = sturdy(() => import("@/components/trade-dialogs"));
+const loadImportTrades = sturdy(() => import("@/components/import-trades"));
+const loadFillDialog = sturdy(() => import("@/components/fill-dialog"));
 
 /** Fetch the trade page now, ahead of the click. A failure here is silent: the click will ask again and say. */
 export function preloadTradeView(): void {
@@ -31,7 +56,14 @@ export const TradeBody = lazy(() => loadTradeView().then((m) => ({ default: m.Tr
 export const TradeEditor = lazy(() => loadTradeDialogs().then((m) => ({ default: m.TradeEditor })));
 
 /** A part arriving: a beat in the place it will stand, not a blank. */
-export function PartFallback({ tall = false }: { tall?: boolean }) {
+export function PartFallback({ tall = false, over = false }: { tall?: boolean; over?: boolean }) {
+  // Over the page, for a part that opens on top of it: in the flow it sat below a long journal, out of sight, and the tap looked like nothing.
+  if (over)
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 backdrop-blur-[1px]" data-testid="part-loading">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground" />
+      </div>
+    );
   return (
     <div className={`flex items-center justify-center ${tall ? "min-h-[40vh]" : "py-10"}`} data-testid="part-loading">
       <div className="h-5 w-5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground" />
@@ -53,7 +85,7 @@ const ImportTradesInner = lazy(() => loadImportTrades().then((m) => ({ default: 
 export function ImportTradesDialog(props: ComponentProps<typeof ImportTradesDialogType>) {
   if (!useWanted(props.open)) return null;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={props.open ? <PartFallback over /> : null}>
       <ImportTradesInner {...props} />
     </Suspense>
   );
@@ -64,7 +96,7 @@ const FillDialogInner = lazy(() => loadFillDialog().then((m) => ({ default: m.Fi
 export function FillDialog(props: ComponentProps<typeof FillDialogType>) {
   if (!useWanted(props.trade != null)) return null;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={props.trade != null ? <PartFallback over /> : null}>
       <FillDialogInner {...props} />
     </Suspense>
   );

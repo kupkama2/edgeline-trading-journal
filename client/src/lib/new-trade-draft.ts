@@ -75,8 +75,21 @@ export function readNewTradeDraft(): NewTradeDraft | null {
 /** The draft as JSON, or null for none: an empty form leaves nothing behind. */
 export function writeNewTradeDraft(json: string | null): void {
   try {
-    if (json == null) store.remove(KEY);
-    else store.set(KEY, JSON.stringify({ at: Date.now(), draft: JSON.parse(json) }));
+    if (json == null) {
+      store.remove(KEY);
+      return;
+    }
+    const draft = JSON.parse(json);
+    /*
+     * Dated by the last change to it, not the last time it was looked at.
+     * The card writes back what it has just restored, and a fresh stamp each
+     * time meant a draft never aged: opened daily, it came back for good,
+     * with its old entry time and its gate already answered.
+     */
+    const raw = store.get(KEY);
+    const had = raw ? (JSON.parse(raw) as { at?: number; draft?: unknown }) : null;
+    const same = had && typeof had.at === "number" && JSON.stringify(had.draft) === JSON.stringify(draft);
+    store.set(KEY, JSON.stringify({ at: same ? had!.at : Date.now(), draft }));
   } catch {
     /* nothing to keep it in */
   }

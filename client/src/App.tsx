@@ -115,7 +115,7 @@ function AppRouter() {
       </Switch>
       </Suspense>
       {onTrade && (
-        <Suspense fallback={<PartFallback tall />}>
+        <Suspense fallback={<PartFallback over />}>
           <TradeView under={lastPage.current} />
         </Suspense>
       )}

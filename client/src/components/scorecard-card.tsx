@@ -72,7 +72,7 @@ export function Spark({
 
   if (!geom) return null;
 
-  const stroke = up ? "stroke-emerald-400" : "stroke-primary";
+  const stroke = up ? "stroke-emerald-400" : "stroke-loss";
   const gradId = up ? "spark-up" : "spark-down";
 
   return (
@@ -136,8 +136,8 @@ export function Spark({
         height="0"
         viewBox="0 0 1 1"
       >
-        <circle r={5} className={up ? "fill-emerald-400/25" : "fill-primary/25"} />
-        <circle r={2.5} className={up ? "fill-emerald-400" : "fill-primary"} />
+        <circle r={5} className={up ? "fill-emerald-400/25" : "fill-loss/25"} />
+        <circle r={2.5} className={up ? "fill-emerald-400" : "fill-loss"} />
       </svg>
     </svg>
   );

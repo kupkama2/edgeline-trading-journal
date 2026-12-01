@@ -317,10 +317,10 @@ export default function JournalV1() {
               <span className="text-muted-foreground">
                 If every stop were hit at once
               </span>
-              <span className="font-mono font-semibold text-primary" data-testid="open-risk-r">
+              <span className="font-mono font-semibold text-amber-500" data-testid="open-risk-r">
                 −{exposure.r.toFixed(2)}R
               </span>
-              <span className="font-mono font-semibold text-primary" data-testid="open-risk-dollars">
+              <span className="font-mono font-semibold text-amber-500" data-testid="open-risk-dollars">
                 {fmtMoney(-exposure.dollars)}
               </span>
               <span className="text-muted-foreground">

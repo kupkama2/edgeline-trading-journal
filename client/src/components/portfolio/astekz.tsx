@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { AlertTriangle, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,8 @@ export function AstekzSection() {
   const { toast } = useToast();
   const d = page.data;
   const s = d?.latest ?? null;
+  // Kept between renders: a new list each time gave every position new steps, and the chart on an open card was torn down and redrawn on every refresh.
+  const moveUpdates = useMemo(() => astekzUpdates(d?.changes ?? []), [d?.changes]);
   const onRefresh = async () => {
     try {
       await refresh.mutateAsync();
@@ -119,7 +122,7 @@ export function AstekzSection() {
       </Card>
 
       <MovesBoard
-        updates={astekzUpdates(d!.changes)}
+        updates={moveUpdates}
         totalUsd={s.totalUsd}
         portfolio="astekz"
         nowFor={(p) => {
