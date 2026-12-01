@@ -5,6 +5,8 @@ import { useToast } from "@/hooks/use-toast";
 import { fmtAmount } from "@shared/metrics";
 import { useAstekz, useRefreshAstekz } from "@/lib/sigil";
 import { ValueLine } from "./charts";
+import { MovesBoard } from "./moves";
+import { astekzUpdates } from "@shared/position-moves";
 
 const pct = (n: number | null | undefined, d = 2) => (n == null || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(d)}%`);
 const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.005 ? "text-muted-foreground" : n > 0 ? "text-emerald-400" : "text-red-400");
@@ -116,6 +118,8 @@ export function AstekzSection() {
         </div>
       </Card>
 
+      <MovesBoard updates={astekzUpdates(d!.changes)} totalUsd={s.totalUsd} testId="astekz-moves" empty="Positions bought, added to, cut and sold show here from the second day's read on." />
+
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="astekz-holdings">
         <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Holdings</p>
         <div className="overflow-x-auto">
@@ -136,7 +140,14 @@ export function AstekzSection() {
                   <td className="px-1.5 py-1.5">
                     <span className="font-semibold">{h.ticker}</span> <span className="text-muted-foreground">{h.name}</span>
                   </td>
-                  <td className="px-1.5 py-1.5 text-right font-mono">{h.weight.toFixed(1)}%</td>
+                  <td className="px-1.5 py-1.5 text-right font-mono">
+                    <span className="inline-flex items-center justify-end gap-1.5">
+                      <span className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-secondary/70 sm:inline-block" aria-hidden>
+                        <span className={`block h-full rounded-full ${h.cash ? "bg-muted-foreground/60" : "bg-sky-400"}`} style={{ width: `${Math.max(2, Math.min(100, h.weight))}%` }} />
+                      </span>
+                      {h.weight.toFixed(1)}%
+                    </span>
+                  </td>
                   <td className="px-1.5 py-1.5 text-right font-mono">{fmtAmount(h.valueUsd, 0)}</td>
                   <td className={`px-1.5 py-1.5 text-right font-mono ${h.cash ? "text-muted-foreground" : tone(h.pnlPct)}`}>{h.cash ? "—" : pct(h.pnlPct, 1)}</td>
                   <td className="hidden px-1.5 py-1.5 text-right font-mono sm:table-cell">{h.cash ? "—" : qty(h.qty)}</td>

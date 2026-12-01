@@ -57,6 +57,7 @@ import { registerScreenerRoutes } from "./screener-routes";
 import { registerPortfolioRoutes } from "./portfolio";
 import { registerSigilRoutes } from "./sigil";
 import { registerAstekzRoutes } from "./astekz";
+import { registerFollowedRoutes } from "./followed";
 import { registerLuloRoutes } from "./lulo";
 import { registerNetWorthRoutes } from "./networth";
 import { registerChatRoutes } from "./chat-routes";
@@ -633,6 +634,7 @@ export async function registerRoutes(
   // Two portfolios the owner follows: Sigil Core from its tracker's exports, Astekz from its public page.
   registerSigilRoutes(app);
   registerAstekzRoutes(app);
+  registerFollowedRoutes(app);
   // The owner's Lulo deposit, and positions whose value they type in.
   registerLuloRoutes(app);
   // All of it as one figure.

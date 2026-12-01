@@ -2,6 +2,7 @@ import { EdgeScoreChip } from "@/components/edge-score";
 import { useEffect, useState, createContext, useContext } from "react";
 import { NyOpenChip } from "@/components/ny-open";
 import { EventsChip } from "@/components/events-chip";
+import { FollowedChip } from "@/components/followed-chip";
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import {
@@ -328,6 +329,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
             <EventsChip />
+            <FollowedChip />
             <NyOpenChip />
             <ChapterChip />
             <PublicChip />

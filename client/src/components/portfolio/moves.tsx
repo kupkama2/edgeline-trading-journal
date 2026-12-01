@@ -1,0 +1,203 @@
+import { useMemo, useState } from "react";
+import { ArrowDownRight, ArrowUpRight } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { fmtAmount } from "@shared/metrics";
+import { howText, positionMoves, type MoveStep, type MoveUpdate, type PositionMoves } from "@shared/position-moves";
+
+/**
+ * What a followed portfolio is doing with its positions, as two columns:
+ * the ones it is building and the ones it is leaving. Each card draws the
+ * amount held after every step of the run as a bar, so the shape says how:
+ * a staircase up is scaling in, one down to an empty slot is a staged
+ * exit, a single bar to nothing is a position dumped in one go.
+ */
+const RANGES = [
+  { id: "7", label: "7d", days: 7 },
+  { id: "30", label: "30d", days: 30 },
+  { id: "90", label: "90d", days: 90 },
+  { id: "all", label: "All", days: null },
+] as const;
+
+const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString([], { day: "numeric", month: "short" });
+const amount = (n: number) => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : Math.abs(n) >= 1 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : n.toLocaleString("en-US", { maximumSignificantDigits: 3 }));
+const pct = (n: number | null) => (n == null ? "" : `${n >= 0 ? "+" : "−"}${Math.abs(n) >= 100 ? Math.round(Math.abs(n)) : Math.abs(n).toFixed(1)}%`);
+const STEP_WORD: Record<MoveStep["kind"], string> = { open: "Opened", add: "Added", trim: "Cut", close: "Closed" };
+
+/** The amount held after each step of the run, as bars against the most it held in it. */
+function StepBars({ p }: { p: PositionMoves }) {
+  const up = p.state === "building";
+  const levels = [...(p.runFrom > 0 ? [{ v: p.runFrom, start: true }] : []), ...p.run.map((s) => ({ v: s.to, start: false }))];
+  const max = Math.max(...levels.map((l) => l.v), 1e-12);
+  return (
+    <span className="flex h-9 shrink-0 items-end gap-[3px]" aria-hidden>
+      {levels.map((l, i) =>
+        l.v <= 0 ? (
+          <span key={i} className="h-full w-2 rounded-sm border border-dashed border-red-400/60" />
+        ) : (
+          <span key={i} className={`w-2 rounded-sm ${l.start ? "bg-muted-foreground/40" : up ? "bg-emerald-400" : "bg-red-400"}`} style={{ height: `${Math.max(8, (l.v / max) * 100)}%` }} />
+        ),
+      )}
+    </span>
+  );
+}
+
+function MoveCard({ p, note, testId }: { p: PositionMoves; note?: string; testId: string }) {
+  const up = p.state === "building";
+  const badge = p.state === "closed" ? "closed" : up ? (p.fresh ? "new" : "adding") : "trimming";
+  const headline =
+    p.state === "closed" ? "Out" : p.runPct == null ? (p.valueUsd != null ? fmtAmount(p.valueUsd, 0) : "New") : up ? pct(p.runPct) : `${Math.round(p.runPct)}% sold`;
+  return (
+    <li className="rounded-md border border-border/60 bg-secondary/20 px-2.5 py-2" data-testid={`${testId}-${p.symbol}`}>
+      <details>
+        <summary className="flex cursor-pointer select-none items-center gap-2.5 [&::-webkit-details-marker]:hidden">
+          <StepBars p={p} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline gap-1.5">
+              <span className="truncate text-sm font-semibold">{p.symbol}</span>
+              <span className={`shrink-0 rounded px-1 text-[10px] font-semibold uppercase ${up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{badge}</span>
+              <span className={`ml-auto shrink-0 font-mono text-xs font-semibold ${up ? "text-emerald-400" : "text-red-400"}`}>{headline}</span>
+            </span>
+            <span className="block truncate text-[11px] text-muted-foreground">
+              {p.name}
+              {note ? ` · ${note}` : ""}
+            </span>
+            <span className="block text-[11px] leading-snug text-foreground/90">{howText(p)}</span>
+            <span className="block font-mono text-[10px] text-muted-foreground">
+              {p.firstDate === p.lastDate ? day(p.lastDate) : `${day(p.firstDate)} → ${day(p.lastDate)}`}
+              {p.valueUsd != null && p.runPct != null ? ` · ${p.state === "closed" ? "was " : ""}${fmtAmount(p.valueUsd, 0)}` : ""}
+            </span>
+          </span>
+        </summary>
+        <ol className="mt-2 space-y-0.5 border-t border-border/50 pt-1.5 font-mono text-[11px]">
+          {p.steps.map((s, i) => (
+            <li key={i} className="flex items-baseline gap-2">
+              <span className="w-12 shrink-0 text-muted-foreground">{day(s.date)}</span>
+              <span className={`w-14 shrink-0 ${s.kind === "open" || s.kind === "add" ? "text-emerald-400" : "text-red-400"}`}>{STEP_WORD[s.kind]}</span>
+              <span className="min-w-0 flex-1 truncate">
+                {s.kind === "open" ? amount(s.to) : s.kind === "close" ? `${amount(s.from)} → 0` : `${amount(s.from)} → ${amount(s.to)}`}
+                {s.kind === "add" || s.kind === "trim" ? <span className="text-muted-foreground"> ({pct(s.pct)})</span> : null}
+              </span>
+              {s.valueUsd != null && <span className="shrink-0 text-muted-foreground">{fmtAmount(s.valueUsd, 0)}</span>}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </li>
+  );
+}
+
+/** A position under this share of the whole portfolio is small: shown only when asked for. */
+const SMALL_SHARE = 0.0025;
+/** How many cards a column shows before the rest are asked for. */
+const FIRST = 8;
+
+export function MovesBoard({
+  updates,
+  noteFor,
+  testId,
+  empty,
+  totalUsd = null,
+}: {
+  updates: MoveUpdate[];
+  noteFor?: (p: PositionMoves) => string | undefined;
+  testId: string;
+  empty: string;
+  /** What the whole portfolio is worth, so the positions too small to matter can be set aside. */
+  totalUsd?: number | null;
+}) {
+  const [range, setRange] = useState<(typeof RANGES)[number]["id"]>("30");
+  const [small, setSmall] = useState(false);
+  const [more, setMore] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
+  const all = useMemo(() => positionMoves(updates), [updates]);
+  // Measured back from the latest update, not from today: a portfolio read a week ago still shows its last month.
+  const latest = useMemo(() => updates.reduce((m, u) => (u.date > m ? u.date : m), ""), [updates]);
+  const shown = useMemo(() => {
+    const days = RANGES.find((r) => r.id === range)!.days;
+    if (days == null || !latest) return all;
+    const since = new Date(new Date(`${latest}T12:00:00Z`).getTime() - days * 86400_000).toISOString().slice(0, 10);
+    return all.filter((p) => p.lastDate >= since);
+  }, [all, range, latest]);
+  // Small by the most it was worth at any step: a position sold down to dust was not small.
+  const floor = totalUsd != null && totalUsd > 0 ? totalUsd * SMALL_SHARE : null;
+  const isSmall = (p: PositionMoves) => {
+    if (floor == null) return false;
+    const worth = p.steps.reduce((m, s) => Math.max(m, s.valueUsd ?? 0), 0);
+    return worth > 0 && worth < floor;
+  };
+  const smallCount = shown.filter(isSmall).length;
+  const visible = small ? shown : shown.filter((p) => !isSmall(p));
+  const building = visible.filter((p) => p.state === "building");
+  const exiting = visible.filter((p) => p.state !== "building");
+  const closed = exiting.filter((p) => p.state === "closed").length;
+  const fresh = building.filter((p) => p.fresh).length;
+
+  const column = (title: string, list: PositionMoves[], up: boolean, none: string, sub: string) => (
+    <div className="min-w-0" data-testid={`${testId}-${up ? "building" : "exiting"}`}>
+      <p className={`mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider ${up ? "text-emerald-400" : "text-red-400"}`}>
+        {up ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
+        {title} <span className="font-mono">{list.length}</span>
+        {list.length > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground">· {sub}</span>}
+      </p>
+      {list.length ? (
+        <>
+          <ul className="space-y-1.5">
+            {(more[up ? "up" : "down"] ? list : list.slice(0, FIRST)).map((p) => (
+              <MoveCard key={p.key} p={p} note={noteFor?.(p)} testId={`${testId}-card`} />
+            ))}
+          </ul>
+          {list.length > FIRST && (
+            <button
+              type="button"
+              className="mt-1.5 w-full rounded-md border border-border/60 py-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+              onClick={() => setMore((m) => ({ ...m, [up ? "up" : "down"]: !m[up ? "up" : "down"] }))}
+              data-testid={`${testId}-${up ? "building" : "exiting"}-more`}
+            >
+              {more[up ? "up" : "down"] ? "Show fewer" : `Show all ${list.length}`}
+            </button>
+          )}
+        </>
+      ) : (
+        <p className="rounded-md border border-dashed border-border/60 px-2.5 py-3 text-xs text-muted-foreground">{none}</p>
+      )}
+    </div>
+  );
+
+  return (
+    <Card className="border-card-border bg-card p-3 sm:p-4" data-testid={testId}>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Positions in motion</p>
+        <span className="text-[11px] text-muted-foreground">by amount held, not price{latest ? ` · up to ${day(latest)}` : ""}</span>
+        <span className="ml-auto flex gap-1" role="group" aria-label="Period">
+          {RANGES.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => setRange(r.id)}
+              aria-pressed={range === r.id}
+              className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${range === r.id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+              data-testid={`${testId}-range-${r.id}`}
+            >
+              {r.label}
+            </button>
+          ))}
+        </span>
+      </div>
+      {all.length === 0 ? (
+        <p className="py-2 text-xs text-muted-foreground">{empty}</p>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {column("Building", building, true, "Nothing opened or added to in this period.", `${fresh} new`)}
+          {column("Exiting", exiting, false, "Nothing cut or closed in this period.", `${closed} closed`)}
+        </div>
+      )}
+      <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+        <span>Each bar is the amount held after a step. Click a card for every step it has taken.</span>
+        {smallCount > 0 && (
+          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setSmall((v) => !v)} data-testid={`${testId}-small`}>
+            {small ? `Hide the ${smallCount} small ones` : `${smallCount} under ${(SMALL_SHARE * 100).toFixed(2)}% of the portfolio hidden. Show them`}
+          </button>
+        )}
+      </p>
+    </Card>
+  );
+}

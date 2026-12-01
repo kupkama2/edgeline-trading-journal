@@ -12,6 +12,8 @@ import { useEnrichSigilAsset, useSaveSigilAsset, useSaveSigilEntry, useTypedPosi
 import { Donut, ValueLine } from "./charts";
 import { Section, Sections } from "@/components/sections";
 import { TypedPositions } from "./typed";
+import { MovesBoard } from "./moves";
+import { sigilUpdates } from "@shared/position-moves";
 
 /** The entry the page assumes until the owner sets their own. */
 const ASSUMED_ENTRY_USD = 40_000;
@@ -351,6 +353,7 @@ export function SigilSection() {
 
   const latest = d?.latest ?? null;
   const assets = d?.assets ?? {};
+  const moveUpdates = useMemo(() => sigilUpdates(d?.changes ?? []), [d?.changes]);
   const derived = useMemo(() => {
     if (!latest) return null;
     return {
@@ -507,6 +510,18 @@ export function SigilSection() {
           )}
         </p>
       )}
+
+      {/* What the fund is building and leaving, and how: the thing the page is for. */}
+      <MovesBoard
+        updates={moveUpdates}
+        noteFor={(p) => {
+          const seg = d!.assets[p.symbol]?.segment?.trim();
+          return seg || undefined;
+        }}
+        totalUsd={latest.portfolioValueUsd}
+        testId="sigil-moves"
+        empty="Positions opened, added to, cut and closed show here from the second upload on."
+      />
 
       {/* What the latest upload found: the thing the page is opened for. */}
       {rundown && !report && (
