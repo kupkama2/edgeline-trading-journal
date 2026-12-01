@@ -115,7 +115,7 @@ describe.skipIf(!DB)("trades logged before the default existed", () => {
     // Back to how such a row looked: a stop, no target, no mark.
     await db.execute(sql`UPDATE trades SET initial_target = NULL, target_source = NULL WHERE id = ${t.id}`);
     await db.execute(sql`UPDATE trades SET initial_target = NULL, target_source = NULL, scalp = true WHERE id = ${s.id}`);
-    await initSchema();
+    await initSchema({ force: true });
     const rows: any[] = await db.execute(
       sql`SELECT id, initial_target, target_source FROM trades WHERE id IN (${t.id}, ${s.id}) ORDER BY id`,
     );

@@ -1,8 +1,51 @@
 import { useEffect } from "react";
-import { queryClient } from "./queryClient";
+import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { invalidateScreener } from "./screener";
 import { invalidateFollowed } from "./sigil";
+import { patchTradeList, readTradesWord } from "@shared/trade-patch";
+import type { TradeWithTags } from "@shared/schema";
+
+const TRADES = ["/api/trades"];
+const listState = () => queryClient.getQueryState<TradeWithTags[]>(TRADES);
+const listBusy = () => queryClient.isFetching({ queryKey: TRADES, exact: true }) > 0;
+
+/**
+ * A "trades" word applied to the list already on the page.
+ *
+ * When the word names its trades, each is read alone and put into the list
+ * (shared/trade-patch.ts): a tab used to download the whole journal every
+ * time the tracker moved a stop. Anything in doubt reads the whole list, as
+ * every word used to: no names, a list not loaded yet or being read right
+ * now, a row that cannot be fetched, or a list that changed while the row
+ * was on its way (the row could be older than what is now there).
+ * Returns whether the whole list was asked for instead.
+ */
+export async function applyTradesWord(data: string | null | undefined): Promise<boolean> {
+  const word = readTradesWord(data);
+  const whole = () => {
+    void invalidateTrades();
+    return true;
+  };
+  if (!word) return whole();
+  // Everything under the list that is about one trade (its screenshots) is read again, as it was.
+  void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === "/api/trades" && q.queryKey.length > 1 });
+  if (!listState()?.data || listBusy()) return whole();
+  for (const id of word.gone) queryClient.setQueryData<TradeWithTags[]>(TRADES, (old) => (old ? patchTradeList(old, id, null) : old));
+  for (const id of word.ids) {
+    const before = listState()?.dataUpdatedAt;
+    let row: TradeWithTags;
+    try {
+      row = (await (await apiRequest("GET", `/api/trades/${id}`)).json()) as TradeWithTags;
+    } catch {
+      // Not there, or not reachable: the list itself says what is true.
+      return whole();
+    }
+    if (!row || row.id !== id || listBusy() || listState()?.dataUpdatedAt !== before) return whole();
+    queryClient.setQueryData<TradeWithTags[]>(TRADES, (old) => (old ? patchTradeList(old, id, row) : old));
+  }
+  return false;
+}
 
 /**
  * The page kept current without a refresh.
@@ -10,20 +53,23 @@ import { invalidateFollowed } from "./sigil";
  * One long-lived connection to /api/events; the server says "trades" when
  * anything wrote to the record — a position the tracker found, a stop
  * moved, a fill — and "settings" when a relay came or went. Each word is a
- * cue to ask for that data again; nothing is pushed but the cue. The
- * browser reconnects on its own when the connection drops.
+ * cue to ask for that data again; nothing is pushed but the cue, and for the
+ * trades, which trade it was about. The browser reconnects on its own when
+ * the connection drops.
  */
 export function useLiveUpdates(): void {
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     const es = new EventSource("/api/events");
-    const trades = () => {
-      invalidateTrades();
+    // One word at a time, in the order they came: two rows read at once could land in the wrong order.
+    let chain: Promise<unknown> = Promise.resolve();
+    const trades = (e: MessageEvent) => {
+      chain = chain.then(() => applyTradesWord(e.data)).catch(() => void invalidateTrades());
       void queryClient.invalidateQueries({ queryKey: ["/api/terminal/trades"] });
       void queryClient.invalidateQueries({ queryKey: ["/api/marks"] });
     };
     const settings = () => void queryClient.invalidateQueries({ queryKey: ["/api/account-settings"] });
-    es.addEventListener("trades", trades);
+    es.addEventListener("trades", trades as EventListener);
     es.addEventListener("settings", settings);
     es.addEventListener("screener", invalidateScreener);
     es.addEventListener("sigil", invalidateFollowed);

@@ -1,6 +1,8 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
-import { rm, readFile } from "node:fs/promises";
+import { rm, readFile, readdir, writeFile } from "node:fs/promises";
+import zlib, { brotliCompressSync } from "node:zlib";
+import { compressible } from "../server/precompressed";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -36,6 +38,26 @@ async function buildAll() {
 
   console.log("building client...");
   await viteBuild();
+
+  /*
+   * A brotli copy beside each built script and style, made once here at the
+   * slowest, smallest setting, so the server hands it out as it lies
+   * (server/precompressed.ts) and never compresses these files itself.
+   */
+  const assets = "dist/public/assets";
+  let plain = 0;
+  let packed = 0;
+  for (const name of await readdir(assets).catch(() => [] as string[])) {
+    if (!compressible(name)) continue;
+    const body = await readFile(`${assets}/${name}`);
+    // Not worth a second file, or a second header, under a kilobyte.
+    if (body.length < 1024) continue;
+    const br = brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: zlib.constants.BROTLI_MAX_QUALITY, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } });
+    await writeFile(`${assets}/${name}.br`, br);
+    plain += body.length;
+    packed += br.length;
+  }
+  console.log(`brotli copies: ${(plain / 1024).toFixed(0)} kB -> ${(packed / 1024).toFixed(0)} kB`);
 
   console.log("building server...");
   const pkg = JSON.parse(await readFile("package.json", "utf-8"));

@@ -313,7 +313,7 @@ describe.skipIf(!DB)("the owner adopts a journal without duplicating it", () => 
       .values({ name: "Twinned", color: "violet", sortOrder: 1, userId: user.id } as any)
       .returning();
 
-    await initSchema();
+    await initSchema({ force: true });
 
     const styles = await storageFor(user.id).listTradingStyles();
     const named = styles.filter((s) => s.name === "Twinned");
