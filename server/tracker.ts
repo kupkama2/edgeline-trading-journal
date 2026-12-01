@@ -24,7 +24,7 @@ import { entryTypeOf, type EntryType } from "@shared/entry-type";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
 import { splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPosition, type HlTrade } from "@shared/hyperliquid";
 import { formatPricePair } from "@shared/price-pair";
-import { addNote, cutAtVenueFlat, formatTerminalRef, parseTerminalRef, partialNote, type Brackets, type TerminalMove, type TerminalRef, type VenueSnapshot } from "@shared/terminal";
+import { addNote, cutAtVenueFlat, formatTerminalRef, parseTerminalRef, partialNote, stopIsRisk, type Brackets, type TerminalMove, type TerminalRef, type VenueSnapshot } from "@shared/terminal";
 import { USD_COMMISSION, type BinanceUserTrade } from "@shared/binance-account";
 import { setTrackedThrough, storageFor, trackedAccountsEverywhere, type DatabaseStorage } from "./storage";
 import { open } from "./secrets";
@@ -216,7 +216,14 @@ function ideaFromFirst(o: Opening): { stop: number | null; targets: number[]; mo
 /** A trade written for a position the journal did not have, as the tracker first sees it. */
 async function openTracked(s: DatabaseStorage, o: Opening): Promise<TradeWithTags> {
   const at = new Date(o.entryTime).toISOString();
-  const first = ideaFromFirst(o);
+  const read = ideaFromFirst(o);
+  /*
+   * A stop already through the entry when the position is first met (moved
+   * to breakeven and beyond before anything was watching) is not the risk
+   * the trade was taken with: as the 1R it made a trade stopped there read
+   * as +20R. It is seen and followed, and the trade's risk stays unknown.
+   */
+  const first = stopIsRisk(o.positionSide === "LONG" ? "long" : "short", o.entryPrice, read.stop) ? read : { ...read, stop: null, moves: read.moves.filter((m) => m.kind !== "stop") };
   const ref: TerminalRef = {
     venue: o.venue,
     env: o.env,
@@ -336,7 +343,22 @@ async function trackPosition(s: DatabaseStorage, o: Opening, heldSize: number): 
 }
 
 /** A sync-written or hand-logged trade for the same position, taken under watch instead of written twice. */
-async function adoptExisting(s: DatabaseStorage, t: TradeWithTags, o: Opening): Promise<TradeWithTags> {
+async function adoptExisting(s: DatabaseStorage, tIn: TradeWithTags, o: Opening): Promise<TradeWithTags> {
+  /*
+   * A trade logged in dollars ("$5,000 of BTC") is put in coins before it is
+   * followed: the venue speaks in coins, and its sizes written into a trade
+   * still marked as dollars made 0.05 BTC read as five cents' worth.
+   */
+  let t = tIn;
+  if (t.sizeUnit === "quote" && t.entryPrice > 0) {
+    for (const f of t.fills ?? []) {
+      if (!(f.price > 0)) continue;
+      await s.addFill(t.id, { kind: f.kind as "add" | "partial", price: f.price, size: f.size / f.price, time: f.time, note: f.note ?? undefined });
+      await s.deleteFill(f.id);
+    }
+    await s.updateTrade(t.id, { size: t.size / t.entryPrice, sizeUnit: "base" } as any);
+    t = (await s.getTrade(t.id)) ?? { ...t, size: t.size / t.entryPrice, sizeUnit: "base" };
+  }
   const first = ideaFromFirst(o);
   const ref: TerminalRef = {
     venue: o.venue,
@@ -523,6 +545,8 @@ async function catchUp(
   const trade = await s.createTrade({
     ...asInsert(round, acct.name, { initialStop: null, initialTarget: null }, journalSymbol, pricePair),
     ...(last ? { exitPrice: last.px, exitTime: new Date(last.time).toISOString() } : {}),
+    // The first leg in is the entry and the rest are adds in the ledger below: the round's whole size here as well counted every add twice.
+    ...(round.opens[0] ? { size: round.opens[0].sz, entryPrice: round.opens[0].px } : {}),
     terminal: formatTerminalRef(ref),
     paper: env === "testnet",
   } as any);
@@ -829,8 +853,24 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
     const entryAt = new Date(tIn.entryTime).getTime();
     const openSide = long ? "B" : "A";
     // This trade's fills: from the entry, up to where the position first went flat, by the venue's own count.
-    const own = cutAtVenueFlat(fills.filter((f) => f.coin === ref.symbol && f.time >= entryAt - 5_000).map((f) => ({ ...f, qty: f.sz })), long, ref.entryOrderId == null);
-    const coinFills = own.fills;
+    const since = fills.filter((f) => f.coin === ref.symbol && f.time >= entryAt - 5_000);
+    // Held past the window: the entry's fills have aged out of it, so the first fill left starts from a position already on.
+    const entryGone = ref.entryOrderId == null || !since.some((f) => f.oid === ref.entryOrderId);
+    const own = cutAtVenueFlat(since.map((f) => ({ ...f, qty: f.sz })), long, entryGone);
+    /*
+     * A fill that takes the position through zero is two things: the end of
+     * one trade and the start of the next. Only the part on this trade's
+     * side is its own: read whole, a short opened by selling three against
+     * a long of one was written at three and could never be covered.
+     */
+    const dirSign = long ? 1 : -1;
+    const coinFills = own.fills.map((f) => {
+      const after = f.startPosition + (f.side === "B" ? f.sz : -f.sz);
+      const mine = f.startPosition * dirSign < 0 && after * dirSign > 0 ? Math.abs(after) : f.startPosition * dirSign > 0 && after * dirSign < 0 ? Math.abs(f.startPosition) : f.sz;
+      if (mine === f.sz || !(f.sz > 0)) return f;
+      const opens = f.startPosition * dirSign < 0;
+      return { ...f, sz: mine, qty: mine, fee: Number.isFinite(f.fee) ? (f.fee * mine) / f.sz : f.fee, closedPnl: opens ? 0 : f.closedPnl };
+    });
     const cutAt = own.cut && coinFills.length ? coinFills[coinFills.length - 1].time : null;
     span(ref.symbol, entryAt - 5_000, cutAt ?? Infinity);
     /*

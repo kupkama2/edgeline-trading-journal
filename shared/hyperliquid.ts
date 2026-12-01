@@ -469,13 +469,15 @@ export function tradesFromFills(
 
       // The venue's ledger disagrees with ours: fills are missing. Whatever
       // was being built is not a trade any more.
-      if (current && expectedBefore != null && Math.abs(expectedBefore - before) > ZERO) {
+      if (current && expectedBefore != null && Math.abs(expectedBefore - before) > Math.max(ZERO, Math.abs(before) * 1e-9)) {
         lost += current.opens.length + current.closes.length;
         current = null;
       }
 
-      const sb = sign(before);
-      const sa = sign(after);
+      // Dust left by the subtraction is flat: judged against the size, which runs to millions of units on some coins.
+      const dust = Math.max(ZERO, Math.abs(before) * 1e-9, Math.abs(delta) * 1e-9);
+      const sb = Math.abs(before) <= dust ? 0 : sign(before);
+      const sa = Math.abs(after) <= dust ? 0 : sign(after);
       const leg = (sz: number): HlLeg => ({
         px: f.px,
         sz,

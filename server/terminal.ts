@@ -81,8 +81,7 @@ import {
   type TerminalMove,
   type TerminalPlan,
   type TerminalRef,
-  type VenueSnapshot,
-} from "@shared/terminal";
+  type VenueSnapshot, stopIsRisk, } from "@shared/terminal";
 import { addStopMove, currentStop, formatStopMoves } from "@shared/stops";
 import { computeMetrics } from "@shared/metrics";
 import { parseNoteRead } from "@shared/note-read";
@@ -560,6 +559,24 @@ export async function applySnapshot(
   const v = opts.v;
   const { patch: read, partials, adds } = reconcilePatch(t, ref, snap, ledgerOf(t.fills));
   const patch = read ?? {};
+  /*
+   * Fees, each fill's once. The first read takes the window's sum as it
+   * always did and notes which fills that was; from then on only a fill not
+   * yet counted adds its fee, so an entry that has aged out of the window
+   * keeps the fee it paid when the exit's arrives.
+   */
+  const feeFills = snap.fills.filter((f) => !f.foreign && f.commissionUsd);
+  if (ref.feeTids) {
+    const counted = new Set(ref.feeTids);
+    const fresh = feeFills.filter((f) => !counted.has(f.tid));
+    delete (patch as any).fees;
+    if (fresh.length) {
+      (patch as any).fees = (t.fees ?? 0) + fresh.reduce((sum, f) => sum + f.commission, 0);
+      ref = { ...ref, feeTids: [...ref.feeTids, ...fresh.map((f) => f.tid)].slice(-600) };
+    }
+  } else if (feeFills.length) {
+    ref = { ...ref, feeTids: feeFills.map((f) => f.tid).slice(-600) };
+  }
   // A target that took its share while the rest stayed on, a take from here,
   // an add: rows in the ledger, once each, by the venue's fill id.
   const already = new Set((t.fills ?? []).map((f) => f.note ?? ""));
@@ -624,7 +641,8 @@ export async function applySnapshot(
       }
       moves.splice(0, moves.length, ...moves.filter((m) => !legacy.includes(m)));
     }
-    const stopIsNew = ideaStop == null && b.stopPrice != null;
+    // On the losing side of the entry only: a first stop placed in profit is protection, not the risk the trade was taken with.
+    const stopIsNew = ideaStop == null && stopIsRisk(t.direction, t.entryPrice, b.stopPrice);
     const targetIsNew = ideaTargets.length === 0 && b.targetPrices.length > 0;
     if (stopIsNew) ideaStop = b.stopPrice;
     if (targetIsNew) ideaTargets = b.targetPrices;

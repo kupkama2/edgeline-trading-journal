@@ -252,7 +252,7 @@ export function GateStatsCard({ trades }: { trades: TradeWithTags[] }) {
         <div className="mt-3 rounded-md bg-secondary/40 p-2.5" data-testid="gate-signals">
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground">From a signal</p>
           <p className="font-mono text-lg text-sky-400" data-testid="text-gate-signals">{fmtR(report.signals.avgR)}</p>
-          <p className="text-[10px] text-muted-foreground">{report.signals.n} {report.signals.n === 1 ? "trade" : "trades"} · average R · not counted as green or red</p>
+          <p className="text-[10px] text-muted-foreground">{report.signals.n} {report.signals.n === 1 ? "trade" : "trades"} · average R{report.signals.measured < report.signals.n ? ` of the ${report.signals.measured} with a stop` : ""} · not counted as green or red</p>
           <ul className="mt-1.5 space-y-0.5 text-[11px]">
             {report.signals.from.slice(0, 6).map((x) => (
               <li key={x.name} className="flex items-baseline justify-between gap-3">

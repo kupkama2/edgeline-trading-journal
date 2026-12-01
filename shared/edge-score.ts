@@ -258,7 +258,16 @@ function parts(rows: Row[], rails: GuardRails, now: number, tagNames: Map<number
       tip: "Leave the stop where it was set, or move it only towards the price. A loss past 1R means it was moved away, or there was none.",
     };
     const losers = rows.filter((x) => x.r != null && x.r < 0);
-    const over = losers.filter((x) => x.r! < -1.15);
+    /*
+     * Judged before costs. Fees and funding are not the stop being moved: a
+     * tight stop obeyed to the tick, with a taker fee each way, lands well
+     * past -1R net, and was counted here as a loss let run.
+     */
+    const grossR = (x: (typeof rows)[number]) => {
+      const m = computeMetrics(x.t);
+      return m.grossPnL != null && m.riskDollars > 0 ? m.grossPnL / m.riskDollars : x.r!;
+    };
+    const over = losers.filter((x) => grossR(x) < -1.15);
     // Days that closed past the daily stop, by the money they lost.
     const dayPnl = new Map<string, number>();
     for (const x of rows) {

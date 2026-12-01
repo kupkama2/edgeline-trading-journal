@@ -314,6 +314,13 @@ export interface TerminalRef {
    * gets its idea from there, once.
    */
   historyChecked?: boolean;
+  /**
+   * The venue fill ids whose fees are already in the trade's fees. The fills
+   * are read from a window of days, so a sum over the window forgets the
+   * entry's fee once the entry has aged out of it; counted by id, each fee
+   * goes in once and stays.
+   */
+  feeTids?: number[];
   /** The read on the management, once the trade is over and the plan's answer is in. */
   review?: ManagementReview;
   /** When a review was last attempted and failed, so it is retried on a clock rather than every pass. */
@@ -548,8 +555,12 @@ export interface Ledger {
   partials: { tid: number; qty: number }[];
 }
 
+/** A stop on the losing side of the entry: the only kind that can be the risk a trade was taken with. */
+export const stopIsRisk = (direction: string | undefined, entry: number, stop: number | null | undefined): boolean =>
+  stop != null && (direction === "short" ? stop > entry : stop < entry);
+
 export function reconcilePatch(
-  trade: { status: string; entryPrice: number; size: number; fees: number | null; direction?: string; stopMoves?: string | null; exitReason?: string | null },
+  trade: { status: string; entryPrice: number; size: number; fees: number | null; direction?: string; stopMoves?: string | null; exitReason?: string | null; entryTime?: string },
   ref: TerminalRef,
   snap: VenueSnapshot,
   ledger: Ledger = { adds: [], partials: [] },
@@ -573,7 +584,17 @@ export function reconcilePatch(
   const agedAdds = ledger.adds.filter((a) => !seen.has(a.tid)).reduce((s, a) => s + a.qty, 0);
   const agedPartials = ledger.partials.filter((a) => !seen.has(a.tid)).reduce((s, a) => s + a.qty, 0);
 
-  const filledQty = entryFills.reduce((s, f) => s + f.qty, 0);
+  /*
+   * The entry order's fills, when the window still holds all of them. An
+   * entry that filled in legs loses its first leg from the window days
+   * before its last; read then, the "entry" is the legs that are left, and
+   * the trade would be rewritten at part of its size and the wrong average.
+   * The first fill still in the window being later than the entry on record
+   * is how that shows, and the record stands.
+   */
+  const entryAt = trade.entryTime ? new Date(trade.entryTime).getTime() : NaN;
+  const entryWhole = trade.status !== "open" || !Number.isFinite(entryAt) || entryFills.length === 0 || Math.min(...entryFills.map((f) => f.time)) <= entryAt + 5_000;
+  const filledQty = entryWhole ? entryFills.reduce((s, f) => s + f.qty, 0) : 0;
   const entryEnded = !!snap.entry && (snap.entry.status === "CANCELED" || snap.entry.status === "EXPIRED" || snap.entry.status === "REJECTED");
   // A resting entry that filled in part and was then pulled is a position all the same, of the part that filled.
   const entryDone = snap.entry?.status === "FILLED" || (snap.entry?.status === "PARTIALLY_FILLED" && filledQty > 0) || (entryEnded && filledQty > 0);
@@ -589,7 +610,7 @@ export function reconcilePatch(
     patch.entryTime = new Date(entryFills[0]?.time ?? snap.entry!.updateTime).toISOString();
   } else if (trade.status === "open") {
     // The average entry follows the fills, as a sync-written trade's does.
-    if (entryFills.length && Math.abs(wavg(entryFills) - trade.entryPrice) > 1e-9) patch.entryPrice = wavg(entryFills);
+    if (entryWhole && entryFills.length && Math.abs(wavg(entryFills) - trade.entryPrice) > 1e-9) patch.entryPrice = wavg(entryFills);
     if (filledQty > 0 && Math.abs(filledQty - trade.size) > 1e-9) patch.size = filledQty;
   } else {
     return { patch: null, partials, adds };
@@ -610,20 +631,22 @@ export function reconcilePatch(
    */
   const flat = Math.abs(snap.positionAmt) < 1e-9;
   const held = (filledQty || patch.size || trade.size) + adds.reduce((s, a) => s + a.qty, 0) + agedAdds;
+  // Sizes run from a ten-thousandth of a coin to millions: the slack is a share of the size, not a fixed crumb.
+  const eps = Math.max(1e-9, held * 1e-9);
   let gone = agedPartials;
   const exitFills: typeof closing = [];
   let closedElsewhere = false;
   const walk = (list: typeof closing, untilCovered = false) => {
     for (const f of list) {
-      if (untilCovered && gone >= held - 1e-9) break;
+      if (untilCovered && gone >= held - eps) break;
       const after = gone + f.qty;
-      if (after < held - 1e-9) partials.push({ tid: f.tid, orderId: f.orderId, price: f.price, qty: f.qty, time: f.time });
+      if (after < held - eps) partials.push({ tid: f.tid, orderId: f.orderId, price: f.price, qty: f.qty, time: f.time });
       else exitFills.push(f);
       gone = after;
     }
   };
   walk(closing);
-  if (flat && gone < held - 1e-9 && foreignClosing.length > 0) {
+  if (flat && gone < held - eps && foreignClosing.length > 0) {
     closedElsewhere = true;
     walk(foreignClosing, true);
   }
