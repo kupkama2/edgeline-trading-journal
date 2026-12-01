@@ -371,7 +371,3 @@ export function GateSettingsCard() {
   );
 }
 
-/** A trade's gate, read for a row or a page. */
-export function gateOf(t: { gate?: string | null }): GateRecord | null {
-  return parseGate(t.gate);
-}

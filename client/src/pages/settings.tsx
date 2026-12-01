@@ -1,6 +1,8 @@
 import { GateSettingsCard } from "@/components/gate-card";
 import { parseLooseNumber } from "@shared/loose-number";
-import { useAccountBalances, useAddAccountBalance, useBinanceSync, useHyperliquidSync } from "@/lib/data";
+import { useAccountBalances, useAddAccountBalance, useBinanceSync, useDeleteAccountBalance, useHyperliquidSync } from "@/lib/data";
+import { ConfirmButton } from "@/components/confirm-button";
+import { failed } from "@/lib/report";
 import { isWalletAddress, venueOfAccount } from "@shared/hyperliquid";
 import { fmtAmount } from "@shared/metrics";
 import { latestEquity } from "@shared/equity";
@@ -103,6 +105,11 @@ function AccountFeesRow({
   const [report, setReport] = useState<{ venue: string; account: SyncSummary["accounts"][number] } | null>(null);
   const [balance, setBalance] = useState("");
   const equity = latestEquity(balances, name);
+  // The entry that figure comes from: a balance typed wrong had no way out but a second, corrected one beside it.
+  const removeBalance = useDeleteAccountBalance();
+  const lastBalance = balances
+    .filter((b) => (b.account ?? "").trim().toLowerCase() === name.trim().toLowerCase())
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
   const walletDirty = (existing?.wallet ?? "") !== wallet.trim();
   const walletOk = wallet.trim() === "" || isWalletAddress(wallet);
   const looksHl = venueOfAccount(name) === "hyperliquid";
@@ -376,6 +383,18 @@ function AccountFeesRow({
           {equity != null ? (
             <>
               balance <span className="font-mono text-foreground">{fmtAmount(equity, 0)}</span>
+              {lastBalance && (
+                <ConfirmButton
+                  className="ml-1 align-middle"
+                  onConfirm={() => removeBalance.mutate(lastBalance.id, { onError: failed("Balance") })}
+                  disabled={removeBalance.isPending}
+                  ask="Remove?"
+                  label="Remove this balance entry"
+                  testId={`button-remove-balance-${name}`}
+                >
+                  <X className="h-3 w-3" />
+                </ConfirmButton>
+              )}
             </>
           ) : (
             "no balance logged — risk shows in dollars only"
