@@ -32,7 +32,7 @@ export async function readVaultStats(address: string, now = Date.now()) {
   const btcIndex = base
     ? index.map((p) => ({ t: p.t, value: priceAt(closes, p.t) })).filter((p): p is Sample => p.value != null).map((p) => ({ t: p.t, value: p.value / base }))
     : [];
-  return { address, name: typeof d?.name === "string" ? d.name : address, at: new Date(now).toISOString(), stats: vaultStats(periods), events: vaultEvents(periods, closes), index, btcIndex };
+  return { address, name: typeof d?.name === "string" ? d.name : address, at: new Date(now).toISOString(), stats: vaultStats(periods), events: vaultEvents(periods, closes), index, btcIndex, periods };
 }
 
 export function registerVaultStatsRoutes(app: Express): void {
