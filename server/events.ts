@@ -7,6 +7,13 @@
  * trades again. Nothing is pushed but the fact of a change: the page reads
  * the data the way it always has. Several writes in a burst are one word.
  *
+ * A change to the trades says WHICH trade where the writer knows, so a tab
+ * can ask for that one row instead of the whole journal: a tracker moving
+ * a stop used to make every open tab download every trade there is. A
+ * burst names every trade it touched; a write that cannot name one (an
+ * import, a backfill), or a burst too wide to be worth it, names none, and
+ * a word with no names means "read it all", as it always did.
+ *
  * A tab that loses the connection reconnects on its own; the browser does
  * that for this kind of stream. A heartbeat keeps proxies from closing a
  * quiet one.
@@ -16,7 +23,20 @@ import type { Response } from "express";
 export type ChangeKind = "trades" | "settings" | "screener" | "sigil";
 
 const listeners = new Map<number, Set<Response>>();
-const pending = new Map<string, NodeJS.Timeout>();
+/** Which trade a "trades" word is about: changed, or gone. */
+export interface TradeChange {
+  id: number;
+  gone?: boolean;
+}
+interface Burst {
+  timer: NodeJS.Timeout;
+  /** Trades written in the burst, and the ones of them deleted. Null once any write could not name its trade. */
+  ids: Set<number> | null;
+  gone: Set<number>;
+}
+const pending = new Map<string, Burst>();
+/** Past this many trades in one burst a tab is better off reading the list once. */
+export const MAX_NAMED = 12;
 const COALESCE_MS = 400;
 const HEARTBEAT_MS = 25_000;
 /** The most streams one account holds at a time. */
@@ -63,24 +83,40 @@ export function subscribe(userId: number, res: Response): void {
 }
 
 /** The record changed for this person: every open tab is told, once per burst. */
-export function notify(userId: number, kind: ChangeKind): void {
+export function notify(userId: number, kind: ChangeKind, trade?: TradeChange): void {
   if (!listeners.has(userId)) return;
   const key = `${userId}:${kind}`;
-  if (pending.has(key)) return;
-  const t = setTimeout(() => {
-    pending.delete(key);
-    const set = listeners.get(userId);
-    if (!set) return;
-    for (const res of Array.from(set)) {
-      try {
-        res.write(`event: ${kind}\ndata: ${JSON.stringify({ at: Date.now() })}\n\n`);
-      } catch {
-        set.delete(res);
-      }
+  const open = pending.get(key);
+  if (open) {
+    // Later writes in the burst add their trade, or take the names away if they have none.
+    if (!trade) open.ids = null;
+    else if (open.ids) {
+      open.ids.add(trade.id);
+      if (trade.gone) open.gone.add(trade.id);
+      else open.gone.delete(trade.id);
     }
-  }, COALESCE_MS);
-  t.unref?.();
-  pending.set(key, t);
+    return;
+  }
+  const burst: Burst = {
+    ids: trade ? new Set([trade.id]) : null,
+    gone: new Set(trade?.gone ? [trade.id] : []),
+    timer: setTimeout(() => {
+      pending.delete(key);
+      const set = listeners.get(userId);
+      if (!set) return;
+      const named = kind === "trades" && burst.ids && burst.ids.size <= MAX_NAMED;
+      const data = named ? { at: Date.now(), ids: Array.from(burst.ids!).filter((id) => !burst.gone.has(id)), gone: Array.from(burst.gone) } : { at: Date.now() };
+      for (const res of Array.from(set)) {
+        try {
+          res.write(`event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          set.delete(res);
+        }
+      }
+    }, COALESCE_MS),
+  };
+  burst.timer.unref?.();
+  pending.set(key, burst);
 }
 
 /** The same word to every tab of every person: the screener's run landed. */

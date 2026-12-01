@@ -53,7 +53,7 @@ describe.skipIf(!DB)("the tilt verdict leaves the demon list", () => {
       { tradeId: tickedLegacy.id, mistakeTagId: legacy.id },
     ] as any);
 
-    await initSchema();
+    await initSchema({ force: true });
     await storageFor(user.id).seedDemons();
 
     const byId = new Map((await storageFor(user.id).listTrades()).map((t) => [t.id, t]));
@@ -97,7 +97,7 @@ describe.skipIf(!DB)("a scalp that already carries prices", () => {
     const priced = await row({ entryPrice: 1458.88, initialStop: 1447.98, initialTarget: 1525.63, exitPrice: 1460 });
     const bare = await row({ entryPrice: 0, initialStop: null, initialTarget: null, exitPrice: null, exitTime: null });
 
-    await initSchema();
+    await initSchema({ force: true });
 
     const byId = new Map((await storageFor(user.id).listTrades()).map((t) => [t.id, t]));
     // Untouched, both of them — a restart is not an opinion about a trade.
