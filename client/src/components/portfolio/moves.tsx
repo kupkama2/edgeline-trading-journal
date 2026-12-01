@@ -1,4 +1,8 @@
 import { Suspense, lazy, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useTrades } from "@/lib/data";
+import type { MoveOutcome, RecordLine } from "@shared/followed-series";
+import { tickerOf } from "@shared/position-moves";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtAmount } from "@shared/metrics";
@@ -55,7 +59,7 @@ function StepBars({ p }: { p: PositionMoves }) {
   );
 }
 
-function MoveCard({ p, note, testId, portfolio, now }: { p: PositionMoves; note?: string; testId: string; portfolio: "sigil" | "astekz"; now?: PositionNow }) {
+function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves; note?: string; testId: string; portfolio: "sigil" | "astekz"; now?: PositionNow; mine?: string }) {
   const [opened, setOpened] = useState(false);
   const up = p.state === "building";
   const avgEntry = now?.avgEntry ?? p.avgEntry;
@@ -75,6 +79,11 @@ function MoveCard({ p, note, testId, portfolio, now }: { p: PositionMoves; note?
             <span className="flex items-baseline gap-1.5">
               <span className="truncate text-sm font-semibold">{p.symbol}</span>
               <span className={`shrink-0 rounded px-1 text-[10px] font-semibold uppercase ${up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{badge}</span>
+              {mine && (
+                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[10px] font-semibold uppercase text-sky-400" title={`You have an open ${mine} in a market with this ticker in your journal.`} data-testid={`${testId}-${p.symbol}-mine`}>
+                  you: {mine}
+                </span>
+              )}
               <span className={`ml-auto shrink-0 font-mono text-xs font-semibold ${up ? "text-emerald-400" : "text-red-400"}`}>{headline}</span>
             </span>
             <span className="block truncate text-[11px] text-muted-foreground">
@@ -160,6 +169,13 @@ export function MovesBoard({
   totalUsd?: number | null;
 }) {
   const [range, setRange] = useState<(typeof RANGES)[number]["id"]>("30");
+  // The owner's own open trades, by ticker: where a position here is also one of theirs, the card says so.
+  const { data: trades } = useTrades();
+  const mineBy = useMemo(() => {
+    const by = new Map<string, string>();
+    for (const t of trades ?? []) if (t.status === "open") by.set(tickerOf(t.symbol), t.direction === "short" ? "short" : "long");
+    return by;
+  }, [trades]);
   const [small, setSmall] = useState(false);
   const [more, setMore] = useState<{ up: boolean; down: boolean }>({ up: false, down: false });
   const all = useMemo(() => positionMoves(updates), [updates]);
@@ -196,7 +212,7 @@ export function MovesBoard({
         <>
           <ul className="space-y-1.5">
             {(more[up ? "up" : "down"] ? list : list.slice(0, FIRST)).map((p) => (
-              <MoveCard key={p.key} p={p} note={noteFor?.(p)} testId={`${testId}-card`} portfolio={portfolio} now={nowFor?.(p)} />
+              <MoveCard key={p.key} p={p} note={noteFor?.(p)} testId={`${testId}-card`} portfolio={portfolio} now={nowFor?.(p)} mine={mineBy.get(p.symbol.toUpperCase())} />
             ))}
           </ul>
           {list.length > FIRST && (
@@ -252,6 +268,116 @@ export function MovesBoard({
           </button>
         )}
       </p>
+    </Card>
+  );
+}
+
+/* ------------------------------ did their moves pay ------------------------------ */
+
+interface FollowedRecordBody {
+  positions: number;
+  buys: { d7: RecordLine; d30: RecordLine; now: RecordLine };
+  sells: { d7: RecordLine; d30: RecordLine; now: RecordLine };
+  outcomes: MoveOutcome[];
+}
+
+/**
+ * Whether following a portfolio's moves would have paid: how often the
+ * price was higher after it bought and lower after it sold, a week on, a
+ * month on and to today. Measured from the price on the day each move was
+ * seen, which is the price someone following it would have had.
+ */
+export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" }) {
+  const q = useQuery<FollowedRecordBody>({
+    queryKey: ["/api/followed/record", portfolio],
+    queryFn: async () => {
+      const r = await fetch(`/api/followed/record?portfolio=${portfolio}`, { credentials: "include" });
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    },
+    staleTime: 30 * 60_000,
+    retry: false,
+  });
+  const [all, setAll] = useState(false);
+  const d = q.data;
+  const cell = (line: RecordLine, side: "buy" | "sell") => {
+    if (line.n === 0) return <span className="text-muted-foreground">too soon</span>;
+    const share = (line.right / line.n) * 100;
+    // For a sale the good outcome is a lower price, so the median is turned round for the colour.
+    const good = side === "buy" ? (line.median ?? 0) >= 0 : (line.median ?? 0) <= 0;
+    return (
+      <span>
+        <span className={`font-mono font-semibold ${share >= 50 ? "text-emerald-400" : "text-red-400"}`}>{Math.round(share)}%</span>
+        <span className="text-muted-foreground">
+          {" "}
+          ({line.right} of {line.n}) · median <span className={good ? "text-emerald-400" : "text-red-400"}>{pct(line.median)}</span>
+        </span>
+      </span>
+    );
+  };
+  const row = (label: string, asks: string, r: FollowedRecordBody["buys"], side: "buy" | "sell") => (
+    <tr className="border-t border-border/50">
+      <td className="py-1.5 pr-2 align-top">
+        <span className={`font-semibold ${side === "buy" ? "text-emerald-400" : "text-red-400"}`}>{label}</span>
+        <span className="block text-[10px] text-muted-foreground">{asks}</span>
+      </td>
+      <td className="px-1 py-1.5 align-top">{cell(r.d7, side)}</td>
+      <td className="px-1 py-1.5 align-top">{cell(r.d30, side)}</td>
+      <td className="px-1 py-1.5 align-top">{cell(r.now, side)}</td>
+    </tr>
+  );
+  return (
+    <Card className="border-card-border bg-card p-3 sm:p-4" data-testid={`${portfolio}-record`}>
+      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Did their moves pay?</p>
+      <p className="mb-2 text-[11px] text-muted-foreground">What the price did after each buy and sale, from the price on the day it was seen: the record of following a day late.</p>
+      {q.isLoading ? (
+        <p className="py-3 text-xs text-muted-foreground">Reading prices for each position…</p>
+      ) : !d || d.outcomes.length === 0 ? (
+        <p className="py-1 text-xs text-muted-foreground">Nothing to measure yet: it needs moves with a price, and days gone by since.</p>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[30rem] text-xs">
+              <thead>
+                <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                  <th className="pb-1 font-medium">Move</th>
+                  <th className="px-1 pb-1 font-medium">7 days on</th>
+                  <th className="px-1 pb-1 font-medium">30 days on</th>
+                  <th className="px-1 pb-1 font-medium">To today</th>
+                </tr>
+              </thead>
+              <tbody>
+                {row("Buys", "share higher afterwards", d.buys, "buy")}
+                {row("Sales", "share lower afterwards", d.sells, "sell")}
+              </tbody>
+            </table>
+          </div>
+          <details className="mt-2" onToggle={(e) => setAll((e.currentTarget as HTMLDetailsElement).open)}>
+            <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
+              Every move measured ({d.outcomes.length}, over {d.positions} positions)
+            </summary>
+            {all && (
+              <ul className="mt-1.5 max-h-72 divide-y divide-border/40 overflow-y-auto pr-1 font-mono text-[11px]">
+                {d.outcomes.map((o, i) => {
+                  const v = o.pct30 ?? o.pct7 ?? o.pctNow;
+                  const right = v == null ? null : o.side === "buy" ? v > 0 : v < 0;
+                  return (
+                    <li key={i} className="flex items-baseline gap-2 py-1">
+                      <span className="w-12 shrink-0 text-muted-foreground">{day(o.date)}</span>
+                      <span className={`w-9 shrink-0 ${o.side === "buy" ? "text-emerald-400" : "text-red-400"}`}>{o.side === "buy" ? "buy" : "sale"}</span>
+                      <span className="min-w-0 flex-1 truncate font-sans font-semibold">{o.symbol}</span>
+                      <span className="hidden shrink-0 text-muted-foreground sm:inline">7d {o.pct7 == null ? "—" : pct(o.pct7)}</span>
+                      <span className="hidden shrink-0 text-muted-foreground sm:inline">30d {o.pct30 == null ? "—" : pct(o.pct30)}</span>
+                      <span className={`w-16 shrink-0 text-right ${right == null ? "text-muted-foreground" : right ? "text-emerald-400" : "text-red-400"}`}>{o.pctNow == null ? "—" : pct(o.pctNow)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </details>
+          <p className="mt-2 text-[10px] text-muted-foreground">Positions that were at least 0.25% of the portfolio, the largest 40, over the last 120 days. Stablecoins and cash are left out. A small sample is not a track record.</p>
+        </>
+      )}
     </Card>
   );
 }

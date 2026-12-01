@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { astekzUpdates, followedMarks, howText, managedMarks, moveEvents, positionMoves, sigilUpdates, tickerOf, type MoveUpdate } from "../shared/position-moves";
 
 const u = (date: string, x: Partial<MoveUpdate>): MoveUpdate => ({ date, opened: [], closed: [], resized: [], ...x });
-import { barsFromCloses, llamaKeyOf } from "../shared/followed-series";
+import { barsFromCloses, llamaKeyOf, outcomeOf, recordOf } from "../shared/followed-series";
 
 const pos = (key: string, amount: number, valueUsd: number | null = null) => ({ key, name: key, symbol: key, amount, valueUsd });
 const size = (key: string, from: number, to: number) => ({ key, name: key, symbol: key, from, to, valueUsd: null });
@@ -178,5 +178,47 @@ describe("everything a portfolio is managing", () => {
       ["SOL", "closed", null],
     ]);
     expect(marks[1]).toMatchObject({ lastDate: "2026-11-15", how: "Held, no change in the period" });
+  });
+});
+
+describe("did the moves pay", () => {
+  const D = 86400_000;
+  const at = (day: string) => new Date(`${day}T12:00:00Z`).getTime();
+  // 100 on the 1st, 110 a week on, 90 a month on, 95 at the end.
+  const points = [
+    { t: at("2026-10-01"), price: 100 },
+    { t: at("2026-10-08"), price: 110 },
+    { t: at("2026-10-31"), price: 90 },
+    { t: at("2026-11-20"), price: 95 },
+  ];
+  const move = (side: "buy" | "sell", date = "2026-10-01", price = 100) => ({ key: "X", name: "X", symbol: "X", date, side, price });
+
+  it("measures a week on, a month on and to the last price, from the price on the day it was seen", () => {
+    const o = outcomeOf(move("buy"), points, at("2026-11-21"));
+    expect(o.pct7).toBeCloseTo(10, 9);
+    expect(o.pct30).toBeCloseTo(-10, 9);
+    expect(o.pctNow).toBeCloseTo(-5, 9);
+  });
+
+  it("has no figure for a day that has not come, or that the history has nothing near", () => {
+    // Seen on the 20th of November, read the next day: no week, no month, and the last price is the move's own day.
+    const fresh = outcomeOf(move("buy", "2026-11-20", 95), points, at("2026-11-21"));
+    expect(fresh).toMatchObject({ pct7: null, pct30: null, pctNow: null });
+    // A week on from the 8th is the 15th: the nearest price is seven days away, too far to stand in.
+    expect(outcomeOf(move("buy", "2026-10-08", 110), points, at("2026-11-21")).pct7).toBeNull();
+  });
+
+  it("counts a buy right when the price is higher after and a sale right when it is lower", () => {
+    const outcomes = [outcomeOf(move("buy"), points, at("2026-11-21")), outcomeOf(move("sell"), points, at("2026-11-21")), outcomeOf(move("buy", "2026-10-31", 90), points, at("2026-11-21"))];
+    const buys = recordOf(outcomes, "buy");
+    // After a week: one buy measured, up. To today: -5% and +5.6%, one of two right.
+    expect(buys.d7).toMatchObject({ n: 1, right: 1 });
+    expect(buys.now).toMatchObject({ n: 2, right: 1 });
+    expect(buys.now.median).toBeCloseTo((-5 + (95 / 90 - 1) * 100) / 2, 9);
+    const sells = recordOf(outcomes, "sell");
+    // The sale at 100: higher a week on (wrong), lower a month on (right).
+    expect(sells.d7).toMatchObject({ n: 1, right: 0 });
+    expect(sells.d30).toMatchObject({ n: 1, right: 1 });
+    expect(recordOf([], "buy").d7).toEqual({ n: 0, right: 0, median: null });
   });
 });

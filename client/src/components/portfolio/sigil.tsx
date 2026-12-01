@@ -12,7 +12,7 @@ import { useEnrichSigilAsset, useSaveSigilAsset, useSaveSigilEntry, useTypedPosi
 import { Donut, ValueLine } from "./charts";
 import { Section, Sections } from "@/components/sections";
 import { TypedPositions } from "./typed";
-import { MovesBoard } from "./moves";
+import { FollowedRecord, MovesBoard } from "./moves";
 import { sigilUpdates } from "@shared/position-moves";
 
 /** The entry the page assumes until the owner sets their own. */
@@ -574,6 +574,8 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
         testId="sigil-moves"
         empty="Positions opened, added to, cut and closed show here from the second upload on."
       />
+
+      <FollowedRecord portfolio="sigil" />
 
       {/* What the latest upload found: the thing the page is opened for. */}
       {rundown && !report && (

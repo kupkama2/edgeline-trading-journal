@@ -5,7 +5,7 @@ import { useToast } from "@/hooks/use-toast";
 import { fmtAmount } from "@shared/metrics";
 import { useAstekz, useRefreshAstekz } from "@/lib/sigil";
 import { ValueLine } from "./charts";
-import { MovesBoard } from "./moves";
+import { FollowedRecord, MovesBoard } from "./moves";
 import { astekzUpdates } from "@shared/position-moves";
 
 const pct = (n: number | null | undefined, d = 2) => (n == null || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(d)}%`);
@@ -128,6 +128,8 @@ export function AstekzSection() {
           return h ? { price: h.priceUsd, avgEntry: h.qty > 0 && h.costUsd > 0 ? h.costUsd / h.qty : null } : undefined;
         }}
         testId="astekz-moves" empty="Positions bought, added to, cut and sold show here from the second day's read on." />
+
+      <FollowedRecord portfolio="astekz" />
 
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="astekz-holdings">
         <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Holdings</p>
