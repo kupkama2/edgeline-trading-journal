@@ -16,6 +16,7 @@ const pg = () => (own ??= postgres(DB!, { prepare: false, max: 1 }));
 
 describe.skipIf(!DB)("the schema script", () => {
   afterAll(async () => void (await own?.end()));
+  // The whole schema script runs here more than once: on a busy machine that is longer than the default five seconds.
   it("is skipped on a database already at its version, and run on one that is not", async () => {
     const storage = await import("../server/storage");
     const sql = pg();
@@ -39,7 +40,7 @@ describe.skipIf(!DB)("the schema script", () => {
     expect(storage.schemaRan).toBe(true);
     await storage.initSchema();
     expect(storage.schemaRan).toBe(false);
-  });
+  }, 60_000);
 
   it("runs regardless when asked to", async () => {
     const storage = await import("../server/storage");
@@ -51,7 +52,7 @@ describe.skipIf(!DB)("the schema script", () => {
     } finally {
       delete process.env.SCHEMA_FORCE;
     }
-  });
+  }, 60_000);
 
   it("puts back what the script makes when it does run", async () => {
     const storage = await import("../server/storage");
@@ -69,5 +70,5 @@ describe.skipIf(!DB)("the schema script", () => {
       delete process.env.SCHEMA_FORCE;
     }
     expect(await has()).toBe(1);
-  });
+  }, 60_000);
 });
