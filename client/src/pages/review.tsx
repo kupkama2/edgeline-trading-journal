@@ -87,7 +87,7 @@ export default function Review() {
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <span className="min-w-36 text-center font-mono text-[11px]" data-testid="text-week-label">
+          <span className="min-w-36 text-center font-mono text-[12px]" data-testid="text-week-label">
             {p.label}
           </span>
           <Button
@@ -125,7 +125,7 @@ export default function Review() {
             ))}
           </div>
           {p.done && p.trades.length > 0 && (
-            <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+            <span className="flex items-center gap-1 text-[12px] font-semibold text-emerald-400">
               <Check className="h-3.5 w-3.5" /> done
             </span>
           )}
@@ -135,7 +135,7 @@ export default function Review() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 shrink-0 text-[11px] text-muted-foreground"
+            className="h-7 shrink-0 text-[12px] text-muted-foreground"
             onClick={() => navigate(`/review/day/${dayKey(new Date())}`)}
             data-testid="button-to-today"
           >
@@ -143,7 +143,7 @@ export default function Review() {
           </Button>
         </div>
         {!p.done && (
-          <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-2 text-[12px] leading-snug text-muted-foreground">
             Say what you see now that you could not see then. A trade with nothing to add is
             still worth marking — going over it is the point, not the writing.
           </p>

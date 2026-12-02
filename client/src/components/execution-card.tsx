@@ -29,10 +29,10 @@ function Axis({ r }: { r: AxisReport }) {
   return (
     <div className="min-w-0" data-testid={`execution-axis-${r.axis}`}>
       <div className="mb-1.5 flex items-baseline justify-between gap-2">
-        <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+        <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
           {r.label}
         </span>
-        <span className="font-mono text-[10px] text-muted-foreground">
+        <span className="font-mono text-[11px] text-muted-foreground">
           {r.graded} graded
           {/* Without this the take-profit column reads as a gap in the record
               when it is really a run of stop-outs, which ask nothing. */}
@@ -41,7 +41,7 @@ function Axis({ r }: { r: AxisReport }) {
       </div>
 
       {r.graded === 0 ? (
-        <p className="text-[11px] leading-snug text-muted-foreground">
+        <p className="text-[12px] leading-snug text-muted-foreground">
           {r.notApplicable > 0 && r.axis === "exit"
             ? "Nothing to grade — these all stopped out."
             : "Not graded yet."}
@@ -64,7 +64,7 @@ function Axis({ r }: { r: AxisReport }) {
             {shown.map((b) => (
               <li
                 key={b.grade}
-                className="flex items-baseline justify-between gap-2 text-[11px]"
+                className="flex items-baseline justify-between gap-2 text-[12px]"
                 data-testid={`execution-${r.axis}-${b.grade}`}
               >
                 <span className={b.tone === "good" ? "text-emerald-400" : "text-amber-400"}>
@@ -105,13 +105,13 @@ export function ExecutionCard({ trades }: { trades: TradeWithTags[] }) {
       <div className="mb-3 flex flex-wrap items-baseline gap-2">
         <Scale className="h-4 w-4 shrink-0 self-center text-primary" />
         <h2 className="text-sm font-semibold tracking-tight">Early or late?</h2>
-        <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+        <span className="ml-auto font-mono text-[12px] text-muted-foreground">
           {report.graded} of {report.closed} graded
         </span>
       </div>
 
       {report.graded === 0 ? (
-        <p className="text-[11px] leading-snug text-muted-foreground">
+        <p className="text-[12px] leading-snug text-muted-foreground">
           Nothing graded yet. Every trade you close now asks three one-tap questions —
           was the entry early, late or right; was the stop too tight, right or too wide;
           was the take-profit early, late or perfect. After a handful of trades this card
@@ -132,25 +132,25 @@ export function ExecutionCard({ trades }: { trades: TradeWithTags[] }) {
               data-testid="execution-exit-cost"
             >
               <div>
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
                   Out too early
                 </p>
                 <p className="font-mono text-lg font-bold leading-tight text-amber-400">
                   {cost.earlyR.toFixed(1)}R
                 </p>
-                <p className="text-[10px] leading-snug text-muted-foreground">
+                <p className="text-[11px] leading-snug text-muted-foreground">
                   the move went on to offer, across {cost.earlyCount}{" "}
                   {cost.earlyCount === 1 ? "trade" : "trades"}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
                   Out too late
                 </p>
                 <p className="font-mono text-lg font-bold leading-tight text-amber-400">
                   {cost.lateR.toFixed(1)}R
                 </p>
-                <p className="text-[10px] leading-snug text-muted-foreground">
+                <p className="text-[11px] leading-snug text-muted-foreground">
                   reached and handed back, across {cost.lateCount}{" "}
                   {cost.lateCount === 1 ? "trade" : "trades"}
                 </p>
@@ -159,7 +159,7 @@ export function ExecutionCard({ trades }: { trades: TradeWithTags[] }) {
           )}
 
           <p
-            className="mt-3 text-[11px] leading-snug text-muted-foreground"
+            className="mt-3 text-[12px] leading-snug text-muted-foreground"
             data-testid="execution-verdict"
           >
             {cost.worse && report.exit.graded >= MIN_GRADED && (

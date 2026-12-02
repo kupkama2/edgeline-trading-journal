@@ -185,7 +185,7 @@ function readingText(k: (typeof SIGNAL_NAMES)[number][0] | (typeof MOMENTUM_PART
 
 /** A small line, for the CVD and the account ratio. */
 function MiniLine({ points, testId }: { points: number[]; testId?: string }) {
-  if (points.length < 2) return <span className="text-[11px] text-muted-foreground">—</span>;
+  if (points.length < 2) return <span className="text-[12px] text-muted-foreground">—</span>;
   const lo = Math.min(...points);
   const hi = Math.max(...points);
   const w = 220;
@@ -204,13 +204,13 @@ type Liq = NonNullable<NonNullable<ScreenerCoin["row"]>["liq"]>;
 /** Where Hyperliquid's largest accounts would be liquidated: shorts above the mark, longs below, one bar per one-percent band. */
 function LiqBars({ liq }: { liq: Liq }) {
   const bands = liq.bands.filter((b) => Math.abs(b.at) <= 0.15);
-  if (bands.length === 0) return <p className="text-[11px] text-muted-foreground">No liquidations within 15% among the accounts read.</p>;
+  if (bands.length === 0) return <p className="text-[12px] text-muted-foreground">No liquidations within 15% among the accounts read.</p>;
   const max = Math.max(...bands.map((b) => b.usd));
   const fmt = (x: number) => (x >= 1e6 ? `$${(x / 1e6).toFixed(1)}M` : `$${Math.round(x / 1e3)}K`);
   const above = bands.filter((b) => b.at > 0).sort((a, b) => b.at - a.at);
   const below = bands.filter((b) => b.at < 0).sort((a, b) => b.at - a.at);
   const Row = ({ b }: { b: (typeof bands)[number] }) => (
-    <div className="flex items-center gap-2 text-[10px]">
+    <div className="flex items-center gap-2 text-[11px]">
       <span className="w-14 text-right font-mono text-muted-foreground">{b.price.toPrecision(5)}</span>
       <span className="w-10 text-right font-mono text-muted-foreground">{fmtPct(b.at, 0)}</span>
       <span className="h-2 rounded-sm" style={{ width: `${Math.max(2, (b.usd / max) * 140)}px`, background: b.at > 0 ? "rgba(239,68,68,0.7)" : "rgba(16,185,129,0.7)" }} />
@@ -222,7 +222,7 @@ function LiqBars({ liq }: { liq: Liq }) {
       {above.map((b) => (
         <Row key={b.at} b={b} />
       ))}
-      <div className="my-0.5 border-t border-dashed border-foreground/40 text-[10px] text-muted-foreground">mark {liq.mark.toPrecision(5)}</div>
+      <div className="my-0.5 border-t border-dashed border-foreground/40 text-[11px] text-muted-foreground">mark {liq.mark.toPrecision(5)}</div>
       {below.map((b) => (
         <Row key={b.at} b={b} />
       ))}
@@ -244,7 +244,7 @@ function FlowPanel({ row }: { row: NonNullable<ScreenerCoin["row"]> }) {
     <div className="mt-4 rounded-md border border-border/70 p-3" data-testid="screener-flow">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">Binance flow{f ? ` · ${f.symbol}` : sp ? ` · ${sp.symbol}` : ""}</h3>
-        <span className="text-[10px] text-muted-foreground">{f ? "perp through your relay · spot by the server" : "spot, read by the server"}</span>
+        <span className="text-[11px] text-muted-foreground">{f ? "perp through your relay · spot by the server" : "spot, read by the server"}</span>
       </div>
       {sp && (
         <div className="mt-2" data-testid="screener-spot-flow">
@@ -254,7 +254,7 @@ function FlowPanel({ row }: { row: NonNullable<ScreenerCoin["row"]> }) {
             {f && <Item k="Spot minus perp, 24h" v={sp.cvd24h != null && f.cvd24h != null ? fmtPct(sp.cvd24h - f.cvd24h) : "—"} warn={sp.cvd24h != null && f.cvd24h != null && Math.abs(sp.cvd24h - f.cvd24h) >= 0.05} />}
           </ul>
           <div className="mt-2">
-            <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Spot CVD, last week</p>
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Spot CVD, last week</p>
             <MiniLine points={sp.cvdSeries.map((x) => x.cvd)} testId="screener-spot-cvd-line" />
           </div>
         </div>
@@ -272,17 +272,17 @@ function FlowPanel({ row }: { row: NonNullable<ScreenerCoin["row"]> }) {
           </ul>
           <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Perp CVD, last week</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Perp CVD, last week</p>
               <MiniLine points={f.cvdSeries.map((x) => x.cvd)} testId="screener-cvd-line" />
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Accounts long/short, 2 days</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Accounts long/short, 2 days</p>
               <MiniLine points={f.lsSeries.map((x) => x.ratio)} />
             </div>
           </div>
         </>
       ) : (
-        <p className="mt-1 text-[11px] text-muted-foreground">
+        <p className="mt-1 text-[12px] text-muted-foreground">
           {sp
             ? "The perp's flow, long/short ratios and open interest come through the relay, which was not connected at the last run (or the coin is not a Binance USDT perp)."
             : "No Binance flow for this coin: it has no Binance spot pair or USDT perp that is the same coin, or the last run could not reach Binance."}
@@ -311,7 +311,7 @@ function StrengthPanel({ row, tf }: { row: NonNullable<ScreenerCoin["row"]>; tf:
     <div className="mt-4 rounded-md border border-border/70 p-3" data-testid="screener-strength">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">Strength, beyond the ratio</h3>
-        {sector && <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">{sector}</span>}
+        {sector && <span className="rounded border border-border px-1 text-[11px] text-muted-foreground">{sector}</span>}
       </div>
       <ul className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
         {st && (
@@ -341,11 +341,11 @@ function LiqPanel({ row }: { row: NonNullable<ScreenerCoin["row"]> }) {
     <div className="mt-4 rounded-md border border-border/70 p-3" data-testid="screener-liq">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">Liquidations on Hyperliquid</h3>
-        <span className="text-[10px] text-muted-foreground">{l ? `${l.accounts} of the largest accounts hold it` : ""}</span>
+        <span className="text-[11px] text-muted-foreground">{l ? `${l.accounts} of the largest accounts hold it` : ""}</span>
       </div>
       {l ? (
         <>
-          <p className="mt-1 text-[11px] text-muted-foreground">
+          <p className="mt-1 text-[12px] text-muted-foreground">
             {l.nearestShort ? `Shorts liquidate heaviest at ${l.nearestShort.price.toPrecision(5)} (${fmtPct(l.nearestShort.at)}). ` : ""}
             {l.nearestLong ? `Longs heaviest at ${l.nearestLong.price.toPrecision(5)} (${fmtPct(l.nearestLong.at)}).` : ""}
           </p>
@@ -354,7 +354,7 @@ function LiqPanel({ row }: { row: NonNullable<ScreenerCoin["row"]> }) {
           </div>
         </>
       ) : (
-        <p className="mt-1 text-[11px] text-muted-foreground">None of the largest accounts holds a position with a liquidation price in range.</p>
+        <p className="mt-1 text-[12px] text-muted-foreground">None of the largest accounts holds a position with a liquidation price in range.</p>
       )}
     </div>
   );
@@ -378,7 +378,7 @@ function CoinSummary({ coin }: { coin: string }) {
   const said = q.error ? saidOf(q.error) : "";
   return (
     <div className="mt-3 rounded-md border border-border/70 bg-secondary/30 p-3" data-testid="screener-coin-summary">
-      <p className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-muted-foreground">
+      <p className="mb-1 flex items-center justify-between text-[11px] uppercase tracking-wider text-muted-foreground">
         <span>AI summary of the signals</span>
         {q.data && <span className="normal-case tracking-normal">from the latest scan · a reading, not advice</span>}
       </p>
@@ -472,8 +472,8 @@ export function CoinDrawer({
               {m.breakout ? " · breakout" : ""}
             </span>
           )}
-          {row?.flags[tf].candidate && <span className="rounded border border-emerald-500/60 bg-emerald-500/15 px-1 text-[10px] font-semibold uppercase text-emerald-400">Candidate</span>}
-          {row?.leverageDriven && <span className="rounded border border-amber-500/50 bg-amber-500/10 px-1 text-[10px] font-semibold uppercase text-amber-500">Leverage-driven</span>}
+          {row?.flags[tf].candidate && <span className="rounded border border-emerald-500/60 bg-emerald-500/15 px-1 text-[11px] font-semibold uppercase text-emerald-400">Candidate</span>}
+          {row?.leverageDriven && <span className="rounded border border-amber-500/50 bg-amber-500/10 px-1 text-[11px] font-semibold uppercase text-amber-500">Leverage-driven</span>}
         </div>
 
         {/* The read first: what the numbers below add up to, before any of them. */}
@@ -487,11 +487,11 @@ export function CoinDrawer({
         {d && d.price.length === 0 && <p className="mt-6 text-xs text-muted-foreground">No stored candles for this coin yet. The next run reads them.</p>}
         {d && d.price.length > 0 && (
           <>
-            <p className="mt-3 text-[10px] uppercase tracking-wider text-muted-foreground">
+            <p className="mt-3 text-[11px] uppercase tracking-wider text-muted-foreground">
               Price · {tf} · bars to {new Date(d.barsTo).toISOString().slice(11, 16)}Z
             </p>
             <PriceChart data={d.price} stop={plan?.structureStop ?? null} />
-            <p className="mt-3 text-[10px] uppercase tracking-wider text-muted-foreground">RS ratio vs {benchmarkLabel(d.benchmark)} · {tf} · volume below</p>
+            <p className="mt-3 text-[11px] uppercase tracking-wider text-muted-foreground">RS ratio vs {benchmarkLabel(d.benchmark)} · {tf} · volume below</p>
             <RatioChart data={d.ratio} invalidation={plan?.rsInvalidation ?? null} />
           </>
         )}
@@ -501,40 +501,40 @@ export function CoinDrawer({
           <div className="mt-4 rounded-md border border-border/70 p-3" data-testid="screener-exit">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-sm font-semibold">Outs, before the in</h3>
-              <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
                 risk $
                 <Input value={riskText} onChange={(e) => setRiskText(e.target.value)} inputMode="decimal" className="h-7 w-20 text-xs" data-testid="screener-risk" />
               </label>
             </div>
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">Structure stop</dt>
+                <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">Structure stop</dt>
                 <dd className="font-mono text-red-400" data-testid="screener-stop">
                   {fmtPx(plan.structureStop)}
                 </dd>
-                <dd className="text-[10px] text-muted-foreground">
+                <dd className="text-[11px] text-muted-foreground">
                   {plan.structureStop != null ? `lowest low of the last ${plan.stopCandles} ${tf} candles` : `fewer than ${d?.stopLookback ?? "N"} ${tf} candles on record`}
                 </dd>
               </div>
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">Stop distance</dt>
+                <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">Stop distance</dt>
                 <dd className="font-mono" data-testid="screener-stop-distance">
                   {plan.stopDistance != null ? `${(plan.stopDistance * 100).toFixed(2)}%` : "—"}
                 </dd>
               </div>
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">Size for ${risk}</dt>
+                <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">Size for ${risk}</dt>
                 <dd className="font-mono" data-testid="screener-size">
                   {sized.size != null ? `${sized.size.toFixed(sized.size >= 100 ? 0 : sized.size >= 1 ? 2 : 4)} ${coin}` : "—"}
                 </dd>
-                <dd className="text-[10px] text-muted-foreground">{sized.notional != null ? `≈ ${fmtUsd(sized.notional)} notional` : plan.structureStop == null ? "not enough candles" : "stop above the mark"}</dd>
+                <dd className="text-[11px] text-muted-foreground">{sized.notional != null ? `≈ ${fmtUsd(sized.notional)} notional` : plan.structureStop == null ? "not enough candles" : "stop above the mark"}</dd>
               </div>
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">RS invalidation</dt>
+                <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">RS invalidation</dt>
                 <dd className="font-mono text-amber-500" data-testid="screener-rs-invalidation">
                   {plan.rsInvalidation != null ? plan.rsInvalidation.toPrecision(5) : "—"}
                 </dd>
-                <dd className="text-[10px] text-muted-foreground">
+                <dd className="text-[11px] text-muted-foreground">
                   {plan.ratioNow != null && plan.rsInvalidation != null
                     ? plan.ratioNow > plan.rsInvalidation
                       ? `ratio now ${plan.ratioNow.toPrecision(5)}, above it; a close back under is out`
@@ -566,7 +566,7 @@ export function CoinDrawer({
               {MOMENTUM_PARTS.map(([k, name]) => {
                 const v = row.signals?.[tf]?.[k] ?? 0;
                 return (
-                  <li key={k} className="flex items-baseline justify-between gap-2 pl-3 text-[11px]">
+                  <li key={k} className="flex items-baseline justify-between gap-2 pl-3 text-[12px]">
                     <span className="text-muted-foreground">· {name}</span>
                     <span className={`font-mono ${v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-muted-foreground"}`}>{readingText(k, row, tf)}</span>
                   </li>
@@ -598,7 +598,7 @@ export function CoinDrawer({
                   : "Bullish divergence: price at a 20-period low while relative strength or RSI holds up."}
               </p>
             )}
-            {row.positioning?.read && <p className="mt-1 text-[11px] text-muted-foreground">{OI_READ[row.positioning.read]}.</p>}
+            {row.positioning?.read && <p className="mt-1 text-[12px] text-muted-foreground">{OI_READ[row.positioning.read]}.</p>}
           </div>
         )}
 
@@ -608,7 +608,7 @@ export function CoinDrawer({
 
         {/* ------------------------------ the arithmetic ------------------------------ */}
         {d?.audit && (
-          <details className="mt-3 rounded-md border border-border/50 px-3 py-2 text-[11px] text-muted-foreground" data-testid="screener-audit">
+          <details className="mt-3 rounded-md border border-border/50 px-3 py-2 text-[12px] text-muted-foreground" data-testid="screener-audit">
             <summary className="cursor-pointer select-none text-foreground/80">How the {tf} RS change was computed</summary>
             <div className="mt-1.5 space-y-0.5 font-mono">
               <p>
@@ -631,7 +631,7 @@ export function CoinDrawer({
             <Button
               size="sm"
               variant="outline"
-              className="h-7 px-2.5 text-[11px]"
+              className="h-7 px-2.5 text-[12px]"
               disabled={!coin || news.isPending}
               onClick={() => {
                 if (!coin) return;
@@ -647,12 +647,12 @@ export function CoinDrawer({
               Check news
             </Button>
           </div>
-          {!(got && got.coin === coin) && <p className="mt-1 text-[11px] text-muted-foreground">Fetched only when you ask: the links, and a 7-day read with web search when the server has an Anthropic key.</p>}
+          {!(got && got.coin === coin) && <p className="mt-1 text-[12px] text-muted-foreground">Fetched only when you ask: the links, and a 7-day read with web search when the server has an Anthropic key.</p>}
           {got && got.coin === coin && (
             <div className="mt-2 space-y-2 text-xs">
               <div className="flex flex-wrap gap-2">
                 {got.links.map((l) => (
-                  <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] hover:border-primary/40" data-testid="screener-news-link">
+                  <a key={l.url} href={l.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[12px] hover:border-primary/40" data-testid="screener-news-link">
                     {l.label} <ExternalLink className="h-3 w-3" />
                   </a>
                 ))}
@@ -667,7 +667,7 @@ export function CoinDrawer({
                 <p className="text-muted-foreground">{got.reason ?? "No read this time."}</p>
               )}
               {got.sources.length > 0 && (
-                <p className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                <p className="flex flex-wrap gap-x-2 gap-y-1 text-[12px] text-muted-foreground">
                   {got.sources.map((s) => (
                     <a key={s.url} href={s.url} target="_blank" rel="noreferrer" className="underline decoration-dotted hover:text-foreground">
                       {s.title || hostOf(s.url)}

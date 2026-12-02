@@ -118,7 +118,7 @@ export function ReviewTabBadge() {
         : "bg-secondary text-muted-foreground";
   return (
     <span
-      className={`ml-0.5 min-w-4 rounded-full px-1 text-center font-mono text-[9px] font-bold leading-4 ${tone}`}
+      className={`ml-0.5 min-w-4 rounded-full px-1 text-center font-mono text-[11px] font-bold leading-4 ${tone}`}
       title={debtSentence(debt)}
       data-testid="badge-review-debt"
     >
@@ -167,7 +167,7 @@ export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
           >
             {debtSentence(debt)}
           </p>
-          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
             {quiet
               ? "Tonight, while you still remember why. A minute a trade."
               : late && mode === "enforce" && debt.gate
@@ -179,7 +179,7 @@ export function ReviewDebtBanner({ pressure }: { pressure: ReviewPressure }) {
                   : "Yesterday's, while it is still yesterday."}
           </p>
         </div>
-        <Button asChild size="sm" variant={quiet ? "outline" : "default"} className="h-8 shrink-0 text-[11px]">
+        <Button asChild size="sm" variant={quiet ? "outline" : "default"} className="h-8 shrink-0 text-[12px]">
           <Link href={`/review/day/${target}`} data-testid="link-review-debt">
             Review {name}
           </Link>
@@ -203,7 +203,7 @@ export function ReviewGate({ pressure, what }: { pressure: ReviewPressure; what:
         <Lock className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
         <div className="min-w-0 flex-1 space-y-1">
           <h2 className="text-sm font-semibold tracking-tight">{what} are shut until the review is done</h2>
-          <p className="text-[11px] leading-snug text-muted-foreground">
+          <p className="text-[12px] leading-snug text-muted-foreground">
             You asked for this in Settings. {debtSentence(debt)} Go over them and this opens by
             itself. Logging trades and your open positions are not affected.
           </p>
@@ -228,13 +228,13 @@ export function ReviewGate({ pressure, what }: { pressure: ReviewPressure; what:
         ))}
       </ul>
       <div className="mt-3 flex items-center justify-between gap-3">
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-[11px] text-muted-foreground">
           {snoozable
             ? "Need a number in a hurry? You can look for an hour, once a day."
             : "The hour for today has been used."}
         </span>
         {snoozable && (
-          <Button size="sm" variant="ghost" className="h-7 text-[11px] text-muted-foreground" onClick={snooze} data-testid="button-review-snooze">
+          <Button size="sm" variant="ghost" className="h-7 text-[12px] text-muted-foreground" onClick={snooze} data-testid="button-review-snooze">
             Let me look for an hour
           </Button>
         )}

@@ -215,11 +215,11 @@ export function FillForm({
           {/* The ledger this fill plays against. */}
           <div className="grid grid-cols-3 gap-2 rounded-md border border-border/60 bg-secondary/30 p-2.5 text-center font-mono text-xs">
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Avg entry</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Avg entry</p>
               <p data-testid="fill-avg-entry">{num(led.avgEntry)}</p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Still on</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Still on</p>
               {/* The ledger counts coins; a USD trade reads it back in USD, at
                   the average entry — the same terms the size was given in. */}
               <p data-testid="fill-open-qty">
@@ -228,14 +228,14 @@ export function FillForm({
               </p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Banked</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Banked</p>
               <p className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-loss"}>
                 {fmtMoney(led.realizedPnL)}
               </p>
             </div>
           </div>
 
-          <div className="flex gap-1 text-[10px]" role="tablist">
+          <div className="flex gap-1 text-[11px]" role="tablist">
             {(
               [
                 ["totals", kind === "add" ? "New size & average" : "Size left & profit"],
@@ -263,7 +263,7 @@ export function FillForm({
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5">
-                    <Label className="text-[11px]">{kind === "add" ? "New total size" : "Size left"}</Label>
+                    <Label className="text-[12px]">{kind === "add" ? "New total size" : "Size left"}</Label>
                     {canSwitchUnit && (
                       <div className="flex gap-0.5">
                         {(["base", "quote"] as const).map((u) => (
@@ -272,7 +272,7 @@ export function FillForm({
                             type="button"
                             onClick={() => setFillUnit(u)}
                             aria-pressed={fillUnit === u}
-                            className={`rounded px-1 py-0.5 text-[9px] uppercase tracking-wider transition-colors ${
+                            className={`rounded px-1 py-0.5 text-[11px] uppercase tracking-wider transition-colors ${
                               fillUnit === u ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"
                             }`}
                             data-testid={`button-totals-unit-${u}`}
@@ -293,7 +293,7 @@ export function FillForm({
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-[11px]">{kind === "add" ? "New average entry" : "Profit booked ($)"}</Label>
+                  <Label className="text-[12px]">{kind === "add" ? "New average entry" : "Profit booked ($)"}</Label>
                   <Input
                     value={second}
                     onChange={(e) => setSecond(e.target.value)}
@@ -304,7 +304,7 @@ export function FillForm({
                   />
                 </div>
               </div>
-              <p className="text-[10px] leading-snug text-muted-foreground">
+              <p className="text-[11px] leading-snug text-muted-foreground">
                 {kind === "add"
                   ? "As the position panel shows it now. One add or several, it is logged as one at the price that gives that average."
                   : "The profit on the piece you took, before fees. A loss is a minus."}
@@ -312,14 +312,14 @@ export function FillForm({
                   " A USD size here is valued at your average entry. If the venue's USD figure is at the current price instead, switch to units."}
               </p>
               {fromTotals?.ok && (
-                <p className="font-mono text-[11px]" data-testid="fill-from-totals">
+                <p className="font-mono text-[12px]" data-testid="fill-from-totals">
                   = {kind === "add" ? "added" : "took"}{" "}
                   {maskIfQuote(trade.sizeUnit, num(fromTotals.qty))} {(trade.pointValue ?? 1) === 1 ? "units" : "ct"} at{" "}
                   {num(fromTotals.price)}
                 </p>
               )}
               {fromTotals && !fromTotals.ok && (
-                <p className="text-[11px] leading-snug text-amber-500" data-testid="fill-from-totals-problem">
+                <p className="text-[12px] leading-snug text-amber-500" data-testid="fill-from-totals-problem">
                   {fromTotals.problem}
                 </p>
               )}
@@ -327,7 +327,7 @@ export function FillForm({
           ) : (
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label className="text-[11px]">Price</Label>
+              <Label className="text-[12px]">Price</Label>
               <Input
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
@@ -340,7 +340,7 @@ export function FillForm({
             <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
-                  <Label className="text-[11px]">Size</Label>
+                  <Label className="text-[12px]">Size</Label>
                   {canSwitchUnit ? (
                     <div className="flex gap-0.5">
                       {(["base", "quote"] as const).map((u) => (
@@ -350,7 +350,7 @@ export function FillForm({
                           onClick={() => setFillUnit(u)}
                           data-testid={`button-fill-unit-${u}`}
                           aria-pressed={fillUnit === u}
-                          className={`rounded px-1 py-0.5 text-[9px] uppercase tracking-wider transition-colors ${
+                          className={`rounded px-1 py-0.5 text-[11px] uppercase tracking-wider transition-colors ${
                             fillUnit === u
                               ? "bg-primary/15 text-primary"
                               : "text-muted-foreground hover:text-foreground"
@@ -361,7 +361,7 @@ export function FillForm({
                       ))}
                     </div>
                   ) : (
-                    <span className="text-[11px] text-muted-foreground">(ct)</span>
+                    <span className="text-[12px] text-muted-foreground">(ct)</span>
                   )}
                 </div>
                 {sizeHintShown != null && (
@@ -370,7 +370,7 @@ export function FillForm({
                     onClick={() => setSize(String(sizeHintShown))}
                     title="Equal split of what's still on across the remaining TPs"
                     data-testid="button-apply-split"
-                    className="rounded px-1 font-mono text-[10px] leading-tight text-primary transition-colors hover:bg-primary/10"
+                    className="rounded px-1 font-mono text-[11px] leading-tight text-primary transition-colors hover:bg-primary/10"
                   >
                     even → {maskIfQuote(trade.sizeUnit, String(sizeHintShown))}
                   </button>
@@ -390,17 +390,17 @@ export function FillForm({
           )}
 
           {mode === "fill" && fillUnit !== tradeUnit && effSize != null && (
-            <p className="font-mono text-[10px] text-muted-foreground" data-testid="fill-converted">
+            <p className="font-mono text-[11px] text-muted-foreground" data-testid="fill-converted">
               = {maskIfQuote(tradeUnit, num(effSize))} {tradeUnit === "quote" ? "USD" : "units"} at this price
             </p>
           )}
           {problem && (
-            <p className="text-[11px] leading-snug text-amber-500" data-testid="fill-problem">
+            <p className="text-[12px] leading-snug text-amber-500" data-testid="fill-problem">
               {problem}
             </p>
           )}
           {preview != null && (
-            <p className="font-mono text-[11px]" data-testid="fill-preview">
+            <p className="font-mono text-[12px]" data-testid="fill-preview">
               This banks{" "}
               <span className={preview >= 0 ? "text-emerald-400" : "text-loss"}>
                 {fmtMoney(preview)}
@@ -416,7 +416,7 @@ export function FillForm({
             testId="input-fill-time"
           />
           {timeWarning && (
-            <p className="text-[11px] leading-snug text-amber-500" data-testid="fill-time-warning">
+            <p className="text-[12px] leading-snug text-amber-500" data-testid="fill-time-warning">
               {timeWarning} Saved anyway if that is right — only the order against the other
               fills changes the numbers.
             </p>

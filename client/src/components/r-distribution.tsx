@@ -91,7 +91,7 @@ export function RDistributionChart({ d }: { d: RDistribution }) {
         {bins.map((b, i) => (
           <span
             key={b.label}
-            className={`shrink-0 text-center font-mono text-[9px] ${
+            className={`shrink-0 text-center font-mono text-[11px] ${
               hover === i ? "text-foreground" : "text-muted-foreground/70"
             }`}
             style={{ width: `${100 / bins.length}%` }}
@@ -104,7 +104,7 @@ export function RDistributionChart({ d }: { d: RDistribution }) {
 
       {h && (
         <div
-          className="pointer-events-none absolute top-0 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11px] shadow-md"
+          className="pointer-events-none absolute top-0 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[12px] shadow-md"
           style={{
             left: `${((hover! + 0.5) / bins.length) * 100}%`,
             transform:

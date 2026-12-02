@@ -68,7 +68,7 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
         <h3 className="text-sm font-semibold">Idea vs management</h3>
         {ref.review && (
           <span
-            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
               ref.review.verdict === "helped" ? "bg-emerald-500/15 text-emerald-400" : ref.review.verdict === "hurt" ? "bg-red-500/15 text-red-400" : "bg-secondary text-muted-foreground"
             }`}
             data-testid="badge-management-verdict"
@@ -76,7 +76,7 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
             management {ref.review.verdict}
           </span>
         )}
-        {!touched && <span className="text-[10px] text-muted-foreground">set and forget so far</span>}
+        {!touched && <span className="text-[11px] text-muted-foreground">set and forget so far</span>}
       </div>
 
       {/* The three numbers. */}
@@ -85,17 +85,17 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
         <Stat label={closed ? "As managed" : "Open now"} value={closed ? fmtR(actualR) : "running"} money={actualDollars} tone={actualR == null ? "" : actualR >= 0 ? "text-emerald-400" : "text-red-400"} testId="stat-actual-r" />
         <Stat label="Management" value={fmtR(delta)} money={deltaDollars} tone={delta == null ? "" : Math.abs(delta) < 0.1 ? "text-muted-foreground" : delta > 0 ? "text-emerald-400" : "text-red-400"} testId="stat-delta-r" />
       </div>
-      <p className="mt-2 text-[11px] leading-snug text-muted-foreground" data-testid="text-plan-line">
+      <p className="mt-2 text-[12px] leading-snug text-muted-foreground" data-testid="text-plan-line">
         {planLine}
         {exitR != null && closed && ` You left at ${fmtR(exitR)} on the original risk.`}
       </p>
 
       {/* The timeline. */}
-      <ol className="mt-3 space-y-1 border-l border-border/60 pl-3 text-[11px]" data-testid="list-management-timeline">
+      <ol className="mt-3 space-y-1 border-l border-border/60 pl-3 text-[12px]" data-testid="list-management-timeline">
         {rows.map((r, i) => (
           <li key={i} className="relative">
             <span className={`absolute -left-[15px] top-1.5 h-1.5 w-1.5 rounded-full ${dot(r.kind)}`} />
-            <span className="mr-2 font-mono text-[10px] text-muted-foreground">{when(r.at)}</span>
+            <span className="mr-2 font-mono text-[11px] text-muted-foreground">{when(r.at)}</span>
             <span className={r.kind === "plan-hit" ? "text-amber-400" : r.kind === "exit" ? "font-medium" : ""}>{r.text}</span>
           </li>
         ))}
@@ -104,14 +104,14 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
       {/* The read. */}
       {ref.review ? (
         <div className="mt-3 rounded-md border border-border/60 bg-background/40 p-2.5" data-testid="text-management-review">
-          <p className="text-[11px] leading-snug">{ref.review.summary}</p>
-          {ref.review.lesson && <p className="mt-1 text-[11px] leading-snug text-sky-300">Next time: {ref.review.lesson}</p>}
-          <p className="mt-1 text-[10px] text-muted-foreground">
+          <p className="text-[12px] leading-snug">{ref.review.summary}</p>
+          {ref.review.lesson && <p className="mt-1 text-[12px] leading-snug text-sky-300">Next time: {ref.review.lesson}</p>}
+          <p className="mt-1 text-[11px] text-muted-foreground">
             read {when(ref.review.at)} · plan {ref.review.basis.planVerdict ?? "unknown"} · {num(idea.qty)} at {num(idea.entry)}
           </p>
         </div>
       ) : closed ? (
-        <p className="mt-3 text-[10px] text-muted-foreground" data-testid="text-management-unreviewed">
+        <p className="mt-3 text-[11px] text-muted-foreground" data-testid="text-management-unreviewed">
           {plan.verdict ? "The read on this management is on its way." : "Waiting for the tape to reach one of the original levels before the management is read."}
         </p>
       ) : null}
@@ -119,7 +119,7 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
         <Button
           size="sm"
           variant="ghost"
-          className="mt-2 h-7 px-2 text-[11px] text-muted-foreground"
+          className="mt-2 h-7 px-2 text-[12px] text-muted-foreground"
           disabled={review.isPending}
           onClick={() =>
             review
@@ -140,12 +140,12 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
 function Stat({ label, value, money, tone, testId }: { label: string; value: string; money?: number | null; tone: string; testId: string }) {
   return (
     <div className="rounded-md bg-background/40 px-2 py-1.5">
-      <div className="text-[9px] uppercase tracking-wider text-muted-foreground">{label}</div>
+      <div className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className={`font-mono text-sm font-semibold ${tone}`} data-testid={testId}>
         {value}
       </div>
       {/* The same figure in money, under it: what it was in the account's own currency. */}
-      <div className={`font-mono text-[11px] ${money == null ? "text-muted-foreground/60" : tone || "text-muted-foreground"}`} data-testid={`${testId}-dollars`}>
+      <div className={`font-mono text-[12px] ${money == null ? "text-muted-foreground/60" : tone || "text-muted-foreground"}`} data-testid={`${testId}-dollars`}>
         {money == null ? "—" : fmtMoney(money)}
       </div>
     </div>

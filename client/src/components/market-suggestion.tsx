@@ -111,7 +111,7 @@ export function MarketSuggestion({
         <DialogTitle className="flex items-center gap-2 text-sm">
           The market says this trade went further
         </DialogTitle>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-[12px] text-muted-foreground">
           Read back from {trade.symbol}'s own candles. Nothing has been changed — these are
           offered because they are further than what you recorded, and only ever further:
           a reading that fell short of yours would more likely be a coarser chart than a
@@ -135,13 +135,13 @@ export function MarketSuggestion({
                 }`}
                 data-testid={`suggestion-${c.field}`}
               >
-                <span className="min-w-[11rem] text-[11px]">{LABEL[c.field]}</span>
+                <span className="min-w-[11rem] text-[12px]">{LABEL[c.field]}</span>
                 <span className="font-mono text-muted-foreground line-through">{num(c.from)}</span>
                 <ArrowRight className="h-3 w-3 text-muted-foreground" />
                 <span className="font-mono font-semibold text-foreground">{num(c.to)}</span>
                 <button
                   type="button"
-                  className="ml-auto text-[10px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  className="ml-auto text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                   onClick={() => setDropped((p) => ({ ...p, [c.field]: !p[c.field] }))}
                   data-testid={`button-drop-${c.field}`}
                 >
@@ -155,7 +155,7 @@ export function MarketSuggestion({
         {/* What it comes to. R is the unit the journal is kept in, so this is
             the line that says whether the change matters. */}
         {before.mfeR != null && after.mfeR != null && before.mfeR !== after.mfeR && (
-          <p className="text-[11px]" data-testid="suggestion-r">
+          <p className="text-[12px]" data-testid="suggestion-r">
             Best reach goes from{" "}
             <span className="font-mono text-muted-foreground">{fmtR(before.mfeR)}</span> to{" "}
             <span className="font-mono text-emerald-400">{fmtR(after.mfeR)}</span>.

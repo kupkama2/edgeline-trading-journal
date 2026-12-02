@@ -20,7 +20,7 @@ export function GateTradeLine({ trade, onOpen }: { trade: TradeWithTags; onOpen?
   const long = trade.direction === "long";
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid={`gate-trade-${trade.id}`}>
-      <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold uppercase ${long ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{trade.direction}</span>
+      <span className={`rounded px-1.5 py-0.5 font-mono text-[12px] font-bold uppercase ${long ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{trade.direction}</span>
       <span className="text-base font-bold tracking-tight">{trade.symbol}</span>
       <span className="font-mono text-xs text-foreground/90">
         {num(trade.size)} @ {num(trade.entryPrice)}
@@ -33,11 +33,11 @@ export function GateTradeLine({ trade, onOpen }: { trade: TradeWithTags; onOpen?
           </>
         )}
       </span>
-      <span className="text-[11px] text-muted-foreground">
+      <span className="text-[12px] text-muted-foreground">
         {trade.account} · {agoLabel(trade.entryTime)}
       </span>
       {onOpen && (
-        <Button size="sm" variant="outline" className="ml-auto h-7 px-2.5 text-[11px]" onClick={onOpen} data-testid={`gate-open-${trade.id}`}>
+        <Button size="sm" variant="outline" className="ml-auto h-7 px-2.5 text-[12px]" onClick={onOpen} data-testid={`gate-open-${trade.id}`}>
           Open trade
         </Button>
       )}
@@ -61,9 +61,9 @@ export function GateRecordCard({ trade }: { trade: TradeWithTags }) {
       <details>
         <summary className="flex cursor-pointer select-none flex-wrap items-baseline justify-between gap-2 [&::-webkit-details-marker]:hidden">
           <span className="text-sm font-semibold tracking-tight">
-            The gate <span className="ml-1 text-[11px] font-normal text-muted-foreground">{g.signal ? "marked" : "asked"} {where}, {new Date(g.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+            The gate <span className="ml-1 text-[12px] font-normal text-muted-foreground">{g.signal ? "marked" : "asked"} {where}, {new Date(g.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
           </span>
-          <span className={`font-mono text-[10px] uppercase tracking-wider ${g.signal ? "text-sky-400" : reds.length ? "text-red-400" : "text-emerald-400"}`} data-testid="text-gate-verdict">
+          <span className={`font-mono text-[11px] uppercase tracking-wider ${g.signal ? "text-sky-400" : reds.length ? "text-red-400" : "text-emerald-400"}`} data-testid="text-gate-verdict">
             {g.signal ? `signal · ${g.signal.from}${reds.length ? ` · ${reds.length} red` : ""}` : g.skipped ? "skipped · counts as red" : reds.length ? `${reds.length} red` : "green"}
           </span>
         </summary>
@@ -80,7 +80,7 @@ export function GateRecordCard({ trade }: { trade: TradeWithTags }) {
             return (
               <li key={q.id} className="flex items-baseline justify-between gap-3 py-1" data-testid={`gate-record-${q.id}`}>
                 <span className="text-foreground/90">{q.text}</span>
-                <span className={`font-mono text-[11px] font-semibold uppercase ${a == null ? "text-muted-foreground" : red ? "text-red-400" : "text-emerald-400"}`}>{a ?? "—"}</span>
+                <span className={`font-mono text-[12px] font-semibold uppercase ${a == null ? "text-muted-foreground" : red ? "text-red-400" : "text-emerald-400"}`}>{a ?? "—"}</span>
               </li>
             );
           })}
@@ -195,7 +195,7 @@ export function TrackedGateBanner({ trades }: { trades: TradeWithTags[] }) {
   };
   return (
     <Card className="border-amber-500/50 bg-card p-3" data-testid="tracked-gate">
-      <p className="mb-1 text-[11px] text-amber-500">
+      <p className="mb-1 text-[12px] text-amber-500">
         New position seen on the venue{open.length > 1 ? ` · ${open.length - 1} more waiting behind it` : ""}.
       </p>
       <div className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5">
@@ -230,30 +230,30 @@ export function GateStatsCard({ trades }: { trades: TradeWithTags[] }) {
   return (
     <Card className="border-card-border bg-card p-4 sm:p-5" data-testid="card-gate-stats">
       <h2 className="text-sm font-semibold">The pre-trade gate</h2>
-      <p className="mt-0.5 text-[11px] text-muted-foreground">Trades that went in green against trades that went in red. The number that changes behaviour is the question that goes red most.</p>
+      <p className="mt-0.5 text-[12px] text-muted-foreground">Trades that went in green against trades that went in red. The number that changes behaviour is the question that goes red most.</p>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <div className="rounded-md bg-secondary/40 p-2.5">
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">All green</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">All green</p>
           <p className="font-mono text-lg text-emerald-400" data-testid="text-gate-passed">{fmtR(report.passed.avgR)}</p>
-          <p className="text-[10px] text-muted-foreground">{report.passed.n} {report.passed.n === 1 ? "trade" : "trades"} · average R</p>
+          <p className="text-[11px] text-muted-foreground">{report.passed.n} {report.passed.n === 1 ? "trade" : "trades"} · average R</p>
         </div>
         <div className="rounded-md bg-secondary/40 p-2.5">
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">With a red answer</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">With a red answer</p>
           <p className="font-mono text-lg text-red-400" data-testid="text-gate-failed">{fmtR(report.failed.avgR)}</p>
-          <p className="text-[10px] text-muted-foreground">{report.failed.n} {report.failed.n === 1 ? "trade" : "trades"} · average R</p>
+          <p className="text-[11px] text-muted-foreground">{report.failed.n} {report.failed.n === 1 ? "trade" : "trades"} · average R</p>
         </div>
         <div className="rounded-md bg-secondary/40 p-2.5">
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Never asked</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Never asked</p>
           <p className="font-mono text-lg text-muted-foreground">{report.unanswered}</p>
-          <p className="text-[10px] text-muted-foreground">closed without a gate</p>
+          <p className="text-[11px] text-muted-foreground">closed without a gate</p>
         </div>
       </div>
       {report.signals.n > 0 && (
         <div className="mt-3 rounded-md bg-secondary/40 p-2.5" data-testid="gate-signals">
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">From a signal</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">From a signal</p>
           <p className="font-mono text-lg text-sky-400" data-testid="text-gate-signals">{fmtR(report.signals.avgR)}</p>
-          <p className="text-[10px] text-muted-foreground">{report.signals.n} {report.signals.n === 1 ? "trade" : "trades"} · average R{report.signals.measured < report.signals.n ? ` of the ${report.signals.measured} with a stop` : ""} · not counted as green or red</p>
-          <ul className="mt-1.5 space-y-0.5 text-[11px]">
+          <p className="text-[11px] text-muted-foreground">{report.signals.n} {report.signals.n === 1 ? "trade" : "trades"} · average R{report.signals.measured < report.signals.n ? ` of the ${report.signals.measured} with a stop` : ""} · not counted as green or red</p>
+          <ul className="mt-1.5 space-y-0.5 text-[12px]">
             {report.signals.from.slice(0, 6).map((x) => (
               <li key={x.name} className="flex items-baseline justify-between gap-3">
                 <span className="truncate text-foreground/90">{x.name}</span>
@@ -264,7 +264,7 @@ export function GateStatsCard({ trades }: { trades: TradeWithTags[] }) {
         </div>
       )}
       {report.red.length > 0 && (
-        <ul className="mt-3 space-y-1 text-[11px]" data-testid="list-gate-red">
+        <ul className="mt-3 space-y-1 text-[12px]" data-testid="list-gate-red">
           {report.red.slice(0, 4).map((r) => (
             <li key={r.id} className="flex items-baseline gap-2">
               <span className="font-mono text-red-400">{r.n}×</span>
@@ -311,7 +311,7 @@ export function GateSettingsCard() {
     <button
       type="button"
       onClick={() => edit({ [k]: !g[k] } as Partial<GateSettings>)}
-      className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${g[k] ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+      className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${g[k] ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
       title={says}
       data-testid={`button-gate-${k}`}
     >
@@ -323,7 +323,7 @@ export function GateSettingsCard() {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold">Pre-trade gate</h2>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">The questions before every entry. Any red answer, no trade. Where it stands:</p>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">The questions before every entry. Any red answer, no trade. Where it stands:</p>
         </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -335,33 +335,33 @@ export function GateSettingsCard() {
         {g.questions.map((q, i) => (
           <li key={i} className="rounded-md border border-border/60 p-2" data-testid={`gate-edit-${i}`}>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="w-4 text-right font-mono text-[10px] text-muted-foreground">{i + 1}</span>
+              <span className="w-4 text-right font-mono text-[11px] text-muted-foreground">{i + 1}</span>
               <Input value={q.text} onChange={(e) => editQ(i, { text: e.target.value })} className="h-7 min-w-[12rem] flex-1 text-xs" data-testid={`input-gate-text-${i}`} />
-              <span className="text-[10px] text-muted-foreground">green on</span>
-              <button type="button" onClick={() => editQ(i, { good: q.good === "yes" ? "no" : "yes" })} className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${q.good === "yes" ? "border-emerald-500/50 text-emerald-400" : "border-red-500/50 text-red-400"}`} data-testid={`button-gate-good-${i}`}>
+              <span className="text-[11px] text-muted-foreground">green on</span>
+              <button type="button" onClick={() => editQ(i, { good: q.good === "yes" ? "no" : "yes" })} className={`rounded-md border px-2 py-0.5 font-mono text-[11px] ${q.good === "yes" ? "border-emerald-500/50 text-emerald-400" : "border-red-500/50 text-red-400"}`} data-testid={`button-gate-good-${i}`}>
                 {q.good === "yes" ? "Yes" : "No"}
               </button>
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-[10px] text-muted-foreground" onClick={() => edit({ questions: g.questions.filter((_, j) => j !== i) })} data-testid={`button-gate-remove-${i}`}>
+              <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={() => edit({ questions: g.questions.filter((_, j) => j !== i) })} data-testid={`button-gate-remove-${i}`}>
                 remove
               </Button>
             </div>
-            <Input value={q.hint ?? ""} onChange={(e) => editQ(i, { hint: e.target.value })} placeholder="a line under it, if the right answer needs saying" className="mt-1 h-7 text-[11px]" data-testid={`input-gate-hint-${i}`} />
+            <Input value={q.hint ?? ""} onChange={(e) => editQ(i, { hint: e.target.value })} placeholder="a line under it, if the right answer needs saying" className="mt-1 h-7 text-[12px]" data-testid={`input-gate-hint-${i}`} />
           </li>
         ))}
       </ol>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => edit({ questions: [...g.questions, { id: "", text: "", good: "yes" }] })} data-testid="button-gate-add">
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => edit({ questions: [...g.questions, { id: "", text: "", good: "yes" }] })} data-testid="button-gate-add">
           + question
         </Button>
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={() => edit({ questions: DEFAULT_GATE_QUESTIONS })} data-testid="button-gate-defaults">
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px] text-muted-foreground" onClick={() => edit({ questions: DEFAULT_GATE_QUESTIONS })} data-testid="button-gate-defaults">
           the defaults
         </Button>
         {draft && (
           <span className="ml-auto flex gap-1">
-            <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setDraft(null)} data-testid="button-gate-cancel">
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => setDraft(null)} data-testid="button-gate-cancel">
               Cancel
             </Button>
-            <Button size="sm" className="h-7 px-3 text-[11px]" onClick={save} disabled={set.isPending} data-testid="button-gate-save">
+            <Button size="sm" className="h-7 px-3 text-[12px]" onClick={save} disabled={set.isPending} data-testid="button-gate-save">
               Save
             </Button>
           </span>

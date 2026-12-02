@@ -85,7 +85,7 @@ export default function DailyReview() {
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <span className="min-w-40 text-center font-mono text-[11px]" data-testid="text-day-label">
+          <span className="min-w-40 text-center font-mono text-[12px]" data-testid="text-day-label">
             {p.label}
           </span>
           <Button
@@ -123,14 +123,14 @@ export default function DailyReview() {
             ))}
           </div>
           {p.done && p.trades.length > 0 && (
-            <span className="flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+            <span className="flex items-center gap-1 text-[12px] font-semibold text-emerald-400">
               <Check className="h-3.5 w-3.5" /> done
             </span>
           )}
           {p.done && nextOwed && (
             <Button
               size="sm"
-              className="h-7 shrink-0 text-[11px]"
+              className="h-7 shrink-0 text-[12px]"
               onClick={() => navigate(`/review/day/${nextOwed.key}`)}
               data-testid="button-next-owed-day"
             >
@@ -142,7 +142,7 @@ export default function DailyReview() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 shrink-0 text-[11px] text-muted-foreground"
+            className="h-7 shrink-0 text-[12px] text-muted-foreground"
             onClick={() => navigate(`/review/${weekKey(day)}`)}
             data-testid="button-to-week"
           >
@@ -150,7 +150,7 @@ export default function DailyReview() {
           </Button>
         </div>
         {!p.done && (
-          <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-2 text-[12px] leading-snug text-muted-foreground">
             Say what you see now that you could not see then, and how it was traded. A trade
             with nothing to add is still worth marking — going over it is the point.
           </p>

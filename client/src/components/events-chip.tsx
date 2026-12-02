@@ -111,7 +111,7 @@ export function EventsChip() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[10px] after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] xl:px-2 ${soon ? "border-amber-500/60 bg-amber-500/10 text-amber-500" : today.length ? "border-sky-500/40 text-sky-400" : "border-border text-muted-foreground"}`}
+          className={`relative flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[11px] after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] xl:px-2 ${soon ? "border-amber-500/60 bg-amber-500/10 text-amber-500" : today.length ? "border-sky-500/40 text-sky-400" : "border-border text-muted-foreground"}`}
           title={next ? `Next: ${next.title} at ${hm(next.at)}, in ${left(new Date(next.at).getTime() - now)}` : today.length ? "Today's events are done" : "No events today. Click for the week."}
           aria-label="Macro releases and large earnings this week"
           data-testid="events-chip"
@@ -134,9 +134,9 @@ export function EventsChip() {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 p-3 text-xs" data-testid="events-list">
         <p className="font-semibold">This week</p>
-        <p className="text-[10px] text-muted-foreground">US releases of high impact and earnings over $200B, your time. Alerts the morning of, and an hour before.</p>
+        <p className="text-[11px] text-muted-foreground">US releases of high impact and earnings over $200B, your time. Alerts the morning of, and an hour before.</p>
         {canNotify && (
-          <Button size="sm" variant="outline" className="mt-2 h-7 w-full text-[11px]" onClick={() => void Notification.requestPermission()} data-testid="events-allow">
+          <Button size="sm" variant="outline" className="mt-2 h-7 w-full text-[12px]" onClick={() => void Notification.requestPermission()} data-testid="events-allow">
             Allow desktop alerts
           </Button>
         )}
@@ -144,7 +144,7 @@ export function EventsChip() {
           {byDay.length === 0 && <p className="text-muted-foreground">Nothing ahead in the calendar.</p>}
           {byDay.map(([day, list]) => (
             <div key={day}>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{day}</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{day}</p>
               <ul className="mt-0.5 space-y-0.5">
                 {list.map((e) => (
                   <li key={e.id} className="flex items-baseline gap-2">
@@ -161,7 +161,7 @@ export function EventsChip() {
           ))}
         </div>
         {(q.data.status.macro.error || q.data.status.earnings.error) && (
-          <p className="mt-2 text-[10px] text-amber-500">
+          <p className="mt-2 text-[11px] text-amber-500">
             {q.data.status.macro.error ? `Macro feed: ${q.data.status.macro.error}. ` : ""}
             {q.data.status.earnings.error ? `Earnings: ${q.data.status.earnings.error}.` : ""}
           </p>

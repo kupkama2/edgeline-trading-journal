@@ -234,27 +234,27 @@ export function ReviewRow({
         </button>
         <StyleChip styleId={t.styleId} />
         {t.scalp && (
-          <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-400">
+          <Badge variant="outline" className="border-amber-500/40 text-[11px] text-amber-400">
             <Zap className="mr-1 h-3 w-3" />
             scalp
           </Badge>
         )}
         {miss && (
-          <Badge variant="outline" className="border-sky-500/40 text-[10px] text-sky-400">
+          <Badge variant="outline" className="border-sky-500/40 text-[11px] text-sky-400">
             <EyeOff className="mr-1 h-3 w-3" />
             didn't take
           </Badge>
         )}
         {!t.scalp && !miss && t.exitReason && (
-          <Badge variant="outline" className="text-[10px] capitalize">
+          <Badge variant="outline" className="text-[11px] capitalize">
             {EXIT_REASON_LABELS[t.exitReason]}
           </Badge>
         )}
-        <span className="text-[10px] text-muted-foreground">{when}</span>
+        <span className="text-[11px] text-muted-foreground">{when}</span>
 
         <span className="ml-auto flex items-center gap-2 font-mono text-sm">
           {miss ? (
-            <span className="text-[11px] text-muted-foreground" data-testid={`review-miss-r-${t.id}`}>
+            <span className="text-[12px] text-muted-foreground" data-testid={`review-miss-r-${t.id}`}>
               {plannedR != null ? (
                 <>
                   planned <span className="font-semibold text-sky-400">{plannedR.toFixed(2)}R</span>
@@ -301,7 +301,7 @@ export function ReviewRow({
           <button
             type="button"
             onClick={() => setShowChart((v) => !v)}
-            className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+            className="flex items-center gap-1 text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
             aria-expanded={showChart}
             data-testid={`button-review-chart-${t.id}`}
           >
@@ -332,7 +332,7 @@ export function ReviewRow({
           type="button"
           size="sm"
           variant={now.wellTraded ? "default" : "outline"}
-          className={`h-7 text-[11px] ${now.wellTraded ? "" : "text-muted-foreground"}`}
+          className={`h-7 text-[12px] ${now.wellTraded ? "" : "text-muted-foreground"}`}
           onClick={() => verdict("wellTraded")}
           aria-pressed={Boolean(now.wellTraded)}
           data-testid={`button-review-well-${t.id}`}
@@ -344,7 +344,7 @@ export function ReviewRow({
           type="button"
           size="sm"
           variant="outline"
-          className={`h-7 text-[11px] ${
+          className={`h-7 text-[12px] ${
             now.tradedPoorly ? "border-orange-500/60 bg-orange-500/10 text-orange-400" : "text-muted-foreground"
           }`}
           onClick={() => verdict("tradedPoorly")}
@@ -358,7 +358,7 @@ export function ReviewRow({
           type="button"
           size="sm"
           variant={now.tilt ? "destructive" : "outline"}
-          className={`h-7 text-[11px] ${now.tilt ? "" : "text-muted-foreground"}`}
+          className={`h-7 text-[12px] ${now.tilt ? "" : "text-muted-foreground"}`}
           onClick={() => verdict("tilt")}
           aria-pressed={Boolean(now.tilt)}
           data-testid={`button-review-tilt-${t.id}`}
@@ -375,7 +375,7 @@ export function ReviewRow({
             type="button"
             size="sm"
             variant="ghost"
-            className="h-7 text-[11px] text-muted-foreground"
+            className="h-7 text-[12px] text-muted-foreground"
             onClick={() => setResolving(true)}
             data-testid={`button-review-unfilled-${t.id}`}
           >
@@ -387,7 +387,7 @@ export function ReviewRow({
           type="button"
           size="sm"
           variant="ghost"
-          className="h-7 text-[11px] text-muted-foreground"
+          className="h-7 text-[12px] text-muted-foreground"
           disabled={reading || note.trim() === ""}
           onClick={() => void readIt()}
           title="Read the note into the demons, the grades and the exit reason"
@@ -401,7 +401,7 @@ export function ReviewRow({
           Read the note
         </Button>
         {read && (
-          <span className="text-[10px] text-muted-foreground" data-testid={`review-read-${t.id}`}>
+          <span className="text-[11px] text-muted-foreground" data-testid={`review-read-${t.id}`}>
             {read}
           </span>
         )}
@@ -430,7 +430,7 @@ export function ReviewRow({
           type="button"
           size="sm"
           variant={done ? "outline" : "default"}
-          className="h-9 shrink-0 text-[11px]"
+          className="h-9 shrink-0 text-[12px]"
           onClick={() => void mark()}
           data-testid={`button-review-${t.id}`}
         >

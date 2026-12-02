@@ -92,7 +92,7 @@ export function LevelLabel({
        only if the labels above them are one height. See LABEL_ROW. */
     <div className="flex h-5 items-center justify-between gap-2">
       <span
-        className={`flex items-center gap-1 text-[10px] uppercase tracking-wider ${l.text}`}
+        className={`flex items-center gap-1 text-[11px] uppercase tracking-wider ${l.text}`}
         data-testid={`level-label-${kind}`}
       >
         <Icon className="h-3 w-3" />
@@ -233,7 +233,7 @@ export function LevelLadder({
         ))}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
         {!bare &&
           marks.map((m) => (
             <span key={`${m.kind}-${m.price}-t`} className={`flex items-center gap-1 ${LEVEL[m.kind].text}`}>
@@ -329,7 +329,7 @@ export function PathBands({
     return (
       <div className="space-y-1" data-testid={`path-band-${key}`}>
         <div className="flex items-center gap-2">
-          <span className="w-24 shrink-0 text-[10px] uppercase leading-tight tracking-wider text-muted-foreground">
+          <span className="w-24 shrink-0 text-[11px] uppercase leading-tight tracking-wider text-muted-foreground">
             {label}
           </span>
           <div className="relative h-4 flex-1">
@@ -358,7 +358,7 @@ export function PathBands({
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 pl-[6.5rem] text-[10px]">
+        <div className="flex flex-wrap items-center gap-x-3 pl-[6.5rem] text-[11px]">
           {values.length > 1 && (
             <span className={LEVEL[kinds.bad].text}>
               {LEVEL[kinds.bad].label} <span className="font-mono">{num(bad)}</span>

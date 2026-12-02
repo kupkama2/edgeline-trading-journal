@@ -30,7 +30,7 @@ export function EdgeCard({ trades }: { trades: TradeWithTags[] }) {
     return (
       <Card className="border-card-border bg-card p-4" data-testid="card-management-edge">
         <Heading />
-        <p className="text-[11px] leading-snug text-muted-foreground" data-testid="edge-empty">
+        <p className="text-[12px] leading-snug text-muted-foreground" data-testid="edge-empty">
           Nothing measurable yet. This compares what you made against what the untouched plan
           would have made, so it needs trades where you have answered — or the feed has settled
           — whether the target or the stop came first.
@@ -45,7 +45,7 @@ export function EdgeCard({ trades }: { trades: TradeWithTags[] }) {
       <Heading />
 
       {sentence && (
-        <p className="mb-3 text-[11px] leading-snug text-foreground/90" data-testid="edge-sentence">
+        <p className="mb-3 text-[12px] leading-snug text-foreground/90" data-testid="edge-sentence">
           {sentence}
         </p>
       )}
@@ -66,7 +66,7 @@ export function EdgeCard({ trades }: { trades: TradeWithTags[] }) {
       </div>
 
       {e.neutral.length > 0 && (
-        <p className="mt-3 border-t border-border/60 pt-2 text-[10px] text-muted-foreground">
+        <p className="mt-3 border-t border-border/60 pt-2 text-[11px] text-muted-foreground">
           {e.neutral.map((b) => `${b.trades} ${b.label.toLowerCase()}`).join(" · ")} — the plan and
           the outcome agreed, so managing changed nothing either way.
         </p>
@@ -75,7 +75,7 @@ export function EdgeCard({ trades }: { trades: TradeWithTags[] }) {
       {/* The sample, stated. A decomposition over eleven trades and one over
           two hundred read identically on a card and mean completely different
           things. */}
-      <p className="mt-2 text-[10px] leading-snug text-muted-foreground" data-testid="edge-sample">
+      <p className="mt-2 text-[11px] leading-snug text-muted-foreground" data-testid="edge-sample">
         Over {e.measured} measured {e.measured === 1 ? "trade" : "trades"}, management is{" "}
         <span className={e.totalR >= 0 ? "text-emerald-400" : "text-loss"} data-testid="edge-total">
           {e.totalR > 0 ? "+" : ""}
@@ -87,7 +87,7 @@ export function EdgeCard({ trades }: { trades: TradeWithTags[] }) {
           ` ${e.unmeasured} more closed ${e.unmeasured === 1 ? "trade has" : "trades have"} no plan outcome yet and are left out.`}
       </p>
       {term.measured > 0 && (
-        <p className="mt-1 text-[10px] leading-snug text-muted-foreground" data-testid="edge-terminal">
+        <p className="mt-1 text-[11px] leading-snug text-muted-foreground" data-testid="edge-terminal">
           From the terminal alone, where every move was logged as it was made: {term.measured} measured, management{" "}
           <span className={term.totalR >= 0 ? "text-emerald-400" : "text-loss"}>
             {term.totalR > 0 ? "+" : ""}
@@ -107,7 +107,7 @@ function Heading() {
         <Scale className="h-4 w-4 text-muted-foreground" />
         Where your management edge comes from
       </h2>
-      <p className="mt-0.5 text-[11px] text-muted-foreground">
+      <p className="mt-0.5 text-[12px] text-muted-foreground">
         Every trade you managed against what the untouched plan would have done, filed by what
         you actually did. Gains and leaks kept apart on purpose: a net figure lets the bigger
         habit hide the one worth fixing.
@@ -129,9 +129,9 @@ function Column({
 }) {
   return (
     <div>
-      <p className="mb-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">{title}</p>
+      <p className="mb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">{title}</p>
       {buckets.length === 0 ? (
-        <p className="text-[11px] leading-snug text-muted-foreground">{empty}</p>
+        <p className="text-[12px] leading-snug text-muted-foreground">{empty}</p>
       ) : (
         // Capped rather than full-bleed: on a wide screen an uncapped row
         // strands the R figure half a card away from the label it belongs to,
@@ -140,7 +140,7 @@ function Column({
           {buckets.map((b) => (
             <li key={b.id} data-testid={`edge-bucket-${b.id}`}>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[11px] font-medium">{b.label}</span>
+                <span className="text-[12px] font-medium">{b.label}</span>
                 <span
                   className={`shrink-0 font-mono text-xs font-semibold ${
                     b.kind === "edge" ? "text-emerald-400" : "text-loss"
@@ -153,7 +153,7 @@ function Column({
                   </span>
                 </span>
               </div>
-              <p className="text-[10px] leading-snug text-muted-foreground">
+              <p className="text-[11px] leading-snug text-muted-foreground">
                 {b.hint} ·{" "}
                 {/* Every count opens the trades behind it: a number you cannot
                     check is a number you end up arguing with. */}

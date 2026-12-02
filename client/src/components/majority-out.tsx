@@ -26,7 +26,7 @@ export function MajorityOutButton({
       type="button"
       variant="outline"
       size="sm"
-      className={compact ? "h-6 px-1.5 text-[10px]" : "h-8 text-[11px]"}
+      className={compact ? "h-6 px-1.5 text-[11px]" : "h-8 text-[12px]"}
       disabled={update.isPending}
       onClick={(e) => {
         e.stopPropagation();

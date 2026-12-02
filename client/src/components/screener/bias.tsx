@@ -27,7 +27,7 @@ function Tile({ m }: { m: BiasMarket }) {
     return (
       <div className="rounded-md border border-border/70 p-2.5" data-testid={`bias-${m.coin}`}>
         <p className="text-xs font-semibold">{m.label}</p>
-        <p className="mt-1 text-[11px] text-muted-foreground">{m.error ?? "No reading"}</p>
+        <p className="mt-1 text-[12px] text-muted-foreground">{m.error ?? "No reading"}</p>
       </div>
     );
   const s = SIDE[b.side];
@@ -35,10 +35,10 @@ function Tile({ m }: { m: BiasMarket }) {
     <div className="rounded-md border border-border/70 p-2.5" data-testid={`bias-${m.coin}`} data-side={b.side}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-semibold">
-          {m.label} <span className="font-mono text-[10px] font-normal text-muted-foreground">{px(b.levels.price)}</span>{" "}
-          <span className={`font-mono text-[10px] font-normal ${b.levels.change == null ? "" : b.levels.change >= 0 ? "text-emerald-400" : "text-red-400"}`}>{pct(b.levels.change)}</span>
+          {m.label} <span className="font-mono text-[11px] font-normal text-muted-foreground">{px(b.levels.price)}</span>{" "}
+          <span className={`font-mono text-[11px] font-normal ${b.levels.change == null ? "" : b.levels.change >= 0 ? "text-emerald-400" : "text-red-400"}`}>{pct(b.levels.change)}</span>
         </p>
-        <span className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${s.cls}`}>
+        <span className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${s.cls}`}>
           <s.Icon className="h-3 w-3" />
           {s.word}
         </span>
@@ -49,7 +49,7 @@ function Tile({ m }: { m: BiasMarket }) {
           <span key={v.id} className={`h-1.5 flex-1 rounded-full ${v.vote > 0 ? "bg-emerald-500" : v.vote < 0 ? "bg-red-500" : "bg-secondary"}`} title={v.text} />
         ))}
       </div>
-      <ul className="mt-1.5 space-y-0.5 text-[11px] leading-snug">
+      <ul className="mt-1.5 space-y-0.5 text-[12px] leading-snug">
         {b.votes
           .filter((v) => v.vote !== 0)
           .map((v) => (
@@ -60,11 +60,11 @@ function Tile({ m }: { m: BiasMarket }) {
           ))}
         {b.votes.every((v) => v.vote === 0) && <li className="text-muted-foreground">Nothing leans either way.</li>}
       </ul>
-      <p className={`mt-1.5 text-[11px] ${b.today.agrees == null ? "text-muted-foreground" : b.today.agrees ? "text-foreground" : "text-amber-500"}`}>
+      <p className={`mt-1.5 text-[12px] ${b.today.agrees == null ? "text-muted-foreground" : b.today.agrees ? "text-foreground" : "text-amber-500"}`}>
         {b.today.text}
         {b.today.agrees === false ? ": against the bias so far" : ""}
       </p>
-      <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+      <p className="mt-1 font-mono text-[11px] text-muted-foreground">
         PDH {px(b.levels.prevHigh)} · PDL {px(b.levels.prevLow)}
         {b.levels.weekOpen != null ? ` · week open ${px(b.levels.weekOpen)}` : ""}
       </p>
@@ -90,7 +90,7 @@ export function BiasBoard() {
           if (!ms.length) return null;
           return (
             <div key={g}>
-              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{g}</p>
+              <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{g}</p>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {ms.map((m) => (
                   <Tile key={m.coin} m={m} />
@@ -100,7 +100,7 @@ export function BiasBoard() {
           );
         })}
       </div>
-      <p className="mt-3 text-[10px] leading-snug text-muted-foreground">
+      <p className="mt-3 text-[11px] leading-snug text-muted-foreground">
         Read from daily candles (UTC days) by five checks: the trend of the 20- and 50-day averages, how yesterday closed against the day before, where it closed in its range, three days of structure, and the week's open. Two or more the same way is a bias; fewer is none. It is a lean to test setups against, not a signal.
       </p>
     </Card>

@@ -47,7 +47,7 @@ export function ConfirmButton({
         setArmed(false);
         onConfirm();
       }}
-      className={`relative inline-flex h-6 shrink-0 items-center justify-center rounded-md text-[10px] font-medium transition-colors after:absolute after:-inset-2 after:content-[''] disabled:opacity-40 sm:after:hidden ${
+      className={`relative inline-flex h-6 shrink-0 items-center justify-center rounded-md text-[11px] font-medium transition-colors after:absolute after:-inset-2 after:content-[''] disabled:opacity-40 sm:after:hidden ${
         armed ? "bg-destructive px-1.5 text-destructive-foreground" : "w-6 text-muted-foreground hover:text-destructive"
       } ${className}`}
       data-testid={testId}

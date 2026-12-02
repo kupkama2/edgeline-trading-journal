@@ -99,14 +99,14 @@ function SliceTable({ rows, empty }: { rows: Slice[]; empty: string }) {
   const showFees = rows.some((r) => r.totalFees > 0);
 
   if (!rows.length) {
-    return <p className="py-6 text-center text-[11px] text-muted-foreground">{empty}</p>;
+    return <p className="py-6 text-center text-[12px] text-muted-foreground">{empty}</p>;
   }
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[520px] text-[11px]">
+      <table className="w-full min-w-[520px] text-[12px]">
         <thead>
-          <tr className="border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
+          <tr className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
             <th className="py-1.5 pr-2 text-left font-medium">Bucket</th>
             <th className="px-2 py-1.5 text-right font-medium">n</th>
             <th className="px-2 py-1.5 text-right font-medium">Win %</th>
@@ -183,7 +183,7 @@ function Stat({
 }) {
   return (
     <div>
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
       <p
         className={`font-mono text-sm font-semibold ${
           tone === "good" ? "text-emerald-500" : tone === "bad" ? "text-red-500" : ""
@@ -192,7 +192,7 @@ function Stat({
       >
         {value}
       </p>
-      {hint && <p className="mt-0.5 text-[10px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="mt-0.5 text-[11px] text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -268,7 +268,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         ) : (
           <div>
             <h1 className="text-lg font-semibold tracking-tight">Analysis</h1>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-[12px] text-muted-foreground">
               {closed.length} closed {closed.length === 1 ? "trade" : "trades"} sliced by when,
               what and why.
             </p>
@@ -279,7 +279,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
           <Button
             size="sm"
             variant="outline"
-            className="h-7 text-[11px]"
+            className="h-7 text-[12px]"
             onClick={() => setImportOpen(true)}
             data-testid="button-open-csv-import"
           >
@@ -288,7 +288,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
           {/* A plain link, not fetch-and-blob: the browser's own download path
               handles the Content-Disposition header and streams large files. */}
           <a href="/api/export.csv" download>
-            <Button size="sm" variant="outline" className="h-7 text-[11px]" data-testid="button-export-csv">
+            <Button size="sm" variant="outline" className="h-7 text-[12px]" data-testid="button-export-csv">
               <Download className="mr-1.5 h-3 w-3" />
               Export CSV
             </Button>
@@ -302,7 +302,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         <h2 className="mb-3 text-sm font-semibold tracking-tight">Streaks and drawdown</h2>
         {dd.equityR.length >= 2 && (
           <div className="mb-4">
-            <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+            <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">
               Equity, cumulative {denom === "USD" ? "P&L" : "R"} by day
             </p>
             <EquityCurve
@@ -362,7 +362,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         </div>
 
         {st.current !== 0 && (
-          <div className="mt-3 flex items-center gap-1.5 text-[11px]">
+          <div className="mt-3 flex items-center gap-1.5 text-[12px]">
             {st.current > 0 ? (
               <Flame className="h-3 w-3 text-emerald-500" />
             ) : (
@@ -385,7 +385,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         >
           <div className="mb-3">
             <h2 className="text-sm font-semibold tracking-tight">The shape of the edge</h2>
-            <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
               Every closed trade sorted into {dist.binSize}R buckets. Expectancy is one number;
               this is the distribution it came from.
             </p>
@@ -425,7 +425,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
           </div>
           {shape && (
             <p
-              className="mt-3 text-[11px] leading-snug text-muted-foreground"
+              className="mt-3 text-[12px] leading-snug text-muted-foreground"
               data-testid="text-shape-verdict"
             >
               {shape}
@@ -471,7 +471,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3">
           <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-[12px] text-muted-foreground">
             Best reach and worst dip per trade, with your exit marked. Green above your exit
             is give-back — the move offered it while you held. Red below is heat the trade
             took first. Grey is what happened once you were out: on top, ground it made
@@ -481,7 +481,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         </div>
 
         {exc.length === 0 ? (
-          <p className="py-6 text-center text-[11px] text-muted-foreground" data-testid="excursion-empty">
+          <p className="py-6 text-center text-[12px] text-muted-foreground" data-testid="excursion-empty">
             No path data yet. Add MAE/MFE when closing a trade — drop the outcome chart or type
             them — and each trade's travel appears here.
           </p>
@@ -563,7 +563,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
                 past the move" with a number instead of a feeling. */}
             {timing && (timing.gaveBackTrades > 0 || timing.leftBehindTrades > 0) && (
               <div
-                className="mt-3 rounded-md border border-border/60 px-3 py-2 text-[11px]"
+                className="mt-3 rounded-md border border-border/60 px-3 py-2 text-[12px]"
                 data-testid="exit-timing-summary"
               >
                 <span className="font-semibold">Exit timing:</span>{" "}
@@ -589,7 +589,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
                 card ever says a stop earned its money. */}
             {stops && stops.verdict && (
               <div
-                className="mt-2 rounded-md border border-border/60 px-3 py-2 text-[11px]"
+                className="mt-2 rounded-md border border-border/60 px-3 py-2 text-[12px]"
                 data-testid="stop-quality-summary"
               >
                 <span className="font-semibold">Your stops:</span> saved{" "}
@@ -613,7 +613,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
                 </span>
               </div>
             )}
-            <p className="mt-2 text-[10px] leading-snug text-muted-foreground">
+            <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
               {excSummary && excSummary.avgCapture != null && excSummary.avgCapture < 0.5
                 ? "You're keeping under half of the average move — the edge finds runs the exit gives back. Look at trailing wider or targeting further."
                 : "Winners that routinely dip well past your stop distance before working are the sign a tighter stop would cut good trades."}
@@ -633,7 +633,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
               key={t.id}
               size="sm"
               variant={tab === t.id ? "default" : "ghost"}
-              className="h-7 text-[11px]"
+              className="h-7 text-[12px]"
               onClick={() => setTab(t.id)}
               data-testid={`tab-${t.id}`}
             >
@@ -662,7 +662,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
           }
         />
         {(tab === "mistake" || tab === "setup" || tab === "highlight") && rows.length > 0 && (
-          <p className="mt-2 text-[10px] text-muted-foreground">
+          <p className="mt-2 text-[11px] text-muted-foreground">
             A trade can carry more than one{" "}
             {tab === "mistake" ? "demon" : tab === "highlight" ? "green flag" : "setup"}, so these
             rows overlap and will not sum to your totals.
@@ -677,7 +677,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold tracking-tight">If this edge keeps running</h2>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
+            <p className="mt-0.5 text-[12px] text-muted-foreground">
               2,000 simulated runs, resampling your own closed trades. Read the drawdown row, not
               the median.
             </p>
@@ -688,7 +688,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
                 key={h}
                 size="sm"
                 variant={horizon === h ? "default" : "ghost"}
-                className="h-7 text-[11px]"
+                className="h-7 text-[12px]"
                 onClick={() => setHorizon(h)}
                 data-testid={`horizon-${h}`}
               >
@@ -709,7 +709,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
                 key={label}
                 size="sm"
                 variant={blocky === mode ? "default" : "ghost"}
-                className="h-7 text-[11px]"
+                className="h-7 text-[12px]"
                 onClick={() => setBlocky(mode)}
                 title={
                   mode
@@ -725,7 +725,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         </div>
 
         {!sim ? (
-          <p className="py-4 text-center text-[11px] text-muted-foreground" data-testid="mc-too-few">
+          <p className="py-4 text-center text-[12px] text-muted-foreground" data-testid="mc-too-few">
             Needs at least {MIN_SAMPLE} closed trades to say anything honest — you have{" "}
             {closed.length}.
           </p>
@@ -754,7 +754,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
             <div className="rounded-md border border-border p-2.5">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <TrendingDown className="h-3 w-3 text-muted-foreground" />
-                <span className="text-[11px] font-semibold">
+                <span className="text-[12px] font-semibold">
                   Drawdown you should expect to sit through
                 </span>
               </div>
@@ -769,14 +769,14 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
                   testId="mc-dd-p95"
                 />
               </div>
-              <p className="mt-2 text-[10px] leading-snug text-muted-foreground">
+              <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
                 {blocky
                   ? "Streaky mode: blocks of 4 consecutive trades, so the loss runs you actually produced are in these numbers."
                   : "Sampled independently, so clustered losses are not modelled — if your losers come in runs, real drawdowns will be deeper than this. Try streaky mode."}
               </p>
             </div>
 
-            <div className="flex flex-wrap gap-2 text-[11px]">
+            <div className="flex flex-wrap gap-2 text-[12px]">
               <Badge variant="secondary" className="font-mono" data-testid="mc-prob-losing">
                 {(sim.probLosing * 100).toFixed(0)}% of runs end below break-even
               </Badge>
@@ -799,7 +799,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
             <EyeOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <div>
               <h2 className="text-sm font-semibold tracking-tight">The ones you didn't take</h2>
-              <p className="mt-0.5 text-[11px] text-muted-foreground">
+              <p className="mt-0.5 text-[12px] text-muted-foreground">
                 {missed.resolved} of {missed.count} resolved. Winners priced at their planned R,
                 losers at −1R.
               </p>
@@ -834,7 +834,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
           </div>
 
           {missed.resolved > 0 && (
-            <p className="mt-3 text-[11px] leading-snug text-muted-foreground">
+            <p className="mt-3 text-[12px] leading-snug text-muted-foreground">
               {missed.netR > 0
                 ? "Skipped setups would have made money. The trades you talk yourself out of are worth more than the ones you avoid."
                 : "Skipped setups would have lost money. Whatever is making you pass is working — the discomfort is the price of a good rule."}

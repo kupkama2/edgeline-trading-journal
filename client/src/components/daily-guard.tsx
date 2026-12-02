@@ -291,7 +291,7 @@ export function DailyGuardCard({
           className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/60 pt-2.5"
           data-testid="banner-demon-guardrail"
         >
-          <p className="flex min-w-0 flex-1 items-start gap-1.5 text-[11px] font-semibold text-destructive">
+          <p className="flex min-w-0 flex-1 items-start gap-1.5 text-[12px] font-semibold text-destructive">
             <Skull className="mt-px h-3.5 w-3.5 shrink-0" />
             <span>
               Stop trading {styleId == null && `${styleName(styles, guard.styleId)} `}— “
@@ -302,7 +302,7 @@ export function DailyGuardCard({
           <Button
             size="sm"
             variant="outline"
-            className="h-7 shrink-0 text-[11px]"
+            className="h-7 shrink-0 text-[12px]"
             onClick={guard.acknowledge}
             data-testid="button-acknowledge-demon"
           >
@@ -314,18 +314,18 @@ export function DailyGuardCard({
       {(s.isDailyStopHit || s.isLossStreakHalt || s.isDailyWarning) && (
         <div className="mt-3 border-t border-border/60 pt-2.5">
           {s.isDailyStopHit ? (
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-destructive" data-testid="text-halt">
+            <p className="flex items-center gap-1.5 text-[12px] font-semibold text-destructive" data-testid="text-halt">
               <Ban className="h-3.5 w-3.5 shrink-0" />
               Daily loss stop hit — you are done for today. Flatten and walk away.
             </p>
           ) : s.isLossStreakHalt ? (
-            <p className="flex items-center gap-1.5 text-[11px] font-semibold text-primary" data-testid="text-halt">
+            <p className="flex items-center gap-1.5 text-[12px] font-semibold text-primary" data-testid="text-halt">
               <Timer className="h-3.5 w-3.5 shrink-0" />
               {s.rails.lossStreakLimit} losses in a row —{" "}
               {cooling ? `forced break: ${remaining}s left.` : "cooldown complete. Trade carefully."}
             </p>
           ) : (
-            <p className="flex items-center gap-1.5 text-[11px] font-medium text-amber-500" data-testid="text-halt">
+            <p className="flex items-center gap-1.5 text-[12px] font-medium text-amber-500" data-testid="text-halt">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
               Warning zone — {fmtMoney(-s.rails.dailyLossAlert)} breached. One more loser ends the day.
             </p>
@@ -349,7 +349,7 @@ function Stat({
 }) {
   return (
     <div className="min-w-0">
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
       <p
         data-testid={testId}
         className={`font-mono text-sm font-bold ${

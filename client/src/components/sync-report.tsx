@@ -61,7 +61,7 @@ export function SyncReportDialog({
             {venue} — {account.account}
           </DialogTitle>
         </DialogHeader>
-        <p className="text-[11px] text-muted-foreground" data-testid="text-sync-report-summary">
+        <p className="text-[12px] text-muted-foreground" data-testid="text-sync-report-summary">
           {account.fills} fills read · {account.created} new · {account.claimed} matched · {account.updated} updated ·{" "}
           {account.unchanged} unchanged
           {account.unreconstructed
@@ -69,7 +69,7 @@ export function SyncReportDialog({
             : ""}
         </p>
         {account.error && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[11px] text-amber-500" data-testid="text-sync-report-error">
+          <p className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[12px] text-amber-500" data-testid="text-sync-report-error">
             {account.error}
           </p>
         )}
@@ -86,12 +86,12 @@ export function SyncReportDialog({
           return (
             <div key={how} className="space-y-1.5" data-testid={`sync-report-${how}`}>
               <div className="flex items-baseline gap-2">
-                <Badge variant="outline" className={`text-[10px] ${meta.tone}`}>
+                <Badge variant="outline" className={`text-[11px] ${meta.tone}`}>
                   <Icon className="mr-1 h-3 w-3" />
                   {meta.label} · {rows.length}
                 </Badge>
               </div>
-              <p className="text-[10px] leading-snug text-muted-foreground">{meta.hint}</p>
+              <p className="text-[11px] leading-snug text-muted-foreground">{meta.hint}</p>
               <ul className="divide-y divide-border/50 rounded-md border border-card-border">
                 {rows.map((w) => (
                   <li key={w.id}>
@@ -114,7 +114,7 @@ export function SyncReportDialog({
                         {num(w.entryPrice)}
                         {w.exitPrice != null ? ` → ${num(w.exitPrice)}` : " · open"}
                       </span>
-                      <span className="ml-auto text-[10px] text-muted-foreground">
+                      <span className="ml-auto text-[11px] text-muted-foreground">
                         {new Date(w.entryTime).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit" })}
                       </span>
                     </button>
@@ -150,11 +150,11 @@ function MarketsSeen({ venue, account }: { venue: string; account: SyncSummary["
   return (
     <div className="space-y-1.5" data-testid="sync-report-markets">
       <div className="flex items-baseline gap-2">
-        <Badge variant="outline" className="text-[10px] text-muted-foreground">
+        <Badge variant="outline" className="text-[11px] text-muted-foreground">
           What {venue} sent{account.source ? ` for ${account.source}` : ""} · {markets.length} market{markets.length === 1 ? "" : "s"}
         </Badge>
         {Number.isFinite(first) && (
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-[11px] text-muted-foreground">
             {when(first)} → {when(last)}
           </span>
         )}
@@ -171,17 +171,17 @@ function MarketsSeen({ venue, account }: { venue: string; account: SyncSummary["
               {m.fills} fill{m.fills === 1 ? "" : "s"} · {m.trades} trade{m.trades === 1 ? "" : "s"}
             </span>
             {m.unreconstructed > 0 && (
-              <span className="text-[10px] text-amber-500" title="The position these fills belong to was open before the venue's record begins, so its entry is not in it and nothing honest can be written.">
+              <span className="text-[11px] text-amber-500" title="The position these fills belong to was open before the venue's record begins, so its entry is not in it and nothing honest can be written.">
                 {m.unreconstructed} set aside: opened before the record
               </span>
             )}
-            <span className="ml-auto text-[10px] text-muted-foreground">
+            <span className="ml-auto text-[11px] text-muted-foreground">
               {m.first === m.last || m.fills === 1 ? when(m.last) : `${when(m.first)} → ${when(m.last)}`}
             </span>
           </li>
         ))}
       </ul>
-      <p className="text-[10px] leading-snug text-muted-foreground">
+      <p className="text-[11px] leading-snug text-muted-foreground">
         A market you traded that is not in this list was not in {venue}'s answer for this account.{" "}
         {venue === "Hyperliquid"
           ? "The address has to be the account itself — an API wallet or a sub-account has a history of its own — and the venue hands over its most recent two thousand fills, no older."

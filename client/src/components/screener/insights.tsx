@@ -27,7 +27,7 @@ function TrackRecord({ onOpen }: { onOpen: (coin: string) => void }) {
   const d = track.data;
   if (!d) return null;
   const scored = d.calls.filter((c) => c.entry);
-  if (scored.length === 0) return <p className="text-[11px] text-muted-foreground">Each call the AI makes is checked 4 hours, a day, three days and a week later. The first results show four hours after the first summary.</p>;
+  if (scored.length === 0) return <p className="text-[12px] text-muted-foreground">Each call the AI makes is checked 4 hours, a day, three days and a week later. The first results show four hours after the first summary.</p>;
   const rows: { stance: CallStance; label: string }[] = [
     { stance: "long", label: "Long" },
     { stance: "short", label: "Short" },
@@ -36,18 +36,18 @@ function TrackRecord({ onOpen }: { onOpen: (coin: string) => void }) {
   ];
   return (
     <div data-testid="screener-ai-track">
-      <p className="mb-1 text-[11px] text-muted-foreground">
+      <p className="mb-1 text-[12px] text-muted-foreground">
         Every time the AI says long, short or avoid on a coin, the price is checked later. Each cell reads: <b>how often it was right</b> · <b>the average result</b> · <b>n</b> = how many calls. Green means the calls made money on average.
       </p>
       <div className="flex items-baseline justify-between gap-2">
-        <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Last 30 days · {scored.length} calls</p>
-        <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowCalls((x) => !x)} data-testid="screener-ai-track-calls">
+        <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Last 30 days · {scored.length} calls</p>
+        <button type="button" className="text-[12px] text-muted-foreground hover:text-foreground" onClick={() => setShowCalls((x) => !x)} data-testid="screener-ai-track-calls">
           {showCalls ? "Hide the calls" : "Every call"}
         </button>
       </div>
       <div className="mt-1 overflow-x-auto">
-        <table className="w-full text-[11px] sm:min-w-[520px]">
-          <thead className="text-[10px] text-muted-foreground">
+        <table className="w-full text-[12px] sm:min-w-[520px]">
+          <thead className="text-[11px] text-muted-foreground">
             <tr>
               <th className="py-0.5 text-left font-normal" />
               {TRACK_KEYS.map((k) => (
@@ -73,7 +73,7 @@ function TrackRecord({ onOpen }: { onOpen: (coin: string) => void }) {
                             </span>
                           )}
                           <span className={stance === "watch" ? "" : scoreTone(c.avg)}>{fmtPct(c.avg)}</span>
-                          <span className="text-[9px] text-muted-foreground">n{c.n}</span>
+                          <span className="text-[11px] text-muted-foreground">n{c.n}</span>
                         </span>
                       ) : (
                         <span className="text-muted-foreground">—</span>
@@ -86,11 +86,11 @@ function TrackRecord({ onOpen }: { onOpen: (coin: string) => void }) {
           </tbody>
         </table>
       </div>
-      <p className="mt-1 text-[10px] text-muted-foreground">Example: "Short 75% · +3.0% n28" after 1 day means 28 short calls, 75% of them fell, and shorting each would have made 3.0% on average. "Avoid" is scored as if you had shorted it; "Watch" just shows what the price did.</p>
+      <p className="mt-1 text-[11px] text-muted-foreground">Example: "Short 75% · +3.0% n28" after 1 day means 28 short calls, 75% of them fell, and shorting each would have made 3.0% on average. "Avoid" is scored as if you had shorted it; "Watch" just shows what the price did.</p>
       {showCalls && (
         <div className="mt-2 max-h-80 overflow-auto">
-          <table className="w-full min-w-[620px] text-[11px]" data-testid="screener-ai-track-list">
-            <thead className="sticky top-0 bg-card text-[10px] text-muted-foreground">
+          <table className="w-full min-w-[620px] text-[12px]" data-testid="screener-ai-track-list">
+            <thead className="sticky top-0 bg-card text-[11px] text-muted-foreground">
               <tr>
                 <th className="py-0.5 text-left font-normal">Read</th>
                 <th className="py-0.5 text-left font-normal">Coin</th>
@@ -113,7 +113,7 @@ function TrackRecord({ onOpen }: { onOpen: (coin: string) => void }) {
                     </button>
                   </td>
                   <td className="py-0.5">
-                    <span className={`rounded border px-1 text-[9px] font-semibold uppercase ${STANCE[c.stance]}`}>{c.stance}</span>
+                    <span className={`rounded border px-1 text-[11px] font-semibold uppercase ${STANCE[c.stance]}`}>{c.stance}</span>
                   </td>
                   <td className="py-0.5 text-right font-mono text-muted-foreground">{c.entry ? c.entry.px.toPrecision(5) : "—"}</td>
                   {TRACK_KEYS.map((k) => {
@@ -128,7 +128,7 @@ function TrackRecord({ onOpen }: { onOpen: (coin: string) => void }) {
               ))}
             </tbody>
           </table>
-          <p className="mt-1 text-[10px] text-muted-foreground">The price move since the call; green when it went the call's way.</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">The price move since the call; green when it went the call's way.</p>
         </div>
       )}
     </div>
@@ -140,7 +140,7 @@ function SinceCall({ call }: { call: TrackedCall | undefined }) {
   const m = call?.moves.now;
   if (!call?.entry || !m) return null;
   return (
-    <p className="mt-1 text-[11px]" data-testid={`screener-ai-since-${call.coin}`}>
+    <p className="mt-1 text-[12px]" data-testid={`screener-ai-since-${call.coin}`}>
       <span className="text-muted-foreground">Since the call: </span>
       <span className={scoreTone(m.score ?? m.ret)}>{fmtPct(m.ret)}</span>
       {m.rs != null && <span className="text-muted-foreground"> · against BTC {fmtPct(m.rs)}</span>}
@@ -256,15 +256,15 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
         <button type="button" onClick={toggleOpen} className="flex items-center gap-1.5 text-left text-sm font-semibold hover:text-sky-400" aria-expanded={open} title={open ? "Fold the read away" : "Open the read"} data-testid="screener-read-toggle">
           {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           <Sparkles className="h-3.5 w-3.5 text-sky-400" /> AI summary of this scan
-          {latest && <span className="text-[11px] font-normal text-muted-foreground">· {fmtPrague(latest.at)} Prague{latest.runId && latest.runId !== run.id ? " · from an earlier run" : ""}</span>}
+          {latest && <span className="text-[12px] font-normal text-muted-foreground">· {fmtPrague(latest.at)} Prague{latest.runId && latest.runId !== run.id ? " · from an earlier run" : ""}</span>}
           {!open && (tips.length > 0 || anomalies.length > 0) && (
-            <span className="text-[11px] font-normal text-muted-foreground">
+            <span className="text-[12px] font-normal text-muted-foreground">
               · {tips.length - doneCount} of {tips.length} coins to go{anomalies.length ? ` · ${anomalies.length} standing out` : ""}
             </span>
           )}
         </button>
         {status?.enabled && !viewOnly && (
-          <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" disabled={status.running || ask.isPending || wait > 0} onClick={onAsk} title={wait > 0 ? `Again in ${Math.ceil(wait / 60_000)} min` : "Read the latest run now"} data-testid="screener-ai-ask">
+          <Button size="sm" variant="outline" className="h-7 px-2 text-[12px]" disabled={status.running || ask.isPending || wait > 0} onClick={onAsk} title={wait > 0 ? `Again in ${Math.ceil(wait / 60_000)} min` : "Read the latest run now"} data-testid="screener-ai-ask">
             {status.running || ask.isPending ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Sparkles className="mr-1 h-3 w-3" />}
             {status.running ? "Reading…" : wait > 0 ? `Again in ${Math.ceil(wait / 60_000)} min` : "Read now"}
           </Button>
@@ -273,7 +273,7 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
 
       {open && (
       <>
-      <p className={viewOnly ? "hidden" : "mt-1 text-[11px] text-muted-foreground"} data-testid="screener-flow-status">
+      <p className={viewOnly ? "hidden" : "mt-1 text-[12px] text-muted-foreground"} data-testid="screener-flow-status">
         {flow?.source === "relay"
           ? `Binance flow through your relay (${flow.account}): ${flow.coins} coins${flow.failed ? `, ${flow.failed} failed` : ""}${flow.mismatched?.length ? `; ${flow.mismatched.join(", ")} left out — the Binance namesake is a different token` : ""}.`
           : flow
@@ -285,7 +285,7 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
 
       {!status?.enabled && !viewOnly && <p className="mt-2 text-xs text-muted-foreground">The AI read needs ANTHROPIC_API_KEY on the server. The anomalies below need nothing.</p>}
       {status?.enabled && !latest && <p className="mt-2 text-xs text-muted-foreground">No read yet. It comes after the 08:00 and 13:30 runs, or ask for one.</p>}
-      <p className="mt-1 text-[11px] text-muted-foreground">An AI reads the scan and writes the market in a sentence, the coins worth a look and why, and what would prove each idea wrong. Written after the 08:00 and 13:30 scans, or when you press Read now.</p>
+      <p className="mt-1 text-[12px] text-muted-foreground">An AI reads the scan and writes the market in a sentence, the coins worth a look and why, and what would prove each idea wrong. Written after the 08:00 and 13:30 scans, or when you press Read now.</p>
       {latest?.error && !read && !viewOnly && (
         <p className="mt-2 text-xs text-amber-500" data-testid="screener-ai-error">
           {/authentication_error|invalid x-api-key|\b401\b/i.test(latest.error)
@@ -304,14 +304,14 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
               <li key={`${t.coin}-${i}`} className={`rounded-md border border-border/60 p-2 text-xs ${isDone ? "opacity-50" : ""}`} data-testid={`screener-ai-tip-${t.coin}`}>
                 <div className="flex flex-wrap items-center gap-2">
                   <CoinName c={t.coin} onOpen={onOpen} />
-                  <span className={`rounded border px-1 text-[10px] font-semibold uppercase ${STANCE[t.stance]}`}>{t.stance}</span>
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className={`rounded border px-1 text-[11px] font-semibold uppercase ${STANCE[t.stance]}`}>{t.stance}</span>
+                  <span className="text-[11px] text-muted-foreground">
                     {t.horizon} · {t.confidence} confidence
                   </span>
                   <button
                     type="button"
                     onClick={() => markDone(t.coin, !isDone)}
-                    className="ml-auto inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+                    className="ml-auto inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:border-foreground/40 hover:text-foreground"
                     title={isDone ? "Back into the list" : "Seen to: take it out of the list until you show the done ones"}
                     data-testid={`screener-ai-done-${t.coin}`}
                   >
@@ -321,31 +321,31 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
                 </div>
                 <p className="mt-1 text-foreground/90">{t.thesis}</p>
                 <div className="mt-1 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">
-                  <ul className="text-[11px] text-emerald-400/90">
+                  <ul className="text-[12px] text-emerald-400/90">
                     {t.agree.map((a, j) => (
                       <li key={j}>+ {a}</li>
                     ))}
                   </ul>
-                  <ul className="text-[11px] text-red-400/90">
+                  <ul className="text-[12px] text-red-400/90">
                     {t.disagree.map((a, j) => (
                       <li key={j}>− {a}</li>
                     ))}
                   </ul>
                 </div>
-                {t.invalidation && <p className="mt-1 text-[11px] text-muted-foreground">Wrong if: {t.invalidation}</p>}
+                {t.invalidation && <p className="mt-1 text-[12px] text-muted-foreground">Wrong if: {t.invalidation}</p>}
                 <SinceCall call={callFor(t.coin)} />
               </li>
               );
             })}
           </ul>
-          {tips.length > 0 && visibleTips.length === 0 && <p className="text-[11px] text-muted-foreground">Every coin in this read is done.</p>}
+          {tips.length > 0 && visibleTips.length === 0 && <p className="text-[12px] text-muted-foreground">Every coin in this read is done.</p>}
           {doneCount > 0 && (
-            <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowDone((x) => !x)} data-testid="screener-ai-show-done">
+            <button type="button" className="text-[12px] text-muted-foreground hover:text-foreground" onClick={() => setShowDone((x) => !x)} data-testid="screener-ai-show-done">
               {showDone ? "Hide the done ones" : `${doneCount} done · show them`}
             </button>
           )}
           {read.anomalies.length > 0 && (
-            <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+            <ul className="space-y-0.5 text-[12px] text-muted-foreground">
               {read.anomalies.map((a, i) => (
                 <li key={i}>
                   <CoinName c={a.coin} onOpen={onOpen} />: {a.note}
@@ -367,17 +367,17 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
       {anomalies.length > 0 && (
         <div className="mt-3 border-t border-border/50 pt-2" data-testid="screener-anomalies">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
               Unusual right now · {anomalies.length}
               {!showAll && notable.length === 0 && " · none notable, the first few"}
             </p>
             {anomalies.length > shown.length || showAll ? (
-              <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setShowAll((x) => !x)} data-testid="screener-anomalies-all">
+              <button type="button" className="text-[12px] text-muted-foreground hover:text-foreground" onClick={() => setShowAll((x) => !x)} data-testid="screener-anomalies-all">
                 {showAll ? "Only the notable" : "All of them"}
               </button>
             ) : null}
           </div>
-          <ul className="mt-1 space-y-0.5 text-[11px]">
+          <ul className="mt-1 space-y-0.5 text-[12px]">
             {shown.map((a, i) => (
               <li key={`${a.coin}-${a.kind}-${i}`} className="flex items-baseline gap-1.5">
                 <span className={`mt-1 inline-block h-1.5 w-1.5 shrink-0 rounded-full ${SEV[a.severity]}`} />

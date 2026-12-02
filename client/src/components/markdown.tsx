@@ -75,7 +75,7 @@ function BlockView({ b }: { b: Block }) {
     case "list":
       return <ListView nodes={nestList(b.items)} />;
     case "code":
-      return <pre className="overflow-x-auto rounded-md border border-border/60 bg-secondary/40 p-2 font-mono text-[11px] leading-relaxed">{b.v}</pre>;
+      return <pre className="overflow-x-auto rounded-md border border-border/60 bg-secondary/40 p-2 font-mono text-[12px] leading-relaxed">{b.v}</pre>;
     case "quote":
       return (
         <blockquote className="whitespace-pre-wrap border-l-2 border-border pl-3 text-muted-foreground">
@@ -89,7 +89,7 @@ function BlockView({ b }: { b: Block }) {
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-xs">
             <thead>
-              <tr className="border-b border-border text-left text-[10px] uppercase tracking-wider text-muted-foreground">
+              <tr className="border-b border-border text-left text-[11px] uppercase tracking-wider text-muted-foreground">
                 {b.head.map((h, i) => (
                   <th key={i} className="whitespace-nowrap px-2 py-1 font-medium">
                     <Inlines c={h} />

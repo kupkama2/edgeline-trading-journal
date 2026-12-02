@@ -43,7 +43,7 @@ export function AverageCloseSolver({
 
   return (
     <div
-      className="space-y-1.5 rounded-md border border-border/60 bg-secondary/20 px-3 py-2 text-[11px]"
+      className="space-y-1.5 rounded-md border border-border/60 bg-secondary/20 px-3 py-2 text-[12px]"
       data-testid="panel-average-close"
     >
       <p className="flex items-center gap-1.5 text-muted-foreground">
@@ -76,7 +76,7 @@ export function AverageCloseSolver({
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 px-2 text-[11px]"
+              className="h-7 px-2 text-[12px]"
               onClick={() => onUse(String(solved.price))}
               data-testid="button-use-solved-exit"
             >

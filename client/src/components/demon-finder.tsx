@@ -62,7 +62,7 @@ function DemonRow({ d }: { d: DemonStat }) {
       <span className="min-w-0 flex-1 truncate text-xs font-medium" title={d.name}>
         {d.name}
         {d.custom && (
-          <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">custom</span>
+          <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">custom</span>
         )}
       </span>
 
@@ -79,7 +79,7 @@ function DemonRow({ d }: { d: DemonStat }) {
       {d.severity !== "none" ? (
         <Badge
           variant="outline"
-          className={`shrink-0 whitespace-nowrap text-[10px] ${
+          className={`shrink-0 whitespace-nowrap text-[11px] ${
             d.severity === "critical"
               ? "border-destructive/60 text-destructive"
               : "border-amber-500/50 text-amber-500"
@@ -114,7 +114,7 @@ export function DemonFinderPanel({
         <Skull className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0">
           <h3 className="text-sm font-semibold leading-tight tracking-tight">Demon Finder</h3>
-          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
             Every named mistake, its running tally, and how many trades in a row it has
             struck. {DEMON_STREAK_CRITICAL} in a row means something is seriously broken.
           </p>
@@ -136,7 +136,7 @@ export function DemonFinderPanel({
             }`}
           />
           <p
-            className={`text-[11px] font-semibold leading-snug ${
+            className={`text-[12px] font-semibold leading-snug ${
               worst.currentStreak >= DEMON_STREAK_CRITICAL ? "text-destructive" : "text-amber-500"
             }`}
           >
@@ -149,14 +149,14 @@ export function DemonFinderPanel({
 
       {tagged.length === 0 ? (
         <div className="flex h-[120px] items-center justify-center rounded-md border border-dashed border-border/70 text-center">
-          <p className="max-w-[22rem] px-4 text-[11px] leading-snug text-muted-foreground">
+          <p className="max-w-[22rem] px-4 text-[12px] leading-snug text-muted-foreground">
             No demons logged yet. Tag the mistake when you close a trade and the strike
             tracker fills in here.
           </p>
         </div>
       ) : (
         <div className="space-y-1.5" data-testid="demon-list">
-          <div className="flex items-center gap-3 px-2.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+          <div className="flex items-center gap-3 px-2.5 text-[11px] uppercase tracking-wider text-muted-foreground">
             <span className="min-w-0 flex-1">Demon</span>
             <span className="w-[4.25rem] shrink-0 text-center">Streak</span>
             <span className="w-8 shrink-0 text-right">Total</span>
@@ -170,14 +170,14 @@ export function DemonFinderPanel({
 
       {untouched.length > 0 && (
         <div className="mt-3 border-t border-border/60 pt-2.5">
-          <p className="mb-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+          <p className="mb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
             Clean so far
           </p>
           <div className="flex flex-wrap gap-1">
             {untouched.map((d) => (
               <span
                 key={d.id}
-                className="rounded-full border border-border px-2 py-0.5 text-[10px] leading-tight text-muted-foreground"
+                className="rounded-full border border-border px-2 py-0.5 text-[11px] leading-tight text-muted-foreground"
                 data-testid={`demon-clean-${d.id}`}
               >
                 {d.name}
@@ -249,7 +249,7 @@ export function WeeklyReviewCard({
         <CalendarRange className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0">
           <h3 className="text-sm font-semibold leading-tight tracking-tight">Weekly review</h3>
-          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
             {range} · {closedCount} closed {closedCount === 1 ? "trade" : "trades"} — celebrate
             three, fix one.
           </p>
@@ -258,7 +258,7 @@ export function WeeklyReviewCard({
 
       {closedCount === 0 ? (
         <div className="flex h-[120px] items-center justify-center rounded-md border border-dashed border-border/70 text-center">
-          <p className="max-w-[22rem] px-4 text-[11px] leading-snug text-muted-foreground">
+          <p className="max-w-[22rem] px-4 text-[12px] leading-snug text-muted-foreground">
             Nothing closed this week yet. Your best three trades and the one demon to kill
             will appear here.
           </p>
@@ -267,7 +267,7 @@ export function WeeklyReviewCard({
         <>
           <div className="mb-1.5 flex items-center gap-1.5">
             <Trophy className="h-3 w-3 text-emerald-400" />
-            <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
               Best three by R
             </p>
           </div>
@@ -281,7 +281,7 @@ export function WeeklyReviewCard({
                 <div className="flex items-center gap-1.5">
                   <span className="truncate font-mono text-xs font-semibold">{t.symbol}</span>
                   <span
-                    className={`shrink-0 text-[10px] uppercase ${
+                    className={`shrink-0 text-[11px] uppercase ${
                       t.direction === "long" ? "text-emerald-400" : "text-loss"
                     }`}
                   >
@@ -306,13 +306,13 @@ export function WeeklyReviewCard({
                 data-testid="weekly-focus-demon"
               >
                 <Flame className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                <p className="text-[11px] font-semibold leading-snug text-primary">
+                <p className="text-[12px] font-semibold leading-snug text-primary">
                   Focus for next week: eliminate {focusDemon.name} ({focusDemon.count}{" "}
                   {focusDemon.count === 1 ? "time" : "times"} this week)
                 </p>
               </div>
             ) : (
-              <p className="text-[11px] leading-snug text-muted-foreground" data-testid="weekly-focus-demon">
+              <p className="text-[12px] leading-snug text-muted-foreground" data-testid="weekly-focus-demon">
                 No demons tagged this week — nothing to fix. Keep the discipline.
               </p>
             )}

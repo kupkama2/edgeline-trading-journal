@@ -112,7 +112,7 @@ export function PairPicker({ trade }: { trade: TradeWithTags }) {
             <Button
               variant="ghost"
               size="sm"
-              className="ml-auto h-6 px-2 text-[10px] text-muted-foreground"
+              className="ml-auto h-6 px-2 text-[11px] text-muted-foreground"
               onClick={() => void choose(null)}
               disabled={saving != null}
               data-testid="button-pair-clear"
@@ -126,7 +126,7 @@ export function PairPicker({ trade }: { trade: TradeWithTags }) {
             <p className="text-xs font-semibold text-amber-500" data-testid="text-pair-stranded">
               No book matches “{trade.symbol}”.
             </p>
-            <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
               Nothing can be read for this trade — not whether the plan would have paid, not how
               far it ran, not the chart — until it is pointed at a pair. Pick the one it happened
               in.
@@ -145,7 +145,7 @@ export function PairPicker({ trade }: { trade: TradeWithTags }) {
             data-testid="input-pair-search"
           />
           {options.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground" data-testid="text-pair-none">
+            <p className="text-[12px] text-muted-foreground" data-testid="text-pair-none">
               Nothing matching. The catalogues may not have loaded yet, or the coin is not listed
               on either venue.
             </p>
@@ -158,7 +158,7 @@ export function PairPicker({ trade }: { trade: TradeWithTags }) {
                     key={value}
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2 font-mono text-[10px]"
+                    className="h-7 px-2 font-mono text-[11px]"
                     onClick={() => void choose(value)}
                     disabled={saving != null}
                     data-testid={`button-pair-${value}`}

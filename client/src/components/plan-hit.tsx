@@ -61,7 +61,7 @@ export function PlanHitButtons({
     >
       {icon}
       <span className="truncate">{text}</span>
-      {level != null && <span className="hidden font-mono text-[11px] opacity-70 sm:inline">{num(level)}</span>}
+      {level != null && <span className="hidden font-mono text-[12px] opacity-70 sm:inline">{num(level)}</span>}
     </button>
   );
   return (
@@ -91,7 +91,7 @@ export function PlanHitButtons({
         aria-pressed={value === "undetermined"}
         title="Price has reached neither level yet — the market check finishes the question later"
         data-testid={`button-${testPrefix}-undetermined`}
-        className={`rounded-md px-2 text-[11px] transition-colors ${size === "lg" ? "h-10" : "h-8"} ${
+        className={`rounded-md px-2 text-[12px] transition-colors ${size === "lg" ? "h-10" : "h-8"} ${
           value === "undetermined" ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"
         }`}
       >
@@ -150,7 +150,7 @@ export function PlanHitPrompt({ trade }: { trade: TradeWithTags }) {
             setLogged(null);
             void save((back as PlanHit | null) ?? null, null);
           }}
-          className="ml-auto flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
+          className="ml-auto flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
           data-testid="button-plan-hit-undo"
         >
           <Undo2 className="h-3 w-3" />
@@ -168,7 +168,7 @@ export function PlanHitPrompt({ trade }: { trade: TradeWithTags }) {
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <p className="text-sm font-medium">Without management, which did it hit first?</p>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-[12px] text-muted-foreground">
           {parked ? "Logged as neither yet — has it reached one since?" : "Not logged yet. Read it off the chart above."}
         </p>
       </div>

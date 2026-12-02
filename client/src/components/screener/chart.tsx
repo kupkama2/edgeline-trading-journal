@@ -213,7 +213,7 @@ export function SpaghettiChart({
   return (
     <div data-testid="screener-chart">
       <div ref={hostRef} className="h-64 w-full sm:h-80" />
-      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px]" data-testid="screener-legend">
+      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px]" data-testid="screener-legend">
         <span className="inline-flex items-center gap-1 text-muted-foreground">
           <span className="inline-block h-0.5 w-3 border-t border-dashed border-foreground/60" /> BTC 0%
         </span>

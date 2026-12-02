@@ -110,7 +110,7 @@ export function FollowedChip() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`relative flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors ${unseen.length ? "border-sky-500/60 bg-sky-500/10 text-sky-400" : "border-border text-muted-foreground hover:text-foreground"}`}
+          className={`relative flex h-8 shrink-0 items-center gap-1 rounded-md border px-2 text-[12px] transition-colors ${unseen.length ? "border-sky-500/60 bg-sky-500/10 text-sky-400" : "border-border text-muted-foreground hover:text-foreground"}`}
           aria-label={unseen.length ? `${unseen.length} new position changes in the followed portfolios` : "Followed portfolios: position changes"}
           data-testid="chip-followed"
         >
@@ -125,11 +125,11 @@ export function FollowedChip() {
       <PopoverContent align="end" className="w-80 max-w-[calc(100vw-1rem)] p-3" data-testid="popover-followed">
         <div className="flex items-baseline justify-between gap-2">
           <p className="text-sm font-semibold">Followed portfolios</p>
-          <Link href="/portfolio/following" className="text-[11px] text-sky-400 underline-offset-2 hover:underline" onClick={() => setOpen(false)} data-testid="link-followed-portfolio">
+          <Link href="/portfolio/following" className="text-[12px] text-sky-400 underline-offset-2 hover:underline" onClick={() => setOpen(false)} data-testid="link-followed-portfolio">
             See what they are doing
           </Link>
         </div>
-        <p className="text-[11px] text-muted-foreground">Positions opened and closed, by amount held.</p>
+        <p className="text-[12px] text-muted-foreground">Positions opened and closed, by amount held.</p>
         <ul className="mt-2 max-h-72 space-y-1 overflow-y-auto pr-1">
           {events.slice(0, 40).map((e) => {
             const isNew = !seen.has(e.id);
@@ -144,7 +144,7 @@ export function FollowedChip() {
                     <span className="font-semibold">{e.symbol}</span> <span className="text-muted-foreground">{up ? "opened" : "closed"}</span>
                     {e.valueUsd != null && <span className="font-mono text-muted-foreground"> · {up ? "" : "was "}{fmtAmount(e.valueUsd, 0)}</span>}
                   </span>
-                  <span className="block truncate text-[10px] text-muted-foreground">
+                  <span className="block truncate text-[11px] text-muted-foreground">
                     {NAMES[e.portfolio]} · {day(e.date)}
                   </span>
                 </span>
@@ -153,16 +153,16 @@ export function FollowedChip() {
             );
           })}
         </ul>
-        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2 text-[11px]">
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2 text-[12px]">
           {perm === "default" && (
-            <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={allow} data-testid="button-followed-allow">
+            <Button size="sm" variant="outline" className="h-7 px-2 text-[12px]" onClick={allow} data-testid="button-followed-allow">
               Turn on desktop notifications
             </Button>
           )}
           {perm === "granted" && <span className="text-muted-foreground">Desktop notifications are on while a tab is open.</span>}
           {perm === "denied" && <span className="text-muted-foreground">Desktop notifications are blocked in this browser.</span>}
           {unseen.length > 0 && (
-            <Button size="sm" variant="ghost" className="ml-auto h-7 px-2 text-[11px]" onClick={markAll} data-testid="button-followed-read">
+            <Button size="sm" variant="ghost" className="ml-auto h-7 px-2 text-[12px]" onClick={markAll} data-testid="button-followed-read">
               Mark all read
             </Button>
           )}

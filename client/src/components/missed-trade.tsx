@@ -211,7 +211,7 @@ export function MissedTradeDialog({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <Label className="text-[11px]">Symbol</Label>
+              <Label className="text-[12px]">Symbol</Label>
               <Input
                 value={symbol}
                 onChange={(e) => setSymbol(e.target.value.toUpperCase())}
@@ -221,14 +221,14 @@ export function MissedTradeDialog({
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-[11px]">Direction</Label>
+              <Label className="text-[12px]">Direction</Label>
               <div className="flex gap-1">
                 {(["long", "short"] as const).map((d) => (
                   <Button
                     key={d}
                     size="sm"
                     variant={direction === d ? "default" : "outline"}
-                    className="h-8 flex-1 text-[11px] capitalize"
+                    className="h-8 flex-1 text-[12px] capitalize"
                     onClick={() => setDirection(d)}
                     data-testid={`button-missed-${d}`}
                   >
@@ -240,7 +240,7 @@ export function MissedTradeDialog({
           </div>
 
           <div className="space-y-1">
-            <Label className="text-[11px]">Why didn't you take it?</Label>
+            <Label className="text-[12px]">Why didn't you take it?</Label>
             <Textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
@@ -261,7 +261,7 @@ export function MissedTradeDialog({
               ] as const
             ).map(([label, value, set, id]) => (
               <div key={id} className="space-y-1">
-                <Label className="text-[11px] text-muted-foreground">{label}</Label>
+                <Label className="text-[12px] text-muted-foreground">{label}</Label>
                 <Input
                   value={value}
                   onChange={(e) => set(e.target.value)}
@@ -274,7 +274,7 @@ export function MissedTradeDialog({
             ))}
           </div>
 
-          <p className="text-[10px] leading-snug text-muted-foreground" data-testid="text-missed-rr">
+          <p className="text-[11px] leading-snug text-muted-foreground" data-testid="text-missed-rr">
             {rr != null ? (
               <>
                 Planned <span className="font-mono font-semibold">{rr.toFixed(2)}R</span> — what
@@ -286,7 +286,7 @@ export function MissedTradeDialog({
           </p>
 
           <div className="space-y-1">
-            <Label className="text-[11px]">What did it do?</Label>
+            <Label className="text-[12px]">What did it do?</Label>
             <div className="flex flex-wrap gap-1">
               {(
                 [
@@ -299,7 +299,7 @@ export function MissedTradeDialog({
                   key={id}
                   size="sm"
                   variant={outcome === id ? "default" : "outline"}
-                  className="h-7 text-[11px]"
+                  className="h-7 text-[12px]"
                   onClick={() => setOutcome(id)}
                   data-testid={`button-missed-outcome-${id}`}
                 >
@@ -307,7 +307,7 @@ export function MissedTradeDialog({
                 </Button>
               ))}
             </div>
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground">
               Unknown is fine — it stays uncounted until you say, rather than being guessed either
               way.
             </p>
@@ -317,7 +317,7 @@ export function MissedTradeDialog({
             {/* Says what is missing rather than leaving a dead button to be
                 stared at. */}
             {!ready && (
-              <p className="mr-auto text-[10px] text-muted-foreground" data-testid="text-missed-need">
+              <p className="mr-auto text-[11px] text-muted-foreground" data-testid="text-missed-need">
                 {symbol.trim() === ""
                   ? "Needs a ticker."
                   : "Needs a chart or a sentence — something to read back on Sunday."}

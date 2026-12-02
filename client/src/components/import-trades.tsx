@@ -500,7 +500,7 @@ export function ImportTradesDialog({
             <Button
               type="button"
               variant="ghost"
-              className="w-full text-[11px]"
+              className="w-full text-[12px]"
               onClick={() => setLogRows(null)}
               data-testid="button-back-to-import"
             >
@@ -515,7 +515,7 @@ export function ImportTradesDialog({
               screen about the wrong thing, and the evidence they used to know
               that instantly is evidence they could simply have stated. */}
           <div className="space-y-1.5">
-            <p className="text-[11px] text-muted-foreground">What are you importing?</p>
+            <p className="text-[12px] text-muted-foreground">What are you importing?</p>
             <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
               {SOURCES.map((sc) => (
                 <button
@@ -529,8 +529,8 @@ export function ImportTradesDialog({
                   }`}
                   data-testid={`button-import-source-${sc.id}`}
                 >
-                  <span className="block text-[11px] font-medium">{sc.title}</span>
-                  <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
+                  <span className="block text-[12px] font-medium">{sc.title}</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
                     {sc.detail}
                   </span>
                 </button>
@@ -541,7 +541,7 @@ export function ImportTradesDialog({
           {/* Three ways in, because a screenshot arrives three ways: dropped,
               pasted with Ctrl+V, or picked through the file dialog. */}
           <label
-            className={`flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed p-3 text-[11px] text-muted-foreground transition-colors ${
+            className={`flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed p-3 text-[12px] text-muted-foreground transition-colors ${
               dragOver ? "border-primary bg-primary/5" : "border-border hover:border-primary/50"
             }`}
             data-testid="label-import-screenshot"
@@ -586,12 +586,12 @@ export function ImportTradesDialog({
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder={PLACEHOLDER}
-            className="h-32 font-mono text-[11px]"
+            className="h-32 font-mono text-[12px]"
             data-testid="input-import-paste"
           />
 
           {rows.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-2 text-[12px]">
               <Badge variant="secondary" className="font-mono">
                 {ready.length} ready
               </Badge>
@@ -654,16 +654,16 @@ export function ImportTradesDialog({
                         }))
                       }
                       placeholder="SYMBOL"
-                      className={`h-7 w-28 font-mono text-[11px] ${
+                      className={`h-7 w-28 font-mono text-[12px] ${
                         r.symbol ? "" : "border-destructive"
                       }`}
                     />
 
-                    <span className="font-mono text-[11px] text-muted-foreground">
+                    <span className="font-mono text-[12px] text-muted-foreground">
                       @ {num(r.entryPrice)}
                     </span>
 
-                    <span className="font-mono text-[11px]">
+                    <span className="font-mono text-[12px]">
                       {maskIfQuote(r.sizeUnit, num(r.size))}
                       <span className="ml-1 text-muted-foreground">
                         {r.sizeUnit === "quote" ? "USD" : "ct"}
@@ -684,7 +684,7 @@ export function ImportTradesDialog({
                         const draftKey = `${key}:${field}`;
                         return (
                         <label key={field} className="flex items-center gap-1">
-                          <span className="text-[10px] text-muted-foreground">{label}</span>
+                          <span className="text-[11px] text-muted-foreground">{label}</span>
                           <Input
                             value={drafts[draftKey] ?? (r[field] == null ? "" : String(r[field]))}
                             onChange={(e) => {
@@ -710,7 +710,7 @@ export function ImportTradesDialog({
                             }
                             placeholder="—"
                             inputMode="decimal"
-                            className="h-7 w-24 font-mono text-[11px]"
+                            className="h-7 w-24 font-mono text-[12px]"
                             data-testid={`input-${field}-${i}`}
                           />
                         </label>
@@ -722,7 +722,7 @@ export function ImportTradesDialog({
                   {r.warnings.length > 0 && r.include && (
                     <ul className="mt-1.5 space-y-0.5 pl-6">
                       {r.warnings.map((w, k) => (
-                        <li key={k} className="text-[10px] text-muted-foreground">
+                        <li key={k} className="text-[11px] text-muted-foreground">
                           {w}
                         </li>
                       ))}
@@ -735,13 +735,13 @@ export function ImportTradesDialog({
           )}
 
           {parsed.rejected.length > 0 && (
-            <details className="text-[11px]">
+            <details className="text-[12px]">
               <summary className="cursor-pointer text-muted-foreground">
                 {parsed.rejected.length} line(s) not recognised
               </summary>
               <ul className="mt-1 space-y-1">
                 {parsed.rejected.map((x, i) => (
-                  <li key={i} className="font-mono text-[10px] text-muted-foreground">
+                  <li key={i} className="font-mono text-[11px] text-muted-foreground">
                     {x.reason}: {x.raw.slice(0, 90)}
                   </li>
                 ))}
@@ -774,7 +774,7 @@ export function ImportTradesDialog({
             <Button
               type="button"
               variant="ghost"
-              className="w-full text-[11px]"
+              className="w-full text-[12px]"
               disabled={scanning}
               onClick={rereadAsLog}
               data-testid="button-read-as-log"

@@ -56,7 +56,7 @@ export function AccountMenu() {
               className="h-7 w-7 rounded-full object-cover"
             />
           ) : (
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-secondary text-[12px] font-semibold">
               {initial || <UserIcon className="h-3.5 w-3.5" />}
             </span>
           )}
@@ -67,7 +67,7 @@ export function AccountMenu() {
           <p className="truncate text-xs font-medium" data-testid="text-account-name">
             {user.name || "Signed in"}
           </p>
-          <p className="truncate text-[11px] text-muted-foreground">{user.email}</p>
+          <p className="truncate text-[12px] text-muted-foreground">{user.email}</p>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {/* On a phone the header has no room for the layout switch; it lives here instead. */}

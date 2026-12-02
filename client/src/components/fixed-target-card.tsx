@@ -50,7 +50,7 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
           <Crosshair className="h-4 w-4 text-muted-foreground" />
           If every trade had one fixed target
         </h2>
-        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+        <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
           Each closed trade replayed with its original stop and a take-profit at 0.5R, 1R, 1.5R… scored on which the
           price reached first, after fees. Your own exit plays no part. Where the record cannot say which came first,
           the trade is left undecided and the total becomes a range.
@@ -58,7 +58,7 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
       </div>
 
       {rep.sample === 0 ? (
-        <p className="py-6 text-center text-[11px] text-muted-foreground" data-testid="fixed-target-empty">
+        <p className="py-6 text-center text-[12px] text-muted-foreground" data-testid="fixed-target-empty">
           No closed trades with a stop and a measured price path yet. The path is read from the price feed once a
           trade closes.
         </p>
@@ -70,8 +70,8 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
             </p>
           )}
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] text-[11px]">
-              <thead className="text-left text-[10px] text-muted-foreground">
+            <table className="w-full min-w-[560px] text-[12px]">
+              <thead className="text-left text-[11px] text-muted-foreground">
                 <tr>
                   <th className="py-1 pr-2 font-normal">Target</th>
                   <th className="py-1 pr-2 font-normal">Hit / stopped</th>
@@ -109,7 +109,7 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
                       data-testid={`row-fixed-${r.n}`}
                     >
                       <td className="py-1.5 pr-2 font-semibold">
-                        {r.n}R{best && <span className="ml-1 font-sans text-[10px] font-normal text-primary">best</span>}
+                        {r.n}R{best && <span className="ml-1 font-sans text-[11px] font-normal text-primary">best</span>}
                       </td>
                       <td className="py-1.5 pr-2">
                         {r.wins} / {r.losses}
@@ -119,7 +119,7 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
                         {/* A rate over the decided trades only: "100%" of four,
                             with ten undecided, must say it is four. */}
                         {undecided(r) > 0 && (
-                          <span className="ml-1 font-sans text-[10px] text-muted-foreground">of {r.decided}</span>
+                          <span className="ml-1 font-sans text-[11px] text-muted-foreground">of {r.decided}</span>
                         )}
                       </td>
                       <td className={`py-1.5 pr-2 text-right ${r.totalR >= 0 ? "text-emerald-400" : "text-red-400"}`}>
@@ -149,7 +149,7 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
             </table>
           </div>
           {rep.excluded > 0 && (
-            <p className="mt-2 text-[10px] text-muted-foreground">
+            <p className="mt-2 text-[11px] text-muted-foreground">
               {rep.excluded} closed {rep.excluded === 1 ? "trade" : "trades"} left out — no stop, no price path yet, or
               a scalp.
             </p>

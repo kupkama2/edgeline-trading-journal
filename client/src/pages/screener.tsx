@@ -265,7 +265,7 @@ export default function ScreenerPage() {
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Screener</h1>
-          <p className="text-[11px] text-muted-foreground" data-testid="screener-asof">
+          <p className="text-[12px] text-muted-foreground" data-testid="screener-asof">
             {run ? (
               <>
                 Data as of <span className="font-mono text-foreground">{fmtPrague(run.at)}</span> Prague · bars to {new Date(run.barsTo).toISOString().slice(11, 16)}Z · {run.universe} coins · read in {(run.tookMs / 1000).toFixed(0)}s {viewOnly ? " · the latest scan, to look at" : ` · runs hourly, next ${new Date(nextHourly(Date.now())).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
@@ -320,7 +320,7 @@ export default function ScreenerPage() {
                   ] as const
                 ).map(([k, label, hint]) => (
                   <label key={k} className="block">
-                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</span>
+                    <span className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</span>
                     <Input
                       defaultValue={String(settings[k])}
                       inputMode="decimal"
@@ -351,7 +351,7 @@ export default function ScreenerPage() {
                       }}
                       data-testid={`screener-setting-${k}`}
                     />
-                    <span className="text-[10px] text-muted-foreground">{hint}</span>
+                    <span className="text-[11px] text-muted-foreground">{hint}</span>
                   </label>
                 ))}
                 <label className="flex items-start gap-2">
@@ -364,18 +364,18 @@ export default function ScreenerPage() {
                   />
                   <span>
                     Stocks, indices, commodities, pre-IPO
-                    <span className="block text-[10px] text-muted-foreground">Hyperliquid's builder markets (xyz:XYZ100 and the like), over their own volume line.</span>
+                    <span className="block text-[11px] text-muted-foreground">Hyperliquid's builder markets (xyz:XYZ100 and the like), over their own volume line.</span>
                   </span>
                 </label>
-                <p className="text-[10px] text-muted-foreground">The volume line and the markets read apply on the next run.</p>
+                <p className="text-[11px] text-muted-foreground">The volume line and the markets read apply on the next run.</p>
                 <div data-testid="screener-pinned">
-                  <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Pinned coins</span>
+                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Pinned coins</span>
                   {settings.pinned.length === 0 ? (
-                    <p className="text-[10px] text-muted-foreground">None. Search for a coin under the volume line to add it.</p>
+                    <p className="text-[11px] text-muted-foreground">None. Search for a coin under the volume line to add it.</p>
                   ) : (
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       {settings.pinned.map((c) => (
-                        <span key={c} className="inline-flex items-center gap-0.5 rounded border border-border px-1 py-0.5 font-mono text-[10px]">
+                        <span key={c} className="inline-flex items-center gap-0.5 rounded border border-border px-1 py-0.5 font-mono text-[11px]">
                           {c}
                           <button type="button" className="text-muted-foreground hover:text-red-400" onClick={() => pin.mutate({ coin: c, pin: false })} title={`Unpin ${c}: read only while over the volume line`} data-testid={`screener-unpin-${c}`}>
                             <X className="h-2.5 w-2.5" />
@@ -397,7 +397,7 @@ export default function ScreenerPage() {
 
       {Object.keys(classCounts).length > 1 && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="screener-universe">
-          <span className="text-[10px] uppercase tracking-wider text-muted-foreground" title="Which markets the chart and the table show. Crypto is ranked against crypto, and the other markets against each other.">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground" title="Which markets the chart and the table show. Crypto is ranked against crypto, and the other markets against each other.">
             Universe
           </span>
           {(["all", ...ASSET_CLASSES.filter((c) => classCounts[c])] as Universe[]).map((u) => (
@@ -409,7 +409,7 @@ export default function ScreenerPage() {
               aria-pressed={!onlyFollowed && shownUniverse === u}
               data-testid={`screener-universe-${u}`}
             >
-              {u === "all" ? "All" : ASSET_CLASS_LABEL[u]} <span className="font-mono text-[10px] text-muted-foreground">{u === "all" ? allRows.length : classCounts[u]}</span>
+              {u === "all" ? "All" : ASSET_CLASS_LABEL[u]} <span className="font-mono text-[11px] text-muted-foreground">{u === "all" ? allRows.length : classCounts[u]}</span>
             </button>
           ))}
           {(["sigil", "astekz"] as const)
@@ -427,7 +427,7 @@ export default function ScreenerPage() {
                   title={`The markets here that ${name} is managing: what it holds, and what it has opened, added to, cut or closed in the last 30 days. ${followedCounts[who]} of the ${followedTotals[who]} positions it holds trade on this screener; the rest are on the Portfolio page under Following. Matched on the ticker.`}
                   data-testid={`screener-universe-${who}`}
                 >
-                  {name} <span className="font-mono text-[10px] text-muted-foreground">{followedCounts[who]}</span>
+                  {name} <span className="font-mono text-[11px] text-muted-foreground">{followedCounts[who]}</span>
                 </button>
               );
             })}
@@ -439,7 +439,7 @@ export default function ScreenerPage() {
       </Fold>
 
       {yardNote && (
-        <p className="text-[11px] text-muted-foreground" data-testid="screener-yardstick">
+        <p className="text-[12px] text-muted-foreground" data-testid="screener-yardstick">
           {yardNote}
         </p>
       )}
@@ -448,7 +448,7 @@ export default function ScreenerPage() {
       <Card className="border-card-border bg-card p-3 sm:p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">Relative strength vs {yardstick} · {tf}{shownUniverse !== "all" ? ` · ${ASSET_CLASS_LABEL[shownUniverse]}` : ""}</h2>
-          <Button size="sm" variant="outline" className="h-7 px-2.5 text-[11px]" onClick={resetChart} title="Back to the top 8 and bottom 3, zoomed to fit" data-testid="screener-chart-reset">
+          <Button size="sm" variant="outline" className="h-7 px-2.5 text-[12px]" onClick={resetChart} title="Back to the top 8 and bottom 3, zoomed to fit" data-testid="screener-chart-reset">
             <RefreshCw className="mr-1 h-3 w-3" /> Reset
           </Button>
         </div>
@@ -486,7 +486,7 @@ export default function ScreenerPage() {
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${filter === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+                className={`rounded-full border px-2 py-0.5 text-[12px] transition-colors ${filter === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
                 aria-pressed={filter === id}
                 data-testid={`screener-filter-${id}`}
               >
@@ -497,7 +497,7 @@ export default function ScreenerPage() {
         </div>
         {sectors.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="screener-sectors">
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground" title={`Each group's median RS change on ${tf} and how many of its coins beat BTC, strongest first. Click one to see only its coins.`}>
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground" title={`Each group's median RS change on ${tf} and how many of its coins beat BTC, strongest first. Click one to see only its coins.`}>
               Sectors
             </span>
             {sectors.map((s) => (
@@ -505,7 +505,7 @@ export default function ScreenerPage() {
                 key={s.sector}
                 type="button"
                 onClick={() => setSector(sector === s.sector ? null : s.sector)}
-                className={`rounded-full border px-2 py-0.5 text-[11px] transition-colors ${sector === s.sector ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+                className={`rounded-full border px-2 py-0.5 text-[12px] transition-colors ${sector === s.sector ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
                 aria-pressed={sector === s.sector}
                 title={`${s.sector}: median RS ${fmtPct(s.rs)} on ${tf}, ${Math.round((s.breadth ?? 0) * s.coins)} of ${s.coins} beating BTC, led by ${s.leader} (${fmtPct(s.leaderRs)})`}
                 data-testid={`screener-sector-${s.sector}`}
@@ -515,7 +515,7 @@ export default function ScreenerPage() {
             ))}
           </div>
         )}
-        <p className="mt-1.5 text-[11px] text-muted-foreground">
+        <p className="mt-1.5 text-[12px] text-muted-foreground">
           RS change is the alt-over-BTC ratio's move over the timeframe; the arrow says whether the last period beat the mean of the ones before. <b>Candidate</b> = top 10% and accelerating, RVOL ≥ {settings?.rvolMin ?? 1.5}, not leverage-driven. <b>Rtg</b> is the 1–99 rank over 1D, 1W and 1M; <b>Alpha</b> the move with BTC's beta taken out; <b>Hold</b> what it keeps on BTC's red hours. Click a row for the coin. Its name puts it on the chart or takes it off; a double click keeps only it.
         </p>
         <div className="mt-2">
@@ -527,7 +527,7 @@ export default function ScreenerPage() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="ml-2 h-7 text-[11px]"
+                  className="ml-2 h-7 text-[12px]"
                   disabled={pin.isPending || (lookup.data.pinned && charted.has(lookup.data.coin))}
                   onClick={() => (lookup.data!.pinned ? addToChart(lookup.data!.coin!) : void onPin(lookup.data!.coin!))}
                   data-testid="screener-pin"

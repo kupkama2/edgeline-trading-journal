@@ -210,7 +210,7 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
           aria-pressed={version === o.id}
           title={o.title}
           data-testid={`button-layout-${o.id}`}
-          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide transition-colors ${
+          className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wide transition-colors ${
             version === o.id
               ? "bg-secondary text-foreground"
               : "text-muted-foreground hover:text-foreground"
@@ -241,7 +241,7 @@ function PublicChip() {
       onClick={() => setPublic(false)}
       title="Public mode is on — amounts are withheld. Click to show them again."
       data-testid="chip-public-mode"
-      className="flex shrink-0 items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-500 transition-colors hover:bg-amber-500/20"
+      className="flex shrink-0 items-center gap-1 rounded-md border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-500 transition-colors hover:bg-amber-500/20"
     >
       <EyeOff className="h-3 w-3" />
       <span className="hidden sm:inline">Public</span>
@@ -268,7 +268,7 @@ function ChapterChip() {
       onClick={() => setView(CURRENT)}
       title={`Showing ${label}${shown ? ` (${spanRange(shown)})` : ""}. Click to return to the current chapter.`}
       data-testid="chip-chapter"
-      className="flex shrink-0 items-center gap-1 rounded-md border border-sky-500/50 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-400 transition-colors hover:bg-sky-500/20"
+      className="flex shrink-0 items-center gap-1 rounded-md border border-sky-500/50 bg-sky-500/10 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-sky-400 transition-colors hover:bg-sky-500/20"
     >
       <BookOpen className="h-3 w-3" />
       <span className="hidden sm:inline">{label}</span>
@@ -278,7 +278,7 @@ function ChapterChip() {
 
 function DemoBanner() {
   return (
-        <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-center text-[11px] text-sky-300" data-testid="demo-banner">
+        <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-center text-[12px] text-sky-300" data-testid="demo-banner">
           You are looking at a demo journal: sample trades on real prices. Nothing you change is saved.{" "}
           <button
             type="button"

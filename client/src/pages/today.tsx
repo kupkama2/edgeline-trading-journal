@@ -34,14 +34,14 @@ const closedOn = (iso: string, now: number) => {
   if (localDay(at) === localDay(now)) return "today";
   return now - at < 6 * 86400_000 ? new Date(at).toLocaleDateString([], { weekday: "short" }) : new Date(at).toLocaleDateString([], { day: "numeric", month: "short" });
 };
-const H2 = ({ children }: { children: React.ReactNode }) => <h2 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</h2>;
+const H2 = ({ children }: { children: React.ReactNode }) => <h2 className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</h2>;
 
 function Tile({ label, value, sub, cls = "" }: { label: string; value: string; sub: string; cls?: string }) {
   return (
     <Card className="border-card-border bg-card px-3 py-2.5">
-      <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className={`font-mono text-xl font-semibold leading-tight ${cls}`}>{value}</p>
-      <p className="text-[11px] text-muted-foreground">{sub}</p>
+      <p className="text-[12px] text-muted-foreground">{sub}</p>
     </Card>
   );
 }
@@ -68,7 +68,7 @@ function Plan({ day }: { day: string }) {
         aria-label="Today's plan"
         data-testid="today-plan"
       />
-      <p className="text-[11px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved yet: click away to save." : saved ? "Saved in today's note." : notes ? "Nothing written for today yet." : ""}</p>
+      <p className="text-[12px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved yet: click away to save." : saved ? "Saved in today's note." : notes ? "Nothing written for today yet." : ""}</p>
     </div>
   );
 }
@@ -103,7 +103,7 @@ function Round({ day }: { day: string }) {
     <Card className="space-y-2.5 border-card-border bg-card p-4" data-testid="today-round">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <H2>Daily round · once a day</H2>
-        <span className={`text-[11px] ${left ? "text-amber-500" : "text-emerald-400"}`}>{left ? `${left} of ${STOPS.length} left today` : "Done for today"}</span>
+        <span className={`text-[12px] ${left ? "text-amber-500" : "text-emerald-400"}`}>{left ? `${left} of ${STOPS.length} left today` : "Done for today"}</span>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {STOPS.map((s) => {
@@ -112,9 +112,9 @@ function Round({ day }: { day: string }) {
             <Link key={s.id} href={s.href} onClick={() => mark(s.id)} className="flex items-center gap-2 rounded-md border border-border/70 px-3 py-2.5 transition-colors hover:border-primary/40" data-testid={`today-round-${s.id}`}>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold">{s.name}</span>
-                <span className="block truncate text-[11px] text-muted-foreground">{s.id === "following" && fresh > 0 ? `${fresh} position ${fresh === 1 ? "change" : "changes"} in the last 3 days` : s.line}</span>
+                <span className="block truncate text-[12px] text-muted-foreground">{s.id === "following" && fresh > 0 ? `${fresh} position ${fresh === 1 ? "change" : "changes"} in the last 3 days` : s.line}</span>
               </span>
-              <span className={`text-[11px] ${done ? "text-emerald-400" : "text-amber-500"}`}>{done ? "seen" : "to look"}</span>
+              <span className={`text-[12px] ${done ? "text-emerald-400" : "text-amber-500"}`}>{done ? "seen" : "to look"}</span>
               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </Link>
           );
@@ -175,7 +175,7 @@ export default function TodayPage() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[34rem] text-sm">
               <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
                   <th className="py-1 pr-2 font-normal">Trade</th>
                   <th className="px-2 py-1 font-normal">Size left</th>
                   <th className="px-2 py-1 text-right font-normal">Booked</th>
@@ -192,8 +192,8 @@ export default function TodayPage() {
                         {t.symbol}
                       </Link>{" "}
                       <span className="text-muted-foreground">{t.direction}</span>
-                      {t.entryType && <span className="text-[11px] text-muted-foreground"> · {t.entryType}</span>}
-                      {t.crossed && <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-500">through its {t.crossed}</span>}
+                      {t.entryType && <span className="text-[12px] text-muted-foreground"> · {t.entryType}</span>}
+                      {t.crossed && <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-amber-500">through its {t.crossed}</span>}
                     </td>
                     <td className="px-2 py-2 font-mono text-xs">
                       <span className="inline-block h-1.5 w-12 overflow-hidden rounded-full bg-secondary align-middle">
@@ -212,7 +212,7 @@ export default function TodayPage() {
           </div>
         )}
         {b && b.open.length > 0 && b.pending > 0 && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[12px] text-muted-foreground">
             {b.pending} {b.pending === 1 ? "order" : "orders"} waiting for a fill.
           </p>
         )}
@@ -241,12 +241,12 @@ export default function TodayPage() {
                 <li key={e.id} className={`flex items-baseline gap-2.5 text-sm ${past ? "opacity-50" : ""}`}>
                   <span className="w-11 shrink-0 font-mono text-xs text-muted-foreground">{hhmm(e.at)}</span>
                   <span className="min-w-0 flex-1 truncate">{e.title}</span>
-                  <span className={`shrink-0 font-mono text-[11px] ${mine ? "text-amber-500" : e.impact === "high" ? "text-loss" : "text-muted-foreground"}`}>{mine ? "you hold it" : e.impact}</span>
+                  <span className={`shrink-0 font-mono text-[12px] ${mine ? "text-amber-500" : e.impact === "high" ? "text-loss" : "text-muted-foreground"}`}>{mine ? "you hold it" : e.impact}</span>
                 </li>
               );
             })}
           </ul>
-          <Link href="/calendar" className="inline-block text-[11px] text-sky-400 underline-offset-2 hover:underline">
+          <Link href="/calendar" className="inline-block text-[12px] text-sky-400 underline-offset-2 hover:underline">
             The whole calendar
           </Link>
         </Card>
@@ -270,7 +270,7 @@ export default function TodayPage() {
         <Card className="border-card-border bg-card p-4" data-testid="today-closed">
           <div className="flex items-baseline justify-between">
             <H2>Last closed</H2>
-            <Link href="/journal" className="text-[11px] text-sky-400 underline-offset-2 hover:underline">
+            <Link href="/journal" className="text-[12px] text-sky-400 underline-offset-2 hover:underline">
               Whole journal
             </Link>
           </div>
@@ -278,7 +278,7 @@ export default function TodayPage() {
             {b.lastClosed.map((c) => (
               <li key={c.id}>
                 <Link href={`/trade/${c.id}`} className="flex items-baseline gap-3 py-2 text-sm hover:text-sky-400">
-                  <span className="w-14 shrink-0 font-mono text-[11px] text-muted-foreground">{closedOn(c.exitTime, now)}</span>
+                  <span className="w-14 shrink-0 font-mono text-[12px] text-muted-foreground">{closedOn(c.exitTime, now)}</span>
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-semibold">{c.symbol}</span> <span className="text-muted-foreground">{c.direction}{c.entryType ? ` · ${c.entryType}` : ""}</span>
                   </span>

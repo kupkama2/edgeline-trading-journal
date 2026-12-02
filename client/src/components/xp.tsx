@@ -155,7 +155,7 @@ export function XpChip() {
       }`}
       data-testid="chip-xp"
     >
-      <div className="flex h-6 w-6 items-center justify-center rounded-full bg-background font-mono text-[10px] font-bold">
+      <div className="flex h-6 w-6 items-center justify-center rounded-full bg-background font-mono text-[11px] font-bold">
         {p.level.level}
       </div>
     </div>
@@ -176,7 +176,7 @@ export function ProgressionCard() {
             <p className="text-sm font-semibold tracking-tight" data-testid="text-level-title">
               {p.level.title}
             </p>
-            <p className="font-mono text-[10px] text-muted-foreground">
+            <p className="font-mono text-[11px] text-muted-foreground">
               {p.level.into} / {p.level.span} XP to level {p.level.level + 1}
             </p>
           </div>
@@ -205,7 +205,7 @@ export function ProgressionCard() {
             }`}
           />
           <span className="font-mono text-sm font-semibold">{p.wellTraded.current}</span>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-[11px] text-muted-foreground">
             traded well
             {p.wellTraded.next && p.wellTraded.current > 0
               ? ` · ${p.wellTraded.next.toGo} to ${p.wellTraded.next.name.toLowerCase()}`
@@ -224,7 +224,7 @@ export function ProgressionCard() {
             className={`h-4 w-4 ${p.streak.days > 0 ? "text-amber-500" : "text-muted-foreground/40"}`}
           />
           <span className="font-mono text-sm font-semibold">{p.streak.days}</span>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-[11px] text-muted-foreground">
             day{p.streak.days === 1 ? "" : "s"}
             {p.streak.days > 0 && !p.streak.todayDone && " · today still open"}
           </span>
@@ -237,7 +237,7 @@ export function ProgressionCard() {
             key={a.id}
             title={a.desc}
             data-testid={`badge-ach-${a.id}`}
-            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${
+            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
               a.earned
                 ? "border-primary/40 bg-primary/10 text-foreground"
                 : "border-border text-muted-foreground/50"
@@ -249,7 +249,7 @@ export function ProgressionCard() {
         ))}
       </div>
 
-      <p className="mt-2.5 flex items-start gap-1.5 text-[10px] leading-snug text-muted-foreground">
+      <p className="mt-2.5 flex items-start gap-1.5 text-[11px] leading-snug text-muted-foreground">
         <Sparkles className="mt-px h-3 w-3 shrink-0" />
         XP is paid for process — rationale written, levels set, days reviewed. Never for P&L,
         and never for trading more. A losing trade journaled well earns exactly what a winner

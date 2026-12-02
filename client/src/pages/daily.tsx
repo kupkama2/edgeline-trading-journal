@@ -217,7 +217,7 @@ export default function Daily() {
                   onClick={() => setPeriod(p)}
                   aria-selected={period === p}
                   data-testid={`button-period-${p}`}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium capitalize transition-colors ${
+                  className={`rounded-md px-2.5 py-1 text-[12px] font-medium capitalize transition-colors ${
                     period === p
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
@@ -235,7 +235,7 @@ export default function Daily() {
                   onClick={() => setMetric(m)}
                   aria-pressed={metric === m}
                   data-testid={`button-metric-${m}`}
-                  className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+                  className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
                     metric === m
                       ? "bg-primary/15 text-primary"
                       : "text-muted-foreground hover:text-foreground"
@@ -250,7 +250,7 @@ export default function Daily() {
           {period !== "day" ? (
             <div className="space-y-1" data-testid="period-list">
               {periods.length === 0 ? (
-                <p className="py-6 text-center text-[11px] text-muted-foreground">
+                <p className="py-6 text-center text-[12px] text-muted-foreground">
                   Nothing closed yet.
                 </p>
               ) : (
@@ -280,7 +280,7 @@ export default function Daily() {
                       className="flex w-full flex-wrap items-center gap-2 rounded-md border border-border/60 px-2.5 py-2 text-left transition-colors hover:border-primary/50"
                     >
                       <span className="text-xs font-medium">{b.label}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-[11px] text-muted-foreground">
                         {b.closed} closed · {b.wins}W {b.losses}L · {b.activeDays}d active
                       </span>
                       <span
@@ -331,7 +331,7 @@ export default function Daily() {
             {WEEKDAYS.map((d) => (
               <div
                 key={d}
-                className="pb-1 text-center text-[10px] uppercase tracking-wider text-muted-foreground"
+                className="pb-1 text-center text-[11px] uppercase tracking-wider text-muted-foreground"
               >
                 {d}
               </div>
@@ -354,7 +354,7 @@ export default function Daily() {
                   } ${inMonth ? "" : "opacity-35"}`}
                 >
                   <span
-                    className={`text-[11px] leading-tight ${
+                    className={`text-[12px] leading-tight ${
                       k === today ? "font-bold text-primary" : ""
                     }`}
                   >
@@ -377,7 +377,7 @@ export default function Daily() {
                       return (
                         <>
                           <span
-                            className={`font-mono text-[10px] leading-tight ${
+                            className={`font-mono text-[11px] leading-tight ${
                               m.tone === "good"
                                 ? "text-emerald-500"
                                 : m.tone === "bad"
@@ -387,7 +387,7 @@ export default function Daily() {
                           >
                             {shown}
                           </span>
-                          <span className="font-mono text-[9px] leading-tight text-muted-foreground">
+                          <span className="font-mono text-[11px] leading-tight text-muted-foreground">
                             {s.wins}W {s.losses}L
                           </span>
                         </>
@@ -418,7 +418,7 @@ export default function Daily() {
                 })}
               </h2>
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-muted-foreground" data-testid="text-save-state">
+                <span className="text-[11px] text-muted-foreground" data-testid="text-save-state">
                   {save.isPending ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
                   ) : dirty ? (
@@ -430,7 +430,7 @@ export default function Daily() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 text-[11px]"
+                  className="h-7 text-[12px]"
                   onClick={stampTime}
                   data-testid="button-stamp-time"
                 >
@@ -453,7 +453,7 @@ export default function Daily() {
           </Card>
 
           <Card className="border-card-border bg-card p-4" data-testid="card-day-report">
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-[12px]">
               <Badge variant="secondary" className="font-mono" data-testid="badge-day-entered">
                 {summary?.entered ?? 0} opened
               </Badge>
@@ -486,7 +486,7 @@ export default function Daily() {
             </div>
 
             {dayTrades.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-[12px] text-muted-foreground">
                 No trades on this day.
               </p>
             ) : (
@@ -506,11 +506,11 @@ export default function Daily() {
                       ) : (
                         <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-red-500" />
                       )}
-                      <span className="font-mono text-[11px] font-semibold">{t.symbol}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-[12px] font-semibold">{t.symbol}</span>
+                      <span className="font-mono text-[11px] text-muted-foreground">
                         @ {t.entryPrice}
                       </span>
-                      <span className="ml-auto flex items-center gap-2 font-mono text-[11px]">
+                      <span className="ml-auto flex items-center gap-2 font-mono text-[12px]">
                         {closedToday && m.actualR != null ? (
                           <>
                             <span
@@ -529,7 +529,7 @@ export default function Daily() {
                             </span>
                           </>
                         ) : (
-                          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                          <span className="text-[11px] uppercase tracking-wide text-muted-foreground">
                             {t.status}
                           </span>
                         )}

@@ -49,7 +49,7 @@ export function HealthCard({
           {issues.map((i) => (
             <span
               key={i.kind}
-              className="rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+              className="rounded-full border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
               data-testid={`health-count-${i.kind}`}
             >
               {i.trades.length} {HEALTH_LABELS[i.kind].title}
@@ -62,10 +62,10 @@ export function HealthCard({
         <div className="mt-2 space-y-2.5 pl-6" data-testid="list-health">
           {issues.map((i) => (
             <div key={i.kind} data-testid={`health-${i.kind}`}>
-              <p className="text-[11px] font-medium">
+              <p className="text-[12px] font-medium">
                 {i.trades.length} {HEALTH_LABELS[i.kind].title}
               </p>
-              <p className="text-[10px] leading-snug text-muted-foreground">
+              <p className="text-[11px] leading-snug text-muted-foreground">
                 {HEALTH_LABELS[i.kind].why}
               </p>
               <ul className="mt-1 flex flex-wrap gap-1">
@@ -74,7 +74,7 @@ export function HealthCard({
                     <button
                       type="button"
                       onClick={() => onOpen(t)}
-                      className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[10px] transition-colors hover:border-primary/50"
+                      className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[11px] transition-colors hover:border-primary/50"
                       data-testid={`health-trade-${i.kind}-${t.id}`}
                     >
                       {t.symbol} ·{" "}
@@ -86,7 +86,7 @@ export function HealthCard({
                   </li>
                 ))}
                 {i.trades.length > 12 && (
-                  <li className="self-center text-[10px] text-muted-foreground">
+                  <li className="self-center text-[11px] text-muted-foreground">
                     +{i.trades.length - 12} more
                   </li>
                 )}

@@ -649,7 +649,7 @@ export function TradeEditor({
     type: "number" | "text" | "datetime-local" = "number",
   ) => (
     <div className="space-y-1">
-      <label className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>{label}</label>
+      <label className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>{label}</label>
       {type === "datetime-local" ? (
         <DateTime24 value={f[key] ?? ""} onChange={(v) => setF((p) => ({ ...p, [key]: v }))} testId={`input-edit-${key}`} />
       ) : (
@@ -678,7 +678,7 @@ export function TradeEditor({
           <Pencil className="h-4 w-4 text-muted-foreground" />
           Edit {trade ? typedSymbol(trade) : ""}
           {readingCard && (
-            <span className="text-[11px] font-normal text-muted-foreground" data-testid="text-reading-card">
+            <span className="text-[12px] font-normal text-muted-foreground" data-testid="text-reading-card">
               reading your screenshot…
             </span>
           )}
@@ -715,7 +715,7 @@ export function TradeEditor({
                   data-testid={`button-edit-lifecycle-${id}`}
                   aria-pressed={lifecycle === id}
                   title={id === "pending" ? "Waiting to fill" : label}
-                  className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
                     lifecycle === id
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
@@ -731,12 +731,12 @@ export function TradeEditor({
         {/* The two ways the state and the exit price can contradict each
             other, said next to the control that sets one of them. */}
         {trade && lifecycle === "closed" && !outcomeStage(f.exitPrice ?? "", null).priced && (
-          <p className="mt-1 text-[11px] text-amber-500" data-testid="text-edit-needs-exit">
+          <p className="mt-1 text-[12px] text-amber-500" data-testid="text-edit-needs-exit">
             Fill in the exit price below to close it.
           </p>
         )}
         {trade && lifecycle !== "closed" && outcomeStage(f.exitPrice ?? "", null).priced && (
-          <p className="mt-1 text-[11px] text-amber-500" data-testid="text-edit-has-exit">
+          <p className="mt-1 text-[12px] text-amber-500" data-testid="text-edit-has-exit">
             There is an exit price below — clear it to put this back to{" "}
             {lifecycle === "pending" ? "waiting" : "open"}.
           </p>
@@ -749,7 +749,7 @@ export function TradeEditor({
             exactly the ones worth a second look. */}
         {cardRead && (
           <div
-            className="mt-2 space-y-1 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[11px]"
+            className="mt-2 space-y-1 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[12px]"
             data-testid="banner-close-card"
           >
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -830,7 +830,7 @@ export function TradeEditor({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="h-7 gap-1.5 px-2 text-[11px]"
+                    className="h-7 gap-1.5 px-2 text-[12px]"
                     disabled={addingPartials}
                     onClick={() => logPartials(offeredExits)}
                     data-testid="button-log-pasted-partials"
@@ -877,7 +877,7 @@ export function TradeEditor({
             back to the stored row. */}
         {restored && trade && (
           <div
-            className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[11px]"
+            className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[12px]"
             data-testid="banner-restored-draft"
           >
             <span>
@@ -888,7 +888,7 @@ export function TradeEditor({
               type="button"
               size="sm"
               variant="ghost"
-              className="ml-auto h-6 px-2 text-[11px]"
+              className="ml-auto h-6 px-2 text-[12px]"
               onClick={() => {
                 clearDraft(trade.id);
                 applyDraft(draftFromTrade(trade));
@@ -961,7 +961,7 @@ export function TradeEditor({
                 the tablet breakpoint up. */}
             <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 [&>*]:min-w-0 sm:grid-cols-4">
               <div className="min-w-0 space-y-1">
-                <label className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>
+                <label className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>
                   Symbol
                 </label>
                 <SymbolPicker
@@ -974,7 +974,7 @@ export function TradeEditor({
                 />
               </div>
               <div className="min-w-0 space-y-1">
-                <label className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>
+                <label className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>
                   Direction
                 </label>
                 <Segmented
@@ -989,7 +989,7 @@ export function TradeEditor({
               </div>
               <div className="space-y-1">
                 <div className={`${LABEL_ROW} justify-between`}>
-                  <label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <label className="text-[11px] uppercase tracking-wider text-muted-foreground">
                     Size
                   </label>
                   {/* A futures contract has no notional sizing; offering it
@@ -1032,7 +1032,7 @@ export function TradeEditor({
                       onClick={() => setExtraTps((x) => [...x, ""])}
                       title="Add another take-profit level"
                       data-testid="button-edit-add-tp"
-                      className="rounded px-1 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                      className="rounded px-1 text-[12px] leading-none text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
                     >
                       +
                     </button>
@@ -1061,7 +1061,7 @@ export function TradeEditor({
                       onClick={() => setExtraTps((x) => x.filter((_, j) => j !== i))}
                       title="Remove this level"
                       data-testid={`button-edit-remove-tp-${i}`}
-                      className="rounded px-1 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                      className="rounded px-1 text-[12px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                     >
                       ×
                     </button>
@@ -1096,7 +1096,7 @@ export function TradeEditor({
               */}
               {(levelConflict || directionMismatch) && (
                 <div
-                  className="col-span-2 flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-[11px] leading-snug text-amber-500 sm:col-span-4"
+                  className="col-span-2 flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-[12px] leading-snug text-amber-500 sm:col-span-4"
                   data-testid="warning-edit-direction"
                 >
                   <Ban className="mt-px h-3 w-3 shrink-0" />
@@ -1120,7 +1120,7 @@ export function TradeEditor({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                <label className="text-[11px] uppercase tracking-wider text-muted-foreground">
                   Account
                 </label>
                 <AccountPicker
@@ -1132,7 +1132,7 @@ export function TradeEditor({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                <label className="text-[11px] uppercase tracking-wider text-muted-foreground">
                   Source
                 </label>
                 <AccountPicker
@@ -1148,7 +1148,7 @@ export function TradeEditor({
               </div>
               {styles.length > 0 && (
                 <div className="space-y-1" data-testid="section-edit-style">
-                  <label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <label className="text-[11px] uppercase tracking-wider text-muted-foreground">
                     Style
                   </label>
                   <StylePicker
@@ -1286,7 +1286,7 @@ export function TradeEditor({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-7 gap-1.5 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    className="h-7 gap-1.5 px-2 text-[12px] text-muted-foreground hover:text-foreground"
                     onClick={() => setFillKind("partial")}
                     data-testid="button-edit-log-partial"
                   >
@@ -1297,7 +1297,7 @@ export function TradeEditor({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    className="h-7 gap-1.5 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    className="h-7 gap-1.5 px-2 text-[12px] text-muted-foreground hover:text-foreground"
                     onClick={() => setFillKind("add")}
                     data-testid="button-edit-log-add"
                   >
@@ -1309,7 +1309,7 @@ export function TradeEditor({
             >
               {trade.fills.length === 0 ? (
                 <p
-                  className="rounded-md border border-dashed border-border/60 px-2.5 py-2 text-[11px] text-muted-foreground"
+                  className="rounded-md border border-dashed border-border/60 px-2.5 py-2 text-[12px] text-muted-foreground"
                   data-testid="text-edit-no-fills"
                 >
                   Nothing scaled — the whole position went on at {num(trade.entryPrice)} and came
@@ -1328,7 +1328,7 @@ export function TradeEditor({
                       >
                         <Badge
                           variant="outline"
-                          className={`shrink-0 text-[10px] font-normal ${
+                          className={`shrink-0 text-[11px] font-normal ${
                             fl.kind === "add"
                               ? "border-sky-500/40 text-sky-400"
                               : "border-emerald-500/40 text-emerald-400"
@@ -1340,7 +1340,7 @@ export function TradeEditor({
                           {maskIfQuote(trade.sizeUnit, num(fl.size))}
                           {trade.sizeUnit === "quote" ? " USD" : ""} @ {num(fl.price)}
                         </span>
-                        <span className="truncate text-[11px] text-muted-foreground">
+                        <span className="truncate text-[12px] text-muted-foreground">
                           {new Date(fl.time).toLocaleString(undefined, {
                             month: "short",
                             day: "numeric",
@@ -1363,7 +1363,7 @@ export function TradeEditor({
 
                 {merged && (
                   <div className="mt-2 rounded-md border border-border/60 bg-secondary/20 p-2.5">
-                    <p className="text-[11px] leading-snug text-muted-foreground">
+                    <p className="text-[12px] leading-snug text-muted-foreground">
                       Log it as one round trip instead:{" "}
                       <span className="font-mono text-foreground">
                         {maskIfQuote(trade.sizeUnit, num(merged.size))}
@@ -1384,7 +1384,7 @@ export function TradeEditor({
                       type="button"
                       variant={confirmMerge ? "destructive" : "outline"}
                       size="sm"
-                      className="mt-2 h-7 text-[11px]"
+                      className="mt-2 h-7 text-[12px]"
                       disabled={merging}
                       onClick={mergeIntoOneExit}
                       data-testid="button-merge-fills"
@@ -1489,7 +1489,7 @@ export function TradeEditor({
                   right is that this matches the venue. */}
               {showFigures && (
                 <div
-                  className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-[11px] text-muted-foreground sm:flex-1 sm:basis-auto"
+                  className="flex min-w-0 basis-full flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-[12px] text-muted-foreground sm:flex-1 sm:basis-auto"
                   data-testid="edit-preview-metrics"
                 >
                   <span>

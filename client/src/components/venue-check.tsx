@@ -174,7 +174,7 @@ export function VenueCheck() {
             <Scale className="h-4 w-4" />
             Check against the venue
           </h2>
-          <p className="mt-0.5 max-w-prose text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 max-w-prose text-[12px] leading-snug text-muted-foreground">
             Paste a screenshot of the venue's history — Binance Position History, or Hyperliquid
             Trade History with the Direction column — and each position is placed against what you
             logged. Nothing changes until you press a button on a row.
@@ -198,19 +198,19 @@ export function VenueCheck() {
       </div>
 
       {busy && (
-        <p className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
+        <p className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reading…
         </p>
       )}
 
       {positions.length > 0 && (
         <div className="mt-4 space-y-4">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+          <div className="flex items-center justify-between text-[12px] text-muted-foreground">
             <span data-testid="text-venue-check-summary">
               {positions.length} on the venue · {result.rows.filter((r) => r.trade).length} matched to the journal
               {account ? ` (${account})` : ""}
             </span>
-            <Button size="sm" variant="ghost" className="h-6 px-2 text-[10px]" onClick={() => setPositions([])} data-testid="button-venue-check-clear">
+            <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setPositions([])} data-testid="button-venue-check-clear">
               Start again
             </Button>
           </div>
@@ -219,11 +219,11 @@ export function VenueCheck() {
             const Icon = g.icon;
             return (
               <div key={g.verdict} className="space-y-1.5" data-testid={`venue-check-${g.verdict}`}>
-                <Badge variant="outline" className={`text-[10px] ${g.tone}`}>
+                <Badge variant="outline" className={`text-[11px] ${g.tone}`}>
                   <Icon className="mr-1 h-3 w-3" />
                   {g.title} · {g.rows.length}
                 </Badge>
-                <p className="text-[10px] text-muted-foreground">{g.hint}</p>
+                <p className="text-[11px] text-muted-foreground">{g.hint}</p>
                 <ul className="divide-y divide-border/50 rounded-md border border-card-border">
                   {g.rows.map((r) => {
                     const v = r.venue;
@@ -241,20 +241,20 @@ export function VenueCheck() {
                           {num(v.entryPrice)} → {v.closed ? num(v.exitPrice) : "open"}
                         </span>
                         {v.realizedPnl != null && <span className="font-mono">{fmtMoney(v.realizedPnl)}</span>}
-                        <span className="text-[10px] text-muted-foreground">{when(v.entryTime)}</span>
+                        <span className="text-[11px] text-muted-foreground">{when(v.entryTime)}</span>
                         {r.trade && (
-                          <Link href={`/trade/${r.trade.id}`} className="text-[10px] text-primary hover:underline">
+                          <Link href={`/trade/${r.trade.id}`} className="text-[11px] text-primary hover:underline">
                             journal: {num(r.trade.entryPrice)} → {r.trade.status === "closed" ? num(r.trade.exitPrice) : r.trade.status}
                           </Link>
                         )}
                         <span className="ml-auto flex items-center gap-1.5">
                           {r.verdict === "close-it" && r.trade && v.exitPrice != null && (
-                            <Button size="sm" className="h-7 text-[11px]" disabled={update.isPending} onClick={() => closeIt(r.trade!, v)} data-testid={`button-venue-close-${r.trade.id}`}>
+                            <Button size="sm" className="h-7 text-[12px]" disabled={update.isPending} onClick={() => closeIt(r.trade!, v)} data-testid={`button-venue-close-${r.trade.id}`}>
                               Close at {num(v.exitPrice)}
                             </Button>
                           )}
                           {r.verdict === "exit-differs" && r.trade && (
-                            <Button size="sm" variant="outline" className="h-7 text-[11px]" disabled={update.isPending} onClick={() => applyExit(r.trade!, v)} data-testid={`button-venue-exit-${r.trade.id}`}>
+                            <Button size="sm" variant="outline" className="h-7 text-[12px]" disabled={update.isPending} onClick={() => applyExit(r.trade!, v)} data-testid={`button-venue-exit-${r.trade.id}`}>
                               Use {num(v.exitPrice)}
                             </Button>
                           )}
@@ -265,7 +265,7 @@ export function VenueCheck() {
                                 onChange={(e) => setLevels((x) => ({ ...x, [k]: { ...lv, stop: e.target.value } }))}
                                 placeholder="stop"
                                 inputMode="decimal"
-                                className="h-7 w-24 font-mono text-[11px]"
+                                className="h-7 w-24 font-mono text-[12px]"
                                 data-testid={`input-venue-stop-${marketOf(v.symbol)}`}
                               />
                               <Input
@@ -273,10 +273,10 @@ export function VenueCheck() {
                                 onChange={(e) => setLevels((x) => ({ ...x, [k]: { ...lv, target: e.target.value } }))}
                                 placeholder="target"
                                 inputMode="decimal"
-                                className="h-7 w-24 font-mono text-[11px]"
+                                className="h-7 w-24 font-mono text-[12px]"
                                 data-testid={`input-venue-target-${marketOf(v.symbol)}`}
                               />
-                              <Button size="sm" className="h-7 text-[11px]" disabled={create.isPending} onClick={() => logIt(v)} data-testid={`button-venue-log-${marketOf(v.symbol)}`}>
+                              <Button size="sm" className="h-7 text-[12px]" disabled={create.isPending} onClick={() => logIt(v)} data-testid={`button-venue-log-${marketOf(v.symbol)}`}>
                                 Log it
                               </Button>
                             </>
@@ -292,11 +292,11 @@ export function VenueCheck() {
 
           {result.journalOnly.length > 0 && (
             <div className="space-y-1.5" data-testid="venue-check-journal-only">
-              <Badge variant="outline" className="text-[10px] text-muted-foreground">
+              <Badge variant="outline" className="text-[11px] text-muted-foreground">
                 <CircleSlash className="mr-1 h-3 w-3" />
                 In the journal, not on this history · {result.journalOnly.length}
               </Badge>
-              <p className="text-[10px] text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground">
                 Logged on {account} in the same stretch, and nowhere on the screenshot — on another
                 account, logged twice, or simply off the edge of the crop.
               </p>
@@ -308,7 +308,7 @@ export function VenueCheck() {
                       <span className="font-mono text-muted-foreground">
                         {num(t.entryPrice)} → {t.status === "closed" ? num(t.exitPrice) : t.status}
                       </span>
-                      <span className="ml-auto text-[10px] text-muted-foreground">{when(t.entryTime)}</span>
+                      <span className="ml-auto text-[11px] text-muted-foreground">{when(t.entryTime)}</span>
                     </Link>
                   </li>
                 ))}
@@ -316,7 +316,7 @@ export function VenueCheck() {
             </div>
           )}
           {!account && (
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-[11px] text-muted-foreground">
               Pick the account this history is from to see what the journal has that the venue does not.
             </p>
           )}

@@ -40,7 +40,7 @@ interface MarketStatus {
 function Row({ label, value, tone = "" }: { label: string; value: string; tone?: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
-      <span className="text-[11px] text-muted-foreground">{label}</span>
+      <span className="text-[12px] text-muted-foreground">{label}</span>
       <span className={`font-mono text-xs tabular-nums ${tone}`}>{value}</span>
     </div>
   );
@@ -100,7 +100,7 @@ export function MarketsCard() {
         <Button
           size="sm"
           variant="ghost"
-          className="h-7 px-2 text-[11px] text-muted-foreground"
+          className="h-7 px-2 text-[12px] text-muted-foreground"
           onClick={() => ask.mutate()}
           disabled={ask.isPending}
           title="Ask Hyperliquid each question and show the raw answer"
@@ -116,7 +116,7 @@ export function MarketsCard() {
         <Button
           size="sm"
           variant="outline"
-          className="h-7 px-2 text-[11px]"
+          className="h-7 px-2 text-[12px]"
           onClick={() => refresh.mutate()}
           disabled={refresh.isPending}
           data-testid="button-markets-refresh"
@@ -130,7 +130,7 @@ export function MarketsCard() {
         </Button>
         </div>
       </div>
-      <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+      <p className="mt-1 text-[12px] leading-snug text-muted-foreground">
         Fetched from each venue once a day and cached. A symbol missing from these lists cannot be
         found in the picker, charted, or settled — so if something is not turning up, this is the
         first place to look.
@@ -140,7 +140,7 @@ export function MarketsCard() {
           stops being "is it broken" and becomes "in which way". */}
       {probe != null && (
         <pre
-          className="mt-3 max-h-64 overflow-auto rounded border border-border/60 bg-secondary/20 p-2 font-mono text-[10px] leading-snug"
+          className="mt-3 max-h-64 overflow-auto rounded border border-border/60 bg-secondary/20 p-2 font-mono text-[11px] leading-snug"
           data-testid="markets-probe"
         >
           {probe}
@@ -149,7 +149,7 @@ export function MarketsCard() {
 
       <div className="mt-3 grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Binance</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Binance</p>
           <Row label="pairs" value={data ? String(data.pairs) : "—"} />
           <Row label="perps · spot" value={data ? `${data.futures} · ${data.spot}` : "—"} />
           <Row
@@ -158,12 +158,12 @@ export function MarketsCard() {
             tone={data && data.source !== "binance" ? "text-amber-500" : ""}
           />
           {data?.lastError && (
-            <p className="font-mono text-[10px] leading-snug text-amber-500">{data.lastError}</p>
+            <p className="font-mono text-[11px] leading-snug text-amber-500">{data.lastError}</p>
           )}
         </div>
 
         <div className="space-y-1.5">
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Hyperliquid</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Hyperliquid</p>
           <Row label="perps listed" value={hl ? String(hl.listed) : "—"} />
           {/*
             The two that answer the equities-and-commodities question. The coin
@@ -183,14 +183,14 @@ export function MarketsCard() {
             tone={hl && hl.builderPerps === 0 ? "text-amber-500" : ""}
           />
           {hl?.lastError && (
-            <p className="font-mono text-[10px] leading-snug text-amber-500" data-testid="markets-hl-error">
+            <p className="font-mono text-[11px] leading-snug text-amber-500" data-testid="markets-hl-error">
               {hl.lastError}
             </p>
           )}
           {/* The venue's own words about the books specifically, which is a
               different failure from the universe not loading at all. */}
           {hl?.dexError && (
-            <p className="font-mono text-[10px] leading-snug text-amber-500" data-testid="markets-dex-error">
+            <p className="font-mono text-[11px] leading-snug text-amber-500" data-testid="markets-dex-error">
               {hl.dexError}
             </p>
           )}
@@ -203,13 +203,13 @@ export function MarketsCard() {
             which is the thing that survives a deploy.
           */}
           {hl && hl.catalogueAt && hl.dexes === 0 && !hl.lastError && !hl.dexError && (
-            <p className="text-[10px] leading-snug text-amber-500" data-testid="markets-no-books">
+            <p className="text-[11px] leading-snug text-amber-500" data-testid="markets-no-books">
               The list this journal holds has no builder-deployed books in it, so there are no
               equity or commodity perps to offer. Read them again to check.
             </p>
           )}
           {hl?.catalogueAt && (
-            <p className="text-[10px] leading-snug text-muted-foreground" data-testid="markets-hl-fetched">
+            <p className="text-[11px] leading-snug text-muted-foreground" data-testid="markets-hl-fetched">
               list written {new Date(hl.catalogueAt).toLocaleString(undefined, { hourCycle: "h23" })}
             </p>
           )}

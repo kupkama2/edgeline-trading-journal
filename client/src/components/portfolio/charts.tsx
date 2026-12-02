@@ -5,7 +5,7 @@ export const PALETTE = ["#38bdf8", "#34d399", "#f59e0b", "#a78bfa", "#f472b6", "
 /** A value over days as a filled line, with the day under the pointer named above it. */
 export function ValueLine({ points, format, testId }: { points: { label: string; value: number }[]; format: (v: number) => string; testId?: string }) {
   const [at, setAt] = useState<number | null>(null);
-  if (points.length < 2) return <p className="py-6 text-center text-[11px] text-muted-foreground">The chart draws itself once there are two days to join.</p>;
+  if (points.length < 2) return <p className="py-6 text-center text-[12px] text-muted-foreground">The chart draws itself once there are two days to join.</p>;
   const W = 600;
   const H = 150;
   const min = Math.min(...points.map((p) => p.value));
@@ -23,7 +23,7 @@ export function ValueLine({ points, format, testId }: { points: { label: string;
   };
   return (
     <div data-testid={testId}>
-      <p className="mb-1 flex items-baseline justify-between font-mono text-[11px] text-muted-foreground">
+      <p className="mb-1 flex items-baseline justify-between font-mono text-[12px] text-muted-foreground">
         <span>
           {points[shown].label} · <span className="text-foreground">{format(points[shown].value)}</span>
         </span>
@@ -36,7 +36,7 @@ export function ValueLine({ points, format, testId }: { points: { label: string;
         <path d={line} fill="none" stroke={color} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
         {at != null && <line x1={x(at)} x2={x(at)} y1={0} y2={H} stroke="currentColor" opacity={0.3} vectorEffect="non-scaling-stroke" />}
       </svg>
-      <p className="flex justify-between font-mono text-[10px] text-muted-foreground">
+      <p className="flex justify-between font-mono text-[11px] text-muted-foreground">
         <span>{points[0].label}</span>
         <span>{points[points.length - 1].label}</span>
       </p>
@@ -59,7 +59,7 @@ export function Donut({ title, slices, picked, onPick, format, testId }: { title
   });
   return (
     <div data-testid={testId}>
-      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</p>
+      <p className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</p>
       <div className="flex items-start gap-3">
         <svg viewBox="0 0 100 100" className="h-28 w-28 shrink-0 -rotate-90" role="img" aria-label={title}>
           {arcs.map((a) => (
@@ -81,7 +81,7 @@ export function Donut({ title, slices, picked, onPick, format, testId }: { title
             </circle>
           ))}
         </svg>
-        <ul className="min-w-0 flex-1 space-y-0.5 text-[11px]">
+        <ul className="min-w-0 flex-1 space-y-0.5 text-[12px]">
           {arcs.slice(0, 9).map((a) => (
             <li key={a.key}>
               <button type="button" onClick={() => onPick(picked === a.key ? null : a.key)} aria-pressed={picked === a.key} className={`flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-secondary ${picked === a.key ? "bg-secondary" : ""}`}>

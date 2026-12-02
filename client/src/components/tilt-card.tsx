@@ -31,14 +31,14 @@ export function TiltCostCard({ trades }: { trades: TradeWithTags[] }) {
           Cost of tilt
         </h2>
         {any ? (
-          <p className="text-[11px] text-muted-foreground" data-testid="text-tilt-cost-sentence">
+          <p className="text-[12px] text-muted-foreground" data-testid="text-tilt-cost-sentence">
             Tilt {cost.tilt.pnl < 0 ? "cost" : "made"}{" "}
             <Money v={cost.tilt.pnl} /> across {cost.tilt.count}{" "}
             {cost.tilt.count === 1 ? "trade" : "trades"}. The plan alone is{" "}
             <Money v={cost.plan.pnl} /> on {cost.plan.count}.
           </p>
         ) : (
-          <p className="text-[11px] text-muted-foreground" data-testid="text-tilt-cost-sentence">
+          <p className="text-[12px] text-muted-foreground" data-testid="text-tilt-cost-sentence">
             No tilt trades. The plan is the whole book.
           </p>
         )}
@@ -52,10 +52,10 @@ export function TiltCostCard({ trades }: { trades: TradeWithTags[] }) {
       )}
 
       {any && (hours.length > 0 || sources.length > 0) && (
-        <div className="mt-3 grid gap-3 border-t border-border/60 pt-3 text-[11px] sm:grid-cols-2">
+        <div className="mt-3 grid gap-3 border-t border-border/60 pt-3 text-[12px] sm:grid-cols-2">
           {hours.length > 0 && (
             <div data-testid="tilt-by-hour">
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">When it happens</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">When it happens</p>
               <ul className="mt-1 space-y-0.5">
                 {hours.map((h) => (
                   <li key={h.hour} className="flex justify-between font-mono">
@@ -70,7 +70,7 @@ export function TiltCostCard({ trades }: { trades: TradeWithTags[] }) {
           )}
           {sources.length > 0 && (
             <div data-testid="tilt-by-source">
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Whose idea</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Whose idea</p>
               <ul className="mt-1 space-y-0.5">
                 {sources.map((s) => (
                   <li key={s.source || "__own__"} className="flex justify-between font-mono">
@@ -98,8 +98,8 @@ function BookColumn({ title, totals, tone }: { title: string; totals: BookTotals
       }`}
       data-testid={`tilt-book-${tone}`}
     >
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{title}</p>
-      <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px]">
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{title}</p>
+      <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[12px]">
         <span className="text-muted-foreground">trades</span>
         <span>{totals.count}</span>
         <span className="text-muted-foreground">net</span>

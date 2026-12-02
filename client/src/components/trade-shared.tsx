@@ -169,7 +169,7 @@ export function NoteField({
         className={`${minHeight} resize-y rounded-none border-0 bg-transparent px-3.5 py-3 text-sm leading-relaxed shadow-none focus-visible:border-0 focus-visible:ring-0`}
         data-testid={testId}
       />
-      <div className="flex items-center justify-between gap-3 border-t border-border/40 bg-secondary/20 px-3 py-1.5 text-[10px] leading-snug text-muted-foreground">
+      <div className="flex items-center justify-between gap-3 border-t border-border/40 bg-secondary/20 px-3 py-1.5 text-[11px] leading-snug text-muted-foreground">
         <span>{hint}</span>
         <span className="shrink-0 font-mono tabular-nums" data-testid={`text-${testId}-words`}>
           {words ? `${words} words` : "empty"}
@@ -277,7 +277,7 @@ export function DateTime24({
                   setTyping(null);
                   setOpen(false);
                 }}
-                className="text-[11px] text-muted-foreground hover:text-foreground"
+                className="text-[12px] text-muted-foreground hover:text-foreground"
                 data-testid={`${testId}-clear`}
               >
                 Clear
@@ -333,8 +333,8 @@ export interface SegmentOption<T extends string> {
 
 const SEG = {
   md: { track: "flex h-8 w-full", item: "flex-1 gap-1 px-2 text-xs font-medium" },
-  sm: { track: "inline-flex h-7", item: "gap-1 px-2 text-[11px]" },
-  xs: { track: "inline-flex", item: "px-1.5 text-[9px] uppercase leading-4 tracking-wider" },
+  sm: { track: "inline-flex h-7", item: "gap-1 px-2 text-[12px]" },
+  xs: { track: "inline-flex", item: "px-1.5 text-[11px] uppercase leading-4 tracking-wider" },
 } as const;
 
 export function Segmented<T extends string>({
@@ -402,14 +402,14 @@ export function TimeField({
   return (
     <div className="space-y-1">
       <div className={`${LABEL_ROW} justify-between gap-2`}>
-        <label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+        <label className="text-[11px] uppercase tracking-wider text-muted-foreground">
           {label}
         </label>
         <button
           type="button"
           onClick={() => onChange(localNow())}
           data-testid={`${testId}-now`}
-          className="flex items-center gap-1 rounded px-1 py-0.5 text-[10px] uppercase tracking-wider text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          className="flex items-center gap-1 rounded px-1 py-0.5 text-[11px] uppercase tracking-wider text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
         >
           <Clock className="h-2.5 w-2.5" />
           Now
@@ -437,7 +437,7 @@ export function RationaleTags({ tags }: { tags: string[] }) {
       {tags.map((tag) => (
         <span
           key={tag}
-          className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] leading-tight text-emerald-400"
+          className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] leading-tight text-emerald-400"
         >
           {tag}
         </span>
@@ -571,13 +571,13 @@ export function Dropzone({
     >
       <Camera className={compact ? "h-4 w-4 shrink-0 text-muted-foreground" : "h-5 w-5 text-muted-foreground"} />
       {compact ? (
-        <p className="min-w-0 truncate text-[11px] text-muted-foreground">
+        <p className="min-w-0 truncate text-[12px] text-muted-foreground">
           <span className="font-medium text-foreground">{label}</span> · {hint} Or paste with Ctrl+V.
         </p>
       ) : (
         <>
           <p className="text-xs font-medium">{label}</p>
-          <p className="text-[11px] leading-snug text-muted-foreground">{hint} You can also press Ctrl+V (or Cmd+V) anywhere here to paste from your clipboard.</p>
+          <p className="text-[12px] leading-snug text-muted-foreground">{hint} You can also press Ctrl+V (or Cmd+V) anywhere here to paste from your clipboard.</p>
         </>
       )}
       <input
@@ -671,10 +671,10 @@ export function FormSection({
   const heading = (
     <>
       <Icon className={`h-3.5 w-3.5 shrink-0 ${TONE[tone]}`} />
-      <span className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</span>
+      <span className="whitespace-nowrap text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</span>
       {/* The summary is a convenience; on a phone the row is for the title and its buttons. */}
       {shut && (summary ?? hint) && (
-        <span className="hidden min-w-0 truncate text-[10px] text-muted-foreground/80 sm:inline">{summary ?? hint}</span>
+        <span className="hidden min-w-0 truncate text-[11px] text-muted-foreground/80 sm:inline">{summary ?? hint}</span>
       )}
     </>
   );

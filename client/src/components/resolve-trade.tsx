@@ -135,14 +135,14 @@ export function ResolveTradeDialog({
                 }`}
               >
                 <div className="text-xs font-medium">{r.label}</div>
-                <div className="text-[10px] text-muted-foreground">{r.hint}</div>
+                <div className="text-[11px] text-muted-foreground">{r.hint}</div>
               </button>
             ))}
           </div>
 
           {reason === "not_filled" && (
             <div className="rounded-md border border-border p-2.5">
-              <p className="mb-2 text-[11px] text-muted-foreground">
+              <p className="mb-2 text-[12px] text-muted-foreground">
                 Would it have hit your target?
               </p>
               <div className="flex gap-1.5">
@@ -156,7 +156,7 @@ export function ResolveTradeDialog({
                     type="button"
                     size="sm"
                     variant={wouldHaveHit === o.v ? "default" : "outline"}
-                    className="h-7 text-[10px]"
+                    className="h-7 text-[11px]"
                     onClick={() => setWouldHaveHit(o.v)}
                     data-testid={`button-would-hit-${String(o.v)}`}
                   >
@@ -205,7 +205,7 @@ export function ResolveTradeDialog({
             </Button>
           </div>
 
-          <p className="text-[10px] leading-snug text-muted-foreground">
+          <p className="text-[11px] leading-snug text-muted-foreground">
             Kept out of P&amp;L, win rate and demon streaks — it was never a
             position. Deleting removes it entirely; logging it keeps the record
             so a pattern of missed entries stays visible.

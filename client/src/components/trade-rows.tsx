@@ -113,17 +113,17 @@ export function OpenTradeRow({
           {t.account && (
             <Badge
               variant="outline"
-              className="max-w-[8rem] truncate text-[10px] font-normal text-muted-foreground"
+              className="max-w-[8rem] truncate text-[11px] font-normal text-muted-foreground"
               data-testid={`badge-account-${t.id}`}
             >
               {t.account}
             </Badge>
           )}
-          <span className="ml-auto shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+          <span className="ml-auto shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
             {maskIfQuote(t.sizeUnit, String(t.size))} @ {num(t.entryPrice)}
           </span>
         </div>
-        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[12px] text-muted-foreground">
           <span>
             SL <span className="text-loss">{num(t.initialStop)}</span>
           </span>
@@ -167,12 +167,12 @@ export function OpenTradeRow({
         {/* Evidence, not proof: a mid through a level is very likely a fill,
             and the journal writes nothing on evidence alone — it asks. */}
         {standing?.crossedStop && (
-          <p className="mt-1 text-[10px] text-loss" data-testid={`text-crossed-${t.id}`}>
+          <p className="mt-1 text-[11px] text-loss" data-testid={`text-crossed-${t.id}`}>
             Price is through the stop — still open?
           </p>
         )}
         {standing?.crossedTarget && !standing.crossedStop && (
-          <p className="mt-1 text-[10px] text-emerald-400" data-testid={`text-crossed-${t.id}`}>
+          <p className="mt-1 text-[11px] text-emerald-400" data-testid={`text-crossed-${t.id}`}>
             Price is through the target — still open?
           </p>
         )}
@@ -184,7 +184,7 @@ export function OpenTradeRow({
           trade has actually scaled; a plain one-fill position stays quiet. */}
       <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/40 pt-2">
         {scaled && (
-          <span className="font-mono text-[10px] text-muted-foreground" data-testid={`text-ledger-${t.id}`}>
+          <span className="font-mono text-[11px] text-muted-foreground" data-testid={`text-ledger-${t.id}`}>
             avg {num(led.avgEntry)} · {num(led.openQty)} on ·{" "}
             <span className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-loss"}>
               {fmtMoney(led.realizedPnL)} banked
@@ -196,7 +196,7 @@ export function OpenTradeRow({
             type="button"
             variant="outline"
             size="sm"
-            className="h-6 px-2 text-[10px]"
+            className="h-6 px-2 text-[11px]"
             onClick={onTake}
             data-testid={`button-partial-${t.id}`}
           >
@@ -206,7 +206,7 @@ export function OpenTradeRow({
             type="button"
             variant="outline"
             size="sm"
-            className="h-6 px-2 text-[10px]"
+            className="h-6 px-2 text-[11px]"
             onClick={onAdd}
             data-testid={`button-add-${t.id}`}
           >
@@ -264,7 +264,7 @@ export function PendingTradeRow({
         {/* The one thing in the row allowed to give way. Everything else is a
             control or a name; the size-at-price can lose its tail on a phone
             and still say what it needs to. */}
-        <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+        <span className="min-w-0 truncate font-mono text-[12px] text-muted-foreground">
           {maskIfQuote(t.sizeUnit, String(t.size))}
           {t.sizeUnit === "quote" ? " USD" : ""} @ {num(t.entryPrice)}
         </span>
@@ -279,7 +279,7 @@ export function PendingTradeRow({
           return (
             <Badge
               variant="outline"
-              className="border-amber-500/40 text-[10px] font-normal text-amber-500"
+              className="border-amber-500/40 text-[11px] font-normal text-amber-500"
               title="This order has been resting a while — still valid, or should it be cancelled?"
               data-testid={`badge-stale-${t.id}`}
             >
@@ -290,7 +290,7 @@ export function PendingTradeRow({
         <Button
           variant="ghost"
           size="sm"
-          className="ml-auto h-7 shrink-0 px-2 text-[11px]"
+          className="ml-auto h-7 shrink-0 px-2 text-[12px]"
           onClick={onEdit}
           data-testid={`button-fill-${t.id}`}
         >
@@ -310,24 +310,24 @@ export function PendingTradeRow({
       </div>
       <div className="mt-1.5 flex flex-wrap gap-1.5 pl-5">
         {needsRisk && (
-          <Badge variant="outline" className="text-[10px] font-normal">
+          <Badge variant="outline" className="text-[11px] font-normal">
             needs stop &amp; target
           </Badge>
         )}
         {needsRationale && (
-          <Badge variant="outline" className="text-[10px] font-normal">
+          <Badge variant="outline" className="text-[11px] font-normal">
             needs rationale
           </Badge>
         )}
         {!needsRisk && !needsRationale && (
-          <Badge variant="secondary" className="text-[10px] font-normal">
+          <Badge variant="secondary" className="text-[11px] font-normal">
             ready
           </Badge>
         )}
         <Button
           variant="ghost"
           size="sm"
-          className="ml-auto h-6 px-2 text-[10px]"
+          className="ml-auto h-6 px-2 text-[11px]"
           onClick={markFilled}
           disabled={updateTrade.isPending}
           data-testid={`button-mark-filled-${t.id}`}
@@ -369,7 +369,7 @@ export function ClosedTradeRow({
         e.stopPropagation();
         onEdit();
       }}
-      className={`flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[10px] transition-colors hover:text-foreground ${
+      className={`flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 font-mono text-[11px] transition-colors hover:text-foreground ${
         t.imageCount > 0 ? "text-muted-foreground" : "text-muted-foreground/40"
       }`}
       title={t.imageCount > 0 ? "View or add screenshots" : "Add a screenshot"}
@@ -422,7 +422,7 @@ export function ClosedTradeRow({
           <Badge
             variant="outline"
             title={t.account}
-            className="max-w-[6rem] truncate text-[10px] font-normal text-muted-foreground"
+            className="max-w-[6rem] truncate text-[11px] font-normal text-muted-foreground"
             data-testid={`badge-account-closed-${t.id}`}
           >
             {t.account}
@@ -432,7 +432,7 @@ export function ClosedTradeRow({
         {t.scalp ? (
           <Badge
             variant="outline"
-            className="shrink-0 border-amber-500/40 text-[10px] text-amber-400"
+            className="shrink-0 border-amber-500/40 text-[11px] text-amber-400"
             title="Logged as a scalp: a result rather than a set of prices"
             data-testid={`badge-scalp-${t.id}`}
           >
@@ -440,14 +440,14 @@ export function ClosedTradeRow({
             scalp
           </Badge>
         ) : (
-          <Badge variant="outline" className="shrink-0 text-[10px] capitalize">
+          <Badge variant="outline" className="shrink-0 text-[11px] capitalize">
             {t.exitReason ? EXIT_REASON_LABELS[t.exitReason] : "—"}
           </Badge>
         )}
         {t.tilt && (
           <Badge
             variant="outline"
-            className="shrink-0 border-primary/50 text-[10px] text-primary"
+            className="shrink-0 border-primary/50 text-[11px] text-primary"
             title="Should not have been taken. Counted, and tallied in the tilt book."
             data-testid={`badge-tilt-${t.id}`}
           >
@@ -458,7 +458,7 @@ export function ClosedTradeRow({
         {isWellTraded(t) && (
           <Badge
             variant="outline"
-            className="shrink-0 border-amber-500/50 text-[10px] text-amber-400"
+            className="shrink-0 border-amber-500/50 text-[11px] text-amber-400"
             title="Traded well: waited for it, sized it, left it alone. Whatever it paid."
             data-testid={`badge-well-${t.id}`}
           >
@@ -475,7 +475,7 @@ export function ClosedTradeRow({
                 ? "Marked undetermined — neither level had been reached yet. Still waiting on one."
                 : "Left alone, would price have hit the target or the stop first? Not recorded."
             }
-            className="flex shrink-0 items-center gap-1 rounded-full border border-amber-500/50 px-1.5 py-0.5 text-[10px] text-amber-500 transition-colors hover:bg-amber-500/10"
+            className="flex shrink-0 items-center gap-1 rounded-full border border-amber-500/50 px-1.5 py-0.5 text-[11px] text-amber-500 transition-colors hover:bg-amber-500/10"
             data-testid={`badge-owed-${t.id}`}
           >
             <HelpCircle className="h-3 w-3" />
@@ -567,7 +567,7 @@ export function ClosedTradeRow({
         {!t.tilt && (
           <button
             type="button"
-            className="shrink-0 rounded border border-border/60 px-1 py-0.5 font-mono text-[9px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+            className="shrink-0 rounded border border-border/60 px-1 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
             onClick={(e) => {
               e.stopPropagation();
               const ids = tiltFromHere(all, t.id);
@@ -607,14 +607,14 @@ export function ClosedTradeRow({
           failed to load rather than questions it was never asked. Its own
           line says what it does have. */}
       {t.scalp ? (
-        <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">
+        <div className="mt-1.5 font-mono text-[12px] text-muted-foreground">
           {t.riskAmount != null ? `risked ${fmtAmount(t.riskAmount)}` : "no risk recorded"}
           {t.netMfe != null || t.netMae != null
             ? ` · showed ${fmtMoney(t.netMae ?? 0)} to ${fmtMoney(t.netMfe ?? 0)}`
             : ""}
         </div>
       ) : (
-      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-muted-foreground">
+      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[12px] text-muted-foreground">
         <span>No-mgmt {fmtR(m.potentialR)}</span>
         <span
           className={
@@ -639,7 +639,7 @@ export function ClosedTradeRow({
           {t.mistakeTagIds.map((id) => (
             <span
               key={id}
-              className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] leading-tight text-primary"
+              className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] leading-tight text-primary"
             >
               {tagNames[id] ?? "?"}
             </span>
@@ -651,7 +651,7 @@ export function ClosedTradeRow({
           {parseHighlights(t.highlights).map((h) => (
             <span
               key={h}
-              className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] leading-tight text-emerald-400"
+              className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] leading-tight text-emerald-400"
             >
               {h}
             </span>

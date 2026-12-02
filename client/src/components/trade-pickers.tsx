@@ -77,7 +77,7 @@ export function AccountPicker({
               setTyping(false);
               onChange("");
             }}
-            className="text-[10px] text-muted-foreground underline-offset-2 hover:underline"
+            className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
             data-testid={`button-${testIdPrefix}-back`}
           >
             pick existing

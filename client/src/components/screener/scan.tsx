@@ -66,7 +66,7 @@ export function ScreenerScanCard({ onOpen }: { onOpen: (coin: string) => void })
             aria-label="Coin to scan"
             data-testid="screener-scan-input"
           />
-          <Button type="submit" size="sm" className="h-7 px-2.5 text-[11px]" disabled={!COIN.test(typed.trim()) || scan.isFetching} data-testid="screener-scan-go">
+          <Button type="submit" size="sm" className="h-7 px-2.5 text-[12px]" disabled={!COIN.test(typed.trim()) || scan.isFetching} data-testid="screener-scan-go">
             {scan.isFetching ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <ScanSearch className="mr-1 h-3 w-3" />}
             Scan
           </Button>
@@ -77,10 +77,10 @@ export function ScreenerScanCard({ onOpen }: { onOpen: (coin: string) => void })
           )}
         </form>
       </div>
-      {!coin && <p className="mt-1 text-[11px] text-muted-foreground">Any Hyperliquid perp, on every timeframe at once. A coin outside the table is read from the venue now and ranked against the last run.</p>}
-      {coin && scan.isLoading && <p className="mt-2 text-[11px] text-muted-foreground">Reading {coin.toUpperCase()}…</p>}
+      {!coin && <p className="mt-1 text-[12px] text-muted-foreground">Any Hyperliquid perp, on every timeframe at once. A coin outside the table is read from the venue now and ranked against the last run.</p>}
+      {coin && scan.isLoading && <p className="mt-2 text-[12px] text-muted-foreground">Reading {coin.toUpperCase()}…</p>}
       {coin && scan.isError && (
-        <p className="mt-2 text-[11px] text-amber-500" data-testid="screener-scan-error">
+        <p className="mt-2 text-[12px] text-amber-500" data-testid="screener-scan-error">
           {said(scan.error)}
         </p>
       )}
@@ -151,7 +151,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
       cell: (tf) => (
         <span className="font-mono">
           {fmtPx(s.stops[tf]?.stop)}
-          {s.stops[tf]?.distance != null && <span className="block text-[9px] text-muted-foreground">{fmtPct(-s.stops[tf].distance!)}</span>}
+          {s.stops[tf]?.distance != null && <span className="block text-[11px] text-muted-foreground">{fmtPct(-s.stops[tf].distance!)}</span>}
         </span>
       ),
     },
@@ -164,7 +164,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
         return tags.length ? (
           <span className="flex flex-col items-end gap-px">
             {tags.map(([t, c]) => (
-              <span key={t} className={`text-[9px] font-semibold uppercase ${c}`}>
+              <span key={t} className={`text-[11px] font-semibold uppercase ${c}`}>
                 {t}
               </span>
             ))}
@@ -177,7 +177,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
   ];
   return (
     <div className="mt-2" data-testid={`screener-scan-${s.coin}`}>
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px]">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[12px]">
         <button type="button" onClick={() => onOpen(s.coin)} className="font-mono text-base font-bold hover:text-sky-400" title="Open the coin's charts" data-testid="screener-scan-open">
           {s.coin}
         </button>
@@ -195,14 +195,14 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
           </span>
         )}
       </div>
-      <p className="mt-0.5 text-[10px] text-muted-foreground" data-testid="screener-scan-source">
+      <p className="mt-0.5 text-[11px] text-muted-foreground" data-testid="screener-scan-source">
         {s.source === "run" ? `From the run at ${fmtPrague(s.at)}` : `Read from the venue at ${fmtPrague(s.at)}, ranked against the run's ${s.universe - 1} coins`} · measured to {fmtPrague(new Date(s.barsTo).toISOString())}
         {s.source === "scanned" && " · no RS against the alt basket for a coin outside the run"}
       </p>
       <div className="mt-2 overflow-x-auto">
-        <table className="w-full max-w-3xl text-[10px] sm:text-[11px]">
+        <table className="w-full max-w-3xl text-[11px] sm:text-[12px]">
           <thead>
-            <tr className="border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
+            <tr className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
               <th className="sticky left-0 bg-card py-1 pr-2 text-left font-medium" />
               {TIMEFRAMES.map((tf) => (
                 <th key={tf} className="px-1 py-1 text-right font-mono font-medium sm:px-1.5">
@@ -227,7 +227,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
           </tbody>
         </table>
       </div>
-      {r.error && <p className="mt-1 text-[10px] text-amber-500">{r.error}</p>}
+      {r.error && <p className="mt-1 text-[11px] text-amber-500">{r.error}</p>}
     </div>
   );
 }
