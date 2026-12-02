@@ -20,6 +20,7 @@ import { needsYou, standingBar, todayBoard, type OpenLine, type Tally } from "@s
 
 // The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
 const TradeChart = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })));
+const PlanChart = lazy(() => import("@/components/plan-chart"));
 
 /**
  * Home under the V3 layout: everything the session needs at a glance, and
@@ -102,6 +103,10 @@ function Plan({ day }: { day: string }) {
         data-testid="today-plan"
       />
       <p className="text-[12px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved yet: click away to save." : saved ? "Saved in today's note." : notes ? "Nothing written for today yet." : ""}</p>
+      {/* The plan's levels live on a chart, never in the text: a price on its own is a number to misread. */}
+      <Suspense fallback={<p className="py-6 text-center text-[12px] text-muted-foreground">Loading the plan's chart…</p>}>
+        <PlanChart day={day} />
+      </Suspense>
     </div>
   );
 }
