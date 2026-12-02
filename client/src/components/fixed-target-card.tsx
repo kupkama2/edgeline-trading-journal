@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import { Crosshair } from "lucide-react";
@@ -50,11 +51,11 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
           <Crosshair className="h-4 w-4 text-muted-foreground" />
           If every trade had one fixed target
         </h2>
-        <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+        <Why>
           Each closed trade replayed with its original stop and a take-profit at 0.5R, 1R, 1.5R… scored on which the
           price reached first, after fees. Your own exit plays no part. Where the record cannot say which came first,
           the trade is left undecided and the total becomes a range.
-        </p>
+        </Why>
       </div>
 
       {rep.sample === 0 ? (

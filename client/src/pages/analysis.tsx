@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { Fold } from "@/components/fold";
 import { useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
@@ -385,10 +386,10 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         >
           <div className="mb-3">
             <h2 className="text-sm font-semibold tracking-tight">The shape of the edge</h2>
-            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+            <Why>
               Every closed trade sorted into {dist.binSize}R buckets. Expectancy is one number;
               this is the distribution it came from.
-            </p>
+            </Why>
           </div>
           <RDistributionChart d={dist} />
           <div className="mt-3 grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -471,13 +472,13 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3">
           <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>
-          <p className="mt-0.5 text-[12px] text-muted-foreground">
+          <Why>
             Best reach and worst dip per trade, with your exit marked. Green above your exit
             is give-back — the move offered it while you held. Red below is heat the trade
             took first. Grey is what happened once you were out: on top, ground it made
             without you; underneath, how much worse it got — on a stop-out, what the stop
             saved you.
-          </p>
+          </Why>
         </div>
 
         {exc.length === 0 ? (
@@ -677,10 +678,10 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold tracking-tight">If this edge keeps running</h2>
-            <p className="mt-0.5 text-[12px] text-muted-foreground">
+            <Why>
               2,000 simulated runs, resampling your own closed trades. Read the drawdown row, not
               the median.
-            </p>
+            </Why>
           </div>
           <div className="flex flex-wrap items-center gap-1">
             {[50, 100, 250].map((h) => (

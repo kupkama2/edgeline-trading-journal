@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { fmtR } from "@shared/metrics";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
@@ -230,7 +231,7 @@ export function GateStatsCard({ trades }: { trades: TradeWithTags[] }) {
   return (
     <Card className="border-card-border bg-card p-4 sm:p-5" data-testid="card-gate-stats">
       <h2 className="text-sm font-semibold">The pre-trade gate</h2>
-      <p className="mt-0.5 text-[12px] text-muted-foreground">Trades that went in green against trades that went in red. The number that changes behaviour is the question that goes red most.</p>
+      <Why>Trades that went in green against trades that went in red. The number that changes behaviour is the question that goes red most.</Why>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <div className="rounded-md bg-secondary/40 p-2.5">
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">All green</p>
