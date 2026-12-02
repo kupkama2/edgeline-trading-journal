@@ -1,10 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { useDailyNotes, useMarks, useMistakeTags, useSaveDailyNote, useTrades } from "@/lib/data";
+import { useAccountSettings, useDailyNotes, useMarks, useMistakeTags, useSaveDailyNote, useTrades } from "@/lib/data";
+import { useReviewPressure } from "@/components/review-debt";
+import type { SigilState } from "@/lib/sigil";
+import { owedOutcome } from "@shared/aftermath";
+import { journalHealth } from "@shared/health";
 import { useGuardRails } from "@/lib/prefs";
 import { store } from "@/lib/scoped-storage";
 import type { SessionResponse } from "@/components/login-gate";
@@ -12,7 +16,10 @@ import type { CalendarEvent } from "@shared/calendar";
 import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
 import { fmtR } from "@shared/metrics";
-import { todayBoard, type Tally } from "@shared/today";
+import { needsYou, standingBar, todayBoard, type OpenLine, type Tally } from "@shared/today";
+
+// The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
+const TradeChart = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })));
 
 /**
  * Home under the V3 layout: everything the session needs at a glance, and
@@ -46,6 +53,32 @@ function Tile({ label, value, sub, cls = "" }: { label: string; value: string; s
   );
 }
 const tally = (t: Tally) => ({ value: t.trades ? fmtR(t.r, 1) : "0R", sub: `${t.trades} ${t.trades === 1 ? "trade" : "trades"}`, cls: t.trades ? tone(t.r) : "text-muted-foreground" });
+
+/** Price between the stop and the target: the stop's side shaded, a tick at the entry, a marker where price is. */
+function StandingBar({ t }: { t: OpenLine }) {
+  const bar = standingBar(t);
+  if (!bar) return <span className="block text-[11px] text-muted-foreground">{t.toStopR == null ? "no stop set" : t.toTargetR == null ? "no target set" : "no live price"}</span>;
+  const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+  return (
+    <span className="block" aria-hidden>
+      <span className="relative block h-2 rounded-full bg-secondary">
+        {bar.entry != null && <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
+        {bar.entry != null && <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />}
+        <span className={`absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm ${(t.openR ?? 0) >= 0 ? "bg-emerald-400" : "bg-loss"}`} style={{ left: pct(bar.price) }} />
+        <span className="absolute -top-1 right-0 h-4 w-0.5 bg-emerald-400" />
+      </span>
+      <span className="relative mt-1 block h-4 text-[11px] text-muted-foreground">
+        <span className="absolute left-0">stop</span>
+        {bar.entry != null && bar.entry > 0.12 && bar.entry < 0.85 && (
+          <span className="absolute -translate-x-1/2" style={{ left: pct(bar.entry) }}>
+            entry
+          </span>
+        )}
+        <span className="absolute right-0">target</span>
+      </span>
+    </span>
+  );
+}
 
 /** The day's plan: the day's own note, written here and read here all session. */
 function Plan({ day }: { day: string }) {
@@ -143,6 +176,56 @@ export default function TodayPage() {
   const events = (cal.data?.events ?? []).filter((e) => localDay(new Date(e.at).getTime()) === day).sort((a, z) => a.at.localeCompare(z.at));
   const held = new Set((trades ?? []).filter((t) => t.status === "open").map((t) => t.symbol.toUpperCase()));
 
+  /* What is waiting, gathered into one list. Each count comes from the helper its own page uses, so the numbers agree. */
+  const pressure = useReviewPressure();
+  const { data: accountSettings = [] } = useAccountSettings();
+  const { data: notes } = useDailyNotes();
+  const admin = Boolean(session.data?.admin);
+  const moves = useQuery<{ events: MoveEvent[] }>({ queryKey: ["/api/followed/moves"], retry: false, staleTime: 10 * 60_000, enabled: admin });
+  const sigil = useQuery<SigilState>({ queryKey: ["/api/sigil"], retry: false, staleTime: 10 * 60_000, enabled: admin });
+  const needs = useMemo(() => {
+    if (!b || !trades) return [];
+    const feeAccounts = new Set(accountSettings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
+    const debt = pressure.debt;
+    const unreviewed = debt.owed + debt.today.length;
+    const oldest = debt.days[0]?.key ?? null;
+    const cut = localDay(now - 2 * 86400_000);
+    const latest = sigil.data?.latest?.day ?? null;
+    return needsYou({
+      open: b.open,
+      unreviewed,
+      oldestUnreviewed: oldest ? new Date(`${oldest}T12:00:00`).toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" }) : null,
+      reviewHref: debt.next ? `/review/day/${debt.next}` : "/review",
+      noOutcome: owedOutcome(trades.filter((t) => t.status === "closed")).length,
+      missing: journalHealth(trades, now, feeAccounts).reduce((n, i) => n + i.trades.length, 0),
+      freshMoves: admin && moves.data ? moves.data.events.filter((e) => e.date >= cut).length : null,
+      exportAgeDays: admin && latest ? Math.max(0, Math.round((new Date(`${day}T12:00:00Z`).getTime() - new Date(`${latest}T12:00:00Z`).getTime()) / 86400_000)) : null,
+      planWritten: !notes || Boolean(notes.find((n) => n.day === day)?.body.trim()),
+    });
+  }, [b, trades, accountSettings, pressure.debt, now, sigil.data, admin, moves.data, day, notes]);
+
+  /* One row is always selected, and the pane at the foot of the page is its chart: J and K move, Enter opens the trade. */
+  const [, navigate] = useLocation();
+  const rows = useMemo(() => (b ? [...b.open.map((t) => t.id), ...b.lastClosed.map((t) => t.id)] : []), [b]);
+  const [picked, setPicked] = useState<number | null>(null);
+  const selected = picked != null && rows.includes(picked) ? picked : (rows[0] ?? null);
+  const selectedTrade = selected == null ? null : ((trades ?? []).find((t) => t.id === selected) ?? null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || !rows.length) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest('[role="dialog"],[cmdk-root]'))) return;
+      const k = e.key.toLowerCase();
+      const at = selected == null ? -1 : rows.indexOf(selected);
+      if (k === "j") setPicked(rows[Math.min(rows.length - 1, at + 1)]);
+      else if (k === "k") setPicked(rows[Math.max(0, at - 1)]);
+      else if (e.key === "Enter" && selected != null && el?.tagName !== "BUTTON" && el?.tagName !== "A") navigate(`/trade/${selected}`);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [rows, selected, navigate]);
+  const rowCls = (id: number) => `w-full rounded-md border text-left transition-colors ${id === selected ? "border-sky-500/60 bg-sky-500/10" : "border-border/60 hover:border-border"}`;
+
   return (
     <div className="space-y-4" data-testid="page-today">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -172,43 +255,31 @@ export default function TodayPage() {
           </p>
         )}
         {b && b.open.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[34rem] text-sm">
-              <thead>
-                <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                  <th className="py-1 pr-2 font-normal">Trade</th>
-                  <th className="px-2 py-1 font-normal">Size left</th>
-                  <th className="px-2 py-1 text-right font-normal">Booked</th>
-                  <th className="px-2 py-1 text-right font-normal">Open</th>
-                  <th className="px-2 py-1 text-right font-normal">To stop</th>
-                  <th className="py-1 pl-2 text-right font-normal">To target</th>
-                </tr>
-              </thead>
-              <tbody>
-                {b.open.map((t) => (
-                  <tr key={t.id} className="border-t border-border/50" data-testid={`today-open-${t.id}`}>
-                    <td className="py-2 pr-2">
-                      <Link href={`/trade/${t.id}`} className="font-semibold hover:text-sky-400">
-                        {t.symbol}
-                      </Link>{" "}
-                      <span className="text-muted-foreground">{t.direction}</span>
-                      {t.entryType && <span className="text-[12px] text-muted-foreground"> · {t.entryType}</span>}
-                      {t.crossed && <span className="ml-1.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-amber-500">through its {t.crossed}</span>}
-                    </td>
-                    <td className="px-2 py-2 font-mono text-xs">
-                      <span className="inline-block h-1.5 w-12 overflow-hidden rounded-full bg-secondary align-middle">
-                        <span className="block h-1.5 bg-sky-400" style={{ width: `${t.leftPct}%` }} />
-                      </span>{" "}
-                      {Math.round(t.leftPct)}%
-                    </td>
-                    <td className={`px-2 py-2 text-right font-mono text-xs ${tone(t.bookedR)}`}>{t.bookedR == null ? "—" : t.bookedR === 0 ? "0" : fmtR(t.bookedR, 1)}</td>
-                    <td className={`px-2 py-2 text-right font-mono font-semibold ${tone(t.openR)}`}>{t.openR == null ? "—" : fmtR(t.openR, 1)}</td>
-                    <td className={`px-2 py-2 text-right font-mono text-xs ${t.toStopR != null && t.toStopR < 0.25 ? "text-amber-500" : ""}`}>{t.toStopR == null ? "no stop" : fmtR(t.toStopR, 1)}</td>
-                    <td className="py-2 pl-2 text-right font-mono text-xs">{t.toTargetR == null ? "—" : fmtR(t.toTargetR, 1)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="space-y-1.5">
+            {b.open.map((t) => (
+              <button key={t.id} type="button" onClick={() => setPicked(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} className={rowCls(t.id)} data-testid={`today-open-${t.id}`}>
+                <span className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_4.5rem] items-center gap-3 px-3 py-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5rem_6.5rem]">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm">
+                      <span className="font-semibold">{t.symbol}</span> <span className="text-muted-foreground">{t.direction}</span>
+                    </span>
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {t.entryType ?? "entry type not set"}
+                      {t.crossed && <span className="ml-1.5 font-semibold uppercase text-amber-500">through its {t.crossed}</span>}
+                    </span>
+                  </span>
+                  <StandingBar t={t} />
+                  <span className="text-right">
+                    <span className={`block font-mono text-base font-semibold ${tone(t.openR)}`}>{t.openR == null ? "—" : fmtR(t.openR, 1)}</span>
+                    <span className="block text-[11px] text-muted-foreground">{t.toStopR == null ? "open" : `${fmtR(t.toStopR, 1).replace("+", "")} to stop`}</span>
+                  </span>
+                  <span className="hidden text-right sm:block">
+                    <span className="block font-mono text-xs">{Math.round(t.leftPct)}% on</span>
+                    <span className={`block text-[11px] ${t.bookedR ? tone(t.bookedR) : "text-muted-foreground"}`}>{t.bookedR == null ? "booked, risk unknown" : t.bookedR === 0 ? "nothing booked" : `booked ${fmtR(t.bookedR, 1)}`}</span>
+                  </span>
+                </span>
+              </button>
+            ))}
           </div>
         )}
         {b && b.open.length > 0 && b.pending > 0 && (
@@ -217,6 +288,43 @@ export default function TodayPage() {
           </p>
         )}
       </Card>
+
+      {/* ------------------------------ needs you ----------------------------- */}
+      {b && (
+        <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-needs">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <H2>Needs you · one list, in order</H2>
+            {needs.length === 0 && <span className="text-[11px] text-emerald-400">Nothing is waiting</span>}
+          </div>
+          {needs.length > 0 && (
+            <ul className="space-y-1.5">
+              {needs.map((n) => (
+                <li key={n.id}>
+                  <Link
+                    href={n.href}
+                    // The plan is written on this page: its row puts the cursor in the box rather than going anywhere.
+                    onClick={(e) => {
+                      if (n.id !== "plan") return;
+                      e.preventDefault();
+                      document.querySelector<HTMLTextAreaElement>('[data-testid="today-plan"]')?.focus();
+                    }}
+                    className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2 transition-colors hover:border-primary/40"
+                    data-testid={`today-need-${n.id}`}
+                  >
+                    <span className="w-7 shrink-0 font-mono text-base font-semibold text-amber-500">{n.n}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold">{n.what}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">{n.why}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-sky-400">{n.act}</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
 
       {/* --------------------------- plan and events -------------------------- */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -274,19 +382,37 @@ export default function TodayPage() {
               Whole journal
             </Link>
           </div>
-          <ul className="mt-1 divide-y divide-border/50">
+          <ul className="mt-1.5">
             {b.lastClosed.map((c) => (
-              <li key={c.id}>
-                <Link href={`/trade/${c.id}`} className="flex items-baseline gap-3 py-2 text-sm hover:text-sky-400">
-                  <span className="w-14 shrink-0 font-mono text-[12px] text-muted-foreground">{closedOn(c.exitTime, now)}</span>
+              <li key={c.id} className="py-0.5">
+                <button type="button" onClick={() => setPicked(c.id)} onDoubleClick={() => navigate(`/trade/${c.id}`)} aria-pressed={c.id === selected} className={`${rowCls(c.id)} flex items-baseline gap-3 px-3 py-2 text-sm`} data-testid={`today-closed-${c.id}`}>
+                  <span className="w-14 shrink-0 font-mono text-[11px] text-muted-foreground">{closedOn(c.exitTime, now)}</span>
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-semibold">{c.symbol}</span> <span className="text-muted-foreground">{c.direction}{c.entryType ? ` · ${c.entryType}` : ""}</span>
                   </span>
                   <span className={`font-mono font-semibold ${tone(c.r)}`}>{c.r == null ? "—" : fmtR(c.r, 1)}</span>
-                </Link>
+                </button>
               </li>
             ))}
           </ul>
+        </Card>
+      )}
+
+      {/* ------------------------- the selected row's chart ------------------------ */}
+      {selectedTrade && (
+        <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-chart">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-bold">
+              {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
+              <span className="text-[11px] font-normal text-muted-foreground">the selected row · J and K move, Enter opens it</span>
+            </h2>
+            <Link href={`/trade/${selectedTrade.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">
+              Open the trade
+            </Link>
+          </div>
+          <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
+            <TradeChart key={selectedTrade.id} trade={selectedTrade} />
+          </Suspense>
         </Card>
       )}
     </div>

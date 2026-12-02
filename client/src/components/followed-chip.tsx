@@ -136,7 +136,7 @@ export function FollowedChip() {
             const up = e.kind === "opened";
             return (
               <li key={e.id} className={`flex items-center gap-2 rounded px-1.5 py-1 text-xs ${isNew ? "bg-sky-500/10" : ""}`} data-testid={`followed-event-${e.id}`}>
-                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>
+                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${up ? "bg-sky-500/15 text-sky-400" : "bg-orange-500/15 text-orange-400"}`}>
                   {up ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
                 </span>
                 <span className="min-w-0 flex-1">

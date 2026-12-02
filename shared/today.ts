@@ -120,3 +120,77 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number }>
     lastClosed: settled.slice(0, 6).map((x) => ({ id: x.t.id, symbol: x.t.symbol, direction: x.t.direction, exitTime: x.t.exitTime as string, r: x.r ?? null, entryType: x.t.entryType ?? null })),
   };
 }
+
+/**
+ * Where price stands between an open trade's stop and its target, as
+ * fractions of that span: the stop is 0 and the target is 1. Null without
+ * both a stop and a target in force, or without a live price.
+ */
+export function standingBar(t: Pick<OpenLine, "openR" | "toStopR" | "toTargetR">): { price: number; entry: number | null } | null {
+  if (t.toStopR == null || t.toTargetR == null) return null;
+  const span = t.toStopR + t.toTargetR;
+  if (!(span > 0)) return null;
+  const clamp = (x: number) => Math.max(0, Math.min(1, x));
+  return { price: clamp(t.toStopR / span), entry: t.openR == null ? null : clamp((t.toStopR - t.openR) / span) };
+}
+
+export interface Need {
+  id: "near-stop" | "review" | "outcome" | "missing" | "moves" | "export" | "plan";
+  /** How many things are waiting; shown as the row's number. */
+  n: number;
+  what: string;
+  why: string;
+  /** The word on the row's link, and where it goes. */
+  act: string;
+  href: string;
+}
+
+/**
+ * Everything that is waiting on the owner, as one list in the order to deal
+ * with it: money at risk first, then the record, then the portfolios
+ * followed. An item with nothing waiting is left out, so an empty list
+ * means nothing is.
+ */
+export function needsYou(v: {
+  open: OpenLine[];
+  /** Closed and not reviewed, with the oldest such day (a label, already worded). */
+  unreviewed: number;
+  oldestUnreviewed: string | null;
+  /** Where to go to review: a day's page. */
+  reviewHref: string;
+  /** Closed with no word on whether the target or the stop came first. */
+  noOutcome: number;
+  /** Trades with a field the statistics need left empty. */
+  missing: number;
+  /** Position changes in the followed portfolios in the last few days; null when not followed. */
+  freshMoves: number | null;
+  /** Days since the fund export was last loaded; null when there is none, or it is not followed. */
+  exportAgeDays: number | null;
+  planWritten: boolean;
+}): Need[] {
+  const out: Need[] = [];
+  const s = (n: number, one: string, many: string) => (n === 1 ? one : many);
+  const near = v.open.filter((t) => t.crossed === "stop" || (t.toStopR != null && t.toStopR < 0.25));
+  if (near.length) {
+    const first = near[0];
+    out.push({
+      id: "near-stop",
+      n: near.length,
+      what: first.crossed === "stop" ? `${first.symbol} is through its stop and still open` : `${first.symbol} is ${Math.max(0, first.toStopR as number).toFixed(1)}R from its stop`,
+      why: near.length > 1 ? `and ${near.length - 1} more within a quarter R` : "The nearest of what is open",
+      act: "Open",
+      href: `/trade/${first.id}`,
+    });
+  }
+  if (v.unreviewed > 0)
+    out.push({ id: "review", n: v.unreviewed, what: s(v.unreviewed, "Closed trade not reviewed", "Closed trades not reviewed"), why: v.oldestUnreviewed ? `Oldest from ${v.oldestUnreviewed}` : "Each one waits for its review", act: "Review", href: v.reviewHref });
+  if (v.noOutcome > 0)
+    out.push({ id: "outcome", n: v.noOutcome, what: s(v.noOutcome, "Trade with no word on how it ended", "Trades with no word on how they ended"), why: "Target or stop: which came first?", act: "Answer", href: "/journal" });
+  if (v.missing > 0) out.push({ id: "missing", n: v.missing, what: s(v.missing, "Trade with a field left empty", "Trades with a field left empty"), why: "The statistics leave these out", act: "Fill in", href: "/journal" });
+  if (v.freshMoves != null && v.freshMoves > 0)
+    out.push({ id: "moves", n: v.freshMoves, what: s(v.freshMoves, "New move in the portfolios you follow", "New moves in the portfolios you follow"), why: "Opened, added, cut or closed in the last 3 days", act: "Look", href: "/portfolio/following" });
+  if (v.exportAgeDays != null && v.exportAgeDays >= 2)
+    out.push({ id: "export", n: v.exportAgeDays, what: `The Sigil export is ${v.exportAgeDays} days old`, why: "Its moves are only as fresh as the last file", act: "Upload", href: "/portfolio/following" });
+  if (!v.planWritten) out.push({ id: "plan", n: 1, what: "No plan written for today", why: "Bias, what would change it, and your limits", act: "Write", href: "/" });
+  return out;
+}

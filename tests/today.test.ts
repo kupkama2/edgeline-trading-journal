@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { todayBoard } from "../shared/today";
 import { trade } from "./helpers";
 
 /** Open, 1 unit, entry 100, stop 90, target 130: one R is ten points. */
@@ -71,5 +70,40 @@ describe("the Today board", () => {
     const b = todayBoard([live({ id: 1, status: "pending" }), live({ id: 2 })], undefined, NOW);
     expect(b.pending).toBe(1);
     expect(b.open.map((t) => t.id)).toEqual([2]);
+  });
+});
+
+import { needsYou, standingBar, todayBoard } from "../shared/today";
+
+describe("where price stands between the stop and the target", () => {
+  it("puts the stop at 0, the target at 1, and the entry where it was", () => {
+    // Entry 100, stop 90, target 130, price 105: 1.5R to the stop, 2.5R to the target, +0.5R open.
+    const bar = standingBar({ openR: 0.5, toStopR: 1.5, toTargetR: 2.5 });
+    expect(bar?.price).toBeCloseTo(1.5 / 4);
+    expect(bar?.entry).toBeCloseTo(1 / 4);
+  });
+  it("is absent without a stop or a target, and stays on the bar when price is through either", () => {
+    expect(standingBar({ openR: 0.5, toStopR: null, toTargetR: 2 })).toBeNull();
+    expect(standingBar({ openR: -1.2, toStopR: -0.2, toTargetR: 4.2 })?.price).toBe(0);
+  });
+});
+
+describe("the one list of what is waiting", () => {
+  const quiet = { open: [], unreviewed: 0, oldestUnreviewed: null, reviewHref: "/review", noOutcome: 0, missing: 0, freshMoves: 0, exportAgeDays: 0, planWritten: true };
+  it("is empty when nothing is", () => {
+    expect(needsYou(quiet)).toEqual([]);
+  });
+  it("puts money at risk first, then the record, then the portfolios followed", () => {
+    const b = todayBoard([live({ id: 7, symbol: "SOL" })], { 7: { price: 91 } }, NOW);
+    const list = needsYou({ ...quiet, open: b.open, unreviewed: 6, oldestUnreviewed: "Monday", noOutcome: 5, missing: 2, freshMoves: 2, exportAgeDays: 3, planWritten: false });
+    expect(list.map((n) => n.id)).toEqual(["near-stop", "review", "outcome", "missing", "moves", "export", "plan"]);
+    expect(list[0].what).toBe("SOL is 0.1R from its stop");
+    expect(list[0].href).toBe("/trade/7");
+    expect(list[1].n).toBe(6);
+  });
+  it("leaves out the portfolios for someone who follows none, and a fresh export", () => {
+    const list = needsYou({ ...quiet, freshMoves: null, exportAgeDays: null });
+    expect(list).toEqual([]);
+    expect(needsYou({ ...quiet, exportAgeDays: 1 })).toEqual([]);
   });
 });
