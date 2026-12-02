@@ -12,6 +12,8 @@ export interface Place {
   icon: LucideIcon;
   /** Pressed after G. */
   key: string;
+  /** The name under the icon when the sidebar is a rail: one short word. */
+  short?: string;
   /** Leaves the journal: opened in a tab of its own. */
   external?: boolean;
 }
@@ -29,22 +31,22 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
       places: [
         { href: "/", label: "Today", icon: LayoutDashboard, key: "t" },
         { href: "/journal", label: "Journal", icon: NotebookPen, key: "j" },
-        ...(session?.terminal ? [{ href: "/terminal", label: "Terminal", icon: SquareTerminal, key: "x" }] : []),
+        ...(session?.terminal ? [{ href: "/terminal", label: "Terminal", short: "Term", icon: SquareTerminal, key: "x" }] : []),
       ],
     },
     {
       name: "Find",
-      places: [...(admin || demo ? [{ href: "/screener", label: "Screener", icon: Radar, key: "s" }] : []), { href: "/calendar", label: "Calendar", icon: CalendarDays, key: "c" }],
+      places: [...(admin || demo ? [{ href: "/screener", label: "Screener", short: "Screen", icon: Radar, key: "s" }] : []), { href: "/calendar", label: "Calendar", short: "Cal", icon: CalendarDays, key: "c" }],
     },
     ...(admin
       ? [
           {
             name: "Daily round",
             places: [
-              { href: "/portfolio", label: "My money", icon: Wallet, key: "m" },
+              { href: "/portfolio", label: "My money", short: "Money", icon: Wallet, key: "m" },
               { href: "/portfolio/vaults", label: "Vaults", icon: Landmark, key: "v" },
-              { href: "/portfolio/following", label: "Following", icon: Users, key: "f" },
-              ...(session?.callSheet ? [{ href: session.callSheet, label: "Call sheet", icon: PhoneCall, key: "l", external: true }] : []),
+              { href: "/portfolio/following", label: "Following", short: "Follow", icon: Users, key: "f" },
+              ...(session?.callSheet ? [{ href: session.callSheet, label: "Call sheet", short: "Calls", icon: PhoneCall, key: "l", external: true }] : []),
             ],
           },
         ]
@@ -52,9 +54,9 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
     {
       name: "Review",
       places: [
-        { href: "/review", label: "Weekly review", icon: CalendarRange, key: "w" },
+        { href: "/review", label: "Weekly review", short: "Review", icon: CalendarRange, key: "w" },
         { href: "/stats", label: "Stats", icon: BarChart3, key: "a" },
-        { href: "/settings", label: "Settings", icon: Settings2, key: "," },
+        { href: "/settings", label: "Settings", short: "Set up", icon: Settings2, key: "," },
       ],
     },
   ];
