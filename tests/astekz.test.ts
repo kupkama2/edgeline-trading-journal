@@ -114,8 +114,12 @@ describe.skipIf(!process.env.DATABASE_URL)("the daily read", () => {
       const D1 = Date.UTC(2026, 10, 15, 9);
       const D2 = Date.UTC(2026, 10, 16, 9);
       expect(await refreshAstekz(D1)).toEqual({ ok: true, error: null });
-      // Today has its read: the clock leaves it alone.
-      expect(await astekzTick(D1 + 3600_000)).toBe(false);
+      // A read under an hour old stands: the clock leaves it alone.
+      expect(await astekzTick(D1 + 59 * 60_000)).toBe(false);
+      // An hour on it is due again, the same day: the portfolio is sometimes managed quickly.
+      expect(await astekzTick(D1 + 60 * 60_000)).toBe(true);
+      await refreshAstekz(D1 + 60 * 60_000);
+      expect((await astekzState(D1 + 61 * 60_000)).history.map((h) => h.date)).toEqual(["2026-11-15"]);
 
       down = true;
       const failed = await refreshAstekz(D2);

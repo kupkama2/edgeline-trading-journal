@@ -1,15 +1,19 @@
 /**
- * The Astekz portfolio, read once a day.
+ * The Astekz portfolio, read every hour.
  *
  * The public page's widget carries its own list of holdings, and prices it
  * from CoinGecko in the browser. The server fetches that widget, reads the
  * list as text (shared/astekz.ts), asks CoinGecko the same prices, and
- * keeps the day. One good read a day is kept; a read that fails leaves the
- * last good one standing and is remembered, so the page can say how old
- * what it shows is and why.
+ * keeps the day. One snapshot a day is kept, and each hour's read replaces
+ * today's: a position opened or closed shows within the hour, as today's
+ * change against yesterday. A read that fails leaves the last good one
+ * standing and is remembered, so the page can say how old what it shows is
+ * and why.
  *
- * The read is tried on the server's clock once the day (UTC) has none, and
- * again no sooner than an hour after a failure. ASTEKZ=off turns it off.
+ * Hourly because the portfolio is sometimes managed quickly, and it costs
+ * one small page and two price calls a time. ASTEKZ_EVERY_MIN sets another
+ * pace (never under ten minutes); a failure is retried no sooner than an
+ * hour later. ASTEKZ=off turns it off.
  */
 import type { Express, Request, Response } from "express";
 import { adminOnly } from "./admin";
@@ -23,6 +27,8 @@ export const ASTEKZ_PAGE = "https://astekz.co.uk/portfolio";
 const COINGECKO = (process.env.COINGECKO_BASE || "https://api.coingecko.com").replace(/\/+$/, "");
 const LLAMA = (process.env.LLAMA_BASE || "https://coins.llama.fi").replace(/\/+$/, "");
 const RETRY_MS = 60 * 60_000;
+/** How long a good read stands before the next one. */
+const everyMs = () => Math.max(10, Number(process.env.ASTEKZ_EVERY_MIN) || 60) * 60_000;
 export const astekzEnabled = (): boolean => (process.env.ASTEKZ ?? "on").toLowerCase() !== "off";
 
 async function get(url: string, as: "text" | "json"): Promise<any> {
@@ -56,12 +62,13 @@ let reading: Promise<{ ok: boolean; error: string | null }> | null = null;
 
 /*
  * What the minute's tick already knows, so it does not ask the database
- * again: the day that has its read, and how long to leave a failed attempt
- * alone. Asked every minute, the two questions were a snapshot's whole body
- * fetched some fourteen hundred times a day to learn that nothing was due.
- * Both are only ever set from what the database or a read just said.
+ * again: when the last good read was, and how long to leave a failed
+ * attempt alone. Asked every minute, the two questions were a snapshot's
+ * whole body fetched some fourteen hundred times a day to learn that
+ * nothing was due. Both are only ever set from what the database or a read
+ * just said.
  */
-let doneDay: string | null = null;
+let lastGoodAt = 0;
 let retryNotBefore = 0;
 
 /** Read and keep today's snapshot; a failure is recorded and nothing stored is touched. One at a time. */
@@ -73,7 +80,7 @@ export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: s
       const snap = await readAstekz(now);
       await astekzStore.save(at.slice(0, 10), at, JSON.stringify(snap));
       await astekzStore.tried(at, null);
-      doneDay = at.slice(0, 10);
+      lastGoodAt = now;
       retryNotBefore = 0;
       return { ok: true, error: null };
     } catch (err: any) {
@@ -90,15 +97,17 @@ export function refreshAstekz(now = Date.now()): Promise<{ ok: boolean; error: s
   return reading;
 }
 
-/** The clock's tick: a read when today has none, and not within the hour of the last attempt. */
+/** The clock's tick: a read once the last good one is an hour old, and not within the hour of a failed attempt. */
 export async function astekzTick(now = Date.now()): Promise<boolean> {
   if (!astekzEnabled() || reading) return false;
-  const today = new Date(now).toISOString().slice(0, 10);
-  if (doneDay === today || now < retryNotBefore) return false;
+  const due = (at: number) => now - at >= everyMs();
+  if (!due(lastGoodAt) || now < retryNotBefore) return false;
   const days = await astekzStore.all(1);
-  if (days[0]?.day === today) return void (doneDay = today), false;
+  const stored = days[0] ? new Date(days[0].at).getTime() : 0;
+  if (Number.isFinite(stored) && stored > lastGoodAt) lastGoodAt = stored;
+  if (!due(lastGoodAt)) return false;
   const status = await astekzStore.status();
-  if (status && now - new Date(status.triedAt).getTime() < RETRY_MS) return void (retryNotBefore = new Date(status.triedAt).getTime() + RETRY_MS), false;
+  if (status?.error && now - new Date(status.triedAt).getTime() < RETRY_MS) return void (retryNotBefore = new Date(status.triedAt).getTime() + RETRY_MS), false;
   void refreshAstekz(now);
   return true;
 }
@@ -132,7 +141,7 @@ export async function astekzState(now = Date.now()) {
 export function registerAstekzRoutes(app: Express): void {
   app.use("/api/astekz", adminOnly);
   app.get("/api/astekz", async (_req: Request, res: Response) => {
-    // The page being opened is as good a moment as the clock's: a day with no read gets one.
+    // The page being opened is as good a moment as the clock's: a read that is due is started.
     await astekzTick().catch(() => false);
     res.json(await astekzState());
   });

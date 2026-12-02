@@ -17,7 +17,7 @@ const when = (iso: string) => new Date(iso).toLocaleString([], { day: "numeric",
 const said = (err: any) => String(err?.message ?? err).replace(/^\d{3}:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1");
 
 /**
- * The Astekz portfolio as its public page publishes it, read once a day by
+ * The Astekz portfolio as its public page publishes it, read every hour by
  * the server: what is held and at what weight, the share in cash, progress
  * toward the page's goal, and what was bought, sold or resized since the
  * day before.
@@ -43,7 +43,7 @@ export function AstekzSection() {
   const head = (
     <div className="flex flex-wrap items-center gap-2">
       <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">
-        {s ? `Read ${when(s.at)}` : "Not read yet"} · once a day from{" "}
+        {s ? `Read ${when(s.at)}` : "Not read yet"} · every hour from{" "}
         <a href={d?.page} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-foreground">
           the public page <ExternalLink className="h-3 w-3" />
         </a>
