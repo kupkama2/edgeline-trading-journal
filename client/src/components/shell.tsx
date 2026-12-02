@@ -24,6 +24,7 @@ import { ReviewTabBadge } from "@/components/review-debt";
 import { CURRENT, spanLabel, spanRange, useChapters } from "@/lib/chapters";
 import { AccountMenu } from "@/components/account-menu";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { ShellV3, StripFigures } from "@/components/v3/shell-v3";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -188,15 +189,15 @@ function ThemePicker() {
  * click, not three. It sits beside the theme because it is the same kind of
  * choice — how the record looks, never what it says.
  */
-function LayoutSwitch() {
+function LayoutSwitch({ always = false }: { always?: boolean }) {
   const { version, setVersion } = useLayout();
   const options: { id: LayoutVersion; title: string }[] = [
-    { id: "v1", title: "The original layout: every figure on the row" },
-    { id: "v2", title: "The quiet layout: ticker, verdict, R and money" },
+    { id: "v2", title: "Tabs across the top, the journal for home" },
+    { id: "v3", title: "A sidebar, and a Today page for home" },
   ];
   return (
     <div
-      className="hidden items-center rounded-md border border-border/70 p-0.5 sm:flex"
+      className={`${always ? "flex" : "hidden sm:flex"} items-center rounded-md border border-border/70 p-0.5`}
       role="group"
       aria-label="Layout"
       data-testid="layout-switch"
@@ -275,6 +276,22 @@ function ChapterChip() {
   );
 }
 
+function DemoBanner() {
+  return (
+        <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-center text-[11px] text-sky-300" data-testid="demo-banner">
+          You are looking at a demo journal: sample trades on real prices. Nothing you change is saved.{" "}
+          <button
+            type="button"
+            className="font-semibold underline underline-offset-2 hover:text-sky-200"
+            onClick={() => void fetch("/api/logout", { method: "POST", credentials: "include" }).then(() => window.location.assign("/"))}
+            data-testid="demo-leave"
+          >
+            Sign in for your own
+          </button>
+        </div>
+  );
+}
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   // The owner's tabs are drawn only for the owner; the server refuses everyone else regardless.
@@ -283,6 +300,44 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const nav = session.data?.admin ? [...NAV.slice(0, 4), ...ADMIN_NAV, ...NAV.slice(4)] : session.data?.demo ? [...NAV.slice(0, 4), ADMIN_NAV[0], ...NAV.slice(4)] : NAV;
   // Seven names and the clocks do not fit in the header's width; five do on a wide screen.
   const roomy = nav.length <= NAV.length;
+
+  const { version } = useLayout();
+  if (version === "v3")
+    return (
+      <ShellV3
+        session={session.data}
+        strip={
+          <>
+            <NyOpenChip />
+            <EventsChip />
+            <StripFigures />
+            <span className="ml-auto flex items-center gap-1.5">
+              <FollowedChip />
+              <ChapterChip />
+              <PublicChip />
+            </span>
+          </>
+        }
+        foot={
+          <>
+            <div className="flex items-center gap-1.5">
+              <EdgeScoreChip />
+              <XpChip />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <LayoutSwitch always />
+              <ThemePicker />
+              <AccountMenu />
+            </div>
+          </>
+        }
+      >
+        {session.data?.demo && <DemoBanner />}
+        <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>
+        {session.data?.admin && <ChatDock />}
+        <XpToaster />
+      </ShellV3>
+    );
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -360,19 +415,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      {session.data?.demo && (
-        <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-center text-[11px] text-sky-300" data-testid="demo-banner">
-          You are looking at a demo journal: sample trades on real prices. Nothing you change is saved.{" "}
-          <button
-            type="button"
-            className="font-semibold underline underline-offset-2 hover:text-sky-200"
-            onClick={() => void fetch("/api/logout", { method: "POST", credentials: "include" }).then(() => window.location.assign("/"))}
-            data-testid="demo-leave"
-          >
-            Sign in for your own
-          </button>
-        </div>
-      )}
+      {session.data?.demo && <DemoBanner />}
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         {/* A page that throws stops here: the header and the tabs stay, and another page is a fresh start. */}
         <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>

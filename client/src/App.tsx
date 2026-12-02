@@ -10,7 +10,7 @@ import { Shell, ThemeProvider } from "@/components/shell";
 import { GuardrailProvider } from "@/components/daily-guard";
 import { StyleFilterProvider } from "@/lib/style-filter";
 import { DenomProvider } from "@/lib/denom";
-import { LayoutProvider } from "@/lib/layout";
+import { LayoutProvider, useLayout } from "@/lib/layout";
 import { PublicModeProvider } from "@/lib/public-mode";
 import { ChapterProvider } from "@/lib/chapters";
 import { LoginGate } from "@/components/login-gate";
@@ -46,6 +46,12 @@ const Terminal = adminOnly(TerminalPage, NotFound);
 const Screener = adminOrDemo(ScreenerPage, NotFound);
 const Portfolio = adminOnly(PortfolioPageLazy, NotFound);
 const Vaults = adminOnly(lazy(() => import("@/pages/vaults")), NotFound);
+
+const Today = lazy(() => import("@/pages/today"));
+function Home() {
+  const { version } = useLayout();
+  return version === "v3" ? <Today /> : <Journal />;
+}
 
 /** A page arriving over the network is a beat, not a blank screen. */
 function PageFallback() {
@@ -86,7 +92,9 @@ function AppRouter() {
     <>
       <Suspense fallback={<PageFallback />}>
       <Switch location={onTrade ? lastPage.current : location}>
-        <Route path="/" component={Journal} />
+        {/* Home is the journal under V2 and the Today page under V3; the journal keeps an address of its own either way. */}
+        <Route path="/" component={Home} />
+        <Route path="/journal" component={Journal} />
         <Route path="/calendar" component={Daily} />
         {/* The old address, kept working: it is in bookmarks and in every
             "open that day" handoff written before the rename. */}

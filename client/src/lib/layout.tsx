@@ -4,19 +4,16 @@ import { store } from "@/lib/scoped-storage";
 /**
  * Which design the journal wears.
  *
- * Two layouts over one set of data. V1 is the original: everything the journal
- * knows about a trade, on the row, because at the time the thing being proven
- * was that it knew. V2 is the answer to having lived with that — a row says
- * the ticker, the verdict, the R and the money, and the rest is one click away
- * inside the trade.
+ * Two layouts over one set of data. V2 is the quiet journal under a header
+ * of tabs. V3 is the same pages under a sidebar, with a Today page for home:
+ * what is open and at risk, the day's plan and events, and the score, at a
+ * glance. No data is shaped differently between them, only drawn and
+ * arranged differently, so the switch costs nothing.
  *
- * Both are kept rather than one replacing the other, because which one is
- * right depends on what you are doing: reading back a month wants the quiet
- * one, auditing a single bad week wants every figure on the surface. The
- * choice is remembered per account like the filters, and switching costs
- * nothing — no data is shaped differently, only drawn differently.
+ * V1, the original with every figure on the row, is retired: a browser that
+ * had chosen it gets V2.
  */
-export type LayoutVersion = "v1" | "v2";
+export type LayoutVersion = "v2" | "v3";
 
 const KEY = "edgeline.layout";
 
@@ -24,7 +21,7 @@ const KEY = "edgeline.layout";
 const DEFAULT: LayoutVersion = "v2";
 
 function stored(): LayoutVersion {
-  return store.get(KEY) === "v1" ? "v1" : DEFAULT;
+  return store.get(KEY) === "v3" ? "v3" : DEFAULT;
 }
 
 const Ctx = createContext<{
