@@ -1,0 +1,320 @@
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Link, useLocation } from "wouter";
+import { ClipboardPaste, EyeOff, SlidersHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/error-boundary";
+import { TrackedGateBanner } from "@/components/gate-card";
+import { useAccountSettings, useAllTrades, useMarks, useMistakeTags, useTrades } from "@/lib/data";
+import { filterByScope, scopeActive, useStyleFilter } from "@/lib/style-filter";
+import { DailyGuardCard, useTiltGuard } from "@/components/daily-guard";
+import { ReviewDebtBanner, ReviewGate, useReviewPressure } from "@/components/review-debt";
+import { StyleSwitcher } from "@/components/style-switcher";
+import { MissedTradeDialog } from "@/components/missed-trade";
+import { ResolveTradeDialog } from "@/components/resolve-trade";
+import { ClosedTradeRowV2, OpenTradeRowV2 } from "@/components/trade-rows-v2";
+import { PendingTradeRow } from "@/components/trade-rows";
+import { ReviewRow } from "@/components/review-row";
+import { QuickEntryBar } from "@/components/v3/quick-entry";
+import { AttentionRow } from "@/pages/journal-v2";
+import { FillDialog, ImportTradesDialog } from "@/lib/lazy-parts";
+import { useOutcomeWatch } from "@/lib/outcome-watch";
+import type { TradeWithTags } from "@shared/schema";
+import { fmtMoney, fmtR } from "@shared/metrics";
+import { dayLabel, groupByDay } from "@shared/verdict";
+import { openRisk } from "@shared/exposure";
+import { splitOpen } from "@shared/managed";
+import { dayKey, isReviewed } from "@shared/review";
+import { nextUnreviewed, stepSelection } from "@shared/journal-select";
+
+// The chart library is the heaviest thing on the page: fetched once the page is up.
+const TradeChart = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })));
+
+/**
+ * The journal under the V3 layout: the list above, the selected trade below.
+ *
+ * The same record as the V2 journal, drawn from the same rows and hooks. What
+ * differs is where a trade opens: not as a panel pushed into the list, but
+ * in a pane under it that is always there and always holds whichever row is
+ * selected. A closed trade's pane is its review, the very one the day's
+ * review page uses, so going over the week is J, a sentence, a verdict, and
+ * on to the next one, with the list never leaving the screen.
+ *
+ * Logging is one line at the top (components/v3/quick-entry). The full form
+ * is one press away and is where the bar sends anything it will not decide.
+ */
+const DAY_PREVIEW = 5;
+type Show = "all" | "open" | "unreviewed";
+
+export default function JournalV3() {
+  const { data: trades, isLoading, isError, error, refetch } = useTrades();
+  const loadFailed = isError && !trades;
+  const { data: accountSettings = [] } = useAccountSettings();
+  const feeAccounts = useMemo(() => new Set(accountSettings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase())), [accountSettings]);
+  const { data: marks } = useMarks((trades ?? []).some((t) => t.status === "open" && !t.contract?.trim()));
+  const { data: tags = [] } = useMistakeTags();
+  const { activeStyleId, scope } = useStyleFilter();
+  const [, navigate] = useLocation();
+
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [loggingMissed, setLoggingMissed] = useState(false);
+  const [resolving, setResolving] = useState<TradeWithTags | null>(null);
+  const [filling, setFilling] = useState<{ trade: TradeWithTags; kind: "add" | "partial" } | null>(null);
+  const [show, setShow] = useState<Show>("all");
+  const [allDays, setAllDays] = useState(false);
+
+  const scoped = useMemo(() => filterByScope(trades ?? [], scope), [trades, scope]);
+  // The guard reads the whole day, tilt included, whichever book the page is showing.
+  const { data: everyTrade } = useAllTrades();
+  const dayTrades = useMemo(() => filterByScope(everyTrade ?? [], { ...scope, book: "both" }), [everyTrade, scope]);
+  const open = useMemo(() => scoped.filter((t) => t.status === "open").sort((a, b) => b.entryTime.localeCompare(a.entryTime)), [scoped]);
+  const { toManage, managed } = useMemo(() => splitOpen(open), [open]);
+  const pending = useMemo(() => scoped.filter((t) => t.status === "pending"), [scoped]);
+  const closed = useMemo(() => scoped.filter((t) => t.status === "closed"), [scoped]);
+  const exposure = useMemo(() => openRisk(scoped), [scoped]);
+  const filtered = scopeActive(scope);
+
+  const tilt = useTiltGuard(dayTrades);
+  const guardLoud = tilt.meter.state !== "calm" || tilt.locked;
+  useOutcomeWatch(closed.length > 0);
+  const review = useReviewPressure();
+
+  const unreviewed = useMemo(() => closed.filter((t) => !isReviewed(t)), [closed]);
+  const days = useMemo(() => groupByDay(show === "unreviewed" ? unreviewed : closed), [show, closed, unreviewed]);
+  // Whether a day is reviewed, by the rule its review page uses: every trade it finished, whatever book is on screen.
+  const reviewedDays = useMemo(() => {
+    const owed = new Set([...review.debt.days.map((d) => d.key), ...(review.debt.today.length ? [dayKey(new Date())] : [])]);
+    return new Set(days.map((g) => g.key).filter((k) => !owed.has(k)));
+  }, [days, review.debt]);
+  const shownDays = show === "open" || review.shut ? [] : allDays || show === "unreviewed" ? days : days.slice(0, DAY_PREVIEW);
+  const shownOpen = show === "unreviewed" ? [] : [...toManage, ...managed.map((m) => m.t)];
+
+  /* One row is always selected: the pane under the list is that trade. */
+  const order = useMemo(() => [...shownOpen.map((t) => t.id), ...shownDays.flatMap((g) => g.trades.map((t) => t.id))], [shownOpen, shownDays]);
+  const [picked, setPicked] = useState<number | null>(null);
+  const selected = picked != null && order.includes(picked) ? picked : (order[0] ?? null);
+  const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
+  const unreviewedIds = useMemo(() => new Set(unreviewed.map((t) => t.id)), [unreviewed]);
+  const next = nextUnreviewed(order, selected, unreviewedIds);
+  const goNext = () => {
+    if (next == null) return;
+    setPicked(next);
+    document.querySelector(`[data-row="${next}"]`)?.scrollIntoView({ block: "nearest" });
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest('[role="dialog"],[role="menu"],[cmdk-root]'))) return;
+      const k = e.key.toLowerCase();
+      if (k === "j" || k === "k") {
+        const to = stepSelection(order, selected, k === "j" ? 1 : -1);
+        if (to == null) return;
+        setPicked(to);
+        document.querySelector(`[data-row="${to}"]`)?.scrollIntoView({ block: "nearest" });
+      } else if (e.key === "]") {
+        goNext();
+      } else if (e.key === "Enter" && selected != null && el?.tagName !== "BUTTON" && el?.tagName !== "A") {
+        navigate(`/trade/${selected}`);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order, selected, next, navigate]);
+
+  const editTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}/edit`);
+  const chip = (id: Show, label: string) => (
+    <button
+      type="button"
+      onClick={() => setShow(id)}
+      aria-pressed={show === id}
+      className={`h-8 rounded-md border px-2.5 text-xs transition-colors ${show === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+      data-testid={`journal-show-${id}`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="space-y-4" data-testid="page-journal-v3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h1 className="text-xl font-bold tracking-tight">Journal</h1>
+          <span className="hidden font-mono text-[11px] text-muted-foreground md:inline">J K move · Enter opens · ] next to review · N full form</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="sm" className={`h-8 px-2 text-xs ${filtered ? "text-primary" : "text-muted-foreground"}`} onClick={() => setFiltersOpen((x) => !x)} aria-expanded={filtersOpen} data-testid="button-toggle-filters">
+            <SlidersHorizontal className="mr-1 h-3 w-3" />
+            {filtered ? "Filtered" : "Filter"}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setLoggingMissed(true)} data-testid="button-open-missed">
+            <EyeOff className="mr-1 h-3 w-3" />
+            Didn't take
+          </Button>
+          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setImporting(true)} data-testid="button-open-import">
+            <ClipboardPaste className="mr-1 h-3 w-3" />
+            Import
+          </Button>
+        </div>
+      </div>
+
+      {filtersOpen && <StyleSwitcher />}
+      {review.shut && <ReviewGate pressure={review} what="Your record" />}
+      <ReviewDebtBanner pressure={review} />
+      {guardLoud && <DailyGuardCard trades={dayTrades} tags={tags} styleId={activeStyleId} />}
+      <TrackedGateBanner trades={scoped} />
+      <AttentionRow closed={closed} scoped={scoped} feeAccounts={feeAccounts} onOpen={editTrade} />
+
+      <QuickEntryBar onLogged={setPicked} />
+
+      {/* ------------------------------- the list ------------------------------ */}
+      <div className="space-y-3" data-testid="journal-list">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {chip("all", "All")}
+          {chip("open", `Open ${open.length}`)}
+          {chip("unreviewed", `Not reviewed ${unreviewed.length}`)}
+          <span className="ml-auto font-mono text-xs text-muted-foreground" data-testid="text-open-count">
+            {open.length} open
+            {exposure.trades > 0 && (
+              <>
+                {" · "}
+                {/* Amber, not the loss colour: what the stops would cost, not money lost. */}
+                <span className="font-semibold text-amber-500">{fmtR(-exposure.r)}</span> at risk
+              </>
+            )}
+          </span>
+        </div>
+
+        {isLoading ? (
+          <Skeleton className="h-10 w-full" />
+        ) : loadFailed ? (
+          <QueryError what="Your trades" error={error} onRetry={() => void refetch()} testId="journal-load-error" />
+        ) : (
+          <>
+            {show !== "unreviewed" && (
+              <div className="space-y-1.5">
+                {shownOpen.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>}
+                {shownOpen.map((t) => (
+                  <div key={t.id} data-row={t.id}>
+                    <OpenTradeRowV2
+                      t={t}
+                      mark={marks?.[t.id] ?? null}
+                      managed={managed.find((m) => m.t.id === t.id)?.why ?? null}
+                      expanded={t.id === selected}
+                      onSelect={() => setPicked(t.id)}
+                      onEdit={() => editTrade(t)}
+                      onResolve={() => setResolving(t)}
+                      onAdd={() => setFilling({ trade: t, kind: "add" })}
+                      onTake={() => setFilling({ trade: t, kind: "partial" })}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {show !== "unreviewed" && pending.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="px-0.5 text-xs font-medium text-muted-foreground">Waiting to be filled · {pending.length}</p>
+                <div className="grid gap-2 [&>*]:min-w-0 md:grid-cols-2">
+                  {pending.map((t) => (
+                    <PendingTradeRow key={t.id} t={t} onEdit={() => editTrade(t)} onResolve={() => setResolving(t)} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-emerald-400">Every closed trade has been gone over.</p>}
+            {shownDays.map((g) => (
+              <div key={g.key} data-testid={`day-${g.key}`}>
+                <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
+                  <span className="text-xs font-semibold tracking-tight">{dayLabel(g.date)}</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {g.trades.length}
+                    {g.tilt > 0 ? ` · ${g.tilt} tilt` : ""}
+                  </span>
+                  <span className="ml-auto flex items-baseline gap-2 font-mono text-xs tabular-nums">
+                    {g.r != null && <span className={g.r >= 0 ? "text-emerald-400/80" : "text-loss/80"}>{fmtR(g.r)}</span>}
+                    <span className={`font-semibold ${g.pnl >= 0 ? "text-emerald-400" : "text-loss"}`}>{fmtMoney(g.pnl)}</span>
+                    <span className={`text-[11px] uppercase tracking-wider ${reviewedDays.has(g.key) ? "text-emerald-400/80" : "text-amber-500"}`} data-testid={`day-state-${g.key}`}>
+                      {reviewedDays.has(g.key) ? "reviewed" : "to review"}
+                    </span>
+                  </span>
+                </div>
+                <div className="mt-1 space-y-0.5">
+                  {g.trades.map((t) => (
+                    <div key={t.id} data-row={t.id}>
+                      <ClosedTradeRowV2 t={t} expanded={t.id === selected} onSelect={() => setPicked(t.id)} onEdit={() => editTrade(t)} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {show === "all" && !review.shut && days.length > DAY_PREVIEW && (
+              <button type="button" onClick={() => setAllDays((x) => !x)} className="text-xs text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline" data-testid="button-show-all-closed">
+                {allDays ? `Show only the last ${DAY_PREVIEW} days` : `Show all ${days.length} days`}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* ---------------------------- the selected trade ---------------------------- */}
+      {selectedTrade && (
+        <Card className="space-y-3 border-card-border bg-card p-3 sm:p-4" data-testid="journal-pane">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-base font-bold">
+              {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
+              <span className="text-[11px] font-normal text-muted-foreground">
+                the selected row · {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}
+              </span>
+            </h2>
+            <span className="flex items-center gap-3 text-xs">
+              {selectedTrade.status === "open" && (
+                <>
+                  <button type="button" className="text-sky-400 underline-offset-2 hover:underline" onClick={() => setFilling({ trade: selectedTrade, kind: "partial" })} data-testid="pane-take">
+                    Take partial
+                  </button>
+                  <button type="button" className="text-sky-400 underline-offset-2 hover:underline" onClick={() => editTrade(selectedTrade)} data-testid="pane-close">
+                    Close or edit
+                  </button>
+                </>
+              )}
+              <Link href={`/trade/${selectedTrade.id}`} className="text-sky-400 underline-offset-2 hover:underline" data-testid="pane-open">
+                Open the trade
+              </Link>
+            </span>
+          </div>
+          {selectedTrade.status === "closed" ? (
+            /* The review itself: the same row the day's review page uses, chart up, so nothing is written twice or differently. */
+            <ReviewRow key={selectedTrade.id} trade={selectedTrade} chartOpen />
+          ) : (
+            <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
+              <TradeChart key={selectedTrade.id} trade={selectedTrade} />
+            </Suspense>
+          )}
+          {closed.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
+              <span className="text-xs text-muted-foreground" data-testid="pane-progress">
+                {unreviewed.length === 0 ? "Every closed trade has been gone over." : `${closed.length - unreviewed.length} of ${closed.length} closed trades gone over · ${unreviewed.length} to go`}
+              </span>
+              {next != null && (
+                <Button size="sm" variant="outline" className="h-8" onClick={goNext} data-testid="pane-next">
+                  Next to review <span className="ml-2 font-mono text-[11px] text-muted-foreground">]</span>
+                </Button>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
+      <ImportTradesDialog open={importing} seedRows={null} seedPositions={null} onClose={() => setImporting(false)} />
+      <ResolveTradeDialog trade={resolving} onClose={() => setResolving(null)} />
+      <MissedTradeDialog open={loggingMissed} onClose={() => setLoggingMissed(false)} />
+      <FillDialog trade={filling?.trade ?? null} kind={filling?.kind ?? "partial"} onClose={() => setFilling(null)} />
+    </div>
+  );
+}
