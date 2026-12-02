@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { useMemo } from "react";
 import { useLocation } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -49,11 +50,11 @@ export function SizeCard({ trades }: { trades: TradeWithTags[] }) {
           <Scale3d className="h-4 w-4 text-muted-foreground" />
           Does the size change how you trade?
         </h2>
-        <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
+        <Why>
           Your closed trades split into quarters by what one R cost in dollars. R has the size
           divided out, so it is the only column where the rows are comparable — dollars differing
           across them is what "different size" means, not a finding.
-        </p>
+        </Why>
       </div>
 
       {/* flatRisk as well as no buckets: four identical rows is not a

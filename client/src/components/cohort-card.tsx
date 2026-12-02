@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { useMemo } from "react";
 import { useLocation } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -38,10 +39,10 @@ export function CohortCard({ trades }: { trades: TradeWithTags[] }) {
           <Users className="h-4 w-4 text-muted-foreground" />
           Won and managed, lost and managed
         </h2>
-        <p className="mt-0.5 text-[12px] text-muted-foreground">
+        <Why>
           Every closed trade split two ways: how it finished, and whether you took a hand in it.
           For the ones you touched, what the plan would have paid if you had not.
-        </p>
+        </Why>
       </div>
 
       {!anything ? (
