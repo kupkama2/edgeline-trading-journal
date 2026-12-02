@@ -187,7 +187,7 @@ export function ScalpLog({
             {compact && !open ? "Scalp" : "Log a scalp"}
           </span>
           {!open && !compact && (
-            <span className="truncate text-[11px] text-muted-foreground" data-testid="text-scalp-hint">
+            <span className="truncate text-[12px] text-muted-foreground" data-testid="text-scalp-hint">
               ticker, result, Enter
             </span>
           )}
@@ -196,7 +196,7 @@ export function ScalpLog({
         {/* Today, wherever the log is open or shut: the only question a
             scalping day asks. */}
         {totals.count > 0 && (
-          <span className="ml-auto flex flex-wrap items-center gap-x-2.5 font-mono text-[11px]" data-testid="text-scalp-today">
+          <span className="ml-auto flex flex-wrap items-center gap-x-2.5 font-mono text-[12px]" data-testid="text-scalp-today">
             <span className="text-muted-foreground">
               {totals.count} {totals.count === 1 ? "scalp" : "scalps"} today
             </span>
@@ -235,7 +235,7 @@ export function ScalpLog({
           {/* What it is about to log, in English. The safety net for the two
               numbers arriving in the wrong order. */}
           <p
-            className={`text-[11px] leading-snug ${
+            className={`text-[12px] leading-snug ${
               parsed == null
                 ? "text-muted-foreground"
                 : parsed.ok
@@ -256,20 +256,20 @@ export function ScalpLog({
           </p>
 
           {failed && (
-            <p className="text-[11px] font-semibold text-destructive" data-testid="text-scalp-failed">
+            <p className="text-[12px] font-semibold text-destructive" data-testid="text-scalp-failed">
               {failed}
             </p>
           )}
 
           {overCap && (
-            <p className="flex items-start gap-1.5 text-[11px] font-semibold text-amber-500" data-testid="text-scalp-cap">
+            <p className="flex items-start gap-1.5 text-[12px] font-semibold text-amber-500" data-testid="text-scalp-cap">
               <Ban className="mt-px h-3.5 w-3.5 shrink-0" />
               That would be number {totals.count + 1} today, on a book that allows {cap}.
             </p>
           )}
 
           {totals.count >= 3 && totals.pnl < 0 && (
-            <p className="text-[11px] font-semibold text-loss" data-testid="text-scalp-down">
+            <p className="text-[12px] font-semibold text-loss" data-testid="text-scalp-down">
               {totals.count} scalps and {fmtMoney(totals.pnl)} down. Is the next one a trade, or just
               the next one?
             </p>
@@ -286,7 +286,7 @@ export function ScalpLog({
                     type="button"
                     onClick={() => setStyleId(s.id)}
                     aria-pressed={on}
-                    className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] leading-tight transition-colors ${
+                    className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] leading-tight transition-colors ${
                       on ? c.chip : "border-border text-muted-foreground hover:border-primary/40"
                     }`}
                     data-testid={`button-scalp-style-${s.id}`}
@@ -321,7 +321,7 @@ function ScalpChip({ trade, onUndo }: { trade: TradeWithTags; onUndo: () => void
   const up = (m.actualPnL ?? 0) >= 0;
   return (
     <span
-      className={`group flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
+      className={`group flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[11px] ${
         up ? "border-emerald-500/40 text-emerald-400" : "border-loss/40 text-loss"
       }`}
       data-testid={`chip-scalp-${trade.id}`}

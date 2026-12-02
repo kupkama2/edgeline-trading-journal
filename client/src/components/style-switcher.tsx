@@ -28,7 +28,7 @@ export function StyleChip({ styleId }: { styleId: number | null }) {
 
   return (
     <span
-      className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] leading-tight ${c.chip}`}
+      className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] leading-tight ${c.chip}`}
       data-testid={`chip-trade-style-${styleId}`}
     >
       <span className={`h-1 w-1 rounded-full ${c.dot}`} />
@@ -38,7 +38,7 @@ export function StyleChip({ styleId }: { styleId: number | null }) {
 }
 
 const pill = (on: boolean, chip?: string) =>
-  `rounded-full border px-2.5 py-1 text-[11px] leading-tight transition-colors ${
+  `rounded-full border px-2.5 py-1 text-[12px] leading-tight transition-colors ${
     on
       ? chip ?? "border-foreground/30 bg-secondary text-foreground"
       : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"
@@ -230,7 +230,7 @@ export function StyleSwitcher() {
           >
             Tilt · {tiltCount}
           </button>
-          <span className="text-[10px] text-muted-foreground" data-testid="text-book-hint">
+          <span className="text-[11px] text-muted-foreground" data-testid="text-book-hint">
             {book === "both"
               ? "tilt trades are counted"
               : book === "tilt"

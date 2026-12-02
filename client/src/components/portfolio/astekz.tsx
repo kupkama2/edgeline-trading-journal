@@ -42,7 +42,7 @@ export function AstekzSection() {
   if (page.isLoading) return <p className="py-6 text-center text-xs text-muted-foreground">Reading…</p>;
   const head = (
     <div className="flex flex-wrap items-center gap-2">
-      <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">
+      <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
         {s ? `Read ${when(s.at)}` : "Not read yet"} · every hour from{" "}
         <a href={d?.page} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-foreground">
           the public page <ExternalLink className="h-3 w-3" />
@@ -87,25 +87,25 @@ export function AstekzSection() {
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="astekz-stats">
         <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Value</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Value</p>
             <p className="font-mono text-2xl font-bold" data-testid="astekz-value">
               {fmtAmount(s.totalUsd, 0)}
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">P&amp;L on {fmtAmount(s.costUsd, 0)}</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">P&amp;L on {fmtAmount(s.costUsd, 0)}</p>
             <p className={`font-mono text-sm font-semibold ${tone(s.pnlPct)}`} data-testid="astekz-pnl">
               {pct(s.pnlPct)}
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">In cash</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">In cash</p>
             <p className="font-mono text-sm font-semibold" data-testid="astekz-cash">
               {s.cashPct.toFixed(1)}%
             </p>
           </div>
           <div className="min-w-40 flex-1">
-            <p className="flex justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
+            <p className="flex justify-between text-[11px] uppercase tracking-wide text-muted-foreground">
               <span>Progress to {fmtAmount(s.goalUsd, 0)}</span>
               <span className="font-mono text-foreground" data-testid="astekz-progress">
                 {s.progressPct.toFixed(2)}%
@@ -135,11 +135,11 @@ export function AstekzSection() {
       <FollowedRecord portfolio="astekz" />
 
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="astekz-holdings">
-        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Holdings</p>
+        <p className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Holdings</p>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+              <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
                 <th className="px-1.5 py-1.5 font-medium">Asset</th>
                 <th className="px-1.5 py-1.5 text-right font-medium">Weight</th>
                 <th className="px-1.5 py-1.5 text-right font-medium">Value</th>
@@ -176,7 +176,7 @@ export function AstekzSection() {
       </Card>
 
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="astekz-changes">
-        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Change log</p>
+        <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Change log</p>
         {d!.changes.length === 0 ? (
           <p className="text-xs text-muted-foreground">{d!.history.length < 2 ? "Changes appear from the second day's read on." : "Nothing bought, sold or resized since the first read."}</p>
         ) : (

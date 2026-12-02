@@ -73,7 +73,7 @@ export function CoachCard() {
             }`}
           />
         </button>
-        <span className="font-mono text-[11px] text-muted-foreground">
+        <span className="font-mono text-[12px] text-muted-foreground">
           {reviews.length} {reviews.length === 1 ? "book" : "books"} · about{" "}
           <span className="text-loss">{totalCost.toFixed(1)}R</span> in reach
         </span>
@@ -102,7 +102,7 @@ export function CoachCard() {
                 <div className="mb-1.5 flex items-center gap-2">
                   <span className={`h-1.5 w-1.5 rounded-full ${c.dot}`} />
                   <span className="text-xs font-semibold">{r.styleName}</span>
-                  <span className="font-mono text-[10px] text-muted-foreground">
+                  <span className="font-mono text-[11px] text-muted-foreground">
                     {r.trades} closed
                   </span>
                 </div>
@@ -131,13 +131,13 @@ export function CoachCard() {
                             {f.costR > 0 && (
                               <Badge
                                 variant="outline"
-                                className="border-loss/40 font-mono text-[10px] font-normal text-loss"
+                                className="border-loss/40 font-mono text-[11px] font-normal text-loss"
                               >
                                 {f.costR.toFixed(1)}R
                               </Badge>
                             )}
                             {hasEvidence && (
-                              <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
+                              <span className="ml-auto flex items-center gap-1 text-[11px] text-muted-foreground">
                                 {f.tradeIds!.length} {f.tradeIds!.length === 1 ? "trade" : "trades"}
                                 <ChevronDown
                                   className={`h-3 w-3 transition-transform ${showing ? "rotate-180" : ""}`}
@@ -145,7 +145,7 @@ export function CoachCard() {
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+                          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
                             {f.detail}
                           </p>
                         </button>
@@ -165,7 +165,7 @@ export function CoachCard() {
                                   key={id}
                                   type="button"
                                   onClick={() => navigate(`/trade/${id}`)}
-                                  className="rounded-md border border-border px-2 py-1 text-left text-[10px] leading-tight transition-colors hover:border-primary/50"
+                                  className="rounded-md border border-border px-2 py-1 text-left text-[11px] leading-tight transition-colors hover:border-primary/50"
                                   data-testid={`coach-evidence-trade-${id}`}
                                 >
                                   <span className="font-medium">{t.symbol}</span>{" "}
@@ -189,7 +189,7 @@ export function CoachCard() {
               </div>
             );
           })}
-          <p className="text-[10px] leading-snug text-muted-foreground">
+          <p className="text-[11px] leading-snug text-muted-foreground">
             Costs are what those trades actually lost, not a promise of what fixing them pays.
             Every figure here is arithmetic over your own log — check any of it on Stats.
           </p>

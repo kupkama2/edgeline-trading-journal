@@ -78,53 +78,46 @@ function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves;
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline gap-1.5">
               <span className="truncate text-sm font-semibold">{p.symbol}</span>
-              <span className={`shrink-0 rounded px-1 text-[10px] font-semibold uppercase ${up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{badge}</span>
+              <span className={`shrink-0 rounded px-1 text-[11px] font-semibold uppercase ${up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{badge}</span>
               {mine && (
-                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[10px] font-semibold uppercase text-sky-400" title={`You have an open ${mine} in a market with this ticker in your journal.`} data-testid={`${testId}-${p.symbol}-mine`}>
+                <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[11px] font-semibold uppercase text-sky-400" title={`You have an open ${mine} in a market with this ticker in your journal.`} data-testid={`${testId}-${p.symbol}-mine`}>
                   you: {mine}
                 </span>
               )}
               <span className={`ml-auto shrink-0 font-mono text-xs font-semibold ${up ? "text-emerald-400" : "text-red-400"}`}>{headline}</span>
             </span>
-            <span className="block truncate text-[11px] text-muted-foreground">
+            <span className="block truncate text-[12px] text-muted-foreground">
               {p.name}
               {note ? ` · ${note}` : ""}
             </span>
-            <span className="block text-[11px] leading-snug text-foreground/90">{howText(p)}</span>
-            {(avgEntry != null || p.avgExit != null) && (
-              <span className="block font-mono text-[11px]" data-testid={`${testId}-${p.symbol}-entry`}>
-                {avgEntry != null && (
-                  <span className="text-muted-foreground">
-                    {whole ? "avg entry" : "avg of adds"} <span className="text-foreground">{price(avgEntry)}</span>
+            <span className="block text-[12px] leading-snug text-foreground/90">{howText(p)}</span>
+            {/* No price on the card: a level without its chart is a number to misread. The card says how far price is from their average, and the chart it opens has the prices. */}
+            {(since != null || exitVs != null) && (
+              <span className="block font-mono text-[12px] text-muted-foreground" data-testid={`${testId}-${p.symbol}-entry`}>
+                {since != null && (
+                  <span title="Against the price in the portfolio's latest update, which may be days old. The chart has today's.">
+                    <span className={`font-semibold ${tone(since)}`}>{pct(since)}</span> since their {whole ? "average entry" : "average add"}
                   </span>
                 )}
-                {priceNow != null && (
-                  <span className="text-muted-foreground">
-                    {" "}
-                    · <span title="The price in the portfolio's latest update, which may be days old. The chart has today's.">last seen</span> <span className="text-foreground">{price(priceNow)}</span>
-                    {since != null && <span className={`font-semibold ${tone(since)}`}> {pct(since)}</span>}
-                  </span>
-                )}
-                {!up && p.avgExit != null && (
-                  <span className="text-muted-foreground">
-                    {avgEntry != null || priceNow != null ? " · " : ""}sold at <span className="text-foreground">{price(p.avgExit)}</span>
-                    {exitVs != null && <span className={`font-semibold ${tone(exitVs)}`}> {pct(exitVs)}</span>}
+                {!up && exitVs != null && (
+                  <span>
+                    {since != null ? " · " : ""}sold <span className={`font-semibold ${tone(exitVs)}`}>{pct(exitVs)}</span> from it
                   </span>
                 )}
               </span>
             )}
-            <span className="block font-mono text-[10px] text-muted-foreground">
+            <span className="block font-mono text-[11px] text-muted-foreground">
               {p.firstDate === p.lastDate ? day(p.lastDate) : `${day(p.firstDate)} → ${day(p.lastDate)}`}
               {p.valueUsd != null && p.runPct != null ? ` · ${p.state === "closed" ? "was " : ""}${fmtAmount(p.valueUsd, 0)}` : ""}
             </span>
           </span>
         </summary>
         {opened && (
-          <Suspense fallback={<p className="py-6 text-center text-[11px] text-muted-foreground">Loading the chart…</p>}>
+          <Suspense fallback={<p className="py-6 text-center text-[12px] text-muted-foreground">Loading the chart…</p>}>
             <PositionChart portfolio={portfolio} p={p} avgEntry={avgEntry} />
           </Suspense>
         )}
-        <ol className="mt-2 space-y-0.5 border-t border-border/50 pt-1.5 font-mono text-[11px]">
+        <ol className="mt-2 space-y-0.5 border-t border-border/50 pt-1.5 font-mono text-[12px]">
           {p.steps.map((s, i) => (
             <li key={i} className="flex items-baseline gap-2">
               <span className="w-12 shrink-0 text-muted-foreground">{day(s.date)}</span>
@@ -203,7 +196,7 @@ export function MovesBoard({
 
   const column = (title: string, list: PositionMoves[], up: boolean, none: string, sub: string) => (
     <div className="min-w-0" data-testid={`${testId}-${up ? "building" : "exiting"}`}>
-      <p className={`mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider ${up ? "text-emerald-400" : "text-red-400"}`}>
+      <p className={`mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wider ${up ? "text-emerald-400" : "text-red-400"}`}>
         {up ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
         {title} <span className="font-mono">{list.length}</span>
         {list.length > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground">· {sub}</span>}
@@ -218,7 +211,7 @@ export function MovesBoard({
           {list.length > FIRST && (
             <button
               type="button"
-              className="mt-1.5 w-full rounded-md border border-border/60 py-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+              className="mt-1.5 w-full rounded-md border border-border/60 py-1.5 text-[12px] text-muted-foreground hover:text-foreground"
               onClick={() => setMore((m) => ({ ...m, [up ? "up" : "down"]: !m[up ? "up" : "down"] }))}
               data-testid={`${testId}-${up ? "building" : "exiting"}-more`}
             >
@@ -235,8 +228,8 @@ export function MovesBoard({
   return (
     <Card className="border-card-border bg-card p-3 sm:p-4" data-testid={testId}>
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Positions in motion</p>
-        <span className="text-[11px] text-muted-foreground">by amount held, not price{latest ? ` · up to ${day(latest)}` : ""}</span>
+        <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Positions in motion</p>
+        <span className="text-[12px] text-muted-foreground">by amount held, not price{latest ? ` · up to ${day(latest)}` : ""}</span>
         <span className="ml-auto flex gap-1" role="group" aria-label="Period">
           {RANGES.map((r) => (
             <button
@@ -244,7 +237,7 @@ export function MovesBoard({
               type="button"
               onClick={() => setRange(r.id)}
               aria-pressed={range === r.id}
-              className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${range === r.id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
+              className={`rounded-md border px-2 py-0.5 text-[12px] transition-colors ${range === r.id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}
               data-testid={`${testId}-range-${r.id}`}
             >
               {r.label}
@@ -260,7 +253,7 @@ export function MovesBoard({
           {column("Exiting", exiting, false, "Nothing cut or closed in this period.", `${closed} closed`)}
         </div>
       )}
-      <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+      <p className="mt-2 flex flex-wrap items-center gap-x-2 text-[12px] text-muted-foreground">
         <span>Each bar is the amount held after a step. Click a card for its chart, with every buy and sell marked.</span>
         {smallCount > 0 && (
           <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => setSmall((v) => !v)} data-testid={`${testId}-small`}>
@@ -319,7 +312,7 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
     <tr className="border-t border-border/50">
       <td className="py-1.5 pr-2 align-top">
         <span className={`font-semibold ${side === "buy" ? "text-emerald-400" : "text-red-400"}`}>{label}</span>
-        <span className="block text-[10px] text-muted-foreground">{asks}</span>
+        <span className="block text-[11px] text-muted-foreground">{asks}</span>
       </td>
       <td className="px-1 py-1.5 align-top">{cell(r.d7, side)}</td>
       <td className="px-1 py-1.5 align-top">{cell(r.d30, side)}</td>
@@ -328,8 +321,8 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
   );
   return (
     <Card className="border-card-border bg-card p-3 sm:p-4" data-testid={`${portfolio}-record`}>
-      <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Did their moves pay?</p>
-      <p className="mb-2 text-[11px] text-muted-foreground">What the price did after each buy and sale, from the price on the day it was seen: the record of following a day late.</p>
+      <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Did their moves pay?</p>
+      <p className="mb-2 text-[12px] text-muted-foreground">What the price did after each buy and sale, from the price on the day it was seen: the record of following a day late.</p>
       {q.isLoading ? (
         <p className="py-3 text-xs text-muted-foreground">Reading prices for each position…</p>
       ) : !d || d.outcomes.length === 0 ? (
@@ -339,7 +332,7 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
           <div className="overflow-x-auto">
             <table className="w-full min-w-[30rem] text-xs">
               <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
                   <th className="pb-1 font-medium">Move</th>
                   <th className="px-1 pb-1 font-medium">7 days on</th>
                   <th className="px-1 pb-1 font-medium">30 days on</th>
@@ -353,11 +346,11 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
             </table>
           </div>
           <details className="mt-2" onToggle={(e) => setAll((e.currentTarget as HTMLDetailsElement).open)}>
-            <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
+            <summary className="cursor-pointer select-none text-[12px] text-muted-foreground hover:text-foreground">
               Every move measured ({d.outcomes.length}, over {d.positions} positions)
             </summary>
             {all && (
-              <ul className="mt-1.5 max-h-72 divide-y divide-border/40 overflow-y-auto pr-1 font-mono text-[11px]">
+              <ul className="mt-1.5 max-h-72 divide-y divide-border/40 overflow-y-auto pr-1 font-mono text-[12px]">
                 {d.outcomes.map((o, i) => {
                   const v = o.pct30 ?? o.pct7 ?? o.pctNow;
                   const right = v == null ? null : o.side === "buy" ? v > 0 : v < 0;
@@ -375,7 +368,7 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
               </ul>
             )}
           </details>
-          <p className="mt-2 text-[10px] text-muted-foreground">Positions that were at least 0.25% of the portfolio, the largest 40, over the last 120 days. Stablecoins and cash are left out. A small sample is not a track record.</p>
+          <p className="mt-2 text-[11px] text-muted-foreground">Positions that were at least 0.25% of the portfolio, the largest 40, over the last 120 days. Stablecoins and cash are left out. A small sample is not a track record.</p>
         </>
       )}
     </Card>

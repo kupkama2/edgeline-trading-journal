@@ -36,9 +36,9 @@ const tone = (x: number | null | undefined) => (x == null ? "text-muted-foregrou
 function Tile({ label, value, sub, cls = "", title }: { label: string; value: string; sub?: string; cls?: string; title?: string }) {
   return (
     <div className="rounded-md bg-secondary/40 px-2.5 py-2" title={title}>
-      <p className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</p>
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
       <p className={`font-mono text-base font-semibold leading-tight ${cls}`}>{value}</p>
-      {sub && <p className="text-[10px] leading-snug text-muted-foreground">{sub}</p>}
+      {sub && <p className="text-[11px] leading-snug text-muted-foreground">{sub}</p>}
     </div>
   );
 }
@@ -70,7 +70,7 @@ function IndexChart({ vault, btc }: { vault: Sample[]; btc: Sample[] }) {
   };
   return (
     <div data-testid="vault-index-chart">
-      <p className="mb-1 flex flex-wrap gap-x-4 font-mono text-[11px]">
+      <p className="mb-1 flex flex-wrap gap-x-4 font-mono text-[12px]">
         <span className="text-emerald-400">— $1 in the vault → ${v.value.toFixed(2)}</span>
         {b && <span className="text-amber-400">— $1 in BTC → ${b.value.toFixed(2)}</span>}
         <span className="text-muted-foreground">
@@ -105,7 +105,7 @@ function UnderwaterChart({ index }: { index: Sample[] }) {
   const line = under.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
   return (
     <div data-testid="vault-underwater-chart">
-      <p className="mb-1 font-mono text-[11px] text-muted-foreground">
+      <p className="mb-1 font-mono text-[12px] text-muted-foreground">
         Under its last high · deepest <span className="text-red-400">{plain(worst)}</span>
       </p>
       <svg viewBox={`0 0 ${W} ${H}`} className="h-16 w-full" preserveAspectRatio="none" role="img" aria-label="How far the vault stood under its last high">
@@ -143,8 +143,8 @@ function VaultLine({ address, name }: { address: string; name: string }) {
       data-testid={`vault-stats-${address}`}
     >
       <span className="text-sm font-semibold">{name}</span>
-      <span className="text-[11px] text-muted-foreground">performance and risk</span>
-      <span className="ml-auto flex flex-wrap items-baseline gap-x-3 font-mono text-[11px] text-muted-foreground">
+      <span className="text-[12px] text-muted-foreground">performance and risk</span>
+      <span className="ml-auto flex flex-wrap items-baseline gap-x-3 font-mono text-[12px] text-muted-foreground">
         {q.isLoading && <span>reading…</span>}
         {q.isError && <span className="text-amber-500">not read just now</span>}
         {q.data && !s && <span>too little history yet</span>}
@@ -262,7 +262,7 @@ export function VaultExplorer({ address }: { address: string }) {
           </button>
         ))}
         {periods.length > 0 && (
-          <span className="ml-2 font-mono text-[11px] text-muted-foreground">
+          <span className="ml-2 font-mono text-[12px] text-muted-foreground">
             {day(periods[0].from)} to {day(periods[periods.length - 1].t)} · {periods.length} periods
           </span>
         )}
@@ -301,7 +301,7 @@ export function VaultExplorer({ address }: { address: string }) {
 
       {events.length > 0 && (
         <Card className="border-card-border bg-card p-3 sm:p-4" data-testid={`vault-events-${address}`}>
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">When the market did its worst</p>
+          <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">When the market did its worst</p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[30rem] text-xs">
               <tbody>
@@ -310,14 +310,14 @@ export function VaultExplorer({ address }: { address: string }) {
                   if (!list.length) return null;
                   return [
                     <tr key={kind}>
-                      <td colSpan={4} className="pb-0.5 pt-2 text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <td colSpan={4} className="pb-0.5 pt-2 text-[11px] uppercase tracking-wide text-muted-foreground">
                         {KIND[kind]}
                       </td>
                     </tr>,
                     ...list.map((e, i) => (
                       <tr key={`${kind}-${i}`} className="border-t border-border/40">
                         <td className="py-1 pr-2">{e.label}</td>
-                        <td className="whitespace-nowrap px-1 py-1 font-mono text-[11px] text-muted-foreground">
+                        <td className="whitespace-nowrap px-1 py-1 font-mono text-[12px] text-muted-foreground">
                           {day(e.from)} → {day(e.to)}
                         </td>
                         <td className={`whitespace-nowrap px-1 py-1 text-right font-mono font-semibold ${tone(e.vault)}`}>vault {pct(e.vault)}</td>
@@ -334,11 +334,11 @@ export function VaultExplorer({ address }: { address: string }) {
 
       {rows.length > 0 && (
         <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="vault-periods">
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Every period · tap a heading to sort</p>
+          <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Every period · tap a heading to sort</p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[26rem] text-xs">
               <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
                   {head("t", "Period")}
                   {head("r", "Vault", "text-right")}
                   {head("btc", "BTC", "text-right")}
@@ -348,7 +348,7 @@ export function VaultExplorer({ address }: { address: string }) {
               <tbody>
                 {(showAll ? rows : rows.slice(0, 20)).map((p) => (
                   <tr key={p.t} className="border-t border-border/40" data-testid="vault-period-row">
-                    <td className="whitespace-nowrap py-1 pr-2 font-mono text-[11px] text-muted-foreground">
+                    <td className="whitespace-nowrap py-1 pr-2 font-mono text-[12px] text-muted-foreground">
                       {day(p.from)} → {day(p.t)}
                     </td>
                     <td className={`whitespace-nowrap px-1 py-1 text-right font-mono font-semibold ${tone(p.r)}`}>
@@ -366,7 +366,7 @@ export function VaultExplorer({ address }: { address: string }) {
             </table>
           </div>
           {rows.length > 20 && (
-            <button type="button" className="mt-2 text-[11px] text-sky-400 underline-offset-2 hover:underline" onClick={() => setShowAll((v) => !v)} data-testid="vault-periods-more">
+            <button type="button" className="mt-2 text-[12px] text-sky-400 underline-offset-2 hover:underline" onClick={() => setShowAll((v) => !v)} data-testid="vault-periods-more">
               {showAll ? "Show the first 20" : `Show all ${rows.length}`}
             </button>
           )}
@@ -374,7 +374,7 @@ export function VaultExplorer({ address }: { address: string }) {
       )}
 
       {s && (
-        <p className="text-[10px] leading-snug text-muted-foreground">
+        <p className="text-[11px] leading-snug text-muted-foreground">
           From the vault's own published history: {s.periods} periods, typically {Math.round(s.typicalDays)} days each. Returns are the P&amp;L made in a period over the vault's value at its start, so deposits and withdrawals do not count as
           performance. An event is shown as the whole period it fell in, with BTC over the same dates; a one-day crash inside a two-week period is averaged into it. Risk-free rate taken as zero. The vault's record, not your own entry and exit.
         </p>

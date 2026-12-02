@@ -244,7 +244,7 @@ function Words({
 
   return (
     <div>
-      <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
       {typing != null ? (
         <div className="space-y-1.5">
           <textarea
@@ -265,7 +265,7 @@ function Words({
           <div className="flex gap-2">
             <Button
               size="sm"
-              className="h-8 px-3 text-[11px] sm:h-6 sm:px-2 sm:text-[10px]"
+              className="h-8 px-3 text-[12px] sm:h-6 sm:px-2 sm:text-[11px]"
               onClick={() => void commit()}
               data-testid={`inline-save-${field}`}
             >
@@ -274,7 +274,7 @@ function Words({
             <Button
               size="sm"
               variant="ghost"
-              className="h-8 px-3 text-[11px] text-muted-foreground sm:h-6 sm:px-2 sm:text-[10px]"
+              className="h-8 px-3 text-[12px] text-muted-foreground sm:h-6 sm:px-2 sm:text-[11px]"
               onClick={() => setTyping(null)}
             >
               Cancel
@@ -379,7 +379,7 @@ function Fig({
       {icon ? (
         <LevelLabel kind={icon} text={label} />
       ) : (
-        <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+        <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
       )}
       {typing != null ? (
         <input
@@ -444,9 +444,9 @@ function Fig({
         worth spending on the way to change it rather than on what it means.
       */}
       {edit && edit.current == null && typing == null ? (
-        <p className="text-[11px] text-muted-foreground">{COARSE ? "tap to log it" : "double-click to log it"}</p>
+        <p className="text-[12px] text-muted-foreground">{COARSE ? "tap to log it" : "double-click to log it"}</p>
       ) : (
-        hint && <p className="text-[10px] text-muted-foreground">{hint}</p>
+        hint && <p className="text-[11px] text-muted-foreground">{hint}</p>
       )}
     </div>
   );
@@ -613,7 +613,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
               that was never noticed. Saying so is most of the fix. */}
           {readingCard && (
             <div
-              className="flex items-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[11px]"
+              className="flex items-center gap-2 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-[12px]"
               data-testid="text-reading-card"
             >
               <Loader2 className="h-3 w-3 animate-spin text-primary" />
@@ -965,7 +965,7 @@ export function TradeBody({
           )}
         </span>
         <h1 className="font-mono text-xl font-bold tracking-tight">{trade.symbol}</h1>
-        <Badge variant="outline" className="text-[10px] uppercase">
+        <Badge variant="outline" className="text-[11px] uppercase">
           {trade.status}
         </Badge>
         <StyleChip styleId={trade.styleId} />
@@ -980,7 +980,7 @@ export function TradeBody({
               ? "In the tilt book — click to put it back in the plan"
               : "Mark as tilt: it should not have been taken"
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
             trade.tilt
               ? "border-primary/50 bg-primary/10 text-primary"
               : "border-border text-muted-foreground hover:border-primary/50 hover:text-primary"
@@ -1007,7 +1007,7 @@ export function TradeBody({
                 ? "Traded well — click to take it back"
                 : "Mark as traded well: waited for it, sized it, left it alone. Whatever it paid."
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
               trade.wellTraded
                 ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/50 hover:text-amber-400"
@@ -1030,7 +1030,7 @@ export function TradeBody({
               ? "Traded poorly — click to take it back"
               : "Mark as traded poorly: chased it, sized it wrong, managed it badly. Whatever it paid."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
             trade.tradedPoorly
               ? "border-orange-500/50 bg-orange-500/10 text-orange-400"
               : "border-border text-muted-foreground hover:border-orange-500/50 hover:text-orange-400"
@@ -1077,7 +1077,7 @@ export function TradeBody({
                 ? "Logged as a scalp — click to read it from its prices instead"
                 : "Treat this as a scalp: a result rather than a set of prices"
             }
-            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
+            className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
               trade.scalp
                 ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
                 : "border-border text-muted-foreground hover:border-amber-500/40 hover:text-amber-400"
@@ -1090,7 +1090,7 @@ export function TradeBody({
           </button>
         )}
         {trade.account && (
-          <Badge variant="outline" className="text-[10px] font-normal text-muted-foreground">
+          <Badge variant="outline" className="text-[11px] font-normal text-muted-foreground">
             {trade.account}
           </Badge>
         )}
@@ -1112,7 +1112,7 @@ export function TradeBody({
                 ? "Entered at market: took liquidity (a market order, a stop, or a limit through the book). Click to clear."
                 : "How was it entered? Click to mark it a limit entry; again for market."
           }
-          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[11px] sm:min-h-0 sm:px-1.5 sm:text-[10px] transition-colors ${
+          className={`flex shrink-0 items-center gap-1 rounded-full border min-h-8 px-2.5 py-0.5 text-[12px] sm:min-h-0 sm:px-1.5 sm:text-[11px] transition-colors ${
             trade.entryType === "limit"
               ? "border-sky-500/50 bg-sky-500/10 text-sky-400"
               : trade.entryType === "market"
@@ -1130,7 +1130,7 @@ export function TradeBody({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 text-[11px]"
+                className="h-8 text-[12px]"
                 onClick={() => onFill("partial")}
                 data-testid="button-view-partial"
               >
@@ -1139,7 +1139,7 @@ export function TradeBody({
               <Button
                 variant="outline"
                 size="sm"
-                className="h-8 text-[11px]"
+                className="h-8 text-[12px]"
                 onClick={() => onFill("add")}
                 data-testid="button-view-add"
               >
@@ -1148,7 +1148,7 @@ export function TradeBody({
               <MajorityOutButton trade={trade} />
               <Button
                 size="sm"
-                className="h-8 text-[11px]"
+                className="h-8 text-[12px]"
                 onClick={onCloseTrade}
                 data-testid="button-view-close"
               >
@@ -1175,7 +1175,7 @@ export function TradeBody({
           <Button
             variant="outline"
             size="sm"
-            className="h-8 text-[11px]"
+            className="h-8 text-[12px]"
             onClick={onEdit}
             data-testid="button-view-edit"
           >
@@ -1185,7 +1185,7 @@ export function TradeBody({
             <Button
               variant="destructive"
               size="sm"
-              className="h-8 text-[11px]"
+              className="h-8 text-[12px]"
               // Disabled while in flight: a double click sent two DELETEs and the
               // second came back 404 with nothing said. A failure is said now.
               disabled={deleteTrade.isPending}
@@ -1240,7 +1240,7 @@ export function TradeBody({
         */}
         <div className="mb-3 flex flex-wrap items-start gap-x-8 gap-y-2 border-b border-border/50 pb-3">
           <div>
-            <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Result</p>
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Result</p>
             <p
               className={`font-mono text-3xl font-semibold leading-none ${
                 trade.status === "closed"
@@ -1261,7 +1261,7 @@ export function TradeBody({
                   ? fmtR(standing.currentR)
                   : "—"}
             </p>
-            <p className="mt-1 text-[10px] text-muted-foreground" title={note?.title}>
+            <p className="mt-1 text-[11px] text-muted-foreground" title={note?.title}>
               {/* A scalp was never asked how it ended, so "Other" here is an
                   answer nobody gave. */}
               {trade.scalp
@@ -1278,7 +1278,7 @@ export function TradeBody({
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
               {m.fees > 0 || m.funding !== 0 ? "Net P&L" : "P&L"}
             </p>
             <p
@@ -1302,7 +1302,7 @@ export function TradeBody({
                   : "—"}
             </p>
             {(m.fees > 0 || m.funding !== 0) && (
-              <p className="mt-1 text-[10px] text-muted-foreground" data-testid="view-pnl-breakdown">
+              <p className="mt-1 text-[11px] text-muted-foreground" data-testid="view-pnl-breakdown">
                 {fmtMoney(m.grossPnL)} gross
                 {m.fees > 0 && <> − {fmtFees(m.fees)} fees</>}
                 {/* Funding is signed as received, so a positive figure is money
@@ -1437,7 +1437,7 @@ export function TradeBody({
               />
               {overrode && (
                 <span
-                  className="font-mono text-[11px] text-muted-foreground"
+                  className="font-mono text-[12px] text-muted-foreground"
                   data-testid="view-override-delta"
                 >
                   {m.managementDeltaR != null ? (
@@ -1481,7 +1481,7 @@ export function TradeBody({
       */}
       {couldLearnMore(trade) && (
         <div
-          className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-[11px]"
+          className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-[12px]"
           data-testid="panel-recheck"
         >
           <span className="text-muted-foreground">
@@ -1495,7 +1495,7 @@ export function TradeBody({
             type="button"
             size="sm"
             variant="outline"
-            className="ml-auto h-7 gap-1.5 px-2 text-[11px]"
+            className="ml-auto h-7 gap-1.5 px-2 text-[12px]"
             disabled={rechecking}
             onClick={recheck}
             data-testid="button-recheck-trade"
@@ -1518,7 +1518,7 @@ export function TradeBody({
         !trade.pathMeasuredAt &&
         [trade.mae, trade.mfe, trade.postExitPeak, trade.postExitAdverse].some((v) => v != null) && (
           <div
-            className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-[11px]"
+            className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-[12px]"
             data-testid="panel-remeasure"
           >
             <span className="text-muted-foreground">
@@ -1530,7 +1530,7 @@ export function TradeBody({
               type="button"
               size="sm"
               variant={confirmRemeasure ? "default" : "outline"}
-              className="ml-auto h-7 gap-1.5 px-2 text-[11px]"
+              className="ml-auto h-7 gap-1.5 px-2 text-[12px]"
               disabled={rechecking}
               onClick={() => (confirmRemeasure ? remeasure() : setConfirmRemeasure(true))}
               data-testid="button-remeasure-trade"
@@ -1539,7 +1539,7 @@ export function TradeBody({
               {confirmRemeasure ? "Read them again" : "Re-measure"}
             </Button>
             {confirmRemeasure && (
-              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setConfirmRemeasure(false)}>
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[12px]" onClick={() => setConfirmRemeasure(false)}>
                 Keep
               </Button>
             )}
@@ -1646,7 +1646,7 @@ export function TradeBody({
           {trade.scalp ? (
             /* The figures are all in the header now, where they can be
                edited. What is left to say is what kind of record this is. */
-            <p className="text-[11px] leading-snug text-muted-foreground" data-testid="view-scalp-result">
+            <p className="text-[12px] leading-snug text-muted-foreground" data-testid="view-scalp-result">
               Logged as a scalp: a result rather than a set of prices, so there are no levels to
               show. What it made, what it risked and how far it went are at the top. Fill in an
               entry and a stop here and it becomes an ordinary trade.
@@ -1686,7 +1686,7 @@ export function TradeBody({
                   {tps.map((x) => num(x)).join(" → ") || "—"}
                   {trade.targetSource === "default" && (
                     <span
-                      className="ml-1 text-[10px] text-muted-foreground"
+                      className="ml-1 text-[11px] text-muted-foreground"
                       title="No target was set, so it is 1R. It follows the stop until you type one."
                     >
                       1R default
@@ -1794,7 +1794,7 @@ export function TradeBody({
               first number written is one that means something. */}
           {aftermathPending(trade) && (
             <p
-              className="mt-2 text-[11px] leading-snug text-muted-foreground"
+              className="mt-2 text-[12px] leading-snug text-muted-foreground"
               data-testid="text-aftermath-pending"
             >
               What price did once you were out is read about{" "}
@@ -1836,7 +1836,7 @@ export function TradeBody({
 
           {/* Size and the clock: true of the trade, but not decisions about
               price, so they sit apart from the four that are. */}
-          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-border/50 pt-2.5 text-[11px] text-muted-foreground">
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-border/50 pt-2.5 text-[12px] text-muted-foreground">
             {trade.exitPrice != null && (
               <span>
                 Size <span className="font-mono text-foreground">{sizeText}</span>
@@ -1856,7 +1856,7 @@ export function TradeBody({
 
           {playbookRows.length > 0 && (
             <div className="mt-4" data-testid="view-playbook">
-              <p className="mb-1.5 flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+              <p className="mb-1.5 flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <ClipboardList className="h-3 w-3" />
                 Playbook
               </p>
@@ -1879,7 +1879,7 @@ export function TradeBody({
           {trade.fills.length > 0 && (
             <h2 className="mb-3 text-sm font-semibold tracking-tight">
               How it was worked
-              <span className="ml-2 font-mono text-[11px] font-normal text-muted-foreground">{trade.fills.length} fills</span>
+              <span className="ml-2 font-mono text-[12px] font-normal text-muted-foreground">{trade.fills.length} fills</span>
             </h2>
           )}
 
@@ -1909,7 +1909,7 @@ export function TradeBody({
                     >
                       <Badge
                         variant="outline"
-                        className={`shrink-0 text-[10px] font-normal ${
+                        className={`shrink-0 text-[11px] font-normal ${
                           f.kind === "add"
                             ? "border-sky-500/40 text-sky-400"
                             : "border-emerald-500/40 text-emerald-400"
@@ -1921,7 +1921,7 @@ export function TradeBody({
                         {maskIfQuote(trade.sizeUnit, num(f.size))}
                         {trade.sizeUnit === "quote" ? " USD" : ""} @ {num(f.price)}
                       </span>
-                      <span className="truncate text-[11px] text-muted-foreground">
+                      <span className="truncate text-[12px] text-muted-foreground">
                         {new Date(f.time).toLocaleString(undefined, {
                           month: "short",
                           day: "numeric",
@@ -1943,7 +1943,7 @@ export function TradeBody({
                   ))}
               </ul>
               </details>
-              <p className="mt-2 font-mono text-[11px] text-muted-foreground" data-testid="view-ledger">
+              <p className="mt-2 font-mono text-[12px] text-muted-foreground" data-testid="view-ledger">
                 avg entry {num(led.avgEntry)}
                 {trade.status === "open" && ` · ${maskIfQuote(trade.sizeUnit, num(led.openQty))} still on`} ·{" "}
                 {fmtMoney(led.realizedPnL)} booked{trade.status === "open" ? " so far" : " before the close"}

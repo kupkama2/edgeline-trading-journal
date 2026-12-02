@@ -110,7 +110,7 @@ function ChartCard({
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold leading-tight tracking-tight">{title}</h3>
           {subtitle && (
-            <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{subtitle}</p>
+            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{subtitle}</p>
           )}
         </div>
         {action && <div className="shrink-0">{action}</div>}
@@ -126,12 +126,12 @@ function ChartTooltip({ active, payload, label, unit }: any) {
   return (
     <div className="rounded-md border border-popover-border bg-popover/95 px-2.5 py-2 shadow-lg backdrop-blur">
       {label != null && (
-        <p className="mb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        <p className="mb-1 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
           {label}
         </p>
       )}
       {payload.map((p: any) => (
-        <p key={p.dataKey ?? p.name} className="font-mono text-[11px]" style={{ color: p.color }}>
+        <p key={p.dataKey ?? p.name} className="font-mono text-[12px]" style={{ color: p.color }}>
           {p.name}:{" "}
           {typeof p.value === "number"
             ? unit === "$"
@@ -162,7 +162,7 @@ function compactUsd(v: number): string {
 function EmptyChart({ msg }: { msg: string }) {
   return (
     <div className="flex h-[200px] items-center justify-center rounded-md border border-dashed border-border/70 text-center">
-      <p className="max-w-[22rem] px-4 text-[11px] leading-snug text-muted-foreground">{msg}</p>
+      <p className="max-w-[22rem] px-4 text-[12px] leading-snug text-muted-foreground">{msg}</p>
     </div>
   );
 }
@@ -203,7 +203,7 @@ function WeeklyGate({
           <p className="mt-1 text-xs text-muted-foreground">
             Week of {lastWeek} — these three habits cost you the most money.
           </p>
-          <p className="mt-2 text-[11px] text-primary/90">
+          <p className="mt-2 text-[12px] text-primary/90">
             Write a plan for each before you trade this week.
           </p>
         </div>
@@ -216,7 +216,7 @@ function WeeklyGate({
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs text-muted-foreground">#{i + 1}</span>
                   <span className="min-w-0 flex-1 truncate text-sm font-semibold">{t.name}</span>
-                  <Badge variant="outline" className={`shrink-0 text-[10px] ${tier.color}`}>
+                  <Badge variant="outline" className={`shrink-0 text-[11px] ${tier.color}`}>
                     {tier.name}
                   </Badge>
                   <span className="shrink-0 font-mono text-xs text-loss">
@@ -254,7 +254,7 @@ function WeeklyGate({
           {allWritten ? "Submit & start trading" : `Write all ${top3.length} plans to continue`}
         </Button>
         <button
-          className="mt-2 w-full text-center text-[10px] text-muted-foreground hover:text-foreground"
+          className="mt-2 w-full text-center text-[11px] text-muted-foreground hover:text-foreground"
           onClick={() => setDismissed(true)}
           data-testid="button-skip-weekly"
         >
@@ -462,7 +462,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 lg:grid-cols-8">
           {statStrip.map((s) => (
             <div key={s.label} className="min-w-0">
-              <p className="truncate text-[10px] uppercase tracking-wider text-muted-foreground">
+              <p className="truncate text-[11px] uppercase tracking-wider text-muted-foreground">
                 {s.label}
                 {s.hint && <span className="normal-case tracking-normal"> · {s.hint}</span>}
               </p>
@@ -561,7 +561,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
           </ResponsiveContainer>
         )}
         {equity.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground">
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] text-muted-foreground">
             {/* The unit on screen first, the other after it: switching changes the lines, not what is known. */}
             <Legend color={C.actual} label={`Actual ${usd ? `${fmtMoney(last.dollars)} · ${fmtR(last.actual)}` : `${fmtR(last.actual)} · ${fmtMoney(last.dollars)}`}`} />
             <Legend
@@ -706,7 +706,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
               ))}
             </div>
           </div>
-          <div className="mt-3 flex items-center gap-2 text-[10px] text-muted-foreground">
+          <div className="mt-3 flex items-center gap-2 text-[11px] text-muted-foreground">
             <span>Loss</span>
             <div className="flex gap-0.5">
               {[0.9, 0.55, 0.25].map((o) => (

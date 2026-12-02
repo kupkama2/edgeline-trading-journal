@@ -51,7 +51,7 @@ function ChartCard({ c }: { c: ChatChart }) {
   const q = useScreenerCoin(c.coin, c.timeframe);
   return (
     <div className="rounded-md border border-border/60 p-2" data-testid="chat-chart">
-      <p className="mb-1 flex flex-wrap items-baseline gap-x-2 text-[11px] text-muted-foreground">
+      <p className="mb-1 flex flex-wrap items-baseline gap-x-2 text-[12px] text-muted-foreground">
         <span className="font-mono font-semibold text-foreground">{c.coin}</span> {c.timeframe}
         {c.levels.map((l, i) => (
           <span key={i} className="font-mono">
@@ -78,7 +78,7 @@ function NotesButton({ notes }: { notes: string }) {
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 space-y-2 text-xs">
         <p className="font-semibold">What it should know about you</p>
-        <p className="text-[11px] text-muted-foreground">Your style, your rules, what you trade and what you avoid, how you want answers. It is sent with every question.</p>
+        <p className="text-[12px] text-muted-foreground">Your style, your rules, what you trade and what you avoid, how you want answers. It is sent with every question.</p>
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -89,8 +89,8 @@ function NotesButton({ notes }: { notes: string }) {
           data-testid="chat-notes-input"
         />
         <div className="flex items-center justify-end gap-2">
-          {save.isSuccess && text.trim() === notes && <span className="text-[11px] text-emerald-400">Saved</span>}
-          <Button size="sm" className="h-7 text-[11px]" disabled={save.isPending || text.trim() === notes} onClick={() => save.mutate(text)} data-testid="chat-notes-save">
+          {save.isSuccess && text.trim() === notes && <span className="text-[12px] text-emerald-400">Saved</span>}
+          <Button size="sm" className="h-7 text-[12px]" disabled={save.isPending || text.trim() === notes} onClick={() => save.mutate(text)} data-testid="chat-notes-save">
             Save
           </Button>
         </div>
@@ -113,7 +113,7 @@ function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) =>
       {b.charts?.map((c, i) => <ChartCard key={i} c={c} />)}
       <Markdown text={b.text} />
       {b.usage && (
-        <p className="text-[10px] text-muted-foreground" title="Tokens read (of which served from the cache) and written, across every step of this answer">
+        <p className="text-[11px] text-muted-foreground" title="Tokens read (of which served from the cache) and written, across every step of this answer">
           {modelLabel(b.model)} · {k(b.usage.input + b.usage.cached)} read{b.usage.cached ? ` (${k(b.usage.cached)} cached)` : ""} · {k(b.usage.output)} written
         </p>
       )}
@@ -125,7 +125,7 @@ function ToolChips({ tools }: { tools: { name: string; done: boolean; ok: boolea
   return (
     <div className="flex flex-wrap gap-1" data-testid="chat-tools">
       {tools.map((t, i) => (
-        <span key={i} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${t.done && !t.ok ? "border-amber-500/50 text-amber-500" : "border-border text-muted-foreground"}`}>
+        <span key={i} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${t.done && !t.ok ? "border-amber-500/50 text-amber-500" : "border-border text-muted-foreground"}`}>
           {!t.done ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : t.ok ? <Check className="h-2.5 w-2.5" /> : <X className="h-2.5 w-2.5" />}
           {TOOL_LABEL[t.name] ?? t.name}
         </span>

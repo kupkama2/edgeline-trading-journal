@@ -163,7 +163,7 @@ function Figure({
 }) {
   const body = (
     <>
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
       <p
         className={`font-mono text-lg font-bold leading-tight ${
           tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-loss" : ""
@@ -172,7 +172,7 @@ function Figure({
       >
         {value}
       </p>
-      {hint && <p className="truncate text-[10px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="truncate text-[11px] text-muted-foreground">{hint}</p>}
     </>
   );
 
@@ -221,7 +221,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
           <div className="mb-3 flex items-baseline gap-2">
             <TrendingUp className={`h-4 w-4 ${up ? "text-emerald-400" : "text-loss"}`} />
             <h2 className="text-sm font-semibold tracking-tight">How it's going</h2>
-            <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+            <span className="ml-auto font-mono text-[12px] text-muted-foreground">
               {s.count} closed
             </span>
           </div>
@@ -274,7 +274,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
               without a fee clicked in counts as if it traded free. Said
               here, beside the numbers it flatters, rather than nowhere. */}
           {s.noFee > 0 && (
-            <p className="mt-2 text-[10px] leading-snug text-amber-500" data-testid="score-fee-gap">
+            <p className="mt-2 text-[11px] leading-snug text-amber-500" data-testid="score-fee-gap">
               {s.noFee} of {s.count} closed trades have no fee logged and count as if they traded
               free. The journal lists them under &ldquo;closed without a fee&rdquo;.
             </p>
@@ -290,7 +290,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
             data-testid="score-total-r-link"
           >
             <div className="mb-1 flex items-baseline justify-between gap-2">
-              <span className="text-[10px] uppercase tracking-wider text-muted-foreground transition-colors group-hover:text-foreground">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground transition-colors group-hover:text-foreground">
                 Cumulative R
               </span>
               <span
@@ -298,7 +298,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
                 data-testid="score-total-r"
               >
                 {fmtR(s.totalR)}{" "}
-                <span className="text-[11px] font-normal text-muted-foreground">
+                <span className="text-[12px] font-normal text-muted-foreground">
                   {fmtMoney(s.totalPnL)}
                 </span>
               </span>
@@ -333,7 +333,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
             {s.parts.map((p) => (
               <span
                 key={p.label}
-                className="flex items-center gap-1 text-[10px] text-muted-foreground"
+                className="flex items-center gap-1 text-[11px] text-muted-foreground"
                 title={p.hint}
                 data-testid={`score-part-${p.label}`}
               >
@@ -354,7 +354,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
             ))}
           </div>
           <p
-            className="mt-1.5 text-[11px] leading-snug text-muted-foreground"
+            className="mt-1.5 text-[12px] leading-snug text-muted-foreground"
             data-testid="score-verdict"
           >
             {s.verdict}

@@ -55,7 +55,7 @@ export function OwedCard({
         </span>
       </button>
 
-      <p className="mt-1.5 pl-6 text-[11px] leading-snug text-muted-foreground">
+      <p className="mt-1.5 pl-6 text-[12px] leading-snug text-muted-foreground">
         Taken off before either level was reached, so nothing in the row knows which one price
         got to first. Set an alert at both; when one fires, come back and mark it. Until then
         these trades cannot be compared against leaving them alone.
@@ -72,15 +72,15 @@ export function OwedCard({
                 data-testid={`owed-trade-${trade.id}`}
               >
                 <span className="font-mono font-semibold">{typedSymbol(trade)}</span>
-                <Badge variant="outline" className="shrink-0 text-[10px] capitalize">
+                <Badge variant="outline" className="shrink-0 text-[11px] capitalize">
                   {trade.exitReason ? EXIT_REASON_LABELS[trade.exitReason] : "—"}
                 </Badge>
-                <span className="font-mono text-[11px] text-muted-foreground">
+                <span className="font-mono text-[12px] text-muted-foreground">
                   {fmtR(computeMetrics(trade).actualR)}
                 </span>
                 {outcomeParked(trade) && (
                   <span
-                    className="shrink-0 rounded-full border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-500/90"
+                    className="shrink-0 rounded-full border border-amber-500/40 px-1.5 py-0.5 text-[11px] text-amber-500/90"
                     title="Marked undetermined — neither level had been reached when you closed it"
                     data-testid={`owed-parked-${trade.id}`}
                   >
@@ -89,7 +89,7 @@ export function OwedCard({
                 )}
                 {/* The two levels to set the alerts at — the errand itself,
                     rather than a description of the errand. */}
-                <span className="ml-auto shrink-0 font-mono text-[11px] text-muted-foreground">
+                <span className="ml-auto shrink-0 font-mono text-[12px] text-muted-foreground">
                   {trade.direction === "short" ? "▾" : "▴"} target {num(trade.initialTarget)}
                   {trade.targetSource === "default" ? " (1R)" : ""} ·
                   stop {num(trade.initialStop)}
@@ -98,7 +98,7 @@ export function OwedCard({
             </li>
           ))}
           {owed.length > 12 && (
-            <li className="pl-1 text-[11px] text-muted-foreground" data-testid="text-owed-more">
+            <li className="pl-1 text-[12px] text-muted-foreground" data-testid="text-owed-more">
               …and {owed.length - 12} more, marked on their rows below.
             </li>
           )}

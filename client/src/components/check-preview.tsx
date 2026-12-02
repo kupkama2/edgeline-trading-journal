@@ -106,11 +106,11 @@ export function CheckPreview({
             ))}
           </ul>
           {pnlMoves ? (
-            <p className="font-mono text-[11px]" data-testid="check-preview-pnl">
+            <p className="font-mono text-[12px]" data-testid="check-preview-pnl">
               Net P&amp;L {fmtMoney(before)} <ArrowRight className="inline h-3 w-3" /> {fmtMoney(after)}
             </p>
           ) : (
-            <p className="text-[11px] text-muted-foreground">The P&amp;L does not change.</p>
+            <p className="text-[12px] text-muted-foreground">The P&amp;L does not change.</p>
           )}
           <div className="flex justify-end gap-2 border-t border-border pt-3">
             <Button variant="ghost" size="sm" onClick={() => onClose(false)} data-testid="button-check-preview-keep">

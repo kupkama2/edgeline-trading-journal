@@ -87,7 +87,7 @@ const TIMEFRAMES = [
 type Timeframe = (typeof TIMEFRAMES)[number]["id"];
 
 export const pill = (on: boolean) =>
-  `rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-tight transition-colors ${
+  `rounded-md border px-1.5 py-0.5 font-mono text-[11px] leading-tight transition-colors ${
     on
       ? "border-primary/60 bg-secondary text-foreground"
       : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"
@@ -190,7 +190,7 @@ export function TradeChart({
   if (isLoading) {
     return (
       <Card className="border-card-border bg-card p-4">
-        <p className="text-[11px] text-muted-foreground" data-testid="chart-loading">
+        <p className="text-[12px] text-muted-foreground" data-testid="chart-loading">
           Loading the price path…
         </p>
       </Card>
@@ -227,10 +227,10 @@ export function TradeChart({
     if (!feedProblem && !trade.contract?.trim() && !trade.scalp) {
       return (
         <Card className="border-amber-500/40 bg-card p-4" data-testid="chart-no-pair">
-          <p className="text-[11px] leading-snug text-amber-500">
+          <p className="text-[12px] leading-snug text-amber-500">
             No chart: nothing here resolves “{trade.symbol}” to a market.
           </p>
-          <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+          <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
             Either no venue lists it, or more than one book does and only you know which you
             traded. Point it at a book above and the chart, the outcome and the price path all
             follow.
@@ -241,13 +241,13 @@ export function TradeChart({
     if (!feedProblem) return null;
     return (
       <Card className="border-amber-500/40 bg-card p-4" data-testid="chart-feed-error">
-        <p className="text-[11px] leading-snug text-amber-500">
+        <p className="text-[12px] leading-snug text-amber-500">
           No chart: the price feed did not answer.
         </p>
-        <p className="mt-1 font-mono text-[10px] leading-snug text-muted-foreground">
+        <p className="mt-1 font-mono text-[11px] leading-snug text-muted-foreground">
           {feedProblem}
         </p>
-        <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+        <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
           Everything else on this trade is unaffected — the journal simply cannot read prices
           until the venue is reachable from the server.
         </p>
@@ -260,7 +260,7 @@ export function TradeChart({
 
   return (
     <Card className="border-card-border bg-card p-4" data-testid="trade-chart">
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
         <span className="font-mono text-foreground/80">{data.pair}</span>
         {/* Which book, because a perp and its spot pair are different prices
             and the answer to "did my stop get hit" depends on which one you
@@ -340,7 +340,7 @@ export function TradeChart({
       {candles.length === 0 ? (
         /* A timeframe with nothing in it must not take the buttons down with
            it — otherwise one wrong click leaves you with no way back. */
-        <p className="py-8 text-center text-[11px] text-muted-foreground" data-testid="chart-empty">
+        <p className="py-8 text-center text-[12px] text-muted-foreground" data-testid="chart-empty">
           No candles at this timeframe.
         </p>
       ) : (
@@ -503,7 +503,7 @@ function ReplayBar({ replay }: { replay: ReturnType<typeof useReplay> }) {
   const passed = r.shown.length;
   return (
     <div className="mb-2 rounded-md border border-border/70 bg-secondary/30 px-2 py-1.5" data-testid="replay-bar">
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
         <button type="button" onClick={() => (r.playing ? r.setPlaying(false) : r.pausedOn.length ? r.resume() : r.setPlaying(true))} className={bar} disabled={r.atEnd} title={r.playing ? "Pause" : "Play"} data-testid="button-replay-play">
           {r.playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
         </button>
@@ -538,15 +538,15 @@ function ReplayBar({ replay }: { replay: ReturnType<typeof useReplay> }) {
       {r.pausedOn.length > 0 && (
         <div className="mt-1.5 space-y-0.5 border-t border-border/50 pt-1.5" data-testid="replay-paused">
           {r.pausedOn.map((e, i) => (
-            <div key={i} className="flex items-baseline gap-2 text-[11px]">
-              <span className={`font-mono text-[10px] uppercase tracking-wider ${kindTone[e.kind]}`}>{e.kind === "plan-hit" ? "tape" : e.kind}</span>
+            <div key={i} className="flex items-baseline gap-2 text-[12px]">
+              <span className={`font-mono text-[11px] uppercase tracking-wider ${kindTone[e.kind]}`}>{e.kind === "plan-hit" ? "tape" : e.kind}</span>
               <span className="text-foreground/90">{e.text}</span>
             </div>
           ))}
-          <p className="text-[10px] text-muted-foreground">Paused here. Play or step to go on.</p>
+          <p className="text-[11px] text-muted-foreground">Paused here. Play or step to go on.</p>
         </div>
       )}
-      {r.atEnd && r.pausedOn.length === 0 && <p className="mt-1 text-[10px] text-muted-foreground">End of the tape.</p>}
+      {r.atEnd && r.pausedOn.length === 0 && <p className="mt-1 text-[11px] text-muted-foreground">End of the tape.</p>}
     </div>
   );
 }
@@ -1158,7 +1158,7 @@ export function Candles({
       />
       <span
         ref={readoutRef}
-        className="pointer-events-none absolute left-1 top-1 z-10 font-mono text-[10px] text-muted-foreground"
+        className="pointer-events-none absolute left-1 top-1 z-10 font-mono text-[11px] text-muted-foreground"
         data-testid="chart-ohlc"
       />
       {entryActions && actionY != null && actionY > 8 && actionY < height - 8 && (!entryActions.hasTp || !entryActions.hasSl) && (
@@ -1171,7 +1171,7 @@ export function Candles({
             <button
               type="button"
               onClick={entryActions.onTp}
-              className="rounded border border-emerald-500/50 bg-background/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-400 shadow-sm backdrop-blur transition-colors hover:bg-emerald-500/15"
+              className="rounded border border-emerald-500/50 bg-background/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-400 shadow-sm backdrop-blur transition-colors hover:bg-emerald-500/15"
               data-testid="button-chart-add-tp"
             >
               +TP
@@ -1181,7 +1181,7 @@ export function Candles({
             <button
               type="button"
               onClick={entryActions.onSl}
-              className="rounded border border-red-500/50 bg-background/90 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-red-400 shadow-sm backdrop-blur transition-colors hover:bg-red-500/15"
+              className="rounded border border-red-500/50 bg-background/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-red-400 shadow-sm backdrop-blur transition-colors hover:bg-red-500/15"
               data-testid="button-chart-add-sl"
             >
               +SL

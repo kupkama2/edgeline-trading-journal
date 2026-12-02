@@ -357,7 +357,7 @@ export function SymbolPicker({
             if (rows.length === 0) return null;
             return (
               <div key={group} data-testid={`symbol-group-${group}`}>
-                <p className="px-2.5 pb-0.5 pt-1.5 text-[9px] uppercase tracking-wider text-muted-foreground">
+                <p className="px-2.5 pb-0.5 pt-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
                   {HEADING[group]}
                 </p>
                 {rows.map((o) => {
@@ -374,7 +374,7 @@ export function SymbolPicker({
                       }`}
                     >
                       <span className="font-mono text-xs font-medium">{o.value}</span>
-                      <span className="ml-auto truncate text-[10px] text-muted-foreground">
+                      <span className="ml-auto truncate text-[11px] text-muted-foreground">
                         {o.detail}
                       </span>
                     </button>
@@ -386,7 +386,7 @@ export function SymbolPicker({
 
           {isNew && (
             <p
-              className="border-t border-border/60 px-2.5 py-1.5 text-[10px] leading-snug text-muted-foreground"
+              className="border-t border-border/60 px-2.5 py-1.5 text-[11px] leading-snug text-muted-foreground"
               data-testid="symbol-new-asset"
             >
               <span className="font-mono text-foreground">{q}</span> isn&apos;t a contract we

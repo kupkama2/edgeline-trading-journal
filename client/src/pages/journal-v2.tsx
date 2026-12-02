@@ -92,7 +92,7 @@ function Fig({
       <div className={`font-mono text-base font-bold leading-none tabular-nums ${tone}`} data-testid={testId}>
         {value}
       </div>
-      <div className="mt-1 truncate text-[10px] uppercase tracking-wide text-muted-foreground">
+      <div className="mt-1 truncate text-[11px] uppercase tracking-wide text-muted-foreground">
         {label}
       </div>
     </div>
@@ -171,12 +171,12 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         </div>
       )}
       <div className="mt-3 flex items-center justify-between border-t border-border/50 pt-2">
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-[12px] text-muted-foreground">
           {card.count} closed{card.unmeasured > 0 ? ` · ${card.unmeasured} without a stop, so no R` : ""}
         </span>
         <Link
           href="/stats"
-          className="text-[11px] text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground hover:underline"
+          className="text-[12px] text-foreground/80 underline underline-offset-2 transition-colors hover:text-foreground hover:underline"
           data-testid="link-full-scorecard"
         >
           the working →
@@ -214,7 +214,7 @@ function Chip({
   return (
     <button
       type="button"
-      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${tones[tone]}`}
+      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${tones[tone]}`}
       {...rest}
     >
       <Icon className="h-3 w-3 shrink-0" />
@@ -526,7 +526,7 @@ export default function JournalV2() {
           <Button
             variant="ghost"
             size="sm"
-            className={`h-7 px-2 text-[11px] ${
+            className={`h-7 px-2 text-[12px] ${
               filtered ? "text-primary" : "text-muted-foreground"
             }`}
             onClick={() => setFiltersOpen((v) => !v)}
@@ -541,7 +541,7 @@ export default function JournalV2() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 px-2 text-[11px] text-muted-foreground"
+            className="h-7 px-2 text-[12px] text-muted-foreground"
             onClick={() => setLoggingMissed(true)}
             data-testid="button-open-missed"
           >
@@ -551,7 +551,7 @@ export default function JournalV2() {
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 px-2 text-[11px] text-muted-foreground"
+            className="h-7 px-2 text-[12px] text-muted-foreground"
             onClick={() => setImporting(true)}
             data-testid="button-open-import"
           >
@@ -618,7 +618,7 @@ export default function JournalV2() {
         <div className="space-y-2">
           <div className="flex items-baseline justify-between">
             <h2 className="text-sm font-semibold tracking-tight">Open</h2>
-            <span className="font-mono text-[11px] text-muted-foreground" data-testid="text-open-count">
+            <span className="font-mono text-[12px] text-muted-foreground" data-testid="text-open-count">
               {open.length}
               {exposure.trades > 0 && (
                 <>
@@ -662,8 +662,8 @@ export default function JournalV2() {
           {managed.length > 0 && (
             <div className="space-y-1.5 pt-1" data-testid="section-open-managed">
               <div className="flex items-baseline justify-between px-0.5">
-                <h3 className="text-[11px] font-medium text-muted-foreground">Managed</h3>
-                <span className="font-mono text-[10px] text-muted-foreground" data-testid="text-managed-count">
+                <h3 className="text-[12px] font-medium text-muted-foreground">Managed</h3>
+                <span className="font-mono text-[11px] text-muted-foreground" data-testid="text-managed-count">
                   {managed.length} running · majority out or risk off
                 </span>
               </div>
@@ -679,7 +679,7 @@ export default function JournalV2() {
         <div className="space-y-2">
           <div className="flex items-baseline justify-between">
             <h2 className="text-sm font-semibold tracking-tight">Waiting to be filled</h2>
-            <span className="font-mono text-[11px] text-muted-foreground" data-testid="text-pending-count">
+            <span className="font-mono text-[12px] text-muted-foreground" data-testid="text-pending-count">
               {pending.length} could open
             </span>
           </div>
@@ -713,7 +713,7 @@ export default function JournalV2() {
             />
             Closed
           </button>
-          <span className="font-mono text-[11px] text-muted-foreground">{closed.length} logged</span>
+          <span className="font-mono text-[12px] text-muted-foreground">{closed.length} logged</span>
         </div>
 
         {showClosed &&
@@ -728,11 +728,11 @@ export default function JournalV2() {
                       <span className="text-xs font-semibold tracking-tight" data-testid={`day-label-${g.key}`}>
                         {dayLabel(g.date)}
                       </span>
-                      <span className="text-[10px] text-muted-foreground">
+                      <span className="text-[11px] text-muted-foreground">
                         {g.trades.length}
                         {g.tilt > 0 ? ` · ${g.tilt} tilt` : ""}
                       </span>
-                      <span className="ml-auto flex items-baseline gap-2 font-mono text-[11px] tabular-nums">
+                      <span className="ml-auto flex items-baseline gap-2 font-mono text-[12px] tabular-nums">
                         {g.r != null && (
                           <span className={g.r >= 0 ? "text-emerald-400/80" : "text-loss/80"}>
                             {fmtR(g.r)}
@@ -750,7 +750,7 @@ export default function JournalV2() {
                           type="button"
                           onClick={() => navigate(`/review/day/${g.key}`)}
                           title="Go over this day's trades"
-                          className={`rounded px-2.5 py-1.5 text-[11px] sm:px-1.5 sm:py-0.5 sm:text-[10px] uppercase tracking-wider transition-colors ${
+                          className={`rounded px-2.5 py-1.5 text-[12px] sm:px-1.5 sm:py-0.5 sm:text-[11px] uppercase tracking-wider transition-colors ${
                             reviewedDays.has(g.key)
                               ? "text-emerald-400/80 hover:text-emerald-400"
                               : "text-muted-foreground hover:text-foreground"
@@ -784,7 +784,7 @@ export default function JournalV2() {
                 <button
                   type="button"
                   onClick={() => setAllDays((v) => !v)}
-                  className="text-[11px] text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
+                  className="text-[12px] text-muted-foreground underline-offset-2 transition-colors hover:text-foreground hover:underline"
                   data-testid="button-show-all-closed"
                 >
                   {allDays

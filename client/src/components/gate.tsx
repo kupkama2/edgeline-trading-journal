@@ -92,13 +92,13 @@ export function GateQuestions({
   return (
     <div data-testid={testId}>
       <h3 className={compact ? "text-sm font-semibold tracking-tight" : "text-lg font-bold tracking-tight"}>{title}</h3>
-      {said && <p className="mt-0.5 text-[11px] text-muted-foreground">{said}</p>}
+      {said && <p className="mt-0.5 text-[12px] text-muted-foreground">{said}</p>}
       {onSignal && (
         <div className="mt-2 rounded-lg border border-sky-500/40 bg-sky-500/5 px-2.5 py-2" data-testid={`${testId}-signal`}>
           {!signalOpen ? (
             <button type="button" onClick={() => setSignalOpen(true)} className="flex w-full items-center justify-between gap-2 text-left text-[12px] font-medium text-sky-400" data-testid={`${testId}-signal-open`}>
               <span>This was from a signal</span>
-              <span className="text-[10px] font-normal text-muted-foreground">names the source, questions optional</span>
+              <span className="text-[11px] font-normal text-muted-foreground">names the source, questions optional</span>
             </button>
           ) : (
             <form
@@ -107,25 +107,25 @@ export function GateQuestions({
                 sendSignal(from);
               }}
             >
-              <label className="text-[11px] text-muted-foreground" htmlFor={`${testId}-signal-from`}>
+              <label className="text-[12px] text-muted-foreground" htmlFor={`${testId}-signal-from`}>
                 Who was the signal from?
               </label>
               <div className="mt-1 flex gap-1.5">
                 <Input id={`${testId}-signal-from`} autoFocus value={from} onChange={(e) => setFrom(e.target.value)} maxLength={60} placeholder="a name or a channel" className="h-8 min-w-0 flex-1 text-xs" data-testid={`${testId}-signal-from`} />
-                <Button type="submit" size="sm" className="h-8 px-3 text-[11px]" disabled={!signalFrom(from)} data-testid={`${testId}-signal-save`}>
+                <Button type="submit" size="sm" className="h-8 px-3 text-[12px]" disabled={!signalFrom(from)} data-testid={`${testId}-signal-save`}>
                   Continue
                 </Button>
               </div>
               {sources.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {sources.map((name) => (
-                    <button key={name} type="button" onClick={() => setFrom(name)} aria-pressed={from === name} className="rounded-full border border-border px-2 py-0.5 text-[10px] text-foreground/90 hover:border-sky-500/50" data-testid={`${testId}-signal-recent`}>
+                    <button key={name} type="button" onClick={() => setFrom(name)} aria-pressed={from === name} className="rounded-full border border-border px-2 py-0.5 text-[11px] text-foreground/90 hover:border-sky-500/50" data-testid={`${testId}-signal-recent`}>
                       {name}
                     </button>
                   ))}
                 </div>
               )}
-              <p className="mt-1.5 text-[10px] text-muted-foreground">Answer any question below that is worth noting; what you mark is kept, none is required.</p>
+              <p className="mt-1.5 text-[11px] text-muted-foreground">Answer any question below that is worth noting; what you mark is kept, none is required.</p>
             </form>
           )}
         </div>
@@ -142,7 +142,7 @@ export function GateQuestions({
                   type="button"
                   onClick={() => answer(q, v)}
                   aria-pressed={a === v}
-                  className={`rounded-md border font-medium transition-colors ${compact ? "min-w-[2.5rem] px-2 py-0.5 text-[11px]" : "px-3 py-1 text-xs"} ${tone(v)}`}
+                  className={`rounded-md border font-medium transition-colors ${compact ? "min-w-[2.5rem] px-2 py-0.5 text-[12px]" : "px-3 py-1 text-xs"} ${tone(v)}`}
                   data-testid={`${testId}-${q.id}-${v}`}
                 >
                   {v === "yes" ? "Yes" : "No"}
@@ -154,22 +154,22 @@ export function GateQuestions({
             <div key={q.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5" data-testid={`${testId}-q-${q.id}`}>
               <p className="min-w-0 text-[12px] leading-snug" title={q.hint}>
                 {q.text}
-                {q.hint && <span className="block text-[10px] leading-snug text-muted-foreground">{q.hint}</span>}
+                {q.hint && <span className="block text-[11px] leading-snug text-muted-foreground">{q.hint}</span>}
               </p>
               {buttons}
             </div>
           ) : (
             <div key={q.id} className="px-3 py-2.5" data-testid={`${testId}-q-${q.id}`}>
               <p className="text-[13px] font-semibold leading-snug">{q.text}</p>
-              {q.hint && <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{q.hint}</p>}
+              {q.hint && <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{q.hint}</p>}
               {buttons}
             </div>
           );
         })}
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
         <span
-          className={`rounded-md border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider ${left === 0 && !anyRed ? "border-emerald-500/60 text-emerald-400" : ready ? "border-red-500/60 text-red-400" : "border-border text-muted-foreground"}`}
+          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider ${left === 0 && !anyRed ? "border-emerald-500/60 text-emerald-400" : ready ? "border-red-500/60 text-red-400" : "border-border text-muted-foreground"}`}
           data-testid={`${testId}-state`}
         >
           {signalOpen ? "signal" : left === 0 && !anyRed ? "open" : ready ? `${reds} red` : "shut"}
@@ -189,21 +189,21 @@ export function GateQuestions({
         </span>
         <span className="ml-auto flex items-center gap-1">
           {signalOpen && (
-            <Button size="sm" className="h-7 px-2.5 text-[11px]" disabled={!signalFrom(from)} onClick={() => sendSignal(from)} data-testid={`${testId}-signal-continue`}>
+            <Button size="sm" className="h-7 px-2.5 text-[12px]" disabled={!signalFrom(from)} onClick={() => sendSignal(from)} data-testid={`${testId}-signal-continue`}>
               Continue as signal
             </Button>
           )}
           {ready && !signalOpen && (
-            <Button size="sm" variant="destructive" className="h-7 px-2.5 text-[11px]" onClick={() => record(answers)} data-testid={`${testId}-record`}>
+            <Button size="sm" variant="destructive" className="h-7 px-2.5 text-[12px]" onClick={() => record(answers)} data-testid={`${testId}-record`}>
               Put {reds} red on the record
             </Button>
           )}
           {onSkip && (
-            <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={() => onSkip({ at: new Date().toISOString(), answers, skipped: true, where })} data-testid={`${testId}-skip`}>
+            <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px] text-muted-foreground" onClick={() => onSkip({ at: new Date().toISOString(), answers, skipped: true, where })} data-testid={`${testId}-skip`}>
               Skip (counts as red)
             </Button>
           )}
-          <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => {
+          <Button size="sm" variant="outline" className="h-7 px-2 text-[12px]" onClick={() => {
               setAnswers({});
               setSignalOpen(false);
               setFrom("");

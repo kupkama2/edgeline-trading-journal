@@ -33,7 +33,7 @@ export function Fold({ id, title, hint, defaultOpen = true, children }: { id: st
         type="button"
         onClick={toggle}
         aria-expanded={open}
-        className={`flex w-full items-center gap-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground ${open ? "mb-1.5 px-1" : "rounded-lg border border-border bg-card px-3 py-2.5"}`}
+        className={`flex w-full items-center gap-1.5 text-left text-[12px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground ${open ? "mb-1.5 px-1" : "rounded-lg border border-border bg-card px-3 py-2.5"}`}
         title={open ? `Fold ${title} away` : `Open ${title}`}
         data-testid={`fold-toggle-${id}`}
       >

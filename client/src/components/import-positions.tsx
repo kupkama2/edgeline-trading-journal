@@ -135,14 +135,14 @@ export function PositionsReview({
 
   return (
     <div className="min-w-0 space-y-3" data-testid="positions-review">
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-[12px] text-muted-foreground">
         {positions.length} open {positions.length === 1 ? "position" : "positions"} read. Each becomes an
         open trade; a blank target is set at 1R.
       </p>
 
       <div className="overflow-x-auto rounded-md border border-border">
-        <table className="w-full min-w-[640px] text-[11px]">
-          <thead className="bg-muted/40 text-left text-[10px] text-muted-foreground">
+        <table className="w-full min-w-[640px] text-[12px]">
+          <thead className="bg-muted/40 text-left text-[11px] text-muted-foreground">
             <tr>
               <th className="w-6 p-2" />
               <th className="p-2 font-normal">Symbol</th>
@@ -187,7 +187,7 @@ export function PositionsReview({
                       <ul className="mt-1 max-w-[220px] space-y-0.5">
                         {/* "No stop on the screen" is answered once one is typed. */}
                         {r.warnings.filter((w) => x.stop == null || !/^No stop/.test(w)).map((w, k) => (
-                          <li key={k} className="text-[10px] leading-snug text-muted-foreground">
+                          <li key={k} className="text-[11px] leading-snug text-muted-foreground">
                             {w}
                           </li>
                         ))}
@@ -205,13 +205,13 @@ export function PositionsReview({
                       onChange={(e) => put(i, { stop: e.target.value })}
                       inputMode="decimal"
                       placeholder="required"
-                      className={`h-7 w-24 font-mono text-[11px] ${
+                      className={`h-7 w-24 font-mono text-[12px] ${
                         r.include && (x.stop == null || x.wrongStop) ? "border-destructive" : ""
                       }`}
                       data-testid={`input-position-stop-${i}`}
                     />
                     {r.include && x.wrongStop && (
-                      <p className="mt-0.5 text-[10px] text-destructive">Profit side of the entry</p>
+                      <p className="mt-0.5 text-[11px] text-destructive">Profit side of the entry</p>
                     )}
                   </td>
                   <td className="p-2">
@@ -220,16 +220,16 @@ export function PositionsReview({
                       onChange={(e) => put(i, { target: e.target.value })}
                       inputMode="decimal"
                       placeholder={x.fallback != null ? `1R · ${x.fallback}` : "1R"}
-                      className={`h-7 w-36 font-mono text-[11px] ${r.include && x.wrongTarget ? "border-destructive" : ""}`}
+                      className={`h-7 w-36 font-mono text-[12px] ${r.include && x.wrongTarget ? "border-destructive" : ""}`}
                       data-testid={`input-position-target-${i}`}
                     />
                     {r.include && x.wrongTarget && (
-                      <p className="mt-0.5 text-[10px] text-destructive">Losing side of the entry</p>
+                      <p className="mt-0.5 text-[11px] text-destructive">Losing side of the entry</p>
                     )}
                   </td>
                   <td className="p-2 text-right font-mono">
                     {x.risk != null ? fmtAmount(x.risk, 2) : "—"}
-                    <div className="text-[10px] text-muted-foreground">
+                    <div className="text-[11px] text-muted-foreground">
                       {x.rr != null ? `${fmt(x.rr, 1)}R target` : x.stop != null && !x.wrongStop ? "1R target" : ""}
                     </div>
                   </td>
@@ -240,7 +240,7 @@ export function PositionsReview({
           {ready.length > 1 && (
             <tfoot>
               <tr className="border-t border-border text-muted-foreground">
-                <td colSpan={6} className="p-2 text-right text-[10px]">
+                <td colSpan={6} className="p-2 text-right text-[11px]">
                   Risk across the {ready.length}, if every stop is hit
                 </td>
                 <td className="p-2 text-right font-mono text-foreground" data-testid="text-positions-total-risk">
@@ -254,28 +254,28 @@ export function PositionsReview({
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="space-y-1">
-          <p className="text-[11px] text-muted-foreground">Account</p>
+          <p className="text-[12px] text-muted-foreground">Account</p>
           <AccountPicker value={account} onChange={setAccount} known={knownAccounts} testIdPrefix="positions-account" />
         </div>
         <div className="space-y-1">
-          <p className="text-[11px] text-muted-foreground">Opened at</p>
+          <p className="text-[12px] text-muted-foreground">Opened at</p>
           <DateTime24 value={openedAt} onChange={setOpenedAt} testId="input-positions-opened" />
         </div>
       </div>
       <div className="space-y-1">
-        <p className="text-[11px] text-muted-foreground">The idea behind them — saved on every one</p>
+        <p className="text-[12px] text-muted-foreground">The idea behind them — saved on every one</p>
         <Textarea
           value={idea}
           onChange={(e) => setIdea(e.target.value)}
           placeholder="e.g. Bullish crypto into the weekly open: BTC as the core, smaller size on higher-beta alts for the upside."
-          className="h-16 text-[11px]"
+          className="h-16 text-[12px]"
           data-testid="input-positions-idea"
         />
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
         {blocked > 0 && (
-          <span className="mr-auto text-[11px] text-destructive">
+          <span className="mr-auto text-[12px] text-destructive">
             {blocked} {blocked === 1 ? "row needs" : "rows need"} a stop on the losing side
           </span>
         )}

@@ -319,7 +319,7 @@ function AccountFeesRow({
             type="button"
             onClick={() => setMode(k)}
             data-testid={`button-fee-mode-${name}-${k}`}
-            className={`rounded px-1.5 py-0.5 text-[10px] transition-colors ${
+            className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${
               mode === k
                 ? "bg-primary/15 text-primary"
                 : "text-muted-foreground hover:text-foreground"
@@ -329,34 +329,34 @@ function AccountFeesRow({
           </button>
         ))}
       </div>
-      <label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+      <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
         limit
         <Input
           value={maker}
           onChange={(e) => setMaker(e.target.value)}
           inputMode="decimal"
           placeholder="0"
-          className="h-7 w-20 font-mono text-[11px]"
+          className="h-7 w-20 font-mono text-[12px]"
           data-testid={`input-maker-${name}`}
         />
       </label>
-      <label className="flex items-center gap-1 text-[10px] text-muted-foreground">
+      <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
         market
         <Input
           value={taker}
           onChange={(e) => setTaker(e.target.value)}
           inputMode="decimal"
           placeholder="0"
-          className="h-7 w-20 font-mono text-[11px]"
+          className="h-7 w-20 font-mono text-[12px]"
           data-testid={`input-taker-${name}`}
         />
       </label>
-      <span className="text-[10px] text-muted-foreground">per side</span>
+      <span className="text-[11px] text-muted-foreground">per side</span>
       {dirty && (
         <Button
           size="sm"
           variant="outline"
-          className="ml-auto h-7 px-2 text-[11px]"
+          className="ml-auto h-7 px-2 text-[12px]"
           onClick={persist}
           disabled={save.isPending}
           data-testid={`button-save-fees-${name}`}
@@ -376,7 +376,7 @@ function AccountFeesRow({
         with it saved, the venue writes this account's trades itself.
       */}
       <div
-        className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[10px]"
+        className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[11px]"
         data-testid={`account-equity-${name}`}
       >
         <span className="text-muted-foreground">
@@ -405,13 +405,13 @@ function AccountFeesRow({
           onChange={(e) => setBalance(e.target.value)}
           inputMode="decimal"
           placeholder={equity != null ? "new balance" : "balance now"}
-          className="h-7 w-28 font-mono text-[11px]"
+          className="h-7 w-28 font-mono text-[12px]"
           data-testid={`input-balance-${name}`}
         />
         <Button
           size="sm"
           variant="outline"
-          className="h-7 px-2 text-[11px]"
+          className="h-7 px-2 text-[12px]"
           onClick={logBalance}
           disabled={addBalance.isPending || balance.trim() === ""}
           data-testid={`button-log-balance-${name}`}
@@ -426,14 +426,14 @@ function AccountFeesRow({
               onChange={(e) => setWallet(e.target.value)}
               placeholder="0x… Hyperliquid wallet"
               spellCheck={false}
-              className={`h-7 w-56 max-w-full font-mono text-[11px] ${walletOk ? "" : "border-primary/60"}`}
+              className={`h-7 w-56 max-w-full font-mono text-[12px] ${walletOk ? "" : "border-primary/60"}`}
               data-testid={`input-wallet-${name}`}
             />
             {walletDirty && (
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-2 text-[11px]"
+                className="h-7 px-2 text-[12px]"
                 onClick={saveWallet}
                 disabled={save.isPending || !walletOk}
                 data-testid={`button-save-wallet-${name}`}
@@ -446,7 +446,7 @@ function AccountFeesRow({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-2 text-[11px]"
+                className="h-7 px-2 text-[12px]"
                 onClick={syncNow}
                 disabled={sync.isPending}
                 data-testid={`button-sync-${name}`}
@@ -470,17 +470,17 @@ function AccountFeesRow({
           <span className="ml-auto flex flex-wrap items-center gap-1.5" data-testid={`binance-key-${name}`}>
             {existing?.binanceKeyHint && !bnOpen ? (
               <>
-                <span className="font-mono text-[11px] text-muted-foreground" data-testid={`text-binance-key-${name}`}>
+                <span className="font-mono text-[12px] text-muted-foreground" data-testid={`text-binance-key-${name}`}>
                   key {existing.binanceKeyHint}
                 </span>
                 {existing.binanceKeyReadable === false && (
-                  <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-[10px] text-red-400" data-testid={`text-binance-key-unreadable-${name}`}>
+                  <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] text-red-400" data-testid={`text-binance-key-unreadable-${name}`}>
                     cannot be opened on this server — enter it again
                   </span>
                 )}
                 {existing.binanceTrade && (
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider ${
+                    className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
                       existing.binanceEnv === "testnet" ? "bg-amber-500/15 text-amber-500" : "bg-red-500/15 text-red-400"
                     }`}
                     data-testid={`badge-binance-trading-${name}`}
@@ -491,17 +491,17 @@ function AccountFeesRow({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2 text-[11px]"
+                  className="h-7 px-2 text-[12px]"
                   onClick={syncBinanceNow}
                   disabled={bnSync.isPending}
                   data-testid={`button-sync-binance-${name}`}
                 >
                   {bnSync.isPending ? "Syncing…" : "Sync positions"}
                 </Button>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={() => setBnOpen(true)} data-testid={`button-replace-binance-key-${name}`}>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px] text-muted-foreground" onClick={() => setBnOpen(true)} data-testid={`button-replace-binance-key-${name}`}>
                   Replace
                 </Button>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={clearBinanceKey} disabled={save.isPending} data-testid={`button-clear-binance-key-${name}`}>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px] text-muted-foreground" onClick={clearBinanceKey} disabled={save.isPending} data-testid={`button-clear-binance-key-${name}`}>
                   Remove
                 </Button>
               </>
@@ -524,7 +524,7 @@ function AccountFeesRow({
                   placeholder={keyMode === "read" ? "Binance API key (read-only)" : keyMode === "trade-testnet" ? "Testnet API key" : "Binance API key (trading)"}
                   spellCheck={false}
                   autoComplete="off"
-                  className="h-7 w-52 max-w-full font-mono text-[11px]"
+                  className="h-7 w-52 max-w-full font-mono text-[12px]"
                   data-testid={`input-binance-key-${name}`}
                 />
                 <Input
@@ -534,13 +534,13 @@ function AccountFeesRow({
                   type="password"
                   spellCheck={false}
                   autoComplete="new-password"
-                  className="h-7 w-40 max-w-full font-mono text-[11px]"
+                  className="h-7 w-40 max-w-full font-mono text-[12px]"
                   data-testid={`input-binance-secret-${name}`}
                 />
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 px-2 text-[11px]"
+                  className="h-7 px-2 text-[12px]"
                   onClick={saveBinanceKey}
                   disabled={save.isPending || !bnReady}
                   data-testid={`button-save-binance-key-${name}`}
@@ -549,11 +549,11 @@ function AccountFeesRow({
                   {save.isPending ? "Checking…" : "Save"}
                 </Button>
                 {bnOpen && (
-                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={() => setBnOpen(false)}>
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-[12px] text-muted-foreground" onClick={() => setBnOpen(false)}>
                     Cancel
                   </Button>
                 )}
-                <span className="basis-full text-[10px] leading-snug text-muted-foreground">
+                <span className="basis-full text-[11px] leading-snug text-muted-foreground">
                   {keyMode === "read" ? (
                     <>
                       Make it in Binance under API Management with only <em>Enable Reading</em> ticked —
@@ -592,7 +592,7 @@ function AccountFeesRow({
         to here and makes every Binance call for this account from there.
       */}
       {(looksBn || existing?.binanceKeyHint || existing?.relayToken) && (
-        <div className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[10px]" data-testid={`relay-row-${name}`}>
+        <div className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[11px]" data-testid={`relay-row-${name}`}>
           {existing?.relayToken ? (
             <>
               <span
@@ -606,10 +606,10 @@ function AccountFeesRow({
                     : "relay not connected yet"}
               </span>
               <span className="text-muted-foreground">Binance is asked from your machine; the key stays there.</span>
-              <Button size="sm" variant="ghost" className="h-6 px-2 text-[10px]" onClick={() => setRelayOpen((v) => !v)} data-testid={`button-relay-how-${name}`}>
+              <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setRelayOpen((v) => !v)} data-testid={`button-relay-how-${name}`}>
                 {relayOpen ? "Hide" : "How to run it"}
               </Button>
-              <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-[10px] text-muted-foreground" onClick={() => setRelay(false)} disabled={save.isPending} data-testid={`button-relay-off-${name}`}>
+              <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-[11px] text-muted-foreground" onClick={() => setRelay(false)} disabled={save.isPending} data-testid={`button-relay-off-${name}`}>
                 Stop using the relay
               </Button>
               {relayOpen && (
@@ -617,7 +617,7 @@ function AccountFeesRow({
                   <p className="text-muted-foreground">
                     On any machine that stays on — your PC, a Raspberry Pi, a free VM — with Node 22 or newer. The key is typed there and never sent here.
                   </p>
-                  <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-secondary/60 p-2 font-mono text-[10px] leading-relaxed" data-testid={`text-relay-command-${name}`}>
+                  <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-secondary/60 p-2 font-mono text-[11px] leading-relaxed" data-testid={`text-relay-command-${name}`}>
 {`curl -O ${window.location.origin}/relay/edgeline-relay.mjs
 EDGELINE_URL=${window.location.origin} \
 EDGELINE_RELAY_TOKEN=${existing.relayToken} \
@@ -627,7 +627,7 @@ node edgeline-relay.mjs`}
                   <p className="text-muted-foreground">
                     Or, on a Linux server that stays on — a free Oracle Cloud VM does — as a service that starts at boot and restarts itself:
                   </p>
-                  <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-secondary/60 p-2 font-mono text-[10px] leading-relaxed" data-testid={`text-relay-install-${name}`}>
+                  <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded bg-secondary/60 p-2 font-mono text-[11px] leading-relaxed" data-testid={`text-relay-install-${name}`}>
 {`curl -fsSL ${window.location.origin}/relay/install.sh | sudo \
 EDGELINE_URL=${window.location.origin} \
 EDGELINE_RELAY_TOKEN=${existing.relayToken} \
@@ -669,7 +669,7 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
         record as one trade with its management, the same as one sent from here.
       */}
       {(existing?.wallet || existing?.binanceKeyHint || existing?.relayToken) && (
-        <div className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[10px]" data-testid={`track-row-${name}`}>
+        <div className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[11px]" data-testid={`track-row-${name}`}>
           <button
             type="button"
             onClick={() => setTrack(!existing?.track)}
@@ -691,7 +691,7 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
               <Button
                 size="sm"
                 variant="ghost"
-                className="ml-auto h-6 px-2 text-[10px]"
+                className="ml-auto h-6 px-2 text-[11px]"
                 onClick={runTrackNow}
                 disabled={trackNow.isPending}
                 data-testid={`button-track-now-${name}`}
@@ -716,7 +716,7 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
         is a different game contaminating the one being measured, and the
         damage is invisible because the numbers still look like numbers.
       */}
-      <div className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[10px]">
+      <div className="flex w-full flex-wrap items-center gap-2 border-t border-border/40 pt-1.5 text-[11px]">
         <button
           type="button"
           onClick={() => setKind(isEval ? "live" : "evaluation")}
@@ -745,7 +745,7 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
                 <select
                   value={mergeInto}
                   onChange={(e) => setMergeInto(e.target.value)}
-                  className="rounded border border-border bg-transparent px-1.5 py-0.5 text-[10px]"
+                  className="rounded border border-border bg-transparent px-1.5 py-0.5 text-[11px]"
                   data-testid={`select-merge-${name}`}
                 >
                   <option value="">choose…</option>
@@ -763,14 +763,14 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
                     <Button
                       size="sm"
                       variant="destructive"
-                      className="h-6 px-2 text-[10px]"
+                      className="h-6 px-2 text-[11px]"
                       disabled={merge.isPending}
                       onClick={() => void foldInto(mergeInto)}
                       data-testid={`button-merge-confirm-${name}`}
                     >
                       Move all into {mergeInto}
                     </Button>
-                    <Button size="sm" variant="ghost" className="h-6 px-2 text-[10px]" onClick={() => setMergeInto("")}>
+                    <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => setMergeInto("")}>
                       Cancel
                     </Button>
                   </>
@@ -810,7 +810,7 @@ function AccountFeesCard() {
       </p>
       <div className="mt-3 space-y-2">
         {names.length === 0 && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[12px] text-muted-foreground">
             No accounts yet — log a trade with an account, or add one below.
           </p>
         )}
@@ -833,7 +833,7 @@ function AccountFeesCard() {
           <Button
             size="sm"
             variant="ghost"
-            className="h-8 px-2 text-[11px]"
+            className="h-8 px-2 text-[12px]"
             disabled={!newName.trim()}
             onClick={() => {
               setAdded((a) => [...a, newName.trim()]);
@@ -883,7 +883,7 @@ function StylesCard() {
   return (
     <Card className="border-card-border bg-card p-4 sm:p-5">
       <h2 className="text-sm font-semibold tracking-tight">Trading styles</h2>
-      <p className="mt-0.5 text-[11px] text-muted-foreground">
+      <p className="mt-0.5 text-[12px] text-muted-foreground">
         Each style is its own book — stats, demon streaks and the guardrail lock are tracked
         separately, so a losing run in one never halts the other. Deleting a style keeps its
         trades and marks them unassigned.
@@ -917,7 +917,7 @@ function StylesCard() {
             <Skeleton className="h-11 w-full" />
           </>
         ) : styles.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border/70 px-3 py-4 text-center text-[11px] text-muted-foreground">
+          <p className="rounded-md border border-dashed border-border/70 px-3 py-4 text-center text-[12px] text-muted-foreground">
             No styles yet. Add one above to start separating your books.
           </p>
         ) : (
@@ -1000,11 +1000,11 @@ function StylesCard() {
                             sessionStart: e.target.value || null,
                           })
                         }
-                        className="h-7 rounded border border-border bg-transparent px-1 font-mono text-[10px] text-muted-foreground"
+                        className="h-7 rounded border border-border bg-transparent px-1 font-mono text-[11px] text-muted-foreground"
                         title="Session start — entries before this warn"
                         data-testid={`input-session-start-${s.id}`}
                       />
-                      <span className="text-[10px] text-muted-foreground">–</span>
+                      <span className="text-[11px] text-muted-foreground">–</span>
                       <input
                         type="time"
                         defaultValue={s.sessionEnd ?? ""}
@@ -1014,7 +1014,7 @@ function StylesCard() {
                             sessionEnd: e.target.value || null,
                           })
                         }
-                        className="h-7 rounded border border-border bg-transparent px-1 font-mono text-[10px] text-muted-foreground"
+                        className="h-7 rounded border border-border bg-transparent px-1 font-mono text-[11px] text-muted-foreground"
                         title="Session end — entries after this warn"
                         data-testid={`input-session-end-${s.id}`}
                       />
@@ -1033,7 +1033,7 @@ function StylesCard() {
                           maxTradesPerDay: e.target.value ? Number(e.target.value) : null,
                         })
                       }
-                      className="h-7 w-16 shrink-0 rounded border border-border bg-transparent px-1 font-mono text-[10px] text-muted-foreground"
+                      className="h-7 w-16 shrink-0 rounded border border-border bg-transparent px-1 font-mono text-[11px] text-muted-foreground"
                       title="Max trades a day — past this, the next entry logs as tilt unless you argue it in"
                       placeholder="max/day"
                       data-testid={`input-max-trades-${s.id}`}
@@ -1053,13 +1053,13 @@ function StylesCard() {
                           defaultRisk: e.target.value ? Number(e.target.value) : null,
                         })
                       }
-                      className="h-7 w-16 shrink-0 rounded border border-border bg-transparent px-1 font-mono text-[10px] text-muted-foreground"
+                      className="h-7 w-16 shrink-0 rounded border border-border bg-transparent px-1 font-mono text-[11px] text-muted-foreground"
                       title="Usual risk in dollars — the scalp log assumes this when you don't type one"
                       placeholder="risk $"
                       data-testid={`input-default-risk-${s.id}`}
                     />
 
-                    <span className="w-16 shrink-0 text-right font-mono text-[11px] text-muted-foreground">
+                    <span className="w-16 shrink-0 text-right font-mono text-[12px] text-muted-foreground">
                       {used} {used === 1 ? "trade" : "trades"}
                     </span>
                     <Button
@@ -1079,7 +1079,7 @@ function StylesCard() {
                       <Button
                         size="sm"
                         variant="destructive"
-                        className="h-7 shrink-0 text-[11px]"
+                        className="h-7 shrink-0 text-[12px]"
                         onClick={async () => {
                           await deleteStyle.mutateAsync(s.id);
                           setConfirmingId(null);
@@ -1172,7 +1172,7 @@ export default function Settings() {
 
       <Card className="border-card-border bg-card p-4 sm:p-5">
         <h2 className="text-sm font-semibold tracking-tight">Demons</h2>
-        <p className="mt-0.5 text-[11px] text-muted-foreground">
+        <p className="mt-0.5 text-[12px] text-muted-foreground">
           The fixed nine come from Tom Dante's Demon Finder; add your own below. These are the
           one-tap chips shown when you close a trade. Prestige rises every 10 trades a demon is
           attached to — the more prestige, the more dangerous the habit.
@@ -1252,11 +1252,11 @@ export default function Settings() {
                     <>
                       <span className="min-w-0 flex-1 truncate text-sm">{t.name}</span>
                       {c?.trades ? (
-                        <Badge variant="outline" className={`shrink-0 text-[10px] ${tier.color}`}>
+                        <Badge variant="outline" className={`shrink-0 text-[11px] ${tier.color}`}>
                           {tier.name}
                         </Badge>
                       ) : null}
-                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                      <span className="shrink-0 font-mono text-[12px] text-muted-foreground">
                         {c ? fmtMoney(-Math.abs(c.cost)) : "—"}
                       </span>
                       <Button
@@ -1277,7 +1277,7 @@ export default function Settings() {
                           <Button
                             size="sm"
                             variant="destructive"
-                            className="h-7 shrink-0 px-2 text-[11px]"
+                            className="h-7 shrink-0 px-2 text-[12px]"
                             disabled={deleteTag.isPending}
                             onClick={() =>
                               deleteTag.mutate(t.id, {
@@ -1290,7 +1290,7 @@ export default function Settings() {
                           >
                             Delete — off every trade
                           </Button>
-                          <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-[11px]" onClick={() => setDeletingTagId(null)}>
+                          <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2 text-[12px]" onClick={() => setDeletingTagId(null)}>
                             Keep
                           </Button>
                         </>
@@ -1320,7 +1320,7 @@ export default function Settings() {
 
       <Card className="border-card-border bg-card p-4 sm:p-5">
         <h2 className="text-sm font-semibold tracking-tight">How the metrics work</h2>
-        <ul className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-muted-foreground">
+        <ul className="mt-2 space-y-1.5 text-[12px] leading-relaxed text-muted-foreground">
           <li>
             <span className="text-foreground">Actual R</span> — realised move divided by your
             original risk (entry to initial stop).
@@ -1413,9 +1413,9 @@ function ReviewDisciplineCard() {
             <BookOpen className="h-4 w-4" />
             Review discipline
           </h2>
-          <p className="mt-0.5 max-w-prose text-[11px] leading-snug text-muted-foreground">{current.says}</p>
+          <p className="mt-0.5 max-w-prose text-[12px] leading-snug text-muted-foreground">{current.says}</p>
           {prefs.reviewMode === "enforce" && prefs.reviewEnforcedSince && (
-            <p className="mt-1 text-[10px] text-muted-foreground" data-testid="text-enforced-since">
+            <p className="mt-1 text-[11px] text-muted-foreground" data-testid="text-enforced-since">
               Enforced for trades finished since{" "}
               {new Date(prefs.reviewEnforcedSince).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", hourCycle: "h23", minute: "2-digit" })}.
             </p>
@@ -1431,7 +1431,7 @@ function ReviewDisciplineCard() {
               disabled={set.isPending}
               onClick={() => pick(m.id)}
               data-testid={`button-review-mode-${m.id}`}
-              className={`rounded-md px-3 py-1.5 text-[11px] font-medium transition-colors ${
+              className={`rounded-md px-3 py-1.5 text-[12px] font-medium transition-colors ${
                 prefs.reviewMode === m.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -1505,13 +1505,13 @@ function GuardRailsCard() {
             <ShieldAlert className="h-4 w-4" />
             Risk guard rails
           </h2>
-          <p className="mt-0.5 max-w-prose text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 max-w-prose text-[12px] leading-snug text-muted-foreground">
             Your limits, read off real closed trades: the daily guard, the tilt meter and the entry form all hold this line. Yours alone — every
             account signed in sets its own.
           </p>
         </div>
         {!isDefault && !draft && (
-          <Button size="sm" variant="ghost" className="h-7 text-[11px] text-muted-foreground" onClick={() => void save(DEFAULT_GUARDRAILS)} disabled={set.isPending} data-testid="button-guard-defaults">
+          <Button size="sm" variant="ghost" className="h-7 text-[12px] text-muted-foreground" onClick={() => void save(DEFAULT_GUARDRAILS)} disabled={set.isPending} data-testid="button-guard-defaults">
             Back to defaults
           </Button>
         )}
@@ -1519,9 +1519,9 @@ function GuardRailsCard() {
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {FIELDS.map((f) => (
           <label key={f.key} className="block min-w-0 space-y-1" title={f.says}>
-            <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">{f.label}</span>
+            <span className="block text-[11px] uppercase tracking-wider text-muted-foreground">{f.label}</span>
             <span className="flex h-9 items-center gap-2 rounded-md border border-border/60 bg-secondary/20 px-2.5 focus-within:border-primary/60">
-              {f.unit === "$" && <span className="text-[11px] text-muted-foreground">$</span>}
+              {f.unit === "$" && <span className="text-[12px] text-muted-foreground">$</span>}
               <input
                 value={shown(f.key)}
                 onChange={(e) => change(f.key, e.target.value)}
@@ -1529,9 +1529,9 @@ function GuardRailsCard() {
                 className="min-w-0 flex-1 bg-transparent font-mono text-sm tabular-nums outline-none"
                 data-testid={`input-guard-${f.key}`}
               />
-              {f.unit !== "$" && <span className="shrink-0 text-[11px] text-muted-foreground">{f.unit}</span>}
+              {f.unit !== "$" && <span className="shrink-0 text-[12px] text-muted-foreground">{f.unit}</span>}
             </span>
-            <span className="block text-[10px] leading-snug text-muted-foreground/80">{f.says}</span>
+            <span className="block text-[11px] leading-snug text-muted-foreground/80">{f.says}</span>
           </label>
         ))}
       </div>
@@ -1544,7 +1544,7 @@ function GuardRailsCard() {
           <Button size="sm" variant="ghost" className="h-8 text-xs text-muted-foreground" onClick={() => setDraft(null)} data-testid="button-guard-cancel">
             Cancel
           </Button>
-          {problem && <span className="text-[11px] text-amber-500" data-testid="text-guard-problem">{problem}</span>}
+          {problem && <span className="text-[12px] text-amber-500" data-testid="text-guard-problem">{problem}</span>}
         </div>
       )}
     </Card>
@@ -1597,14 +1597,14 @@ function FreshStartCard() {
             <RotateCcw className="h-4 w-4" />
             Fresh start
           </h2>
-          <p className="mt-0.5 max-w-prose text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 max-w-prose text-[12px] leading-snug text-muted-foreground">
             Start the journal over from a moment you choose. Nothing is deleted or changed: every trade
             before it stays stored, is left out of every page by default, and is one switch away in Stats
             — on its own, or alongside everything since. A position still open comes with you.
           </p>
         </div>
         {!open && (
-          <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 text-[11px]" onClick={() => { setWhen(localNow()); setOpen(true); }} data-testid="button-fresh-start">
+          <Button type="button" size="sm" variant="outline" className="h-8 shrink-0 text-[12px]" onClick={() => { setWhen(localNow()); setOpen(true); }} data-testid="button-fresh-start">
             <RotateCcw className="mr-1 h-3.5 w-3.5" />
             Start over…
           </Button>
@@ -1614,25 +1614,25 @@ function FreshStartCard() {
       {open && (
         <div className="mt-3 space-y-2 rounded-md border border-border/70 bg-secondary/20 p-3" data-testid="form-fresh-start">
           <div className="grid gap-2 sm:grid-cols-2">
-            <label className="space-y-1 text-[11px] text-muted-foreground">
+            <label className="space-y-1 text-[12px] text-muted-foreground">
               <span>From</span>
               <DateTime24 value={when} onChange={setWhen} testId="input-fresh-start-when" />
             </label>
-            <label className="space-y-1 text-[11px] text-muted-foreground">
+            <label className="space-y-1 text-[12px] text-muted-foreground">
               <span>Name (optional)</span>
               <Input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder={`Chapter ${spans.length + 1}`} className="h-8 text-xs" data-testid="input-fresh-start-name" />
             </label>
           </div>
-          <label className="block space-y-1 text-[11px] text-muted-foreground">
+          <label className="block space-y-1 text-[12px] text-muted-foreground">
             <span>What you are leaving behind, and what changes (optional)</span>
             <Textarea value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} rows={2} className="text-xs" data-testid="input-fresh-start-note" />
           </label>
           <div className="flex items-center gap-2">
-            <Button type="button" size="sm" className="h-8 text-[11px]" onClick={begin} disabled={start.isPending} data-testid="button-fresh-start-confirm">
+            <Button type="button" size="sm" className="h-8 text-[12px]" onClick={begin} disabled={start.isPending} data-testid="button-fresh-start-confirm">
               <Check className="mr-1 h-3.5 w-3.5" />
               Start the new chapter
             </Button>
-            <Button type="button" size="sm" variant="ghost" className="h-8 text-[11px]" onClick={() => setOpen(false)}>
+            <Button type="button" size="sm" variant="ghost" className="h-8 text-[12px]" onClick={() => setOpen(false)}>
               Cancel
             </Button>
           </div>
@@ -1649,19 +1649,19 @@ function FreshStartCard() {
               <span className="font-mono text-muted-foreground">
                 {counts.get(s.id) ?? 0} trade{(counts.get(s.id) ?? 0) === 1 ? "" : "s"}
               </span>
-              {s.current && <Badge variant="outline" className="text-[10px] text-sky-400 border-sky-500/40">now</Badge>}
+              {s.current && <Badge variant="outline" className="text-[11px] text-sky-400 border-sky-500/40">now</Badge>}
               {s.current && !undoing && (
-                <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 text-[11px] text-muted-foreground" onClick={() => setUndoing(true)} data-testid="button-undo-fresh-start">
+                <Button type="button" size="sm" variant="ghost" className="ml-auto h-7 text-[12px] text-muted-foreground" onClick={() => setUndoing(true)} data-testid="button-undo-fresh-start">
                   Undo
                 </Button>
               )}
               {s.current && undoing && (
-                <span className="ml-auto flex items-center gap-1 text-[11px] text-muted-foreground">
+                <span className="ml-auto flex items-center gap-1 text-[12px] text-muted-foreground">
                   Merge back into the chapter before? Nothing is deleted.
-                  <Button type="button" size="sm" variant="destructive" className="h-7 text-[11px]" onClick={undo} disabled={remove.isPending} data-testid="button-undo-fresh-start-confirm">
+                  <Button type="button" size="sm" variant="destructive" className="h-7 text-[12px]" onClick={undo} disabled={remove.isPending} data-testid="button-undo-fresh-start-confirm">
                     Undo
                   </Button>
-                  <Button type="button" size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => setUndoing(false)}>
+                  <Button type="button" size="sm" variant="ghost" className="h-7 text-[12px]" onClick={() => setUndoing(false)}>
                     Keep
                   </Button>
                 </span>
@@ -1684,13 +1684,13 @@ function PublicModeCard() {
             {isPublic ? <EyeOff className="h-4 w-4 text-amber-500" /> : <Eye className="h-4 w-4" />}
             Public mode
           </h2>
-          <p className="mt-0.5 max-w-prose text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 max-w-prose text-[12px] leading-snug text-muted-foreground">
             Withholds every figure in your account's own currency — P&amp;L, fees, 1R, position
             size in USD, the balances and the equity axis — and leaves the rest of the journal
             exactly as it is. R, the verdicts, the win rate, the expectancy and the shape of the
             curve all still read, because none of them say how much money you have.
           </p>
-          <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-1.5 text-[12px] leading-snug text-muted-foreground">
             Nothing is changed or deleted, and the statistics stay in R while it is on. Turn it
             off and the same numbers are where they were.
           </p>
@@ -1701,7 +1701,7 @@ function PublicModeCard() {
           size="sm"
           onClick={() => setPublic(!isPublic)}
           aria-pressed={isPublic}
-          className="h-8 shrink-0 text-[11px]"
+          className="h-8 shrink-0 text-[12px]"
           data-testid="button-public-mode"
         >
           {isPublic ? "On — amounts hidden" : "Off"}
@@ -1721,7 +1721,7 @@ function StorageCard() {
   return (
     <Card className="border-card-border bg-card p-4 sm:p-5" data-testid="card-storage">
       <h2 className="text-sm font-semibold tracking-tight">Screenshot storage</h2>
-      <p className="mt-0.5 text-[11px] text-muted-foreground">
+      <p className="mt-0.5 text-[12px] text-muted-foreground">
         Images are recompressed to review quality before saving (~40–90 KB each) and load only
         when a trade's detail is opened.
       </p>
@@ -1731,7 +1731,7 @@ function StorageCard() {
           style={{ width: `${Math.max(pct, 0.5)}%` }}
         />
       </div>
-      <p className="mt-1.5 font-mono text-[11px] text-muted-foreground" data-testid="text-storage">
+      <p className="mt-1.5 font-mono text-[12px] text-muted-foreground" data-testid="text-storage">
         {data.images} {data.images === 1 ? "image" : "images"} · {mb.toFixed(1)} MB of ~
         {budgetMb} MB free tier{data.images > 0 && ` · ~${Math.round(avgKb)} KB avg`}
       </p>

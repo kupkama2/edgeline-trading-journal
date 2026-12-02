@@ -94,7 +94,7 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
         <MessageSquareText className="h-4 w-4" />
         Talk it through
       </h2>
-      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+      <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
         Say what happened today the way you would tell someone — which trades, what went wrong, what
         you would do differently. It is split onto the trades below as their reviews, and kept as the
         day's note for the weekly read.
@@ -111,12 +111,12 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
             data-testid="input-day-debrief"
           />
           <div className="mt-2 flex items-center justify-between gap-2">
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-[11px] text-muted-foreground">
               {trades.length} {trades.length === 1 ? "trade" : "trades"} on this day to match against.
             </span>
             <Button
               size="sm"
-              className="h-8 text-[11px]"
+              className="h-8 text-[12px]"
               disabled={read.isPending || text.trim().length < 10 || trades.length === 0}
               onClick={readIt}
               data-testid="button-day-debrief-read"
@@ -131,7 +131,7 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
       {result && (
         <div className="mt-3 space-y-3" data-testid="day-debrief-result">
           {result.unmentioned.length > 0 && (
-            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[11px]" data-testid="day-debrief-unmentioned">
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-[12px]" data-testid="day-debrief-unmentioned">
               <p className="flex items-center gap-1.5 font-semibold text-amber-500">
                 <AlertTriangle className="h-3.5 w-3.5" />
                 Not mentioned: {result.unmentioned.map((id) => byId.get(id)?.symbol ?? `#${id}`).join(", ")}
@@ -142,7 +142,7 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
             </div>
           )}
           {result.unmatched.length > 0 && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[11px]" data-testid="day-debrief-unmatched">
+            <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-[12px]" data-testid="day-debrief-unmatched">
               <p className="font-semibold text-destructive">You mention trades the journal does not have for this day:</p>
               <ul className="mt-0.5 list-disc pl-4 text-muted-foreground">
                 {result.unmatched.map((u) => (
@@ -171,12 +171,12 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
                   {m.actualR != null && <span className="font-mono">{fmtR(m.actualR)}</span>}
                   {m.actualPnL != null && <span className="font-mono text-muted-foreground">{fmtMoney(m.actualPnL)}</span>}
                   {e.verdict === "tilt" && (
-                    <Badge variant="outline" className="border-primary/50 text-[10px] text-primary">
+                    <Badge variant="outline" className="border-primary/50 text-[11px] text-primary">
                       <Skull className="mr-1 h-3 w-3" /> tilt
                     </Badge>
                   )}
                   {e.verdict === "well" && (
-                    <Badge variant="outline" className="border-amber-500/50 text-[10px] text-amber-400">
+                    <Badge variant="outline" className="border-amber-500/50 text-[11px] text-amber-400">
                       <Star className="mr-1 h-3 w-3" /> traded well
                     </Badge>
                   )}
@@ -191,17 +191,17 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
                 {(chips.length > 0 || r.demonIds.length > 0 || r.highlights.length > 0) && (
                   <div className="flex flex-wrap gap-1">
                     {chips.map((c) => (
-                      <Badge key={c} variant="outline" className="text-[10px] text-muted-foreground">
+                      <Badge key={c} variant="outline" className="text-[11px] text-muted-foreground">
                         {c}
                       </Badge>
                     ))}
                     {r.demonIds.map((id) => (
-                      <Badge key={id} variant="outline" className="border-destructive/40 text-[10px] text-destructive">
+                      <Badge key={id} variant="outline" className="border-destructive/40 text-[11px] text-destructive">
                         {tagName.get(id) ?? `#${id}`}
                       </Badge>
                     ))}
                     {r.highlights.map((h) => (
-                      <Badge key={h} variant="outline" className="border-emerald-500/40 text-[10px] text-emerald-400">
+                      <Badge key={h} variant="outline" className="border-emerald-500/40 text-[11px] text-emerald-400">
                         {h}
                       </Badge>
                     ))}
@@ -212,7 +212,7 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
           })}
 
           {result.lessons.length > 0 && (
-            <div className="text-[11px]" data-testid="day-debrief-lessons">
+            <div className="text-[12px]" data-testid="day-debrief-lessons">
               <p className="font-semibold">Lessons</p>
               <ul className="list-disc pl-4 text-muted-foreground">
                 {result.lessons.map((l) => (
@@ -223,12 +223,12 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
           )}
 
           <div className="flex items-center justify-end gap-2">
-            <Button size="sm" variant="ghost" className="h-8 text-[11px]" onClick={() => setResult(null)}>
+            <Button size="sm" variant="ghost" className="h-8 text-[12px]" onClick={() => setResult(null)}>
               Edit the text
             </Button>
             <Button
               size="sm"
-              className="h-8 text-[11px]"
+              className="h-8 text-[12px]"
               disabled={saving || result.entries.length === 0}
               onClick={saveAll}
               data-testid="button-day-debrief-save"

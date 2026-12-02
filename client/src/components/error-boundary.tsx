@@ -38,7 +38,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
           <AlertTriangle className="h-4 w-4 shrink-0" /> {this.props.what ?? "This page"} could not be drawn.
         </p>
         <p className="mt-1 text-xs text-muted-foreground">Nothing was lost: what you logged is saved. The rest of the journal still works.</p>
-        <p className="mt-2 break-words font-mono text-[11px] text-muted-foreground">{String(error.message || error).slice(0, 240)}</p>
+        <p className="mt-2 break-words font-mono text-[12px] text-muted-foreground">{String(error.message || error).slice(0, 240)}</p>
         <div className="mt-3 flex gap-2">
           <Button size="sm" variant="outline" className="h-8" onClick={() => this.setState({ error: null })} data-testid="button-error-retry">
             Try again

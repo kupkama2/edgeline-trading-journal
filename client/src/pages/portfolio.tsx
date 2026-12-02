@@ -143,7 +143,7 @@ function HideButton({ k, hidden, onHide }: { k: string; hidden: boolean; onHide:
 
 const ShadeTag = ({ shade }: { shade: Shade }) =>
   shade ? (
-    <span className="ml-1 rounded border border-border px-1 text-[9px] uppercase tracking-wider text-muted-foreground" title={shade === "dust" ? `Worth under ${DUST_USD} dollars, or no price` : "Hidden by you, left out of the totals"}>
+    <span className="ml-1 rounded border border-border px-1 text-[11px] uppercase tracking-wider text-muted-foreground" title={shade === "dust" ? `Worth under ${DUST_USD} dollars, or no price` : "Hidden by you, left out of the totals"}>
       {shade}
     </span>
   ) : null;
@@ -193,7 +193,7 @@ function PnlCell({ k, pnl, pct: pctOf, own, onSave }: { k: string; pnl: number |
         }}
         placeholder="P&L, blank = source"
         inputMode="decimal"
-        className="ml-auto h-6 w-28 px-1.5 text-right font-mono text-[11px]"
+        className="ml-auto h-6 w-28 px-1.5 text-right font-mono text-[12px]"
         data-testid={`portfolio-pnl-input-${k}`}
       />
     );
@@ -214,9 +214,9 @@ function PnlCell({ k, pnl, pct: pctOf, own, onSave }: { k: string; pnl: number |
     >
       <span className={tone(pnl)}>
         {usd(pnl, true)}
-        {pctOf !== undefined && pnl != null && <span className="ml-1 text-[10px]">{pct(pctOf)}</span>}
+        {pctOf !== undefined && pnl != null && <span className="ml-1 text-[11px]">{pct(pctOf)}</span>}
       </span>
-      {own && <span className="text-[9px] text-sky-400">yours</span>}
+      {own && <span className="text-[11px] text-sky-400">yours</span>}
       <Pencil className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-60" aria-hidden />
     </button>
   );
@@ -251,7 +251,7 @@ function CostCell({ p, onSave }: { p: Position; onSave: (key: string, cost: numb
       }}
       placeholder="cost $"
       inputMode="decimal"
-      className="ml-auto h-6 w-24 px-1.5 text-right font-mono text-[11px]"
+      className="ml-auto h-6 w-24 px-1.5 text-right font-mono text-[12px]"
       data-testid={`portfolio-cost-${p.key}`}
     />
   );
@@ -383,7 +383,7 @@ export default function PortfolioPage() {
               </Link>
             ))}
           </div>
-          <p className="mt-1 text-[11px] text-muted-foreground">{tab === "following" ? "Sigil Core and Astekz: what they are building and leaving, by amount held" : d ? `Read ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Hyperliquid vaults and accounts, EVM and Solana wallets · read-only` : page.isLoading ? "Reading…" : ""}</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">{tab === "following" ? "Sigil Core and Astekz: what they are building and leaving, by amount held" : d ? `Read ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Hyperliquid vaults and accounts, EVM and Solana wallets · read-only` : page.isLoading ? "Reading…" : ""}</p>
         </div>
         <div className={`flex items-center gap-2 ${tab === "following" ? "hidden" : ""}`}>
           {(counts.hidden > 0 || counts.dust > 0) && (
@@ -433,14 +433,14 @@ export default function PortfolioPage() {
         <Card className="border-card-border bg-card p-4" data-testid="portfolio-totals">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Value</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Value</p>
               <p className="font-mono text-2xl font-bold" data-testid="portfolio-value">{usd(d.totals.value)}</p>
-              <p className={`font-mono text-[11px] ${change24 != null ? tone(change24) : "text-muted-foreground"}`} data-testid="portfolio-change24">
+              <p className={`font-mono text-[12px] ${change24 != null ? tone(change24) : "text-muted-foreground"}`} data-testid="portfolio-change24">
                 {change24 != null ? `${usd(change24, true)} 24h` : (d.change24Why ?? "24h change once a day of snapshots exists")}
               </p>
             </div>
             <div>
-              <p className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+              <p className="flex items-center gap-1 text-[11px] uppercase tracking-wider text-muted-foreground">
                 P&L
                 <button type="button" onClick={togglePnl} className="relative rounded p-0.5 after:absolute after:-inset-2 after:content-[''] hover:text-foreground" title={pnlOff ? "Show the P&L" : "Hide the P&L from this card"} aria-pressed={pnlOff} data-testid="portfolio-pnl-toggle">
                   {pnlOff ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
@@ -453,14 +453,14 @@ export default function PortfolioPage() {
               ) : (
                 <>
                   <p className={`font-mono text-2xl font-bold ${tone(d.totals.pnl)}`} data-testid="portfolio-pnl">{usd(d.totals.pnl, true)}</p>
-                  <p className="text-[11px] text-muted-foreground">on {usd(d.totals.valueWithCost)} with a known cost or your own P&L, plus open perps. {narrow ? "Tap" : "Click"} a row's P&L to rewrite it.</p>
+                  <p className="text-[12px] text-muted-foreground">on {usd(d.totals.valueWithCost)} with a known cost or your own P&L, plus open perps. {narrow ? "Tap" : "Click"} a row's P&L to rewrite it.</p>
                 </>
               )}
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Vaults · HL accounts</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Vaults · HL accounts</p>
               <p className="font-mono text-sm">{usd(d.totals.byKind.vaults)} · {usd(d.totals.byKind.hlAccounts)}</p>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground mt-1">HL spot · wallets</p>
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground mt-1">HL spot · wallets</p>
               <p className="font-mono text-sm">{usd(d.totals.byKind.hlSpot)} · {usd(d.totals.byKind.wallets)}</p>
             </div>
             <div className="col-span-2 sm:col-span-1">
@@ -468,12 +468,12 @@ export default function PortfolioPage() {
             </div>
           </div>
           {counts.hidden > 0 && (
-            <p className="mt-2 text-[11px] text-muted-foreground" data-testid="portfolio-hidden-note">
+            <p className="mt-2 text-[12px] text-muted-foreground" data-testid="portfolio-hidden-note">
               {counts.hidden} hidden {counts.hidden === 1 ? "holding is" : "holdings are"} left out of these totals. Dust under ${DUST_USD} is counted.
             </p>
           )}
           {d.errors.length > 0 && (
-            <ul className="mt-3 space-y-0.5 text-[11px]" data-testid="portfolio-errors">
+            <ul className="mt-3 space-y-0.5 text-[12px]" data-testid="portfolio-errors">
               {d.errors.map((e, i) => (
                 <li key={i} className={`flex items-center gap-1 ${e.stale ? "text-muted-foreground" : "text-amber-500"}`}>
                   <AlertTriangle className="h-3 w-3" /> {short(e.address)} · {e.where}: {e.message}
@@ -503,7 +503,7 @@ export default function PortfolioPage() {
                     <span className="shrink-0 font-mono text-sm font-semibold">{usd(v.equity)}</span>
                   </div>
                   <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-[11px] text-muted-foreground">
+                    <span className="min-w-0 truncate text-[12px] text-muted-foreground">
                       {v.label ?? short(v.address)}
                       {v.daysFollowing != null ? ` · ${v.daysFollowing}d in` : ""}
                     </span>
@@ -512,7 +512,7 @@ export default function PortfolioPage() {
                       <HideButton k={v.key} hidden={hiddenKeys.has(v.key)} onHide={onHide} />
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
                     <span className="min-w-0 truncate">
                       APR <span className={`font-mono ${tone(v.apr)}`}>{pct(v.apr)}</span> · all-time <span className={`font-mono ${tone(v.allTimePnl)}`}>{usd(v.allTimePnl, true)}</span>
                       {v.lockedUntil && v.lockedUntil > Date.now() ? ` · locked until ${new Date(v.lockedUntil).toLocaleDateString()}` : ""}
@@ -527,7 +527,7 @@ export default function PortfolioPage() {
           ) : (
           <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[620px] text-xs">
-              <thead className="text-[10px] uppercase tracking-wider text-muted-foreground">
+              <thead className="text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th className="py-1 text-left">Vault</th>
                   <th className="py-1 text-right">Equity</th>
@@ -546,7 +546,7 @@ export default function PortfolioPage() {
                       <a href={`https://app.hyperliquid.xyz/vaults/${v.vaultAddress}`} target="_blank" rel="noreferrer" className="font-semibold hover:text-sky-400">
                         {v.name}
                       </a>
-                      <span className="ml-1 text-[10px] text-muted-foreground">{v.label ?? short(v.address)}{v.lockedUntil && v.lockedUntil > Date.now() ? ` · locked until ${new Date(v.lockedUntil).toLocaleDateString()}` : ""}</span>
+                      <span className="ml-1 text-[11px] text-muted-foreground">{v.label ?? short(v.address)}{v.lockedUntil && v.lockedUntil > Date.now() ? ` · locked until ${new Date(v.lockedUntil).toLocaleDateString()}` : ""}</span>
                       <ShadeTag shade={shadeOf(v.key)} />
                     </td>
                     <td className="py-1.5 text-right font-mono">{usd(v.equity)}</td>
@@ -579,7 +579,7 @@ export default function PortfolioPage() {
         <Section id="hl" title="Hyperliquid accounts" hint="perps and spot">
         <Card className="border-card-border bg-card p-4" data-testid="portfolio-hl">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-[12px] text-muted-foreground">
               {d.accounts.map((a) => `${a.label ?? short(a.address)} ${usd(a.accountValue)} margin account`).join(" · ")}
             </span>
           </div>
@@ -589,15 +589,15 @@ export default function PortfolioPage() {
                 <li key={p.key} className="py-2" data-testid={`portfolio-perp-${p.asset}`}>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="min-w-0 truncate">
-                      <span className={`mr-1 rounded px-1 text-[10px] font-bold ${p.amount > 0 ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
+                      <span className={`mr-1 rounded px-1 text-[11px] font-bold ${p.amount > 0 ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
                       <span className="font-semibold">{p.asset}</span>
-                      <span className="ml-1 text-[10px] text-muted-foreground">{p.leverage ? `${p.leverage}×` : ""} {p.label ?? short(p.address)}</span>
+                      <span className="ml-1 text-[11px] text-muted-foreground">{p.leverage ? `${p.leverage}×` : ""} {p.label ?? short(p.address)}</span>
                     </span>
                     <span className={`shrink-0 font-mono text-sm font-semibold ${tone(p.pnl)}`}>
-                      {usd(p.pnl, true)} <span className="text-[10px] font-normal">{pct(p.pnlPct)}</span>
+                      {usd(p.pnl, true)} <span className="text-[11px] font-normal">{pct(p.pnlPct)}</span>
                     </span>
                   </div>
-                  <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 font-mono text-[11px] text-muted-foreground">
+                  <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 font-mono text-[12px] text-muted-foreground">
                     <span>
                       {qty(Math.abs(p.amount))} @ {px(p.entryPx)} → {px(p.price)}
                     </span>
@@ -612,7 +612,7 @@ export default function PortfolioPage() {
           {perps.length > 0 && !narrow && (
             <div className="mt-2 overflow-x-auto">
               <table className="w-full min-w-[640px] text-xs">
-                <thead className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                <thead className="text-[11px] uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <th className="py-1 text-left">Perp</th>
                     <th className="py-1 text-right">Size</th>
@@ -627,9 +627,9 @@ export default function PortfolioPage() {
                   {perps.map((p) => (
                     <tr key={p.key} className="border-t border-border/40" data-testid={`portfolio-perp-${p.asset}`}>
                       <td className="py-1.5">
-                        <span className={`mr-1 rounded px-1 text-[10px] font-bold ${p.amount > 0 ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
+                        <span className={`mr-1 rounded px-1 text-[11px] font-bold ${p.amount > 0 ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
                         <span className="font-semibold">{p.asset}</span>
-                        <span className="ml-1 text-[10px] text-muted-foreground">{p.leverage ? `${p.leverage}×` : ""} {p.label ?? short(p.address)}</span>
+                        <span className="ml-1 text-[11px] text-muted-foreground">{p.leverage ? `${p.leverage}×` : ""} {p.label ?? short(p.address)}</span>
                       </td>
                       <td className="py-1.5 text-right font-mono">{qty(Math.abs(p.amount))}</td>
                       <td className="py-1.5 text-right font-mono">{px(p.entryPx)}</td>
@@ -637,7 +637,7 @@ export default function PortfolioPage() {
                       <td className="py-1.5 text-right font-mono">{usd(p.value)}</td>
                       <td className="py-1.5 text-right font-mono text-amber-500">{px(p.liquidationPx)}</td>
                       <td className={`py-1.5 text-right font-mono ${tone(p.pnl)}`}>
-                        {usd(p.pnl, true)} <span className="text-[10px]">{pct(p.pnlPct)}</span>
+                        {usd(p.pnl, true)} <span className="text-[11px]">{pct(p.pnlPct)}</span>
                       </td>
                     </tr>
                   ))}
@@ -646,7 +646,7 @@ export default function PortfolioPage() {
             </div>
           )}
           {spot.shown.length > 0 && <HoldingsTable rows={spot.shown} title="Spot on Hyperliquid" onCost={(key, cost) => saveCost.mutate({ key, cost })} onPnl={onPnl} onHide={onHide} shadeOf={shadeOf} testId="portfolio-spot" narrow={narrow} />}
-          {!showHidden && spot.out > 0 && <p className="mt-2 text-[11px] text-muted-foreground">{spot.out} spot {spot.out === 1 ? "balance" : "balances"} out of view: dust or hidden.</p>}
+          {!showHidden && spot.out > 0 && <p className="mt-2 text-[12px] text-muted-foreground">{spot.out} spot {spot.out === 1 ? "balance" : "balances"} out of view: dust or hidden.</p>}
         </Card>
         </Section>
       )}
@@ -656,10 +656,10 @@ export default function PortfolioPage() {
         <Section id="wallets" title="Wallets" hint="EVM and Solana balances">
         <Card className="border-card-border bg-card p-4" data-testid="portfolio-wallets">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            {!showHidden && wallets.out > 0 && <span className="text-[11px] text-muted-foreground">{wallets.out} out of view: dust or hidden</span>}
+            {!showHidden && wallets.out > 0 && <span className="text-[12px] text-muted-foreground">{wallets.out} out of view: dust or hidden</span>}
           </div>
           <HoldingsTable rows={wallets.shown} onCost={(key, cost) => saveCost.mutate({ key, cost })} onPnl={onPnl} onHide={onHide} shadeOf={shadeOf} testId="portfolio-wallet-table" showChain narrow={narrow} />
-          <p className="mt-2 text-[11px] text-muted-foreground">A wallet token's cost is not on chain in a form a read can trust — a transfer in is not a purchase — so type what you paid and its P&L appears.</p>
+          <p className="mt-2 text-[12px] text-muted-foreground">A wallet token's cost is not on chain in a form a read can trust — a transfer in is not a purchase — so type what you paid and its P&L appears.</p>
         </Card>
         </Section>
       )}
@@ -667,7 +667,7 @@ export default function PortfolioPage() {
       {/* ------------------------------ the addresses ------------------------------ */}
       <Section id="addresses" title="Addresses followed" hint="the accounts and wallets being read">
       <Card className="border-card-border bg-card p-4" data-testid="portfolio-addresses">
-        <p className="text-[11px] text-muted-foreground">Read-only: nothing here can move funds. A Hyperliquid address brings its perps, spot and every vault it is in.</p>
+        <p className="text-[12px] text-muted-foreground">Read-only: nothing here can move funds. A Hyperliquid address brings its perps, spot and every vault it is in.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Select value={kind} onValueChange={(v) => setKind(v as AddressKind)}>
             <SelectTrigger className="h-8 w-36 text-xs" data-testid="portfolio-kind">
@@ -690,7 +690,7 @@ export default function PortfolioPage() {
             {d.addresses.map((a) => (
               <li key={a.id} className="flex items-center justify-between gap-2 py-1.5" data-testid={`portfolio-addr-${a.id}`}>
                 <span className="min-w-0 break-all">
-                  <span className="mr-2 rounded border border-border px-1 text-[10px] uppercase text-muted-foreground">{a.kind}</span>
+                  <span className="mr-2 rounded border border-border px-1 text-[11px] uppercase text-muted-foreground">{a.kind}</span>
                   {a.label && <span className="mr-2 font-semibold">{a.label}</span>}
                   <span className="font-mono text-muted-foreground">{a.address}</span>
                 </span>
@@ -746,7 +746,7 @@ function HoldingsTable({
   if (narrow)
     return (
       <div className="mt-3" data-testid={testId}>
-        {title && <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{title}</p>}
+        {title && <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">{title}</p>}
         <ul className="divide-y divide-border/40 text-xs">
           {rows.map((p) => {
             const shade = shadeOf(p.key, p);
@@ -755,7 +755,7 @@ function HoldingsTable({
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="min-w-0 truncate">
                     <span className="font-semibold">{p.asset}</span>
-                    <span className="ml-1 text-[10px] text-muted-foreground">
+                    <span className="ml-1 text-[11px] text-muted-foreground">
                       {showChain ? `${p.chain} · ` : ""}
                       {p.label ?? short(p.address)}
                     </span>
@@ -764,7 +764,7 @@ function HoldingsTable({
                   <span className="shrink-0 font-mono text-sm font-semibold">{usd(p.value)}</span>
                 </div>
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">
+                  <span className="min-w-0 truncate font-mono text-[12px] text-muted-foreground">
                     {qty(p.amount)} @ {px(p.price)}
                   </span>
                   <span className="flex shrink-0 items-center gap-2.5">
@@ -773,7 +773,7 @@ function HoldingsTable({
                   </span>
                 </div>
                 {!(p.asset === "USDC" && p.source === "hl-spot") && (
-                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
                     <span>Cost</span>
                     <CostCell p={p} onSave={onCost} />
                   </div>
@@ -786,9 +786,9 @@ function HoldingsTable({
     );
   return (
     <div className="mt-3 overflow-x-auto" data-testid={testId}>
-      {title && <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{title}</p>}
+      {title && <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">{title}</p>}
       <table className="w-full min-w-[620px] text-xs">
-        <thead className="text-[10px] uppercase tracking-wider text-muted-foreground">
+        <thead className="text-[11px] uppercase tracking-wider text-muted-foreground">
           <tr>
             <th className="py-1 text-left">Asset</th>
             <th className="py-1 text-right">Amount</th>
@@ -806,7 +806,7 @@ function HoldingsTable({
             <tr key={p.key} className={`border-t border-border/40 ${shade ? "opacity-50" : ""}`} data-testid={`portfolio-row-${p.asset}`}>
               <td className="py-1.5">
                 <span className="font-semibold">{p.asset}</span>
-                <span className="ml-1 text-[10px] text-muted-foreground">
+                <span className="ml-1 text-[11px] text-muted-foreground">
                   {showChain ? `${p.chain} · ` : ""}
                   {p.label ?? short(p.address)}
                 </span>

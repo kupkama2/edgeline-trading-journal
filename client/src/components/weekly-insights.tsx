@@ -147,7 +147,7 @@ export function WeeklyInsightsCard({
         <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold tracking-tight">What your notes say</h3>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
+          <p className="mt-0.5 text-[12px] text-muted-foreground">
             {hasMaterial
               ? [
                   bundle.reflectionCount > 0
@@ -166,7 +166,7 @@ export function WeeklyInsightsCard({
               type="button"
               onClick={() => void readNotes()}
               disabled={readingNotes}
-              className="mt-1 inline-flex items-center gap-1 text-left text-[11px] text-primary hover:underline disabled:opacity-60"
+              className="mt-1 inline-flex items-center gap-1 text-left text-[12px] text-primary hover:underline disabled:opacity-60"
               data-testid="button-read-changed-notes"
             >
               {readingNotes && <Loader2 className="h-3 w-3 animate-spin" />}
@@ -178,7 +178,7 @@ export function WeeklyInsightsCard({
         <Button
           size="sm"
           variant={shown ? "ghost" : "default"}
-          className="h-7 shrink-0 text-[11px]"
+          className="h-7 shrink-0 text-[12px]"
           onClick={() => run(Boolean(shown))}
           disabled={generate.isPending || !hasMaterial}
           data-testid="button-generate-insights"
@@ -195,7 +195,7 @@ export function WeeklyInsightsCard({
             <div className="rounded-md border border-primary/40 bg-primary/5 p-2.5">
               <div className="mb-1.5 flex items-center gap-1.5">
                 <TriangleAlert className="h-3 w-3 text-primary" />
-                <span className="text-[11px] font-semibold">
+                <span className="text-[12px] font-semibold">
                   Your notes and your numbers disagree
                 </span>
               </div>
@@ -203,7 +203,7 @@ export function WeeklyInsightsCard({
                 {shown.contradictions.map((c, i) => (
                   <li
                     key={i}
-                    className="list-disc text-[11px] leading-snug"
+                    className="list-disc text-[12px] leading-snug"
                     data-testid={`insight-contradiction-${i}`}
                   >
                     {c}
@@ -215,19 +215,19 @@ export function WeeklyInsightsCard({
 
           {shown.themes && shown.themes.length > 0 && (
             <div>
-              <p className="mb-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+              <p className="mb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
                 Recurring themes
               </p>
               <div className="space-y-1.5">
                 {shown.themes.map((t, i) => (
                   <div key={i} className="flex items-start gap-2" data-testid={`insight-theme-${i}`}>
-                    <Badge variant="secondary" className="mt-0.5 shrink-0 font-mono text-[10px]">
+                    <Badge variant="secondary" className="mt-0.5 shrink-0 font-mono text-[11px]">
                       {t.occurrences ?? "—"}×
                     </Badge>
                     <div className="min-w-0">
-                      <p className="text-[11px] leading-snug">{t.theme}</p>
+                      <p className="text-[12px] leading-snug">{t.theme}</p>
                       {t.evidence && t.evidence.length > 0 && (
-                        <p className="mt-0.5 text-[10px] italic leading-snug text-muted-foreground">
+                        <p className="mt-0.5 text-[11px] italic leading-snug text-muted-foreground">
                           “{t.evidence.join("” · “")}”
                         </p>
                       )}
@@ -240,10 +240,10 @@ export function WeeklyInsightsCard({
 
           {shown.focus && (
             <div>
-              <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+              <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">
                 Work on this
               </p>
-              <p className="text-[11px] leading-snug" data-testid="insight-focus">
+              <p className="text-[12px] leading-snug" data-testid="insight-focus">
                 <span className="font-semibold">{shown.focus.name}</span> — {shown.focus.why}
               </p>
             </div>
@@ -251,10 +251,10 @@ export function WeeklyInsightsCard({
 
           {shown.oneChange && (
             <div className="rounded-md border border-border p-2.5">
-              <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
+              <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">
                 One change for next week
               </p>
-              <p className="text-[11px] leading-snug" data-testid="insight-one-change">
+              <p className="text-[12px] leading-snug" data-testid="insight-one-change">
                 {shown.oneChange}
               </p>
             </div>

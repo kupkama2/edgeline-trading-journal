@@ -23,11 +23,11 @@ export default function VaultsPage() {
   return (
     <div className="space-y-4" data-testid="page-vaults">
       <div>
-        <Link href="/portfolio" className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground" data-testid="link-back-portfolio">
+        <Link href="/portfolio" className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground" data-testid="link-back-portfolio">
           <ArrowLeft className="h-3 w-3" /> Portfolio
         </Link>
         <h1 className="text-xl font-bold tracking-tight">{name ?? "Vault"}</h1>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-[12px] text-muted-foreground">
           Performance and risk from the vault's own record, against BTC
           {address && (
             <>

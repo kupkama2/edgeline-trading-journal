@@ -151,7 +151,7 @@ export function MembersCard() {
         </div>
       )}
 
-      <p className="mt-3 text-[10px] leading-snug text-muted-foreground">
+      <p className="mt-3 text-[11px] leading-snug text-muted-foreground">
         Removing someone stops them signing in — immediately, not at their next visit — and
         leaves everything they logged exactly where it is. Entries that come from the
         ALLOWED_EMAILS environment variable are shown but can only be changed in Render.
@@ -182,7 +182,7 @@ function Row({
     >
       <Mail className="h-3 w-3 shrink-0 text-muted-foreground" />
       <span className="min-w-0 truncate text-xs">{label ? `${label} · ${email}` : email}</span>
-      <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+      <span className="rounded-full border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
         {badge}
       </span>
       {!locked && (

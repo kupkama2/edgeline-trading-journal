@@ -146,7 +146,7 @@ export function Sections({ id, children }: { id: string; children: ReactNode }) 
                 type="button"
                 onClick={() => toggle(sid, !isFolded)}
                 aria-expanded={!isFolded}
-                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground"
                 title={isFolded ? `Open ${title}` : `Fold ${title} away`}
                 data-testid={`section-toggle-${sid}`}
               >

@@ -111,7 +111,7 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
 
         <div className="space-y-4">
           <label
-            className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border p-3 text-[11px] text-muted-foreground transition-colors hover:border-primary/50"
+            className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border p-3 text-[12px] text-muted-foreground transition-colors hover:border-primary/50"
             data-testid="label-csv-file"
           >
             <FileUp className="h-3.5 w-3.5" />
@@ -134,13 +134,13 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
               setFileName(null);
             }}
             placeholder={"…or paste the CSV directly.\n\nSymbol,Side,Qty,Avg Fill Price,Close Price,Stop Loss,Time\nMNQU6,Buy,2,29307.75,29359.00,29266.50,2026-08-06 09:30:00"}
-            className="h-28 font-mono text-[11px]"
+            className="h-28 font-mono text-[12px]"
             data-testid="input-csv-paste"
           />
 
           {parsed && (
             <>
-              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
                 <Badge variant="secondary" className="font-mono" data-testid="badge-csv-ready">
                   {parsed.rows.length} ready
                 </Badge>
@@ -160,13 +160,13 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
                 <div className="rounded-md border border-amber-500/40 bg-amber-500/5 p-2.5">
                   <div className="mb-1 flex items-center gap-1.5">
                     <TriangleAlert className="h-3 w-3 text-amber-500" />
-                    <span className="text-[11px] font-semibold">
+                    <span className="text-[12px] font-semibold">
                       This file is missing some columns
                     </span>
                   </div>
                   <ul className="space-y-0.5 pl-4">
                     {blocking.map((f) => (
-                      <li key={f} className="list-disc text-[10px] leading-snug">
+                      <li key={f} className="list-disc text-[11px] leading-snug">
                         No <span className="font-mono">{FIELD_LABELS[f] ?? f}</span> column —{" "}
                         {MISSING_COST[f]}
                       </li>
@@ -177,12 +177,12 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
 
               {parsed.rows.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
                     First {Math.min(5, parsed.rows.length)} of {parsed.rows.length}
                   </p>
                   {parsed.rows.slice(0, 5).map((r, i) => (
                     <Card key={i} className="p-2" data-testid={`csv-row-${i}`}>
-                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[12px]">
                         <span
                           className={
                             r.direction === "long" ? "text-emerald-500" : "text-red-500"
@@ -195,7 +195,7 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
                         <span className="text-muted-foreground">
                           stop {r.initialStop ?? "—"} · exit {r.exitPrice ?? "—"}
                         </span>
-                        <span className="ml-auto text-[10px] text-muted-foreground">
+                        <span className="ml-auto text-[11px] text-muted-foreground">
                           {new Date(r.entryTime).toLocaleString(undefined, { hourCycle: "h23" })}
                         </span>
                       </div>
@@ -205,13 +205,13 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
               )}
 
               {parsed.skipped.length > 0 && (
-                <details className="text-[11px]">
+                <details className="text-[12px]">
                   <summary className="cursor-pointer text-muted-foreground">
                     {parsed.skipped.length} row(s) skipped
                   </summary>
                   <ul className="mt-1 space-y-0.5">
                     {parsed.skipped.slice(0, 20).map((s, i) => (
-                      <li key={i} className="font-mono text-[10px] text-muted-foreground">
+                      <li key={i} className="font-mono text-[11px] text-muted-foreground">
                         line {s.line}: {s.reason}
                       </li>
                     ))}

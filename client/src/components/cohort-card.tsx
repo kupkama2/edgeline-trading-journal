@@ -38,14 +38,14 @@ export function CohortCard({ trades }: { trades: TradeWithTags[] }) {
           <Users className="h-4 w-4 text-muted-foreground" />
           Won and managed, lost and managed
         </h2>
-        <p className="mt-0.5 text-[11px] text-muted-foreground">
+        <p className="mt-0.5 text-[12px] text-muted-foreground">
           Every closed trade split two ways: how it finished, and whether you took a hand in it.
           For the ones you touched, what the plan would have paid if you had not.
         </p>
       </div>
 
       {!anything ? (
-        <p className="text-[11px] leading-snug text-muted-foreground" data-testid="cohorts-empty">
+        <p className="text-[12px] leading-snug text-muted-foreground" data-testid="cohorts-empty">
           Nothing to split yet. A trade lands here once it is closed, has a stop to measure R
           against, and says how it ended — the exit reason is what separates "the plan finished"
           from "you finished it".
@@ -56,7 +56,7 @@ export function CohortCard({ trades }: { trades: TradeWithTags[] }) {
         <>
           {sentence && (
             <p
-              className="mb-3 text-[11px] leading-snug text-foreground/90"
+              className="mb-3 text-[12px] leading-snug text-foreground/90"
               data-testid="cohorts-sentence"
             >
               {sentence}
@@ -73,7 +73,7 @@ export function CohortCard({ trades }: { trades: TradeWithTags[] }) {
               finding: these are the trades where you did nothing, so there is
               no decision in them to be right or wrong about. */}
           <div className="mt-3 border-t border-border/60 pt-2.5">
-            <p className="mb-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+            <p className="mb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
               For comparison — the ones you left alone
             </p>
             <div className="grid gap-2.5 sm:grid-cols-2">
@@ -84,7 +84,7 @@ export function CohortCard({ trades }: { trades: TradeWithTags[] }) {
           </div>
 
           <p
-            className="mt-2.5 text-[10px] leading-snug text-muted-foreground"
+            className="mt-2.5 text-[11px] leading-snug text-muted-foreground"
             data-testid="cohorts-sample"
           >
             {report.closed} closed {report.closed === 1 ? "trade" : "trades"} with an R to measure.
@@ -123,8 +123,8 @@ function Row({
         className="rounded-lg border border-border/50 px-3 py-2 opacity-60"
         data-testid={`cohort-${c.id}`}
       >
-        <p className="text-[11px] font-medium">{c.label}</p>
-        <p className="text-[10px] text-muted-foreground">none yet</p>
+        <p className="text-[12px] font-medium">{c.label}</p>
+        <p className="text-[11px] text-muted-foreground">none yet</p>
       </div>
     );
   }
@@ -137,7 +137,7 @@ function Row({
       data-testid={`cohort-${c.id}`}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-medium">{c.label}</span>
+        <span className="text-[12px] font-medium">{c.label}</span>
         <span
           className={`shrink-0 font-mono text-xs font-semibold ${
             good ? "text-emerald-400" : "text-loss"
@@ -147,7 +147,7 @@ function Row({
           {fmtR(c.totalR)}
         </span>
       </div>
-      <p className="text-[10px] leading-snug text-muted-foreground">
+      <p className="text-[11px] leading-snug text-muted-foreground">
         {c.trades} {c.trades === 1 ? "trade" : "trades"} · {fmtR(c.avgR)} each ·{" "}
         {fmtMoney(c.totalPnL)}
       </p>
@@ -159,7 +159,7 @@ function Row({
         <div className="mt-1.5 border-t border-border/50 pt-1.5">
           {c.measured === 0 || c.deltaR == null ? (
             <p
-              className="text-[10px] leading-snug text-muted-foreground"
+              className="text-[11px] leading-snug text-muted-foreground"
               data-testid={`cohort-${c.id}-unmeasured`}
             >
               None of these has answered "left alone, would the target or the stop have come
@@ -167,11 +167,11 @@ function Row({
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                 <span className="font-mono text-foreground/80">{fmtR(c.actualOnMeasuredR!)}</span>
                 <ArrowRight className="h-3 w-3 text-muted-foreground" />
                 <span className="font-mono text-muted-foreground">{fmtR(c.planR!)}</span>
-                <span className="text-[10px] text-muted-foreground">left alone</span>
+                <span className="text-[11px] text-muted-foreground">left alone</span>
                 <span
                   className={`ml-auto flex items-center gap-1 font-mono text-xs font-semibold ${
                     c.deltaR >= 0 ? "text-emerald-400" : "text-loss"
@@ -182,7 +182,7 @@ function Row({
                   {fmtR(c.deltaR)}
                 </span>
               </div>
-              <p className="text-[10px] leading-snug text-muted-foreground">
+              <p className="text-[11px] leading-snug text-muted-foreground">
                 {/* Unsigned: the direction is already in the verb, and
                     "cost you +$100" reads as a gain. */}
                 {c.deltaR >= 0 ? "Your hand earned" : "Your hand cost"}{" "}
@@ -201,7 +201,7 @@ function Row({
         <button
           type="button"
           onClick={() => onOpen(c.tradeIds[0])}
-          className="mt-1 text-[10px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          className="mt-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
           data-testid={`cohort-${c.id}-open`}
         >
           open one

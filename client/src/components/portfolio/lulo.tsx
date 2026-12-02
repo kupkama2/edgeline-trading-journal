@@ -25,7 +25,7 @@ export function LuloSection() {
   return (
     <div className="space-y-3" data-testid="lulo-root">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">
+        <p className="min-w-0 flex-1 text-[12px] text-muted-foreground">
           Read {new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} from Lulo, for the Solana addresses followed on this page.
         </p>
         <Button size="sm" variant="outline" className="h-8" onClick={() => refresh.mutate()} disabled={refresh.isPending} data-testid="lulo-refresh">
@@ -52,25 +52,25 @@ export function LuloSection() {
           <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="lulo-stats">
             <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
               <div>
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">In Lulo</p>
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">In Lulo</p>
                 <p className="font-mono text-2xl font-bold" data-testid="lulo-value">
                   {fmtAmount(t.valueUsd, 2)}
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Interest earned</p>
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Interest earned</p>
                 <p className="font-mono text-lg font-bold leading-tight text-emerald-400" data-testid="lulo-interest">
                   +{fmtAmount(t.interestUsd, 2)}
                 </p>
-                <p className="font-mono text-[10px] text-muted-foreground">on {fmtAmount(t.depositedUsd, 2)} put in</p>
+                <p className="font-mono text-[11px] text-muted-foreground">on {fmtAmount(t.depositedUsd, 2)} put in</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Earning now</p>
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Earning now</p>
                 <p className="font-mono text-sm font-semibold" data-testid="lulo-rate">
                   {rate(d.rate)} a year
                 </p>
               </div>
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-[12px] text-muted-foreground">
                 {t.protectedUsd > 0 && (
                   <p>
                     Protected <span className="font-mono text-foreground">{fmtAmount(t.protectedUsd, 2)}</span> at {rate(d.rates.protected)}

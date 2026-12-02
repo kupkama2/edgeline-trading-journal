@@ -65,7 +65,7 @@ const VERDICT_TITLE: Record<Verdict, string> = {
 export function VerdictBadge({ verdict }: { verdict: Verdict }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium lowercase ${VERDICT_TONE[verdict]}`}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium lowercase ${VERDICT_TONE[verdict]}`}
       title={VERDICT_TITLE[verdict]}
       data-testid={`verdict-${verdict}`}
     >
@@ -282,7 +282,7 @@ export function ClosedTradeRowV2({
         {!t.tilt && (
           <button
             type="button"
-            className="rounded border border-border/60 px-1.5 py-1 font-mono text-[11px] sm:px-1 sm:py-0.5 sm:text-[10px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
+            className="rounded border border-border/60 px-1.5 py-1 font-mono text-[12px] sm:px-1 sm:py-0.5 sm:text-[11px] text-muted-foreground transition-colors hover:border-primary/50 hover:text-primary"
             onClick={(e) => {
               e.stopPropagation();
               const ids = tiltFromHere(all, t.id);
@@ -447,14 +447,14 @@ export function OpenTradeRowV2({
       </span>
       <span className="min-w-[3.25rem] shrink-0 font-mono text-sm font-semibold">{t.symbol}</span>
       <span
-        className="font-mono text-[11px] text-muted-foreground"
+        className="font-mono text-[12px] text-muted-foreground"
         data-testid={`row-v2-size-${t.id}`}
       >
         {maskIfQuote(t.sizeUnit, num(t.size))}
         {t.sizeUnit === "quote" ? " USD" : ""}
       </span>
       <span
-        className={`font-mono text-[11px] ${
+        className={`font-mono text-[12px] ${
           locked != null ? "text-emerald-400/90" : "text-muted-foreground"
         }`}
         title={
@@ -479,7 +479,7 @@ export function OpenTradeRowV2({
 
       {booked && (
         <span
-          className={`shrink-0 font-mono text-[11px] ${booked.booked >= 0 ? "text-emerald-400/90" : "text-loss/90"}`}
+          className={`shrink-0 font-mono text-[12px] ${booked.booked >= 0 ? "text-emerald-400/90" : "text-loss/90"}`}
           title={`${booked.partials} ${booked.partials === 1 ? "take" : "takes"} so far banked ${fmtMoney(booked.booked)}; ${Math.round(booked.leftPct)}% of the position is still on.`}
           data-testid={`row-v2-booked-${t.id}`}
         >
@@ -490,7 +490,7 @@ export function OpenTradeRowV2({
 
       {managed && (
         <span
-          className="shrink-0 rounded border border-emerald-500/30 px-1 text-[10px] text-emerald-400/90"
+          className="shrink-0 rounded border border-emerald-500/30 px-1 text-[11px] text-emerald-400/90"
           title={MANAGED_LABEL[managed].title}
           data-testid={`row-v2-managed-${t.id}`}
         >
@@ -499,12 +499,12 @@ export function OpenTradeRowV2({
       )}
 
       {standing?.crossedStop && (
-        <span className="text-[10px] text-loss" data-testid={`row-v2-crossed-${t.id}`}>
+        <span className="text-[11px] text-loss" data-testid={`row-v2-crossed-${t.id}`}>
           through the stop — still open?
         </span>
       )}
       {standing?.crossedTarget && !standing.crossedStop && (
-        <span className="text-[10px] text-emerald-400" data-testid={`row-v2-crossed-${t.id}`}>
+        <span className="text-[11px] text-emerald-400" data-testid={`row-v2-crossed-${t.id}`}>
           through the target — still open?
         </span>
       )}
@@ -513,7 +513,7 @@ export function OpenTradeRowV2({
           or off the archive. A live quote from its own book says nothing. */}
       {note?.badge && (
         <span
-          className="shrink-0 text-[10px] text-muted-foreground"
+          className="shrink-0 text-[11px] text-muted-foreground"
           title={note.title}
           data-testid={`v2-open-mark-note-${t.id}`}
         >
@@ -537,7 +537,7 @@ export function OpenTradeRowV2({
           type="button"
           variant="outline"
           size="sm"
-          className="h-8 px-2 text-[11px] sm:h-6 sm:px-1.5 sm:text-[10px]"
+          className="h-8 px-2 text-[12px] sm:h-6 sm:px-1.5 sm:text-[11px]"
           onClick={(e) => {
             e.stopPropagation();
             onTake();
@@ -554,7 +554,7 @@ export function OpenTradeRowV2({
           type="button"
           variant="outline"
           size="sm"
-          className="h-8 px-2 text-[11px] sm:h-6 sm:px-1.5 sm:text-[10px]"
+          className="h-8 px-2 text-[12px] sm:h-6 sm:px-1.5 sm:text-[11px]"
           onClick={(e) => {
             e.stopPropagation();
             onAdd();

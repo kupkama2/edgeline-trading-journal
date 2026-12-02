@@ -93,13 +93,13 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
           <span className="text-sm font-bold tracking-tight">Edgeline</span>
         </div>
 
-        <p className="mb-4 text-[11px] leading-snug text-muted-foreground">
+        <p className="mb-4 text-[12px] leading-snug text-muted-foreground">
           Your trading record is private to your account. Sign in to open it.
         </p>
 
         {denied && (
           <p
-            className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-[11px] leading-snug text-destructive"
+            className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-[12px] leading-snug text-destructive"
             data-testid="text-login-error"
           >
             That account can&apos;t open this journal. If it should be able to, it needs adding
@@ -126,8 +126,8 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
                 Look around the demo
               </a>
             </Button>
-            <p className="mt-2 text-center text-[10px] text-muted-foreground">A sample journal with a few months of trades. No account needed; nothing is saved.</p>
-            <p className="mt-1 text-center text-[10px]">
+            <p className="mt-2 text-center text-[11px] text-muted-foreground">A sample journal with a few months of trades. No account needed; nothing is saved.</p>
+            <p className="mt-1 text-center text-[11px]">
               <a href="/tour" className="text-muted-foreground underline underline-offset-2 hover:text-foreground" data-testid="link-login-tour">
                 Or take the two-minute tour
               </a>

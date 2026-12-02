@@ -1670,6 +1670,11 @@ export const candleStore = {
       ON CONFLICT (key) DO UPDATE SET until = EXCLUDED.until, body = EXCLUDED.body, body_gz = EXCLUDED.body_gz, written_at = EXCLUDED.written_at`;
   },
   /** Rows past their time, gone. */
+  /** How many windows are kept. */
+  async count(): Promise<number> {
+    const rows = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM candle_cache`;
+    return rows[0]?.n ?? 0;
+  },
   async prune(now = Date.now()): Promise<number> {
     const rows = await sql`DELETE FROM candle_cache WHERE until < ${now} RETURNING key`;
     return rows.length;

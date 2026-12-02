@@ -155,7 +155,7 @@ export default function TerminalPage() {
 function EnvBadge({ env }: { env: "live" | "testnet" }) {
   return (
     <span
-      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
+      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
         env === "testnet" ? "bg-amber-500/15 text-amber-500" : "bg-red-500/15 text-red-400"
       }`}
       data-testid="badge-terminal-env"
@@ -178,7 +178,7 @@ function HedgeModeBar({ account }: { account: string }) {
       <Button
         size="sm"
         variant="outline"
-        className="ml-auto h-7 text-[11px]"
+        className="ml-auto h-7 text-[12px]"
         disabled={enable.isPending}
         onClick={() =>
           enable
@@ -519,7 +519,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} tone={tk.fundingRate != null ? (tk.fundingRate >= 0 ? UP : DOWN) : ""} />
               </>
             )}
-            {!rule && rules.length > 0 && <span className="text-[11px] text-amber-500">not a perpetual on this host</span>}
+            {!rule && rules.length > 0 && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
           </div>
 
           {/* chart */}
@@ -532,7 +532,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     type="button"
                     onClick={() => setInterval_(f)}
                     aria-pressed={interval === f}
-                    className={`rounded px-2 py-0.5 font-mono text-[11px] leading-5 transition-colors ${interval === f ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    className={`rounded px-2 py-0.5 font-mono text-[12px] leading-5 transition-colors ${interval === f ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                     data-testid={`terminal-tf-${f}`}
                   >
                     {f}
@@ -540,20 +540,20 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 ))}
               </div>
               {live && (
-                <p className="ml-2 text-[11px] text-sky-400/90" data-testid="text-terminal-managing">
+                <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">
                   Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}
                   {live.ref.unprotected && live.t.status === "open" && <span className="ml-2 font-semibold text-[#F6465D]">No stop is resting on this position.</span>}
                 </p>
               )}
               {candlesQ.isError && (
-                <p className="ml-2 text-[11px] text-amber-500" data-testid="text-terminal-candles-error">
+                <p className="ml-2 text-[12px] text-amber-500" data-testid="text-terminal-candles-error">
                   The price feed did not answer for {interval}: {String((candlesQ.error as any)?.message ?? candlesQ.error).replace(/^\d+:\s*/, "").slice(0, 160)}
                 </p>
               )}
             </div>
             <div className="min-w-0 overflow-hidden p-1.5">
               {candles.length === 0 ? (
-                <p className="py-24 text-center text-[11px] text-muted-foreground" data-testid="text-terminal-no-candles">
+                <p className="py-24 text-center text-[12px] text-muted-foreground" data-testid="text-terminal-no-candles">
                   {candlesQ.isLoading ? "Loading the tape…" : rule ? "No candles." : "Pick a perpetual."}
                 </p>
               ) : (
@@ -583,12 +583,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             <div className="bg-card" data-testid="card-terminal-ticket">
               {/* margin mode · leverage · available */}
               <div className="flex items-center gap-2 border-b border-border/40 px-3 py-2">
-                <span className="rounded bg-secondary px-2 py-0.5 text-[11px] font-medium">Hedge</span>
-                <label className="flex items-center rounded bg-secondary px-2 py-0.5 text-[11px] font-medium">
+                <span className="rounded bg-secondary px-2 py-0.5 text-[12px] font-medium">Hedge</span>
+                <label className="flex items-center rounded bg-secondary px-2 py-0.5 text-[12px] font-medium">
                   <input value={leverage} onChange={(e) => setLeverage(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="w-6 bg-transparent text-right font-mono outline-none" data-testid="input-terminal-leverage" />
                   <span>×</span>
                 </label>
-                <span className="ml-auto font-mono text-[11px] text-muted-foreground">
+                <span className="ml-auto font-mono text-[12px] text-muted-foreground">
                   Avbl <span className="text-foreground">{free != null ? fmtAmount(free, 2) : "—"}</span> {quote}
                 </span>
               </div>
@@ -609,7 +609,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </div>
 
                 <Row label="Price" unit={quote} testId="input-terminal-entry" value={entry} onChange={setEntry} disabled={entryType === "market"} placeholder={entryType === "market" ? "Market" : ""}
-                  right={entryType === "limit" && last != null ? <button type="button" className="text-[11px] text-primary hover:underline" onClick={() => setEntry(String(last))}>Last</button> : undefined} />
+                  right={entryType === "limit" && last != null ? <button type="button" className="text-[12px] text-primary hover:underline" onClick={() => setEntry(String(last))}>Last</button> : undefined} />
                 <div className="grid grid-cols-2 gap-2">
                   <Row label="Stop loss" unit={quote} testId="input-terminal-stop" value={stop} onChange={setStop} tone={DOWN} />
                   <Row label="Take profit" unit={quote} testId="input-terminal-target" value={targets[0] ?? ""} onChange={(v) => setTargets((xs) => [v, ...xs.slice(1)])} tone={UP} />
@@ -621,7 +621,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ))}
                   </div>
                 )}
-                <div className="flex items-center gap-3 text-[11px]">
+                <div className="flex items-center gap-3 text-[12px]">
                   {targets.length < 3 && (
                     <button type="button" className="text-muted-foreground transition-colors hover:text-foreground" onClick={() => setTargets((xs) => [...xs, ""])} data-testid="button-terminal-add-target">
                       + another take profit
@@ -654,7 +654,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 {sizeMode === "risk" && (
                   <div className="flex gap-1">
                     {[25, 50, 100, 200].map((r) => (
-                      <button key={r} type="button" onClick={() => setRisk(String(r))} className={`flex-1 rounded border px-1 py-0.5 font-mono text-[10px] transition-colors ${risk === String(r) ? "border-primary/60 bg-secondary text-foreground" : "border-border/60 text-muted-foreground hover:text-foreground"}`} data-testid={`button-terminal-risk-${r}`}>
+                      <button key={r} type="button" onClick={() => setRisk(String(r))} className={`flex-1 rounded border px-1 py-0.5 font-mono text-[11px] transition-colors ${risk === String(r) ? "border-primary/60 bg-secondary text-foreground" : "border-border/60 text-muted-foreground hover:text-foreground"}`} data-testid={`button-terminal-risk-${r}`}>
                         ${r}
                       </button>
                     ))}
@@ -662,7 +662,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 )}
 
                 {sized && problems.length === 0 ? (
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[11px] text-muted-foreground" data-testid="text-terminal-sized">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[12px] text-muted-foreground" data-testid="text-terminal-sized">
                     <span>Size</span><span className="text-right text-foreground">{sized.qty} {rule?.baseAsset}</span>
                     <span>Notional</span><span className="text-right text-foreground">{fmtAmount(sized.notional, 2)}</span>
                     <span>Risk</span><span className={`text-right ${DOWN}`}>{fmtAmount(sized.riskDollars, 2)}</span>
@@ -673,7 +673,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     )}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-amber-500" data-testid="text-terminal-problems">
+                  <p className="text-[12px] text-amber-500" data-testid="text-terminal-problems">
                     {problems[0]}
                   </p>
                 )}
@@ -688,7 +688,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     Sell / Short
                   </Button>
                 </div>
-                <div className="grid grid-cols-2 gap-2 font-mono text-[10px] text-muted-foreground">
+                <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-muted-foreground">
                   <div className="flex justify-between"><span>Cost</span><span>{sizedLong && sizedLong.problems.length === 0 ? fmtAmount(sizedLong.margin, 2) : "—"}</span></div>
                   <div className="flex justify-between"><span>Cost</span><span>{sizedShort && sizedShort.problems.length === 0 ? fmtAmount(sizedShort.margin, 2) : "—"}</span></div>
                   <div className="flex justify-between"><span>Max</span><span>{maxQty("long") != null ? `${num(maxQty("long")!)} ${rule?.baseAsset ?? ""}` : "—"}</span></div>
@@ -744,7 +744,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           )}
           {env === "live" && (
             <label className="block space-y-1 pt-1">
-              <span className="block text-[10px] uppercase tracking-wider text-red-400">Real money — type SEND to confirm</span>
+              <span className="block text-[11px] uppercase tracking-wider text-red-400">Real money — type SEND to confirm</span>
               <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus spellCheck={false} autoComplete="off" className="h-8 font-mono text-sm uppercase" data-testid="input-terminal-type-send" />
             </label>
           )}
@@ -772,7 +772,7 @@ function AlertsBell() {
     <Button
       size="sm"
       variant="ghost"
-      className={`h-8 px-2 text-[11px] ${on ? "text-emerald-400" : "text-muted-foreground"}`}
+      className={`h-8 px-2 text-[12px] ${on ? "text-emerald-400" : "text-muted-foreground"}`}
       title={on ? "Desktop alerts on: you are told when an original stop or target is hit." : state === "denied" ? "Desktop alerts are blocked in this browser's site settings." : "Turn on desktop alerts for original stop/target hits"}
       disabled={state === "denied"}
       onClick={() => {
@@ -884,10 +884,10 @@ function ManagePanel({
       {/* ---- the position ---- */}
       <div className="border-b border-border/60 bg-gradient-to-b from-secondary/30 to-transparent px-3.5 pb-3 pt-3">
         <div className="flex items-center gap-2">
-          <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wider ${sideCls}`}>{long ? "LONG" : "SHORT"}</span>
+          <span className={`rounded px-1.5 py-0.5 text-[11px] font-bold tracking-wider ${sideCls}`}>{long ? "LONG" : "SHORT"}</span>
           <span className="font-mono text-sm font-semibold">{ref.symbol}</span>
-          {resting && <span className="rounded bg-secondary px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">resting</span>}
-          <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
+          {resting && <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] uppercase tracking-wider text-muted-foreground">resting</span>}
+          <span className="ml-auto flex items-center gap-1 text-[11px] text-muted-foreground">
             <button type="button" className="inline-flex items-center gap-0.5 transition-colors hover:text-foreground" onClick={() => navigate(`/trade/${t.id}`)} title="Open the trade's page" data-testid="link-manage-trade">
               #{t.id} <ExternalLink className="h-3 w-3" />
             </button>
@@ -904,19 +904,19 @@ function ManagePanel({
             ) : (
               <div className="font-mono text-2xl font-semibold leading-none text-muted-foreground">—</div>
             )}
-            <div className="mt-1.5 font-mono text-[11px] text-muted-foreground">
+            <div className="mt-1.5 font-mono text-[12px] text-muted-foreground">
               {num(held)} {rule?.baseAsset ?? ""} @ {num(entry)}
             </div>
           </div>
           {pos && !resting && (
-            <div className="grid grid-cols-3 gap-x-3 text-right font-mono text-[11px] tabular-nums" data-testid="text-manage-position">
-              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">mark</div>{num(pos.markPrice)}</div>
-              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">liq</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
-              <div><div className="text-[10px] uppercase tracking-wider text-muted-foreground">on for</div>{heldFor ?? "—"}</div>
+            <div className="grid grid-cols-3 gap-x-3 text-right font-mono text-[12px] tabular-nums" data-testid="text-manage-position">
+              <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">mark</div>{num(pos.markPrice)}</div>
+              <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">liq</div>{pos.liquidationPrice != null ? num(pos.liquidationPrice) : "—"}</div>
+              <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">on for</div>{heldFor ?? "—"}</div>
             </div>
           )}
         </div>
-        <p className="mt-2 font-mono text-[10px] text-muted-foreground/80">
+        <p className="mt-2 font-mono text-[11px] text-muted-foreground/80">
           idea · {num(ref.idea?.entry ?? t.entryPrice)} · stop {(ref.idea?.stop ?? t.initialStop) != null ? num((ref.idea?.stop ?? t.initialStop)!) : "—"} · target{" "}
           {(ref.idea?.targets[0] ?? t.initialTarget) != null ? num((ref.idea?.targets[0] ?? t.initialTarget)!) : "—"}
         </p>
@@ -947,7 +947,7 @@ function ManagePanel({
             <SectionLabel tone={currentStop == null && !waiting ? "text-red-400" : undefined}>
               Stop{currentStop == null ? (waiting ? " · on fill" : " · none resting") : br.stop ? "" : " · on fill"}
             </SectionLabel>
-            {!resting && pos && rNow != null && <span className="font-mono text-[10px] text-muted-foreground">{rNow >= 0 ? "+" : ""}{rNow.toFixed(2)}R now</span>}
+            {!resting && pos && rNow != null && <span className="font-mono text-[11px] text-muted-foreground">{rNow >= 0 ? "+" : ""}{rNow.toFixed(2)}R now</span>}
           </div>
           <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
             <Input value={stopIn} onChange={(e) => setStopIn(e.target.value)} inputMode="decimal" placeholder="stop price" className={`h-8 font-mono text-sm ${currentStop == null && !waiting ? "border-red-500/50" : ""}`} data-testid="input-manage-stop" />
@@ -996,22 +996,22 @@ function ManagePanel({
                     {arm.armed === `take-${f}` ? `Sell ${fmt(held * f)}?` : `${Math.round(f * 100)}%`}
                   </Button>
                 ))}
-                <Input value={takeQty} onChange={(e) => setTakeQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[11px]" data-testid="input-manage-take-qty" />
+                <Input value={takeQty} onChange={(e) => setTakeQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-take-qty" />
                 <Button size="sm" variant="outline" className={CHIP} disabled={busy || !pos || numOrNull(takeQty) == null}
                   onClick={() => run("Took profit", reduce.mutateAsync({ tradeId: t.id, qty: numOrNull(takeQty)! }), `${takeQty} off at market.`).then(() => setTakeQty(""))} data-testid="button-manage-take-qty">
                   at market
                 </Button>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Input value={takeAtQty} onChange={(e) => setTakeAtQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[11px]" data-testid="input-manage-take-at-qty" />
-                <Input value={takeAtPrice} onChange={(e) => setTakeAtPrice(e.target.value)} placeholder="at price" inputMode="decimal" className="h-7 w-24 font-mono text-[11px]" data-testid="input-manage-take-at-price" />
+                <Input value={takeAtQty} onChange={(e) => setTakeAtQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-take-at-qty" />
+                <Input value={takeAtPrice} onChange={(e) => setTakeAtPrice(e.target.value)} placeholder="at price" inputMode="decimal" className="h-7 w-24 font-mono text-[12px]" data-testid="input-manage-take-at-price" />
                 <Button size="sm" variant="outline" className={CHIP} disabled={busy || !pos || numOrNull(takeAtQty) == null || numOrNull(takeAtPrice) == null}
                   onClick={() => run("Take resting", takeAt.mutateAsync({ tradeId: t.id, qty: numOrNull(takeAtQty)!, price: numOrNull(takeAtPrice)! }), `${takeAtQty} off at ${takeAtPrice} when it gets there.`).then(() => { setTakeAtQty(""); setTakeAtPrice(""); })} data-testid="button-manage-take-at">
                   rest it
                 </Button>
               </div>
               {br.targets.filter((o) => !o.closePosition).length > 0 && (
-                <ul className="space-y-0.5 font-mono text-[10px] text-muted-foreground" data-testid="list-manage-takes">
+                <ul className="space-y-0.5 font-mono text-[11px] text-muted-foreground" data-testid="list-manage-takes">
                   {br.targets.filter((o) => !o.closePosition).map((o) => (
                     <li key={o.orderId} className="flex items-center gap-2">
                       <span className="h-1 w-1 rounded-full bg-emerald-400" />
@@ -1030,10 +1030,10 @@ function ManagePanel({
             <section className="space-y-1.5">
               <SectionLabel>Add size</SectionLabel>
               <div className="flex flex-wrap items-center gap-1.5">
-                <Input value={addQty} onChange={(e) => setAddQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[11px]" data-testid="input-manage-add-qty" />
+                <Input value={addQty} onChange={(e) => setAddQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-add-qty" />
                 <Segmented size="xs" value={addType} onChange={setAddType} ariaLabel="Add at" options={[{ id: "market", label: "market", testId: "button-manage-add-market" }, { id: "limit", label: "limit", testId: "button-manage-add-limit" }]} />
                 {addType === "limit" && (
-                  <Input value={addPrice} onChange={(e) => setAddPrice(e.target.value)} placeholder={last != null ? fmt(last) : "price"} inputMode="decimal" className="h-7 w-24 font-mono text-[11px]" data-testid="input-manage-add-price" />
+                  <Input value={addPrice} onChange={(e) => setAddPrice(e.target.value)} placeholder={last != null ? fmt(last) : "price"} inputMode="decimal" className="h-7 w-24 font-mono text-[12px]" data-testid="input-manage-add-price" />
                 )}
                 <Button size="sm" variant="outline" className={CHIP} disabled={busy || numOrNull(addQty) == null || (addType === "limit" && numOrNull(addPrice) == null)}
                   onClick={() => run("Added", add.mutateAsync({ tradeId: t.id, qty: numOrNull(addQty)!, price: addType === "limit" ? numOrNull(addPrice) : null }), addType === "limit" ? `${addQty} resting at ${addPrice}.` : `${addQty} more at market.`).then(() => setAddQty(""))} data-testid="button-manage-add">
@@ -1041,7 +1041,7 @@ function ManagePanel({
                 </Button>
               </div>
               {(ref.addOrderIds?.length ?? 0) > 0 && (
-                <p className="font-mono text-[10px] text-muted-foreground">
+                <p className="font-mono text-[11px] text-muted-foreground">
                   {(book?.orders ?? []).filter((o) => ref.addOrderIds!.includes(o.orderId)).map((o) => `${num(o.origQty)} resting at ${num(o.price ?? 0)}`).join(" · ") || `${ref.addOrderIds!.length} add${ref.addOrderIds!.length === 1 ? "" : "s"} filled`}
                 </p>
               )}
@@ -1060,7 +1060,7 @@ function ManagePanel({
         )}
 
         {mineLog.length > 0 && (
-          <ul className="space-y-0.5 border-t border-border/60 pt-2 font-mono text-[10px]" data-testid="list-manage-log">
+          <ul className="space-y-0.5 border-t border-border/60 pt-2 font-mono text-[11px]" data-testid="list-manage-log">
             {mineLog.map((l) => (
               <li key={l.id} className={`flex gap-2 truncate ${l.ok ? "text-muted-foreground/80" : "text-red-400"}`} title={l.response ?? ""}>
                 <span className="shrink-0 tabular-nums">{new Date(l.at).toLocaleTimeString(undefined, { hour: "2-digit", hourCycle: "h23", minute: "2-digit", second: "2-digit" })}</span>
@@ -1076,7 +1076,7 @@ function ManagePanel({
 
 /** One scale for every small action on the desk. */
 // Taller under the sm breakpoint: these send orders, and a thumb needs more than 28px to hit the right one.
-const CHIP = "h-9 sm:h-7 rounded-md border-border/60 bg-secondary/30 px-2.5 font-mono text-[11px] hover:bg-secondary/70 disabled:opacity-40";
+const CHIP = "h-9 sm:h-7 rounded-md border-border/60 bg-secondary/30 px-2.5 font-mono text-[12px] hover:bg-secondary/70 disabled:opacity-40";
 /** The look of a button that has been pressed once and will act on the second press. */
 const ARMED = "border-red-500/70 bg-red-500/15 text-red-300 hover:bg-red-500/25";
 
@@ -1105,7 +1105,7 @@ function useArm(ms = 3000) {
 }
 
 function SectionLabel({ children, tone }: { children: React.ReactNode; tone?: string }) {
-  return <span className={`block text-[10px] font-medium uppercase tracking-[0.12em] ${tone ?? "text-muted-foreground/80"}`}>{children}</span>;
+  return <span className={`block text-[11px] font-medium uppercase tracking-[0.12em] ${tone ?? "text-muted-foreground/80"}`}>{children}</span>;
 }
 
 
@@ -1119,14 +1119,14 @@ function PlanWatchLine({ t, ref_, mark }: { t: TradeWithTags; ref_: NonNullable<
   if (plan.verdict) {
     const stop = plan.verdict === "stop_first";
     return (
-      <p className={`mt-1 text-[11px] font-medium ${stop ? "text-red-400" : "text-emerald-400"}`} data-testid="text-manage-plan-hit">
+      <p className={`mt-1 text-[12px] font-medium ${stop ? "text-red-400" : "text-emerald-400"}`} data-testid="text-manage-plan-hit">
         Original {stop ? "stop" : "target"} hit{plan.at ? ` at ${hhmm(plan.at)}` : ""} — set and forget {plan.planR != null ? fmtR(plan.planR) : ""}
         {nowR != null && <span className="text-muted-foreground">; you are at {fmtR(nowR)}</span>}
       </p>
     );
   }
   return (
-    <p className="mt-1 text-[10px] text-muted-foreground/80" data-testid="text-manage-plan-watch">
+    <p className="mt-1 text-[11px] text-muted-foreground/80" data-testid="text-manage-plan-watch">
       {w ? "Neither original level reached yet" : "Watching the tape for the original levels"}
       {nowR != null && ` · ${fmtR(nowR)} now`}
     </p>
@@ -1154,8 +1154,8 @@ const DOWN = "text-[#F6465D]";
 function Tick({ k, v, tone = "" }: { k: string; v: string; tone?: string }) {
   return (
     <span className="flex flex-col leading-tight">
-      <span className="text-[10px] text-muted-foreground">{k}</span>
-      <span className={`font-mono text-[11px] tabular-nums ${tone}`}>{v}</span>
+      <span className="text-[11px] text-muted-foreground">{k}</span>
+      <span className={`font-mono text-[12px] tabular-nums ${tone}`}>{v}</span>
     </span>
   );
 }
@@ -1164,10 +1164,10 @@ function Tick({ k, v, tone = "" }: { k: string; v: string; tone?: string }) {
 function Row({ label, unit, value, onChange, disabled, placeholder, tone = "", right, testId }: { label: string; unit?: string; value: string; onChange: (v: string) => void; disabled?: boolean; placeholder?: string; tone?: string; right?: React.ReactNode; testId: string }) {
   return (
     <label className={`flex h-9 items-center gap-2 rounded-md border border-border/60 bg-secondary/20 px-2.5 focus-within:border-primary/60 ${disabled ? "opacity-70" : ""}`}>
-      <span className={`shrink-0 text-[11px] ${tone || "text-muted-foreground"}`}>{label}</span>
+      <span className={`shrink-0 text-[12px] ${tone || "text-muted-foreground"}`}>{label}</span>
       <input value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} placeholder={placeholder} inputMode="decimal" className="min-w-0 flex-1 bg-transparent text-right font-mono text-sm tabular-nums outline-none placeholder:text-muted-foreground/60" data-testid={testId} />
       {right}
-      {unit && <span className="shrink-0 text-[11px] text-muted-foreground">{unit}</span>}
+      {unit && <span className="shrink-0 text-[12px] text-muted-foreground">{unit}</span>}
     </label>
   );
 }
@@ -1199,13 +1199,13 @@ function BottomPanel({ account, mine, book, selectedId, onSelect }: { account: s
             {x.n > 0 && <span className="ml-1 text-muted-foreground">({x.n})</span>}
           </button>
         ))}
-        <span className="ml-auto text-[10px] text-muted-foreground">{account}</span>
+        <span className="ml-auto text-[11px] text-muted-foreground">{account}</span>
       </div>
       <div className="overflow-x-auto">
         {tab === "positions" && <PositionsTable account={account} mine={mine} book={book} selectedId={selectedId} onSelect={onSelect} unmanaged={unmanaged} />}
         {tab === "orders" && <OrdersTable account={account} mine={mine} orders={orders} />}
         {tab === "log" && (
-          <ul className="divide-y divide-border/30 px-3 py-1 font-mono text-[11px]" data-testid="list-terminal-log">
+          <ul className="divide-y divide-border/30 px-3 py-1 font-mono text-[12px]" data-testid="list-terminal-log">
             {log.length === 0 && <li className="py-3 text-center text-muted-foreground">Nothing yet.</li>}
             {log.slice(0, 40).map((l) => (
               <li key={l.id} className={`flex gap-3 py-1 ${l.ok ? "text-muted-foreground" : DOWN}`} title={l.response ?? ""}>
@@ -1222,8 +1222,8 @@ function BottomPanel({ account, mine, book, selectedId, onSelect }: { account: s
   );
 }
 
-const TH = "px-2 py-1.5 text-left text-[10px] font-medium text-muted-foreground whitespace-nowrap first:pl-3 last:pr-3";
-const TD = "px-2 py-2 font-mono text-[11px] tabular-nums whitespace-nowrap first:pl-3 last:pr-3";
+const TH = "px-2 py-1.5 text-left text-[11px] font-medium text-muted-foreground whitespace-nowrap first:pl-3 last:pr-3";
+const TD = "px-2 py-2 font-mono text-[12px] tabular-nums whitespace-nowrap first:pl-3 last:pr-3";
 
 function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }: { account: string; mine: Mine[]; book: ReturnType<typeof useTerminalBook>["data"]; selectedId: number | null; onSelect: (x: Mine) => void; unmanaged: VenuePositionRow[] }) {
   const { toast } = useToast();
@@ -1241,7 +1241,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
       .catch((err: any) => toast({ title: "Not done", description: said(err).slice(0, 200), variant: "destructive" }));
   const positions = book?.positions ?? [];
   const posFor = (symbol: string, side: "LONG" | "SHORT") => positions.find((p) => p.symbol === symbol && p.positionSide === side);
-  if (mine.length === 0 && unmanaged.length === 0) return <p className="px-3 py-6 text-center text-[11px] text-muted-foreground">No open positions.</p>;
+  if (mine.length === 0 && unmanaged.length === 0) return <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">No open positions.</p>;
   return (
     <table className="w-full min-w-[560px] border-collapse">
       <thead>
@@ -1286,8 +1286,8 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
               <td className={`${TD} border-l-2 ${long ? "border-l-[#0ECB81]" : "border-l-[#F6465D]"}`}>
                 <div className="flex items-center gap-2">
                   <span className="font-sans text-[12px] font-semibold">{ref.symbol}</span>
-                  <span className={`rounded px-1 py-px text-[9px] font-semibold ${long ? "bg-[#0ECB81]/15 text-[#0ECB81]" : "bg-[#F6465D]/15 text-[#F6465D]"}`}>{long ? "Long" : "Short"} {ref.leverage}x</span>
-                  {t.status === "pending" && <span className="rounded bg-secondary px-1 py-px text-[9px] uppercase tracking-wider text-muted-foreground">resting</span>}
+                  <span className={`rounded px-1 py-px text-[11px] font-semibold ${long ? "bg-[#0ECB81]/15 text-[#0ECB81]" : "bg-[#F6465D]/15 text-[#F6465D]"}`}>{long ? "Long" : "Short"} {ref.leverage}x</span>
+                  {t.status === "pending" && <span className="rounded bg-secondary px-1 py-px text-[11px] uppercase tracking-wider text-muted-foreground">resting</span>}
                 </div>
               </td>
               <td className={`${TD} ${long ? UP : DOWN}`}>{num(size)} {ref.symbol.replace(/USDT$|USDC$|BUSD$/, "")}</td>
@@ -1304,9 +1304,9 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                   <>
                     <div>
                       {fmtMoney(p.unrealized)}
-                      {roi != null && <span className="ml-1 text-[10px]">({roi >= 0 ? "+" : ""}{roi.toFixed(2)}%)</span>}
+                      {roi != null && <span className="ml-1 text-[11px]">({roi >= 0 ? "+" : ""}{roi.toFixed(2)}%)</span>}
                     </div>
-                    <div className={`text-[10px] ${rNow == null ? "text-muted-foreground" : rNow >= 0 ? UP : DOWN}`}>{fmtR(rNow)}</div>
+                    <div className={`text-[11px] ${rNow == null ? "text-muted-foreground" : rNow >= 0 ? UP : DOWN}`}>{fmtR(rNow)}</div>
                   </>
                 ) : t.status === "pending" ? (
                   <span className="text-muted-foreground">resting</span>
@@ -1318,7 +1318,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                 <div className={UP}>{br.targets.length ? br.targets.map((o) => num(o.stopPrice!)).join(" / ") : "—"}</div>
                 <div className={stopPx == null ? `${DOWN} font-semibold` : DOWN}>
                   {stopPx != null ? num(stopPx) : "no stop"}
-                  {waiting && <span className="ml-1 text-[9px] text-muted-foreground">on fill</span>}
+                  {waiting && <span className="ml-1 text-[11px] text-muted-foreground">on fill</span>}
                 </div>
               </td>
               <td className={`${TD} text-right`} onClick={(e) => e.stopPropagation()}>
@@ -1361,8 +1361,8 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
             <td className={`${TD} border-l-2 border-l-muted-foreground/40`}>
               <div className="flex items-center gap-2">
                 <span className="font-sans text-[12px] font-semibold text-foreground/80">{p.symbol}</span>
-                <span className="rounded bg-secondary px-1 py-px text-[9px]">{p.positionSide} {p.leverage || ""}{p.leverage ? "x" : ""}</span>
-                <span className="text-[10px]">not from this terminal</span>
+                <span className="rounded bg-secondary px-1 py-px text-[11px]">{p.positionSide} {p.leverage || ""}{p.leverage ? "x" : ""}</span>
+                <span className="text-[11px]">not from this terminal</span>
               </div>
             </td>
             <td className={TD}>{num(Math.abs(p.amt))}</td>
@@ -1412,7 +1412,7 @@ function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[];
     }
     return { trade: null, role: "not from this terminal" };
   };
-  if (orders.length === 0) return <p className="px-3 py-6 text-center text-[11px] text-muted-foreground">No open orders.</p>;
+  if (orders.length === 0) return <p className="px-3 py-6 text-center text-[12px] text-muted-foreground">No open orders.</p>;
   return (
     <table className="w-full min-w-[560px] border-collapse" data-testid="card-terminal-orders">
       <thead>
@@ -1438,14 +1438,14 @@ function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[];
                   <div>
                     <span className="font-sans text-[12px] font-semibold">{o.symbol}</span> <span className="text-muted-foreground">{o.positionSide}</span>
                   </div>
-                  <div className="text-[10px] text-muted-foreground">{o.time ? new Date(o.time).toLocaleString(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : ""}</div>
+                  <div className="text-[11px] text-muted-foreground">{o.time ? new Date(o.time).toLocaleString(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : ""}</div>
                 </td>
                 <td className={`${TD} text-muted-foreground`}>{o.type.replace(/_/g, " ").toLowerCase()}</td>
                 <td className={`${TD} ${o.side === "BUY" ? UP : DOWN}`}>{o.side === "BUY" ? "Buy" : "Sell"}</td>
                 <td className={TD}>{o.price != null ? num(o.price) : o.type.includes("MARKET") ? "Market" : "—"}</td>
                 <td className={TD}>{o.closePosition ? "All" : num(o.origQty)}</td>
                 <td className={TD}>{o.stopPrice != null ? `Mark ≤≥ ${num(o.stopPrice)}`.replace("≤≥", o.side === "SELL" ? (o.type.startsWith("TAKE") ? "≥" : "≤") : o.type.startsWith("TAKE") ? "≤" : "≥") : "—"}</td>
-                <td className={`${TD} text-[10px] ${r.trade == null ? "text-amber-500/90" : "text-muted-foreground"}`}>{r.trade != null ? `#${r.trade} · ${r.role}` : r.role}</td>
+                <td className={`${TD} text-[11px] ${r.trade == null ? "text-amber-500/90" : "text-muted-foreground"}`}>{r.trade != null ? `#${r.trade} · ${r.role}` : r.role}</td>
                 <td className={`${TD} text-right`}>
                   <button
                     type="button"

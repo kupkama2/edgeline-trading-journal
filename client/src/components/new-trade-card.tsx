@@ -1088,7 +1088,7 @@ export function NewTradeCard({
               value={(field.value as any) ?? ""}
             />
           </FormControl>
-          <FormMessage className="text-[10px]" />
+          <FormMessage className="text-[11px]" />
         </FormItem>
       )}
     />
@@ -1105,7 +1105,7 @@ export function NewTradeCard({
       name={name as any}
       render={({ field }) => (
         <FormItem className="space-y-1">
-          <FormLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
+          <FormLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
             {label}
           </FormLabel>
           <FormControl>
@@ -1119,7 +1119,7 @@ export function NewTradeCard({
               value={(field.value as any) ?? ""}
             />
           </FormControl>
-          <FormMessage className="text-[10px]" />
+          <FormMessage className="text-[11px]" />
         </FormItem>
       )}
     />
@@ -1163,7 +1163,7 @@ export function NewTradeCard({
           {/* A kept draft still says so however small the button is: it is the
               one thing you would be sorry to walk past. */}
           {!expanded && (!compact || hasDraft) && (
-            <span className="truncate text-[11px] text-muted-foreground" data-testid="text-entry-hint">
+            <span className="truncate text-[12px] text-muted-foreground" data-testid="text-entry-hint">
               {hasDraft
                 ? compact
                   ? "draft kept"
@@ -1178,13 +1178,13 @@ export function NewTradeCard({
           />
         </button>
         {!expanded && (
-          <kbd className="hidden shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:block">
+          <kbd className="hidden shrink-0 rounded border border-border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:block">
             ⌘V
           </kbd>
         )}
         <div className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 ${expanded ? "" : "hidden"}`}>
           {parsed && (
-            <Badge variant="secondary" className="text-[10px]" data-testid="badge-ai-prefill">
+            <Badge variant="secondary" className="text-[11px]" data-testid="badge-ai-prefill">
               AI pre-filled · verify
             </Badge>
           )}
@@ -1214,7 +1214,7 @@ export function NewTradeCard({
             type="button"
             size="sm"
             variant="ghost"
-            className={`h-7 gap-1.5 px-2 text-[11px] ${
+            className={`h-7 gap-1.5 px-2 text-[12px] ${
               tiltMode ? "bg-red-500/15 text-red-400 hover:text-red-400" : "text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => setTiltMode((t) => !t)}
@@ -1276,7 +1276,7 @@ export function NewTradeCard({
               name="symbol"
               render={({ field }) => (
                 <FormItem className="space-y-1">
-                  <FormLabel className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>
+                  <FormLabel className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>
                     Symbol
                   </FormLabel>
                   <FormControl>
@@ -1291,7 +1291,7 @@ export function NewTradeCard({
                       className="h-9 font-mono text-sm uppercase"
                     />
                   </FormControl>
-                  <FormMessage className="text-[10px]" />
+                  <FormMessage className="text-[11px]" />
                 </FormItem>
               )}
             />
@@ -1302,7 +1302,7 @@ export function NewTradeCard({
               render={({ field }) => (
                 <FormItem className="min-w-0 space-y-1">
                   <div className={`${LABEL_ROW} justify-between gap-2`}>
-                    <FormLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                    <FormLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
                       Direction
                     </FormLabel>
                     {/* Says WHY the buttons moved on their own. A control that
@@ -1311,7 +1311,7 @@ export function NewTradeCard({
                         the one field whose sign flips every R in the trade. */}
                     {!directionPicked && levelRead.implied && (
                       <span
-                        className="min-w-0 truncate text-[10px] uppercase tracking-wider text-muted-foreground"
+                        className="min-w-0 truncate text-[11px] uppercase tracking-wider text-muted-foreground"
                         title={`Read from your ${levelRead.from.join(" and ")}`}
                         data-testid="text-direction-auto"
                       >
@@ -1416,7 +1416,7 @@ export function NewTradeCard({
                     />
                   </FormControl>
                   )}
-                  <FormMessage className="text-[10px]" />
+                  <FormMessage className="text-[11px]" />
                 </FormItem>
               )}
             />
@@ -1425,7 +1425,7 @@ export function NewTradeCard({
               name="entryTime"
               render={({ field }) => (
                 <FormItem className="space-y-1">
-                  <FormLabel className="flex h-5 items-center text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <FormLabel className="flex h-5 items-center text-[11px] uppercase tracking-wider text-muted-foreground">
                     Entry time
                   </FormLabel>
                   <DateTime24
@@ -1439,7 +1439,7 @@ export function NewTradeCard({
             />
             {needsMultiplier && (
               <div className="space-y-1" data-testid="field-contract-multiplier">
-                <label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                <label className="text-[11px] uppercase tracking-wider text-muted-foreground">
                   Contract size
                 </label>
                 <Input
@@ -1452,7 +1452,7 @@ export function NewTradeCard({
                   className="h-9 font-mono text-sm"
                   data-testid="input-contract-multiplier"
                 />
-                <p className="text-[10px] leading-snug text-muted-foreground">
+                <p className="text-[11px] leading-snug text-muted-foreground">
                   What one contract holds — 0.01 for a nano Bitcoin. Saved with the trade
                   and reused for this symbol from now on.
                 </p>
@@ -1487,7 +1487,7 @@ export function NewTradeCard({
                       value={(field.value as any) ?? ""}
                     />
                   </FormControl>
-                  <FormMessage className="text-[10px]" />
+                  <FormMessage className="text-[11px]" />
                 </FormItem>
               )}
             />
@@ -1508,7 +1508,7 @@ export function NewTradeCard({
                         onClick={() => setExtraTps((x) => [...x, ""])}
                         title="Add another take-profit level"
                         data-testid="button-add-tp"
-                        className="rounded px-1 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                        className="rounded px-1 text-[12px] leading-none text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
                       >
                         +
                       </button>
@@ -1526,7 +1526,7 @@ export function NewTradeCard({
                       value={(field.value as any) ?? ""}
                     />
                   </FormControl>
-                  <FormMessage className="text-[10px]" />
+                  <FormMessage className="text-[11px]" />
                 </FormItem>
               )}
             />
@@ -1538,7 +1538,7 @@ export function NewTradeCard({
                     onClick={() => setExtraTps((x) => x.filter((_, j) => j !== i))}
                     title="Remove this level"
                     data-testid={`button-remove-tp-${i}`}
-                    className="rounded px-1 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                    className="rounded px-1 text-[12px] leading-none text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
                   >
                     ×
                   </button>
@@ -1561,8 +1561,8 @@ export function NewTradeCard({
                 row has left: what the figures above come to. Under the Size
                 field it broke the row's line; here it completes it. */}
             <div className="space-y-1" data-testid="field-position">
-              <div className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>Position</div>
-              <div className="flex h-9 min-w-0 flex-col justify-center overflow-hidden rounded-md border border-border/60 bg-secondary/20 px-3 font-mono text-[11px] leading-tight tabular-nums">
+              <div className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>Position</div>
+              <div className="flex h-9 min-w-0 flex-col justify-center overflow-hidden rounded-md border border-border/60 bg-secondary/20 px-3 font-mono text-[12px] leading-tight tabular-nums">
                 {sizeMode === "auto" ? (
                   sized ? (
                     <>
@@ -1571,9 +1571,9 @@ export function NewTradeCard({
                           ? `${sized.size} ${isFutures ? (sized.size === 1 ? "contract" : "contracts") : "units"}`
                           : fmtAmount(sized.size, 0)}
                       </span>
-                      {sized.sizeUnit === "base" && sized.size > 0 && isFutures && <span className="truncate text-[10px] text-muted-foreground">risks {fmtAmount(sized.actualRiskDollars, 0)}</span>}
+                      {sized.sizeUnit === "base" && sized.size > 0 && isFutures && <span className="truncate text-[11px] text-muted-foreground">risks {fmtAmount(sized.actualRiskDollars, 0)}</span>}
                       {sized.sizeUnit === "base" && sized.size === 0 && (
-                        <span className="truncate text-[10px] text-amber-500" data-testid="text-stop-too-far">
+                        <span className="truncate text-[11px] text-amber-500" data-testid="text-stop-too-far">
                           stop too far: 1 contract risks {fmtAmount(sized.perUnitRisk, 0)}
                         </span>
                       )}
@@ -1586,7 +1586,7 @@ export function NewTradeCard({
                     <span className="truncate" data-testid="text-derived-risk">
                       {sizeReadout ? (maskAmount() ?? sizeReadout.replace(/ at entry$/, "")) : `risk ${fmtAmount(preview.riskDollars, 0)}`}
                     </span>
-                    <span className="truncate text-[10px] text-muted-foreground">
+                    <span className="truncate text-[11px] text-muted-foreground">
                       {sizeReadout ? `risk ${fmtAmount(preview.riskDollars, 0)}` : ""}
                       {spec && <>{sizeReadout ? " · " : ""}{spec.label}</>}
                     </span>
@@ -1634,7 +1634,7 @@ export function NewTradeCard({
             */}
             {(levelConflict || directionMismatch) && (
               <div
-                className={`${narrow ? "col-span-2" : "col-span-2 sm:col-span-4"} flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-[11px] leading-snug text-amber-500`}
+                className={`${narrow ? "col-span-2" : "col-span-2 sm:col-span-4"} flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-[12px] leading-snug text-amber-500`}
                 data-testid="warning-direction"
               >
                 <Ban className="mt-px h-3 w-3 shrink-0" />
@@ -1654,7 +1654,7 @@ export function NewTradeCard({
               if (inside !== false) return null;
               return (
                 <div
-                  className={`${narrow ? "col-span-2" : "col-span-2 sm:col-span-4"} flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-[11px] text-amber-500`}
+                  className={`${narrow ? "col-span-2" : "col-span-2 sm:col-span-4"} flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-1.5 text-[12px] text-amber-500`}
                   data-testid="warning-session-window"
                 >
                   <Clock3 className="h-3 w-3 shrink-0" />
@@ -1671,7 +1671,7 @@ export function NewTradeCard({
             name="rationale"
             render={({ field }) => (
               <FormItem className="space-y-1">
-                <FormLabel className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>
+                <FormLabel className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>
                   Note
                 </FormLabel>
                 <FormControl>
@@ -1695,19 +1695,19 @@ export function NewTradeCard({
           <div className={`grid gap-3 ${narrow ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"}`}>
             {styles.length > 0 && (
               <div className="min-w-0 space-y-1" data-testid="section-style-picker">
-                <p className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>Style</p>
+                <p className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>Style</p>
                 <StylePicker styles={styles} value={styleId} onChange={(id) => id != null && setPickedStyleId(id)} size="h-9 w-full" />
               </div>
             )}
             <div className="min-w-0 space-y-1" data-testid="section-account-picker">
-              <p className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>Account</p>
+              <p className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>Account</p>
               <AccountPicker value={account} onChange={setAccount} known={knownAccounts} size="h-9 w-full" />
             </div>
             {/* Whose call it was. Usually said in the note and pulled out
                 from there; the picker is one click away for when the name
                 is not one the journal knows yet. */}
             <div className="min-w-0 space-y-1" data-testid="section-source-picker">
-              <p className={`${LABEL_ROW} text-[10px] uppercase tracking-wider text-muted-foreground`}>Source</p>
+              <p className={`${LABEL_ROW} text-[11px] uppercase tracking-wider text-muted-foreground`}>Source</p>
               {showSource || source.trim() ? (
                 <AccountPicker
                   value={source}
@@ -1740,7 +1740,7 @@ export function NewTradeCard({
             <div className="space-y-3" data-testid="section-exit-fields">
               <div className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <p className="text-[11px] font-semibold text-emerald-400">
+                <p className="text-[12px] font-semibold text-emerald-400">
                   {autoClosed
                     ? "Exit detected in the screenshot — logging as a closed trade"
                     : "Logging a completed trade"}
@@ -1817,7 +1817,7 @@ export function NewTradeCard({
             const earned = parts.filter((p) => p.on).reduce((a, p) => a + p.pts, 0);
             if (asTilt) {
               return (
-                <span className="font-mono text-[10px] text-muted-foreground" data-testid="meter-entry-xp">
+                <span className="font-mono text-[11px] text-muted-foreground" data-testid="meter-entry-xp">
                   This entry: <span className="font-semibold text-foreground">+0 XP</span> — a tilt
                   trade is outside the score.
                 </span>
@@ -1828,13 +1828,13 @@ export function NewTradeCard({
                 className="flex flex-wrap items-center gap-1.5"
                 data-testid="meter-entry-xp"
               >
-                <span className="font-mono text-[10px] text-muted-foreground">
+                <span className="font-mono text-[11px] text-muted-foreground">
                   This entry: <span className="font-semibold text-foreground">+{earned} XP</span>
                 </span>
                 {parts.map((part) => (
                   <span
                     key={part.label}
-                    className={`rounded-full border px-1.5 py-0.5 text-[9px] transition-colors duration-300 ${
+                    className={`rounded-full border px-1.5 py-0.5 text-[11px] transition-colors duration-300 ${
                       part.on
                         ? "border-primary/50 bg-primary/10 text-primary"
                         : "border-border/60 text-muted-foreground/50"
@@ -1854,7 +1854,7 @@ export function NewTradeCard({
               plan word is typed — and under a lock, whatever is typed. */}
           {(tiltSigns.length > 0 || tiltStrict || tiltGuard.locked || tiltMode) && (
             <div
-              className={`space-y-2 rounded-md border px-3 py-2.5 text-[11px] leading-snug ${
+              className={`space-y-2 rounded-md border px-3 py-2.5 text-[12px] leading-snug ${
                 tiltGuard.locked
                   ? "border-destructive/60 bg-destructive/10 text-destructive"
                   : asTilt
@@ -1895,7 +1895,7 @@ export function NewTradeCard({
                   <Input
                     value={planWord}
                     onChange={(e) => setPlanWord(e.target.value)}
-                    className="h-7 w-28 font-mono text-[11px] uppercase"
+                    className="h-7 w-28 font-mono text-[12px] uppercase"
                     placeholder={PLAN_WORD}
                     data-testid="input-plan-word"
                   />
@@ -1935,7 +1935,7 @@ export function NewTradeCard({
             </Button>
             {preview && (
               <div
-                className="flex items-center gap-3 font-mono text-[11px] text-muted-foreground"
+                className="flex items-center gap-3 font-mono text-[12px] text-muted-foreground"
                 data-testid="text-risk-preview"
               >
                 {/*
@@ -1999,7 +1999,7 @@ export function NewTradeCard({
 
           {guard.locked && guard.demon && (
             <p
-              className="flex items-start gap-1.5 rounded-md border border-destructive/50 bg-destructive/10 px-2.5 py-2 text-[11px] font-semibold leading-snug text-destructive"
+              className="flex items-start gap-1.5 rounded-md border border-destructive/50 bg-destructive/10 px-2.5 py-2 text-[12px] font-semibold leading-snug text-destructive"
               data-testid="text-new-trade-locked"
             >
               <Ban className="mt-px h-3.5 w-3.5 shrink-0" />

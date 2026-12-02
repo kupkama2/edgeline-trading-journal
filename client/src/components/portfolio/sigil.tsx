@@ -33,7 +33,7 @@ const dayGap = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`
 /** A day's record as lines: the same report an upload answers with. */
 function ReportLines({ lines }: { lines: string[] }) {
   return (
-    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed" data-testid="sigil-report">
+    <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed" data-testid="sigil-report">
       {lines.map((l, i) => (
         <span key={i} className={i === 0 ? "font-semibold text-foreground" : /^(ADDED)/.test(l) ? "text-emerald-400" : /^(REMOVED)/.test(l) ? "text-red-400" : /^(RESIZED)/.test(l) ? "text-amber-400" : "text-muted-foreground"}>
           {l}
@@ -52,12 +52,12 @@ function ChangeCard({ change, previousValue, recent }: { change: SigilChange; pr
     <>
       <ReportLines lines={lines.slice(1)} />
       {change.notes?.map((n, i) => (
-        <p key={i} className="mt-1 text-[11px] text-muted-foreground">
+        <p key={i} className="mt-1 text-[12px] text-muted-foreground">
           Note: {n}
         </p>
       ))}
       {change.aiRead && (
-        <p className="mt-1.5 rounded border border-border/60 bg-secondary/40 px-2 py-1 text-[11px]" data-testid="sigil-ai-read">
+        <p className="mt-1.5 rounded border border-border/60 bg-secondary/40 px-2 py-1 text-[12px]" data-testid="sigil-ai-read">
           <span className="font-semibold">AI reading, not a fact: </span>
           {change.aiRead}
         </p>
@@ -70,7 +70,7 @@ function ChangeCard({ change, previousValue, recent }: { change: SigilChange; pr
       <summary className="flex cursor-pointer items-center gap-2 text-xs">
         <span className="font-mono font-semibold">{change.date}</span>
         <span className={n ? "text-foreground" : "text-muted-foreground"}>{change.status === "baseline" ? "first snapshot" : n ? `${n} change${n === 1 ? "" : "s"}` : change.dust.length ? "dust only" : "quiet day"}</span>
-        <span className="ml-auto font-mono text-[11px] text-muted-foreground">{fmtAmount(change.portfolioValueUsd, 0)}</span>
+        <span className="ml-auto font-mono text-[12px] text-muted-foreground">{fmtAmount(change.portfolioValueUsd, 0)}</span>
       </summary>
       <div className="mt-1.5">{body}</div>
     </details>
@@ -184,7 +184,7 @@ function Holdings({ positions, assets, lists, enrich, segment, eco, setSegment, 
   return (
     <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="sigil-holdings">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">
           Holdings <span className="font-normal normal-case tracking-normal">· {rows.length} of {positions.length}</span>
         </p>
         <Input className="ml-auto h-8 w-36 text-xs sm:w-48" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} data-testid="sigil-search" />
@@ -204,7 +204,7 @@ function Holdings({ positions, assets, lists, enrich, segment, eco, setSegment, 
       <div className="overflow-x-auto">
         <table className="w-full text-xs" data-testid="sigil-table">
           <thead>
-            <tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+            <tr className="border-b border-border text-left text-[11px] uppercase tracking-wide text-muted-foreground">
               {th("name", "Asset")}
               {th("amount", "Amount", "hidden text-right md:table-cell")}
               {th("priceUsd", "Price", "hidden text-right sm:table-cell")}
@@ -233,15 +233,15 @@ function Holdings({ positions, assets, lists, enrich, segment, eco, setSegment, 
                       ) : (
                         <span className="font-medium">{p.name}</span>
                       )}
-                      <span className="font-mono text-[10px] text-muted-foreground">{p.symbol}</span>
-                      {isUnverified(a) && <span className="rounded border border-amber-500/50 px-1 text-[9px] uppercase text-amber-500" title="Its identity is not confirmed">unverified</span>}
+                      <span className="font-mono text-[11px] text-muted-foreground">{p.symbol}</span>
+                      {isUnverified(a) && <span className="rounded border border-amber-500/50 px-1 text-[11px] uppercase text-amber-500" title="Its identity is not confirmed">unverified</span>}
                       {busy && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
                     </span>
                     {/* On a phone the columns that do not fit are a line under the name. */}
-                    <span className="block text-[10px] text-muted-foreground lg:hidden">
+                    <span className="block text-[11px] text-muted-foreground lg:hidden">
                       {segmentOf(a)} · {ecoOf(a)}
                     </span>
-                    {a?.note && <span className="block text-[10px] text-amber-500/90">{a.note}</span>}
+                    {a?.note && <span className="block text-[11px] text-amber-500/90">{a.note}</span>}
                   </td>
                   <td className="hidden px-1.5 py-1.5 text-right font-mono md:table-cell">{qty(p.amount)}</td>
                   <td className="hidden px-1.5 py-1.5 text-right font-mono sm:table-cell">{price(p.priceUsd)}</td>
@@ -258,7 +258,7 @@ function Holdings({ positions, assets, lists, enrich, segment, eco, setSegment, 
                       {ecoOf(a)}
                     </button>
                   </td>
-                  <td className="hidden max-w-xs px-1.5 py-1.5 text-[11px] text-muted-foreground xl:table-cell">{a?.tldr ?? ""}</td>
+                  <td className="hidden max-w-xs px-1.5 py-1.5 text-[12px] text-muted-foreground xl:table-cell">{a?.tldr ?? ""}</td>
                   <td className="whitespace-nowrap px-0.5 py-1 text-right">
                     <button type="button" className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground" title="Edit segment, ecosystem, link and note" onClick={() => setEditing(p)} data-testid={`sigil-edit-${p.symbol}`}>
                       <Pencil className="h-3 w-3" />
@@ -301,16 +301,16 @@ export function SigilMoney({ followingHref }: { followingHref: string }) {
         {latest ? (
           <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
             <div>
-              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Sigil Core</p>
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Sigil Core</p>
               <p className="font-mono text-2xl font-bold" data-testid="sigil-money-value">
                 {fmtAmount(latest.portfolioValueUsd, 0)}
               </p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Since entry, in at {fmtAmount(entry, 0)}</p>
+              <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Since entry, in at {fmtAmount(entry, 0)}</p>
               <p className={`font-mono text-lg font-bold leading-tight ${tone(since)}`}>{`${since! >= 0 ? "+" : "−"}${fmtAmount(Math.abs(since!), 0)} (${pct(entry > 0 ? (since! / entry) * 100 : null, 1)})`}</p>
             </div>
-            <p className="ml-auto text-right text-[11px] text-muted-foreground">
+            <p className="ml-auto text-right text-[12px] text-muted-foreground">
               As of {latest.day}
               <a href={followingHref} className="mt-0.5 block text-sky-400 underline-offset-2 hover:underline" data-testid="link-sigil-following">
                 What it is buying and selling →
@@ -420,8 +420,8 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
           {busy ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <Upload className="mr-1.5 h-3.5 w-3.5" />}
           Upload today's export
         </Button>
-        <p className="order-last min-w-0 basis-full text-[11px] text-muted-foreground sm:order-none sm:flex-1 sm:basis-0">{over ? "Drop it anywhere." : "Drop Crypkit_portfolio-table_….csv anywhere on this page, or pick it. Sending the same day twice replaces that day."}</p>
-        <button type="button" className="text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => seedInput.current?.click()} data-testid="sigil-seed-pick">
+        <p className="order-last min-w-0 basis-full text-[12px] text-muted-foreground sm:order-none sm:flex-1 sm:basis-0">{over ? "Drop it anywhere." : "Drop Crypkit_portfolio-table_….csv anywhere on this page, or pick it. Sending the same day twice replaces that day."}</p>
+        <button type="button" className="text-[12px] text-muted-foreground underline underline-offset-2 hover:text-foreground" onClick={() => seedInput.current?.click()} data-testid="sigil-seed-pick">
           Load a seed pack (.zip)
         </button>
         {/* text/csv and the extension both: a phone's file picker greys out a .csv it has no type for. */}
@@ -472,10 +472,10 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
     <li key={`${s.symbol}-${s.steps[0].date}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1" data-testid={`sigil-streak-${s.symbol}`}>
       <span className={`inline-flex items-center gap-1 font-semibold ${s.direction === "up" ? "text-emerald-400" : "text-red-400"}`}>
         {s.direction === "up" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
-        {s.name} <span className="font-mono text-[10px] font-normal text-muted-foreground">{s.symbol}</span>
+        {s.name} <span className="font-mono text-[11px] font-normal text-muted-foreground">{s.symbol}</span>
       </span>
-      <span className="font-mono text-[11px]">{s.steps.map((x) => (x.pct === 100 && s.from === 0 && x === s.steps[0] ? "opened" : x.pct === -100 ? "closed" : pct(x.pct))).join(", ")}</span>
-      <span className="text-[11px] text-muted-foreground">
+      <span className="font-mono text-[12px]">{s.steps.map((x) => (x.pct === 100 && s.from === 0 && x === s.steps[0] ? "opened" : x.pct === -100 ? "closed" : pct(x.pct))).join(", ")}</span>
+      <span className="text-[12px] text-muted-foreground">
         over {s.steps.length} updates ({s.steps[0].date.slice(5)} to {s.steps[s.steps.length - 1].date.slice(5)}){s.from > 0 && !s.ended ? `, ${pct(s.totalPct)} in all` : ""}
       </span>
     </li>
@@ -488,13 +488,13 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="sigil-stats">
         <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Portfolio value</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Portfolio value</p>
             <p className="font-mono text-2xl font-bold" data-testid="sigil-value">
               {fmtAmount(latest.portfolioValueUsd, 0)}
             </p>
           </div>
           <div>
-            <p className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+            <p className="flex items-center gap-1 text-[11px] uppercase tracking-wide text-muted-foreground">
               Since entry
               <button type="button" className="rounded p-0.5 hover:bg-secondary hover:text-foreground" title="Change the entry amount" onClick={() => (setEntryDraft(String(entry)), setEditingEntry(true))} data-testid="sigil-entry-edit">
                 <Pencil className="h-2.5 w-2.5" />
@@ -517,25 +517,25 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
                 {`${sinceEntry >= 0 ? "+" : "−"}${fmtAmount(Math.abs(sinceEntry), 0)} (${pct(sinceEntryPct, 1)})`}
               </p>
             )}
-            <p className="font-mono text-[10px] text-muted-foreground">
+            <p className="font-mono text-[11px] text-muted-foreground">
               in at {fmtAmount(entry, 0)}
               {d!.entryUsd == null && " · assumed, set yours with the pencil"}
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Since {prev ? prev.day.slice(5) : "—"}</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Since {prev ? prev.day.slice(5) : "—"}</p>
             <p className={`font-mono text-sm font-semibold ${tone(delta)}`} data-testid="sigil-delta">
               {delta == null ? "—" : `${delta >= 0 ? "+" : "−"}${fmtAmount(Math.abs(delta), 0)} (${pct(deltaPct, 2)})`}
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Positions</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Positions</p>
             <p className="font-mono text-sm font-semibold">{latest.positionCount}</p>
           </div>
           <div className="ml-auto text-right">
-            <p className="font-mono text-[11px] text-muted-foreground">Snapshot {new Date(latest.capturedAt).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
+            <p className="font-mono text-[12px] text-muted-foreground">Snapshot {new Date(latest.capturedAt).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
             {age > 1 && (
-              <p className="mt-0.5 inline-flex items-center gap-1 rounded border border-amber-500/50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-500" data-testid="sigil-stale">
+              <p className="mt-0.5 inline-flex items-center gap-1 rounded border border-amber-500/50 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-amber-500" data-testid="sigil-stale">
                 <AlertTriangle className="h-3 w-3" />
                 {age} days old
               </p>
@@ -547,7 +547,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
       {/* Sigil Stable: the owner's own figure, typed when they update it, beside the fund read from the file. */}
       {withStable && <TypedPositions group="sigil" suggest="Sigil Stable" testId="sigil-stable" blurb="Sigil Stable: your own figure, typed whenever you update it. Sigil Core above comes from the uploaded file." />}
       {stable.length > 0 && (
-        <p className="px-1 font-mono text-[11px] text-muted-foreground" data-testid="sigil-combined">
+        <p className="px-1 font-mono text-[12px] text-muted-foreground" data-testid="sigil-combined">
           Core and Stable together: <span className="text-foreground">{fmtAmount(latest.portfolioValueUsd + stableValue, 0)}</span>
           {combinedEntry != null && (
             <span className={`ml-2 ${tone(latest.portfolioValueUsd + stableValue - combinedEntry)}`}>
@@ -580,10 +580,10 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
       {/* What the latest upload found: the thing the page is opened for. */}
       {rundown && !report && (
         <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="sigil-rundown">
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Latest rundown</p>
+          <p className="mb-1 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Latest rundown</p>
           <ReportLines lines={rundown} />
           {d!.changes[0]?.aiRead && (
-            <p className="mt-1.5 rounded border border-border/60 bg-secondary/40 px-2 py-1 text-[11px]">
+            <p className="mt-1.5 rounded border border-border/60 bg-secondary/40 px-2 py-1 text-[12px]">
               <span className="font-semibold">AI reading, not a fact: </span>
               {d!.changes[0].aiRead}
             </p>
@@ -601,12 +601,12 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
 
       <Section id="streaks" title="Positioning streaks" hint={live.length ? `${live.length} running` : "none running"} defaultOpen={false}>
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="sigil-streaks">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Positioning streaks</p>
-        <p className="mb-1 text-[11px] text-muted-foreground">Names sized the same way on two or more updates in a row, by amount held.</p>
+        <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Positioning streaks</p>
+        <p className="mb-1 text-[12px] text-muted-foreground">Names sized the same way on two or more updates in a row, by amount held.</p>
         {live.length ? <ul className="divide-y divide-border/40 text-xs">{live.map(streakLine)}</ul> : <p className="py-1 text-xs text-muted-foreground">No streak is running as of the latest update.</p>}
         {past.length > 0 && (
           <div className="mt-2" data-testid="sigil-streaks-ended">
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Recently ended</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Recently ended</p>
             <ul className="divide-y divide-border/40 text-xs opacity-85">{past.map(streakLine)}</ul>
           </div>
         )}
@@ -616,7 +616,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
       <Section id="movers" title="Movers and allocation" hint="the day's biggest moves, and value by segment and ecosystem" defaultOpen={false}>
       <div className="grid gap-3 lg:grid-cols-2">
         <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="sigil-movers">
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Movers, 24h</p>
+          <p className="mb-1.5 text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Movers, 24h</p>
           {(["up", "down"] as const).map((k) => (
             <p key={k} className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
               <span className="w-10 text-muted-foreground">{k === "up" ? "Up" : "Down"}</span>
@@ -633,8 +633,8 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
           ))}
           {(["bySegment", "byEco"] as const).map((k) => (
             <div key={k} className="mt-2">
-              <p className="mb-0.5 text-[10px] uppercase tracking-wide text-muted-foreground">{k === "bySegment" ? "By segment, weighted by value" : "By ecosystem, weighted by value"}</p>
-              <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+              <p className="mb-0.5 text-[11px] uppercase tracking-wide text-muted-foreground">{k === "bySegment" ? "By segment, weighted by value" : "By ecosystem, weighted by value"}</p>
+              <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px]">
                 {derived[k]
                   .filter((g) => g.roi24h != null)
                   .slice(0, 10)
@@ -656,7 +656,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
 
       <Section id="holdings" title="Holdings" hint={`${latest.positionCount} positions${derived.uncategorized ? `, ${derived.uncategorized} uncategorized` : ""}`} defaultOpen={false}>
       {(derived.uncategorized > 0 || d!.enrich.error) && (
-        <p className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-amber-500" data-testid="sigil-uncategorized">
+        <p className="mb-2 flex flex-wrap items-center gap-2 text-[12px] text-amber-500" data-testid="sigil-uncategorized">
           {derived.uncategorized > 0 && (
             <button type="button" className="underline underline-offset-2" onClick={() => (setSegment("Uncategorized"), setEco(null))}>
               {derived.uncategorized} holding{derived.uncategorized === 1 ? " is" : "s are"} uncategorized

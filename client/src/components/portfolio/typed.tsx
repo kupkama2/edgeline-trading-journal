@@ -76,21 +76,21 @@ function Row({ p }: { p: TypedPosition }) {
             </p>
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Since entry</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Since entry</p>
             <p className={`font-mono text-sm font-semibold ${since == null ? "text-muted-foreground" : tone(since)}`} data-testid={`typed-since-${p.id}`}>
               {since == null ? (p.entryUsd ? "—" : "set an entry") : `${since >= 0 ? "+" : "−"}${fmtAmount(Math.abs(since), 0)} (${pct((last!.valueUsd / p.entryUsd! - 1) * 100)})`}
             </p>
-            {p.entryUsd != null && <p className="font-mono text-[10px] text-muted-foreground">in at {fmtAmount(p.entryUsd, 0)}</p>}
+            {p.entryUsd != null && <p className="font-mono text-[11px] text-muted-foreground">in at {fmtAmount(p.entryUsd, 0)}</p>}
           </div>
           <div>
-            <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Last typed</p>
-            <p className="font-mono text-[11px]">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Last typed</p>
+            <p className="font-mono text-[12px]">
               {last ? last.date : "never"}
               {before && last && <span className={`ml-1.5 ${tone(last.valueUsd - before.valueUsd)}`}>{pct((last.valueUsd / before.valueUsd - 1) * 100)} on {before.date.slice(5)}</span>}
             </p>
             {/* Typed by hand, so it is only as fresh as the last time: the age is always in view. */}
             {age != null && age > 0 && (
-              <p className={`text-[10px] ${age > 8 ? "inline-flex items-center gap-1 font-semibold uppercase text-amber-500" : "text-muted-foreground"}`} data-testid={`typed-stale-${p.id}`}>
+              <p className={`text-[11px] ${age > 8 ? "inline-flex items-center gap-1 font-semibold uppercase text-amber-500" : "text-muted-foreground"}`} data-testid={`typed-stale-${p.id}`}>
                 {age > 8 && <AlertTriangle className="h-3 w-3" />}
                 {age} {age === 1 ? "day" : "days"} old
               </p>
@@ -124,9 +124,9 @@ export function TypedPositions({ group = null, blurb, suggest = "", testId = "ty
   return (
     <Card className="border-card-border bg-card p-3 sm:p-4" data-testid={testId}>
       <div className="flex items-center justify-between gap-2">
-        <p className="min-w-0 text-[11px] text-muted-foreground">{blurb ?? "A name, what went in, and a value you type when you have one. Counted in the total above."}</p>
+        <p className="min-w-0 text-[12px] text-muted-foreground">{blurb ?? "A name, what went in, and a value you type when you have one. Counted in the total above."}</p>
         {!adding && (
-          <button type="button" className="inline-flex items-center gap-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => setAdding(true)} data-testid="typed-add">
+          <button type="button" className="inline-flex items-center gap-1 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={() => setAdding(true)} data-testid="typed-add">
             <Plus className="h-3 w-3" /> {group === "sigil" && list.length === 0 ? `Add ${suggest || "a position"}` : "Add a position"}
           </button>
         )}

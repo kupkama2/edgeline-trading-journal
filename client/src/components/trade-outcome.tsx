@@ -34,7 +34,7 @@ import { LevelLabel, PathBands } from "@/components/levels";
 import { LogOut } from "lucide-react";
 import { aftermathWindowMs } from "@shared/aftermath";
 
-const LABEL = "text-[10px] uppercase tracking-wider text-muted-foreground";
+const LABEL = "text-[11px] uppercase tracking-wider text-muted-foreground";
 
 /** "2 hours", "3 days" — how long a trade's aftermath window runs. */
 
@@ -329,7 +329,7 @@ export function TradeOutcomeFields(p: OutcomeFieldsProps) {
                         key={c.label}
                         type="button"
                         onClick={() => p.setFees(String(c.amount))}
-                        className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                        className="rounded-full border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
                         data-testid={`chip-${p.testPrefix}-fee-${c.label}`}
                       >
                         {c.label}
@@ -391,7 +391,7 @@ export function TradeOutcomeFields(p: OutcomeFieldsProps) {
         )}
         {stopRead && (
           <p
-            className={`text-[11px] leading-snug ${
+            className={`text-[12px] leading-snug ${
               stopRead.tone === "good" ? "text-emerald-500" : stopRead.tone === "bad" ? "text-amber-500" : "text-muted-foreground"
             }`}
             data-testid={`text-${p.testPrefix}-stop-read`}
@@ -400,7 +400,7 @@ export function TradeOutcomeFields(p: OutcomeFieldsProps) {
           </p>
         )}
         {p.autoPath && priced && (
-          <p className="text-[10px] text-muted-foreground" data-testid={`text-${p.testPrefix}-auto-path`}>
+          <p className="text-[11px] text-muted-foreground" data-testid={`text-${p.testPrefix}-auto-path`}>
             Blank path prices are filled from the market
             {p.entryTime
               ? ` — the after-exit pair about ${fmtWindow(aftermathWindowMs({ entryTime: p.entryTime, exitTime: p.exitTime }))} after the exit.`

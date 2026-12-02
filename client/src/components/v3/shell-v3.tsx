@@ -23,7 +23,7 @@ import { activeHref, placesFor, type Place, type PlaceGroup } from "@/components
 const key = (k: string) => (k === "," ? "," : k.toUpperCase());
 
 function Kbd({ children }: { children: React.ReactNode }) {
-  return <kbd className="rounded border border-border/80 px-1 font-mono text-[10px] leading-4 text-muted-foreground">{children}</kbd>;
+  return <kbd className="rounded border border-border/80 px-1 font-mono text-[11px] leading-4 text-muted-foreground">{children}</kbd>;
 }
 
 function PlaceLink({ p, active, onGo }: { p: Place; active: boolean; onGo?: () => void }) {
@@ -33,7 +33,7 @@ function PlaceLink({ p, active, onGo }: { p: Place; active: boolean; onGo?: () =
       <p.icon className="h-4 w-4 shrink-0" />
       <span className="min-w-0 flex-1 truncate">{p.label}</span>
       {p.external && <ArrowUpRight className="h-3 w-3 opacity-60" />}
-      <span className="hidden font-mono text-[10px] text-muted-foreground/80 lg:inline">G {key(p.key)}</span>
+      <span className="hidden font-mono text-[11px] text-muted-foreground/80 lg:inline">G {key(p.key)}</span>
     </>
   );
   const id = `v3-link-${p.label.toLowerCase().replace(/\s+/g, "-")}`;
@@ -104,7 +104,7 @@ export function StripFigures() {
   const b = useMemo(() => (trades ? todayBoard(trades, marks) : null), [trades, marks]);
   if (!b) return null;
   return (
-    <span className="flex items-center gap-x-4 font-mono text-[11px]" data-testid="v3-strip-figures">
+    <span className="flex items-center gap-x-4 font-mono text-[12px]" data-testid="v3-strip-figures">
       <span>
         <span className="text-muted-foreground">risk on</span> {b.open.length ? `${b.atRiskR.toFixed(1)}R` : "none"}
         {b.unpriced > 0 && <span className="text-amber-500"> +{b.unpriced} no stop</span>}
@@ -149,7 +149,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         <nav aria-label="Main" className="flex shrink-0 gap-1 md:flex-col md:gap-4">
           {groups.map((g) => (
             <div key={g.name} className="flex gap-1 md:flex-col md:gap-0.5">
-              <p className="hidden px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground md:block">{g.name}</p>
+              <p className="hidden px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">{g.name}</p>
               {g.places.map((p) => (
                 <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} />
               ))}
@@ -158,7 +158,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         </nav>
         <div className="hidden flex-col gap-2 border-t border-border/70 pt-3 md:mt-auto md:flex" data-testid="v3-foot">
           {!phone && foot}
-          <button type="button" onClick={() => setHelp(true)} className="px-1 text-left font-mono text-[10px] text-muted-foreground hover:text-foreground" data-testid="v3-help">
+          <button type="button" onClick={() => setHelp(true)} className="px-1 text-left font-mono text-[11px] text-muted-foreground hover:text-foreground" data-testid="v3-help">
             ? keyboard shortcuts
           </button>
         </div>
@@ -191,7 +191,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
                 >
                   <p.icon className="mr-2 h-4 w-4" />
                   {p.label}
-                  <span className="ml-auto font-mono text-[10px] text-muted-foreground">G {key(p.key)}</span>
+                  <span className="ml-auto font-mono text-[11px] text-muted-foreground">G {key(p.key)}</span>
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -205,7 +205,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
               }}
             >
               New trade
-              <span className="ml-auto font-mono text-[10px] text-muted-foreground">N</span>
+              <span className="ml-auto font-mono text-[11px] text-muted-foreground">N</span>
             </CommandItem>
           </CommandGroup>
         </CommandList>

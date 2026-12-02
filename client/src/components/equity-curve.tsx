@@ -149,7 +149,7 @@ export function EquityCurve({
           /* Right-anchored when it would otherwise start past the gutter, so
              a six-figure account still prints inside the picture. */
           textAnchor={geom.x(points.length - 1) + 6 > W - 2 ? "end" : "start"}
-          className="fill-foreground font-mono text-[11px]"
+          className="fill-foreground font-mono text-[12px]"
         >
           {label(at(last))}
         </text>
@@ -157,7 +157,7 @@ export function EquityCurve({
 
       {h && (
         <div
-          className="pointer-events-none absolute top-1 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11px] shadow-md"
+          className="pointer-events-none absolute top-1 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[12px] shadow-md"
           style={{
             left: `${(geom.x(hover!) / W) * 100}%`,
             transform: geom.x(hover!) > W * 0.7 ? "translateX(-105%)" : "translateX(8px)",

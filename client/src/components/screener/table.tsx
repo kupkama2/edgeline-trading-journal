@@ -37,7 +37,7 @@ function Head({ k, sort, setSort, children, className = "", title }: { k: SortKe
   const on = sort.key === k;
   return (
     <th
-      className={`select-none whitespace-nowrap px-1 py-1.5 text-[10px] font-semibold uppercase tracking-wider ${on ? "text-foreground" : "text-muted-foreground"} ${className}`}
+      className={`select-none whitespace-nowrap px-1 py-1.5 text-[11px] font-semibold uppercase tracking-wider ${on ? "text-foreground" : "text-muted-foreground"} ${className}`}
       aria-sort={on ? (sort.desc ? "descending" : "ascending") : "none"}
     >
       <button
@@ -195,7 +195,7 @@ export function ScreenerTable({
             <Head sort={sort} setSort={setSort} k="volume" className="text-right hidden sm:table-cell" title="24h notional volume">
               Vol 24h
             </Head>
-            <th className="px-1 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Flags</th>
+            <th className="px-1 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Flags</th>
           </tr>
         </thead>
         <tbody>
@@ -260,7 +260,7 @@ export function ScreenerTable({
                     return (
                       <span
                         key={`${m.portfolio}:${m.name}`}
-                        className={`ml-1 inline-flex items-center rounded px-1 text-[9px] font-semibold uppercase ${held ? "bg-secondary text-muted-foreground" : up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}
+                        className={`ml-1 inline-flex items-center rounded px-1 text-[11px] font-semibold uppercase ${held ? "bg-secondary text-muted-foreground" : up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}
                         title={
                           held
                             ? `${who} holds ${m.name} (${m.symbol}), unchanged lately.${share} Matched on the ticker: check it is the same asset.`
@@ -274,7 +274,7 @@ export function ScreenerTable({
                     );
                   })}
                   {r.error && (
-                    <span className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-500/50 px-1 text-[9px] font-medium uppercase text-amber-500" title={r.error} data-testid={`screener-error-${r.coin}`}>
+                    <span className="ml-1 inline-flex items-center gap-0.5 rounded border border-amber-500/50 px-1 text-[11px] font-medium uppercase text-amber-500" title={r.error} data-testid={`screener-error-${r.coin}`}>
                       <AlertTriangle className="h-2.5 w-2.5" /> err
                     </span>
                   )}
@@ -289,8 +289,8 @@ export function ScreenerTable({
                       title={x.accel ? `Acceleration: ${ACCEL_ARROW[x.accel]} · ${x.breakout ? "new 20-period high" : "no breakout"}` : undefined}
                     >
                       {fmtPct(x.rs)}
-                      {t === tf && x.accel && <span className="ml-0.5 text-[10px] text-foreground/70">{ACCEL_ARROW[x.accel]}</span>}
-                      {t === tf && x.breakout && <span className="ml-0.5 text-[9px] text-sky-400" title="New 20-period RS high">▲</span>}
+                      {t === tf && x.accel && <span className="ml-0.5 text-[11px] text-foreground/70">{ACCEL_ARROW[x.accel]}</span>}
+                      {t === tf && x.breakout && <span className="ml-0.5 text-[11px] text-sky-400" title="New 20-period RS high">▲</span>}
                     </td>
                   );
                 })}
@@ -300,7 +300,7 @@ export function ScreenerTable({
                   data-testid={`screener-rating-${r.coin}`}
                 >
                   {st?.rating ?? "—"}
-                  {rose != null && Math.abs(rose) >= 10 && <span className={`ml-0.5 text-[9px] ${rose > 0 ? "text-emerald-400" : "text-red-400"}`}>{rose > 0 ? "▲" : "▼"}{Math.abs(rose)}</span>}
+                  {rose != null && Math.abs(rose) >= 10 && <span className={`ml-0.5 text-[11px] ${rose > 0 ? "text-emerald-400" : "text-red-400"}`}>{rose > 0 ? "▲" : "▼"}{Math.abs(rose)}</span>}
                 </td>
                 <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${alpha == null ? "text-muted-foreground" : alpha > 0.003 ? "text-emerald-400" : alpha < -0.003 ? "text-red-400" : ""}`} title={st?.beta != null ? `Beta to BTC ${st.beta.toFixed(2)}` : undefined}>
                   {fmtPct(alpha)}
@@ -327,11 +327,11 @@ export function ScreenerTable({
                   data-testid={`screener-cvd-${r.coin}`}
                 >
                   {fmtPct(cvd?.value)}
-                  {cvd && <span className="ml-0.5 text-[9px] text-muted-foreground">{cvd.source === "perp" ? "p" : "s"}</span>}
+                  {cvd && <span className="ml-0.5 text-[11px] text-muted-foreground">{cvd.source === "perp" ? "p" : "s"}</span>}
                 </td>
                 <td className="whitespace-nowrap px-1 py-1 text-right font-mono" title={r.positioning?.read ? OI_READ[r.positioning.read] : undefined}>
                   {fmtPct(r.positioning?.oi1d ?? r.oiChange)}
-                  {r.positioning?.read && <span className={`ml-1 text-[9px] ${OI_TONE[r.positioning.read]}`}>{OI_SHORT[r.positioning.read]}</span>}
+                  {r.positioning?.read && <span className={`ml-1 text-[11px] ${OI_TONE[r.positioning.read]}`}>{OI_SHORT[r.positioning.read]}</span>}
                 </td>
                 <td className="hidden whitespace-nowrap px-1 py-1 text-right font-mono sm:table-cell">{fmtUsd(r.volume24h)}</td>
                 <td className="whitespace-nowrap px-1 py-1">
@@ -403,7 +403,7 @@ export function SignalDots({ s }: { s?: ScreenerRow["signals"][Timeframe] }) {
           <span key={SIGNAL_NAMES[i][0]} className={`inline-block h-1.5 w-1.5 rounded-full ${v > 0 ? "bg-emerald-400" : v < 0 ? "bg-red-400" : "bg-muted-foreground/30"}`} />
         ))}
       </span>
-      <span className={`w-6 text-right font-mono text-[11px] font-semibold ${s.score >= 3 ? "text-emerald-400" : s.score <= -3 ? "text-red-400" : "text-foreground/80"}`}>
+      <span className={`w-6 text-right font-mono text-[12px] font-semibold ${s.score >= 3 ? "text-emerald-400" : s.score <= -3 ? "text-red-400" : "text-foreground/80"}`}>
         {s.score > 0 ? `+${s.score}` : s.score}
       </span>
     </span>
@@ -419,7 +419,7 @@ function Flag({ tone, children, testId, title }: { tone: "emerald" | "sky" | "am
     muted: "border-border text-muted-foreground",
   }[tone];
   return (
-    <span className={`whitespace-nowrap rounded border px-1 py-px text-[9px] font-semibold uppercase tracking-wide ${cls}`} data-testid={testId} title={title}>
+    <span className={`whitespace-nowrap rounded border px-1 py-px text-[11px] font-semibold uppercase tracking-wide ${cls}`} data-testid={testId} title={title}>
       {children}
     </span>
   );

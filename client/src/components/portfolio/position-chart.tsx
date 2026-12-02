@@ -109,17 +109,17 @@ export default function PositionChart({ portfolio, p, avgEntry }: { portfolio: "
     // The theme is a dependency so the canvas is redrawn in the new colours.
   }, [bars, avgEntry, p.steps, theme]);
 
-  if (q.isLoading) return <p className="py-6 text-center text-[11px] text-muted-foreground">Loading the price history…</p>;
-  if (q.isError) return <p className="py-4 text-center text-[11px] text-amber-500">The price history could not be read just now. Close the card and open it again to retry.</p>;
-  if (bars.length < 2) return <p className="py-4 text-center text-[11px] text-muted-foreground">Not enough price history on record to draw this one yet.</p>;
+  if (q.isLoading) return <p className="py-6 text-center text-[12px] text-muted-foreground">Loading the price history…</p>;
+  if (q.isError) return <p className="py-4 text-center text-[12px] text-amber-500">The price history could not be read just now. Close the card and open it again to retry.</p>;
+  if (bars.length < 2) return <p className="py-4 text-center text-[12px] text-muted-foreground">Not enough price history on record to draw this one yet.</p>;
   const last = bars[bars.length - 1];
   return (
     <div className="mt-2" data-testid={`moves-chart-${p.symbol}`}>
-      <p className="mb-1 min-h-4 font-mono text-[11px] text-muted-foreground" data-testid={`moves-chart-read-${p.symbol}`}>
+      <p className="mb-1 min-h-4 font-mono text-[12px] text-muted-foreground" data-testid={`moves-chart-read-${p.symbol}`}>
         {read ?? `Last ${price(last.c)}${avgEntry ? ` · ${pct((last.c / avgEntry - 1) * 100)} vs avg entry` : ""}`}
       </p>
       <div ref={hostRef} className="h-56 w-full" />
-      <p className="mt-1 flex flex-wrap gap-x-3 text-[10px] text-muted-foreground">
+      <p className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">
         <span>
           <span className="text-emerald-400">▲</span> opened or added
         </span>

@@ -54,7 +54,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
     return (
       <Card className="border-amber-500/40 bg-amber-500/5 p-3 sm:p-4" data-testid="card-stop-mover">
         <p className="text-xs font-semibold text-amber-500">No stop on this trade.</p>
-        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+        <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
           Nothing here knows what it is risking, and it has no R. Double-click the stop under
           “The plan” below to set one — then this is where you move it.
         </p>
@@ -88,18 +88,18 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
     >
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
         <div>
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Stop now</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Stop now</p>
           <p className="font-mono text-sm font-semibold text-loss" data-testid="text-stop-now">
             {num(stop)}
             {moves.length > 0 && (
-              <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+              <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">
                 from {num(trade.initialStop)}
               </span>
             )}
           </p>
         </div>
         <div>
-          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Still at risk</p>
+          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Still at risk</p>
           <p
             className={`font-mono text-sm font-semibold ${risky ? "text-loss" : "text-emerald-400"}`}
             data-testid="text-risk-left"
@@ -110,7 +110,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
         {/* The whole point of pulling a stop through the entry, in one figure. */}
         {locked != null && (
           <div>
-            <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Locked in</p>
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Locked in</p>
             <p className="font-mono text-sm font-semibold text-emerald-400" data-testid="text-locked-in">
               {fmtMoney(locked)}
             </p>
@@ -125,7 +125,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
             <Button
               size="sm"
               variant="outline"
-              className="h-7 px-2 text-[11px]"
+              className="h-7 px-2 text-[12px]"
               onClick={() => void moveTo(entry, "breakeven")}
               disabled={update.isPending}
               data-testid="button-stop-breakeven"
@@ -137,7 +137,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
           <Button
             size="sm"
             variant="outline"
-            className="h-7 px-2 text-[11px]"
+            className="h-7 px-2 text-[12px]"
             onClick={() => setTyping(typing == null ? String(stop ?? "") : null)}
             data-testid="button-stop-move"
           >
@@ -184,7 +184,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
           />
           <Button
             size="sm"
-            className="h-8 px-2 text-[11px]"
+            className="h-8 px-2 text-[12px]"
             onClick={() => {
               const v = Number(typing);
               if (isFinite(v) && v > 0) void moveTo(v, note);
@@ -202,12 +202,12 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
           question the latest price alone cannot answer. */}
       {moves.length > 0 && (
         <details className="mt-3 border-t border-border/50 pt-2" data-testid="list-stop-moves">
-          <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
+          <summary className="cursor-pointer select-none text-[12px] text-muted-foreground hover:text-foreground">
             {moves.length} {moves.length === 1 ? "move" : "moves"} on the stop
           </summary>
           <div className="mt-1 space-y-0.5">
             {moves.map((mv, i) => (
-              <div key={`${mv.at}-${i}`} className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
+              <div key={`${mv.at}-${i}`} className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
                 <span className="font-mono text-foreground/80">{num(mv.price)}</span>
                 <span className="text-muted-foreground">
                   {new Date(mv.at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}

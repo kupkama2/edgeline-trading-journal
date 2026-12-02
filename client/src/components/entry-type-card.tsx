@@ -40,7 +40,7 @@ export function EntryTypeCard({ trades }: { trades: TradeWithTags[] }) {
     onError: (err: any) => toast({ title: "Could not ask the venues", description: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 200), variant: "destructive" }),
   });
   const askButton = e.unknown > 0 && (
-    <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => backfill.mutate()} disabled={backfill.isPending} data-testid="button-entry-type-backfill">
+    <Button size="sm" variant="outline" className="h-7 text-[12px]" onClick={() => backfill.mutate()} disabled={backfill.isPending} data-testid="button-entry-type-backfill">
       {backfill.isPending ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <RefreshCw className="mr-1 h-3 w-3" />}
       Read past trades from the venues
     </Button>
@@ -53,7 +53,7 @@ export function EntryTypeCard({ trades }: { trades: TradeWithTags[] }) {
           <Crosshair className="h-4 w-4 text-muted-foreground" />
           Limit entries vs market entries
         </h2>
-        <p className="mt-0.5 text-[11px] text-muted-foreground">
+        <p className="mt-0.5 text-[12px] text-muted-foreground">
           A limit rested on the book and price came to it. A market entry took what was there: a market order, a stop,
           or a limit priced through the book. Read from the venue's fills where it has them, from the terminal's order,
           or as you set it on the trade.
@@ -61,7 +61,7 @@ export function EntryTypeCard({ trades }: { trades: TradeWithTags[] }) {
       </div>
 
       {!any ? (
-        <p className="text-[11px] leading-snug text-muted-foreground" data-testid="entry-type-empty">
+        <p className="text-[12px] leading-snug text-muted-foreground" data-testid="entry-type-empty">
           No closed trade says how it was entered yet. Trades synced from Hyperliquid or Binance get it on the next
           sync; the terminal's get it from the order it sent; any other trade can be marked on its page.
           {e.unknown > 0 && ` ${e.unknown} closed ${e.unknown === 1 ? "trade is" : "trades are"} waiting for one.`}
@@ -69,14 +69,14 @@ export function EntryTypeCard({ trades }: { trades: TradeWithTags[] }) {
         </p>
       ) : (
         <>
-          <p className="mb-3 text-[11px] leading-snug text-foreground/90" data-testid="entry-type-sentence">
+          <p className="mb-3 text-[12px] leading-snug text-foreground/90" data-testid="entry-type-sentence">
             {sentence(e)}
           </p>
           <div className="grid grid-cols-2 gap-2">
             <SideBox s={e.limit} lead={e.better === "limit" && e.verdict !== "too-few"} />
             <SideBox s={e.market} lead={e.better === "market" && e.verdict !== "too-few"} />
           </div>
-          <ul className="mt-3 space-y-1 text-[10px] leading-snug text-muted-foreground">
+          <ul className="mt-3 space-y-1 text-[11px] leading-snug text-muted-foreground">
             {e.unfilled > 0 && (
               <li data-testid="entry-type-unfilled">
                 {e.unfilled} limit {e.unfilled === 1 ? "order" : "orders"} never filled
@@ -111,14 +111,14 @@ function SideBox({ s, lead }: { s: EntrySide; lead: boolean }) {
       className={`rounded-md border px-3 py-2 ${lead ? "border-emerald-500/40 bg-emerald-500/5" : "border-border/60"}`}
       data-testid={`entry-type-side-${s.type}`}
     >
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
         {s.label} · {s.count} {s.count === 1 ? "trade" : "trades"}
       </p>
       <p className={`font-mono text-lg font-bold ${s.measured === 0 || exp === 0 ? "text-muted-foreground" : exp > 0 ? "text-emerald-500" : "text-red-500"}`}>
         {s.measured ? fmtR(exp) : "—"}
-        <span className="ml-1 text-[10px] font-normal text-muted-foreground">per trade</span>
+        <span className="ml-1 text-[11px] font-normal text-muted-foreground">per trade</span>
       </p>
-      <dl className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px]">
+      <dl className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
         <dt className="text-muted-foreground">Win rate</dt>
         <dd className="text-right font-mono">{s.measured ? `${Math.round(s.winRate * 100)}%` : "—"}</dd>
         <dt className="text-muted-foreground">Total</dt>

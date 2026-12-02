@@ -73,11 +73,16 @@ describe("the candle cache", () => {
     const pair = { symbol: "BTCUSDT", market: "futures" as const };
     const from = Math.floor((Date.now() - 72 * HOUR) / HOUR) * HOUR;
     const to = from + 24 * HOUR;
+    // Let the test before this one finish its own writes, so the count below is this read's alone.
+    await new Promise((r) => setTimeout(r, 300));
+    const before = await candleStore.count();
     const first = await readCandlesAt(pair, "1h", from, to, 1200, true);
     expect(hits).toBe(1);
+    // The window is written behind the read, not before it answers: wait for the row itself, not for a guess at how long that takes.
+    for (let i = 0; i < 100 && (await candleStore.count()) <= before; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(await candleStore.count()).toBeGreaterThan(before);
     // Another process: nothing in memory, the row in the table.
     forgetCandles();
-    await new Promise((r) => setTimeout(r, 50));
     const again = await readCandlesAt(pair, "1h", from, to, 1200, true);
     expect(again.candles).toEqual(first.candles);
     expect(hits).toBe(1);

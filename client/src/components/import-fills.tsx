@@ -216,7 +216,7 @@ export function FillLogReview({
 
   if (trades.length === 0) {
     return (
-      <p className="py-4 text-center text-[11px] text-muted-foreground" data-testid="fills-empty">
+      <p className="py-4 text-center text-[12px] text-muted-foreground" data-testid="fills-empty">
         No positions could be built from that log. Every trade needs the fill that opened it —
         a screenshot that starts mid-position has nothing to anchor to.
       </p>
@@ -225,7 +225,7 @@ export function FillLogReview({
 
   return (
     <div className="space-y-3" data-testid="panel-fill-log">
-      <p className="text-[11px] text-muted-foreground">
+      <p className="text-[12px] text-muted-foreground">
         {fills.length} filled {fills.length === 1 ? "order" : "orders"} came to{" "}
         <span className="text-foreground">
           {trades.length} {trades.length === 1 ? "trade" : "trades"}
@@ -237,7 +237,7 @@ export function FillLogReview({
       {/* Asked once and shown throughout, because it governs the whole batch:
           a batch comes off one screen of one account, and asking per trade
           would invite one of them to be answered differently by accident. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-[11px]">
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 px-3 py-2 text-[12px]">
         <span className="text-muted-foreground">Account for all {trades.length}</span>
         <div className="min-w-[10rem] flex-1">
           <AccountPicker
@@ -255,7 +255,7 @@ export function FillLogReview({
           const i = at;
           return (
             <div className="space-y-3" data-testid={`fill-step-${at}`}>
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between text-[12px] text-muted-foreground">
                 <span>
                   Trade <span className="text-foreground">{at + 1}</span> of {trades.length}
                 </span>
@@ -291,12 +291,12 @@ export function FillLogReview({
                 <span className="font-mono text-muted-foreground">→ {num(avgExit(t)!)}</span>
               )}
               {t.stillOpen && (
-                <Badge variant="outline" className="border-amber-500/40 text-[10px] text-amber-500">
+                <Badge variant="outline" className="border-amber-500/40 text-[11px] text-amber-500">
                   still open
                 </Badge>
               )}
               {t.initialStop != null && (
-                <Badge variant="outline" className="border-loss/40 text-[10px] text-loss">
+                <Badge variant="outline" className="border-loss/40 text-[11px] text-loss">
                   stopped at {num(t.initialStop)}
                 </Badge>
               )}
@@ -327,7 +327,7 @@ export function FillLogReview({
             {/* The legs, spelled out. This is the inference made checkable:
                 if a boundary is wrong, it is wrong HERE and visible, rather
                 than invisible in a saved trade that looks perfectly ordinary. */}
-            <ol className="mt-1 space-y-0.5 font-mono text-[10px] text-muted-foreground">
+            <ol className="mt-1 space-y-0.5 font-mono text-[11px] text-muted-foreground">
               <li>
                 {t.entryTime.replace("T", " ")} · entry {t.size} @ {num(t.entryPrice)}
               </li>
@@ -354,7 +354,7 @@ export function FillLogReview({
                 every R this trade will ever contribute — and unlike a blank
                 one, it would never look wrong. */}
             {(
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px]">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
                 <span className="text-muted-foreground">Stop</span>
                 <Input
                   type="number"
@@ -396,7 +396,7 @@ export function FillLogReview({
                 scalp and a swing, and filing them together would put two
                 different edges in one book and average them. */}
             {styles.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span className="text-muted-foreground">Style</span>
                 {styles.map((st) => {
                   const on = st.id === styleFor(i);
@@ -440,7 +440,7 @@ export function FillLogReview({
                 trade that ran into its stop proves what was set at the start,
                 and that one arrives already filled in above. */}
             {t.brackets.length > 0 && (
-              <p className="mt-1 text-[10px] text-muted-foreground" data-testid={`fill-brackets-${i}`}>
+              <p className="mt-1 text-[11px] text-muted-foreground" data-testid={`fill-brackets-${i}`}>
                 {t.exitReason === "stop" ? "Its bracket, still untouched when it stopped out: " : "Orders the broker held during it: "}
                 {t.brackets
                   .map(
@@ -459,7 +459,7 @@ export function FillLogReview({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="text-[11px]"
+                    className="text-[12px]"
                     onClick={() => setAt(at - 1)}
                     data-testid="button-fill-back"
                   >
@@ -470,7 +470,7 @@ export function FillLogReview({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="text-[11px]"
+                  className="text-[12px]"
                   onClick={() => {
                     setSkip((p) => ({ ...p, [i]: true }));
                     setAt(at + 1);
@@ -482,7 +482,7 @@ export function FillLogReview({
                 <Button
                   type="button"
                   size="sm"
-                  className="flex-1 text-[11px]"
+                  className="flex-1 text-[12px]"
                   disabled={!ready(i, t)}
                   onClick={() => {
                     setSkip((p) => ({ ...p, [i]: false }));
@@ -502,12 +502,12 @@ export function FillLogReview({
         })()
       ) : (
         <div className="space-y-2" data-testid="panel-fill-summary">
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[12px] text-muted-foreground">
             {chosen.length === 0
               ? "Nothing left to log — every trade was skipped."
               : `Ready to log ${chosen.length} of ${trades.length}.`}
           </p>
-          <ul className="space-y-1 font-mono text-[10px] text-muted-foreground">
+          <ul className="space-y-1 font-mono text-[11px] text-muted-foreground">
             {trades.map((t, k) => (
               <li
                 key={k}
@@ -540,7 +540,7 @@ export function FillLogReview({
               0,
             );
             return chosen.length > 1 ? (
-              <p className="border-t border-border/60 pt-1.5 text-[11px]" data-testid="text-fill-total">
+              <p className="border-t border-border/60 pt-1.5 text-[12px]" data-testid="text-fill-total">
                 Together they come to{" "}
                 <span className={`font-mono ${total >= 0 ? "text-emerald-400" : "text-loss"}`}>
                   {fmtMoney(total)}
@@ -554,7 +554,7 @@ export function FillLogReview({
             type="button"
             variant="ghost"
             size="sm"
-            className="text-[11px]"
+            className="text-[12px]"
             onClick={() => setAt(0)}
             data-testid="button-fill-restart"
           >
@@ -564,7 +564,7 @@ export function FillLogReview({
       )}
 
       {problems.map((p) => (
-        <p key={p} className="text-[10px] text-amber-500" data-testid="text-fill-log-problem">
+        <p key={p} className="text-[11px] text-amber-500" data-testid="text-fill-log-problem">
           {p}
         </p>
       ))}
@@ -585,12 +585,12 @@ export function FillLogReview({
         </Button>
       )}
       {at < trades.length && (
-        <p className="text-center text-[10px] text-muted-foreground" data-testid="text-fills-progress">
+        <p className="text-center text-[11px] text-muted-foreground" data-testid="text-fills-progress">
           Nothing is written until you have been through them all.
         </p>
       )}
       {at >= trades.length && waiting > 0 && (
-        <p className="text-center text-[10px] text-muted-foreground" data-testid="text-fills-waiting">
+        <p className="text-center text-[11px] text-muted-foreground" data-testid="text-fills-waiting">
           {waiting} more {waiting === 1 ? "trade is" : "trades are"} waiting on a stop and a
           target. Skip any you would rather not fill in.
         </p>

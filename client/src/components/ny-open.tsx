@@ -145,7 +145,7 @@ export function NyOpenChip() {
   const soon = left > 0 && left <= WARN_MS;
   return (
     <div
-      className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[10px] sm:gap-1.5 sm:px-2 ${soon ? "border-amber-500/60 bg-amber-500/10 text-amber-500" : inSession ? "border-emerald-500/40 text-emerald-400" : "border-border text-muted-foreground"}`}
+      className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[11px] sm:gap-1.5 sm:px-2 ${soon ? "border-amber-500/60 bg-amber-500/10 text-amber-500" : inSession ? "border-emerald-500/40 text-emerald-400" : "border-border text-muted-foreground"}`}
       title={inSession ? `New York session is on (09:30–16:00 New York) · ${p.hh}:${p.mm} there now` : `New York opens in ${fmtLeft(left)}: ${new Date(openAt).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })} your time · ${p.hh}:${p.mm} there now`}
       data-testid="ny-open"
     >

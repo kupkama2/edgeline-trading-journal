@@ -49,7 +49,7 @@ export function SizeCard({ trades }: { trades: TradeWithTags[] }) {
           <Scale3d className="h-4 w-4 text-muted-foreground" />
           Does the size change how you trade?
         </h2>
-        <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+        <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
           Your closed trades split into quarters by what one R cost in dollars. R has the size
           divided out, so it is the only column where the rows are comparable — dollars differing
           across them is what "different size" means, not a finding.
@@ -59,22 +59,22 @@ export function SizeCard({ trades }: { trades: TradeWithTags[] }) {
       {/* flatRisk as well as no buckets: four identical rows is not a
           comparison, and printing one invites a reading of noise. */}
       {rep.buckets.length === 0 || rep.flatRisk ? (
-        <p className="text-[11px] leading-snug text-muted-foreground" data-testid="size-empty">
+        <p className="text-[12px] leading-snug text-muted-foreground" data-testid="size-empty">
           {sentence ??
             "Nothing to split yet. This needs closed trades with a stop, so there is a 1R to measure the size in."}
         </p>
       ) : (
         <>
           {sentence && (
-            <p className="mb-3 text-[11px] leading-snug text-foreground/90" data-testid="size-sentence">
+            <p className="mb-3 text-[12px] leading-snug text-foreground/90" data-testid="size-sentence">
               {sentence}
             </p>
           )}
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[34rem] text-[11px]">
+            <table className="w-full min-w-[34rem] text-[12px]">
               <thead>
-                <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                <tr className="text-[11px] uppercase tracking-wider text-muted-foreground">
                   <th className="pb-1 text-left font-normal">Size band</th>
                   <th className="pb-1 text-right font-normal">Trades</th>
                   <th className="pb-1 text-right font-normal">Won</th>
@@ -128,7 +128,7 @@ function Row({
               "$200–$200" reads as a rendering bug rather than as a quarter of
               trades that all risked the same. Whole dollars, because the cents
               on a bucket label are noise. */}
-          <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
+          <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
             {Math.round(b.riskLo) === Math.round(b.riskHi)
               ? fmtAmount(b.riskLo, 0)
               : `${fmtAmount(b.riskLo, 0)}–${fmtAmount(b.riskHi, 0)}`}
@@ -149,7 +149,7 @@ function Row({
       >
         {fmtR(b.expectancy.mean)}
         {b.expectancy.se != null && (
-          <span className="ml-1 font-normal text-[10px] text-muted-foreground">
+          <span className="ml-1 font-normal text-[11px] text-muted-foreground">
             ±{b.expectancy.se.toFixed(2)}
           </span>
         )}
@@ -204,10 +204,10 @@ function Verdict({ rep }: { rep: ReturnType<typeof sizingReport> }) {
 
   return (
     <div className="rounded-lg border border-border/60 bg-secondary/20 px-3 py-2" data-testid="size-verdict">
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
         Is it a habit, or just the bet size?
       </p>
-      <p className="mt-1 text-[11px] leading-snug">
+      <p className="mt-1 text-[12px] leading-snug">
         {real ? (
           <>
             <span className="font-semibold text-amber-400">A habit.</span> Largest against smallest
@@ -226,7 +226,7 @@ function Verdict({ rep }: { rep: ReturnType<typeof sizingReport> }) {
         )}
       </p>
       {rep.rho != null && rep.rhoNoise != null && (
-        <p className="mt-1 text-[10px] leading-snug text-muted-foreground" data-testid="size-rho">
+        <p className="mt-1 text-[11px] leading-snug text-muted-foreground" data-testid="size-rho">
           Rank correlation between what a trade risked and what it returned: {rep.rho.toFixed(2)}.
           {Math.abs(rep.rho) < rep.rhoNoise
             ? ` Under ${rep.rhoNoise.toFixed(2)} on ${rep.measured} trades is chance.`
@@ -265,15 +265,15 @@ function FlatSized({
   const cost = f.delta < 0;
   return (
     <div className="rounded-lg border border-border/60 bg-secondary/20 px-3 py-2" data-testid="size-flat">
-      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+      <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
         What varying the size was worth
       </p>
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-[11px]">
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-[12px]">
         <span className="font-mono text-foreground/80">{fmtMoney(f.actual)}</span>
-        <span className="text-[10px] text-muted-foreground">as you sized it</span>
+        <span className="text-[11px] text-muted-foreground">as you sized it</span>
         <span className="text-muted-foreground">vs</span>
         <span className="font-mono text-muted-foreground">{fmtMoney(f.flat)}</span>
-        <span className="text-[10px] text-muted-foreground">
+        <span className="text-[11px] text-muted-foreground">
           flat at {fmtAmount(f.at)} a trade
         </span>
         <span
@@ -285,7 +285,7 @@ function FlatSized({
           {fmtMoney(f.delta)}
         </span>
       </div>
-      <p className="mt-1 text-[10px] leading-snug text-muted-foreground">
+      <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
         {cost
           ? `Sizing cost you ${fmtAmount(f.delta)} against betting the same on everything — you were smaller on the trades that worked.`
           : `Sizing earned you ${fmtAmount(f.delta)} over betting the same on everything — you were bigger on the trades that worked.`}{" "}
@@ -295,7 +295,7 @@ function FlatSized({
           record that sizes at random. Saying so is the difference between a
           claim about a habit and a claim about one bet. */}
       {f.topContributor && f.topContributor.share > 0.4 && (
-        <p className="mt-1 text-[10px] leading-snug text-amber-500" data-testid="size-flat-concentrated">
+        <p className="mt-1 text-[11px] leading-snug text-amber-500" data-testid="size-flat-concentrated">
           {Math.round(f.topContributor.share * 100)}% of that comes from a single trade.{" "}
           <button
             type="button"
@@ -379,11 +379,11 @@ function Confounds({ rep }: { rep: ReturnType<typeof sizingReport> }) {
       className="mt-2.5 space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2"
       data-testid="size-confounds"
     >
-      <p className="text-[10px] uppercase tracking-wider text-amber-500">
+      <p className="text-[11px] uppercase tracking-wider text-amber-500">
         What else could explain it
       </p>
       {notes.map((n, i) => (
-        <p key={i} className="text-[10px] leading-snug text-muted-foreground">
+        <p key={i} className="text-[11px] leading-snug text-muted-foreground">
           {n}
         </p>
       ))}

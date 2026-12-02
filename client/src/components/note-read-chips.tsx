@@ -61,7 +61,7 @@ export function NoteReadChips({ trade, extraHighlights = [] }: { trade: TradeWit
 
   return (
     <div className="mt-3 space-y-2 border-t border-border/60 pt-3" data-testid="note-read-chips">
-      <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
         <Sparkles className="h-3 w-3" />
         <span data-testid="note-read-status">{status}</span>
         <span>Click any answer to correct it — a correction is kept.</span>
@@ -177,7 +177,7 @@ function Pick({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors hover:border-primary/50 ${
+          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] transition-colors hover:border-primary/50 ${
             value ? "border-border text-foreground" : "border-dashed border-border text-muted-foreground"
           }`}
           title={value ? (read ? "Read from your note — click to correct" : "Set by you") : "Not said — click to set"}
@@ -211,7 +211,7 @@ function Pick({
 function Tag({ text, tone, read, onRemove }: { text: string; tone: "demon" | "good"; read: boolean; onRemove: () => void }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] ${
         tone === "demon" ? "border-loss/40 text-loss" : "border-emerald-500/40 text-emerald-400"
       }`}
       title={read ? "Read from your note" : "Set by you"}
@@ -242,7 +242,7 @@ function Adder({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
+          className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-border px-2 py-0.5 text-[12px] text-muted-foreground hover:border-primary/50 hover:text-foreground"
           data-testid={testId}
         >
           <Plus className="h-3 w-3" /> {label}

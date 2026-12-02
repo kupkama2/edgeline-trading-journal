@@ -30,7 +30,7 @@ export function TiltMeterBar({ guard, book = "" }: { guard: TiltGuard; book?: st
         <div className="flex items-center gap-1.5">
           <Skull className={`h-3.5 w-3.5 shrink-0 ${iconClass(m, locked)}`} />
           <span className="text-xs font-semibold tracking-tight">Tilt meter</span>
-          <span className={`font-mono text-[10px] uppercase tracking-wider ${iconClass(m, locked)}`} data-testid="text-tilt-state">
+          <span className={`font-mono text-[11px] uppercase tracking-wider ${iconClass(m, locked)}`} data-testid="text-tilt-state">
             {locked ? "locked" : m.state === "strict" ? "strict" : m.state === "warm" ? "warming" : "calm"}
           </span>
         </div>
@@ -47,14 +47,14 @@ export function TiltMeterBar({ guard, book = "" }: { guard: TiltGuard; book?: st
           ))}
         </div>
 
-        <span className="font-mono text-[11px] text-muted-foreground" data-testid="text-tilt-counts">
+        <span className="font-mono text-[12px] text-muted-foreground" data-testid="text-tilt-counts">
           {m.tradesToday} {m.tradesToday === 1 ? "trade" : "trades"} today · {m.tiltToday} tilt ·{" "}
           {m.lossStreak} {m.lossStreak === 1 ? "loss" : "losses"} in a row
         </span>
       </div>
 
       {m.reasons.length > 0 && (
-        <p className="mt-1.5 text-[10px] text-muted-foreground" data-testid="text-tilt-reasons">
+        <p className="mt-1.5 text-[11px] text-muted-foreground" data-testid="text-tilt-reasons">
           Lit by {m.reasons.map((r) => r.label).join(", ")}.
         </p>
       )}
@@ -65,7 +65,7 @@ export function TiltMeterBar({ guard, book = "" }: { guard: TiltGuard; book?: st
             <Footprints className="h-5 w-5 shrink-0" />
             Go take a walk.
           </p>
-          <p className="text-[11px] text-destructive/90">
+          <p className="text-[12px] text-destructive/90">
             {walkOver
               ? "The walk is over. Say so, and the form goes strict instead of locked."
               : `${fmtCountdown(remainingMs)} left. Until then nothing logs as a plan trade — only as tilt.`}
@@ -73,7 +73,7 @@ export function TiltMeterBar({ guard, book = "" }: { guard: TiltGuard; book?: st
           <Button
             size="sm"
             variant="outline"
-            className="h-7 shrink-0 text-[11px]"
+            className="h-7 shrink-0 text-[12px]"
             disabled={!walkOver}
             onClick={acknowledge}
             data-testid="button-tilt-walked"
@@ -82,13 +82,13 @@ export function TiltMeterBar({ guard, book = "" }: { guard: TiltGuard; book?: st
           </Button>
         </div>
       ) : m.state === "strict" || (m.state === "locked" && acked) ? (
-        <p className="mt-2 text-[11px] font-semibold text-primary" data-testid="text-tilt-strict">
+        <p className="mt-2 text-[12px] font-semibold text-primary" data-testid="text-tilt-strict">
           Strict. The next {book && `${book} `}entry logs as tilt unless you write down why it is in the plan.
         </p>
       ) : null}
 
       {m.tiltToday > 0 && guard.today && (
-        <p className="mt-1.5 text-[11px] text-muted-foreground" data-testid="text-tilt-today">
+        <p className="mt-1.5 text-[12px] text-muted-foreground" data-testid="text-tilt-today">
           In plan today: {guard.today.plan.count} {guard.today.plan.count === 1 ? "trade" : "trades"},{" "}
           <Money v={guard.today.plan.pnl} />. Tilt: {guard.today.tilt.count}{" "}
           {guard.today.tilt.count === 1 ? "trade" : "trades"}, <Money v={guard.today.tilt.pnl} />.

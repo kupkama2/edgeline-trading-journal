@@ -72,7 +72,7 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
 
   return (
     <div>
-      <p className="mb-1.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+      <p className="mb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">
         Screenshots
       </p>
 
@@ -95,7 +95,7 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
                 />
               </button>
               {KIND_LABELS[img.kind] && (
-                <span className="absolute left-1 top-1 rounded bg-background/80 px-1 py-0.5 text-[9px] text-muted-foreground">
+                <span className="absolute left-1 top-1 rounded bg-background/80 px-1 py-0.5 text-[11px] text-muted-foreground">
                   {KIND_LABELS[img.kind]}
                 </span>
               )}
@@ -127,7 +127,7 @@ export function TradeImageGallery({ tradeId }: { tradeId: number }) {
             ) : (
               <Camera className="h-4 w-4" />
             )}
-            <span className="px-1 text-center text-[9px] leading-tight">
+            <span className="px-1 text-center text-[11px] leading-tight">
               drop · click · Ctrl+V
             </span>
             <input

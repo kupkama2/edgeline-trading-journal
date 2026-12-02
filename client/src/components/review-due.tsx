@@ -41,12 +41,12 @@ export function ReviewDueCard() {
           >
             {dueSentence(due)}
           </p>
-          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
             Read them in a row and say what you see now. It is the only part of this that makes
             the next week different.
           </p>
         </div>
-        <Button asChild size="sm" className="h-8 shrink-0 text-[11px]">
+        <Button asChild size="sm" className="h-8 shrink-0 text-[12px]">
           <Link href={`/review/${weekKey(due.week)}`} data-testid="link-review-week">
             Go over them
           </Link>

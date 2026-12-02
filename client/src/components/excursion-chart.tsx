@@ -329,7 +329,7 @@ export function ExcursionChart({
 
       {over > 0 && (
         <p
-          className="mt-1 text-center text-[10px] text-muted-foreground"
+          className="mt-1 text-center text-[11px] text-muted-foreground"
           data-testid="excursion-clip-note"
         >
           Axis held to {hi.toFixed(1)}R / {lo.toFixed(1)}R so the rest stays readable —{" "}
@@ -346,7 +346,7 @@ export function ExcursionChart({
           /* Follows the bar instead of parking top-left, where it covered the
              first two trades. Flips side past the midpoint so it never leaves
              the card. */
-          className="pointer-events-none absolute top-1 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[11px] shadow-md"
+          className="pointer-events-none absolute top-1 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[12px] shadow-md"
           style={{
             left: `${(((hover + 0.5) * barW) / width) * 100}%`,
             transform:
@@ -377,7 +377,7 @@ export function ExcursionChart({
         </div>
       )}
 
-      <div className="mt-1.5 flex items-center justify-center gap-4 text-[10px] text-muted-foreground">
+      <div className="mt-1.5 flex items-center justify-center gap-4 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-1">
           <span className="inline-block h-2 w-2 rounded-sm bg-emerald-500/70" /> best reach (MFE)
         </span>
