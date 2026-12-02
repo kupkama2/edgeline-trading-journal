@@ -7,6 +7,8 @@ import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtAmount } from "@shared/metrics";
 import { howText, positionMoves, type MoveStep, type MoveUpdate, type PositionMoves } from "@shared/position-moves";
+import { useLayout } from "@/lib/layout";
+import { MovesTable } from "./moves-table";
 
 /**
  * What a followed portfolio is doing with its positions, as two columns:
@@ -141,7 +143,13 @@ const SMALL_SHARE = 0.0025;
 /** How many cards a column shows before the rest are asked for. */
 const FIRST = 8;
 
-export function MovesBoard({
+/** The board in the layout being worn: a table with the selected row's chart under V3, the two columns of cards under V2. */
+export function MovesBoard(props: Parameters<typeof MovesCards>[0]) {
+  const { version } = useLayout();
+  return version === "v3" ? <MovesTable {...props} /> : <MovesCards {...props} />;
+}
+
+function MovesCards({
   updates,
   noteFor,
   testId,
