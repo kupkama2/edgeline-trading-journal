@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { useMemo } from "react";
 import { useLocation } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -107,11 +108,11 @@ function Heading() {
         <Scale className="h-4 w-4 text-muted-foreground" />
         Where your management edge comes from
       </h2>
-      <p className="mt-0.5 text-[12px] text-muted-foreground">
+      <Why>
         Every trade you managed against what the untouched plan would have done, filed by what
         you actually did. Gains and leaks kept apart on purpose: a net figure lets the bigger
         habit hide the one worth fixing.
-      </p>
+      </Why>
     </div>
   );
 }

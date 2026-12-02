@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { useMemo } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -53,11 +54,11 @@ export function EntryTypeCard({ trades }: { trades: TradeWithTags[] }) {
           <Crosshair className="h-4 w-4 text-muted-foreground" />
           Limit entries vs market entries
         </h2>
-        <p className="mt-0.5 text-[12px] text-muted-foreground">
+        <Why>
           A limit rested on the book and price came to it. A market entry took what was there: a market order, a stop,
           or a limit priced through the book. Read from the venue's fills where it has them, from the terminal's order,
           or as you set it on the trade.
-        </p>
+        </Why>
       </div>
 
       {!any ? (

@@ -85,7 +85,8 @@ export default function PositionChart({ portfolio, p, avgEntry }: { portfolio: "
           time: (t / 1000) as UTCTimestamp,
           position: buy ? ("belowBar" as const) : ("aboveBar" as const),
           shape: buy ? ("arrowUp" as const) : ("arrowDown" as const),
-          color: buy ? colors.up : colors.down,
+          // Blue and orange for what they did; green and red stay with the candles.
+          color: buy ? "#38bdf8" : "#fb923c",
           // Only the ends are named: adds on days in a row would write their percentages over each other, and the list below has them.
           text: s.kind === "open" ? "open" : s.kind === "close" ? "closed" : "",
         };
@@ -121,10 +122,10 @@ export default function PositionChart({ portfolio, p, avgEntry }: { portfolio: "
       <div ref={hostRef} className="h-56 w-full" />
       <p className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground">
         <span>
-          <span className="text-emerald-400">▲</span> opened or added
+          <span className="text-sky-400">▲</span> opened or added
         </span>
         <span>
-          <span className="text-red-400">▼</span> cut or closed
+          <span className="text-orange-400">▼</span> cut or closed
         </span>
         <span>
           {q.data?.barsFrom === "venue"

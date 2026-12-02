@@ -223,7 +223,7 @@ function Chip({
   );
 }
 
-function AttentionRow({
+export function AttentionRow({
   closed,
   scoped,
   feeAccounts,

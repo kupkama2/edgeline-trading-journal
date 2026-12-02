@@ -7,6 +7,8 @@ import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtAmount } from "@shared/metrics";
 import { howText, positionMoves, type MoveStep, type MoveUpdate, type PositionMoves } from "@shared/position-moves";
+import { useLayout } from "@/lib/layout";
+import { MovesTable } from "./moves-table";
 
 /**
  * What a followed portfolio is doing with its positions, as two columns:
@@ -30,6 +32,11 @@ const amount = (n: number) => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` :
 const pct = (n: number | null) => (n == null ? "" : `${n >= 0 ? "+" : "−"}${Math.abs(n) >= 100 ? Math.round(Math.abs(n)) : Math.abs(n).toFixed(1)}%`);
 /** A market price, as the holdings tables print one: two decimals from a dollar up, four significant figures below. */
 const price = (n: number) => (n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
+/*
+ * Two pairs of colours, kept apart: green and red say whether price went up or down;
+ * blue and orange say what the portfolio did (built or left). A position they are
+ * building that is under water is blue with a red figure, and reads as both.
+ */
 const tone = (n: number) => (n >= 0 ? "text-emerald-400" : "text-red-400");
 
 export interface PositionNow {
@@ -50,9 +57,9 @@ function StepBars({ p }: { p: PositionMoves }) {
     <span className="flex h-9 shrink-0 items-end gap-[3px]" aria-hidden>
       {levels.map((l, i) =>
         l.v <= 0 ? (
-          <span key={i} className="h-full w-2 rounded-sm border border-dashed border-red-400/60" />
+          <span key={i} className="h-full w-2 rounded-sm border border-dashed border-orange-400/60" />
         ) : (
-          <span key={i} className={`w-2 rounded-sm ${l.start ? "bg-muted-foreground/40" : up ? "bg-emerald-400" : "bg-red-400"}`} style={{ height: `${Math.max(8, (l.v / max) * 100)}%` }} />
+          <span key={i} className={`w-2 rounded-sm ${l.start ? "bg-muted-foreground/40" : up ? "bg-sky-400" : "bg-orange-400"}`} style={{ height: `${Math.max(8, (l.v / max) * 100)}%` }} />
         ),
       )}
     </span>
@@ -78,13 +85,13 @@ function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves;
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline gap-1.5">
               <span className="truncate text-sm font-semibold">{p.symbol}</span>
-              <span className={`shrink-0 rounded px-1 text-[11px] font-semibold uppercase ${up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{badge}</span>
+              <span className={`shrink-0 rounded px-1 text-[11px] font-semibold uppercase ${up ? "bg-sky-500/15 text-sky-400" : "bg-orange-500/15 text-orange-400"}`}>{badge}</span>
               {mine && (
                 <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[11px] font-semibold uppercase text-sky-400" title={`You have an open ${mine} in a market with this ticker in your journal.`} data-testid={`${testId}-${p.symbol}-mine`}>
                   you: {mine}
                 </span>
               )}
-              <span className={`ml-auto shrink-0 font-mono text-xs font-semibold ${up ? "text-emerald-400" : "text-red-400"}`}>{headline}</span>
+              <span className={`ml-auto shrink-0 font-mono text-xs font-semibold ${up ? "text-sky-400" : "text-orange-400"}`}>{headline}</span>
             </span>
             <span className="block truncate text-[12px] text-muted-foreground">
               {p.name}
@@ -121,7 +128,7 @@ function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves;
           {p.steps.map((s, i) => (
             <li key={i} className="flex items-baseline gap-2">
               <span className="w-12 shrink-0 text-muted-foreground">{day(s.date)}</span>
-              <span className={`w-14 shrink-0 ${s.kind === "open" || s.kind === "add" ? "text-emerald-400" : "text-red-400"}`}>{STEP_WORD[s.kind]}</span>
+              <span className={`w-14 shrink-0 ${s.kind === "open" || s.kind === "add" ? "text-sky-400" : "text-orange-400"}`}>{STEP_WORD[s.kind]}</span>
               <span className="min-w-0 flex-1 truncate">
                 {s.kind === "open" ? amount(s.to) : s.kind === "close" ? `${amount(s.from)} → 0` : `${amount(s.from)} → ${amount(s.to)}`}
                 {s.kind === "add" || s.kind === "trim" ? <span className="text-muted-foreground"> ({pct(s.pct)})</span> : null}
@@ -141,7 +148,13 @@ const SMALL_SHARE = 0.0025;
 /** How many cards a column shows before the rest are asked for. */
 const FIRST = 8;
 
-export function MovesBoard({
+/** The board in the layout being worn: a table with the selected row's chart under V3, the two columns of cards under V2. */
+export function MovesBoard(props: Parameters<typeof MovesCards>[0]) {
+  const { version } = useLayout();
+  return version === "v3" ? <MovesTable {...props} /> : <MovesCards {...props} />;
+}
+
+function MovesCards({
   updates,
   noteFor,
   testId,
@@ -196,7 +209,7 @@ export function MovesBoard({
 
   const column = (title: string, list: PositionMoves[], up: boolean, none: string, sub: string) => (
     <div className="min-w-0" data-testid={`${testId}-${up ? "building" : "exiting"}`}>
-      <p className={`mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wider ${up ? "text-emerald-400" : "text-red-400"}`}>
+      <p className={`mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-wider ${up ? "text-sky-400" : "text-orange-400"}`}>
         {up ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowDownRight className="h-3.5 w-3.5" />}
         {title} <span className="font-mono">{list.length}</span>
         {list.length > 0 && <span className="font-normal normal-case tracking-normal text-muted-foreground">· {sub}</span>}
@@ -311,7 +324,7 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
   const row = (label: string, asks: string, r: FollowedRecordBody["buys"], side: "buy" | "sell") => (
     <tr className="border-t border-border/50">
       <td className="py-1.5 pr-2 align-top">
-        <span className={`font-semibold ${side === "buy" ? "text-emerald-400" : "text-red-400"}`}>{label}</span>
+        <span className={`font-semibold ${side === "buy" ? "text-sky-400" : "text-orange-400"}`}>{label}</span>
         <span className="block text-[11px] text-muted-foreground">{asks}</span>
       </td>
       <td className="px-1 py-1.5 align-top">{cell(r.d7, side)}</td>
@@ -357,7 +370,7 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
                   return (
                     <li key={i} className="flex items-baseline gap-2 py-1">
                       <span className="w-12 shrink-0 text-muted-foreground">{day(o.date)}</span>
-                      <span className={`w-9 shrink-0 ${o.side === "buy" ? "text-emerald-400" : "text-red-400"}`}>{o.side === "buy" ? "buy" : "sale"}</span>
+                      <span className={`w-9 shrink-0 ${o.side === "buy" ? "text-sky-400" : "text-orange-400"}`}>{o.side === "buy" ? "buy" : "sale"}</span>
                       <span className="min-w-0 flex-1 truncate font-sans font-semibold">{o.symbol}</span>
                       <span className="hidden shrink-0 text-muted-foreground sm:inline">7d {o.pct7 == null ? "—" : pct(o.pct7)}</span>
                       <span className="hidden shrink-0 text-muted-foreground sm:inline">30d {o.pct30 == null ? "—" : pct(o.pct30)}</span>

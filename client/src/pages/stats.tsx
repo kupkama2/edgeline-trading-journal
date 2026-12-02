@@ -27,7 +27,8 @@ import { DenomToggle } from "@/lib/denom";
 import { CURRENT, ChapterSwitch, useChapters } from "@/lib/chapters";
 import { ReviewGate, useReviewPressure } from "@/components/review-debt";
 import { useStyleScopedTrades } from "@/lib/style-filter";
-import { useTrades } from "@/lib/data";
+import { useMistakeTags, useTrades } from "@/lib/data";
+import { StatsAnswerCard } from "@/components/stats-answer";
 import { closedTrades } from "@shared/breakdowns";
 import Analysis from "@/pages/analysis";
 // The Habits half is the only place the charting library is used, and it is most of this page's weight: fetched when that half is first asked for, not with the Edge half everyone lands on.
@@ -81,6 +82,7 @@ export default function Stats() {
   const { data: trades = [] } = useTrades();
   const scoped = useStyleScopedTrades(trades);
   const n = closedTrades(scoped).length;
+  const { data: tags = [] } = useMistakeTags();
   const review = useReviewPressure();
   /*
    * An older chapter is something looked at HERE. Leaving the page puts the
@@ -123,6 +125,9 @@ export default function Stats() {
           <StyleSwitcher />
         </div>
       </div>
+
+      {/* The answer first, whichever half is open: the cards under the switch are its evidence. */}
+      <StatsAnswerCard trades={scoped} tags={tags} />
 
       <div
         className="inline-flex rounded-lg border border-border bg-secondary/30 p-0.5"

@@ -1,3 +1,4 @@
+import { Why } from "@/components/why";
 import { Fold } from "@/components/fold";
 import { maskAmount } from "@shared/redact";
 import { managementCurve } from "@shared/management";
@@ -109,9 +110,8 @@ function ChartCard({
         {Icon && <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold leading-tight tracking-tight">{title}</h3>
-          {subtitle && (
-            <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">{subtitle}</p>
-          )}
+          {/* The figure is what the card is for: how it is worked waits behind two words. */}
+          {subtitle && <Why>{subtitle}</Why>}
         </div>
         {action && <div className="shrink-0">{action}</div>}
       </div>
