@@ -459,6 +459,15 @@ CREATE TABLE IF NOT EXISTS followed_values (
   value DOUBLE PRECISION NOT NULL,
   PRIMARY KEY (kind, key, day)
 );
+-- The day's plan as levels on a chart: one row a day and symbol, the levels as JSON. The account's own, like its daily notes.
+CREATE TABLE IF NOT EXISTS plan_levels (
+  user_id INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  symbol TEXT NOT NULL,
+  levels TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, day, symbol)
+);
 -- The Astekz portfolio as its public page states it, read once a day; and how the last read went.
 CREATE TABLE IF NOT EXISTS astekz_snapshots (
   day TEXT PRIMARY KEY,
@@ -1526,6 +1535,21 @@ export const typedPositions = {
     const rows = await sql`DELETE FROM typed_positions WHERE id = ${id} AND user_id = ${userId} RETURNING id`;
     if (rows.length) await followedValues.remove("typed", String(id));
     return rows.length > 0;
+  },
+};
+
+/** The day's plan levels: each account's own, a row a day and symbol. */
+export const planLevelsStore = {
+  async day(userId: number, day: string): Promise<{ symbol: string; levels: string; updatedAt: string }[]> {
+    const rows = await sql<{ symbol: string; levels: string; updated_at: string }[]>`SELECT symbol, levels, updated_at FROM plan_levels WHERE user_id = ${userId} AND day = ${day} ORDER BY updated_at DESC`;
+    return rows.map((r) => ({ symbol: r.symbol, levels: r.levels, updatedAt: r.updated_at }));
+  },
+  async put(userId: number, day: string, symbol: string, levels: string, updatedAt: string): Promise<void> {
+    await sql`INSERT INTO plan_levels (user_id, day, symbol, levels, updated_at) VALUES (${userId}, ${day}, ${symbol}, ${levels}, ${updatedAt})
+      ON CONFLICT (user_id, day, symbol) DO UPDATE SET levels = EXCLUDED.levels, updated_at = EXCLUDED.updated_at`;
+  },
+  async remove(userId: number, day: string, symbol: string): Promise<void> {
+    await sql`DELETE FROM plan_levels WHERE user_id = ${userId} AND day = ${day} AND symbol = ${symbol}`;
   },
 };
 
