@@ -46,7 +46,7 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
               { href: "/portfolio", label: "My money", short: "Money", icon: Wallet, key: "m" },
               { href: "/portfolio/vaults", label: "Vaults", icon: Landmark, key: "v" },
               { href: "/portfolio/following", label: "Following", short: "Follow", icon: Users, key: "f" },
-              ...(session?.callSheet ? [{ href: session.callSheet, label: "Call sheet", short: "Calls", icon: PhoneCall, key: "l", external: true }] : []),
+              { href: "/calls", label: "Call sheet", short: "Calls", icon: PhoneCall, key: "l" },
             ],
           },
         ]

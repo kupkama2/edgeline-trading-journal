@@ -1,0 +1,228 @@
+import { useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { saveCallDoc, type CallSheet } from "@/lib/call-sheet";
+import { sortedVideos, videoCall, videoStatus, type VideoDoc } from "@shared/call-sheet-stats";
+import type { CallCtx, CallDoc } from "@shared/call-sheet-view";
+import { BiasBadge, CoachTag, fmtCallTime, miniButton, safeLink } from "./record-bits";
+
+export interface SectionProps {
+  sheet: CallSheet;
+  /** The rest of the address after the section: a symbol, a coach, a trade. */
+  arg: string | null;
+  /** Go to a section, with or without something chosen in it. */
+  go: (tab: "desk" | "symbols" | "coaches" | "videos" | "traders", arg?: string | null) => void;
+}
+
+const Ext = ({ href, children }: { href: string; children: React.ReactNode }) => (
+  <a href={href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline">
+    {children}
+    <ArrowUpRight className="h-3 w-3" />
+  </a>
+);
+const Label = ({ children }: { children: React.ReactNode }) => <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</span>;
+
+/** What was read out of a video: the summary, the signals, and the stored call it became. */
+function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: SectionProps["go"] }) {
+  const [full, setFull] = useState(false);
+  const signals = Array.isArray(v.signals) ? v.signals : [];
+  const items = call ? (call.items ?? []).filter((i) => (i.bias && i.bias !== "none") || (i.levels ?? []).some((l) => typeof l.price === "number")) : [];
+  const tldr = v.tldr || call?.headline || "";
+  // The channel's own write-up of the stream, saved on the video by the hourly reading.
+  const posted = String(v.tzSummary ?? "").trim();
+  const postedLink = safeLink(v.tzSummaryUrl);
+  if (!tldr && !signals.length && !items.length && !posted) return <p className="mt-2 text-xs text-muted-foreground">Not read yet, so there is no summary. The hourly check adds one when it reads the transcript.</p>;
+  const Sym = ({ k }: { k: string }) => (
+    <button type="button" onClick={() => go("symbols", k)} className="shrink-0 text-xs font-semibold text-primary hover:underline" title={`Open ${k} and its chart`}>
+      {k}
+    </button>
+  );
+  return (
+    <div className="mt-2 space-y-3 border-t border-border pt-3">
+      {tldr && (
+        <div>
+          <Label>TLDR</Label>
+          <p className="text-sm leading-relaxed">{tldr}</p>
+        </div>
+      )}
+      {posted && (
+        <div>
+          <Label>
+            The channel's summary
+            {postedLink && (
+              <>
+                {" · "}
+                <Ext href={postedLink}>Discord post</Ext>
+              </>
+            )}
+          </Label>
+          <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{posted.length > 600 && !full ? `${posted.slice(0, 600).replace(/\s+\S*$/, "")}…` : posted}</p>
+          {posted.length > 600 && (
+            <button type="button" className={`${miniButton} mt-1`} onClick={() => setFull((x) => !x)}>
+              {full ? "Show less" : "Read the full summary"}
+            </button>
+          )}
+        </div>
+      )}
+      {signals.length > 0 && (
+        <div>
+          <Label>Signals</Label>
+          {signals.map((s, i) => (
+            <div key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-0.5 text-xs">
+              {s.instrument && <Sym k={s.instrument} />}
+              {s.bias && <BiasBadge bias={s.bias} />}
+              <span className="min-w-0 flex-1 leading-relaxed">{s.text ?? ""}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {items.length > 0 && (
+        <div>
+          <Label>{signals.length ? "Stored call" : "What was called"}</Label>
+          {items.map((i, n) => {
+            const context = String(i.context ?? "");
+            const priced = (i.levels ?? []).filter((l) => typeof l.price === "number").length;
+            return (
+              <div key={n} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-0.5 text-xs">
+                <Sym k={i.instrument} />
+                <BiasBadge bias={i.bias} />
+                <span className="min-w-0 flex-1 leading-relaxed">
+                  {context.slice(0, 180)}
+                  {context.length > 180 ? "…" : ""}
+                  {/* The levels themselves are on the symbol's chart, never written out here. */}
+                  {priced > 0 && (
+                    <button type="button" onClick={() => go("symbols", i.instrument)} className="ml-1 text-[11px] text-primary hover:underline">
+                      {priced} {priced === 1 ? "level" : "levels"} on the chart →
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {v.verdict && (
+        <div>
+          <Label>Worth watching?</Label>
+          <p className="text-sm leading-relaxed">{v.verdict}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: CallCtx; call: CallDoc | null; open: boolean; onToggle: () => void; go: SectionProps["go"] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const st = videoStatus(v);
+  const yt = v.kind === "youtube";
+  const has = !!(v.tldr || v.tzSummary || (v.signals ?? []).length || call);
+  const set = (status: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(false);
+    saveCallDoc("videos", v.id, { status, decidedAt: new Date().toISOString() }, true)
+      .catch(() => setError(true))
+      .finally(() => setBusy(false));
+  };
+  const Btn = ({ s, label, kind }: { s: string; label: string; kind?: "yes" | "no" }) => (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => set(s)}
+      className={`rounded-md border px-2 py-1 text-xs font-medium disabled:opacity-50 ${kind === "yes" ? "border-gain/40 text-gain hover:bg-gain/10" : kind === "no" ? "border-border text-muted-foreground hover:bg-secondary" : "border-border hover:bg-secondary"}`}
+      data-testid={`button-video-${s}-${v.id}`}
+    >
+      {label}
+    </button>
+  );
+  const url = safeLink(v.url);
+  const edit = safeLink(v.editUrl);
+  const discord = safeLink(v.discordUrl);
+  return (
+    <div className="border-t border-border py-2.5 first:border-t-0" data-testid={`row-video-${v.id}`}>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <button type="button" onClick={onToggle} aria-expanded={open} className="flex items-start gap-1.5 text-left text-sm font-medium hover:text-primary">
+            <span className="min-w-0">{v.title || "Untitled video"}</span>
+            <span className="mt-0.5 inline-flex shrink-0 items-center gap-0.5 text-[11px] font-normal text-muted-foreground">
+              {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+              {has ? (open ? "Hide summary" : "Summary") : ""}
+            </span>
+          </button>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
+            {v.source ? <CoachTag ctx={ctx} id={v.source} className="text-foreground" /> : <span>{v.who ?? ""}</span>}
+            <span>{fmtCallTime(v.at)}</span>
+            <span className="rounded border border-border px-1 py-px">{yt ? "YouTube" : "Discord video"}</span>
+            {edit && <Ext href={edit}>Edited version</Ext>}
+            {url && <Ext href={url}>{edit ? "Live stream" : yt ? "Watch on YouTube" : "Open in Discord"}</Ext>}
+            {yt && discord && <Ext href={discord}>Discord post</Ext>}
+          </div>
+          {v.note && <p className="mt-1 text-xs text-muted-foreground">{v.note}</p>}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {st === "new" ? (
+            <>
+              <Btn s="queue" label="Want to watch" kind="yes" />
+              <Btn s="skip" label="Skip" kind="no" />
+            </>
+          ) : st === "queue" ? (
+            <>
+              <Btn s="watched" label="Watched" kind="yes" />
+              <Btn s="skip" label="Skip" kind="no" />
+            </>
+          ) : (
+            <Btn s="queue" label="Back to my list" />
+          )}
+        </div>
+      </div>
+      {error && <p className="mt-1 text-[11px] text-loss">Couldn't save that choice. Try again.</p>}
+      {open && <VideoDetail v={v} call={call} go={go} />}
+    </div>
+  );
+}
+
+/** Every video and stream the coaches posted: decide on the new ones, keep a list to watch. */
+export default function VideosSection({ sheet, go }: SectionProps) {
+  const ctx = sheet.ctx;
+  const all = useMemo(() => sortedVideos((sheet.data?.videos ?? []) as VideoDoc[], ctx), [sheet.data?.videos, ctx]);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [folds, setFolds] = useState<{ watched: boolean; skip: boolean }>({ watched: false, skip: false });
+  if (!all.length)
+    return (
+      <div className="py-16 text-center">
+        <h2 className="text-base font-medium">No videos yet</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Videos and stream links the coaches post show up here after the next check.</p>
+      </div>
+    );
+  const by = (s: string) => all.filter((v) => videoStatus(v) === s);
+  const rows = (list: VideoDoc[]) => list.map((v) => <VideoRow key={v.id} v={v} ctx={ctx} call={videoCall(v, ctx.calls, all)} open={openId === v.id} onToggle={() => setOpenId((x) => (x === v.id ? null : v.id))} go={go} />);
+  const section = (id: string, title: string, sub: string, list: VideoDoc[], empty: string) => (
+    <Card className="p-4" data-testid={`card-videos-${id}`}>
+      <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        <p className="text-xs text-muted-foreground">{sub}</p>
+      </div>
+      {list.length ? <div>{rows(list)}</div> : <p className="py-2 text-xs text-muted-foreground">{empty}</p>}
+    </Card>
+  );
+  const fold = (id: "watched" | "skip", title: string, list: VideoDoc[]) =>
+    list.length ? (
+      <Card className="p-4" data-testid={`card-videos-${id}`}>
+        <button type="button" aria-expanded={folds[id]} onClick={() => setFolds((f) => ({ ...f, [id]: !f[id] }))} className="flex w-full items-center gap-1.5 text-left text-sm font-semibold">
+          {folds[id] ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          {title} <span className="font-normal text-muted-foreground">({list.length})</span>
+        </button>
+        {folds[id] && <div className="mt-2">{rows(list)}</div>}
+      </Card>
+    ) : null;
+  const queue = by("queue");
+  return (
+    <div className="space-y-4">
+      {section("new", "New", "Decide: watch it or skip it.", by("new"), "Nothing new. You're caught up.")}
+      {section("queue", "My watch list", `${queue.length} to watch`, queue, "Nothing on your list.")}
+      {fold("watched", "Watched", by("watched"))}
+      {fold("skip", "Skipped", by("skip"))}
+    </div>
+  );
+}

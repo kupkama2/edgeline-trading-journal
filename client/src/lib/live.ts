@@ -3,6 +3,7 @@ import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { invalidateScreener } from "./screener";
 import { invalidateFollowed } from "./sigil";
+import { invalidateCallSheet } from "./call-sheet";
 import { patchTradeList, readTradesWord } from "@shared/trade-patch";
 import type { TradeWithTags } from "@shared/schema";
 
@@ -73,6 +74,7 @@ export function useLiveUpdates(): void {
     es.addEventListener("settings", settings);
     es.addEventListener("screener", invalidateScreener);
     es.addEventListener("sigil", invalidateFollowed);
+    es.addEventListener("callsheet", invalidateCallSheet);
     return () => es.close();
   }, []);
 }

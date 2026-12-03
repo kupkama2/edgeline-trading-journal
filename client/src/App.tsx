@@ -46,6 +46,7 @@ const Terminal = adminOnly(TerminalPage, NotFound);
 const Screener = adminOrDemo(ScreenerPage, NotFound);
 const Portfolio = adminOnly(PortfolioPageLazy, NotFound);
 const Vaults = adminOnly(lazy(() => import("@/pages/vaults")), NotFound);
+const CallSheet = adminOnly(lazy(() => import("@/pages/call-sheet")), NotFound);
 
 const Today = lazy(() => import("@/pages/today"));
 function Home() {
@@ -113,6 +114,7 @@ function AppRouter() {
         <Route path="/portfolio/following" component={Portfolio} />
         <Route path="/portfolio/vaults" component={Vaults} />
         <Route path="/portfolio/vaults/:address" component={Vaults} />
+        <Route path="/calls/:tab?/:arg?" component={CallSheet} />
         {/* The Sunday pass. Both addresses: the bare one opens the week you
             are in, the dated one a week you were sent to. */}
         <Route path="/review" component={Review} />

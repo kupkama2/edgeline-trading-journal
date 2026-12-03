@@ -1,0 +1,146 @@
+/**
+ * The Call Sheet's prices, fetched by the server.
+ *
+ * When the Call Sheet was a page of its own it read prices only while it
+ * was open, through connectors a page here does not have. The server reads
+ * them instead: every ten minutes, a quarter hour a bar, for every symbol
+ * with a level or an open coach trade, kept as the candle documents the
+ * page and the level scoring already read. Where each symbol comes from is
+ * decided in shared/call-sheet.ts.
+ */
+import { callSheetStore } from "./storage";
+import { hlInfo, readHlCandles } from "./hyperliquid";
+import { readCandlesAt } from "./candles";
+import { notifyAll } from "./events";
+import { buildCandleDoc, priceSources, sourceName, wantedSymbols, type Bar, type CandleDoc, type PriceSource, type SymbolRegistry } from "@shared/call-sheet";
+
+const YAHOO_BASE = () => (process.env.YAHOO_BASE || "https://query1.finance.yahoo.com").replace(/\/+$/, "");
+const EVERY_MS = () => Math.max(2, Number(process.env.CALL_SHEET_PRICES_MIN) || 10) * 60_000;
+export const callSheetPricesEnabled = () => process.env.CALL_SHEET_PRICES !== "off";
+
+type Tf = "5m" | "15m" | "1h" | "1d";
+const TF_S: Record<Tf, number> = { "5m": 300, "15m": 900, "1h": 3600, "1d": 86400 };
+/** How far back a first read goes, by timeframe. */
+const BACK_MS: Record<Tf, number> = { "5m": 3 * 86400_000, "15m": 10 * 86400_000, "1h": 30 * 86400_000, "1d": 365 * 86400_000 };
+const YAHOO_ASK: Record<Tf, [string, string]> = { "5m": ["5m", "5d"], "15m": ["15m", "10d"], "1h": ["60m", "1mo"], "1d": ["1d", "1y"] };
+
+const parse = <T>(raw: string | undefined | null): T | null => {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+};
+
+/** Hyperliquid's own perps, by name: asked once an hour, since a listing is rare. */
+let hlCoins: { at: number; names: Set<string> } = { at: 0, names: new Set() };
+async function hyperliquidCoins(now: number): Promise<Set<string>> {
+  if (now - hlCoins.at < 3600_000 && hlCoins.names.size) return hlCoins.names;
+  try {
+    const meta = (await hlInfo({ type: "meta" }, 12_000, { lane: "background" })) as { universe?: { name?: string; isDelisted?: boolean }[] } | null;
+    const names = new Set((meta?.universe ?? []).filter((u) => u?.name && !u.isDelisted).map((u) => String(u.name).toUpperCase()));
+    if (names.size) hlCoins = { at: now, names };
+  } catch {
+    /* the last list stands */
+  }
+  return hlCoins.names;
+}
+
+async function yahooBars(ticker: string, tf: Tf): Promise<Bar[]> {
+  const [interval, range] = YAHOO_ASK[tf];
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15_000);
+  try {
+    const res = await fetch(`${YAHOO_BASE()}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}`, {
+      signal: ctl.signal,
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; edgeline)", Accept: "application/json" },
+    });
+    if (!res.ok) throw new Error(`Yahoo answered ${res.status} for ${ticker}`);
+    const j = (await res.json()) as { chart?: { result?: { timestamp?: number[]; indicators?: { quote?: { open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; close?: (number | null)[] }[] } }[] } };
+    const r = j.chart?.result?.[0];
+    const q = r?.indicators?.quote?.[0];
+    if (!r?.timestamp || !q) return [];
+    const out: Bar[] = [];
+    r.timestamp.forEach((t, i) => {
+      const o = q.open?.[i];
+      const c = q.close?.[i];
+      if (o == null || c == null) return;
+      out.push({ t: t * 1000, o, h: q.high?.[i] ?? Math.max(o, c), l: q.low?.[i] ?? Math.min(o, c), c });
+    });
+    return out;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function barsFrom(src: PriceSource, tf: Tf, fromMs: number, now: number): Promise<Bar[]> {
+  if (src.venue === "hyperliquid") return (await readHlCandles(src.coin, tf, fromMs, now, 1200)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
+  if (src.venue === "binance") return (await readCandlesAt({ symbol: src.symbol, market: src.market }, tf, fromMs, now, 1200, true)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
+  return yahooBars(src.ticker, tf);
+}
+
+/** One symbol at one timeframe: the first source that answers with bars. Returns the document saved, or why none was. */
+export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.now()): Promise<{ doc: CandleDoc | null; error: string | null }> {
+  const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols"))?.body) ?? {};
+  const sources = priceSources(symbol, await hyperliquidCoins(now), registry);
+  if (!sources.length) return { doc: null, error: "no price source for this symbol" };
+  const id = tf === "15m" ? symbol : `${symbol}@${tf}`;
+  const prev = parse<CandleDoc>((await callSheetStore.get("candles", id))?.body);
+  let error: string | null = null;
+  for (const src of sources) {
+    const name = sourceName(src);
+    // From where the kept bars end, with an hour's overlap; from the start when there are none, or they are another venue's.
+    const kept = prev && prev.src === name && prev.t?.length ? prev.t[prev.t.length - 1] * 1000 - 3600_000 : 0;
+    const from = Math.max(now - BACK_MS[tf], kept);
+    try {
+      const bars = await barsFrom(src, tf, from, now);
+      const doc = buildCandleDoc(symbol, bars, name, prev, Math.floor(now / 1000), TF_S[tf]);
+      if (!doc) continue;
+      await callSheetStore.set("candles", id, JSON.stringify(doc), new Date(now).toISOString());
+      return { doc, error: null };
+    } catch (err: any) {
+      error = String(err?.message ?? err).slice(0, 200);
+    }
+  }
+  return { doc: null, error: error ?? "no source answered with bars" };
+}
+
+let running: Promise<{ done: number; failed: string[] }> | null = null;
+let lastRun = 0;
+export let lastPriceRun: { at: string; done: number; failed: string[] } | null = null;
+
+/** Every wanted symbol, one after another: a few dozen small requests, gentle on each venue. */
+export function refreshCallSheetPrices(now = Date.now()): Promise<{ done: number; failed: string[] }> {
+  if (running) return running;
+  running = (async () => {
+    const calls = (await callSheetStore.list("calls")).map((d) => parse<{ date?: string; items?: any[] }>(d.body) ?? {});
+    const trades = (await callSheetStore.list("trades")).map((d) => parse<{ status?: string; instrument?: string }>(d.body) ?? {});
+    const kept = (await callSheetStore.ids("candles")).map((d) => d.id);
+    const symbols = wantedSymbols(calls, trades, kept, new Date(now).toISOString().slice(0, 10));
+    let done = 0;
+    const failed: string[] = [];
+    for (const k of symbols) {
+      const r = await refreshSymbol(k, "15m", now).catch((err) => ({ doc: null, error: String(err?.message ?? err) }));
+      if (r.doc) done++;
+      else failed.push(k);
+    }
+    lastRun = now;
+    lastPriceRun = { at: new Date(now).toISOString(), done, failed };
+    if (done) notifyAll("callsheet");
+    return { done, failed };
+  })().finally(() => {
+    running = null;
+  });
+  return running;
+}
+
+/** The clock's tick: a run when the last one is ten minutes old and there is anything to price. */
+export async function callSheetPricesTick(now = Date.now()): Promise<boolean> {
+  if (!callSheetPricesEnabled() || running || now - lastRun < EVERY_MS()) return false;
+  // Nothing imported yet: nothing to price, and no reason to ask again for a while.
+  const counts = await callSheetStore.count();
+  if (!counts.calls && !counts.trades) return void (lastRun = now), false;
+  void refreshCallSheetPrices(now).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
+  return true;
+}

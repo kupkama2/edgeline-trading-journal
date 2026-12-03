@@ -1,0 +1,561 @@
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import { fmtR } from "@shared/metrics";
+import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
+import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
+import { fmtDuration, livePnl, tradeExcursion, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
+import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
+
+// The charting library is fetched when a trade is opened, not with the tables.
+const CallChart = lazy(() => import("./call-chart"));
+
+export interface SectionProps {
+  sheet: CallSheet;
+  /** The rest of the address after the section: a coach's id for their record, `trade:<id>` for one trade. */
+  arg: string | null;
+  /** Go to a section, with or without something chosen in it. */
+  go: (tab: "desk" | "symbols" | "coaches" | "videos" | "traders", arg?: string | null) => void;
+}
+
+const fPct = (x: number | null): string => (x == null ? "–" : `${Math.round(x * 100)}%`);
+const fR = (x: number | null): string => (x == null ? "–" : rText(x));
+const label = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
+
+const VERDICT_BIAS: Record<string, string> = { bullish: "bullish", bearish: "bearish", mixed: "mixed", none: "none" };
+
+/** The last closed trades as dots, oldest first: green a win, red a loss, grey flat or unknown. */
+function Form({ p }: { p: CoachPerf }) {
+  if (!p.form.length) return null;
+  return (
+    <span className="inline-flex items-center gap-0.5" title={`Last ${p.form.length} closed trades, oldest first`} aria-label={`Last ${p.form.length} closed trades: ${p.form.map((t) => TRADE_STATUS_WORD[t.status] ?? t.status).join(", ")}`}>
+      {p.form.map((t, i) => (
+        <i key={i} className={`h-2 w-2 rounded-full ${t.status === "win" ? "bg-gain" : t.status === "loss" ? "bg-loss" : "bg-muted-foreground/40"}`} />
+      ))}
+    </span>
+  );
+}
+
+function Kpi({ big, what, sub, cls = "" }: { big: React.ReactNode; what: string; sub?: React.ReactNode; cls?: string }) {
+  return (
+    <div className="min-w-[8.5rem] flex-1 rounded-md border border-border px-3 py-2">
+      <b className={`block text-lg font-semibold tabular-nums leading-tight ${cls}`}>{big}</b>
+      <span className="block text-xs">{what}</span>
+      {sub ? <span className="block text-[11px] text-muted-foreground">{sub}</span> : null}
+    </div>
+  );
+}
+
+function Fold({ title, count, children, testId, defaultOpen = false }: { title: string; count: number; children: React.ReactNode; testId: string; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <Card className="p-4" data-testid={testId}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-1.5 text-left text-sm font-semibold" data-testid={`${testId}-toggle`}>
+        {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        {title} <span className="font-normal text-muted-foreground">({count})</span>
+      </button>
+      {open && <div className="mt-3">{children}</div>}
+    </Card>
+  );
+}
+
+const How = () => {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="p-4" data-testid="card-traders-how">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-1.5 text-left text-sm font-semibold">
+        {open ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        How this is measured
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2 text-xs leading-relaxed text-muted-foreground">
+          <p>
+            <b className="text-foreground">Trades.</b> Only trades a trader posted. 1R is the distance from entry to stop; total R adds the trades that have an R figure, and many are estimates (each trade's note says why). R ignores position size, so it is not account growth.
+          </p>
+          <p>
+            <b className="text-foreground">Levels.</b> A level counts as reached when price trades to it within 24 hours (10 days for swing levels). Then whichever comes first within 6 hours decides it: a move away of the threshold is <b>held</b>, a move through is <b>broke</b> (0.2% for index futures and gold, 0.6% for BTC and ETH, 1% for
+            smaller coins). Scalp zones use a tighter rule on 1-minute bars: a small move away before the same distance through is <b>reacted</b>, the reverse is <b>failed</b>, and a turn just short of the zone is a <b>front-run</b>.
+          </p>
+        </div>
+      )}
+    </Card>
+  );
+};
+
+/* -------------------------------- overview ------------------------------- */
+
+function TraderCard({ ctx, p, onOpen }: { ctx: CallCtx; p: CoachPerf; onOpen: () => void }) {
+  const v = coachVerdict(p);
+  const Stat = ({ big, what, cls = "" }: { big: string; what: string; cls?: string }) => (
+    <span className="flex flex-col">
+      <b className={`text-base font-semibold tabular-nums leading-tight ${cls}`}>{big}</b>
+      <i className="text-[11px] not-italic text-muted-foreground">{what}</i>
+    </span>
+  );
+  const byTrades = p.nR >= 5;
+  return (
+    <button type="button" onClick={onOpen} className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:border-primary/50" data-testid={`card-trader-${p.id}`}>
+      <span className="flex flex-wrap items-center justify-between gap-2">
+        <CoachTag ctx={ctx} id={p.id} className="text-sm" />
+        <BiasBadge bias={VERDICT_BIAS[v.cls]} text={v.txt} />
+      </span>
+      <span className="flex flex-wrap gap-x-5 gap-y-2">
+        {byTrades && (
+          <>
+            <Stat big={fR(p.sum)} what="total" cls={tone(p.sum)} />
+            <Stat big={fPct(p.winRate)} what="win rate" />
+            <Stat big={fR(p.avg)} what="per trade" cls={tone(p.avg)} />
+          </>
+        )}
+        {p.lv.touched > 0 && (
+          <>
+            <Stat big={fPct(p.lv.rate)} what={`levels ${p.lv.scalp ? "react" : "hold"}`} />
+            <Stat big={`${p.lv.react}/${p.lv.touched}`} what="touched" />
+          </>
+        )}
+        {!byTrades && !p.lv.touched && (
+          <span className="text-xs text-muted-foreground">
+            {p.tr.length} {p.tr.length === 1 ? "trade" : "trades"}, {p.lv.n} levels, none settled yet
+          </span>
+        )}
+      </span>
+      <span className="mt-auto flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">
+          {p.closed} closed {p.closed === 1 ? "trade" : "trades"}
+          {p.O ? `, ${p.O} open` : ""}
+          {p.lv.n ? ` · ${p.lv.n} levels` : ""}
+        </span>
+        <Form p={p} />
+      </span>
+    </button>
+  );
+}
+
+/* ------------------------------ one coach -------------------------------- */
+
+const th = "whitespace-nowrap px-2 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
+const td = "px-2 py-1.5 align-top text-xs";
+
+function TradeTable({ ctx, list, fresh, onOpen }: { ctx: CallCtx; list: CoachTrade[]; fresh: ReadonlySet<string>; onOpen: (id: string) => void }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[640px] border-collapse">
+        <thead>
+          <tr className="border-b border-border">
+            <th className={th}>Date</th>
+            <th className={th}>Symbol</th>
+            <th className={th}>Side</th>
+            <th className={th}>Result</th>
+            <th className={`${th} text-right`}>R</th>
+            <th className={th}>What happened</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((t) => (
+            <tr key={t.id} className="cursor-pointer border-b border-border/60 hover:bg-secondary/40" onClick={() => onOpen(t.id)} title="Open this trade and its chart" data-testid={`row-trader-trade-${t.id}`}>
+              <td className={`${td} whitespace-nowrap`}>
+                {fmtCallDate(t.date)} {fresh.has(t.id) && <NewTag />}
+              </td>
+              <td className={`${td} font-semibold`}>
+                <button type="button" className="hover:text-primary hover:underline" onClick={() => onOpen(t.id)}>
+                  {t.instrument || "–"}
+                </button>
+              </td>
+              <td className={td}>{t.side && t.side !== "unknown" ? <SideWord side={t.side} /> : "–"}</td>
+              <td className={td}>
+                <ResBadge status={t.status} short />
+              </td>
+              <td className={`${td} text-right font-semibold tabular-nums ${typeof t.r === "number" ? tone(t.r) : ""}`}>{rText(t.r)}</td>
+              <td className={`${td} min-w-[260px] text-muted-foreground`}>
+                {typeof t.note === "string" ? t.note : ""}
+                {t.status === "open" && (
+                  <span className="mt-1 flex flex-wrap items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                    <LiveLine ctx={ctx} t={t} />
+                    <CloseControl t={t} />
+                  </span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const OC_TONE: Record<string, string> = { held: "text-gain", broke: "text-loss", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
+
+/** Every level a coach gave and what price did there. Where each one is, is on the symbol's chart. */
+function LevelLog({ ctx, rows, go }: { ctx: CallCtx; rows: ScoredLevel[]; go: SectionProps["go"] }) {
+  const sorted = rows.slice().sort((x, y) => y.date.localeCompare(x.date) || (y.o.touchedAt ?? 0) - (x.o.touchedAt ?? 0));
+  return (
+    <>
+      <p className="mb-2 text-xs text-muted-foreground">"Chart" marks a level read off the trader's chart image rather than written in the post. Distances are in the symbol's own points; the level itself is drawn on the symbol's chart.</p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] border-collapse">
+          <thead>
+            <tr className="border-b border-border">
+              <th className={th}>Called</th>
+              <th className={th}>Symbol</th>
+              <th className={th}>What</th>
+              <th className={th}>Outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((r, i) => {
+              const oc = outcomeText(r.l, r.inst, ctx.candles) ?? { cls: "" as const, txt: "" };
+              return (
+                <tr key={i} className="border-b border-border/60">
+                  <td className={`${td} whitespace-nowrap`}>{fmtCallDate(r.date)}</td>
+                  <td className={td}>
+                    <button type="button" onClick={() => go("symbols", r.inst)} className="font-semibold text-primary hover:underline" title={`Open ${r.inst} and its chart`}>
+                      {r.inst}
+                    </button>
+                  </td>
+                  <td className={td}>
+                    {r.l.label || "Level"}
+                    {r.l.src === "chart" && (
+                      <span className="ml-1.5 rounded border border-border px-1 py-px text-[11px] text-muted-foreground" title="Read off a chart image">
+                        Chart
+                      </span>
+                    )}
+                    {r.l.src === "text" && <span className="ml-1.5 rounded border border-border px-1 py-px text-[11px] text-muted-foreground">Text</span>}
+                  </td>
+                  <td className={`${td} ${OC_TONE[oc.cls] ?? ""}`}>{oc.txt}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; who: string[]; fresh: ReadonlySet<string>; go: SectionProps["go"] }) {
+  const v = coachVerdict(p);
+  const sorted = p.tr.slice().sort((x, y) => String(y.date).localeCompare(String(x.date)));
+  const open = sorted.filter((t) => t.status === "open");
+  const openTrade = (id: string) => go("traders", `trade:${id}`);
+  const thin = p.nR < 15 && p.lv.touched < 20;
+  return (
+    <div className="space-y-4">
+      <nav className="flex flex-wrap items-center gap-1.5" aria-label="Traders">
+        <button type="button" className={miniButton} onClick={() => go("traders")} data-testid="button-traders-all">
+          ← All traders
+        </button>
+        {who.map((id) => (
+          <button key={id} type="button" aria-pressed={id === p.id} onClick={() => go("traders", id)} className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${id === p.id ? "border-primary bg-secondary text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`} title={coachName(ctx, id)}>
+            {coachShort(ctx, id)}
+          </button>
+        ))}
+      </nav>
+      <Card className="space-y-3 p-4" data-testid={`card-trader-record-${p.id}`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-lg font-semibold">
+            <CoachTag ctx={ctx} id={p.id} />
+          </h2>
+          <BiasBadge bias={VERDICT_BIAS[v.cls]} text={v.txt} />
+          <Form p={p} />
+          <button type="button" className={`${miniButton} ml-auto`} onClick={() => go("coaches", p.id)}>
+            Latest call →
+          </button>
+        </div>
+        {p.tr.length > 0 && (
+          <div>
+            <span className={label}>Trades</span>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Kpi big={fR(p.nR ? p.sum : null)} cls={p.nR ? tone(p.sum) : ""} what="total R" sub={p.nR ? `${p.nR} trades with an R figure` : "no R figures yet"} />
+              <Kpi big={fPct(p.winRate)} what="win rate" sub={`${p.W} wins, ${p.L} losses, ${p.F} flat`} />
+              <Kpi big={fR(p.avg)} cls={tone(p.avg)} what="average per trade" sub="what one trade has been worth" />
+              <Kpi big={`${fR(p.avgWin)} / ${fR(p.avgLoss)}`} what="average win / loss" sub={p.best != null ? `best ${fR(p.best)}, worst ${fR(p.worst)}` : ""} />
+              {p.O > 0 && <Kpi big={p.O} what="open now" />}
+            </div>
+          </div>
+        )}
+        {p.lv.n > 0 && (
+          <div>
+            <span className={label}>Levels</span>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Kpi big={fPct(p.lv.rate)} what={p.lv.scalp ? "of touched levels reacted" : "of touched levels held"} sub={`${p.lv.react} of ${p.lv.touched} touched`} />
+              <Kpi big={`${p.lv.long.ok}/${p.lv.long.n}`} what="long levels that worked" />
+              <Kpi big={`${p.lv.short.ok}/${p.lv.short.n}`} what="short levels that worked" />
+              <Kpi big={p.lv.b15 == null ? "–" : fmtCallDist(p.lv.b15, "")} what={p.lv.scalp ? "median bounce in 15 min" : "median bounce"} sub="points, on levels that worked" />
+              {p.lv.scalp && <Kpi big={p.lv.react - p.lv.clean} what="reacted, then failed" sub="a scalp only" />}
+              {p.lv.front > 0 && <Kpi big={p.lv.front} what="front-run" sub="turned just short of the zone" />}
+              <Kpi big={p.lv.n - p.lv.touched - p.lv.front} what="not reached" />
+            </div>
+          </div>
+        )}
+        {thin && <p className="text-xs text-muted-foreground">Small sample: treat this as a first read, not a ranking.</p>}
+      </Card>
+      {open.length > 0 && (
+        <Card className="p-4" data-testid="card-trader-open">
+          <h2 className="mb-2 text-sm font-semibold">Open now</h2>
+          <TradeTable ctx={ctx} list={open} fresh={fresh} onOpen={openTrade} />
+        </Card>
+      )}
+      {sorted.length > 0 && (
+        <Fold title="All trades" count={sorted.length} testId="card-trader-trades" defaultOpen={sorted.length <= 12}>
+          <TradeTable ctx={ctx} list={sorted} fresh={fresh} onOpen={openTrade} />
+        </Fold>
+      )}
+      {p.rows.length > 0 && (
+        <Fold title="All levels" count={p.rows.length} testId="card-trader-levels">
+          <LevelLog ctx={ctx} rows={p.rows} go={go} />
+        </Fold>
+      )}
+      <How />
+    </div>
+  );
+}
+
+/* ------------------------------- one trade ------------------------------- */
+
+const when = (ms: number): string => fmtCallTime(new Date(ms).toISOString());
+const tfLabel = (s: number): string => (s >= 86400 ? `${Math.round(s / 86400)}d` : s >= 3600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 60)}m`);
+const RESULTS = [
+  ["win", "Win"],
+  ["loss", "Loss"],
+  ["be", "Breakeven"],
+  ["closed", "Done, result unknown"],
+] as const;
+
+/** Mark a trade's result by hand: it overrides what the hourly reading wrote. */
+function ResultForm({ t, risk }: { t: CoachTrade; risk: number | null }) {
+  const [status, setStatus] = useState<(typeof RESULTS)[number][0] | null>(RESULTS.some(([s]) => s === t.status) ? (t.status as (typeof RESULTS)[number][0]) : null);
+  const [r, setR] = useState(typeof t.r === "number" ? String(t.r) : "");
+  const [exit, setExit] = useState(typeof t.exit === "number" ? String(t.exit) : "");
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setStatus(RESULTS.some(([s]) => s === t.status) ? (t.status as (typeof RESULTS)[number][0]) : null);
+    setR(typeof t.r === "number" ? String(t.r) : "");
+    setExit(typeof t.exit === "number" ? String(t.exit) : "");
+    setMessage(null);
+  }, [t.id]);
+  const save = () => {
+    if (!status) return setMessage("Pick Win, Loss, Breakeven or Done first.");
+    setBusy(true);
+    saveCallDoc("trades", t.id, tradeResultPatch(t, { status, r, exit }, new Date().toISOString()), true)
+      .then(() => setMessage("Saved."))
+      .catch(() => setMessage("Couldn't save. Try again."))
+      .finally(() => setBusy(false));
+  };
+  const input = "w-28 rounded-md border border-border bg-background px-2 py-1 text-sm tabular-nums";
+  const mine = !!t.closedBy || t.manual === true;
+  return (
+    <Card className="space-y-3 p-4" data-testid="card-trade-result">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold">Mark the result</h2>
+        <span className="text-xs text-muted-foreground">{mine ? "You marked this one" : "Overrides what the sheet shows"}</span>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Result">
+          {RESULTS.map(([s, l]) => (
+            <button key={s} type="button" aria-pressed={status === s} onClick={() => setStatus(s)} className={`rounded-md border px-2.5 py-1 text-xs font-medium ${status === s ? "border-primary bg-secondary text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`} data-testid={`button-result-${s}`}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <label className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+          R
+          <input className={input} type="number" step="0.01" inputMode="decimal" placeholder="e.g. 2.1" value={r} onChange={(e) => setR(e.target.value)} data-testid="input-result-r" />
+        </label>
+        <label className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+          Exit price
+          <input className={input} type="number" step="any" inputMode="decimal" placeholder="optional" value={exit} onChange={(e) => setExit(e.target.value)} data-testid="input-result-exit" />
+        </label>
+        <button type="button" disabled={busy} onClick={save} className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-result-save">
+          Save
+        </button>
+        <span className="text-xs text-muted-foreground" role="status">
+          {message}
+        </span>
+      </div>
+      <p className="text-[11px] leading-relaxed text-muted-foreground">
+        R is the profit in units of the stop distance{risk ? ` (1R = ${fmtCallDist(risk, t.instrument)} here)` : ""}. Leave R empty and give an exit price to have it worked out{risk ? "" : " (needs a stop, which this trade does not have)"}.
+      </p>
+    </Card>
+  );
+}
+
+function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"] }) {
+  const k = t.instrument || "";
+  const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+  const P = (n: unknown) => (num(n) ? fmtCallPrice(n, k) : "not given");
+  const dir = t.side === "long" ? 1 : t.side === "short" ? -1 : 0;
+  const open = t.status === "open";
+  const risk = num(t.entry) && num(t.stop) ? Math.abs(t.entry - t.stop) : null;
+  const rr = risk && num(t.entry) && num(t.target) ? Math.abs(t.target - t.entry) / risk : null;
+  const p = livePnl(t, ctx.candles);
+  const ex = tradeExcursion(t, ctx.candles, ctx.now);
+  const t0 = tradeStart(t);
+  const t1 = open ? ctx.now : tradeTime(t);
+  const note = typeof t.note === "string" ? t.note : "";
+  const approx = /approx/i.test(note);
+  const dist = (n: unknown) => (num(t.entry) && num(n) ? `${fmtCallDist(Math.abs(n - t.entry), k)} from entry` : "");
+  const found = tradeCall(t, ctx.calls);
+  const stLbl = TRADE_STATUS_WORD[t.status] ?? t.status;
+  const mine = !!t.closedBy;
+  const candles = ctx.candles[k];
+  const levels = useMemo(() => {
+    const out: { price: number; title: string; color: string; dashed?: boolean }[] = [];
+    if (num(t.entry)) out.push({ price: t.entry, title: "entry", color: coachColor(ctx, t.source) });
+    if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: "#f87171", dashed: true });
+    if (num(t.target)) out.push({ price: t.target, title: "target", color: "#38bdf8", dashed: true });
+    return out;
+    // The three prices and the coach are all the lines depend on.
+  }, [t.entry, t.stop, t.target, t.source, ctx.sources]);
+  const callLink = safeLink(found?.call.link);
+  const plan = Array.isArray(found?.item.plan) ? (found?.item.plan as unknown[]).map(String) : [];
+  const callLevels = (found?.item.levels ?? []).filter((l) => typeof l.price === "number").length;
+
+  return (
+    <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
+      <nav className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
+          ← {coachName(ctx, t.source)}'s record
+        </button>
+        {k && (
+          <button type="button" className={miniButton} onClick={() => go("symbols", k)}>
+            Open {k} (all calls)
+          </button>
+        )}
+      </nav>
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
+          <SideWord side={t.side} />
+          <ResBadge status={t.status} />
+          <CoachTag ctx={ctx} id={t.source} className="text-sm" />
+          <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
+          <span className="ml-auto flex flex-wrap items-center gap-1.5">
+            <CloseControl t={t} />
+            {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
+          </span>
+        </div>
+        {/* The one place a trade's prices are written: directly above the chart that draws them. */}
+        <div className="flex flex-wrap gap-2">
+          <Kpi big={P(t.entry)} what="entry" />
+          <Kpi big={P(t.stop)} what="stop" sub={num(t.stop) ? dist(t.stop) : "none given"} />
+          <Kpi big={P(t.target)} what="target" sub={num(t.target) ? `${dist(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : "none given"} />
+          {open ? (
+            p ? (
+              <Kpi big={`${p.d > 0 ? "+" : p.d < 0 ? "−" : ""}${fmtCallDist(Math.abs(p.d), k)}`} cls={tone(p.d)} what={`now ${fmtCallPrice(p.px, k)}`} sub={`${p.d >= 0 ? "in favour" : "against"}${p.R != null ? ` · ${fmtR(p.R)}` : " · no stop, so no R"}`} />
+            ) : (
+              <Kpi big="–" what="live result" sub={num(t.entry) ? `no live price for ${k} yet` : "entry not posted"} />
+            )
+          ) : (
+            <Kpi big={rText(t.r)} cls={num(t.r) ? tone(t.r) : ""} what="result" sub={`${stLbl}${mine ? " · marked by you" : ""}`} />
+          )}
+          {ex ? (
+            <>
+              <Kpi big={ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}` : "none"} cls="text-loss" what="worst against entry" sub={`${risk && ex.adv > 0 ? `${(ex.adv / risk).toFixed(2)}R of the stop distance · ` : ""}${ex.advAt ? when(ex.advAt * 1000) : ""}`} />
+              <Kpi big={ex.fav > 0 ? `+${fmtCallDist(ex.fav, k)}` : "none"} cls="text-gain" what="best in favour" sub={`${risk && ex.fav > 0 ? `${(ex.fav / risk).toFixed(2)}R · ` : ""}${ex.favAt ? when(ex.favAt * 1000) : ""}`} />
+            </>
+          ) : (
+            <Kpi big="–" what="worst against entry" sub={num(t.entry) && dir ? `no price history for ${k} yet` : "needs an entry and a side"} />
+          )}
+          <Kpi big={fmtDuration(t1 - t0)} what={open ? "open for" : "held for"} sub={`${approx ? "about " : ""}since ${when(t0)}${open ? "" : ` · closed ${when(t1)}`}`} />
+        </div>
+        {ex?.stopHit ? (
+          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+            Price traded through the stop at {when(ex.stopHit * 1000)}. Results come from what the trader reports, so this stays {stLbl} until you mark it.
+          </p>
+        ) : ex?.tgtHit ? (
+          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
+            Price reached the target at {when(ex.tgtHit * 1000)}. This stays {stLbl} until the trader reports it or you mark it.
+          </p>
+        ) : null}
+        {k && (
+          <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
+            <CallChart symbol={k} candles={candles} levels={levels} height={420} from={Math.floor(t0 / 1000)} testId="chart-coach-trade" />
+          </Suspense>
+        )}
+        {ex && (
+          <p className="text-[11px] leading-relaxed text-muted-foreground">
+            Excursions are measured on {tfLabel(ex.tf)} bars from {approx ? "the approximate " : ""}open time, so a bar that straddles the entry can include a move from before it. Prices are the exchange feed, which can differ from the trader's perp price.
+          </p>
+        )}
+        {note && <p className="text-sm leading-relaxed">{note}</p>}
+      </Card>
+      {found && (
+        <Card className="space-y-2 p-4" data-testid="card-trade-call">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold">The call</h2>
+            <span className="text-xs text-muted-foreground">
+              {fmtCallDate(found.call.date)}
+              {callLink && (
+                <>
+                  {" · "}
+                  <a href={callLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-primary hover:underline">
+                    source
+                    <ArrowUpRight className="h-3 w-3" />
+                  </a>
+                </>
+              )}
+            </span>
+          </div>
+          {found.call.headline && <p className="text-sm font-medium leading-relaxed">{found.call.headline}</p>}
+          <BiasBadge bias={found.item.bias} />
+          {found.item.context && <p className="text-xs leading-relaxed text-muted-foreground">{found.item.context}</p>}
+          {plan.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
+              {plan.map((x, i) => (
+                <li key={i}>{x}</li>
+              ))}
+            </ul>
+          )}
+          {callLevels > 0 && (
+            <button type="button" onClick={() => go("symbols", k)} className="text-xs font-medium text-primary hover:underline">
+              {callLevels} {callLevels === 1 ? "level" : "levels"} from this call on the {k} chart →
+            </button>
+          )}
+        </Card>
+      )}
+      <ResultForm t={t} risk={risk} />
+    </div>
+  );
+}
+
+/* --------------------------------- section ------------------------------- */
+
+/** Who is making money and whose levels work; one coach's record; one trade. */
+export default function TradersSection({ sheet, arg, go }: SectionProps) {
+  const ctx = sheet.ctx;
+  const rows0 = useMemo(() => scoredLevels(ctx), [ctx]);
+  const fresh = useMemo(() => newTradeIds(sheet.data?.meta.feed as CallFeed | undefined, new Set<string>(sheet.data?.meta.dismissed?.keys ?? [])), [sheet.data]);
+
+  if (arg?.startsWith("trade:")) {
+    const t = ctx.trades.find((x) => x.id === arg.slice(6));
+    if (t) return <TradeDetail ctx={ctx} t={t} go={go} />;
+  }
+
+  const tr0 = ctx.trades.filter((t) => !isHidden(ctx, t.source));
+  if (!rows0.length && !tr0.length)
+    return (
+      <div className="py-16 text-center">
+        <h2 className="text-base font-medium">No record yet</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Trades and levels are scored here once the coaches have posted some.</p>
+      </div>
+    );
+  const who = coachIds(ctx).filter((id) => rows0.some((r) => r.src === id) || tr0.some((t) => t.source === id));
+  const perfs = who.map((id) => coachPerf(id, rows0, tr0));
+  const chosen = arg && who.includes(arg) ? perfs.find((p) => p.id === arg) : null;
+  if (chosen) return <CoachRecord ctx={ctx} p={chosen} who={who} fresh={fresh} go={go} />;
+
+  return (
+    <div className="space-y-4">
+      <p className="text-xs text-muted-foreground">Who is making money and whose levels work. Open a trader for the detail.</p>
+      {arg?.startsWith("trade:") && <p className="text-xs text-loss">That trade is no longer on the sheet.</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {rankCoaches(perfs).map((p) => (
+          <TraderCard key={p.id} ctx={ctx} p={p} onOpen={() => go("traders", p.id)} />
+        ))}
+      </div>
+      <How />
+    </div>
+  );
+}

@@ -1019,6 +1019,8 @@ export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_M
     await ownerPortfolioTick().catch((err) => console.error(`[portfolio] ${String(err?.message ?? err)}`));
     // The Astekz portfolio, read from its public page every hour.
     await import("./astekz").then((m) => m.astekzTick()).catch((err) => console.error(`[astekz] ${String(err?.message ?? err)}`));
+    // The Call Sheet's prices, every ten minutes while there is anything on it.
+    await import("./call-sheet-prices").then((m) => m.callSheetPricesTick()).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
     try {
       if (status.running) return;
       await scheduledRun();

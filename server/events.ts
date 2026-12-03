@@ -20,7 +20,7 @@
  */
 import type { Response } from "express";
 
-export type ChangeKind = "trades" | "settings" | "screener" | "sigil";
+export type ChangeKind = "trades" | "settings" | "screener" | "sigil" | "callsheet";
 
 const listeners = new Map<number, Set<Response>>();
 /** Which trade a "trades" word is about: changed, or gone. */

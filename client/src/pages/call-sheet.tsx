@@ -1,0 +1,118 @@
+import { useRef, useState } from "react";
+import { useLocation, useRoute } from "wouter";
+import { apiRequest } from "@/lib/queryClient";
+import { invalidateCallSheet, useCallSheet } from "@/lib/call-sheet";
+import DeskSection from "@/components/call-sheet/desk";
+import SymbolsSection from "@/components/call-sheet/symbols";
+import CoachesSection from "@/components/call-sheet/coaches";
+import VideosSection from "@/components/call-sheet/videos";
+import TradersSection from "@/components/call-sheet/traders";
+import { CoachPicker, EventsStrip, JumpBar, NearBar, NewsCard, RunningTrades, useCallPage } from "@/components/call-sheet/chrome";
+
+const TABS = [
+  { id: "desk", label: "Desk" },
+  { id: "symbols", label: "Symbols" },
+  { id: "coaches", label: "Coaches" },
+  { id: "videos", label: "Videos" },
+  { id: "traders", label: "Traders" },
+] as const;
+type TabId = (typeof TABS)[number]["id"];
+
+const ago = (iso: string | number | null | undefined): string => {
+  if (!iso) return "never";
+  const ms = Date.now() - (typeof iso === "number" ? iso * (iso < 1e12 ? 1000 : 1) : Date.parse(iso));
+  if (!Number.isFinite(ms)) return "never";
+  const m = Math.max(0, Math.round(ms / 60_000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+
+/** Bring the history over: the file the old page's documents were saved to. */
+function ImportHistory({ replace }: { replace: boolean }) {
+  const input = useRef<HTMLInputElement | null>(null);
+  const [state, setState] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
+  const take = async (file: File) => {
+    setState({ busy: true, message: null });
+    try {
+      const parsed = JSON.parse(await file.text());
+      const res = await apiRequest("POST", "/api/call-sheet/import", { collections: parsed.collections ?? parsed, replace });
+      const n = (await res.json()).imported as Record<string, number>;
+      setState({ busy: false, message: `Brought over ${n.calls ?? 0} calls, ${n.trades ?? 0} trades and ${n.videos ?? 0} videos.` });
+      invalidateCallSheet();
+    } catch (err: any) {
+      setState({ busy: false, message: String(err?.message ?? "That file could not be read.").slice(0, 200) });
+    }
+  };
+  return (
+    <span className="inline-flex items-center gap-2">
+      <input ref={input} type="file" accept="application/json,.json" className="hidden" onChange={(e) => e.target.files?.[0] && void take(e.target.files[0])} data-testid="input-call-import" />
+      <button type="button" disabled={state.busy} onClick={() => input.current?.click()} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-50" data-testid="button-call-import">
+        {state.busy ? "Bringing it over…" : "Import history file"}
+      </button>
+      {state.message && <span className="text-xs text-muted-foreground">{state.message}</span>}
+    </span>
+  );
+}
+
+export default function CallSheetPage() {
+  const [, params] = useRoute("/calls/:tab?/:arg?");
+  const [, navigate] = useLocation();
+  const sheet = useCallSheet();
+  const page = useCallPage(sheet);
+  const tab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "desk";
+  const arg = params?.arg ? decodeURIComponent(params.arg) : null;
+  const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
+  const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
+  const prices = sheet.data?.prices;
+  const newVideos = (sheet.data?.videos ?? []).filter((v) => !v.status || v.status === "new").length;
+  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection }[tab];
+
+  return (
+    <div className="mx-auto w-full max-w-[1500px] space-y-4 px-3 py-4 sm:px-5" data-testid="page-call-sheet">
+      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">Call sheet</h1>
+          <p className="text-xs text-muted-foreground">Bias and levels from every coach, charted and tracked.</p>
+        </div>
+        {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
+        <p className="text-[11px] text-muted-foreground" data-testid="text-call-status">
+          Coaches read {ago(feed?.lastRunAt)} · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
+        </p>
+      </header>
+      <div className="flex flex-wrap gap-1 border-b border-border" role="tablist" aria-label="Call sheet sections">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
+            {t.label}
+            {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 rounded-full bg-secondary px-1.5 py-0.5 text-[11px] tabular-nums">{newVideos}</span>}
+          </button>
+        ))}
+      </div>
+      {sheet.loading ? (
+        <p className="py-16 text-center text-sm text-muted-foreground">Loading calls…</p>
+      ) : sheet.error ? (
+        <p className="py-16 text-center text-sm text-loss">{sheet.error}</p>
+      ) : sheet.empty ? (
+        <div className="space-y-3 py-16 text-center">
+          <h2 className="text-base font-medium">Nothing here yet</h2>
+          <p className="mx-auto max-w-md text-sm text-muted-foreground">The hourly reading of the coaches' channels writes here. To start with what was already collected, bring the history over.</p>
+          <ImportHistory replace />
+          {!sheet.data?.tokenSet && <p className="mx-auto max-w-md text-xs text-muted-foreground">The hourly task cannot write yet: CALL_SHEET_TOKEN is not set on the server.</p>}
+        </div>
+      ) : (
+        <>
+          <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />
+          {/* As on the old page: the day's events on the desk and the symbols; what is new, prices near a level and the running trades on the desk alone. */}
+          {(tab === "desk" || tab === "symbols") && <EventsStrip sheet={sheet} page={page} />}
+          {tab === "desk" && (
+            <>
+              <NewsCard sheet={sheet} page={page} go={go} />
+              <NearBar sheet={sheet} go={go} />
+            </>
+          )}
+          <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
+          {tab === "desk" && <RunningTrades sheet={sheet} page={page} go={go} />}
+          <CoachPicker sheet={sheet} />
+        </>
+      )}
+    </div>
+  );
+}

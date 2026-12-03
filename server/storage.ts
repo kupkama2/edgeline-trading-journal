@@ -468,6 +468,15 @@ CREATE TABLE IF NOT EXISTS plan_levels (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, day, symbol)
 );
+-- The Call Sheet: the documents the hourly reading of the coaches' channels writes, and the candles its levels are drawn on.
+CREATE TABLE IF NOT EXISTS call_sheet_docs (
+  collection TEXT NOT NULL,
+  id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (collection, id)
+);
 -- The Astekz portfolio as its public page states it, read once a day; and how the last read went.
 CREATE TABLE IF NOT EXISTS astekz_snapshots (
   day TEXT PRIMARY KEY,
@@ -1554,6 +1563,42 @@ export const planLevelsStore = {
 };
 
 /** The Astekz portfolio's days, one good read each, and how the latest attempt went. */
+/** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
+export const callSheetStore = {
+  async get(collection: string, id: string): Promise<{ body: string; version: number; updatedAt: string } | null> {
+    const rows = await sql<{ body: string; version: number; updated_at: string }[]>`SELECT body, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id}`;
+    return rows[0] ? { body: rows[0].body, version: rows[0].version, updatedAt: rows[0].updated_at } : null;
+  },
+  async list(collection: string, since?: string): Promise<{ id: string; body: string; version: number; updatedAt: string }[]> {
+    const rows = since
+      ? await sql<{ id: string; body: string; version: number; updated_at: string }[]>`SELECT id, body, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} AND updated_at > ${since} ORDER BY id`
+      : await sql<{ id: string; body: string; version: number; updated_at: string }[]>`SELECT id, body, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} ORDER BY id`;
+    return rows.map((r) => ({ id: r.id, body: r.body, version: r.version, updatedAt: r.updated_at }));
+  },
+  async ids(collection: string): Promise<{ id: string; version: number; updatedAt: string }[]> {
+    const rows = await sql<{ id: string; version: number; updated_at: string }[]>`SELECT id, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} ORDER BY id`;
+    return rows.map((r) => ({ id: r.id, version: r.version, updatedAt: r.updated_at }));
+  },
+  async set(collection: string, id: string, body: string, updatedAt: string): Promise<number> {
+    const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
+      ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
+    return rows[0]?.version ?? 1;
+  },
+  async remove(collection: string, id: string): Promise<boolean> {
+    const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
+    return rows.length > 0;
+  },
+  async count(): Promise<Record<string, number>> {
+    const rows = await sql<{ collection: string; n: number }[]>`SELECT collection, count(*)::int AS n FROM call_sheet_docs GROUP BY collection`;
+    const out: Record<string, number> = {};
+    rows.forEach((r) => (out[r.collection] = r.n));
+    return out;
+  },
+  async clear(): Promise<void> {
+    await sql`TRUNCATE call_sheet_docs`;
+  },
+};
+
 export const astekzStore = {
   async save(day: string, at: string, body: string): Promise<void> {
     await sql`INSERT INTO astekz_snapshots (day, at, body) VALUES (${day}, ${at}, ${body}) ON CONFLICT (day) DO UPDATE SET at = EXCLUDED.at, body = EXCLUDED.body`;
