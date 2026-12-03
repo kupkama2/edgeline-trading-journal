@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
 import { invalidateCallSheet, useCallSheet } from "@/lib/call-sheet";
@@ -53,6 +53,19 @@ function ImportHistory({ replace }: { replace: boolean }) {
   );
 }
 
+/** Where the keyboard is being typed into something: no shortcut may fire. */
+const typing = (e: KeyboardEvent): boolean => {
+  const el = e.target as HTMLElement | null;
+  if (!el) return false;
+  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || Boolean(el.closest?.('[role="dialog"],[role="menu"],[role="listbox"],[cmdk-root]'));
+};
+/** Hours since a time given as ISO text, seconds or milliseconds. */
+const hoursSince = (v: string | number | null | undefined): number | null => {
+  if (!v) return null;
+  const ms = typeof v === "number" ? v * (v < 1e12 ? 1000 : 1) : Date.parse(v);
+  return Number.isFinite(ms) ? (Date.now() - ms) / 3_600_000 : null;
+};
+
 export default function CallSheetPage() {
   const [, params] = useRoute("/calls/:tab?/:arg?");
   const [, navigate] = useLocation();
@@ -64,6 +77,28 @@ export default function CallSheetPage() {
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.data?.prices;
   const newVideos = (sheet.data?.videos ?? []).filter((v) => !v.status || v.status === "new").length;
+  /* 1 to 5 open the sections, / goes to the search. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || typing(e)) return;
+      const n = Number(e.key);
+      if (n >= 1 && n <= TABS.length) {
+        e.preventDefault();
+        navigate(`/calls/${TABS[n - 1].id}`);
+      } else if (e.key === "/") {
+        const input = document.getElementById("calls-search");
+        if (input) {
+          e.preventDefault();
+          input.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate]);
+  // The hourly reading should never be more than a couple of hours old: past that, say so plainly.
+  const readAge = hoursSince(feed?.lastRunAt);
+  const stale = readAge == null || readAge > 2.5;
   const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection }[tab];
 
   return (
@@ -75,13 +110,17 @@ export default function CallSheetPage() {
         </div>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
         <p className="text-[11px] text-muted-foreground" data-testid="text-call-status">
-          Coaches read {ago(feed?.lastRunAt)} · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
+          <span className={stale ? "font-medium text-amber-500" : ""} title={stale ? "The hourly reading of the coaches' channels has not written for a while: check that the task is running." : undefined}>
+            Coaches read {ago(feed?.lastRunAt)}
+          </span>{" "}
+          · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
         </p>
       </header>
       <div className="flex flex-wrap gap-1 border-b border-border" role="tablist" aria-label="Call sheet sections">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
+            <kbd className="ml-1.5 hidden rounded border border-border px-1 text-[11px] font-normal text-muted-foreground lg:inline">{TABS.indexOf(t) + 1}</kbd>
             {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 rounded-full bg-secondary px-1.5 py-0.5 text-[11px] tabular-nums">{newVideos}</span>}
           </button>
         ))}
@@ -108,9 +147,10 @@ export default function CallSheetPage() {
               <NearBar sheet={sheet} go={go} />
             </>
           )}
+          {/* Who counts and who gives the day's levels: set where the coaches are. */}
+          {tab === "coaches" && !arg && <CoachPicker sheet={sheet} />}
           <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
           {tab === "desk" && <RunningTrades sheet={sheet} page={page} go={go} />}
-          <CoachPicker sheet={sheet} />
         </>
       )}
     </div>

@@ -152,6 +152,17 @@ export const setUntracked = (ctx: CallCtx, kind: "trades" | "coaches", id: strin
   return saveCallDoc("meta", "untracked", { trades: Array.from(next.trades), coaches: Array.from(next.coaches), updatedAt: new Date().toISOString() });
 };
 
+/** Which coaches give the day's bias and levels ("daily") and the setups called ahead ("outlook"): read by the desk. */
+export const coachRoleIds = (meta: Record<string, any> | undefined, role: "daily" | "outlook"): string[] => {
+  const own = meta?.coachPrefs?.roles?.[role];
+  return Array.isArray(own) ? own.map(String) : [];
+};
+export const setCoachRole = (meta: Record<string, any> | undefined, id: string, role: "daily" | "outlook", on: boolean): Promise<void> => {
+  const roles = { daily: coachRoleIds(meta, "daily"), outlook: coachRoleIds(meta, "outlook") };
+  roles[role] = on ? Array.from(new Set([...roles[role], id])) : roles[role].filter((x) => x !== id);
+  return saveCallDoc("meta", "coachPrefs", { roles, updatedAt: new Date().toISOString() }, true);
+};
+
 /** One symbol at another timeframe, read when a chart asks for it. */
 export const useCallCandles = (symbol: string | null, tf: "5m" | "1h" | "1d" | null) =>
   useQuery<{ candles: CandleDoc | null; error: string | null }>({
