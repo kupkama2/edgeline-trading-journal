@@ -1,4 +1,3 @@
-import { callSheetUrl } from "./call-sheet";
 import type { Express, Request, Response, NextFunction } from "express";
 import { terminalAllowed } from "./terminal";
 import session from "express-session";
@@ -369,7 +368,6 @@ export function setupAuth(app: Express) {
       admin: Boolean(user?.isOwner),
       demo: Boolean(user && req.session?.demo),
       // The owner's own link, and never the demo's.
-      callSheet: user?.isOwner && !req.session?.demo ? callSheetUrl() : null,
       demoOffered: demoEnabled(),
     });
   });
@@ -439,7 +437,7 @@ function setupLocalAccount(app: Express) {
 
   app.get("/api/session", async (_req: Request, res: Response) => {
     const user = await localUser();
-    res.json({ user: toSessionUser(user), provider: "local", terminal: user.isOwner && terminalAllowed(user.email), admin: user.isOwner, callSheet: user.isOwner ? callSheetUrl() : null });
+    res.json({ user: toSessionUser(user), provider: "local", terminal: user.isOwner && terminalAllowed(user.email), admin: user.isOwner });
   });
 
   app.post("/api/logout", (_req: Request, res: Response) => res.json({ ok: true }));

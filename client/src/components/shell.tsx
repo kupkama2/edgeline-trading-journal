@@ -13,7 +13,7 @@ import {
   LineChart,
   NotebookPen,
   Palette,
-  Settings2, BookOpen, Radar, Wallet, PhoneCall, ArrowUpRight } from "lucide-react";
+  Settings2, BookOpen, Radar, Wallet, PhoneCall } from "lucide-react";
 import { ChatDock } from "@/components/chat-dock";
 import { useQuery } from "@tanstack/react-query";
 import type { SessionResponse } from "@/components/login-gate";

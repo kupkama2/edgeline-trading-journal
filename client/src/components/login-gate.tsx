@@ -16,8 +16,6 @@ export interface SessionResponse {
   demo?: boolean;
   /** Whether the server has a demo to offer. */
   demoOffered?: boolean;
-  /** The owner's Call Sheet, a page of their own kept elsewhere: an address to open, or none. */
-  callSheet?: string | null;
 }
 
 /** Google's mark, inlined — a CDN request just to draw a logo is a tracker. */
