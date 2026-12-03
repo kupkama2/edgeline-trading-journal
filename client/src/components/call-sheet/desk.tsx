@@ -363,7 +363,7 @@ export default function DeskSection({ sheet, go, page }: SectionProps) {
       <Daily ctx={ctx} day={day} ids={daily} go={go} />
       <Signals ctx={ctx} page={page} go={go} />
       <Ahead ctx={ctx} day={day} daily={daily} outlook={outlook} go={go} />
-      {!daily.length && !outlook.length && <p className="text-xs text-muted-foreground">No coach is set to give the day's levels or the outlook yet, so Today and Ahead are empty. The Symbols tab has every coach's calls.</p>}
+      {!daily.length && !outlook.length && <p className="text-xs text-muted-foreground">No coach is picked to give the day's levels or the outlook yet, so Today and Ahead are empty.{" "}<button type="button" className="font-medium text-primary hover:underline" onClick={() => go("coaches")}>Pick them under Coaches</button>.</p>}
     </div>
   );
 }

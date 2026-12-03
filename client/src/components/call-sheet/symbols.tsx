@@ -18,6 +18,28 @@ export interface SectionProps {
 
 const CONS_TONE = (c: Consensus): string => biasTone(c.cls);
 
+/** The last two days of a symbol's price as a line, with no figures: the shape, to see at a glance where it has been going. */
+function Spark({ ctx, k }: { ctx: CallCtx; k: string }) {
+  const cd = ctx.candles[k];
+  const pts = useMemo(() => {
+    if (!cd?.c?.length) return null;
+    const end = cd.t[cd.t.length - 1];
+    const from = cd.t.findIndex((t) => t >= end - 2 * 86400);
+    const c = cd.c.slice(Math.max(0, from));
+    if (c.length < 8) return null;
+    const lo = Math.min(...c);
+    const hi = Math.max(...c);
+    const span = hi - lo || 1;
+    return { d: c.map((v, i) => `${i ? "L" : "M"}${((i / (c.length - 1)) * 100).toFixed(2)},${(28 - ((v - lo) / span) * 26 - 1).toFixed(2)}`).join(""), up: c[c.length - 1] >= c[0] };
+  }, [cd]);
+  if (!pts) return <span className="h-7 w-full" aria-hidden />;
+  return (
+    <svg viewBox="0 0 100 28" preserveAspectRatio="none" className="h-7 w-full" aria-label={`${k}, last two days ${pts.up ? "up" : "down"}`} role="img">
+      <path d={pts.d} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className={pts.up ? "stroke-emerald-500" : "stroke-red-500"} />
+    </svg>
+  );
+}
+
 /** Every symbol with a live call, in four groups: who agrees, whether a trade is open, whether a level is being tested. No prices: each tile opens the symbol's chart. */
 function Overview({ ctx, by, keys, page, older, go }: { ctx: CallCtx; by: Record<string, BoardRow[]>; keys: string[]; page?: CallPage; older: number; go: SectionProps["go"] }) {
   const tile = (k: string) => {
@@ -30,6 +52,7 @@ function Overview({ ctx, by, keys, page, older, go }: { ctx: CallCtx; by: Record
       <button key={k} type="button" onClick={() => go("symbols", k)} className={`${CARD} flex flex-col items-start gap-1 text-left hover:border-primary/60`} data-testid={`tile-symbol-${k}`}>
         <span className="text-sm font-semibold">{k}</span>
         {name && name !== k && <span className="-mt-1 text-[11px] text-muted-foreground">{name}</span>}
+        <Spark ctx={ctx} k={k} />
         <span className={`text-xs font-medium ${CONS_TONE(cons)}`}>{consensusShort(rows, cons)}</span>
         {(open > 0 || testing) && (
           <span className="flex flex-wrap gap-x-2 text-[11px]">

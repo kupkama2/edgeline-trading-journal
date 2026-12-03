@@ -19,7 +19,7 @@ import { z } from "zod";
 import { adminOnly } from "./admin";
 import { callSheetStore } from "./storage";
 import { notifyAll } from "./events";
-import { CALL_COLLECTIONS, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
+import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
 import { lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
@@ -100,6 +100,7 @@ export function registerCallSheetPush(app: Express): void {
   });
 }
 
+// `replace` is still accepted from older files and ignored: an import never empties anything.
 const importSchema = z.object({ collections: z.record(z.string(), z.record(z.string(), z.record(z.string(), z.unknown()))), replace: z.boolean().optional() });
 
 /** The page's door: the owner's, behind the wall. */
@@ -161,7 +162,11 @@ export function registerCallSheetRoutes(app: Express): void {
     }
   });
 
-  /** The history, brought over once: every collection as {id: document}. `replace` empties what is here first. */
+  /**
+   * The history: every collection as {id: document}. Safe to run again with a newer export: each document is written
+   * over the one with its id, nothing is emptied or duplicated, and the reader's own choices made here (who gives the
+   * day's levels, what is hidden) are merged with the file's rather than replaced.
+   */
   app.post("/api/call-sheet/import", async (req: Request, res: Response) => {
     const parsed = importSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Send {collections: {calls: {id: document}, …}}." });
@@ -170,12 +175,11 @@ export function registerCallSheetRoutes(app: Express): void {
       if (!isCollection(collection)) return res.status(400).json({ message: `"${collection}" is not one of the Call Sheet's collections.` });
       for (const [id, data] of Object.entries(docs)) {
         if (!callDocId.safeParse(id).success) return res.status(400).json({ message: `"${id.slice(0, 60)}" is not a document id.` });
-        writes.push({ op: "set", collection, id, data });
+        writes.push({ op: collection === "meta" && ((PAGE_META as readonly string[]).includes(id) || id === "sources") ? "update" : "set", collection, id, data });
       }
     }
     if (!writes.length) return res.status(400).json({ message: "There is nothing in that file." });
     try {
-      if (parsed.data.replace) await callSheetStore.clear();
       await applyCallWrites(writes);
       res.json({ imported: await callSheetStore.count() });
     } catch (err) {

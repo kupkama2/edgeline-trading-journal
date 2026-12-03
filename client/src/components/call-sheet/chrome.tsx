@@ -3,7 +3,7 @@ import { INST_NAME, callDates, coachIds, coachName, coachShort, hasT1, lastPrice
 import { FEED_KIND, feedContext, feedKey, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
-import { saveCallDoc, setCoachHidden, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
+import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
 
@@ -535,22 +535,33 @@ export function CoachPicker({ sheet }: { sheet: CallSheet }) {
   if (!ids.length) return null;
   const groups = Array.from(new Set(ids.map((id) => ctx.sources[id]?.group ?? "Other")));
   const n = (t: Tier) => ids.filter((id) => tierOf(ctx, id) === t).length;
+  const meta = sheet.data?.meta;
+  const daily = coachRoleIds(meta, "daily");
+  const outlook = coachRoleIds(meta, "outlook");
+  const noRoles = !daily.length && !outlook.length;
+  const role = (id: string, r: "daily" | "outlook", on: boolean) => {
+    setError(null);
+    setCoachRole(meta, id, r, on).catch(() => setError("Couldn't save that. Try again."));
+  };
   const set = (who: string | string[], tier: Tier) => {
     setError(null);
     setCoachTier(ctx, who, tier).catch(() => setError("Couldn't save that. Try again."));
   };
   return (
-    <details className={CARD} data-testid="calls-coach-picker">
+    <details className={CARD} data-testid="calls-coach-picker" open={noRoles || undefined}>
       <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-3">
         <span className={LABEL}>Coaches</span>
         <b className="text-xs">
           {n("t1")} T1 · {n("other")} on · {n("muted")} muted
         </b>
-        <span className="text-xs text-muted-foreground">Notifications and mute</span>
+        <span className="text-xs text-muted-foreground">Notifications, mute, and who gives the day's levels and the outlook</span>
       </summary>
       <div className="mt-3 flex flex-col gap-3">
         <p className="text-xs text-muted-foreground">
-          <b>T1</b> push notifications, first in every list. <b>On</b> shown on this page, no notifications. <b>Mute</b> hidden everywhere, including the TradingView chart.{hasT1(ctx) ? "" : " Nobody is T1 yet, so every coach still notifies."} The eye hides a coach on this device only.
+          <b>T1</b> push notifications, first in every list. <b>On</b> shown on this page, no notifications. <b>Mute</b> hidden everywhere, including the TradingView chart.{hasT1(ctx) ? "" : " Nobody is T1 yet, so every coach still notifies."} Hide works on this device only.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          <b>Day</b> fills the desk's Today block with that coach's bias and levels. <b>Ahead</b> fills the Ahead block with the setups they call for the coming days.{noRoles ? " Nobody is picked yet, so both blocks are empty." : ""}
         </p>
         {error && <p className="text-xs text-loss">{error}</p>}
         {groups.map((g) => {
@@ -569,7 +580,7 @@ export function CoachPicker({ sheet }: { sheet: CallSheet }) {
                   Mute all
                 </button>
               </div>
-              <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
+              <div className="grid gap-x-6 gap-y-1.5 lg:grid-cols-2">
                 {gi.map((id) => {
                   const off = ctx.hidden.has(id);
                   return (
@@ -585,6 +596,14 @@ export function CoachPicker({ sheet }: { sheet: CallSheet }) {
                             </button>
                           ))}
                         </span>
+                        {(["daily", "outlook"] as const).map((r) => {
+                          const on = (r === "daily" ? daily : outlook).includes(id);
+                          return (
+                            <button key={r} type="button" aria-pressed={on} onClick={() => role(id, r, !on)} title={r === "daily" ? "Gives the day's bias and levels" : "Gives the setups called ahead"} className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${on ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground hover:bg-secondary"}`} data-testid={`button-role-${id}-${r}`}>
+                              {r === "daily" ? "Day" : "Ahead"}
+                            </button>
+                          );
+                        })}
                         <button type="button" className={MINI} aria-pressed={off} title={off ? "Hidden on this device. Show again" : "Hide on this device only"} onClick={() => setCoachHidden(id, !off)}>
                           {off ? "Hidden" : "Hide"}
                         </button>

@@ -133,8 +133,20 @@ export function HideControl({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
 }
 
 /** One trade as a line: result, what and when, the coach's note, and the way to its page. */
-export function TradeLine({ ctx, t, isNew, onOpen, showCoach }: { ctx: CallCtx; t: CoachTrade; isNew?: boolean; onOpen: (id: string) => void; showCoach?: boolean }) {
+export function TradeLine({ ctx, t, isNew, onOpen, showCoach, compact }: { ctx: CallCtx; t: CoachTrade; isNew?: boolean; onOpen: (id: string) => void; showCoach?: boolean; /** One line: no note, no controls; the trade opens on a click. */ compact?: boolean }) {
   const note = typeof t.note === "string" ? t.note : "";
+  if (compact)
+    return (
+      <button type="button" onClick={() => onOpen(t.id)} className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded px-1 py-1 text-left hover:bg-secondary/60" data-testid={`row-coach-trade-${t.id}`} title="Open the trade and its chart">
+        {isNew && <NewTag />}
+        <ResBadge status={t.status} />
+        <span className="text-sm font-semibold">{t.instrument || "Trade"}</span>
+        <SideWord side={t.side} />
+        {typeof t.r === "number" && t.status !== "open" && <b className={`text-sm tabular-nums ${tone(t.r)}`}>{rText(t.r)}</b>}
+        <span className="text-[11px] text-muted-foreground">{fmtCallDate(t.date)}</span>
+        <span className="ml-auto text-[11px] text-muted-foreground">Trade and chart →</span>
+      </button>
+    );
   return (
     <div className="flex flex-col gap-1 border-t border-border py-2 first:border-t-0" data-testid={`row-coach-trade-${t.id}`}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

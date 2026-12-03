@@ -72,19 +72,13 @@ function CoachCard({ ctx, id, call, trades, day, fresh, go, alone }: { ctx: Call
         </div>
         <TierPicker ctx={ctx} id={id} />
       </div>
-      {call?.headline && <p className="text-sm font-medium leading-relaxed">{call.headline}</p>}
+      {call?.headline && <p className={`text-sm font-medium leading-relaxed ${alone ? "" : "line-clamp-3"}`} title={alone ? undefined : call.headline}>{call.headline}</p>}
       {(call?.items ?? []).map((it, i) => {
         const plan = Array.isArray(it.plan) ? (it.plan as unknown[]).map(String) : [];
         const levels = it.levels ?? [];
         const estimated = levels.filter((l) => l.confidence === "check").length;
-        return (
-          <div key={`${it.instrument}-${i}`} className="space-y-1.5 border-t border-border pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => go("symbols", it.instrument)} className="text-sm font-semibold hover:text-primary hover:underline" title={`Open ${it.instrument} and its chart`}>
-                {INST_NAME[it.instrument] ?? it.instrument}
-              </button>
-              <BiasBadge bias={it.bias} />
-            </div>
+        const notes = (
+          <>
             {it.context && <p className="text-xs leading-relaxed text-muted-foreground">{it.context}</p>}
             {plan.length > 0 && (
               <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
@@ -93,25 +87,31 @@ function CoachCard({ ctx, id, call, trades, day, fresh, go, alone }: { ctx: Call
                 ))}
               </ul>
             )}
-            {/* What each level is, not where: the prices are drawn on the symbol's chart and written nowhere else. */}
-            {levels.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {levels.map((l, n) => (
-                  <span key={n} className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[11px]">
-                    {l.label || "Level"}
-                    {l.confidence === "check" && (
-                      <span className="rounded bg-amber-500/15 px-1 font-semibold text-amber-500" title="Estimated: read off an unlabelled line or the price axis of the coach's chart, not a number written or labelled. Compare with the chart before relying on it.">
-                        CHECK
-                      </span>
-                    )}
-                  </span>
-                ))}
-                <button type="button" onClick={() => go("symbols", it.instrument)} className="text-[11px] font-medium text-primary hover:underline" data-testid={`button-coach-levels-${id}-${it.instrument}`}>
-                  {levels.length} {levels.length === 1 ? "level" : "levels"} on the {it.instrument} chart →
+          </>
+        );
+        return (
+          <div key={`${it.instrument}-${i}`} className={`space-y-1.5 border-t border-border ${alone ? "pt-3" : "pt-2"}`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => go("symbols", it.instrument)} className="text-sm font-semibold hover:text-primary hover:underline" title={`Open ${it.instrument} and its chart`}>
+                {INST_NAME[it.instrument] ?? it.instrument}
+              </button>
+              <BiasBadge bias={it.bias} />
+              {/* Where the levels are is drawn on the symbol's chart, not written here. */}
+              {levels.length > 0 && (
+                <button type="button" onClick={() => go("symbols", it.instrument)} className="ml-auto text-[11px] font-medium text-primary hover:underline" data-testid={`button-coach-levels-${id}-${it.instrument}`}>
+                  {levels.length} {levels.length === 1 ? "level" : "levels"}
+                  {estimated > 0 ? `, ${estimated} to check` : ""} on the chart →
                 </button>
-                {estimated > 0 && <span className="sr-only">{estimated} estimated</span>}
-              </div>
-            )}
+              )}
+            </div>
+            {alone ? (
+              notes
+            ) : (it.context || plan.length > 0) ? (
+              <details className="group">
+                <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">Notes and plan</summary>
+                <div className="mt-1.5 space-y-1.5">{notes}</div>
+              </details>
+            ) : null}
           </div>
         );
       })}
@@ -119,7 +119,7 @@ function CoachCard({ ctx, id, call, trades, day, fresh, go, alone }: { ctx: Call
         <div className="border-t border-border pt-3">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Recent trades</span>
           {trades.map((t) => (
-            <TradeLine key={t.id} ctx={ctx} t={t} isNew={fresh.has(t.id)} onOpen={(tid) => go("traders", `trade:${tid}`)} />
+            <TradeLine key={t.id} ctx={ctx} t={t} isNew={fresh.has(t.id)} onOpen={(tid) => go("traders", `trade:${tid}`)} compact={!alone} />
           ))}
         </div>
       )}
@@ -161,10 +161,12 @@ export default function CoachesSection({ sheet, arg, go, day: chosen }: SectionP
       const trades = ctx.trades
         .filter((t) => t.source === id && String(t.date) <= day)
         .sort((a, b) => String(b.date).localeCompare(String(a.date)))
-        .slice(0, only ? 12 : 5);
+        .slice(0, only ? 12 : 3);
       return { id, call, trades };
     })
-    .filter((c) => only || c.call || c.trades.length);
+    .filter((c) => only || c.call || c.trades.length)
+    // Main coaches first; within each, the most recent call first.
+    .sort((a, b) => Number(tierOf(ctx, b.id) === "t1") - Number(tierOf(ctx, a.id) === "t1") || String(b.call?.at ?? b.call?.date ?? "").localeCompare(String(a.call?.at ?? a.call?.date ?? "")));
   const muted = all.filter((id) => ctx.tiers[id] === "muted");
   const quiet = only ? [] : all.filter((id) => !isHidden(ctx, id) && !cards.some((c) => c.id === id));
 
@@ -178,7 +180,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen }: SectionP
         </nav>
       )}
       {cards.length ? (
-        <div className={`grid gap-4 ${only ? "" : "xl:grid-cols-2"}`}>
+        <div className={`grid items-start gap-4 ${only ? "" : "lg:grid-cols-2"}`}>
           {cards.map((c) => (
             <CoachCard key={c.id} ctx={ctx} id={c.id} call={c.call} trades={c.trades} day={day} fresh={fresh} go={go} alone={!!only} />
           ))}
