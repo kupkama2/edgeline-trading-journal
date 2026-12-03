@@ -27,14 +27,14 @@ const ago = (iso: string | number | null | undefined): string => {
 };
 
 /** Bring the history over: the file the old page's documents were saved to. */
-function ImportHistory({ replace }: { replace: boolean }) {
+function ImportHistory({ again = false }: { again?: boolean }) {
   const input = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
   const take = async (file: File) => {
     setState({ busy: true, message: null });
     try {
       const parsed = JSON.parse(await file.text());
-      const res = await apiRequest("POST", "/api/call-sheet/import", { collections: parsed.collections ?? parsed, replace });
+      const res = await apiRequest("POST", "/api/call-sheet/import", { collections: parsed.collections ?? parsed });
       const n = (await res.json()).imported as Record<string, number>;
       setState({ busy: false, message: `Brought over ${n.calls ?? 0} calls, ${n.trades ?? 0} trades and ${n.videos ?? 0} videos.` });
       invalidateCallSheet();
@@ -46,7 +46,7 @@ function ImportHistory({ replace }: { replace: boolean }) {
     <span className="inline-flex items-center gap-2">
       <input ref={input} type="file" accept="application/json,.json" className="hidden" onChange={(e) => e.target.files?.[0] && void take(e.target.files[0])} data-testid="input-call-import" />
       <button type="button" disabled={state.busy} onClick={() => input.current?.click()} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-50" data-testid="button-call-import">
-        {state.busy ? "Bringing it over…" : "Import history file"}
+        {state.busy ? "Bringing it over…" : again ? "Import a newer export" : "Import history file"}
       </button>
       {state.message && <span className="text-xs text-muted-foreground">{state.message}</span>}
     </span>
@@ -133,7 +133,7 @@ export default function CallSheetPage() {
         <div className="space-y-3 py-16 text-center">
           <h2 className="text-base font-medium">Nothing here yet</h2>
           <p className="mx-auto max-w-md text-sm text-muted-foreground">The hourly reading of the coaches' channels writes here. To start with what was already collected, bring the history over.</p>
-          <ImportHistory replace />
+          <ImportHistory />
           {!sheet.data?.tokenSet && <p className="mx-auto max-w-md text-xs text-muted-foreground">The hourly task cannot write yet: CALL_SHEET_TOKEN is not set on the server.</p>}
         </div>
       ) : (
@@ -151,6 +151,12 @@ export default function CallSheetPage() {
           {tab === "coaches" && !arg && <CoachPicker sheet={sheet} />}
           <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
           {tab === "desk" && <RunningTrades sheet={sheet} page={page} go={go} />}
+          {/* Until every task writes here, a newer export of the old page can be laid over what is here. */}
+          {tab === "coaches" && !arg && (
+            <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+              <ImportHistory again /> Documents are matched by id: nothing is duplicated, and your choices made here are kept.
+            </p>
+          )}
         </>
       )}
     </div>

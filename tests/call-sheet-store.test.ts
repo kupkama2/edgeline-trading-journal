@@ -142,7 +142,14 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
 
       // The history, brought over in one piece.
       const imp = await fetch(`${base}/api/call-sheet/import`, { method: "POST", headers: owner, body: JSON.stringify({ replace: true, collections: { calls: { "2026-03-09__coach-b": { ...call, date: "2026-03-09", source: "coach-b" } }, candles: { ES: { instrument: "ES", tf: 900, t: [1], c: [5000] } } } }) });
-      expect(await imp.json()).toMatchObject({ imported: { calls: 1, candles: 1 } });
+      // Nothing is emptied: the call written before is still there beside the imported one.
+      expect(await imp.json()).toMatchObject({ imported: { calls: 2, candles: 1 } });
+      // Run again with a newer export: same ids, no duplicates; the reader's choices made here are merged, not replaced.
+      await put("meta", "coachPrefs", { data: { roles: { daily: ["coach-a"] } }, merge: true });
+      const again = await fetch(`${base}/api/call-sheet/import`, { method: "POST", headers: owner, body: JSON.stringify({ collections: { calls: { "2026-03-09__coach-b": { ...call, date: "2026-03-09", source: "coach-b", headline: "newer" } }, meta: { coachPrefs: { tiers: { "coach-b": "t1" } } } } }) });
+      expect((await again.json()).imported).toMatchObject({ calls: 2 });
+      expect((await (await pull("collection=calls&id=2026-03-09__coach-b")).json()).data.headline).toBe("newer");
+      expect((await (await pull("collection=meta&id=coachPrefs")).json()).data).toMatchObject({ tiers: { "coach-b": "t1" }, roles: { daily: ["coach-a"] } });
       expect((await fetch(`${base}/api/call-sheet/import`, { method: "POST", headers: owner, body: JSON.stringify({ collections: { nope: { a: {} } } }) })).status).toBe(400);
       const candles = await (await fetch(`${base}/api/call-sheet/candles`, { headers: owner })).json();
       expect(candles.candles.ES.c).toEqual([5000]);
