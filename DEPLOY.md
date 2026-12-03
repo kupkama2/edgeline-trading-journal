@@ -332,6 +332,58 @@ once a day for the chart. `LULO_BASE` overrides the address (tests).
 **Typed positions** (inside Sigil Core) are a name, an entry and a value
 typed by hand; nothing is fetched.
 
+## The Call sheet (owner's tab)
+
+What each followed coach said (bias, levels, trades, videos), with every
+level drawn on its price and scored afterwards. The documents are written
+from outside, by a scheduled task that reads the coaches' channels; the
+server only keeps them, prices them and shows them. It never reads a chat
+service itself.
+
+- `CALL_SHEET_TOKEN`: a long random string of your own (24 characters or
+  more). Until it is set the two task addresses below answer 404 and
+  nothing can write. Set it in Render, never in the repository, and give
+  the same value to the task as a secret, not in its prompt.
+- `CALL_SHEET_PRICES=off` stops the price job; `CALL_SHEET_PRICES_MIN`
+  changes how often it runs (default 10 minutes).
+
+The task's two addresses stand before the sign-in wall and take the token
+in place of a session:
+
+```
+# write: up to 500 writes a request; op is set, update (merge top-level
+# fields, null removes one) or delete
+curl -X POST "https://<host>/api/call-sheet/push" \
+  -H "Authorization: Bearer $CALL_SHEET_TOKEN" -H "Content-Type: application/json" \
+  -d '{"writes":[{"op":"set","collection":"calls","id":"2026-01-05__coach-a","data":{...}}]}'
+
+# read: one document, a whole collection, what changed since a time, or ids only
+curl "https://<host>/api/call-sheet/pull?collection=meta&id=coachPrefs" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
+curl "https://<host>/api/call-sheet/pull?collection=calls&since=2026-01-05T00:00:00.000Z" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
+curl "https://<host>/api/call-sheet/pull?collection=trades&ids=1" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
+```
+
+Collections: `calls` (id `<date>__<coach>`), `trades`, `videos`, `days`,
+`meta` and `candles`. `meta/sources` names the coaches
+(`{"sources":{"<id>":{"name","short","group"}}}`): who is followed is data,
+not code. `meta/coachPrefs` and `meta/untracked` are the reader's choices,
+written by the page and read by the tasks.
+
+Prices are read by the server, a quarter hour a bar, for every symbol with
+a level in the last ten days or an open coach trade: coins from Hyperliquid
+and then Binance; listed stocks, gold, silver, oil and EURUSD, USDJPY and
+GBPUSD from Hyperliquid's builder book, which follows the cash price; index
+futures (ES, NQ, YM), the other currency pairs and anything unlisted from
+Yahoo, about fifteen minutes late. The venue's index perps follow the cash
+index, a moving dozen points under the futures the coaches quote, so they
+are not used. The page's header says when prices were last read and which
+symbols had no feed; a task can fill such a symbol itself by writing its
+`candles/<SYMBOL>` document (`{instrument, tf: 900, t, o, h, l, c,
+updatedAt, fetchedAt, src}`, times in seconds).
+
+The history of an earlier Call Sheet is brought over once from the tab's
+empty state: one JSON file, `{"collections": {"calls": {"<id>": {...}}, ...}}`.
+
 ## The event calendar
 
 US macro releases of high impact (NFP, CPI, PPI, FOMC, GDP, PCE…) come from
