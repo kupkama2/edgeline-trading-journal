@@ -7,6 +7,7 @@ import SymbolsSection from "@/components/call-sheet/symbols";
 import CoachesSection from "@/components/call-sheet/coaches";
 import VideosSection from "@/components/call-sheet/videos";
 import TradersSection from "@/components/call-sheet/traders";
+import { CoachPicker, EventsStrip, JumpBar, NearBar, NewsCard, RunningTrades, useCallPage } from "@/components/call-sheet/chrome";
 
 const TABS = [
   { id: "desk", label: "Desk" },
@@ -56,6 +57,7 @@ export default function CallSheetPage() {
   const [, params] = useRoute("/calls/:tab?/:arg?");
   const [, navigate] = useLocation();
   const sheet = useCallSheet();
+  const page = useCallPage(sheet);
   const tab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "desk";
   const arg = params?.arg ? decodeURIComponent(params.arg) : null;
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
@@ -96,7 +98,20 @@ export default function CallSheetPage() {
           {!sheet.data?.tokenSet && <p className="mx-auto max-w-md text-xs text-muted-foreground">The hourly task cannot write yet: CALL_SHEET_TOKEN is not set on the server.</p>}
         </div>
       ) : (
-        <Section sheet={sheet} arg={arg} go={go} />
+        <>
+          <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />
+          {/* As on the old page: the day's events on the desk and the symbols; what is new, prices near a level and the running trades on the desk alone. */}
+          {(tab === "desk" || tab === "symbols") && <EventsStrip sheet={sheet} page={page} />}
+          {tab === "desk" && (
+            <>
+              <NewsCard sheet={sheet} page={page} go={go} />
+              <NearBar sheet={sheet} go={go} />
+            </>
+          )}
+          <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
+          {tab === "desk" && <RunningTrades sheet={sheet} page={page} go={go} />}
+          <CoachPicker sheet={sheet} />
+        </>
       )}
     </div>
   );

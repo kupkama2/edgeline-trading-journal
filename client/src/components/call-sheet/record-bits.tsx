@@ -1,0 +1,160 @@
+import { useState } from "react";
+import { fmtR } from "@shared/metrics";
+import { biasText, coachName, isUntracked, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
+import { livePnl } from "@shared/call-sheet-trades";
+import { TRADE_STATUS_WORD } from "@shared/call-sheet-stats";
+import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
+
+/**
+ * The small pieces the coach, video and record views share. None of them
+ * writes a price: an entry, a stop or a level is only ever shown on the
+ * trade's own page, beside its chart.
+ */
+
+export const fmtCallDate = (d?: string): string => (d ? new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "");
+export const fmtCallTime = (iso?: string | number | null): string => {
+  if (iso == null || iso === "") return "";
+  const ms = typeof iso === "number" ? iso * 1000 : Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+};
+/** Only a plain https address is ever made a link: these come from documents a task wrote. */
+export const safeLink = (url: unknown): string | null => (typeof url === "string" && /^https:\/\/[^\s"'<>]+$/.test(url) ? url : null);
+
+export function CoachTag({ ctx, id, className = "" }: { ctx: CallCtx; id: string; className?: string }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 font-medium ${className}`}>
+      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: coachColor(ctx, id) }} aria-hidden />
+      {coachName(ctx, id)}
+    </span>
+  );
+}
+
+const BIAS_TONE: Record<string, string> = { bullish: "border-gain/40 text-gain", bearish: "border-loss/40 text-loss", "two-sided": "border-amber-500/40 text-amber-500", mixed: "border-amber-500/40 text-amber-500" };
+export function BiasBadge({ bias, text }: { bias?: string; text?: string }) {
+  return <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold ${BIAS_TONE[bias ?? ""] ?? "border-border text-muted-foreground"}`}>{text ?? biasText(bias)}</span>;
+}
+
+const RES_TONE: Record<string, string> = { win: "bg-gain/15 text-gain", loss: "bg-loss/15 text-loss", be: "bg-secondary text-foreground", open: "bg-sky-500/15 text-sky-400", planned: "bg-amber-500/15 text-amber-500", closed: "bg-secondary text-muted-foreground" };
+export function ResBadge({ status, short }: { status: string; short?: boolean }) {
+  const word = short && status === "be" ? "Flat" : (TRADE_STATUS_WORD[status] ?? status);
+  return <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold ${RES_TONE[status] ?? "bg-secondary text-muted-foreground"}`}>{word}</span>;
+}
+export function SideWord({ side }: { side?: string }) {
+  if (!side || side === "unknown") return null;
+  return <span className={`text-[11px] font-semibold uppercase tracking-wide ${side === "long" ? "text-gain" : side === "short" ? "text-loss" : "text-muted-foreground"}`}>{side}</span>;
+}
+export const NewTag = () => <span className="rounded bg-primary px-1 py-0.5 text-[11px] font-bold leading-none text-primary-foreground">NEW</span>;
+export const tone = (n: number | null | undefined): string => (n == null || n === 0 ? "" : n > 0 ? "text-gain" : "text-loss");
+export const rText = (r: unknown): string => (typeof r === "number" && Number.isFinite(r) ? fmtR(r, Math.abs(r) >= 5 ? 1 : 2) : "–");
+
+/** An open trade against the latest price, in R alone: the price itself is on the trade's page, with its chart. */
+export function LiveLine({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
+  if (t.status !== "open") return null;
+  if (typeof t.entry !== "number") return <span className="text-[11px] text-muted-foreground">Entry not posted, so no live result</span>;
+  const p = livePnl(t, ctx.candles);
+  if (!p) return <span className="text-[11px] text-muted-foreground">No live price for {t.instrument || "this"} yet</span>;
+  return (
+    <span className={`text-[11px] ${tone(p.d)}`}>
+      <b>{p.above ? "Above" : "Below"} entry</b> · {p.d >= 0 ? "in favour" : "against"}
+      {p.R != null ? (
+        <>
+          {" · "}
+          <b className="tabular-nums">{fmtR(p.R)}</b>
+        </>
+      ) : (
+        <span className="text-muted-foreground"> · no stop given, so no R</span>
+      )}
+    </span>
+  );
+}
+
+const mini = "rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50";
+export const miniButton = mini;
+
+/** The reader can close a trade: the coach said it is done, or it has gone stale. */
+export function CloseControl({ t }: { t: CoachTrade }) {
+  const [picking, setPicking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (t.status !== "open" || !t.id) return null;
+  const close = (status: string) => {
+    setPicking(false);
+    setError(null);
+    saveCallDoc("trades", t.id, { status, closedAt: new Date().toISOString(), closedBy: "reader" }, true).catch(() => setError("Couldn't save that. Try again."));
+  };
+  if (!picking)
+    return (
+      <>
+        <button type="button" className={mini} onClick={() => setPicking(true)} data-testid={`button-trade-done-${t.id}`}>
+          Mark as done
+        </button>
+        {error && <span className="text-[11px] text-loss">{error}</span>}
+      </>
+    );
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <span className="text-[11px] text-muted-foreground">How did it end?</span>
+      {(
+        [
+          ["win", "Win"],
+          ["loss", "Loss"],
+          ["be", "Breakeven"],
+          ["closed", "Done, result unknown"],
+        ] as const
+      ).map(([s, l]) => (
+        <button key={s} type="button" className={mini} onClick={() => close(s)}>
+          {l}
+        </button>
+      ))}
+      <button type="button" className={mini} onClick={() => setPicking(false)}>
+        Cancel
+      </button>
+    </span>
+  );
+}
+
+/** Take a trade out of the running lists and off the chart task's list, or bring it back. */
+export function HideControl({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
+  const [error, setError] = useState(false);
+  if (!t.id) return null;
+  const hidden = isUntracked(ctx, t);
+  const byCoach = hidden && !ctx.untracked.trades.has(t.id);
+  const flip = () => {
+    setError(false);
+    (hidden ? setUntracked(ctx, byCoach ? "coaches" : "trades", byCoach ? t.source : t.id, false) : setUntracked(ctx, "trades", t.id, true)).catch(() => setError(true));
+  };
+  return (
+    <>
+      <button type="button" className={mini} onClick={flip} title={hidden ? "Track this trade again" : "Take this trade out of the running trades and off the chart"} data-testid={`button-trade-hide-${t.id}`}>
+        {hidden ? "Hidden · show again" : "Hide"}
+      </button>
+      {error && <span className="text-[11px] text-loss">Couldn't save that.</span>}
+    </>
+  );
+}
+
+/** One trade as a line: result, what and when, the coach's note, and the way to its page. */
+export function TradeLine({ ctx, t, isNew, onOpen, showCoach }: { ctx: CallCtx; t: CoachTrade; isNew?: boolean; onOpen: (id: string) => void; showCoach?: boolean }) {
+  const note = typeof t.note === "string" ? t.note : "";
+  return (
+    <div className="flex flex-col gap-1 border-t border-border py-2 first:border-t-0" data-testid={`row-coach-trade-${t.id}`}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {isNew && <NewTag />}
+        <ResBadge status={t.status} />
+        {showCoach && <CoachTag ctx={ctx} id={t.source} className="text-xs" />}
+        <span className="text-sm font-semibold">{t.instrument || "Trade"}</span>
+        <SideWord side={t.side} />
+        {typeof t.r === "number" && t.status !== "open" && <b className={`text-sm tabular-nums ${tone(t.r)}`}>{rText(t.r)}</b>}
+        <span className="text-[11px] text-muted-foreground">{fmtCallDate(t.date)}</span>
+      </div>
+      {note && <p className="text-xs leading-relaxed text-muted-foreground">{note}</p>}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <LiveLine ctx={ctx} t={t} />
+        <CloseControl t={t} />
+        <button type="button" className={mini} onClick={() => onOpen(t.id)} data-testid={`button-trade-open-${t.id}`}>
+          Trade and chart →
+        </button>
+        {(t.status === "open" || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
+      </div>
+    </div>
+  );
+}

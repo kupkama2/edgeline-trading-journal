@@ -1,0 +1,618 @@
+import { useEffect, useMemo, useState } from "react";
+import { INST_NAME, callDates, coachIds, coachName, coachShort, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
+import { FEED_KIND, feedContext, feedKey, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
+import { tradeTime } from "@shared/call-sheet-trades";
+import { fmtR } from "@shared/metrics";
+import { saveCallDoc, setCoachHidden, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
+import CallChart from "./call-chart";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
+
+type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
+export type Go = (tab: TabId, arg?: string | null) => void;
+
+/** What the page keeps for its sections: the day shown, whether older calls are, and what the reader has seen and dismissed. */
+export interface CallPage {
+  /** The day shown: the latest unless another was picked. Empty when there are no calls. */
+  day: string;
+  days: string[];
+  setDay: (d: string) => void;
+  isLatest: boolean;
+  showOld: boolean;
+  setShowOld: (on: boolean) => void;
+  feed: Feed | null;
+  dismissed: ReadonlySet<string>;
+  dismiss: (keys: string[]) => void;
+  /** Milliseconds: feed lines after this are new. */
+  seenAt: number;
+  markSeen: () => void;
+  /** Trades the latest check brought. */
+  newTrades: ReadonlySet<string>;
+}
+
+const SEEN_KEY = "edgeline.calls.seen";
+const readSeen = (): number => {
+  try {
+    const s = Number(localStorage.getItem(SEEN_KEY));
+    if (s > 0) return s;
+  } catch {
+    /* a private window: a day back */
+  }
+  return Date.now() - 864e5;
+};
+const writeSeen = (ms: number) => {
+  try {
+    localStorage.setItem(SEEN_KEY, String(ms));
+  } catch {
+    /* not kept */
+  }
+};
+
+export function useCallPage(sheet: CallSheet): CallPage {
+  const days = useMemo(() => callDates(sheet.ctx.calls), [sheet.ctx.calls]);
+  const [picked, setDay] = useState<string | null>(null);
+  const [showOld, setShowOld] = useState(false);
+  const [seenAt, setSeenAt] = useState(readSeen);
+  /* A minute and a half on the page counts as having looked: the next visit starts from now. */
+  useEffect(() => {
+    const timer = setTimeout(() => writeSeen(Date.now()), 90_000);
+    return () => clearTimeout(timer);
+  }, []);
+  const day = picked && days.includes(picked) ? picked : (days[0] ?? "");
+  const feed = (sheet.data?.meta.feed as Feed | undefined) ?? null;
+  const keys = sheet.data?.meta.dismissed?.keys as string[] | undefined;
+  const dismissed = useMemo(() => new Set<string>(keys ?? []), [keys]);
+  const newTrades = useMemo(() => newTradeIds(feed, dismissed), [feed, dismissed]);
+  return {
+    day,
+    days,
+    setDay,
+    isLatest: day === days[0],
+    showOld,
+    setShowOld,
+    feed,
+    dismissed,
+    dismiss: (more) => {
+      const next = Array.from(new Set([...Array.from(dismissed), ...more])).slice(-200);
+      void saveCallDoc("meta", "dismissed", { keys: next }).catch(() => undefined);
+    },
+    seenAt,
+    markSeen: () => {
+      const now = Date.now();
+      writeSeen(now);
+      setSeenAt(now);
+    },
+    newTrades,
+  };
+}
+
+/* ----------------------------- search and day ----------------------------- */
+
+/** Search an asset or a coach, the three core symbols a click away, and the day to show. */
+export function JumpBar({ sheet, page, go, tab, arg }: { sheet: CallSheet; page: CallPage; go: Go; tab: TabId; arg: string | null }) {
+  const { ctx } = sheet;
+  const [q, setQ] = useState("");
+  const symbols = useMemo(() => knownSymbols(ctx), [ctx]);
+  const coaches = useMemo(() => coachIds(ctx), [ctx]);
+  const open = (raw: string) => {
+    const hit = resolveSearch(ctx, raw);
+    if (!hit) return;
+    setQ("");
+    if (hit.kind === "coach") go("traders", hit.id);
+    else go("symbols", hit.id);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="calls-jump">
+      <form
+        className="flex items-center gap-2"
+        autoComplete="off"
+        onSubmit={(e) => {
+          e.preventDefault();
+          open(q);
+        }}
+      >
+        <label className={LABEL} htmlFor="calls-search">
+          Search
+        </label>
+        <input
+          id="calls-search"
+          list="calls-search-list"
+          value={q}
+          onChange={(e) => {
+            const v = e.target.value;
+            // Picked from the list: go at once.
+            if (symbols.includes(v.trim().toUpperCase()) || coaches.some((id) => coachName(ctx, id) === v)) open(v);
+            else setQ(v);
+          }}
+          placeholder="Asset or coach"
+          aria-label="Search an asset or a coach"
+          className="h-8 w-44 rounded-md border border-border bg-background px-2 text-xs"
+          data-testid="input-calls-search"
+        />
+        <datalist id="calls-search-list">
+          {symbols.map((k) => (
+            <option key={k} value={k}>
+              {INST_NAME[k] ?? k}
+            </option>
+          ))}
+          {coaches.map((id) => (
+            <option key={id} value={coachName(ctx, id)}>
+              Coach{ctx.sources[id]?.group ? ` · ${ctx.sources[id].group}` : ""}
+            </option>
+          ))}
+        </datalist>
+      </form>
+      <span className="flex gap-1">
+        {["BTC", "ES", "NQ"]
+          .filter((k) => symbols.includes(k))
+          .map((k) => (
+            <button key={k} type="button" className={CHIP} aria-pressed={tab === "symbols" && arg === k} onClick={() => go("symbols", k)}>
+              {k}
+            </button>
+          ))}
+      </span>
+      {page.days.length > 0 && (
+        <label className="ml-auto flex items-center gap-2">
+          <span className={LABEL}>Day</span>
+          <select value={page.day} onChange={(e) => page.setDay(e.target.value)} aria-label="Day to show" className="h-8 rounded-md border border-border bg-background px-2 text-xs" data-testid="select-calls-day">
+            {page.days.slice(0, 14).map((d, i) => (
+              <option key={d} value={d}>
+                {i ? fmtDay(d) : `Latest · ${fmtDay(d)}`}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+/** What is on the calendar for the day shown, as the morning run noted it. */
+export function EventsStrip({ sheet, page }: { sheet: CallSheet; page: CallPage }) {
+  const ev = ((sheet.data?.days[page.day]?.events as unknown[] | undefined) ?? []).map(String);
+  if (!ev.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="calls-events">
+      <span className={LABEL}>On the calendar</span>
+      {ev.map((e, i) => (
+        <span key={i} className="rounded-md bg-secondary px-2 py-0.5 text-xs">
+          {e}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------- what is new ------------------------------ */
+
+/** A coach trade in a line or two: what it is, how it stands, and the ways on from it. No prices: its chart is a click away. */
+export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade; go: Go; isNew?: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid={`call-trade-${t.id}`}>
+      {isNew && <NewBadge />}
+      <StatusBadge status={t.status} />
+      <span className="font-semibold">{t.instrument || "Trade"}</span>
+      <SideBadge side={t.side} />
+      <ResultR t={t} />
+      {t.date && <span className="text-muted-foreground">{fmtDay(t.date)}</span>}
+      <LiveLine ctx={ctx} t={t} />
+      <CloseControl t={t} />
+      <button type="button" className={MINI} onClick={() => go("traders", t.id)}>
+        Trade details →
+      </button>
+      <span className="basis-full">
+        <NoteFold text={t.note} />
+      </span>
+    </div>
+  );
+}
+
+/** What sits behind one feed line: the coach's notes, the trade, and a chart with only that coach's levels. */
+function FeedDetail({ sheet, item, go }: { sheet: CallSheet; item: FeedItem; go: Go }) {
+  const { ctx } = sheet;
+  const { call, it, trade, levels, at, day } = feedContext(ctx, item);
+  const k = item.instrument ?? "";
+  const cd = k ? ctx.candles[k] : null;
+  const last = k ? lastPrice(ctx.candles, k) : null;
+  const priced = levels.filter((l) => typeof l.price === "number");
+  const noPrice = levels.filter((l) => typeof l.price !== "number");
+  const drawn = useMemo(() => chartLevels(ctx, k, priced, { single: true, callAt: at }), [ctx, k, levels, at]);
+  const video = item.kind === "video" ? (sheet.data?.videos ?? []).filter((v) => v.source === item.source && Math.abs(Date.parse(String(v.at ?? 0)) - Date.parse(item.at)) <= 36 * 36e5)[0] : null;
+  const stale = call && call.date < day ? <span className="text-[11px] text-muted-foreground">From {fmtDay(call.date)}</span> : null;
+  const nothing = !it && !call?.headline && !trade && !video;
+  return (
+    <div className={`mt-2 grid gap-4 border-t border-border pt-3 ${cd ? "lg:grid-cols-2" : ""}`}>
+      <div className="flex min-w-0 flex-col gap-2">
+        {it ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              {item.source && <CoachTag ctx={ctx} id={item.source} />}
+              <BiasBadge bias={it.bias} />
+              {k && (
+                <button type="button" className="text-xs font-semibold hover:underline" onClick={() => go("symbols", k)}>
+                  {INST_NAME[k] ?? k}
+                </button>
+              )}
+              {stale}
+            </div>
+            <Plan context={it.context} plan={it.plan} />
+          </>
+        ) : call?.headline ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              {item.source && <CoachTag ctx={ctx} id={item.source} />}
+              {stale}
+            </div>
+            <p className="text-xs">{call.headline}</p>
+          </>
+        ) : null}
+        {trade && (
+          <div className="flex flex-col gap-1">
+            <span className={LABEL}>The trade</span>
+            <TradeBrief ctx={ctx} t={trade} go={go} />
+          </div>
+        )}
+        {video && (
+          <div className="flex flex-col gap-1">
+            <span className={LABEL}>The video</span>
+            <button type="button" className="text-left text-xs font-medium hover:underline" onClick={() => go("videos")}>
+              {String(video.title ?? "Open in Videos")} →
+            </button>
+          </div>
+        )}
+        {typeof call?.missing === "string" && call.missing && <p className="text-xs text-amber-500">{call.missing}</p>}
+        {nothing && <p className="text-xs text-muted-foreground">Nothing more is stored for this update than the line above.</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          {k && (it || cd) && (
+            <button type="button" className={CHIP} onClick={() => go("symbols", k)}>
+              Open the full {k} page →
+            </button>
+          )}
+          <CallLink link={call?.link} format={call?.format} />
+          {item.source && (
+            <button type="button" className={MINI} onClick={() => go("traders", item.source)}>
+              {coachName(ctx, item.source)}'s record →
+            </button>
+          )}
+        </div>
+      </div>
+      {cd ? (
+        <div className="flex min-w-0 flex-col gap-2">
+          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={280} slot="feed" note={`${item.source ? coachName(ctx, item.source) : "This coach"}'s levels only.`} testId={`call-chart-feed-${k}`} />
+          {priced.length > 0 && <LevelLadder ctx={ctx} k={k} levels={priced} last={last} />}
+          {noPrice.length > 0 && <p className="text-[11px] text-muted-foreground">Without a price: {noPrice.map((l) => l.label).join("; ")}</p>}
+        </div>
+      ) : (
+        k && levels.length > 0 && <p className="text-[11px] text-muted-foreground">No price feed for {k}, so there is no chart and its levels are not listed.</p>
+      )}
+    </div>
+  );
+}
+
+const RESULT: Record<string, string> = { win: "Win", loss: "Loss", be: "Breakeven" };
+
+/** Feed lines since the reader last looked. One line each; a click opens what is behind it. */
+export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
+  const { ctx } = sheet;
+  const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const [other, setOther] = useState(false);
+  const news = useMemo(() => newsItems(page.feed, ctx, page.seenAt, page.dismissed), [page.feed, ctx, page.seenAt, page.dismissed]);
+  const checked = page.feed?.lastRunAt ? ` · Checked ${fmtWhen(Date.parse(page.feed.lastRunAt))}` : "";
+  const since = fmtWhen(page.seenAt);
+  if (!news.main.length && !news.rest.length)
+    return (
+      <section className={`${CARD} flex flex-wrap items-baseline gap-x-3`} aria-label="New since you last looked" data-testid="calls-news">
+        <h2 className="text-sm font-semibold">Nothing new</h2>
+        <span className="text-xs text-muted-foreground">
+          since you last looked, {since}
+          {checked}
+        </span>
+      </section>
+    );
+  const row = (i: FeedItem) => {
+    const key = feedKey(i);
+    const isOpen = open === key;
+    return (
+      <div key={key} className={`rounded-md border px-2 py-1.5 ${isTradeLine(i) ? "border-primary/40" : "border-border"} ${isOpen ? "bg-secondary/40" : ""}`}>
+        <div className="flex items-center gap-2">
+          <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : key)} data-testid="button-feed-open">
+            <span className={LABEL}>{FEED_KIND[i.kind ?? ""] ?? "Update"}</span>
+            {i.source && <CoachTag ctx={ctx} id={i.source} />}
+            {i.kind === "trade_close" && i.result ? <StatusBadge status={RESULT[i.result] ? i.result : "closed"} /> : i.kind === "trade_open" ? <StatusBadge status="open" /> : null}
+            <span className={`min-w-0 flex-1 basis-48 text-xs ${isOpen ? "" : "truncate"}`}>
+              {i.instrument && <b>{i.instrument}</b>}
+              {/* The coach's words as the check wrote them; opening the line puts the chart beside them. */}
+              {i.text ? `${i.instrument ? " · " : ""}${i.text}` : ""}
+            </span>
+            <span className="text-[11px] text-muted-foreground">{fmtWhen(Date.parse(i.at))}</span>
+            <span className="text-[11px] text-muted-foreground">{isOpen ? "▴" : "▾"}</span>
+          </button>
+          <button type="button" className={MINI} aria-label="Dismiss" title="Dismiss" onClick={() => page.dismiss([key])}>
+            ✕
+          </button>
+        </div>
+        {isOpen && <FeedDetail sheet={sheet} item={i} go={go} />}
+      </div>
+    );
+  };
+  const N = 6;
+  const shown = all ? news.main : news.main.slice(0, N);
+  return (
+    <section className={`${CARD} flex flex-col gap-2`} aria-label="New since you last looked" data-testid="calls-news">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="text-sm font-semibold">
+          {news.main.length ? (
+            <>
+              New{news.t1 ? " from T1" : ""} <span className="ml-1 rounded-full bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground">{news.main.length}</span>
+            </>
+          ) : (
+            "Nothing new from T1 coaches"
+          )}
+        </h2>
+        <span className="text-xs text-muted-foreground">
+          since {since}
+          {checked}
+        </span>
+        <button type="button" className={`${MINI} ml-auto`} onClick={page.markSeen} data-testid="button-calls-seen">
+          Mark all seen
+        </button>
+      </div>
+      {shown.map(row)}
+      {news.main.length > N && (
+        <button type="button" className={`${MINI} self-start`} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show ${news.main.length - N} more`}
+        </button>
+      )}
+      {news.rest.length > 0 && (
+        <>
+          <button type="button" className={`${MINI} self-start`} aria-expanded={other} onClick={() => setOther(!other)}>
+            {other ? "▴ Hide" : "▾ Show"} other coaches ({news.rest.length})
+          </button>
+          {other && news.rest.map(row)}
+        </>
+      )}
+    </section>
+  );
+}
+
+/* ---------------------------------- near ---------------------------------- */
+
+/** Symbols whose price is at one of today's levels. The level itself is on the symbol's chart, a click away. */
+export function NearBar({ sheet, go }: { sheet: CallSheet; go: Go }) {
+  const near = useMemo(() => nearLevels(sheet.ctx), [sheet.ctx]);
+  if (!near.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="calls-near">
+      <span className={LABEL}>Price near a level</span>
+      {near.map((x) => (
+        <button key={x.k} type="button" className="flex items-center gap-1.5 rounded-full border border-amber-500/50 bg-amber-500/10 px-2.5 py-1 text-xs hover:bg-amber-500/20" onClick={() => go("symbols", x.k)}>
+          <b>{x.k}</b>
+          <span className="text-muted-foreground">{x.pct === 0 ? "inside" : `${(Math.abs(x.pct) * 100).toFixed(2)}% ${x.pct > 0 ? "below" : "above"}`}</span>
+          <CoachTag ctx={sheet.ctx} id={x.l.src} short />
+          <span>{shortLabel(x.l.label)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------ running trades ---------------------------- */
+
+/** Every running coach trade and how it stands, folded away until wanted. */
+export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
+  const { ctx } = sheet;
+  const run = useMemo(() => runningTrades(ctx), [ctx]);
+  const hiddenCoaches = Array.from(ctx.untracked.coaches).filter((id) => coachIds(ctx).includes(id));
+  const hiddenOne = run.hidden.filter((t) => ctx.untracked.trades.has(t.id) && !ctx.untracked.coaches.has(t.source));
+  const untrack = (kind: "trades" | "coaches", id: string, on: boolean) => void setUntracked(ctx, kind, id, on).catch(() => undefined);
+  const row = (t: CoachTrade) => (
+    <div key={t.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 py-2 text-xs last:border-0">
+      {page.newTrades.has(t.id) && <NewBadge />}
+      <StatusBadge status={t.status} />
+      <CoachTag ctx={ctx} id={t.source} />
+      {t.instrument && (
+        <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", t.id)}>
+          {t.instrument}
+        </button>
+      )}
+      <SideBadge side={t.side} />
+      <ResultR t={t} />
+      <span className="text-muted-foreground">{fmtWhen(tradeTime(t))}</span>
+      <LiveLine ctx={ctx} t={t} />
+      <CloseControl t={t} />
+      <button type="button" className={MINI} onClick={() => go("traders", t.id)}>
+        Trade details →
+      </button>
+      <button type="button" className={MINI} title="Take this trade out of Running trades and off the TradingView chart" onClick={() => untrack("trades", t.id, true)}>
+        Hide
+      </button>
+      <button type="button" className={MINI} title="Stop showing any trade from this coach here and on the TradingView chart" onClick={() => untrack("coaches", t.source, true)}>
+        Hide all {coachShort(ctx, t.source)} trades
+      </button>
+      <span className="basis-full">
+        <NoteFold text={t.note} />
+      </span>
+    </div>
+  );
+  const top = run.rich.slice(0, 8);
+  const t1 = hasT1(ctx);
+  const a = top.filter((t) => !t1 || tierOf(ctx, t.source) === "t1");
+  const b = top.filter((t) => !a.includes(t));
+  return (
+    <details className={CARD} data-testid="calls-running">
+      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="text-sm font-semibold">All running trades</span>
+        <span className="text-xs text-muted-foreground">
+          {run.open} open
+          {run.netR != null && (
+            <>
+              {" · "}
+              {run.tracked} tracked, net <b className={run.netR >= 0 ? "text-gain" : "text-loss"}>{fmtR(run.netR)}</b>
+            </>
+          )}
+          {run.closed ? ` · ${run.closed} closed recently` : ""}
+          {run.hidden.length ? ` · ${run.hidden.length} hidden` : ""}
+        </span>
+      </summary>
+      <div className="mt-2">
+        <div className="flex justify-end">
+          <button type="button" className={MINI} onClick={() => go("traders")}>
+            Traders →
+          </button>
+        </div>
+        {run.rich.length + run.thin.length ? (
+          <>
+            {a.map(row)}
+            {b.length > 0 && a.length > 0 && <p className={`${LABEL} pt-2`}>Other coaches</p>}
+            {b.map(row)}
+            {run.rich.length > 8 && <p className="pt-1 text-xs text-muted-foreground">+ {run.rich.length - 8} more in the Traders tab</p>}
+            {run.thin.length > 0 && (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs">
+                <span className={LABEL}>Also open, no entry posted</span>
+                {run.thin.map((t) => (
+                  <span key={t.id} className="inline-flex items-center gap-1">
+                    {coachShort(ctx, t.source)}
+                    <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", t.id)}>
+                      {t.instrument}
+                    </button>
+                    <SideBadge side={t.side} />
+                    <CloseControl t={t} />
+                    <button type="button" className={MINI} onClick={() => untrack("trades", t.id, true)}>
+                      Hide
+                    </button>
+                  </span>
+                ))}
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="py-2 text-xs text-muted-foreground">{run.hidden.length ? "Every recent trade is hidden." : "No open trades this week and nothing closed in the last day and a half."}</p>
+        )}
+        {(hiddenCoaches.length > 0 || hiddenOne.length > 0) && (
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs text-muted-foreground">
+            <span className={LABEL}>
+              Hidden, not tracked ({run.hidden.length} {run.hidden.length === 1 ? "trade" : "trades"})
+            </span>
+            {hiddenCoaches.map((id) => (
+              <span key={id} className="inline-flex items-center gap-1">
+                All {coachName(ctx, id)} trades
+                <button type="button" className={MINI} onClick={() => untrack("coaches", id, false)}>
+                  show again
+                </button>
+              </span>
+            ))}
+            {hiddenOne.map((t) => (
+              <span key={t.id} className="inline-flex items-center gap-1">
+                {coachShort(ctx, t.source)} {t.instrument || "trade"}
+                <button type="button" className={MINI} onClick={() => untrack("trades", t.id, false)}>
+                  show again
+                </button>
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/* ---------------------------------- coaches ------------------------------- */
+
+const TIERS: [Tier, string][] = [
+  ["t1", "T1"],
+  ["other", "On"],
+  ["muted", "Mute"],
+];
+
+/** Which coaches count: first tier, on the page only, or muted everywhere. Read by the hourly check and the chart indicator too. */
+export function CoachPicker({ sheet }: { sheet: CallSheet }) {
+  const { ctx } = sheet;
+  const ids = useMemo(() => {
+    const present = new Set<string>([...ctx.calls.map((c) => c.source), ...ctx.trades.map((t) => t.source)]);
+    return coachIds(ctx).filter((id) => present.has(id));
+  }, [ctx]);
+  const [error, setError] = useState<string | null>(null);
+  if (!ids.length) return null;
+  const groups = Array.from(new Set(ids.map((id) => ctx.sources[id]?.group ?? "Other")));
+  const n = (t: Tier) => ids.filter((id) => tierOf(ctx, id) === t).length;
+  const set = (who: string | string[], tier: Tier) => {
+    setError(null);
+    setCoachTier(ctx, who, tier).catch(() => setError("Couldn't save that. Try again."));
+  };
+  return (
+    <details className={CARD} data-testid="calls-coach-picker">
+      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-3">
+        <span className={LABEL}>Coaches</span>
+        <b className="text-xs">
+          {n("t1")} T1 · {n("other")} on · {n("muted")} muted
+        </b>
+        <span className="text-xs text-muted-foreground">Notifications and mute</span>
+      </summary>
+      <div className="mt-3 flex flex-col gap-3">
+        <p className="text-xs text-muted-foreground">
+          <b>T1</b> push notifications, first in every list. <b>On</b> shown on this page, no notifications. <b>Mute</b> hidden everywhere, including the TradingView chart.{hasT1(ctx) ? "" : " Nobody is T1 yet, so every coach still notifies."} The eye hides a coach on this device only.
+        </p>
+        {error && <p className="text-xs text-loss">{error}</p>}
+        {groups.map((g) => {
+          const gi = ids.filter((id) => (ctx.sources[id]?.group ?? "Other") === g);
+          return (
+            <div key={g} className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={LABEL}>{g}</span>
+                <button type="button" className={MINI} onClick={() => set(gi, "t1")}>
+                  All T1
+                </button>
+                <button type="button" className={MINI} onClick={() => set(gi, "other")}>
+                  All on
+                </button>
+                <button type="button" className={MINI} onClick={() => set(gi, "muted")}>
+                  Mute all
+                </button>
+              </div>
+              <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
+                {gi.map((id) => {
+                  const off = ctx.hidden.has(id);
+                  return (
+                    <div key={id} className="flex items-center justify-between gap-2">
+                      <span className={off ? "opacity-50" : ""}>
+                        <CoachTag ctx={ctx} id={id} />
+                      </span>
+                      <span className="flex items-center gap-1">
+                        <span className="inline-flex overflow-hidden rounded-md border border-border" role="group" aria-label={coachName(ctx, id)}>
+                          {TIERS.map(([t, l]) => (
+                            <button key={t} type="button" aria-pressed={tierOf(ctx, id) === t} onClick={() => set(id, t)} className={`px-2 py-0.5 text-[11px] font-medium ${tierOf(ctx, id) === t ? (t === "muted" ? "bg-loss/20 text-loss" : "bg-primary text-primary-foreground") : "text-muted-foreground hover:bg-secondary"}`} data-testid={`button-tier-${id}-${t}`}>
+                              {l}
+                            </button>
+                          ))}
+                        </span>
+                        <button type="button" className={MINI} aria-pressed={off} title={off ? "Hidden on this device. Show again" : "Hide on this device only"} onClick={() => setCoachHidden(id, !off)}>
+                          {off ? "Hidden" : "Hide"}
+                        </button>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
+/** "Show N older symbols": calls not talked about in the last day stay out until asked for. */
+export function OlderToggle({ page, older }: { page: CallPage; older: number }) {
+  if (page.showOld)
+    return (
+      <button type="button" className={MINI} onClick={() => page.setShowOld(false)}>
+        Hide older calls
+      </button>
+    );
+  if (!older) return null;
+  return (
+    <button type="button" className={MINI} onClick={() => page.setShowOld(true)} data-testid="button-calls-older">
+      Show {older} older {older === 1 ? "symbol" : "symbols"}
+    </button>
+  );
+}
