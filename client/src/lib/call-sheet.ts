@@ -1,0 +1,167 @@
+import { useMemo, useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest, queryClient } from "./queryClient";
+import type { CandleDoc } from "@shared/call-sheet";
+import { coachColorIndex, type CallCtx, type CallDoc, type CoachSource, type CoachTrade, type Tier } from "@shared/call-sheet-view";
+
+/** A coach's video, as the hourly reading files it. */
+export interface CallVideo {
+  id: string;
+  source?: string;
+  title?: string;
+  url?: string;
+  date?: string;
+  at?: string;
+  status?: string;
+  [k: string]: unknown;
+}
+export interface PriceRun {
+  at: string;
+  done: number;
+  failed: string[];
+}
+export interface CallSheetData {
+  calls: CallDoc[];
+  days: Record<string, { events?: unknown[]; [k: string]: unknown }>;
+  trades: CoachTrade[];
+  videos: CallVideo[];
+  meta: Record<string, any>;
+  prices: PriceRun | null;
+  /** Whether the task's door is open: a token is set on the server. */
+  tokenSet: boolean;
+}
+interface CandlesData {
+  candles: Record<string, CandleDoc>;
+  prices: PriceRun | null;
+}
+
+const SHEET = ["/api/call-sheet"] as const;
+const CANDLES = ["/api/call-sheet/candles"] as const;
+export const invalidateCallSheet = () => {
+  void queryClient.invalidateQueries({ queryKey: SHEET });
+  void queryClient.invalidateQueries({ queryKey: CANDLES });
+};
+
+/* Coaches hidden on this device only: a way to quiet the page for a moment, not a choice the tasks should follow. */
+const HIDDEN_KEY = "edgeline.calls.hidden";
+let hiddenCache: { raw: string | null; set: Set<string> } = { raw: "", set: new Set() };
+const hiddenSubs = new Set<() => void>();
+function readHidden(): Set<string> {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(HIDDEN_KEY);
+  } catch {
+    /* private window: nothing is hidden */
+  }
+  if (raw !== hiddenCache.raw) {
+    let list: unknown = [];
+    try {
+      list = raw ? JSON.parse(raw) : [];
+    } catch {
+      list = [];
+    }
+    hiddenCache = { raw, set: new Set(Array.isArray(list) ? list.map(String) : []) };
+  }
+  return hiddenCache.set;
+}
+export function setCoachHidden(id: string, hidden: boolean): void {
+  const next = new Set(readHidden());
+  if (hidden) next.add(id);
+  else next.delete(id);
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify(Array.from(next)));
+  } catch {
+    /* not kept */
+  }
+  hiddenCache = { raw: null, set: new Set() };
+  hiddenCache.raw = "\u0000";
+  hiddenSubs.forEach((f) => f());
+}
+const subscribeHidden = (f: () => void) => {
+  hiddenSubs.add(f);
+  return () => void hiddenSubs.delete(f);
+};
+
+export interface CallSheet {
+  loading: boolean;
+  error: string | null;
+  data: CallSheetData | null;
+  ctx: CallCtx;
+  /** Nothing has been brought over or written yet. */
+  empty: boolean;
+}
+
+/** The Call Sheet's documents and prices, and the reading context the shared code works from. */
+export function useCallSheet(): CallSheet {
+  const sheet = useQuery<CallSheetData>({ queryKey: SHEET, staleTime: 60_000 });
+  const candles = useQuery<CandlesData>({ queryKey: CANDLES, staleTime: 60_000 });
+  const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
+  const ctx = useMemo<CallCtx>(() => {
+    const d = sheet.data;
+    const meta = d?.meta ?? {};
+    return {
+      calls: d?.calls ?? [],
+      trades: d?.trades ?? [],
+      candles: candles.data?.candles ?? {},
+      sources: (meta.sources?.sources ?? {}) as Record<string, CoachSource>,
+      hidden,
+      tiers: (meta.coachPrefs?.tiers ?? {}) as Record<string, Tier>,
+      untracked: { trades: new Set<string>(meta.untracked?.trades ?? []), coaches: new Set<string>(meta.untracked?.coaches ?? []) },
+      now: Date.now(),
+    };
+    // `now` moves with the data: a fresh read is a fresh clock.
+  }, [sheet.data, candles.data, hidden, sheet.dataUpdatedAt]);
+  return {
+    loading: sheet.isLoading,
+    error: sheet.error ? String((sheet.error as Error).message ?? sheet.error) : null,
+    data: sheet.data ?? null,
+    ctx,
+    empty: !!sheet.data && !sheet.data.calls.length && !sheet.data.trades.length && !sheet.data.videos.length,
+  };
+}
+
+/** Write one of the page's own documents, showing the change at once and taking it back if the server refuses. */
+export async function saveCallDoc(collection: "meta" | "videos" | "trades", id: string, data: Record<string, unknown>, merge = false): Promise<void> {
+  const before = queryClient.getQueryData<CallSheetData>(SHEET);
+  queryClient.setQueryData<CallSheetData>(SHEET, (old) => {
+    if (!old) return old;
+    if (collection === "meta") return { ...old, meta: { ...old.meta, [id]: merge ? { ...old.meta[id], ...data } : data } };
+    const list = old[collection] as { id: string }[];
+    const next = list.some((x) => x.id === id) ? list.map((x) => (x.id === id ? { ...(merge ? x : {}), ...data, id } : x)) : [...list, { ...data, id }];
+    return { ...old, [collection]: next } as CallSheetData;
+  });
+  try {
+    await apiRequest("PUT", `/api/call-sheet/docs/${collection}/${encodeURIComponent(id)}`, { data, merge });
+  } catch (err) {
+    if (before) queryClient.setQueryData(SHEET, before);
+    throw err;
+  }
+}
+export const setCoachTier = (ctx: CallCtx, ids: string | string[], tier: Tier): Promise<void> => {
+  const tiers = { ...ctx.tiers };
+  ([] as string[]).concat(ids).forEach((id) => {
+    if (tier === "other") delete tiers[id];
+    else tiers[id] = tier;
+  });
+  return saveCallDoc("meta", "coachPrefs", { tiers, updatedAt: new Date().toISOString() }, true);
+};
+export const setUntracked = (ctx: CallCtx, kind: "trades" | "coaches", id: string, on: boolean): Promise<void> => {
+  const next = { trades: new Set(ctx.untracked.trades), coaches: new Set(ctx.untracked.coaches) };
+  if (on) next[kind].add(id);
+  else next[kind].delete(id);
+  return saveCallDoc("meta", "untracked", { trades: Array.from(next.trades), coaches: Array.from(next.coaches), updatedAt: new Date().toISOString() });
+};
+
+/** One symbol at another timeframe, read when a chart asks for it. */
+export const useCallCandles = (symbol: string | null, tf: "5m" | "1h" | "1d" | null) =>
+  useQuery<{ candles: CandleDoc | null; error: string | null }>({
+    queryKey: ["/api/call-sheet/candles", symbol, tf],
+    queryFn: async () => (await apiRequest("GET", `/api/call-sheet/candles?symbol=${encodeURIComponent(symbol as string)}&tf=${tf}`)).json(),
+    enabled: !!symbol && !!tf,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+/** Sixteen series colours that read on both themes; a coach keeps theirs as long as the list's order holds. */
+const COACH_COLORS = ["#38bdf8", "#f59e0b", "#a78bfa", "#34d399", "#f472b6", "#fb923c", "#22d3ee", "#facc15", "#818cf8", "#4ade80", "#e879f9", "#f87171", "#2dd4bf", "#c084fc", "#fbbf24", "#60a5fa"];
+export const coachColor = (ctx: CallCtx, id: string): string => COACH_COLORS[coachColorIndex(ctx, id)];

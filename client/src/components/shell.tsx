@@ -144,6 +144,7 @@ const NAV = [
 const ADMIN_NAV = [
   { href: "/screener", label: "Screener", icon: Radar },
   { href: "/portfolio", label: "Portfolio", icon: Wallet },
+  { href: "/calls", label: "Call sheet", icon: PhoneCall },
 ];
 
 function ThemePicker() {
@@ -363,7 +364,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 (href === "/calendar" && location === "/daily") ||
                 // A day's or a week's review is still the Review tab.
                 (href === "/review" && location.startsWith("/review/")) ||
-                (href === "/portfolio" && location.startsWith("/portfolio/"));
+                (href === "/portfolio" && location.startsWith("/portfolio/")) ||
+                (href === "/calls" && location.startsWith("/calls/"));
               return (
                 <Link
                   key={href}
@@ -384,22 +386,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 </Link>
               );
             })}
-            {/* The owner's Call Sheet lives on a page of its own that refuses to be framed, so the tab is a way out to it. */}
-            {session.data?.admin && session.data.callSheet && (
-              <a
-                href={session.data.callSheet}
-                target="_blank"
-                rel="noreferrer"
-                title="Call sheet (opens in a new tab)"
-                aria-label="Call sheet, opens in a new tab"
-                className="flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground xl:px-2.5"
-                data-testid="link-call-sheet"
-              >
-                <PhoneCall className="h-3.5 w-3.5" />
-                <span className={roomy ? "hidden xl:inline" : "hidden"}>Call sheet</span>
-                <ArrowUpRight className="h-3 w-3 opacity-60" />
-              </a>
-            )}
           </nav>
 
           {/* Never cut off: when the tabs and the clocks do not fit on one line, the clocks take a second one. */}
