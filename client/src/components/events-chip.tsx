@@ -119,16 +119,16 @@ export function EventsChip() {
           <CalendarClock className="h-3 w-3" />
           {/* Narrow screens: the icon alone, with the time left when an event is within the hour. */}
           {next ? (
-            <span className={soon ? "" : "hidden xl:inline"}>
-              <span className="xl:hidden">{left(new Date(next.at).getTime() - now)}</span>
-              <span className="hidden xl:inline">
+            <span className={soon ? "" : "hidden 2xl:inline"}>
+              <span className="2xl:hidden">{left(new Date(next.at).getTime() - now)}</span>
+              <span className="hidden 2xl:inline">
               {next.tag === "USD" ? next.title.replace(/ (m\/m|y\/y|q\/q)$/, "") : next.tag} {hm(next.at)} · {left(new Date(next.at).getTime() - now)}
               </span>
             </span>
           ) : today.length ? (
-            <span className="hidden xl:inline">today done</span>
+            <span className="hidden 2xl:inline">today done</span>
           ) : (
-            <span className="hidden xl:inline">no events today</span>
+            <span className="hidden 2xl:inline">no events today</span>
           )}
         </button>
       </PopoverTrigger>

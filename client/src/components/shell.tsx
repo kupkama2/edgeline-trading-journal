@@ -342,8 +342,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-        {/* On a phone the tabs take a row of their own under the logo and the clocks. */}
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 sm:h-14 sm:flex-nowrap sm:gap-3 sm:px-6 sm:py-0">
+        {/* On a phone or a tablet the tabs take a row of their own under the logo and the clocks: beside them there is not the room. */}
+        {/* The header is as wide as the page under it, and the clocks only spell themselves out on a screen wide enough to widen it:
+            written long at the page's own width, they pushed the last tabs out of sight. */}
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 sm:gap-x-3 sm:px-6 lg:min-h-14 lg:py-1.5 2xl:max-w-[1500px]">
           {/* wouter 3 renders its own <a>; wrapping another one nested two
               anchors and React warned on every page. Attributes go on the
               Link and it passes them through. */}
@@ -352,7 +354,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <span className="hidden text-sm font-bold tracking-tight lg:inline">Edgeline</span>
           </Link>
 
-          <nav className="order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto sm:order-none sm:ml-1 sm:w-auto sm:justify-start sm:gap-1">
+          <nav className="order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto sm:justify-start sm:gap-1 lg:order-none lg:ml-1 lg:w-auto lg:shrink-0 lg:overflow-visible">
             {nav.map(({ href, label, icon: Icon }) => {
               // /daily still resolves to the same page, so it must still
               // light the tab that replaced it.
@@ -400,7 +402,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             )}
           </nav>
 
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* Never cut off: when the tabs and the clocks do not fit on one line, the clocks take a second one. */}
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
             <EventsChip />
             <FollowedChip />
             <NyOpenChip />
