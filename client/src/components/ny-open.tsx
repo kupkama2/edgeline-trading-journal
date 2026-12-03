@@ -150,18 +150,18 @@ export function NyOpenChip() {
       data-testid="ny-open"
     >
       {/* Narrow screens keep only the countdown: the clock and the words come back as there is room. */}
-      <Clock className="h-3 w-3 xl:hidden" />
-      <span className="hidden xl:inline">
+      <Clock className="h-3 w-3 2xl:hidden" />
+      <span className="hidden 2xl:inline">
         NY {p.hh}:{p.mm}
       </span>
       <span className="text-foreground/80" data-testid="ny-open-left">
         {inSession ? (
           <>
-            <span className="xl:hidden">NY </span>open
+            <span className="2xl:hidden">NY </span>open
           </>
         ) : (
           <>
-            <span className="hidden xl:inline">opens in </span>
+            <span className="hidden 2xl:inline">opens in </span>
             {fmtLeft(left)}
           </>
         )}
