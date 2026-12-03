@@ -1,0 +1,185 @@
+/**
+ * The Call Sheet's documents: read by the page, written by the hourly task.
+ *
+ * Two doors. The page's (behind the sign-in wall, the owner's alone) reads
+ * everything and writes only the reader's own choices. The task's stands
+ * before the wall and takes a personal token in place of a session, as
+ * Sigil's push door does: it is how the hourly reading of the coaches'
+ * channels writes what it found, and how the tasks that read it back (the
+ * chart indicator, the alerts) get it. Off, answering 404, until
+ * CALL_SHEET_TOKEN is set to something long enough to be one.
+ *
+ *   curl -X POST "https://<host>/api/call-sheet/push" -H "Authorization: Bearer $CALL_SHEET_TOKEN" \
+ *     -H "Content-Type: application/json" -d '{"writes":[{"op":"set","collection":"calls","id":"2026-12-03__severin","data":{…}}]}'
+ *   curl "https://<host>/api/call-sheet/pull?collection=meta&id=coachPrefs" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
+ */
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { adminOnly } from "./admin";
+import { callSheetStore } from "./storage";
+import { notifyAll } from "./events";
+import { CALL_COLLECTIONS, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
+import { lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
+
+const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
+const parse = (raw: string): Record<string, unknown> => {
+  try {
+    const v = JSON.parse(raw);
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+};
+
+/** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
+export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString()): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
+  const out: { collection: string; id: string; op: string; version: number | null }[] = [];
+  for (const w of writes) {
+    if (w.op === "delete") {
+      await callSheetStore.remove(w.collection, w.id);
+      out.push({ collection: w.collection, id: w.id, op: w.op, version: null });
+      continue;
+    }
+    let data = w.data ?? {};
+    if (w.op === "update") {
+      const have = await callSheetStore.get(w.collection, w.id);
+      const merged = { ...(have ? parse(have.body) : {}) };
+      Object.entries(data).forEach(([k, v]) => {
+        if (v === null) delete merged[k];
+        else merged[k] = v;
+      });
+      data = merged;
+    }
+    const body = JSON.stringify(data);
+    if (body.length > 4_000_000) throw Object.assign(new Error(`${w.collection}/${w.id} is too large to keep`), { status: 413 });
+    out.push({ collection: w.collection, id: w.id, op: w.op, version: await callSheetStore.set(w.collection, w.id, body, now) });
+  }
+  if (out.length) notifyAll("callsheet");
+  return out;
+}
+
+const fail = (res: Response, err: any) => res.status(Number(err?.status) || 500).json({ message: String(err?.message ?? "That could not be saved.").slice(0, 300) });
+
+function tokenOnly(req: Request, res: Response, next: NextFunction): void {
+  const token = process.env.CALL_SHEET_TOKEN ?? "";
+  if (token.length < 24) return void res.status(404).json({ message: "Not found" });
+  const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
+  const want = Buffer.from(token);
+  if (given.length !== want.length || !timingSafeEqual(given, want)) return void res.status(401).json({ message: "Wrong token." });
+  next();
+}
+
+/** The task's door, registered before the sign-in wall. The token is checked before a byte of the body is read. */
+export function registerCallSheetPush(app: Express): void {
+  app.post("/api/call-sheet/push", tokenOnly, express.json({ limit: "25mb" }), async (req: Request, res: Response) => {
+    const parsed = callPushSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: `Send {"writes":[{op, collection, id, data}]}: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`.slice(0, 300) });
+    try {
+      res.json({ written: await applyCallWrites(parsed.data.writes) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** One document, a whole collection, or what changed in it since a time. `ids=1` lists ids and versions only. */
+  app.get("/api/call-sheet/pull", tokenOnly, async (req: Request, res: Response) => {
+    const collection = String(req.query.collection ?? "");
+    if (!isCollection(collection)) return res.status(400).json({ message: `Which collection? One of ${CALL_COLLECTIONS.join(", ")}.` });
+    const id = req.query.id == null ? null : String(req.query.id);
+    if (id != null) {
+      if (!callDocId.safeParse(id).success) return res.status(400).json({ message: "That is not a document id." });
+      const d = await callSheetStore.get(collection, id);
+      if (!d) return res.status(404).json({ message: "No such document." });
+      return res.json({ collection, id, version: d.version, updatedAt: d.updatedAt, data: parse(d.body) });
+    }
+    if (req.query.ids) return res.json({ collection, docs: await callSheetStore.ids(collection) });
+    const since = req.query.since == null ? undefined : String(req.query.since);
+    const docs = await callSheetStore.list(collection, since);
+    res.json({ collection, docs: docs.map((d) => ({ id: d.id, version: d.version, updatedAt: d.updatedAt, data: parse(d.body) })) });
+  });
+}
+
+const importSchema = z.object({ collections: z.record(z.string(), z.record(z.string(), z.record(z.string(), z.unknown()))), replace: z.boolean().optional() });
+
+/** The page's door: the owner's, behind the wall. */
+export function registerCallSheetRoutes(app: Express): void {
+  app.use("/api/call-sheet", adminOnly);
+
+  /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
+  app.get("/api/call-sheet", async (_req: Request, res: Response) => {
+    const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
+    const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
+    const metaOut: Record<string, unknown> = {};
+    meta.filter((d) => d.id !== "pinegen").forEach((d) => (metaOut[d.id] = parse(d.body)));
+    const daysOut: Record<string, unknown> = {};
+    days.forEach((d) => (daysOut[d.id] = parse(d.body)));
+    res.json({ calls: docs(calls), days: daysOut, trades: docs(trades), videos: docs(videos), meta: metaOut, prices: lastPriceRun, tokenSet: (process.env.CALL_SHEET_TOKEN ?? "").length >= 24 });
+  });
+
+  /** The quarter-hour candles of every symbol; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
+  app.get("/api/call-sheet/candles", async (req: Request, res: Response) => {
+    const symbol = req.query.symbol == null ? null : String(req.query.symbol).toUpperCase();
+    const tf = String(req.query.tf ?? "15m");
+    if (symbol) {
+      if (!/^[A-Z0-9]{2,12}$/.test(symbol) || !["5m", "15m", "1h", "1d"].includes(tf)) return res.status(400).json({ message: "Which symbol, at 5m, 15m, 1h or 1d?" });
+      const id = tf === "15m" ? symbol : `${symbol}@${tf}`;
+      const have = await callSheetStore.get("candles", id);
+      const doc = have ? (parse(have.body) as { fetchedAt?: number }) : null;
+      // Fresh enough: a few minutes for the short bars, an hour for the daily.
+      const maxAge = tf === "1d" ? 3600 : tf === "1h" ? 900 : 300;
+      if (doc && Date.now() / 1000 - (doc.fetchedAt ?? 0) < maxAge) return res.json({ symbol, tf, candles: doc, error: null });
+      const r = await refreshSymbol(symbol, tf as "5m" | "15m" | "1h" | "1d").catch((err) => ({ doc: null, error: String(err?.message ?? err).slice(0, 200) }));
+      return res.json({ symbol, tf, candles: r.doc ?? doc, error: r.doc ? null : r.error });
+    }
+    const out: Record<string, unknown> = {};
+    (await callSheetStore.list("candles")).filter((d) => !d.id.includes("@")).forEach((d) => (out[d.id] = parse(d.body)));
+    res.json({ candles: out, prices: lastPriceRun });
+  });
+
+  /** Read the prices now. Answered when the run is done. */
+  app.post("/api/call-sheet/prices/refresh", async (_req: Request, res: Response) => {
+    try {
+      res.json(await refreshCallSheetPrices());
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The reader's own choices: which coaches count, what is hidden or dismissed, a video seen, a trade closed by hand. */
+  app.put("/api/call-sheet/docs/:collection/:id", async (req: Request, res: Response) => {
+    const collection = String(req.params.collection);
+    const id = String(req.params.id);
+    if (!isCollection(collection) || !callDocId.safeParse(id).success || !pageMayWrite(collection, id)) return res.status(400).json({ message: "That document is not the page's to write." });
+    const body = req.body as { data?: unknown; merge?: unknown };
+    if (!body?.data || typeof body.data !== "object" || Array.isArray(body.data)) return res.status(400).json({ message: "Send {data: {...}}." });
+    try {
+      const [w] = await applyCallWrites([{ op: body.merge ? "update" : "set", collection, id, data: body.data as Record<string, unknown> }]);
+      res.json(w);
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** The history, brought over once: every collection as {id: document}. `replace` empties what is here first. */
+  app.post("/api/call-sheet/import", async (req: Request, res: Response) => {
+    const parsed = importSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Send {collections: {calls: {id: document}, …}}." });
+    const writes: CallWrite[] = [];
+    for (const [collection, docs] of Object.entries(parsed.data.collections)) {
+      if (!isCollection(collection)) return res.status(400).json({ message: `"${collection}" is not one of the Call Sheet's collections.` });
+      for (const [id, data] of Object.entries(docs)) {
+        if (!callDocId.safeParse(id).success) return res.status(400).json({ message: `"${id.slice(0, 60)}" is not a document id.` });
+        writes.push({ op: "set", collection, id, data });
+      }
+    }
+    if (!writes.length) return res.status(400).json({ message: "There is nothing in that file." });
+    try {
+      if (parsed.data.replace) await callSheetStore.clear();
+      await applyCallWrites(writes);
+      res.json({ imported: await callSheetStore.count() });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+}
