@@ -7,7 +7,7 @@
 import type { Express, Request, Response } from "express";
 import { adminOnly } from "./admin";
 import { hlInfo, readHlCandles } from "./hyperliquid";
-import { indexOf, priceAt, vaultEvents, vaultPeriods, vaultStats, withBtc, type Sample } from "@shared/vault-stats";
+import { indexOf, priceAt, spliceFiner, vaultEvents, vaultPeriods, vaultStats, withBtc, type Sample } from "@shared/vault-stats";
 
 const samples = (raw: unknown): Sample[] =>
   (Array.isArray(raw) ? raw : [])
@@ -18,8 +18,11 @@ const kept = new Map<string, { at: number; body: Awaited<ReturnType<typeof readV
 
 export async function readVaultStats(address: string, now = Date.now()) {
   const d = (await hlInfo({ type: "vaultDetails", vaultAddress: address }, 20_000, { lane: "background" })) as { name?: string; portfolio?: [string, { accountValueHistory?: unknown; pnlHistory?: unknown }][] } | null;
-  const all = (d?.portfolio ?? []).find((p) => p?.[0] === "allTime")?.[1];
-  const raw = vaultPeriods(samples(all?.accountValueHistory), samples(all?.pnlHistory));
+  const series = (name: string) => (d?.portfolio ?? []).find((p) => p?.[0] === name)?.[1];
+  const all = series("allTime");
+  const month = series("month");
+  // A point a week for the whole record, several a day for the last month: the finer one wherever it reaches.
+  const raw = spliceFiner(vaultPeriods(samples(all?.accountValueHistory), samples(all?.pnlHistory)), vaultPeriods(samples(month?.accountValueHistory), samples(month?.pnlHistory)));
   let closes: Sample[] = [];
   if (raw.length) {
     const read = await readHlCandles("BTC", "1d", raw[0].from - 5 * 86400_000, now, 5000).catch(() => null);

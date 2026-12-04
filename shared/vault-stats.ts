@@ -56,6 +56,63 @@ export function vaultPeriods(accountValue: Sample[], pnl: Sample[]): Omit<Period
   return out;
 }
 
+/**
+ * The weekly record with its finer recent stretch laid in: the venue keeps a
+ * point a week for a vault's whole life but several a day for its last
+ * month. A fall and rebound inside a week is invisible on the weekly points,
+ * so wherever the finer periods reach, they replace the weekly ones.
+ */
+export function spliceFiner<P extends { from: number; t: number }>(coarse: P[], fine: P[]): P[] {
+  if (fine.length < 2) return coarse;
+  const start = fine[0].from;
+  const before = coarse.filter((p) => p.t <= start);
+  // A coarse period that straddles the start of the fine record is cut where the fine record begins.
+  return [...before, ...fine];
+}
+
+/** The periods inside the last `days` of the record. */
+export function lastDays<P extends { from: number; t: number }>(periods: P[], days: number): P[] {
+  if (!periods.length) return periods;
+  const cut = periods[periods.length - 1].t - days * DAY_MS;
+  return periods.filter((p) => p.from >= cut - DAY_MS / 2);
+}
+
+/** A run of periods compounded into one return; null for none. */
+export const compound = (periods: { r: number }[]): number | null => (periods.length ? periods.reduce((v, p) => v * (1 + p.r), 1) - 1 : null);
+
+/**
+ * Calendar months' returns (UTC). A period that straddles two months is
+ * shared between them by the time it spent in each, as a log return, so a
+ * week from the 28th to the 4th counts partly in both.
+ */
+export function monthlyReturns(periods: { from: number; t: number; r: number }[]): { month: string; r: number; covered: number }[] {
+  const logs = new Map<string, { lr: number; ms: number }>();
+  periods.forEach((p) => {
+    const lr = Math.log(1 + p.r);
+    const len = p.t - p.from;
+    if (!(len > 0) || !Number.isFinite(lr)) return;
+    let a = p.from;
+    while (a < p.t) {
+      const d = new Date(a);
+      const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1);
+      const b = Math.min(next, p.t);
+      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      const m = logs.get(key) ?? { lr: 0, ms: 0 };
+      m.lr += (lr * (b - a)) / len;
+      m.ms += b - a;
+      logs.set(key, m);
+      a = b;
+    }
+  });
+  return Array.from(logs.entries())
+    .sort((x, y) => x[0].localeCompare(y[0]))
+    .map(([month, m]) => {
+      const [y, mo] = month.split("-").map(Number);
+      const days = (Date.UTC(y, mo, 1) - Date.UTC(y, mo - 1, 1)) / DAY_MS;
+      return { month, r: Math.exp(m.lr) - 1, covered: Math.min(1, m.ms / DAY_MS / days) };
+    });
+}
+
 /** A price at a moment from daily closes: the last close at or before it, if one lies within three days. */
 export function priceAt(closes: Sample[], t: number): number | null {
   let lo = 0;
@@ -75,6 +132,8 @@ export function priceAt(closes: Sample[], t: number): number | null {
 export function withBtc(periods: Omit<Period, "btc">[], btcCloses: Sample[]): Period[] {
   const sorted = btcCloses.slice().sort((a, b) => a.t - b.t);
   return periods.map((p) => {
+    // BTC is known a close a day: a period of hours would read its move as nothing.
+    if (p.t - p.from < 2 * DAY_MS) return { ...p, btc: null };
     const a = priceAt(sorted, p.from);
     const b = priceAt(sorted, p.t);
     return { ...p, btc: a != null && b != null && a > 0 ? b / a - 1 : null };
