@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { indexOf, maxDrawdown, vaultStats, type Period, type Sample, type VaultEvent, type VaultStats } from "@shared/vault-stats";
+import { compound, indexOf, lastDays, monthlyReturns, maxDrawdown, vaultStats, type Period, type Sample, type VaultEvent, type VaultStats } from "@shared/vault-stats";
 
 /**
  * How each vault held has performed, from its own published history: the
@@ -135,7 +135,12 @@ function useVaultStats(address: string, enabled = true) {
 /** One folded line a vault on the Portfolio page: its headline figures, and the way into its own page. */
 function VaultLine({ address, name }: { address: string; name: string }) {
   const q = useVaultStats(address);
-  const s = q.data?.stats ?? null;
+  // The last twelve months, not the vault's whole life: a vault that did well two years ago and badly since should read as it is now.
+  const year = useMemo(() => lastDays(q.data?.periods ?? [], 365), [q.data]);
+  const s = useMemo(() => (year.length ? vaultStats(year) : null), [year]);
+  const r12 = s ? compound(year) : null;
+  const r30 = useMemo(() => compound(lastDays(q.data?.periods ?? [], 30)), [q.data]);
+  const short = s ? (s.to - s.from) / 86400_000 < 330 : false;
   return (
     <Link
       href={`/portfolio/vaults/${address}`}
@@ -150,13 +155,16 @@ function VaultLine({ address, name }: { address: string; name: string }) {
         {q.data && !s && <span>too little history yet</span>}
         {s && (
           <>
-            <span>
-              a year <span className={tone(s.annualReturn)}>{pct(s.annualReturn)}</span>
+            <span title={short ? `The vault is younger than a year: this is since ${day(s.from)}.` : "Compounded over the last twelve months."}>
+              {short ? `since ${day(s.from)}` : "12 mo"} <span className={tone(r12)}>{pct(r12)}</span>
             </span>
-            <span>
+            <span title="Compounded over the last thirty days, from the venue's finer recent record.">
+              30 d <span className={tone(r30)}>{pct(r30)}</span>
+            </span>
+            <span title="Over the same twelve months.">
               Sharpe <span className="text-foreground">{ratio(s.sharpe)}</span>
             </span>
-            <span>
+            <span title="The deepest fall from a high in the same twelve months.">
               max drawdown <span className="text-red-400">{plain(s.drawdown?.depth)}</span>
             </span>
             <span className="hidden sm:inline">
@@ -180,6 +188,31 @@ export function VaultPerformanceList({ vaults }: { vaults: { address: string; na
       {unique.map((v) => (
         <VaultLine key={v.address} address={v.address} name={v.name} />
       ))}
+    </div>
+  );
+}
+
+/** Each calendar month's return, newest first, so a vault's months can be read against an explorer's. */
+function MonthlyRow({ periods }: { periods: Period[] }) {
+  const months = useMemo(() => monthlyReturns(periods).reverse(), [periods]);
+  if (!months.length) return null;
+  return (
+    <div className="space-y-1.5" data-testid="vault-monthly">
+      <h3 className="text-[12px] font-medium text-muted-foreground">Month by month</h3>
+      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:grid-cols-12">
+        {months.map((m) => (
+          <div key={m.month} className="rounded border border-border px-2 py-1 text-center" title={m.covered < 0.95 ? `Only ${Math.round(m.covered * 100)}% of the month is in the record.` : undefined}>
+            <div className="text-[11px] text-muted-foreground">
+              {new Date(`${m.month}-15T00:00:00Z`).toLocaleDateString([], { month: "short", year: "2-digit" })}
+              {m.covered < 0.95 ? "*" : ""}
+            </div>
+            <div className={`font-mono text-[12px] ${tone(m.r)}`}>{pct(m.r)}</div>
+          </div>
+        ))}
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        Time-weighted: the P&amp;L made in each stretch over the vault's value at its start, compounded, so deposits and withdrawals do not count as gains or losses. Explorers that divide a month's P&amp;L by the vault's value at one moment can show quite different months for a vault whose size changed a lot.
+      </p>
     </div>
   );
 }
@@ -272,7 +305,7 @@ export function VaultExplorer({ address }: { address: string }) {
       {s && (
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <Tile label="Return a year" value={pct(s.annualReturn)} cls={tone(s.annualReturn)} sub={`${pct(s.totalReturn, 0)} since ${day(s.from)}`} title="Compound annual growth of a dollar left in the vault over this window." />
+            <Tile label="Return" value={pct(s.totalReturn)} cls={tone(s.totalReturn)} sub={`since ${day(s.from)}${(s.to - s.from) / 86400_000 > 400 ? ` · ${pct(s.annualReturn)} a year compounded` : ""}`} title="What a dollar left in the vault over this window became, deposits and withdrawals taken out. Over more than a year, also as a yearly rate." />
             <Tile label="Volatility a year" value={plain(s.annualVol)} sub={`${plain(s.positive, 0)} of periods up`} title="How much the return varies, as a yearly figure." />
             <Tile label="Sharpe" value={ratio(s.sharpe)} sub="return per unit of volatility" title="Annual return over annual volatility, with the risk-free rate taken as zero. Above 1 is good, above 2 is rare." />
             <Tile label="Sortino" value={ratio(s.sortino)} sub="counts only the losing periods" title="Like Sharpe, but only the downside counts as risk. Very high when a vault has had few losing periods." />
@@ -281,7 +314,7 @@ export function VaultExplorer({ address }: { address: string }) {
               value={plain(dd?.depth)}
               cls="text-red-400"
               sub={dd ? `${day(dd.peakAt)} → ${day(dd.troughAt)}${dd.recoveredAt ? `, back ${day(dd.recoveredAt)}` : ", not yet recovered"}` : "never below a high"}
-              title="The deepest fall from a high, on the points the vault publishes. A fall and recovery inside one period is not seen."
+              title="The deepest fall from a high, on the points the vault publishes: a point a week, and several a day over the last month. A fall and recovery inside one week before that is not seen."
             />
             <Tile label="Calmar" value={ratio(s.calmar)} sub="annual return over max drawdown" />
             <Tile label="Correlation to BTC" value={ratio(s.corr)} sub={s.corr == null ? "too few periods" : Math.abs(s.corr) < 0.2 ? "moves on its own" : s.corr > 0 ? "moves with BTC" : "moves against BTC"} title="From −1 (opposite) through 0 (unrelated) to +1 (together), over the same periods." />
@@ -296,6 +329,7 @@ export function VaultExplorer({ address }: { address: string }) {
             <IndexChart vault={index} btc={btcIndex} />
             <UnderwaterChart index={index} />
           </Card>
+          <MonthlyRow periods={periods} />
         </>
       )}
 

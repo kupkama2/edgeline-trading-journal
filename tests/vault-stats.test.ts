@@ -106,3 +106,34 @@ describe("the market's worst stretches", () => {
     expect(events.some((e) => e.kind === "btc-drawdown")).toBe(false);
   });
 });
+
+describe("the finer recent record and the trailing windows", () => {
+  const D = 86400_000;
+  const T = Date.UTC(2026, 0, 1);
+  it("lays the finer periods over the weekly ones wherever they reach", async () => {
+    const { spliceFiner } = await import("../shared/vault-stats");
+    const weekly = [0, 7, 14, 21].map((d) => ({ from: T + d * D, t: T + (d + 7) * D, r: 0.01 }));
+    const daily = [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27].map((d) => ({ from: T + d * D, t: T + (d + 1) * D, r: -0.01 }));
+    const out = spliceFiner(weekly, daily);
+    expect(out.slice(0, 2)).toEqual(weekly.slice(0, 2));
+    expect(out.slice(2)).toEqual(daily);
+    expect(spliceFiner(weekly, [])).toBe(weekly);
+  });
+  it("compounds the last days of the record", async () => {
+    const { lastDays, compound } = await import("../shared/vault-stats");
+    const per = Array.from({ length: 60 }, (_, i) => ({ from: T + i * D, t: T + (i + 1) * D, r: i < 30 ? 0.1 : -0.01 }));
+    const last = lastDays(per, 30);
+    expect(last).toHaveLength(30);
+    expect(compound(last)).toBeCloseTo(0.99 ** 30 - 1, 10);
+    expect(compound([])).toBeNull();
+  });
+  it("shares a week that straddles two months between them by the time spent in each", async () => {
+    const { monthlyReturns } = await import("../shared/vault-stats");
+    const from = Date.UTC(2026, 0, 28);
+    const months = monthlyReturns([{ from, t: from + 8 * D, r: Math.exp(0.08) - 1 }]);
+    expect(months.map((m) => m.month)).toEqual(["2026-01", "2026-02"]);
+    expect(Math.log(1 + months[0].r)).toBeCloseTo(0.04, 10);
+    expect(Math.log(1 + months[1].r)).toBeCloseTo(0.04, 10);
+    expect(months[0].covered).toBeLessThan(0.2);
+  });
+});
