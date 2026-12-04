@@ -161,7 +161,7 @@ export function GradeBadges({
         <span
           key={i.axis}
           data-testid={`grade-badge-${i.axis}`}
-          className={`rounded-full border px-2 py-0.5 text-[11px] leading-tight ${
+          className={`rounded-md border px-2 py-0.5 text-[11px] leading-tight ${
             i.tone === "good"
               ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
               : "border-amber-500/40 bg-amber-500/10 text-amber-400"

@@ -166,7 +166,8 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
   return { levels: out, marks };
 }
 
-const KIND_EDGE: Record<string, string> = { resistance: "border-l-loss", support: "border-l-gain", target: "border-l-sky-400", pivot: "border-l-border" };
+/** Support green, resistance red, a target blue: the colour of the price says which. */
+const KIND_TEXT: Record<string, string> = { resistance: "text-loss", support: "text-gain", target: "text-sky-400", pivot: "" };
 const OC_TONE: Record<string, string> = { held: "text-gain", broke: "text-loss", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
 
 /**
@@ -196,9 +197,9 @@ export function LevelLadder({ ctx, k, levels, last, tag, all = true, quietOutcom
     const oc = outcomeText(l, k, ctx.candles);
     const d = last != null ? m - last : null;
     out.push(
-      <div key={i} className={`grid grid-cols-[minmax(92px,auto)_1fr] gap-x-3 border-l-2 py-1.5 pl-2 ${KIND_EDGE[l.kind ?? "pivot"] ?? KIND_EDGE.pivot} ${l.cluster || l.hit ? "bg-secondary/50" : ""}`}>
+      <div key={i} className={`grid grid-cols-[minmax(92px,auto)_1fr] gap-x-3 py-1.5 pl-2 ${l.cluster || l.hit ? "bg-secondary/50" : ""}`}>
         <span className="flex flex-col text-sm font-semibold tabular-nums">
-          <span>
+          <span className={KIND_TEXT[l.kind ?? "pivot"] ?? ""}>
             {fmtCallPrice(l.price, k)}
             {l.priceHigh ? `–${fmtCallPrice(l.priceHigh, k)}` : ""}
           </span>

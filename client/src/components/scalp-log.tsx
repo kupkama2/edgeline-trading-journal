@@ -286,7 +286,7 @@ export function ScalpLog({
                     type="button"
                     onClick={() => setStyleId(s.id)}
                     aria-pressed={on}
-                    className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] leading-tight transition-colors ${
+                    className={`flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] leading-tight transition-colors ${
                       on ? c.chip : "border-border text-muted-foreground hover:border-primary/40"
                     }`}
                     data-testid={`button-scalp-style-${s.id}`}
@@ -321,7 +321,7 @@ function ScalpChip({ trade, onUndo }: { trade: TradeWithTags; onUndo: () => void
   const up = (m.actualPnL ?? 0) >= 0;
   return (
     <span
-      className={`group flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[11px] ${
+      className={`group flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
         up ? "border-emerald-500/40 text-emerald-400" : "border-loss/40 text-loss"
       }`}
       data-testid={`chip-scalp-${trade.id}`}

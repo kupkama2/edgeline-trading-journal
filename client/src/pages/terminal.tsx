@@ -1283,7 +1283,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
               aria-pressed={selected}
               data-testid={`row-terminal-trade-${t.id}`}
             >
-              <td className={`${TD} border-l-2 ${long ? "border-l-[#0ECB81]" : "border-l-[#F6465D]"}`}>
+              <td className={TD}>
                 <div className="flex items-center gap-2">
                   <span className="font-sans text-[12px] font-semibold">{ref.symbol}</span>
                   <span className={`rounded px-1 py-px text-[11px] font-semibold ${long ? "bg-[#0ECB81]/15 text-[#0ECB81]" : "bg-[#F6465D]/15 text-[#F6465D]"}`}>{long ? "Long" : "Short"} {ref.leverage}x</span>
@@ -1358,7 +1358,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
         })}
         {unmanaged.map((p) => (
           <tr key={`${p.symbol}-${p.positionSide}`} className="text-muted-foreground" data-testid={`row-terminal-unmanaged-${p.symbol}`}>
-            <td className={`${TD} border-l-2 border-l-muted-foreground/40`}>
+            <td className={TD}>
               <div className="flex items-center gap-2">
                 <span className="font-sans text-[12px] font-semibold text-foreground/80">{p.symbol}</span>
                 <span className="rounded bg-secondary px-1 py-px text-[11px]">{p.positionSide} {p.leverage || ""}{p.leverage ? "x" : ""}</span>

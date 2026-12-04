@@ -237,7 +237,7 @@ export function ProgressionCard() {
             key={a.id}
             title={a.desc}
             data-testid={`badge-ach-${a.id}`}
-            className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] ${
               a.earned
                 ? "border-primary/40 bg-primary/10 text-foreground"
                 : "border-border text-muted-foreground/50"

@@ -177,7 +177,7 @@ function Pick({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] transition-colors hover:border-primary/50 ${
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] transition-colors hover:border-primary/50 ${
             value ? "border-border text-foreground" : "border-dashed border-border text-muted-foreground"
           }`}
           title={value ? (read ? "Read from your note — click to correct" : "Set by you") : "Not said — click to set"}
@@ -211,7 +211,7 @@ function Pick({
 function Tag({ text, tone, read, onRemove }: { text: string; tone: "demon" | "good"; read: boolean; onRemove: () => void }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[12px] ${
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] ${
         tone === "demon" ? "border-loss/40 text-loss" : "border-emerald-500/40 text-emerald-400"
       }`}
       title={read ? "Read from your note" : "Set by you"}

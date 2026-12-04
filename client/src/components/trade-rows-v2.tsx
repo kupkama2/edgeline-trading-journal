@@ -49,10 +49,10 @@ import { MajorityOutButton } from "@/components/majority-out";
  * for the traded-well star, so the two read as the same idea in two places.
  */
 const VERDICT_TONE: Record<Verdict, string> = {
-  tilt: "border-primary/50 bg-primary/10 text-primary",
-  great: "border-amber-500/50 bg-amber-500/10 text-amber-400",
-  win: "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
-  loss: "border-loss/40 bg-loss/5 text-loss/90",
+  tilt: "text-primary",
+  great: "text-amber-400",
+  win: "text-emerald-400",
+  loss: "text-loss/90",
 };
 
 const VERDICT_TITLE: Record<Verdict, string> = {
@@ -65,12 +65,10 @@ const VERDICT_TITLE: Record<Verdict, string> = {
 export function VerdictBadge({ verdict }: { verdict: Verdict }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium lowercase ${VERDICT_TONE[verdict]}`}
+      className={`shrink-0 text-[12px] font-medium lowercase ${VERDICT_TONE[verdict]}`}
       title={VERDICT_TITLE[verdict]}
       data-testid={`verdict-${verdict}`}
     >
-      {verdict === "tilt" && <Skull className="h-3 w-3" />}
-      {verdict === "great" && <Star className="h-3 w-3 fill-current" />}
       {verdict}
     </span>
   );
@@ -118,9 +116,7 @@ export function ClosedTradeRowV2({
           onSelect();
         }
       }}
-      className={`group flex cursor-pointer items-center gap-3 rounded-md border-l-2 px-3 py-2 transition-colors hover:bg-secondary/40 ${
-        t.tilt ? "border-l-primary/60 opacity-70" : won ? "border-l-emerald-500/50" : "border-l-loss/50"
-      } ${expanded ? "bg-secondary/40" : ""}`}
+      className={`group flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-secondary/40 ${t.tilt ? "opacity-70" : ""} ${expanded ? "bg-secondary/40" : ""}`}
       data-testid={`row-v2-closed-${t.id}`}
       data-verdict={verdict}
       data-expanded={expanded ? "true" : undefined}

@@ -1834,7 +1834,7 @@ export function NewTradeCard({
                 {parts.map((part) => (
                   <span
                     key={part.label}
-                    className={`rounded-full border px-1.5 py-0.5 text-[11px] transition-colors duration-300 ${
+                    className={`rounded-md border px-1.5 py-0.5 text-[11px] transition-colors duration-300 ${
                       part.on
                         ? "border-primary/50 bg-primary/10 text-primary"
                         : "border-border/60 text-muted-foreground/50"

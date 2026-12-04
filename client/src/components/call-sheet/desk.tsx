@@ -66,7 +66,7 @@ function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew:
     }
   };
   return (
-    <article className={`${CARD} flex min-w-0 flex-col gap-2 border-l-2 ${t.side === "long" ? "border-l-gain" : t.side === "short" ? "border-l-loss" : ""}`} data-testid={`call-signal-${t.id}`}>
+    <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {isNew && <NewBadge />}
         <button type="button" className="text-sm font-semibold hover:underline" onClick={() => go("symbols", k)}>

@@ -596,7 +596,7 @@ function AccountFeesRow({
           {existing?.relayToken ? (
             <>
               <span
-                className={`rounded-full border px-2 py-0.5 ${existing.relay?.connected ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-amber-500/50 bg-amber-500/10 text-amber-500"}`}
+                className={`rounded-md border px-2 py-0.5 ${existing.relay?.connected ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-amber-500/50 bg-amber-500/10 text-amber-500"}`}
                 data-testid={`text-relay-status-${name}`}
               >
                 {existing.relay?.connected
@@ -674,7 +674,7 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
             type="button"
             onClick={() => setTrack(!existing?.track)}
             disabled={save.isPending}
-            className={`rounded-full border px-2 py-0.5 transition-colors ${
+            className={`rounded-md border px-2 py-0.5 transition-colors ${
               existing?.track
                 ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500"
                 : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"
@@ -720,7 +720,7 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
         <button
           type="button"
           onClick={() => setKind(isEval ? "live" : "evaluation")}
-          className={`rounded-full border px-2 py-0.5 transition-colors ${
+          className={`rounded-md border px-2 py-0.5 transition-colors ${
             isEval
               ? "border-amber-500/50 bg-amber-500/10 text-amber-500"
               : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"

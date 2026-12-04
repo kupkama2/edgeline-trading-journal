@@ -17,23 +17,19 @@
  * a falling one is not dressed up, because a journal that flatters you during
  * a drawdown is worse than no journal.
  */
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Card } from "@/components/ui/card";
 import { TrendingUp } from "lucide-react";
 import type { TradeWithTags } from "@shared/schema";
 import { scorecard, SCORE_MIN_SAMPLE } from "@shared/scorecard";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
-import { monotonePath } from "@shared/spark";
 import { setJumpSection, type JumpSection } from "@/lib/jump";
 
 /**
- * Cumulative-R sparkline. No axes: the shape is the whole message.
- *
- * Monotone-smoothed rather than polylined — see shared/spark.ts for why the
- * usual spline is the wrong one here — with the fill fading out downward so
- * the line stays the thing you read, and the last point marked because "where
- * am I now" is the question the curve is usually being asked.
+ * Cumulative R, trade by trade. Drawn at the size it is shown, so nothing is
+ * stretched: a plain line, break-even dashed, the start and the end named at
+ * the edges, and the trade under the pointer read out.
  */
 export function Spark({
   curve,
@@ -42,104 +38,70 @@ export function Spark({
 }: {
   curve: number[];
   up: boolean;
-  /** The drawn height. preserveAspectRatio="none" scales the viewBox to it,
-      so a shorter band is a class rather than a second set of geometry. */
+  /** The drawn height, as a class. */
   className?: string;
 }) {
-  const W = 300;
-  const H = 64;
+  const host = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const [at, setAt] = useState<number | null>(null);
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const geom = useMemo(() => {
-    if (curve.length < 2) return null;
+    const { w, h } = size;
+    if (curve.length < 2 || w < 10 || h < 10) return null;
     const lo = Math.min(0, ...curve);
     const hi = Math.max(0, ...curve);
     const span = hi - lo || 1;
-    // A little headroom top and bottom so the stroke is never clipped by the
-    // viewBox at a new high, which is exactly when you want to see it.
-    const pad = 3;
-    // The right edge stops short of the viewBox so the "you are here" dot has
-    // room to be a circle rather than a half-moon against the card border.
-    const right = W - 6;
+    const pad = 4;
+    // Room on the right for the end label.
+    const right = w - 52;
     const x = (i: number) => (i / (curve.length - 1)) * right;
-    const y = (v: number) => pad + (1 - (v - lo) / span) * (H - pad * 2);
-    const pts = curve.map((v, i) => ({ x: x(i), y: y(v) }));
-    return {
-      line: monotonePath(pts),
-      zero: y(0),
-      last: pts[pts.length - 1],
-      right,
-    };
-  }, [curve]);
-
-  if (!geom) return null;
+    const y = (v: number) => pad + (1 - (v - lo) / span) * (h - pad * 2);
+    return { pts: curve.map((v, i) => [x(i), y(v)] as const), zero: y(0), right, x, y };
+  }, [curve, size]);
 
   const stroke = up ? "stroke-emerald-400" : "stroke-loss";
-  const gradId = up ? "spark-up" : "spark-down";
+  const last = curve[curve.length - 1];
+  const pick = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!geom) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const i = Math.round(((e.clientX - box.left) / geom.right) * (curve.length - 1));
+    setAt(i >= 0 && i < curve.length ? i : null);
+  };
 
   return (
-    <svg
-      viewBox={`0 0 ${W} ${H}`}
-      className={`${className} overflow-visible`}
-      preserveAspectRatio="none"
-      data-testid="score-spark"
-      aria-hidden="true"
-    >
-      <defs>
-        {/* objectBoundingBox units keep the fade tied to the plot, not the
-            viewport, so it looks the same at every card width. */}
-        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop
-            offset="0%"
-            className={up ? "text-emerald-400" : "text-loss"}
-            stopColor="currentColor"
-            stopOpacity="0.28"
-          />
-          <stop
-            offset="100%"
-            className={up ? "text-emerald-400" : "text-loss"}
-            stopColor="currentColor"
-            stopOpacity="0"
-          />
-        </linearGradient>
-      </defs>
-
-      <path
-        d={`${geom.line} L${geom.right},${geom.zero} L0,${geom.zero} Z`}
-        fill={`url(#${gradId})`}
-        stroke="none"
-      />
-      {/* Break-even, so a curve above it reads as "ahead" without a label. */}
-      <line
-        x1={0}
-        x2={geom.right}
-        y1={geom.zero}
-        y2={geom.zero}
-        className="stroke-border"
-        strokeDasharray="3 4"
-        vectorEffect="non-scaling-stroke"
-      />
-      <path
-        d={geom.line}
-        fill="none"
-        className={stroke}
-        strokeWidth={2}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        vectorEffect="non-scaling-stroke"
-      />
-      {/* Drawn in a nested svg so the dot stays round under the non-uniform
-          scaling that preserveAspectRatio="none" applies to everything else. */}
-      <svg
-        x={geom.last.x}
-        y={geom.last.y}
-        overflow="visible"
-        width="0"
-        height="0"
-        viewBox="0 0 1 1"
-      >
-        <circle r={5} className={up ? "fill-emerald-400/25" : "fill-loss/25"} />
-        <circle r={2.5} className={up ? "fill-emerald-400" : "fill-loss"} />
-      </svg>
-    </svg>
+    <div ref={host} className={`relative ${className}`} data-testid="score-spark">
+      {geom && (
+        <svg width={size.w} height={size.h} className="block" onPointerMove={pick} onPointerLeave={() => setAt(null)} aria-label={`Cumulative R over ${curve.length} trades, now ${fmtR(last)}`} role="img">
+          <line x1={0} x2={geom.right} y1={geom.zero} y2={geom.zero} className="stroke-border" strokeDasharray="3 4" />
+          <polyline points={geom.pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ")} fill="none" className={stroke} strokeWidth={1.5} strokeLinejoin="round" />
+          <text x={geom.right + 6} y={Math.min(size.h - 2, Math.max(10, geom.pts[geom.pts.length - 1][1] + 4))} className={`font-mono text-[11px] ${up ? "fill-emerald-400" : "fill-loss"}`}>
+            {fmtR(last)}
+          </text>
+          <text x={geom.right + 6} y={Math.min(size.h - 2, Math.max(10, geom.zero + 4))} className="fill-muted-foreground font-mono text-[11px]" opacity={Math.abs(geom.zero - geom.pts[geom.pts.length - 1][1]) < 12 ? 0 : 1}>
+            0R
+          </text>
+          {at != null && (
+            <>
+              <line x1={geom.pts[at][0]} x2={geom.pts[at][0]} y1={0} y2={size.h} className="stroke-muted-foreground/40" />
+              <circle cx={geom.pts[at][0]} cy={geom.pts[at][1]} r={2.5} className={up ? "fill-emerald-400" : "fill-loss"} />
+            </>
+          )}
+        </svg>
+      )}
+      {at != null && geom && (
+        <span className="pointer-events-none absolute top-0 rounded bg-background/90 px-1 font-mono text-[11px] text-muted-foreground" style={{ left: Math.min(Math.max(0, geom.pts[at][0] - 40), geom.right - 80) }}>
+          trade {at + 1} · {fmtR(curve[at])}
+        </span>
+      )}
+    </div>
   );
 }
 
