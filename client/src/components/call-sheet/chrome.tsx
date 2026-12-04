@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
-import { FEED_KIND, feedContext, feedKey, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
+import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
@@ -216,7 +216,7 @@ function FeedDetail({ sheet, item, go }: { sheet: CallSheet; item: FeedItem; go:
   const priced = levels.filter((l) => typeof l.price === "number");
   const noPrice = levels.filter((l) => typeof l.price !== "number");
   const drawn = useMemo(() => chartLevels(ctx, k, priced, { single: true, callAt: at }), [ctx, k, levels, at]);
-  const video = item.kind === "video" ? (sheet.data?.videos ?? []).filter((v) => v.source === item.source && Math.abs(Date.parse(String(v.at ?? 0)) - Date.parse(item.at)) <= 36 * 36e5)[0] : null;
+  const video = item.kind === "video" ? (sheet.data?.videos ?? []).filter((v) => v.source === item.source && Math.abs(feedMs(v.at) - feedMs(item.at)) <= 36 * 36e5)[0] : null;
   const stale = call && call.date < day ? <span className="text-[11px] text-muted-foreground">From {fmtDay(call.date)}</span> : null;
   const nothing = !it && !call?.headline && !trade && !video;
   return (
@@ -297,7 +297,7 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   const [all, setAll] = useState(false);
   const [other, setOther] = useState(false);
   const news = useMemo(() => newsItems(page.feed, ctx, page.seenAt, page.dismissed), [page.feed, ctx, page.seenAt, page.dismissed]);
-  const checked = page.feed?.lastRunAt ? ` · Checked ${fmtWhen(Date.parse(page.feed.lastRunAt))}` : "";
+  const checked = page.feed?.lastRunAt ? ` · Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
   const since = fmtWhen(page.seenAt);
   if (!news.main.length && !news.rest.length)
     return (
@@ -324,7 +324,7 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
               {/* The coach's words as the check wrote them; opening the line puts the chart beside them. */}
               {i.text ? `${i.instrument ? " · " : ""}${i.text}` : ""}
             </span>
-            <span className="text-[11px] text-muted-foreground">{fmtWhen(Date.parse(i.at))}</span>
+            <span className="text-[11px] text-muted-foreground">{fmtWhen(feedMs(i.at))}</span>
             <span className="text-[11px] text-muted-foreground">{isOpen ? "▴" : "▾"}</span>
           </button>
           <button type="button" className={MINI} aria-label="Dismiss" title="Dismiss" onClick={() => page.dismiss([key])}>
