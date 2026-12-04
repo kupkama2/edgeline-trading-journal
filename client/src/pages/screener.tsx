@@ -405,7 +405,7 @@ export default function ScreenerPage() {
               key={u}
               type="button"
               onClick={() => (setFollowedOf(null), setUniverse(u))}
-              className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${!onlyFollowed && shownUniverse === u ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+              className={`rounded-md border px-2.5 py-0.5 text-xs transition-colors ${!onlyFollowed && shownUniverse === u ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
               aria-pressed={!onlyFollowed && shownUniverse === u}
               data-testid={`screener-universe-${u}`}
             >
@@ -422,7 +422,7 @@ export default function ScreenerPage() {
                   key={who}
                   type="button"
                   onClick={() => setFollowedOf(on ? null : who)}
-                  className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${on ? "border-sky-500/60 bg-sky-500/10 text-foreground" : "border-border text-muted-foreground hover:border-sky-500/40 hover:text-foreground"}`}
+                  className={`rounded-md border px-2.5 py-0.5 text-xs transition-colors ${on ? "border-sky-500/60 bg-sky-500/10 text-foreground" : "border-border text-muted-foreground hover:border-sky-500/40 hover:text-foreground"}`}
                   aria-pressed={on}
                   title={`The markets here that ${name} is managing: what it holds, and what it has opened, added to, cut or closed in the last 30 days. ${followedCounts[who]} of the ${followedTotals[who]} positions it holds trade on this screener; the rest are on the Portfolio page under Following. Matched on the ticker.`}
                   data-testid={`screener-universe-${who}`}
@@ -486,7 +486,7 @@ export default function ScreenerPage() {
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`rounded-full border px-2 py-0.5 text-[12px] transition-colors ${filter === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+                className={`rounded-md border px-2 py-0.5 text-[12px] transition-colors ${filter === id ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
                 aria-pressed={filter === id}
                 data-testid={`screener-filter-${id}`}
               >
@@ -505,7 +505,7 @@ export default function ScreenerPage() {
                 key={s.sector}
                 type="button"
                 onClick={() => setSector(sector === s.sector ? null : s.sector)}
-                className={`rounded-full border px-2 py-0.5 text-[12px] transition-colors ${sector === s.sector ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+                className={`rounded-md border px-2 py-0.5 text-[12px] transition-colors ${sector === s.sector ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
                 aria-pressed={sector === s.sector}
                 title={`${s.sector}: median RS ${fmtPct(s.rs)} on ${tf}, ${Math.round((s.breadth ?? 0) * s.coins)} of ${s.coins} beating BTC, led by ${s.leader} (${fmtPct(s.leaderRs)})`}
                 data-testid={`screener-sector-${s.sector}`}

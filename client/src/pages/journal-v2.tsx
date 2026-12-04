@@ -167,7 +167,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
           V1's and without its labels; the working is a click away. */}
       {card.curve.length > 1 && (
         <div className="mt-3" data-testid="v2-curve">
-          <Spark curve={card.curve} up={card.totalR >= 0} className="h-10 w-full" />
+          <Spark curve={card.curve} up={card.totalR >= 0} className="h-20 w-full" />
         </div>
       )}
       <div className="mt-3 flex items-center justify-between border-t border-border/50 pt-2">
@@ -214,10 +214,9 @@ function Chip({
   return (
     <button
       type="button"
-      className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors ${tones[tone]}`}
+      className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${tones[tone]}`}
       {...rest}
     >
-      <Icon className="h-3 w-3 shrink-0" />
       {children}
     </button>
   );

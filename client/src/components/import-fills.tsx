@@ -408,7 +408,7 @@ export function FillLogReview({
                       onClick={() => setStyleOf((p) => ({ ...p, [i]: on ? null : st.id }))}
                       aria-pressed={on}
                       data-testid={`chip-fill-style-${i}-${st.id}`}
-                      className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 transition-colors ${
+                      className={`flex items-center gap-1.5 rounded-md border px-2 py-0.5 transition-colors ${
                         on
                           ? c.chip
                           : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"

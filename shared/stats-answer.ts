@@ -118,19 +118,19 @@ export function statsAnswer(trades: TradeWithTags[], tags: MistakeTag[] = []): S
 
   const working = ranked(rows, 1);
   const costing = ranked(rows, -1);
-  const of = (f: Factor) => `${f.label} (${fmtR(f.totalR, 1)} over ${f.trades})`;
+  const of = (f: Factor) => `${f.label} ${fmtR(f.totalR, 1)} (${f.trades})`;
 
   let sentence: string;
   if (closed.length === 0) sentence = "No closed trades in this view yet: the answer starts with the first one.";
   else if (a.measured === 0) sentence = `${plural(closed.length, "closed trade", "closed trades")}, none with a stop, so there is no R to add up. Log the stop and the answer appears.`;
   else {
-    const head = `${totalR >= 0 ? "Up" : "Down"} ${Math.abs(totalR).toFixed(1)}R over ${plural(a.measured, "trade", "trades")}.`;
+    // Short on purpose: the total, then the edge and the leak, each with its R and trade count.
+    const head = `${fmtR(totalR, 1)} over ${plural(a.measured, "trade", "trades")}`;
     const w = working[0];
     const c = costing[0];
-    if (w && c) sentence = `${head} The most comes from ${of(w)}; the most is given back by ${of(c)}.`;
-    else if (w) sentence = `${head} The most comes from ${of(w)}. Nothing has cost enough, over enough trades, to name.`;
-    else if (c) sentence = `${head} The most is given back by ${of(c)}. Nothing has paid enough, over enough trades, to name.`;
-    else sentence = `${head} Where it comes from cannot be said yet: no setup, entry type, hour or symbol has ${ANSWER_MIN_TRADES} measured trades and half an R to its name.`;
+    const edge = w ? `edge: ${of(w)}` : "edge: none big enough yet";
+    const leak = c ? `leak: ${of(c)}` : "leak: none big enough yet";
+    sentence = w || c ? `${head} · ${edge} · ${leak}` : `${head} · edge and leak: not enough trades in any group yet`;
   }
 
   return {

@@ -125,7 +125,7 @@ function ToolChips({ tools }: { tools: { name: string; done: boolean; ok: boolea
   return (
     <div className="flex flex-wrap gap-1" data-testid="chat-tools">
       {tools.map((t, i) => (
-        <span key={i} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${t.done && !t.ok ? "border-amber-500/50 text-amber-500" : "border-border text-muted-foreground"}`}>
+        <span key={i} className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] ${t.done && !t.ok ? "border-amber-500/50 text-amber-500" : "border-border text-muted-foreground"}`}>
           {!t.done ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : t.ok ? <Check className="h-2.5 w-2.5" /> : <X className="h-2.5 w-2.5" />}
           {TOOL_LABEL[t.name] ?? t.name}
         </span>
