@@ -102,7 +102,17 @@ function ValueChart({ history }: { history: Page["history"] }) {
     const chart = createChart(el, { autoSize: true, ...themed(el) });
     chartRef.current = chart;
     const line = chart.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 2, priceLineVisible: false, lastValueVisible: !isPublic });
-    line.setData(history.map((h) => ({ time: Math.floor(new Date(h.at).getTime() / 1000) as UTCTimestamp, value: h.value })));
+    // The chart wants each second once, in order: two snapshots in the same second (a read right after another) keep the later.
+    const bySecond = new Map<number, number>();
+    history.forEach((h) => {
+      const t = Math.floor(new Date(h.at).getTime() / 1000);
+      if (Number.isFinite(t)) bySecond.set(t, h.value);
+    });
+    line.setData(
+      Array.from(bySecond.entries())
+        .sort((x, y) => x[0] - y[0])
+        .map(([t, value]) => ({ time: t as UTCTimestamp, value })),
+    );
     chart.timeScale().fitContent();
     return () => {
       chart.remove();

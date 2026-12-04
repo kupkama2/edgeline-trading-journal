@@ -44,3 +44,14 @@ describe("bars folded into a longer timeframe", () => {
     expect(h).toMatchObject({ tf: 3600, t: [0, 3600], o: [10, 13], h: [15, 14], l: [8, 12], c: [13, 14] });
   });
 });
+
+describe("a feed time", () => {
+  it("reads text, seconds and milliseconds alike", async () => {
+    const { feedMs } = await import("../shared/call-sheet-desk");
+    const ms = Date.parse("2026-03-10T08:00:00Z");
+    expect(feedMs("2026-03-10T08:00:00Z")).toBe(ms);
+    expect(feedMs(ms)).toBe(ms);
+    expect(feedMs(ms / 1000)).toBe(ms);
+    expect(Number.isNaN(feedMs(undefined))).toBe(true);
+  });
+});

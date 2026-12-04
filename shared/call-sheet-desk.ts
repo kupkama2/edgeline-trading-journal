@@ -52,6 +52,9 @@ export function coachRoles(meta: Record<string, any>, ctx: Pick<CallCtx, "hidden
 
 /* ---------------------------------- feed --------------------------------- */
 
+/** A feed time in milliseconds, written as text or as a number of seconds or milliseconds; NaN when it is neither. */
+export const feedMs = (v: unknown): number => (typeof v === "number" ? (v < 1e12 ? v * 1000 : v) : typeof v === "string" ? Date.parse(v) : NaN);
+
 export interface FeedItem {
   at: string;
   kind?: string;
@@ -92,7 +95,7 @@ export interface News {
 /** Feed lines since `seenAt` (milliseconds), newest first, without the hidden, the dismissed and trades not followed. */
 export function newsItems(feed: Feed | null | undefined, ctx: CallCtx, seenAt: number, dismissed: ReadonlySet<string>): News {
   const items = (feed?.items ?? [])
-    .filter((i) => i && i.at && Date.parse(i.at) > seenAt && !(i.source && isHidden(ctx, i.source)) && !dismissed.has(feedKey(i)))
+    .filter((i) => i && i.at && feedMs(i.at) > seenAt && !(i.source && isHidden(ctx, i.source)) && !dismissed.has(feedKey(i)))
     .filter((i) => !(isTradeLine(i) && ((i.source && ctx.untracked.coaches.has(i.source)) || (i.tradeId && ctx.untracked.trades.has(i.tradeId)))))
     .sort((a, b) => b.at.localeCompare(a.at) || feedRank(a) - feedRank(b));
   const t1 = hasT1(ctx);
