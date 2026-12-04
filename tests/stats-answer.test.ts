@@ -37,7 +37,7 @@ describe("the answer at the top of the stats", () => {
     expect(a.avgLossR).toBeCloseTo(-1);
     expect(a.drawdown?.r).toBeCloseTo(3);
     expect(a.drawdown?.recovered).toBe(false);
-    expect(a.sentence.startsWith("Up 3.0R over 6 trades.")).toBe(true);
+    expect(a.sentence.startsWith("+3.0R over 6 trades")).toBe(true);
   });
 
   it("names what is working and what is costing only where there are enough trades to carry it", () => {
@@ -48,13 +48,13 @@ describe("the answer at the top of the stats", () => {
     expect(a.costing.map((f) => f.id)).toContain("entry:market");
     expect(a.working[0].totalR).toBeCloseTo(10);
     expect(a.working[0].share).toBe(1);
-    expect(a.sentence).toMatch(/The most comes from .*\+10\.0R over 5.*given back by .*−5\.0R over 5/);
+    expect(a.sentence).toMatch(/edge: .*\+10\.0R \(5\).*leak: .*−5\.0R \(5\)/);
 
     // One trade short on each side: nothing may be named, and the sentence says why.
     const thin = statsAnswer([...limit.slice(1), ...market.slice(1)]);
     expect(thin.working).toEqual([]);
     expect(thin.costing).toEqual([]);
-    expect(thin.sentence).toMatch(/cannot be said yet/);
+    expect(thin.sentence).toMatch(/not enough trades in any group yet/);
   });
 
   it("does not name a group that is the whole record, or one too small in R to matter", () => {

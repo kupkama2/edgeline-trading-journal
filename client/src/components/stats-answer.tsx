@@ -54,14 +54,46 @@ function Side({ title, rows, good, none, testId }: { title: string; rows: Factor
   );
 }
 
+/** One line of the answer: the word, what it is, and its R over how many trades. */
+function AnswerLine({ word, f }: { word: "edge" | "leak"; f: { label: string; totalR: number; trades: number } | undefined }) {
+  return (
+    <p className="flex flex-wrap items-baseline gap-x-2 text-sm" data-testid={`answer-${word}`}>
+      <span className="w-9 shrink-0 text-muted-foreground">{word}</span>
+      {f ? (
+        <>
+          <span className="font-medium">{f.label}</span>
+          <span className={`font-mono ${tone(f.totalR)}`}>{fmtR(f.totalR, 1)}</span>
+          <span className="text-muted-foreground">({f.trades})</span>
+        </>
+      ) : (
+        <span className="text-muted-foreground">none big enough yet</span>
+      )}
+    </p>
+  );
+}
+
 export function StatsAnswerCard({ trades, tags }: { trades: TradeWithTags[]; tags: MistakeTag[] }) {
   const a = useMemo(() => statsAnswer(trades, tags), [trades, tags]);
   return (
     <Card className="space-y-4 border-card-border bg-card p-4 sm:p-5" data-testid="card-stats-answer">
       <div>
-        <p className="text-lg font-semibold leading-snug tracking-tight sm:text-xl" data-testid="text-stats-answer">
-          {a.sentence}
-        </p>
+        {a.measured > 0 ? (
+          <div className="space-y-1" data-testid="text-stats-answer">
+            <p className={`font-mono text-xl font-semibold tracking-tight ${tone(a.totalR)}`}>
+              {fmtR(a.totalR, 1)}{" "}
+              <span className="text-sm font-normal text-muted-foreground">
+                over {a.measured} {a.measured === 1 ? "trade" : "trades"}
+                {a.trades > a.measured ? `, ${a.trades - a.measured} without a stop` : ""}
+              </span>
+            </p>
+            <AnswerLine word="edge" f={a.working[0]} />
+            <AnswerLine word="leak" f={a.costing[0]} />
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground" data-testid="text-stats-answer">
+            {a.sentence}
+          </p>
+        )}
         <Why label="how the answer is picked" testId="why-toggle-answer">
           Every figure here is in R, whatever unit the cards below are set to. A setup, an entry type, an hour of entry or a symbol is named only with {ANSWER_MIN_TRADES} measured trades behind it; a habit (a mistake tag, tilt, a way of
           managing) with {ANSWER_MIN_HABIT}. Either way it must add up to at least {ANSWER_MIN_R}R, up or down, and must not be the whole record under another name. Groups overlap, so the rows do not sum to the total: a trade can be a limit
@@ -70,8 +102,7 @@ export function StatsAnswerCard({ trades, tags }: { trades: TradeWithTags[]; tag
       </div>
 
       {a.measured > 0 && (
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4" data-testid="stats-answer-tiles">
-          <Tile label="Total" value={fmtR(a.totalR, 1)} cls={tone(a.totalR)} sub={`${a.measured} ${a.measured === 1 ? "trade" : "trades"} with an R${a.trades > a.measured ? `, ${a.trades - a.measured} without a stop` : ""}`} />
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-3" data-testid="stats-answer-tiles">
           <Tile label="Win rate" value={a.winRate == null ? "—" : `${Math.round(a.winRate * 100)}%`} sub={a.winRate == null ? "" : `${Math.round(a.winRate * a.measured)} of ${a.measured}`} />
           <Tile
             label="Avg win / loss"
@@ -89,8 +120,8 @@ export function StatsAnswerCard({ trades, tags }: { trades: TradeWithTags[]; tag
 
       {a.measured > 0 && (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
-          <Side title="Working" rows={a.working} good none="Nothing has paid enough, over enough trades, to name yet." testId="stats-answer-working" />
-          <Side title="Costing you" rows={a.costing} good={false} none="Nothing has cost enough, over enough trades, to name." testId="stats-answer-costing" />
+          <Side title="Edge" rows={a.working} good none="none big enough yet" testId="stats-answer-working" />
+          <Side title="Leak" rows={a.costing} good={false} none="none big enough yet" testId="stats-answer-costing" />
         </div>
       )}
     </Card>
