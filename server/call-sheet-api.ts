@@ -133,7 +133,8 @@ export function registerCallSheetRoutes(app: Express): void {
     const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
     const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
     const metaOut: Record<string, unknown> = {};
-    meta.filter((d) => d.id !== "pinegen").forEach((d) => (metaOut[d.id] = parse(d.body)));
+    // Working documents the tasks read with the token, not the page: the indicator generator and the runbook with its scripts.
+    meta.filter((d) => d.id !== "pinegen" && d.id !== "tools").forEach((d) => (metaOut[d.id] = parse(d.body)));
     const daysOut: Record<string, unknown> = {};
     days.forEach((d) => (daysOut[d.id] = parse(d.body)));
     res.json({ calls: docs(calls), days: daysOut, trades: docs(trades), videos: docs(videos), meta: metaOut, prices: lastPriceRun, tokenSet: (process.env.CALL_SHEET_TOKEN ?? "").length >= 24 });
