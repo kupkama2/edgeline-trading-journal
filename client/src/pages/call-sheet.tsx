@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
-import { invalidateCallSheet, useCallSheet } from "@/lib/call-sheet";
+import { invalidateCallSheet, useCallSheet, type CallSheetData } from "@/lib/call-sheet";
 import DeskSection from "@/components/call-sheet/desk";
 import SymbolsSection from "@/components/call-sheet/symbols";
 import CoachesSection from "@/components/call-sheet/coaches";
@@ -50,6 +50,48 @@ function ImportHistory({ again = false }: { again?: boolean }) {
         {state.busy ? "Bringing it over…" : again ? "Import a newer export" : "Import history file"}
       </button>
       {state.message && <span className="text-xs text-muted-foreground">{state.message}</span>}
+    </span>
+  );
+}
+
+/**
+ * Start the copy from the old page now. The coach scans write to the old page and a task copies what is new into
+ * Edgeline every hour; this starts that task early. It answers as soon as the run has started; the page refreshes
+ * by itself when the copy writes, a couple of minutes later.
+ */
+function RefreshNow({ copy }: { copy: NonNullable<CallSheetData["copy"]> }) {
+  const [state, setState] = useState<{ busy: boolean; message: string | null; error: boolean }>({ busy: false, message: null, error: false });
+  const press = async () => {
+    setState({ busy: true, message: null, error: false });
+    try {
+      await apiRequest("POST", "/api/call-sheet/refresh");
+      setState({ busy: false, message: "Started: new data in about 2 min.", error: false });
+      // The copy's writes refresh the page on their own; this catches the case where nothing was new.
+      setTimeout(() => invalidateCallSheet(false), 4 * 60_000);
+    } catch (err: any) {
+      const raw = String(err?.message ?? "").replace(/^\d{3}:\s*/, "");
+      let message = raw || "The copy did not start.";
+      try {
+        message = JSON.parse(raw).message ?? message;
+      } catch {
+        /* plain text */
+      }
+      setState({ busy: false, message: message.slice(0, 200), error: true });
+    }
+  };
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground" data-testid="call-refresh">
+      <span title={copy.lastCopyAt ? `Last copy that brought something new: ${ago(copy.lastCopyAt)} (${copy.lastCopied ?? 0} documents)` : "Copied from the old page every hour"}>
+        copied {ago(copy.lastRunAt)}
+      </span>
+      {copy.configured ? (
+        <button type="button" disabled={state.busy} onClick={() => void press()} className="rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-secondary disabled:opacity-50" data-testid="button-call-refresh">
+          {state.busy ? "Starting…" : "Refresh now"}
+        </button>
+      ) : (
+        <span title="Set CALL_SHEET_COPY_URL and CALL_SHEET_COPY_TOKEN on the server to turn this on.">refresh not set up</span>
+      )}
+      {state.message && <span className={state.error ? "text-loss" : ""} data-testid="text-call-refresh">{state.message}</span>}
     </span>
   );
 }
@@ -123,6 +165,7 @@ export default function CallSheetPage() {
           </span>{" "}
           · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
         </p>
+        {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (
           <p className="w-full text-[11px] text-muted-foreground sm:w-auto" data-testid="text-call-intake" title="Posts the intake holds: waiting to be read, failed after its tries, or from a channel with no coach mapped">
             intake: new {intake.counts.new ?? 0} · <span className={intake.counts.failed ? "text-loss" : ""}>failed {intake.counts.failed ?? 0}</span> · unassigned {intake.counts.unassigned ?? 0}

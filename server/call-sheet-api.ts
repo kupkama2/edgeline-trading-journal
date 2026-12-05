@@ -21,6 +21,7 @@ import { callSheetStore } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
 import { lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
+import { copyStatus, fireCopyTask } from "./call-sheet-refresh";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
 export const parse = (raw: string): Record<string, unknown> => {
@@ -134,10 +135,14 @@ export function registerCallSheetRoutes(app: Express): void {
     const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
     const metaOut: Record<string, unknown> = {};
     // Working documents the tasks read with the token, not the page: the indicator generator and the runbook with its scripts.
-    meta.filter((d) => !["pinegen", "pinepost", "tools", "rsWatchlist"].includes(d.id)).forEach((d) => (metaOut[d.id] = parse(d.body)));
+    meta.filter((d) => !["pinegen", "pinepost", "tools", "rsWatchlist", "artifactSync"].includes(d.id)).forEach((d) => (metaOut[d.id] = parse(d.body)));
+    // The copy task's bookkeeping: only when it last ran and copied, not its list of hashes.
+    const sync = meta.find((d) => d.id === "artifactSync");
+    const s = sync ? parse(sync.body) : {};
+    const copy = { ...copyStatus(), lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null };
     const daysOut: Record<string, unknown> = {};
     days.forEach((d) => (daysOut[d.id] = parse(d.body)));
-    res.json({ calls: docs(calls), days: daysOut, trades: docs(trades), videos: docs(videos), meta: metaOut, prices: lastPriceRun, tokenSet: (process.env.CALL_SHEET_TOKEN ?? "").length >= 24 });
+    res.json({ calls: docs(calls), days: daysOut, trades: docs(trades), videos: docs(videos), meta: metaOut, prices: lastPriceRun, copy, tokenSet: (process.env.CALL_SHEET_TOKEN ?? "").length >= 24 });
   });
 
   /** The quarter-hour candles of every symbol; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
@@ -164,6 +169,15 @@ export function registerCallSheetRoutes(app: Express): void {
   app.post("/api/call-sheet/prices/refresh", async (_req: Request, res: Response) => {
     try {
       res.json(await refreshCallSheetPrices());
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** Start the copy from the old page now, rather than at the next hour. Answers once the run has started, not when it is done. */
+  app.post("/api/call-sheet/refresh", async (_req: Request, res: Response) => {
+    try {
+      res.json(await fireCopyTask());
     } catch (err) {
       fail(res, err);
     }
