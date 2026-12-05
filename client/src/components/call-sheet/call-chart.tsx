@@ -47,7 +47,7 @@ function palette(host: HTMLElement) {
   return { bg: tok("--card", undefined, "transparent"), text: tok("--muted-foreground"), grid: tok("--border", 0.45), up: CANDLE_UP, down: CANDLE_DOWN };
 }
 const has = (d: CandleDoc | null | undefined): d is CandleDoc => !!d?.t?.length;
-const TONE: Record<string, string> = { held: "text-gain", broke: "text-loss", stalled: "text-amber-500", testing: "text-sky-400" };
+const TONE: Record<string, string> = { held: "text-[#f5c542]", broke: "text-[#9aa0ac]", stalled: "text-amber-500", testing: "text-sky-400" };
 
 /**
  * A Call Sheet chart: the kept quarter-hour candles of a symbol with the

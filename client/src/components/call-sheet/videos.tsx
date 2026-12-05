@@ -23,7 +23,7 @@ const Ext = ({ href, children }: { href: string; children: React.ReactNode }) =>
 );
 const Label = ({ children }: { children: React.ReactNode }) => <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</span>;
 
-const TIER_TEXT: Record<string, string> = { watch: "font-medium text-gain", log: "text-foreground", skim: "", skip: "text-muted-foreground line-through" };
+const TIER_TEXT: Record<string, string> = { watch: "font-medium text-[#f5c542]", log: "text-foreground", skim: "", skip: "text-muted-foreground line-through" };
 const field = "h-7 rounded-md border border-border bg-background px-2 text-xs";
 
 /**
@@ -228,7 +228,7 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
       type="button"
       disabled={busy}
       onClick={() => set(s)}
-      className={`rounded-md border px-2 py-1 text-xs font-medium disabled:opacity-50 ${kind === "yes" ? "border-gain/40 text-gain hover:bg-gain/10" : kind === "no" ? "border-border text-muted-foreground hover:bg-secondary" : "border-border hover:bg-secondary"}`}
+      className={`rounded-md border px-2 py-1 text-xs font-medium disabled:opacity-50 ${kind === "yes" ? "border-[#f5c542]/40 text-[#f5c542] hover:bg-gain/10" : kind === "no" ? "border-border text-muted-foreground hover:bg-secondary" : "border-border hover:bg-secondary"}`}
       data-testid={`button-video-${s}-${v.id}`}
     >
       {label}

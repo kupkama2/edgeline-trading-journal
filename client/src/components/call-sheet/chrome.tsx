@@ -447,7 +447,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           {run.netR != null && (
             <>
               {" · "}
-              {run.tracked} tracked, net <b className={run.netR >= 0 ? "text-gain" : "text-loss"}>{fmtR(run.netR)}</b>
+              {run.tracked} tracked, net <b className={run.netR >= 0 ? "text-[#f5c542]" : "text-[#9aa0ac]"}>{fmtR(run.netR)}</b>
             </>
           )}
           {run.closed ? ` · ${run.closed} closed recently` : ""}
@@ -591,7 +591,7 @@ export function CoachPicker({ sheet }: { sheet: CallSheet }) {
                       <span className="flex items-center gap-1">
                         <span className="inline-flex overflow-hidden rounded-md border border-border" role="group" aria-label={coachName(ctx, id)}>
                           {TIERS.map(([t, l]) => (
-                            <button key={t} type="button" aria-pressed={tierOf(ctx, id) === t} onClick={() => set(id, t)} className={`px-2 py-0.5 text-[11px] font-medium ${tierOf(ctx, id) === t ? (t === "muted" ? "bg-loss/20 text-loss" : "bg-primary text-primary-foreground") : "text-muted-foreground hover:bg-secondary"}`} data-testid={`button-tier-${id}-${t}`}>
+                            <button key={t} type="button" aria-pressed={tierOf(ctx, id) === t} onClick={() => set(id, t)} className={`px-2 py-0.5 text-[11px] font-medium ${tierOf(ctx, id) === t ? (t === "muted" ? "bg-loss/20 text-[#9aa0ac]" : "bg-primary text-primary-foreground") : "text-muted-foreground hover:bg-secondary"}`} data-testid={`button-tier-${id}-${t}`}>
                               {l}
                             </button>
                           ))}
