@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
 import {
   CandlestickSeries,
@@ -127,8 +128,8 @@ function palette(host: HTMLElement) {
     // exit line the same colour as the stop line is the one confusion this
     // chart cannot afford.
     exit: "#60a5fa",
-    up: "#10b981",
-    down: "#ef4444",
+    up: CANDLE_UP,
+    down: CANDLE_DOWN,
     stop: "#ef4444",
     target: "#10b981",
   };

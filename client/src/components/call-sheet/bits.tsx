@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { LEVEL } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { nearestRungs, shortLabel } from "@shared/call-sheet-desk";
@@ -153,7 +154,8 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
       price: l.price,
       priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null,
       title: `${opts.single ? "" : `${coachShort(ctx, l.src)} · `}${shortLabel(l.label)}${scalp ? " (scalp)" : ""}`,
-      color: coachColor(ctx, l.src),
+      // Levels in one colour, as on the owner's TradingView; the coach is named in the label and the hover.
+      color: LEVEL,
       dotted: scalp,
       dashed: l.lvStale,
       strong: !!l.hit,
