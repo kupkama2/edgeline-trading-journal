@@ -13,7 +13,7 @@ function Cell({ c, control }: { c: FlagCell; control: boolean }) {
   const good = c.avgRs == null ? null : control ? c.avgRs < 0 : c.avgRs > 0;
   return (
     <span className="font-mono" title={`${c.beat} of ${c.n} beat BTC; mean move against BTC ${fmtPct(c.avgRs)}, mean price move ${fmtPct(c.avg)}`}>
-      <span className={good == null ? "" : good ? "text-emerald-400" : "text-red-400"}>{fmtPct(c.avgRs)}</span>
+      <span className={good == null ? "" : good ? "text-gain" : "text-loss"}>{fmtPct(c.avgRs)}</span>
       <span className="ml-1 text-[11px] text-muted-foreground">
         {c.beat}/{c.n}
       </span>

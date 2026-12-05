@@ -474,14 +474,14 @@ function AccountFeesRow({
                   key {existing.binanceKeyHint}
                 </span>
                 {existing.binanceKeyReadable === false && (
-                  <span className="rounded bg-red-500/15 px-1.5 py-0.5 text-[11px] text-red-400" data-testid={`text-binance-key-unreadable-${name}`}>
+                  <span className="rounded bg-loss/15 px-1.5 py-0.5 text-[11px] text-loss" data-testid={`text-binance-key-unreadable-${name}`}>
                     cannot be opened on this server — enter it again
                   </span>
                 )}
                 {existing.binanceTrade && (
                   <span
                     className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
-                      existing.binanceEnv === "testnet" ? "bg-amber-500/15 text-amber-500" : "bg-red-500/15 text-red-400"
+                      existing.binanceEnv === "testnet" ? "bg-amber-500/15 text-amber-500" : "bg-loss/15 text-loss"
                     }`}
                     data-testid={`badge-binance-trading-${name}`}
                   >
@@ -596,7 +596,7 @@ function AccountFeesRow({
           {existing?.relayToken ? (
             <>
               <span
-                className={`rounded-md border px-2 py-0.5 ${existing.relay?.connected ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-amber-500/50 bg-amber-500/10 text-amber-500"}`}
+                className={`rounded-md border px-2 py-0.5 ${existing.relay?.connected ? "border-gain/50 bg-gain/10 text-gain" : "border-amber-500/50 bg-amber-500/10 text-amber-500"}`}
                 data-testid={`text-relay-status-${name}`}
               >
                 {existing.relay?.connected
@@ -676,7 +676,7 @@ BINANCE_KEY=<your api key> BINANCE_SECRET=<your secret> bash`}
             disabled={save.isPending}
             className={`rounded-md border px-2 py-0.5 transition-colors ${
               existing?.track
-                ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500"
+                ? "border-gain/50 bg-gain/10 text-gain"
                 : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"
             }`}
             data-testid={`button-track-${name}`}
@@ -945,7 +945,7 @@ function StylesCard() {
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="h-7 w-7 shrink-0 text-emerald-400"
+                      className="h-7 w-7 shrink-0 text-gain"
                       onClick={async () => {
                         if (editName.trim())
                           await updateStyle.mutateAsync({ id: s.id, name: editName.trim() });
@@ -1227,7 +1227,7 @@ export default function Settings() {
                       <Button
                         size="icon"
                         variant="ghost"
-                        className="h-7 w-7 shrink-0 text-emerald-400"
+                        className="h-7 w-7 shrink-0 text-gain"
                         onClick={async () => {
                           if (editName.trim())
                             await updateTag.mutateAsync({ id: t.id, name: editName.trim() });
@@ -1727,7 +1727,7 @@ function StorageCard() {
       </p>
       <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-secondary/60">
         <div
-          className={`h-full rounded-full ${pct > 80 ? "bg-red-500" : pct > 50 ? "bg-amber-500" : "bg-primary"}`}
+          className={`h-full rounded-full ${pct > 80 ? "bg-loss" : pct > 50 ? "bg-amber-500" : "bg-primary"}`}
           style={{ width: `${Math.max(pct, 0.5)}%` }}
         />
       </div>

@@ -24,7 +24,7 @@ const pct = (n: number | null | undefined, d = 1) => {
   const body = Math.abs(n).toFixed(d);
   return Number(body) === 0 ? `${body}%` : `${n > 0 ? "+" : "−"}${body}%`;
 };
-const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.05 ? "text-muted-foreground" : n > 0 ? "text-emerald-400" : "text-red-400");
+const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.05 ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss");
 const qty = (n: number) => (Math.abs(n) >= 1000 ? Math.round(n).toLocaleString() : Math.abs(n) >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
 const price = (n: number | null) => (n == null ? "—" : n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
 const said = (err: any) => String(err?.message ?? err).replace(/^\d{3}:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1");
@@ -35,7 +35,7 @@ function ReportLines({ lines }: { lines: string[] }) {
   return (
     <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed" data-testid="sigil-report">
       {lines.map((l, i) => (
-        <span key={i} className={i === 0 ? "font-semibold text-foreground" : /^(ADDED)/.test(l) ? "text-emerald-400" : /^(REMOVED)/.test(l) ? "text-red-400" : /^(RESIZED)/.test(l) ? "text-amber-400" : "text-muted-foreground"}>
+        <span key={i} className={i === 0 ? "font-semibold text-foreground" : /^(ADDED)/.test(l) ? "text-gain" : /^(REMOVED)/.test(l) ? "text-loss" : /^(RESIZED)/.test(l) ? "text-amber-400" : "text-muted-foreground"}>
           {l}
           {"\n"}
         </span>
@@ -429,7 +429,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
         <input ref={seedInput} type="file" accept=".zip,application/zip" className="hidden" onChange={(e) => (void take(e.target.files?.[0]), (e.target.value = ""))} data-testid="sigil-seed-file" />
       </div>
       {error && (
-        <p className="mt-2 rounded border border-red-500/40 bg-red-500/10 px-2 py-1.5 text-xs text-red-400" data-testid="sigil-upload-error">
+        <p className="mt-2 rounded border border-loss/40 bg-loss/10 px-2 py-1.5 text-xs text-loss" data-testid="sigil-upload-error">
           {error}
         </p>
       )}
@@ -470,7 +470,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
   const past = derived.streaks.filter((s) => !s.live).slice(0, 6);
   const streakLine = (s: (typeof derived.streaks)[number]) => (
     <li key={`${s.symbol}-${s.steps[0].date}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1" data-testid={`sigil-streak-${s.symbol}`}>
-      <span className={`inline-flex items-center gap-1 font-semibold ${s.direction === "up" ? "text-emerald-400" : "text-red-400"}`}>
+      <span className={`inline-flex items-center gap-1 font-semibold ${s.direction === "up" ? "text-gain" : "text-loss"}`}>
         {s.direction === "up" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
         {s.name} <span className="font-mono text-[11px] font-normal text-muted-foreground">{s.symbol}</span>
       </span>

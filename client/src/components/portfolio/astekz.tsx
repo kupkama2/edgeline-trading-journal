@@ -10,7 +10,7 @@ import { FollowedRecord, MovesBoard } from "./moves";
 import { astekzUpdates } from "@shared/position-moves";
 
 const pct = (n: number | null | undefined, d = 2) => (n == null || !Number.isFinite(n) ? "—" : `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(d)}%`);
-const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.005 ? "text-muted-foreground" : n > 0 ? "text-emerald-400" : "text-red-400");
+const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.005 ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss");
 const qty = (n: number) => (Math.abs(n) >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 6 }));
 const price = (n: number) => (n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
 const when = (iso: string) => new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -112,7 +112,7 @@ export function AstekzSection() {
               </span>
             </p>
             <div className="mt-1 h-2 overflow-hidden rounded-full bg-secondary/70">
-              <div className="h-full rounded-full bg-emerald-500" style={{ width: `${progress}%` }} />
+              <div className="h-full rounded-full bg-gain" style={{ width: `${progress}%` }} />
             </div>
           </div>
         </div>
@@ -186,12 +186,12 @@ export function AstekzSection() {
                 <span className="font-mono font-semibold">{c.date}</span> <span className="text-muted-foreground">since {c.since.slice(5)}</span>
                 <span className="mt-0.5 block space-y-0.5">
                   {c.bought.map((b) => (
-                    <span key={b.ticker} className="block text-emerald-400">
+                    <span key={b.ticker} className="block text-gain">
                       BOUGHT {b.ticker} {qty(b.qty)} · {fmtAmount(b.valueUsd, 0)}
                     </span>
                   ))}
                   {c.sold.map((b) => (
-                    <span key={b.ticker} className="block text-red-400">
+                    <span key={b.ticker} className="block text-loss">
                       SOLD {b.ticker} {qty(b.qty)} · was {fmtAmount(b.valueUsd, 0)}
                     </span>
                   ))}

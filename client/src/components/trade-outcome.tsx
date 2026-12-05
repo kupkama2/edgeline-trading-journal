@@ -392,7 +392,7 @@ export function TradeOutcomeFields(p: OutcomeFieldsProps) {
         {stopRead && (
           <p
             className={`text-[12px] leading-snug ${
-              stopRead.tone === "good" ? "text-emerald-500" : stopRead.tone === "bad" ? "text-amber-500" : "text-muted-foreground"
+              stopRead.tone === "good" ? "text-gain" : stopRead.tone === "bad" ? "text-amber-500" : "text-muted-foreground"
             }`}
             data-testid={`text-${p.testPrefix}-stop-read`}
           >

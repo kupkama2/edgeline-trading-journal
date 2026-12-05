@@ -201,7 +201,7 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
                       </Badge>
                     ))}
                     {r.highlights.map((h) => (
-                      <Badge key={h} variant="outline" className="border-emerald-500/40 text-[11px] text-emerald-400">
+                      <Badge key={h} variant="outline" className="border-gain/40 text-[11px] text-gain">
                         {h}
                       </Badge>
                     ))}

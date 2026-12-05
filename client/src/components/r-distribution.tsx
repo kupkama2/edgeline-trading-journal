@@ -73,11 +73,11 @@ export function RDistributionChart({ d }: { d: RDistribution }) {
                   className={
                     b.losing
                       ? hover === i
-                        ? "fill-red-500/90"
-                        : "fill-red-500/60"
+                        ? "fill-loss/90"
+                        : "fill-loss/60"
                       : hover === i
-                        ? "fill-emerald-500/90"
-                        : "fill-emerald-500/70"
+                        ? "fill-gain/90"
+                        : "fill-gain/70"
                   }
                 />
               )}

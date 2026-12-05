@@ -437,7 +437,7 @@ export function RationaleTags({ tags }: { tags: string[] }) {
       {tags.map((tag) => (
         <span
           key={tag}
-          className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] leading-tight text-emerald-400"
+          className="rounded-full border border-gain/40 bg-gain/10 px-2 py-0.5 text-[11px] leading-tight text-gain"
         >
           {tag}
         </span>

@@ -412,7 +412,7 @@ function Fig({
       ) : (
         <p
           className={`font-mono text-sm ${
-            tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-loss" : ""
+            tone === "good" ? "text-gain" : tone === "bad" ? "text-loss" : ""
           } ${
             edit
               ? // A dotted underline that firms up on hover: enough to say
@@ -954,7 +954,7 @@ export function TradeBody({
         <span
           className={`flex h-7 w-7 items-center justify-center rounded ${
             trade.direction === "long"
-              ? "bg-emerald-500/15 text-emerald-400"
+              ? "bg-gain/15 text-gain"
               : "bg-loss/15 text-loss"
           }`}
         >
@@ -1245,11 +1245,11 @@ export function TradeBody({
               className={`font-mono text-3xl font-semibold leading-none ${
                 trade.status === "closed"
                   ? win
-                    ? "text-emerald-400"
+                    ? "text-gain"
                     : "text-loss"
                   : standing?.currentR != null
                     ? liveUp
-                      ? "text-emerald-400"
+                      ? "text-gain"
                       : "text-loss"
                     : ""
               }`}
@@ -1285,11 +1285,11 @@ export function TradeBody({
               className={`font-mono text-xl font-semibold leading-none ${
                 trade.status === "closed"
                   ? win
-                    ? "text-emerald-400"
+                    ? "text-gain"
                     : "text-loss"
                   : standing?.pnl != null
                     ? liveUp
-                      ? "text-emerald-400"
+                      ? "text-gain"
                       : "text-loss"
                     : ""
               }`}
@@ -1445,7 +1445,7 @@ export function TradeBody({
                       vs leaving the plan alone:{" "}
                       <span
                         className={
-                          m.managementDeltaR >= 0 ? "text-emerald-400" : "text-loss"
+                          m.managementDeltaR >= 0 ? "text-gain" : "text-loss"
                         }
                       >
                         {fmtR(m.managementDeltaR)}
@@ -1503,7 +1503,7 @@ export function TradeBody({
             {rechecking ? (
               <Loader2 className="h-3 w-3 animate-spin" />
             ) : (
-              <Sparkles className="h-3 w-3 text-emerald-400" />
+              <Sparkles className="h-3 w-3 text-gain" />
             )}
             Ask the market again
           </Button>
@@ -1673,7 +1673,7 @@ export function TradeBody({
             <Fig
               label="Stop"
               icon="stop"
-              value={<span className="text-red-400">{num(trade.initialStop)}</span>}
+              value={<span className="text-loss">{num(trade.initialStop)}</span>}
               testId="view-stop"
               edit={editable("initialStop", trade.initialStop, true)}
               onPreview={previewing("initialStop")}
@@ -1682,7 +1682,7 @@ export function TradeBody({
               label={tps.length > 1 ? "Targets" : "Target"}
               icon="target"
               value={
-                <span className="text-emerald-400" data-testid="view-targets">
+                <span className="text-gain" data-testid="view-targets">
                   {tps.map((x) => num(x)).join(" → ") || "—"}
                   {trade.targetSource === "default" && (
                     <span
@@ -1912,7 +1912,7 @@ export function TradeBody({
                         className={`shrink-0 text-[11px] font-normal ${
                           f.kind === "add"
                             ? "border-sky-500/40 text-sky-400"
-                            : "border-emerald-500/40 text-emerald-400"
+                            : "border-gain/40 text-gain"
                         }`}
                       >
                         {f.kind === "add" ? "added" : "took"}

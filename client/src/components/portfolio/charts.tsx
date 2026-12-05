@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { downColor, upColor } from "@/lib/chart-theme";
 
 export const PALETTE = ["#38bdf8", "#34d399", "#f59e0b", "#a78bfa", "#f472b6", "#fb7185", "#2dd4bf", "#facc15", "#60a5fa", "#c084fc", "#4ade80", "#f97316", "#94a3b8", "#e879f9", "#22d3ee", "#fda4af", "#a3e635"];
 
@@ -15,7 +16,7 @@ export function ValueLine({ points, format, testId }: { points: { label: string;
   const y = (v: number) => H - 6 - ((v - min) / span) * (H - 16);
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join(" ");
   const up = points[points.length - 1].value >= points[0].value;
-  const color = up ? "#34d399" : "#f87171";
+  const color = up ? upColor() : downColor();
   const shown = at ?? points.length - 1;
   const pick = (e: React.PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();

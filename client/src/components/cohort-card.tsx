@@ -141,7 +141,7 @@ function Row({
         <span className="text-[12px] font-medium">{c.label}</span>
         <span
           className={`shrink-0 font-mono text-xs font-semibold ${
-            good ? "text-emerald-400" : "text-loss"
+            good ? "text-gain" : "text-loss"
           }`}
           data-testid={`cohort-${c.id}-total`}
         >
@@ -175,7 +175,7 @@ function Row({
                 <span className="text-[11px] text-muted-foreground">left alone</span>
                 <span
                   className={`ml-auto flex items-center gap-1 font-mono text-xs font-semibold ${
-                    c.deltaR >= 0 ? "text-emerald-400" : "text-loss"
+                    c.deltaR >= 0 ? "text-gain" : "text-loss"
                   }`}
                   data-testid={`cohort-${c.id}-delta`}
                 >

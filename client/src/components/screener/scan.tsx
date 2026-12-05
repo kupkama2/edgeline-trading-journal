@@ -89,7 +89,7 @@ export function ScreenerScanCard({ onOpen }: { onOpen: (coin: string) => void })
   );
 }
 
-const sgnTone = (x: number | null | undefined) => (x == null ? "text-muted-foreground" : x > 0 ? "text-emerald-400" : x < 0 ? "text-red-400" : "");
+const sgnTone = (x: number | null | undefined) => (x == null ? "text-muted-foreground" : x > 0 ? "text-gain" : x < 0 ? "text-loss" : "");
 // Against the 20 and 50 period averages, short enough for six columns on a phone.
 const EMA_SAY = { 2: "above", 1: "mixed", 0: "below" } as const;
 
@@ -108,7 +108,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
             <span className="hidden sm:inline">
               <SignalDots s={sg} />
             </span>
-            <span className={`font-mono font-semibold sm:hidden ${sg.score >= 3 ? "text-emerald-400" : sg.score <= -3 ? "text-red-400" : "text-foreground/80"}`}>{sg.score > 0 ? `+${sg.score}` : sg.score}</span>
+            <span className={`font-mono font-semibold sm:hidden ${sg.score >= 3 ? "text-gain" : sg.score <= -3 ? "text-loss" : "text-foreground/80"}`}>{sg.score > 0 ? `+${sg.score}` : sg.score}</span>
           </>
         );
       },
@@ -122,7 +122,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
       ),
     },
     { label: "Accel", title: "Whether the last period beat the mean of the ones before", cell: (tf) => <span className="font-mono">{r.tf[tf].accel ? ACCEL_ARROW[r.tf[tf].accel!] : "—"}</span> },
-    { label: "Breakout", title: "The ratio closed above its 20-period high", cell: (tf) => (r.tf[tf].breakout == null ? "—" : r.tf[tf].breakout ? <span className="text-emerald-400">yes</span> : <span className="text-muted-foreground">no</span>) },
+    { label: "Breakout", title: "The ratio closed above its 20-period high", cell: (tf) => (r.tf[tf].breakout == null ? "—" : r.tf[tf].breakout ? <span className="text-gain">yes</span> : <span className="text-muted-foreground">no</span>) },
     { label: "RVOL", cell: (tf) => <span className="font-mono">{fmtX(r.tf[tf].rvol)}</span> },
     {
       label: "RSI",
@@ -136,7 +136,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
       title: "Price against its 20 and 50 period averages: above both, between them, or below both",
       cell: (tf) => {
         const e = r.price?.[tf]?.ema;
-        return <span className={e === 2 ? "text-emerald-400" : e === 0 ? "text-red-400" : ""}>{e == null ? "—" : EMA_SAY[e]}</span>;
+        return <span className={e === 2 ? "text-gain" : e === 0 ? "text-loss" : ""}>{e == null ? "—" : EMA_SAY[e]}</span>;
       },
     },
     { label: "Alpha", title: "The move with the coin's BTC beta taken out", cell: (tf) => <span className={`font-mono ${sgnTone(r.price?.[tf]?.alpha)}`}>{fmtPct(r.price?.[tf]?.alpha)}</span> },
@@ -160,7 +160,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
       cell: (tf) => {
         const f = r.flags?.[tf];
         const d = r.signals?.[tf]?.divergence;
-        const tags = [f?.candidate && ["cand", "text-emerald-400"], !f?.candidate && f?.movingFast && ["fast", "text-sky-400"], f?.weakest && ["weak", "text-red-400"], d && [d === "bearish" ? "bear div" : "bull div", d === "bearish" ? "text-red-400" : "text-emerald-400"]].filter(Boolean) as [string, string][];
+        const tags = [f?.candidate && ["cand", "text-gain"], !f?.candidate && f?.movingFast && ["fast", "text-sky-400"], f?.weakest && ["weak", "text-loss"], d && [d === "bearish" ? "bear div" : "bull div", d === "bearish" ? "text-loss" : "text-gain"]].filter(Boolean) as [string, string][];
         return tags.length ? (
           <span className="flex flex-col items-end gap-px">
             {tags.map(([t, c]) => (

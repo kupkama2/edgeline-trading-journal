@@ -179,7 +179,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
               {preview.rr != null && (
                 <>
                   {" "}
-                  for <span className="font-semibold text-emerald-400">{preview.rr.toFixed(1)}R</span>
+                  for <span className="font-semibold text-gain">{preview.rr.toFixed(1)}R</span>
                 </>
               )}
             </span>

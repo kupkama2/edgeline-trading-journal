@@ -77,7 +77,7 @@ function ExpectancyBar({ value, scale }: { value: number; scale: number }) {
   return (
     <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-secondary/60">
       <div
-        className={`absolute top-0 h-full ${positive ? "bg-emerald-500/70" : "bg-red-500/70"}`}
+        className={`absolute top-0 h-full ${positive ? "bg-gain/70" : "bg-loss/70"}`}
         style={{
           width: `${pct / 2}%`,
           left: positive ? "50%" : `${50 - pct / 2}%`,
@@ -139,7 +139,7 @@ function SliceTable({ rows, empty }: { rows: Slice[]; empty: string }) {
               </td>
               <td
                 className={`px-2 py-1.5 text-right font-mono font-semibold ${
-                  r.expectancyR >= 0 ? "text-emerald-500" : "text-red-500"
+                  r.expectancyR >= 0 ? "text-gain" : "text-loss"
                 }`}
               >
                 {fig(r.expectancyR, r.count ? r.totalPnL / r.count : 0)}
@@ -187,7 +187,7 @@ function Stat({
       <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
       <p
         className={`font-mono text-sm font-semibold ${
-          tone === "good" ? "text-emerald-500" : tone === "bad" ? "text-red-500" : ""
+          tone === "good" ? "text-gain" : tone === "bad" ? "text-loss" : ""
         }`}
         data-testid={testId}
       >
@@ -365,9 +365,9 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         {st.current !== 0 && (
           <div className="mt-3 flex items-center gap-1.5 text-[12px]">
             {st.current > 0 ? (
-              <Flame className="h-3 w-3 text-emerald-500" />
+              <Flame className="h-3 w-3 text-gain" />
             ) : (
-              <Snowflake className="h-3 w-3 text-red-500" />
+              <Snowflake className="h-3 w-3 text-loss" />
             )}
             <span className="text-muted-foreground">
               Right now: {Math.abs(st.current)} {st.current > 0 ? "winner" : "loser"}
@@ -604,7 +604,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
                   </span>
                 )}
                 {stops.verdict === "earning its keep" && (
-                  <span className="text-emerald-500">
+                  <span className="text-gain">
                     {" "}— the stop is doing its job. Widening it would have cost more than
                     it saved.
                   </span>

@@ -227,7 +227,7 @@ export default function JournalV3() {
               </div>
             )}
 
-            {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-emerald-400">Every closed trade has been gone over.</p>}
+            {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-gain">Every closed trade has been gone over.</p>}
             {shownDays.map((g) => (
               <div key={g.key} data-testid={`day-${g.key}`}>
                 <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
@@ -237,9 +237,9 @@ export default function JournalV3() {
                     {g.tilt > 0 ? ` · ${g.tilt} tilt` : ""}
                   </span>
                   <span className="ml-auto flex items-baseline gap-2 font-mono text-xs tabular-nums">
-                    {g.r != null && <span className={g.r >= 0 ? "text-emerald-400/80" : "text-loss/80"}>{fmtR(g.r)}</span>}
-                    <span className={`font-semibold ${g.pnl >= 0 ? "text-emerald-400" : "text-loss"}`}>{fmtMoney(g.pnl)}</span>
-                    <span className={`text-[11px] uppercase tracking-wider ${reviewedDays.has(g.key) ? "text-emerald-400/80" : "text-amber-500"}`} data-testid={`day-state-${g.key}`}>
+                    {g.r != null && <span className={g.r >= 0 ? "text-gain/80" : "text-loss/80"}>{fmtR(g.r)}</span>}
+                    <span className={`font-semibold ${g.pnl >= 0 ? "text-gain" : "text-loss"}`}>{fmtMoney(g.pnl)}</span>
+                    <span className={`text-[11px] uppercase tracking-wider ${reviewedDays.has(g.key) ? "text-gain/80" : "text-amber-500"}`} data-testid={`day-state-${g.key}`}>
                       {reviewedDays.has(g.key) ? "reviewed" : "to review"}
                     </span>
                   </span>

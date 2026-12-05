@@ -22,7 +22,7 @@ function Bar({ value, scale }: { value: number | null; scale: number }) {
   return (
     <div className="relative h-1.5 w-full rounded bg-muted/40">
       <div
-        className={`absolute top-0 h-1.5 rounded ${value >= 0 ? "left-1/2 bg-emerald-500/70" : "right-1/2 bg-red-500/70"}`}
+        className={`absolute top-0 h-1.5 rounded ${value >= 0 ? "left-1/2 bg-gain/70" : "right-1/2 bg-loss/70"}`}
         style={{ width: `${w / 2}%` }}
       />
     </div>
@@ -115,7 +115,7 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
                       <td className="py-1.5 pr-2">
                         {r.wins} / {r.losses}
                       </td>
-                      <td className={`py-1.5 pr-2 ${short ? "text-red-400" : ""}`}>
+                      <td className={`py-1.5 pr-2 ${short ? "text-loss" : ""}`}>
                         {pct(r.winRate)} <span className="text-muted-foreground">({pct(r.breakEvenWinRate)})</span>
                         {/* A rate over the decided trades only: "100%" of four,
                             with ten undecided, must say it is four. */}
@@ -123,7 +123,7 @@ export function FixedTargetCard({ trades }: { trades: TradeWithTags[] }) {
                           <span className="ml-1 font-sans text-[11px] text-muted-foreground">of {r.decided}</span>
                         )}
                       </td>
-                      <td className={`py-1.5 pr-2 text-right ${r.totalR >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                      <td className={`py-1.5 pr-2 text-right ${r.totalR >= 0 ? "text-gain" : "text-loss"}`}>
                         {fmtR(r.totalR, 1)}
                       </td>
                       <td className="py-1.5 pr-2 text-right">{fmtMoney(r.totalDollars)}</td>

@@ -117,13 +117,13 @@ export default function DailyReview() {
               <span
                 key={t.id}
                 className={`h-1.5 flex-1 rounded-sm ${
-                  isReviewed(t) ? "bg-emerald-500" : "bg-border"
+                  isReviewed(t) ? "bg-gain" : "bg-border"
                 }`}
               />
             ))}
           </div>
           {p.done && p.trades.length > 0 && (
-            <span className="flex items-center gap-1 text-[12px] font-semibold text-emerald-400">
+            <span className="flex items-center gap-1 text-[12px] font-semibold text-gain">
               <Check className="h-3.5 w-3.5" /> done
             </span>
           )}

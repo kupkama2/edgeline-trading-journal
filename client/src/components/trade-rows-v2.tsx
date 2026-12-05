@@ -51,7 +51,7 @@ import { MajorityOutButton } from "@/components/majority-out";
 const VERDICT_TONE: Record<Verdict, string> = {
   tilt: "text-primary",
   great: "text-amber-400",
-  win: "text-emerald-400",
+  win: "text-gain",
   loss: "text-loss/90",
 };
 
@@ -98,9 +98,9 @@ export function ClosedTradeRowV2({
   // loss is red and still says "great", which is the whole point of having
   // both on the row.
   // Both weights written out rather than composed: Tailwind reads the source
-  // for class names, and "text-emerald-400" + "/80" is a string it never sees.
-  const money = won ? "text-emerald-400" : "text-loss";
-  const moneyDim = won ? "text-emerald-400/80" : "text-loss/80";
+  // for class names, and "text-gain" + "/80" is a string it never sees.
+  const money = won ? "text-gain" : "text-loss";
+  const moneyDim = won ? "text-gain/80" : "text-loss/80";
 
   return (
     <div
@@ -394,9 +394,9 @@ export function OpenTradeRowV2({
   // what the thing is worth — a position with no live price shows a dash
   // rather than a zero, because flat and unknown are not the same news.
   const up = (standing?.pnl ?? 0) >= 0;
-  const tone = standing == null ? "text-muted-foreground" : up ? "text-emerald-400" : "text-loss";
+  const tone = standing == null ? "text-muted-foreground" : up ? "text-gain" : "text-loss";
   const toneDim =
-    standing == null ? "text-muted-foreground" : up ? "text-emerald-400/80" : "text-loss/80";
+    standing == null ? "text-muted-foreground" : up ? "text-gain/80" : "text-loss/80";
   /*
    * What is still at risk, against the stop as it stands TODAY.
    *
@@ -435,7 +435,7 @@ export function OpenTradeRowV2({
     >
       <span
         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded ${
-          long ? "bg-emerald-500/15 text-emerald-400" : "bg-loss/15 text-loss"
+          long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"
         }`}
         title={long ? "Long" : "Short"}
       >
@@ -451,7 +451,7 @@ export function OpenTradeRowV2({
       </span>
       <span
         className={`font-mono text-[12px] ${
-          locked != null ? "text-emerald-400/90" : "text-muted-foreground"
+          locked != null ? "text-gain/90" : "text-muted-foreground"
         }`}
         title={
           left == null
@@ -475,7 +475,7 @@ export function OpenTradeRowV2({
 
       {booked && (
         <span
-          className={`shrink-0 font-mono text-[12px] ${booked.booked >= 0 ? "text-emerald-400/90" : "text-loss/90"}`}
+          className={`shrink-0 font-mono text-[12px] ${booked.booked >= 0 ? "text-gain/90" : "text-loss/90"}`}
           title={`${booked.partials} ${booked.partials === 1 ? "take" : "takes"} so far banked ${fmtMoney(booked.booked)}; ${Math.round(booked.leftPct)}% of the position is still on.`}
           data-testid={`row-v2-booked-${t.id}`}
         >
@@ -486,7 +486,7 @@ export function OpenTradeRowV2({
 
       {managed && (
         <span
-          className="shrink-0 rounded border border-emerald-500/30 px-1 text-[11px] text-emerald-400/90"
+          className="shrink-0 rounded border border-gain/30 px-1 text-[11px] text-gain/90"
           title={MANAGED_LABEL[managed].title}
           data-testid={`row-v2-managed-${t.id}`}
         >
@@ -500,7 +500,7 @@ export function OpenTradeRowV2({
         </span>
       )}
       {standing?.crossedTarget && !standing.crossedStop && (
-        <span className="text-[11px] text-emerald-400" data-testid={`row-v2-crossed-${t.id}`}>
+        <span className="text-[11px] text-gain" data-testid={`row-v2-crossed-${t.id}`}>
           through the target — still open?
         </span>
       )}

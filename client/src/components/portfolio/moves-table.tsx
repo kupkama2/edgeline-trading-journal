@@ -33,7 +33,7 @@ const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleD
 const amount = (n: number) => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e4 ? `${(n / 1e3).toFixed(1)}k` : Math.abs(n) >= 1 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : n.toLocaleString("en-US", { maximumSignificantDigits: 3 }));
 const pct = (n: number | null) => (n == null ? "" : `${n >= 0 ? "+" : "−"}${Math.abs(n) >= 100 ? Math.round(Math.abs(n)) : Math.abs(n).toFixed(1)}%`);
 const price = (n: number) => (n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
-const tone = (n: number) => (n >= 0 ? "text-emerald-400" : "text-loss");
+const tone = (n: number) => (n >= 0 ? "text-gain" : "text-loss");
 
 const STEP_WORD: Record<MoveStep["kind"], string> = { open: "Opened", add: "Added", trim: "Cut", close: "Closed" };
 /** A position under this share of the whole portfolio is small: shown only when asked for. */

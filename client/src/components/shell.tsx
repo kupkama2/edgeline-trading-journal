@@ -29,6 +29,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
@@ -37,9 +39,10 @@ import {
 /**
  * Themes are token sets in index.css, selected by a data-theme attribute; this
  * provider only decides which one is on. The choice persists — a trader who
- * picked Terminal yesterday should not be handed Ember every morning.
+ * picked Terminal yesterday should not be handed Chart every morning.
  */
 export const THEMES = [
+  { id: "chart", name: "Chart", dark: true, swatch: "hsl(224 100% 58%)" },
   { id: "ember", name: "Ember", dark: true, swatch: "hsl(6 85% 57%)" },
   { id: "terminal", name: "Terminal", dark: true, swatch: "hsl(145 75% 44%)" },
   { id: "midnight", name: "Midnight", dark: true, swatch: "hsl(213 95% 60%)" },
@@ -48,7 +51,25 @@ export const THEMES = [
 
 export type ThemeId = (typeof THEMES)[number]["id"];
 
-const THEME_KEY = "edgeline.theme";
+// v2: the chart palette became the default, so a stored "ember" from before
+// it existed is not read as a choice.
+const THEME_KEY = "edgeline.theme.v2";
+const PALETTE_KEY = "edgeline.palette";
+
+/** Money colours: gold up and blue down like the charts, or the classic green and red. */
+export const PALETTES = [
+  { id: "chart", name: "Gold / blue", up: "#f5c542", down: "#2962ff" },
+  { id: "classic", name: "Green / red", up: "#10b981", down: "#ef4444" },
+] as const;
+export type PaletteId = (typeof PALETTES)[number]["id"];
+
+function storedPalette(): PaletteId {
+  try {
+    return localStorage.getItem(PALETTE_KEY) === "classic" ? "classic" : "chart";
+  } catch {
+    return "chart";
+  }
+}
 
 /*
  * Guarded: this provider sits outside everything, so a browser that blocks
@@ -62,18 +83,26 @@ function storedTheme(): ThemeId {
   } catch {
     raw = null;
   }
-  return THEMES.some((t) => t.id === raw) ? (raw as ThemeId) : "ember";
+  return THEMES.some((t) => t.id === raw) ? (raw as ThemeId) : "chart";
 }
 
-const ThemeCtx = createContext<{ theme: ThemeId; setTheme: (t: ThemeId) => void }>({
-  theme: "ember",
+const ThemeCtx = createContext<{
+  theme: ThemeId;
+  setTheme: (t: ThemeId) => void;
+  palette: PaletteId;
+  setPalette: (p: PaletteId) => void;
+}>({
+  theme: "chart",
   setTheme: () => {},
+  palette: "chart",
+  setPalette: () => {},
 });
 
 export const useTheme = () => useContext(ThemeCtx);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<ThemeId>(storedTheme);
+  const [palette, setPalette] = useState<PaletteId>(storedPalette);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -92,8 +121,17 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(t);
   }, [theme]);
 
+  useEffect(() => {
+    document.documentElement.dataset.palette = palette;
+    try {
+      localStorage.setItem(PALETTE_KEY, palette);
+    } catch {
+      /* not remembered; still applied */
+    }
+  }, [palette]);
+
   return (
-    <ThemeCtx.Provider value={{ theme, setTheme }}>{children}</ThemeCtx.Provider>
+    <ThemeCtx.Provider value={{ theme, setTheme, palette, setPalette }}>{children}</ThemeCtx.Provider>
   );
 }
 
@@ -148,7 +186,7 @@ const ADMIN_NAV = [
 ];
 
 function ThemePicker() {
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, palette, setPalette } = useTheme();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -175,6 +213,23 @@ function ThemePicker() {
             />
             {t.name}
             {theme === t.id && <Check className="ml-auto h-3 w-3" />}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">Up / down colours</DropdownMenuLabel>
+        {PALETTES.map((p) => (
+          <DropdownMenuItem
+            key={p.id}
+            onClick={() => setPalette(p.id)}
+            data-testid={`palette-${p.id}`}
+            className="gap-2 text-xs"
+          >
+            <span className="flex h-3 w-3 overflow-hidden rounded-full border border-border">
+              <span className="h-full w-1/2" style={{ background: p.up }} />
+              <span className="h-full w-1/2" style={{ background: p.down }} />
+            </span>
+            {p.name}
+            {palette === p.id && <Check className="ml-auto h-3 w-3" />}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>

@@ -1,5 +1,5 @@
 import { said as saidOf } from "@/lib/format";
-import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
+import { CANDLE_DOWN, CANDLE_UP, LEVEL, downColor, downRgba, upColor, upRgba } from "@/lib/chart-theme";
 import { benchmarkLabel } from "@shared/sectors";
 import { parseLooseNumber } from "@shared/loose-number";
 import { useEffect, useRef, useState } from "react";
@@ -53,7 +53,7 @@ export interface ChartLevel {
   label: string;
   kind?: "entry" | "stop" | "target" | "level";
 }
-const LEVEL_COLOR = { entry: "#38bdf8", stop: "#ef4444", target: "#10b981", level: "#f59e0b" } as const;
+const levelColor = (k: "entry" | "stop" | "target" | "level") => ({ entry: "#d1d4dc", stop: downColor(), target: upColor(), level: LEVEL })[k];
 
 export function PriceChart({ data, stop, levels }: { data: ScreenerCoin["price"]; stop: number | null; levels?: ChartLevel[] }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -85,7 +85,7 @@ export function PriceChart({ data, stop, levels }: { data: ScreenerCoin["price"]
     const series = seriesRef.current;
     if (!series) return;
     if (lineRef.current) series.removePriceLine(lineRef.current);
-    lineRef.current = stop != null ? series.createPriceLine({ price: stop, color: "#ef4444", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "stop" }) : null;
+    lineRef.current = stop != null ? series.createPriceLine({ price: stop, color: downColor(), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "stop" }) : null;
   }, [stop, data]);
   // Levels marked on the chart by whoever drew it: an entry, a stop, targets.
   const levelKey = JSON.stringify(levels ?? []);
@@ -93,7 +93,7 @@ export function PriceChart({ data, stop, levels }: { data: ScreenerCoin["price"]
     const series = seriesRef.current;
     if (!series) return;
     for (const l of levelRefs.current) series.removePriceLine(l);
-    levelRefs.current = (levels ?? []).map((l) => series.createPriceLine({ price: l.price, color: LEVEL_COLOR[l.kind ?? "level"], lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.label }));
+    levelRefs.current = (levels ?? []).map((l) => series.createPriceLine({ price: l.price, color: levelColor(l.kind ?? "level"), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.label }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levelKey, data]);
   return <div ref={hostRef} className="h-48 w-full sm:h-56" data-testid="screener-price-chart" />;
@@ -133,7 +133,7 @@ function RatioChart({ data, invalidation }: { data: ScreenerCoin["ratio"]; inval
       data.map((p, i) => ({
         time: Math.floor(p.t / 1000) as UTCTimestamp,
         value: p.v,
-        color: i > 0 && p.r >= data[i - 1].r ? "rgba(16, 185, 129, 0.45)" : "rgba(239, 68, 68, 0.45)",
+        color: i > 0 && p.r >= data[i - 1].r ? upRgba(0.45) : downRgba(0.45),
       })),
     );
     chartRef.current?.timeScale().fitContent();
@@ -195,7 +195,7 @@ function MiniLine({ points, testId }: { points: number[]; testId?: string }) {
   const up = points[points.length - 1] >= points[0];
   return (
     <svg width={w} height={h} className="block max-w-full" aria-hidden data-testid={testId}>
-      <path d={d} fill="none" stroke={up ? "#10b981" : "#ef4444"} strokeWidth={1.5} />
+      <path d={d} fill="none" stroke={up ? upColor() : downColor()} strokeWidth={1.5} />
     </svg>
   );
 }
@@ -307,7 +307,7 @@ function StrengthPanel({ row, tf }: { row: NonNullable<ScreenerCoin["row"]>; tf:
       <span className={`font-mono ${tone ?? ""}`}>{v}</span>
     </li>
   );
-  const sgn = (x: number | null | undefined, band = 0) => (x == null ? "" : x > band ? "text-emerald-400" : x < -band ? "text-red-400" : "");
+  const sgn = (x: number | null | undefined, band = 0) => (x == null ? "" : x > band ? "text-gain" : x < -band ? "text-loss" : "");
   return (
     <div className="mt-4 rounded-md border border-border/70 p-3" data-testid="screener-strength">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -367,8 +367,8 @@ function LiqPanel({ row }: { row: NonNullable<ScreenerCoin["row"]> }) {
  * the news on a click.
  */
 const SUMMARY_TONE: [RegExp, string][] = [
-  [/^Long setup/i, "text-emerald-400"],
-  [/^Short setup/i, "text-red-400"],
+  [/^Long setup/i, "text-gain"],
+  [/^Short setup/i, "text-loss"],
   [/^Avoid/i, "text-amber-500"],
 ];
 
@@ -473,7 +473,7 @@ export function CoinDrawer({
               {m.breakout ? " · breakout" : ""}
             </span>
           )}
-          {row?.flags[tf].candidate && <span className="rounded border border-emerald-500/60 bg-emerald-500/15 px-1 text-[11px] font-semibold uppercase text-emerald-400">Candidate</span>}
+          {row?.flags[tf].candidate && <span className="rounded border border-gain/60 bg-gain/15 px-1 text-[11px] font-semibold uppercase text-gain">Candidate</span>}
           {row?.leverageDriven && <span className="rounded border border-amber-500/50 bg-amber-500/10 px-1 text-[11px] font-semibold uppercase text-amber-500">Leverage-driven</span>}
         </div>
 
@@ -510,7 +510,7 @@ export function CoinDrawer({
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
               <div>
                 <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">Structure stop</dt>
-                <dd className="font-mono text-red-400" data-testid="screener-stop">
+                <dd className="font-mono text-loss" data-testid="screener-stop">
                   {fmtPx(plan.structureStop)}
                 </dd>
                 <dd className="text-[11px] text-muted-foreground">
@@ -560,7 +560,7 @@ export function CoinDrawer({
                 return (
                   <li key={k} className="flex items-baseline justify-between gap-2" data-testid={`screener-vote-${k}`}>
                     <span className="text-muted-foreground">{name}</span>
-                    <span className={`font-mono ${v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-muted-foreground"}`}>{readingText(k, row, tf)}</span>
+                    <span className={`font-mono ${v > 0 ? "text-gain" : v < 0 ? "text-loss" : "text-muted-foreground"}`}>{readingText(k, row, tf)}</span>
                   </li>
                 );
               })}
@@ -569,7 +569,7 @@ export function CoinDrawer({
                 return (
                   <li key={k} className="flex items-baseline justify-between gap-2 pl-3 text-[12px]">
                     <span className="text-muted-foreground">· {name}</span>
-                    <span className={`font-mono ${v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-muted-foreground"}`}>{readingText(k, row, tf)}</span>
+                    <span className={`font-mono ${v > 0 ? "text-gain" : v < 0 ? "text-loss" : "text-muted-foreground"}`}>{readingText(k, row, tf)}</span>
                   </li>
                 );
               })}
@@ -593,7 +593,7 @@ export function CoinDrawer({
               </li>
             </ul>
             {row.signals?.[tf]?.divergence && (
-              <p className={`mt-2 text-xs ${row.signals[tf].divergence === "bearish" ? "text-red-400" : "text-emerald-400"}`} data-testid="screener-divergence">
+              <p className={`mt-2 text-xs ${row.signals[tf].divergence === "bearish" ? "text-loss" : "text-gain"}`} data-testid="screener-divergence">
                 {row.signals[tf].divergence === "bearish"
                   ? "Bearish divergence: price at a 20-period high that relative strength or RSI does not confirm."
                   : "Bullish divergence: price at a 20-period low while relative strength or RSI holds up."}

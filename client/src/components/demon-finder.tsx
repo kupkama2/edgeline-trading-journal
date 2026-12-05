@@ -266,7 +266,7 @@ export function WeeklyReviewCard({
       ) : (
         <>
           <div className="mb-1.5 flex items-center gap-1.5">
-            <Trophy className="h-3 w-3 text-emerald-400" />
+            <Trophy className="h-3 w-3 text-gain" />
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
               Best three by R
             </p>
@@ -282,7 +282,7 @@ export function WeeklyReviewCard({
                   <span className="truncate font-mono text-xs font-semibold">{t.symbol}</span>
                   <span
                     className={`shrink-0 text-[11px] uppercase ${
-                      t.direction === "long" ? "text-emerald-400" : "text-loss"
+                      t.direction === "long" ? "text-gain" : "text-loss"
                     }`}
                   >
                     {t.direction}
@@ -290,7 +290,7 @@ export function WeeklyReviewCard({
                 </div>
                 <p
                   className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
-                    r >= 0 ? "text-emerald-400" : "text-loss"
+                    r >= 0 ? "text-gain" : "text-loss"
                   }`}
                 >
                   {fmtR(r)}

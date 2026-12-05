@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { downColor } from "@/lib/chart-theme";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
@@ -403,7 +404,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const levels = useMemo(() => {
     const out: { price: number; title: string; color: string; dashed?: boolean }[] = [];
     if (num(t.entry)) out.push({ price: t.entry, title: "entry", color: coachColor(ctx, t.source) });
-    if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: "#f87171", dashed: true });
+    if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true });
     if (num(t.target)) out.push({ price: t.target, title: "target", color: "#38bdf8", dashed: true });
     return out;
     // The three prices and the coach are all the lines depend on.

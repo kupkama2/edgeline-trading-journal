@@ -69,7 +69,7 @@ function Row({
               className={`min-w-0 flex-1 truncate rounded-md border px-2 py-1.5 text-[12px] transition-colors ${
                 on
                   ? g.tone === "good"
-                    ? "border-emerald-500/60 bg-emerald-500/15 font-medium text-emerald-400"
+                    ? "border-gain/60 bg-gain/15 font-medium text-gain"
                     : "border-amber-500/60 bg-amber-500/15 font-medium text-amber-400"
                   : "border-border/70 text-muted-foreground hover:border-border hover:text-foreground"
               }`}
@@ -163,7 +163,7 @@ export function GradeBadges({
           data-testid={`grade-badge-${i.axis}`}
           className={`rounded-md border px-2 py-0.5 text-[11px] leading-tight ${
             i.tone === "good"
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+              ? "border-gain/40 bg-gain/10 text-gain"
               : "border-amber-500/40 bg-amber-500/10 text-amber-400"
           }`}
         >

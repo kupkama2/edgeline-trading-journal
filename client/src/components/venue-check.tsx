@@ -42,7 +42,7 @@ const GROUPS: { verdict: ReconRow["verdict"]; title: string; hint: string; icon:
   { verdict: "close-it", title: "Still open in the journal", hint: "The venue closed these. Close them at the venue's exit.", icon: Unlock, tone: "border-amber-500/40 text-amber-500" },
   { verdict: "exit-differs", title: "Closed at a different exit", hint: "The venue's average close is the real one, partials included.", icon: Scale, tone: "border-amber-500/40 text-amber-500" },
   { verdict: "not-logged", title: "Not in the journal", hint: "Add the stop and target you used and log it. The venue's history does not have them.", icon: FileQuestion, tone: "border-destructive/50 text-destructive" },
-  { verdict: "matches", title: "Logged and matching", hint: "Same market, side, entry and exit.", icon: Check, tone: "border-emerald-500/40 text-emerald-400" },
+  { verdict: "matches", title: "Logged and matching", hint: "Same market, side, entry and exit.", icon: Check, tone: "border-gain/40 text-gain" },
 ];
 
 const when = (iso: string | null) =>
@@ -232,7 +232,7 @@ export function VenueCheck() {
                     return (
                       <li key={k} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 text-xs" data-testid={`venue-row-${marketOf(v.symbol)}`}>
                         {v.direction === "long" ? (
-                          <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" />
+                          <ArrowUpRight className="h-3.5 w-3.5 text-gain" />
                         ) : (
                           <ArrowDownRight className="h-3.5 w-3.5 text-loss" />
                         )}

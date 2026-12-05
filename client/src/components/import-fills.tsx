@@ -266,7 +266,7 @@ export function FillLogReview({
                     <span
                       key={k}
                       className={`h-1.5 w-1.5 rounded-full ${
-                        k === at ? "bg-primary" : skip[k] ? "bg-border" : k < at ? "bg-emerald-500/60" : "bg-border"
+                        k === at ? "bg-primary" : skip[k] ? "bg-border" : k < at ? "bg-gain/60" : "bg-border"
                       }`}
                     />
                   ))}
@@ -279,7 +279,7 @@ export function FillLogReview({
           >
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {t.direction === "long" ? (
-                <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" />
+                <ArrowUpRight className="h-3.5 w-3.5 text-gain" />
               ) : (
                 <ArrowDownRight className="h-3.5 w-3.5 text-loss" />
               )}
@@ -309,7 +309,7 @@ export function FillLogReview({
                 return (
                   <span
                     className={`ml-auto font-mono text-xs font-semibold ${
-                      m.actualPnL >= 0 ? "text-emerald-400" : "text-loss"
+                      m.actualPnL >= 0 ? "text-gain" : "text-loss"
                     }`}
                     data-testid={`fill-pnl-${i}`}
                   >
@@ -522,7 +522,7 @@ export function FillLogReview({
                   const m = previewOf(k, t);
                   if (!m || m.actualPnL == null) return null;
                   return (
-                    <span className={m.actualPnL >= 0 ? "text-emerald-400" : "text-loss"}>
+                    <span className={m.actualPnL >= 0 ? "text-gain" : "text-loss"}>
                       {fmtMoney(m.actualPnL)}
                       {m.actualR != null && ` · ${fmtR(m.actualR)}`}
                     </span>
@@ -542,7 +542,7 @@ export function FillLogReview({
             return chosen.length > 1 ? (
               <p className="border-t border-border/60 pt-1.5 text-[12px]" data-testid="text-fill-total">
                 Together they come to{" "}
-                <span className={`font-mono ${total >= 0 ? "text-emerald-400" : "text-loss"}`}>
+                <span className={`font-mono ${total >= 0 ? "text-gain" : "text-loss"}`}>
                   {fmtMoney(total)}
                 </span>{" "}
                 — check it against the day on your broker.

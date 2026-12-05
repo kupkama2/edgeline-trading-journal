@@ -18,18 +18,18 @@
   --sidebar: 220 16% 94%;
   --sidebar-foreground: 220 25% 10%;
   --sidebar-border: 220 12% 88%;
-  --sidebar-primary: 6 78% 50%;
+  --sidebar-primary: 224 90% 50%;
   --sidebar-primary-foreground: 0 0% 98%;
   --sidebar-accent: 220 12% 89%;
   --sidebar-accent-foreground: 220 25% 10%;
-  --sidebar-ring: 6 78% 50%;
+  --sidebar-ring: 224 90% 50%;
   --popover: 0 0% 100%;
   --popover-foreground: 220 25% 10%;
   --popover-border: 220 12% 88%;
-  --primary: 6 78% 50%;
-  /* A gain and a loss, the same in every theme: the accent changes with the theme, what red means does not. */
-  --gain: 161 94% 30%;
-  --loss: 6 78% 50%;
+  --primary: 224 90% 50%;
+  /* A gain and a loss, the same in every theme, in the chart palette: gold up, blue down. No red or green anywhere. */
+  --gain: 40 92% 38%;
+  --loss: 224 90% 50%;
   --primary-foreground: 0 0% 98%;
   --secondary: 220 12% 91%;
   --secondary-foreground: 220 25% 10%;
@@ -37,14 +37,14 @@
   --muted-foreground: 220 10% 40%;
   --accent: 220 14% 92%;
   --accent-foreground: 220 25% 10%;
-  --destructive: 0 76% 45%;
+  --destructive: 224 90% 50%;
   --destructive-foreground: 0 0% 98%;
   --input: 220 12% 78%;
-  --ring: 6 78% 50%;
-  --chart-1: 152 60% 36%;
-  --chart-2: 217 80% 50%;
-  --chart-3: 38 92% 44%;
-  --chart-4: 0 76% 50%;
+  --ring: 224 90% 50%;
+  --chart-1: 40 92% 42%;
+  --chart-2: 220 6% 50%;
+  --chart-3: 36 100% 45%;
+  --chart-4: 224 90% 52%;
   --chart-5: 270 60% 55%;
   --font-sans: 'Satoshi', 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-serif: Georgia, serif;
@@ -110,41 +110,41 @@
   --opaque-button-border-intensity: 9;
   --elevate-1: rgba(255, 255, 255, 0.04);
   --elevate-2: rgba(255, 255, 255, 0.09);
-  --background: 222 22% 6%;
-  --foreground: 210 16% 92%;
-  --border: 220 12% 16%;
-  --card: 220 20% 9%;
-  --card-foreground: 210 16% 92%;
-  --card-border: 220 12% 14%;
-  --sidebar: 220 20% 8%;
-  --sidebar-foreground: 210 16% 92%;
-  --sidebar-border: 220 12% 15%;
-  --sidebar-primary: 6 85% 57%;
+  --background: 224 28% 8%;
+  --foreground: 222 12% 86%;
+  --border: 224 15% 19%;
+  --card: 224 27% 10%;
+  --card-foreground: 222 12% 86%;
+  --card-border: 224 15% 17%;
+  --sidebar: 224 28% 9%;
+  --sidebar-foreground: 222 12% 86%;
+  --sidebar-border: 224 15% 17%;
+  --sidebar-primary: 224 100% 58%;
   --sidebar-primary-foreground: 0 0% 98%;
-  --sidebar-accent: 220 12% 16%;
-  --sidebar-accent-foreground: 210 16% 92%;
-  --sidebar-ring: 6 85% 57%;
-  --popover: 220 20% 11%;
-  --popover-foreground: 210 16% 92%;
-  --popover-border: 220 12% 18%;
-  --primary: 6 85% 57%;
-  --gain: 158 64% 52%;
-  --loss: 6 85% 57%;
-  --primary-foreground: 0 0% 99%;
-  --secondary: 220 12% 16%;
-  --secondary-foreground: 210 16% 92%;
-  --muted: 220 12% 15%;
-  --muted-foreground: 215 12% 62%;
-  --accent: 220 14% 14%;
-  --accent-foreground: 210 16% 92%;
-  --destructive: 0 78% 48%;
-  --destructive-foreground: 0 0% 99%;
-  --input: 220 12% 22%;
-  --ring: 6 85% 57%;
-  --chart-1: 152 62% 50%;
-  --chart-2: 214 90% 66%;
-  --chart-3: 38 94% 58%;
-  --chart-4: 6 85% 60%;
+  --sidebar-accent: 224 16% 17%;
+  --sidebar-accent-foreground: 222 12% 86%;
+  --sidebar-ring: 224 100% 58%;
+  --popover: 224 22% 13%;
+  --popover-foreground: 222 12% 86%;
+  --popover-border: 224 15% 21%;
+  --primary: 224 100% 58%;
+  --gain: 44 90% 61%;
+  --loss: 224 100% 64%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 224 16% 17%;
+  --secondary-foreground: 222 12% 86%;
+  --muted: 224 16% 15%;
+  --muted-foreground: 222 9% 62%;
+  --accent: 224 18% 14%;
+  --accent-foreground: 222 12% 86%;
+  --destructive: 224 100% 58%;
+  --destructive-foreground: 0 0% 100%;
+  --input: 224 15% 24%;
+  --ring: 224 100% 58%;
+  --chart-1: 44 90% 61%;
+  --chart-2: 223 7% 72%;
+  --chart-3: 36 100% 50%;
+  --chart-4: 224 100% 62%;
   --chart-5: 272 68% 66%;
   --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 0% / 0);
   --shadow-xs: 0px 2px 0px 0px hsl(0 0% 0% / 0);
@@ -340,9 +340,57 @@
 
 /* ================================ themes ================================
    A theme is a token set, nothing more. `.dark` carries the base dark values
-   (the Ember theme); the data-theme blocks below override on top of it, so a
+   (the Chart theme); the data-theme blocks below override on top of it, so a
    new theme is ~20 lines of HSL and zero component changes. Paper is the
    light theme: no .dark class, the :root values apply. */
+
+/* Ember — the original warm dark, with a red accent. */
+.dark[data-theme='ember'] {
+  --background: 222 22% 6%;
+  --foreground: 210 16% 92%;
+  --border: 220 12% 16%;
+  --card: 220 20% 9%;
+  --card-foreground: 210 16% 92%;
+  --card-border: 220 12% 14%;
+  --sidebar: 220 20% 8%;
+  --sidebar-foreground: 210 16% 92%;
+  --sidebar-border: 220 12% 15%;
+  --sidebar-primary: 6 85% 57%;
+  --sidebar-accent: 220 12% 16%;
+  --sidebar-accent-foreground: 210 16% 92%;
+  --sidebar-ring: 6 85% 57%;
+  --popover: 220 20% 11%;
+  --popover-foreground: 210 16% 92%;
+  --popover-border: 220 12% 18%;
+  --primary: 6 85% 57%;
+  --primary-foreground: 0 0% 99%;
+  --secondary: 220 12% 16%;
+  --secondary-foreground: 210 16% 92%;
+  --muted: 220 12% 15%;
+  --muted-foreground: 215 12% 62%;
+  --accent: 220 14% 14%;
+  --accent-foreground: 210 16% 92%;
+  --input: 220 12% 22%;
+  --ring: 6 85% 57%;
+  --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(6 85% 57% / 0.06), transparent 65%);
+}
+
+/* Money colours. Default: the chart palette (gold up, blue down) set in :root
+   and .dark. "classic" brings back green up, red down, in any theme. */
+[data-palette='classic'] {
+  --gain: 161 94% 30%;
+  --loss: 6 78% 50%;
+  --destructive: 0 76% 45%;
+  --chart-1: 152 60% 36%;
+  --chart-4: 0 76% 50%;
+}
+.dark[data-palette='classic'] {
+  --gain: 158 64% 52%;
+  --loss: 6 85% 57%;
+  --destructive: 0 78% 48%;
+  --chart-1: 152 62% 50%;
+  --chart-4: 6 85% 60%;
+}
 
 /* Terminal — phosphor green on near-black. The pit-desk aesthetic. */
 .dark[data-theme='terminal'] {
@@ -404,10 +452,10 @@
     radial-gradient(700px 340px at 8% 108%, hsl(258 80% 60% / 0.05), transparent 60%);
 }
 
-/* Ember — the default dark — gets its glow here rather than in .dark, so the
-   base block stays a pure palette. */
-.dark:not([data-theme='terminal']):not([data-theme='midnight']) {
-  --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(6 85% 57% / 0.06), transparent 65%);
+/* Chart — the default dark, TradingView's navy with a blue accent — gets its
+   glow here rather than in .dark, so the base block stays a pure palette. */
+.dark:not([data-theme='terminal']):not([data-theme='midnight']):not([data-theme='ember']) {
+  --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(224 100% 58% / 0.05), transparent 65%);
 }
 
 /* ============================ finish & feel ============================ */
@@ -547,12 +595,12 @@ html[data-scoped] body::after {
   }
 }
 
-/* Clean-close variant: emerald, fewer particles, shorter flight — a nod, not
-   a parade. Emerald is the app's "nothing went wrong" colour and stays
+/* Clean-close variant: gold, fewer particles, shorter flight — a nod, not
+   a parade. Gold is the app's "nothing went wrong" colour and stays
    constant across themes. */
 .xp-burst--clean span {
   --spread: 36deg;
-  background: rgb(16 185 129);
+  background: hsl(var(--gain));
   width: 6px;
   height: 6px;
   animation-duration: 0.9s;

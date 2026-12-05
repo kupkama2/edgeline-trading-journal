@@ -83,7 +83,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
   const risky = left != null && left > 0;
   return (
     <Card
-      className={`p-3 sm:p-4 ${locked != null ? "border-emerald-500/40 bg-emerald-500/5" : "border-card-border bg-card"}`}
+      className={`p-3 sm:p-4 ${locked != null ? "border-gain/40 bg-gain/5" : "border-card-border bg-card"}`}
       data-testid="card-stop-mover"
     >
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
@@ -101,7 +101,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
         <div>
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Still at risk</p>
           <p
-            className={`font-mono text-sm font-semibold ${risky ? "text-loss" : "text-emerald-400"}`}
+            className={`font-mono text-sm font-semibold ${risky ? "text-loss" : "text-gain"}`}
             data-testid="text-risk-left"
           >
             {left == null ? "—" : risky ? fmtAmount(left) : "nothing"}
@@ -111,7 +111,7 @@ export function StopMover({ trade }: { trade: TradeWithTags }) {
         {locked != null && (
           <div>
             <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Locked in</p>
-            <p className="font-mono text-sm font-semibold text-emerald-400" data-testid="text-locked-in">
+            <p className="font-mono text-sm font-semibold text-gain" data-testid="text-locked-in">
               {fmtMoney(locked)}
             </p>
           </div>

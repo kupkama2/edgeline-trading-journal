@@ -185,7 +185,7 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[12px]">
                         <span
                           className={
-                            r.direction === "long" ? "text-emerald-500" : "text-red-500"
+                            r.direction === "long" ? "text-gain" : "text-loss"
                           }
                         >
                           {r.direction === "long" ? "▲" : "▼"}

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { downColor, upColor } from "@/lib/chart-theme";
 import { Link } from "wouter";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -7,13 +8,13 @@ import { useGuardRails } from "@/lib/prefs";
 import { EDGE_SCORE_DAYS, edgeScore, type EdgePart } from "@shared/edge-score";
 
 /** Red under 60, amber under 75, green from there: the same bands as the word beside the number. */
-const tone = (score: number | null) => (score == null ? "text-muted-foreground" : score >= 75 ? "text-emerald-400" : score >= 60 ? "text-amber-400" : "text-red-400");
-const fill = (score: number | null) => (score == null ? "bg-muted-foreground/30" : score >= 75 ? "bg-emerald-500" : score >= 60 ? "bg-amber-500" : "bg-red-500");
-const ring = (score: number | null) => (score == null ? "hsl(var(--muted-foreground) / 0.4)" : score >= 75 ? "#10b981" : score >= 60 ? "#f59e0b" : "#ef4444");
+const tone = (score: number | null) => (score == null ? "text-muted-foreground" : score >= 75 ? "text-gain" : score >= 60 ? "text-amber-400" : "text-loss");
+const fill = (score: number | null) => (score == null ? "bg-muted-foreground/30" : score >= 75 ? "bg-gain" : score >= 60 ? "bg-amber-500" : "bg-loss");
+const ring = (score: number | null) => (score == null ? "hsl(var(--muted-foreground) / 0.4)" : score >= 75 ? upColor() : score >= 60 ? "#f59e0b" : downColor());
 
 function PartRow({ part, weakest, open, onToggle, symbols }: { part: EdgePart; weakest: boolean; open: boolean; onToggle: () => void; symbols: Map<number, string> }) {
   return (
-    <div className={`rounded-md border ${weakest ? "border-red-500/40 bg-red-500/5" : "border-transparent"}`} data-testid={`edge-part-${part.id}`}>
+    <div className={`rounded-md border ${weakest ? "border-loss/40 bg-loss/5" : "border-transparent"}`} data-testid={`edge-part-${part.id}`}>
       <button type="button" onClick={onToggle} className="flex w-full items-center gap-2 px-2 py-1.5 text-left" aria-expanded={open}>
         <span className="w-24 shrink-0 text-[12px] font-medium">{part.label}</span>
         <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary/70">
@@ -97,7 +98,7 @@ export function EdgeScoreChip() {
               <span className="text-[12px] text-muted-foreground">/ 100 · {s.grade}</span>
             </p>
             {delta != null && (
-              <p className={`mt-1 flex items-center gap-0.5 text-[11px] ${delta > 0 ? "text-emerald-400" : delta < 0 ? "text-red-400" : "text-muted-foreground"}`} data-testid="text-edge-delta">
+              <p className={`mt-1 flex items-center gap-0.5 text-[11px] ${delta > 0 ? "text-gain" : delta < 0 ? "text-loss" : "text-muted-foreground"}`} data-testid="text-edge-delta">
                 {delta > 0 ? <ArrowUp className="h-3 w-3" /> : delta < 0 ? <ArrowDown className="h-3 w-3" /> : null}
                 {delta === 0 ? "Unchanged" : `${Math.abs(delta)} ${delta > 0 ? "up" : "down"}`} on the {days} days before
               </p>

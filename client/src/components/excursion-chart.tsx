@@ -252,7 +252,7 @@ export function ExcursionChart({
                   width={bw}
                   height={Math.max(0, zero - topY)}
                   rx={1.5}
-                  className="fill-emerald-500/70"
+                  className="fill-gain/70"
                 />
                 {/* adverse dip, below zero */}
                 <rect
@@ -261,7 +261,7 @@ export function ExcursionChart({
                   width={bw}
                   height={Math.max(0, botY - zero)}
                   rx={1.5}
-                  className="fill-red-500/60"
+                  className="fill-loss/60"
                 />
                 {/* A torn edge where a bar runs past the axis. The number is
                     still in the tooltip; what this says is "there is more of
@@ -293,7 +293,7 @@ export function ExcursionChart({
                   x2={cx + bw / 2 + 1.5}
                   y1={exitY}
                   y2={exitY}
-                  className={r.win ? "stroke-emerald-200" : "stroke-red-200"}
+                  className={r.win ? "stroke-gain" : "stroke-loss"}
                   strokeWidth={2}
                   vectorEffect="non-scaling-stroke"
                 />
@@ -357,12 +357,12 @@ export function ExcursionChart({
           data-testid="excursion-tooltip"
         >
           <p className="font-medium">{h.symbol}</p>
-          <p className="font-mono text-emerald-500">reached {fmtR(h.mfeR)}</p>
+          <p className="font-mono text-gain">reached {fmtR(h.mfeR)}</p>
           <p className="font-mono text-muted-foreground">
             exited {fmtR(h.actualR)}
             {h.capture != null && ` · kept ${Math.round(h.capture * 100)}%`}
           </p>
-          <p className="font-mono text-red-500">dipped {fmtR(h.maeR)}</p>
+          <p className="font-mono text-loss">dipped {fmtR(h.maeR)}</p>
           {h.leftBehindR != null && h.leftBehindR > 0.01 && (
             <p className="font-mono text-muted-foreground">
               ran {fmtR(h.leftBehindR)} more after you left
@@ -379,13 +379,13 @@ export function ExcursionChart({
 
       <div className="mt-1.5 flex items-center justify-center gap-4 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-sm bg-emerald-500/70" /> best reach (MFE)
+          <span className="inline-block h-2 w-2 rounded-sm bg-gain/70" /> best reach (MFE)
         </span>
         <span className="flex items-center gap-1">
           <span className="inline-block h-2 w-3 border-t-2 border-foreground/60" /> your exit
         </span>
         <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-sm bg-red-500/60" /> worst dip (MAE)
+          <span className="inline-block h-2 w-2 rounded-sm bg-loss/60" /> worst dip (MAE)
         </span>
         <span className="flex items-center gap-1">
           <span className="inline-block h-2 w-2 rounded-sm bg-muted-foreground/25" /> after you

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { downColor, upColor } from "@/lib/chart-theme";
 import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, fmtCallPrice, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSymbol, type AheadBlock } from "@shared/call-sheet-desk";
 import { signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
@@ -42,8 +43,8 @@ function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew:
       (
         [
           ["Entry", t.entry, "#38bdf8", false],
-          ["Stop", t.stop, "#ef4444", true],
-          ["Target", t.target, "#10b981", true],
+          ["Stop", t.stop, downColor(), true],
+          ["Target", t.target, upColor(), true],
         ] as [string, unknown, string, boolean][]
       )
         .filter((x): x is [string, number, string, boolean] => isNum(x[1]))

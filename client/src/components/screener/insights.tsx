@@ -9,7 +9,7 @@ import { TRACK_KEYS, type CallStance, type TrackKey, type TrackedCall } from "@s
 
 const TRACK_LABEL: Record<TrackKey, string> = { "4h": "4h", "24h": "1 day", "3d": "3 days", "1w": "1 week", now: "now" };
 /** Green when the move went the call's way, red when against it; a watch is coloured by the price move itself. */
-const scoreTone = (x: number | null | undefined) => (x == null ? "text-muted-foreground" : x > 0 ? "text-emerald-400" : x < 0 ? "text-red-400" : "");
+const scoreTone = (x: number | null | undefined) => (x == null ? "text-muted-foreground" : x > 0 ? "text-gain" : x < 0 ? "text-loss" : "");
 
 /** A coin's name that opens it. At module scope: declared inside the card it was a new component on every render, and its buttons were remounted (losing focus) each time. */
 function CoinName({ c, onOpen }: { c: string; onOpen: (coin: string) => void }) {
@@ -150,12 +150,12 @@ function SinceCall({ call }: { call: TrackedCall | undefined }) {
 }
 
 const STANCE = {
-  long: "border-emerald-500/60 bg-emerald-500/15 text-emerald-400",
-  short: "border-red-500/60 bg-red-500/15 text-red-400",
+  long: "border-gain/60 bg-gain/15 text-gain",
+  short: "border-loss/60 bg-loss/15 text-loss",
   watch: "border-sky-500/50 bg-sky-500/10 text-sky-400",
   avoid: "border-amber-500/50 bg-amber-500/10 text-amber-500",
 } as const;
-const SEV = ["", "bg-muted-foreground/50", "bg-amber-500", "bg-red-500"] as const;
+const SEV = ["", "bg-muted-foreground/50", "bg-amber-500", "bg-loss"] as const;
 
 const OPEN_KEY = "edgeline.screener.readOpen";
 const DONE_KEY = "edgeline.screener.readDone";
@@ -321,12 +321,12 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
                 </div>
                 <p className="mt-1 text-foreground/90">{t.thesis}</p>
                 <div className="mt-1 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">
-                  <ul className="text-[12px] text-emerald-400/90">
+                  <ul className="text-[12px] text-gain/90">
                     {t.agree.map((a, j) => (
                       <li key={j}>+ {a}</li>
                     ))}
                   </ul>
-                  <ul className="text-[12px] text-red-400/90">
+                  <ul className="text-[12px] text-loss/90">
                     {t.disagree.map((a, j) => (
                       <li key={j}>− {a}</li>
                     ))}

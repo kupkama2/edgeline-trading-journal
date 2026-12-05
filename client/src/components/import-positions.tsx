@@ -174,9 +174,9 @@ export function PositionsReview({
                   <td className="p-2">
                     <div className="flex items-center gap-1 font-mono font-semibold">
                       {r.direction === "long" ? (
-                        <ArrowUpRight className="h-3.5 w-3.5 text-emerald-500" />
+                        <ArrowUpRight className="h-3.5 w-3.5 text-gain" />
                       ) : (
-                        <ArrowDownRight className="h-3.5 w-3.5 text-red-500" />
+                        <ArrowDownRight className="h-3.5 w-3.5 text-loss" />
                       )}
                       {r.symbol}
                       {r.leverage != null && (

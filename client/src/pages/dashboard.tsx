@@ -469,7 +469,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
               <p
                 className={`font-mono font-bold tabular-nums ${s.lead ? "text-2xl" : "text-sm"} ${
                   s.tone === "up"
-                    ? "text-emerald-400"
+                    ? "text-gain"
                     : s.tone === "down"
                       ? "text-loss"
                       : s.value === "—"

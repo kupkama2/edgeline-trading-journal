@@ -13,8 +13,8 @@ interface BiasMarket {
 }
 
 const SIDE = {
-  bullish: { word: "Bullish", cls: "border-emerald-500/50 bg-emerald-500/10 text-emerald-400", Icon: ArrowUpRight },
-  bearish: { word: "Bearish", cls: "border-red-500/50 bg-red-500/10 text-red-400", Icon: ArrowDownRight },
+  bullish: { word: "Bullish", cls: "border-gain/50 bg-gain/10 text-gain", Icon: ArrowUpRight },
+  bearish: { word: "Bearish", cls: "border-loss/50 bg-loss/10 text-loss", Icon: ArrowDownRight },
   neutral: { word: "No bias", cls: "border-border bg-secondary/40 text-muted-foreground", Icon: Minus },
 } as const;
 
@@ -36,7 +36,7 @@ function Tile({ m }: { m: BiasMarket }) {
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-semibold">
           {m.label} <span className="font-mono text-[11px] font-normal text-muted-foreground">{px(b.levels.price)}</span>{" "}
-          <span className={`font-mono text-[11px] font-normal ${b.levels.change == null ? "" : b.levels.change >= 0 ? "text-emerald-400" : "text-red-400"}`}>{pct(b.levels.change)}</span>
+          <span className={`font-mono text-[11px] font-normal ${b.levels.change == null ? "" : b.levels.change >= 0 ? "text-gain" : "text-loss"}`}>{pct(b.levels.change)}</span>
         </p>
         <span className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${s.cls}`}>
           <s.Icon className="h-3 w-3" />
@@ -46,7 +46,7 @@ function Tile({ m }: { m: BiasMarket }) {
       {/* The five votes, each a mark: for, against, or neither. */}
       <div className="mt-1.5 flex items-center gap-1" title={`Score ${b.score > 0 ? "+" : ""}${b.score} of 5`}>
         {b.votes.map((v) => (
-          <span key={v.id} className={`h-1.5 flex-1 rounded-full ${v.vote > 0 ? "bg-emerald-500" : v.vote < 0 ? "bg-red-500" : "bg-secondary"}`} title={v.text} />
+          <span key={v.id} className={`h-1.5 flex-1 rounded-full ${v.vote > 0 ? "bg-gain" : v.vote < 0 ? "bg-loss" : "bg-secondary"}`} title={v.text} />
         ))}
       </div>
       <ul className="mt-1.5 space-y-0.5 text-[12px] leading-snug">
@@ -54,7 +54,7 @@ function Tile({ m }: { m: BiasMarket }) {
           .filter((v) => v.vote !== 0)
           .map((v) => (
             <li key={v.id} className="flex gap-1.5">
-              <span className={v.vote > 0 ? "text-emerald-400" : "text-red-400"}>{v.vote > 0 ? "+" : "−"}</span>
+              <span className={v.vote > 0 ? "text-gain" : "text-loss"}>{v.vote > 0 ? "+" : "−"}</span>
               <span className="text-foreground/90">{v.text}</span>
             </li>
           ))}

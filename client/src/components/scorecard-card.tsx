@@ -67,7 +67,7 @@ export function Spark({
     return { pts: curve.map((v, i) => [x(i), y(v)] as const), zero: y(0), right, x, y };
   }, [curve, size]);
 
-  const stroke = up ? "stroke-emerald-400" : "stroke-loss";
+  const stroke = up ? "stroke-gain" : "stroke-loss";
   const last = curve[curve.length - 1];
   const pick = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!geom) return;
@@ -82,7 +82,7 @@ export function Spark({
         <svg width={size.w} height={size.h} className="block" onPointerMove={pick} onPointerLeave={() => setAt(null)} aria-label={`Cumulative R over ${curve.length} trades, now ${fmtR(last)}`} role="img">
           <line x1={0} x2={geom.right} y1={geom.zero} y2={geom.zero} className="stroke-border" strokeDasharray="3 4" />
           <polyline points={geom.pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ")} fill="none" className={stroke} strokeWidth={1.5} strokeLinejoin="round" />
-          <text x={geom.right + 6} y={Math.min(size.h - 2, Math.max(10, geom.pts[geom.pts.length - 1][1] + 4))} className={`font-mono text-[11px] ${up ? "fill-emerald-400" : "fill-loss"}`}>
+          <text x={geom.right + 6} y={Math.min(size.h - 2, Math.max(10, geom.pts[geom.pts.length - 1][1] + 4))} className={`font-mono text-[11px] ${up ? "fill-gain" : "fill-loss"}`}>
             {fmtR(last)}
           </text>
           <text x={geom.right + 6} y={Math.min(size.h - 2, Math.max(10, geom.zero + 4))} className="fill-muted-foreground font-mono text-[11px]" opacity={Math.abs(geom.zero - geom.pts[geom.pts.length - 1][1]) < 12 ? 0 : 1}>
@@ -91,7 +91,7 @@ export function Spark({
           {at != null && (
             <>
               <line x1={geom.pts[at][0]} x2={geom.pts[at][0]} y1={0} y2={size.h} className="stroke-muted-foreground/40" />
-              <circle cx={geom.pts[at][0]} cy={geom.pts[at][1]} r={2.5} className={up ? "fill-emerald-400" : "fill-loss"} />
+              <circle cx={geom.pts[at][0]} cy={geom.pts[at][1]} r={2.5} className={up ? "fill-gain" : "fill-loss"} />
             </>
           )}
         </svg>
@@ -128,7 +128,7 @@ function Figure({
       <p className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</p>
       <p
         className={`font-mono text-lg font-bold leading-tight ${
-          tone === "good" ? "text-emerald-400" : tone === "bad" ? "text-loss" : ""
+          tone === "good" ? "text-gain" : tone === "bad" ? "text-loss" : ""
         }`}
         data-testid={testId}
       >
@@ -181,7 +181,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div>
           <div className="mb-3 flex items-baseline gap-2">
-            <TrendingUp className={`h-4 w-4 ${up ? "text-emerald-400" : "text-loss"}`} />
+            <TrendingUp className={`h-4 w-4 ${up ? "text-gain" : "text-loss"}`} />
             <h2 className="text-sm font-semibold tracking-tight">How it's going</h2>
             <span className="ml-auto font-mono text-[12px] text-muted-foreground">
               {s.count} closed
@@ -256,7 +256,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
                 Cumulative R
               </span>
               <span
-                className={`font-mono text-sm font-bold ${up ? "text-emerald-400" : "text-loss"}`}
+                className={`font-mono text-sm font-bold ${up ? "text-gain" : "text-loss"}`}
                 data-testid="score-total-r"
               >
                 {fmtR(s.totalR)}{" "}
@@ -276,7 +276,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
                   <span
                     className={
                       s.score >= 75
-                        ? "text-emerald-400"
+                        ? "text-gain"
                         : s.score >= 50
                           ? "text-foreground"
                           : "text-loss"
@@ -304,7 +304,7 @@ export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
                   <span
                     className={`block h-full ${
                       p.points >= p.max * 0.75
-                        ? "bg-emerald-400"
+                        ? "bg-gain"
                         : p.points >= p.max * 0.4
                           ? "bg-amber-400"
                           : "bg-primary"

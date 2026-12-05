@@ -640,9 +640,9 @@ export function ImportTradesDialog({
                     />
 
                     {r.direction === "long" ? (
-                      <ArrowUpRight className="h-3.5 w-3.5 text-emerald-500" />
+                      <ArrowUpRight className="h-3.5 w-3.5 text-gain" />
                     ) : (
-                      <ArrowDownRight className="h-3.5 w-3.5 text-red-500" />
+                      <ArrowDownRight className="h-3.5 w-3.5 text-loss" />
                     )}
 
                     <Input

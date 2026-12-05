@@ -174,7 +174,7 @@ export function StyleSwitcher() {
             data-testid="button-source-own"
             className={pill(
               scope.sources.some((x) => sameAccount(x, OWN_IDEA)),
-              "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
+              "border-gain/40 bg-gain/10 text-gain",
             )}
           >
             My own

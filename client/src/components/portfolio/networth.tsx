@@ -13,7 +13,7 @@ export interface NetWorth {
   history: { date: string; valueUsd: number }[];
 }
 
-const tone = (n: number) => (Math.abs(n) < 0.005 ? "text-muted-foreground" : n > 0 ? "text-emerald-400" : "text-red-400");
+const tone = (n: number) => (Math.abs(n) < 0.005 ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss");
 
 /**
  * Everything followed on this page as one figure, and what each part of it
