@@ -33,7 +33,12 @@ export type IntakePost = z.infer<typeof intakePostSchema>;
 export const intakeBodySchema = z.union([intakePostSchema, z.object({ posts: z.array(intakePostSchema).min(1).max(200) })]);
 
 /** A post's document id: the same post from the same source is stored once. */
-export const postDocId = (p: Pick<IntakePost, "source" | "messageId">): string => `${p.source}__${p.messageId}`.replace(/[^A-Za-z0-9_\-.~:@+]/g, "-").slice(0, 200);
+/**
+ * A post's document id: where it came from and its message id. A Discord
+ * message is the same post whichever way it reached the intake (the bot, the
+ * reader's tab, a backfill), so all three share one key and it is read once.
+ */
+export const postDocId = (p: Pick<IntakePost, "source" | "messageId">): string => `${p.source === "youtube" ? "youtube" : "discord"}__${p.messageId}`.replace(/[^A-Za-z0-9_\-.~:@+]/g, "-").slice(0, 200);
 
 export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned";
 export interface StoredPost extends IntakePost {
@@ -43,6 +48,10 @@ export interface StoredPost extends IntakePost {
   parsedAt?: string;
   model?: string;
   error?: string;
+  /** Reads tried, whether a failure will fail the same way again, and when to try next. */
+  tries?: number;
+  permanent?: boolean;
+  nextTryAt?: string;
   /** What the parser made of it, kept for checking. */
   result?: { kind: string; confidence?: number; writes: number };
 }
@@ -103,7 +112,11 @@ export function followedFrom(webhookName: string): { server: string; channel: st
 /** meta/intake: the last post seen per channel, and the pollers' own state. */
 export interface IntakeMeta {
   channels?: Record<string, { lastAt: string; source: IntakeSource; name?: string }>;
+  /** The last time a reader's tab on each channel said it was open. */
+  tabs?: Record<string, { seenAt: string; source: IntakeSource; name?: string }>;
   discord?: Record<string, string>;
+  /** How many posts stand at each status, counted every few minutes, for the page's intake line. */
+  counts?: Partial<Record<PostStatus, number>>;
   youtube?: Record<string, string>;
   updatedAt?: string;
 }
@@ -115,13 +128,25 @@ export function withHeartbeat(meta: IntakeMeta, p: Pick<IntakePost, "channelId" 
   return { ...meta, channels: { ...(meta.channels ?? {}), [p.channelId]: { lastAt: new Date(Date.parse(p.postedAt)).toISOString(), source: p.source, name: p.channelName ?? prev?.name } } };
 }
 
+export const tabBeatSchema = z.object({ source: z.enum(INTAKE_SOURCES), channelId: z.string().min(1).max(64), channelName: z.string().max(120).optional() });
+/** A tab's heartbeat: the channel is being read, whether or not anyone posted. */
+export function withTabBeat(meta: IntakeMeta, b: z.infer<typeof tabBeatSchema>, now: Date): IntakeMeta {
+  const prev = meta.tabs?.[b.channelId];
+  return { ...meta, tabs: { ...(meta.tabs ?? {}), [b.channelId]: { seenAt: now.toISOString(), source: b.source, name: b.channelName ?? prev?.name } } };
+}
+
 /** Channels quiet for longer than `hours` on a weekday (UTC): a sign the intake has stopped, not that the coach has. Weekends are left alone. */
 export function silentChannels(meta: IntakeMeta, channels: ChannelMap, now: number, hours = 2): { channelId: string; name: string; hoursQuiet: number }[] {
   const day = new Date(now).getUTCDay();
   if (day === 0 || day === 6) return [];
-  return Object.entries(meta.channels ?? {})
-    .filter(([id]) => !channels[id] || !(channels[id] as ChannelInfo & { quiet?: boolean }).quiet)
-    .map(([channelId, c]) => ({ channelId, name: channels[channelId]?.name ?? c.name ?? channelId, hoursQuiet: (now - Date.parse(c.lastAt)) / 3_600_000 }))
+  // A channel with a reader's tab is heard from when the tab last said so; a channel with only posts, when the last post came.
+  const seen = new Map<string, { at: number; name?: string }>();
+  for (const [id, c] of Object.entries(meta.channels ?? {})) seen.set(id, { at: Date.parse(c.lastAt), name: c.name });
+  for (const [id, t] of Object.entries(meta.tabs ?? {})) seen.set(id, { at: Math.max(Date.parse(t.seenAt), seen.get(id)?.at ?? 0), name: seen.get(id)?.name ?? t.name });
+  return Array.from(seen.entries())
+    // Only channels in the map are watched (any channel, while there is no map yet), and not the ones marked quiet by nature.
+    .filter(([id]) => (channels[id] ? !(channels[id] as ChannelInfo & { quiet?: boolean }).quiet : !Object.keys(channels).length))
+    .map(([channelId, c]) => ({ channelId, name: channels[channelId]?.name ?? c.name ?? channelId, hoursQuiet: (now - c.at) / 3_600_000 }))
     .filter((c) => c.hoursQuiet > hours)
     .sort((a, b) => b.hoursQuiet - a.hoursQuiet);
 }
@@ -212,27 +237,67 @@ export type ParsedPost = z.infer<typeof parsedPostSchema>;
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 
+/** The coach's stored call for that day, as far as a merge needs it. */
+export interface ExistingCall {
+  headline?: string;
+  link?: string;
+  items?: { instrument: string; levels?: { kind?: string; price?: unknown; priceHigh?: unknown }[]; [k: string]: unknown }[];
+}
+/** A coach's trade still running: a post closing it updates it rather than opening a second. */
+export interface OpenTrade {
+  id: string;
+  instrument: string;
+  side: "long" | "short";
+}
+const CLOSED = new Set(["win", "loss", "be", "closed"]);
+const levelKey = (l: { kind?: string; price?: unknown; priceHigh?: unknown }) => `${l.kind ?? "pivot"}|${Number(l.price)}|${l.priceHigh == null ? "" : Number(l.priceHigh)}`;
+
 /**
  * The writes a parsed post becomes. A call merges into the coach's call for
- * that day (one document a coach a day, its items keyed by instrument); a
- * trade is a document of its own, named after the post so a re-parse
- * overwrites rather than duplicates; a video is the video's own document.
+ * that day (one document a coach a day, its items keyed by instrument): a
+ * later post's bias and context win, and its levels join the ones already
+ * called rather than replacing them. A trade that closes or updates one of
+ * the coach's open trades (same instrument and side) updates it; any other is
+ * a document of its own, named after the post so a re-read overwrites rather
+ * than duplicates. A video is the video's own document.
  */
-export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: { items?: { instrument: string }[] } | null): CallWrite[] {
+export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, existingCall: ExistingCall | null, openTrades: OpenTrade[] = []): CallWrite[] {
   const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
   const link = post.links[0];
   const out: CallWrite[] = [];
   if (parsed.items.length) {
-    const fresh = parsed.items.map((it) => ({ ...it, instrument: it.instrument.toUpperCase(), at: post.postedAt, postId: postDocId(post) }));
-    const keep = (existingCall?.items ?? []).filter((it) => !fresh.some((f) => f.instrument === it.instrument.toUpperCase()));
-    out.push({ op: "update", collection: "calls", id: `${day}__${coach}`, data: { date: day, source: coach, at: post.postedAt, format: post.source === "youtube" ? "video" : "text", ...(parsed.headline ? { headline: parsed.headline } : {}), ...(link ? { link } : {}), items: [...keep, ...fresh] } });
+    const before = existingCall?.items ?? [];
+    const fresh = parsed.items.map((it) => {
+      const instrument = it.instrument.toUpperCase();
+      const prev = before.find((b) => b.instrument.toUpperCase() === instrument);
+      const levels = [...(prev?.levels ?? [])];
+      const keys = new Set(levels.map(levelKey));
+      for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push(l);
+      return { ...it, instrument, levels, at: post.postedAt, postId: postDocId(post) };
+    });
+    const keep = before.filter((it) => !fresh.some((f) => f.instrument === it.instrument.toUpperCase()));
+    out.push({
+      op: "update",
+      collection: "calls",
+      id: `${day}__${coach}`,
+      data: { date: day, source: coach, at: post.postedAt, format: post.source === "youtube" ? "video" : "text", ...(parsed.headline && !existingCall?.headline ? { headline: parsed.headline } : {}), ...(link && !existingCall?.link ? { link } : {}), items: [...keep, ...fresh] },
+    });
   }
+  const used = new Set<string>();
   parsed.trades.forEach((t, i) => {
+    const instrument = t.instrument.toUpperCase();
+    const nums = { ...(t.entry != null ? { entry: t.entry } : {}), ...(t.stop != null ? { stop: t.stop } : {}), ...(t.target != null ? { target: t.target } : {}), ...(t.r != null ? { r: t.r } : {}) };
+    const match = openTrades.find((o) => o.instrument === instrument && o.side === t.side && !used.has(o.id));
+    if (match && (CLOSED.has(t.status) || t.status === "open")) {
+      used.add(match.id);
+      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...nums, ...(CLOSED.has(t.status) ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), lastPostId: postDocId(post) } });
+      return;
+    }
     out.push({
       op: "set",
       collection: "trades",
       id: `${day}-${slug(coach)}-${slug(post.messageId)}-${i + 1}`,
-      data: { source: coach, instrument: t.instrument.toUpperCase(), side: t.side, status: t.status, ...(t.entry != null ? { entry: t.entry } : {}), ...(t.stop != null ? { stop: t.stop } : {}), ...(t.target != null ? { target: t.target } : {}), ...(t.r != null ? { r: t.r } : {}), date: day, openedAt: post.postedAt, note: t.note, postId: postDocId(post) },
+      data: { source: coach, instrument, side: t.side, status: t.status, ...nums, date: day, openedAt: post.postedAt, note: t.note, postId: postDocId(post) },
     });
   });
   if (parsed.video) {

@@ -1022,7 +1022,8 @@ export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_M
     // The Call Sheet's prices, every ten minutes while there is anything on it.
     await import("./call-sheet-prices").then((m) => m.callSheetPricesTick()).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
     // The coaches' posts: the Discord bot and YouTube feeds polled, and anything waiting read into calls.
-    await import("./call-sheet-intake").then((m) => m.intakeTick()).catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
+    // Not waited for: a batch of model reads must not hold up the screener's run. It keeps its own guard against running twice.
+    void import("./call-sheet-intake").then((m) => m.intakeTick()).catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
     try {
       if (status.running) return;
       await scheduledRun();

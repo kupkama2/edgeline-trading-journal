@@ -127,7 +127,7 @@ export function refreshCallSheetPrices(now = Date.now()): Promise<{ done: number
     }
     lastRun = now;
     lastPriceRun = { at: new Date(now).toISOString(), done, failed };
-    if (done) notifyAll("callsheet");
+    if (done) notifyAll("callsheetprices");
     return { done, failed };
   })().finally(() => {
     running = null;

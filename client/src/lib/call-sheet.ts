@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import type { CandleDoc } from "@shared/call-sheet";
@@ -37,9 +37,10 @@ interface CandlesData {
 
 const SHEET = ["/api/call-sheet"] as const;
 const CANDLES = ["/api/call-sheet/candles"] as const;
-export const invalidateCallSheet = () => {
+/** Refetch the documents; the candles too only when prices moved (`withPrices`), as they are most of the weight. */
+export const invalidateCallSheet = (withPrices = true) => {
   void queryClient.invalidateQueries({ queryKey: SHEET });
-  void queryClient.invalidateQueries({ queryKey: CANDLES });
+  if (withPrices) void queryClient.invalidateQueries({ queryKey: CANDLES });
 };
 
 /* Coaches hidden on this device only: a way to quiet the page for a moment, not a choice the tasks should follow. */
@@ -96,6 +97,12 @@ export function useCallSheet(): CallSheet {
   const sheet = useQuery<CallSheetData>({ queryKey: SHEET, staleTime: 60_000 });
   const candles = useQuery<CandlesData>({ queryKey: CANDLES, staleTime: 60_000 });
   const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
+  // The page's clock, a minute at a time: a refetch that brings nothing new keeps the same data (TanStack shares it), so nothing recomputes for it.
+  const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000));
+  useEffect(() => {
+    const t = setInterval(() => setMinute(Math.floor(Date.now() / 60_000)), 15_000);
+    return () => clearInterval(t);
+  }, []);
   const ctx = useMemo<CallCtx>(() => {
     const d = sheet.data;
     const meta = d?.meta ?? {};
@@ -109,8 +116,7 @@ export function useCallSheet(): CallSheet {
       untracked: { trades: new Set<string>(meta.untracked?.trades ?? []), coaches: new Set<string>(meta.untracked?.coaches ?? []) },
       now: Date.now(),
     };
-    // `now` moves with the data: a fresh read is a fresh clock.
-  }, [sheet.data, candles.data, hidden, sheet.dataUpdatedAt]);
+  }, [sheet.data, candles.data, hidden, minute]);
   return {
     loading: sheet.isLoading,
     error: sheet.error ? String((sheet.error as Error).message ?? sheet.error) : null,

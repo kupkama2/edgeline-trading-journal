@@ -55,8 +55,29 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
     if (body.length > 4_000_000) throw Object.assign(new Error(`${w.collection}/${w.id} is too large to keep`), { status: 413 });
     out.push({ collection: w.collection, id: w.id, op: w.op, version: await callSheetStore.set(w.collection, w.id, body, now) });
   }
-  if (out.length) notifyAll("callsheet");
+  if (out.length) tellPage(writes.some((w) => w.collection === "candles"));
   return out;
+}
+
+/**
+ * Tell the open page, once for a burst: a batch of parsed posts writes calls
+ * one by one, and each would otherwise refetch the whole sheet. Prices are a
+ * word of their own, since only they need the candles, most of the weight.
+ */
+let pending: { timer: ReturnType<typeof setTimeout>; prices: boolean } | null = null;
+function tellPage(prices: boolean): void {
+  if (pending) {
+    pending.prices ||= prices;
+    return;
+  }
+  pending = {
+    prices,
+    timer: setTimeout(() => {
+      const p = pending?.prices;
+      pending = null;
+      notifyAll(p ? "callsheetprices" : "callsheet");
+    }, 400),
+  };
 }
 
 const fail = (res: Response, err: any) => res.status(Number(err?.status) || 500).json({ message: String(err?.message ?? "That could not be saved.").slice(0, 300) });

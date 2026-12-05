@@ -74,7 +74,8 @@ export function useLiveUpdates(): void {
     es.addEventListener("settings", settings);
     es.addEventListener("screener", invalidateScreener);
     es.addEventListener("sigil", invalidateFollowed);
-    es.addEventListener("callsheet", invalidateCallSheet);
+    es.addEventListener("callsheet", () => invalidateCallSheet(false));
+    es.addEventListener("callsheetprices", () => invalidateCallSheet(true));
     return () => es.close();
   }, []);
 }
