@@ -7,7 +7,7 @@
  * full watch are the reader's data (meta/channels, meta/videoRules,
  * meta/sources), never code: nothing here names a coach.
  */
-import { z } from "zod";
+import * as z from "zod";
 import type { CallWrite } from "./call-sheet";
 
 /* --------------------------------- the post -------------------------------- */
