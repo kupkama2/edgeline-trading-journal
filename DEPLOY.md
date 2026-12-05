@@ -384,6 +384,43 @@ updatedAt, fetchedAt, src}`, times in seconds).
 The history of an earlier Call Sheet is brought over once from the tab's
 empty state: one JSON file, `{"collections": {"calls": {"<id>": {...}}, ...}}`.
 
+### The intake: the server reads the coaches itself
+
+Each post is stored raw in `posts` (id `<source>__<messageId>`, so a post
+sent twice is kept once), the channel's heartbeat in `meta/intake` moves,
+and the post is read into calls, trades and videos in the background.
+
+- `ANTHROPIC_API_KEY`: the reader. Without it posts are stored and wait.
+  `CALL_SHEET_PARSE=off` stops it; `CALL_SHEET_PARSE_MODEL` and
+  `CALL_SHEET_ESCALATE_MODEL` change the cheap and the strong model (a post
+  with a chart image, or one the cheap model is unsure of, is read again by
+  the strong one).
+- `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID`: a bot account in your own
+  server, which follows the coaches' announcement channels. Every text
+  channel of that server is read every `DISCORD_POLL_MIN` minutes (3). A
+  followed post arrives as a webhook message; its original channel and
+  message ids are used. The bot needs View Channel and Read Message
+  History, and the Message Content intent in the developer portal.
+- `YOUTUBE_HANDLES` (comma separated, `@name` or `name`) or
+  `YOUTUBE_CHANNEL_IDS` (`UC…`): new uploads and streams, from each
+  channel's public feed, every `YOUTUBE_POLL_MIN` minutes (15).
+- Anything else can post to the same door with the token:
+
+```bash
+curl -X POST https://<host>/api/call-sheet/intake -H "Authorization: Bearer $CALL_SHEET_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"source":"userscript","channelId":"…","messageId":"…","author":"…","postedAt":"2026-01-05T14:00:00Z","text":"…","links":[],"imageUrls":[]}'
+```
+
+`meta/channels` says whose a channel is (`{"channels":{"<channelId>":
+{"coach":"<id>","name":"…"}}}`; a channel several presenters share has
+`"coaches":[…]` and the presenter's name in the post decides). A post from
+a channel with no entry goes by the names in `meta/sources`. A channel
+quiet for two hours on a weekday shows in the page's header; add
+`"quiet": true` to one that is quiet by nature. `meta/videoRules` (the
+Videos tab edits it) gives each new video its tier: watch, log, skim or
+skip. Both are data, written with the push door, never code.
+
 ## The event calendar
 
 US macro releases of high impact (NFP, CPI, PPI, FOMC, GDP, PCE…) come from

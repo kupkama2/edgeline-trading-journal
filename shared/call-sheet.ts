@@ -12,7 +12,8 @@
  */
 import { z } from "zod";
 
-export const CALL_COLLECTIONS = ["calls", "days", "trades", "videos", "meta", "candles"] as const;
+/** `posts` holds each raw post the intake received, before and after it was read. */
+export const CALL_COLLECTIONS = ["calls", "days", "trades", "videos", "meta", "candles", "posts"] as const;
 export type CallCollection = (typeof CALL_COLLECTIONS)[number];
 
 /** A document id: a date and a coach, a video's id, a symbol, a symbol at a timeframe. */
@@ -28,7 +29,7 @@ export type CallWrite = z.infer<typeof callWriteSchema>;
 export const callPushSchema = z.object({ writes: z.array(callWriteSchema).min(1).max(500) });
 
 /** What the page itself may write: the reader's own choices, never a coach's words. */
-export const PAGE_META = ["coachPrefs", "untracked", "dismissed"] as const;
+export const PAGE_META = ["coachPrefs", "untracked", "dismissed", "videoRules"] as const;
 export function pageMayWrite(collection: string, id: string): boolean {
   if (collection === "meta") return (PAGE_META as readonly string[]).includes(id);
   // A video marked watched or skipped; a trade closed by hand or given a result.

@@ -9,6 +9,7 @@ import type { SessionUser, User } from "@shared/schema";
 import { demoEnabled, demoReadOnly, isDemoEmail, registerDemoDoor } from "./demo";
 import { registerSigilPush } from "./sigil";
 import { registerCallSheetPush } from "./call-sheet-api";
+import { registerCallSheetIntake } from "./call-sheet-intake";
 
 /**
  * Sign in with Google.
@@ -358,6 +359,8 @@ export function setupAuth(app: Express) {
   registerSigilPush(app);
   // The Call Sheet's task door, the same way.
   registerCallSheetPush(app);
+  // Its intake door: posts from the Discord bot, a userscript or a backfill, read into calls in the background.
+  registerCallSheetIntake(app);
 
   app.get("/api/session", async (req: Request, res: Response) => {
     const user = req.session?.userId ? await accounts.byId(req.session.userId) : undefined;

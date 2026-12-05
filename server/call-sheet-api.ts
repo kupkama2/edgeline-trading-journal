@@ -23,7 +23,7 @@ import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, t
 import { lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
-const parse = (raw: string): Record<string, unknown> => {
+export const parse = (raw: string): Record<string, unknown> => {
   try {
     const v = JSON.parse(raw);
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -61,7 +61,7 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
 
 const fail = (res: Response, err: any) => res.status(Number(err?.status) || 500).json({ message: String(err?.message ?? "That could not be saved.").slice(0, 300) });
 
-function tokenOnly(req: Request, res: Response, next: NextFunction): void {
+export function tokenOnly(req: Request, res: Response, next: NextFunction): void {
   const token = process.env.CALL_SHEET_TOKEN ?? "";
   if (token.length < 24) return void res.status(404).json({ message: "Not found" });
   const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));

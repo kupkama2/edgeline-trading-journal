@@ -7,6 +7,7 @@ import SymbolsSection from "@/components/call-sheet/symbols";
 import CoachesSection from "@/components/call-sheet/coaches";
 import VideosSection from "@/components/call-sheet/videos";
 import TradersSection from "@/components/call-sheet/traders";
+import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-sheet-intake";
 import { CoachPicker, EventsStrip, JumpBar, NearBar, NewsCard, RunningTrades, useCallPage } from "@/components/call-sheet/chrome";
 
 const TABS = [
@@ -97,7 +98,12 @@ export default function CallSheetPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate]);
   // The hourly reading should never be more than a couple of hours old: past that, say so plainly.
-  const readAge = hoursSince(feed?.lastRunAt);
+  // The intake writes as posts arrive: its last post counts as a reading too.
+  const intake = sheet.data?.meta.intake as IntakeMeta | undefined;
+  const ages = [hoursSince(feed?.lastRunAt), hoursSince(intake?.updatedAt)].filter((x): x is number => x != null);
+  const readAge = ages.length ? Math.min(...ages) : null;
+  // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
+  const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
   const stale = readAge == null || readAge > 2.5;
   const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection }[tab];
 
@@ -115,6 +121,12 @@ export default function CallSheetPage() {
           </span>{" "}
           · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
         </p>
+        {quiet.length > 0 && (
+          <p className="w-full text-[11px] text-amber-500 sm:w-auto" data-testid="text-call-quiet" title="No post from these channels for over two hours on a weekday: check the Discord bot and the intake.">
+            quiet 2h+: {quiet.slice(0, 4).map((q) => `${q.name} ${q.hoursQuiet.toFixed(1)}h`).join(" · ")}
+            {quiet.length > 4 ? ` · +${quiet.length - 4}` : ""}
+          </p>
+        )}
       </header>
       <div className="flex flex-wrap gap-1 border-b border-border" role="tablist" aria-label="Call sheet sections">
         {TABS.map((t) => (
