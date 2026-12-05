@@ -620,7 +620,8 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect(seen.pinned).toEqual([]);
     expect((await asDemo("/api/screener")).settings.riskDollars).toBe(250);
     // The plan a coin's page sizes is sized from the default too, never from the owner's figure.
-    expect(JSON.stringify(await asDemo("/api/screener/coin/SOL"))).not.toContain("1375");
+    // As a number of its own: the digits can turn up inside a timestamp or a price on any given day.
+    expect(JSON.stringify(await asDemo("/api/screener/coin/SOL"))).not.toMatch(/(?<![\d.])1375(?![\d.])/);
     await put({ riskDollars: before.riskDollars });
   });
 
