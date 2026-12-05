@@ -1,4 +1,5 @@
 import { said as saidOf } from "@/lib/format";
+import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { benchmarkLabel } from "@shared/sectors";
 import { parseLooseNumber } from "@shared/loose-number";
 import { useEffect, useRef, useState } from "react";
@@ -66,7 +67,7 @@ export function PriceChart({ data, stop, levels }: { data: ScreenerCoin["price"]
     if (!host) return;
     const chart = createChart(host, baseOptions(palette(host)));
     chartRef.current = chart;
-    seriesRef.current = chart.addSeries(CandlestickSeries, { upColor: "#10b981", downColor: "#ef4444", borderUpColor: "#10b981", borderDownColor: "#ef4444", wickUpColor: "#10b981", wickDownColor: "#ef4444", priceLineVisible: false });
+    seriesRef.current = chart.addSeries(CandlestickSeries, { upColor: CANDLE_UP, downColor: CANDLE_DOWN, borderUpColor: CANDLE_UP, borderDownColor: CANDLE_DOWN, wickUpColor: CANDLE_UP, wickDownColor: CANDLE_DOWN, priceLineVisible: false });
     return () => {
       chart.remove();
       chartRef.current = null;

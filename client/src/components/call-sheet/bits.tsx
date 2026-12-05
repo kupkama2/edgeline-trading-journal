@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { LEVEL } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { nearestRungs, shortLabel } from "@shared/call-sheet-desk";
@@ -15,7 +16,8 @@ export const ago = (ms: number, now = Date.now()): string => {
   return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
 
-export const CARD = "rounded-lg border border-border bg-card p-3 sm:p-4";
+// Dark navy tiles, as the owner's TradingView background.
+export const CARD = "rounded-lg border border-[#2a2e39] bg-[#131722] p-3 sm:p-4";
 export const MINI = "rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground";
 export const CHIP = "rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary aria-pressed:border-primary aria-pressed:bg-secondary aria-pressed:text-foreground";
 export const LABEL = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
@@ -29,15 +31,15 @@ export function CoachTag({ ctx, id, short }: { ctx: CallCtx; id: string; short?:
   );
 }
 
-const BIAS: Record<string, string> = { bearish: "text-loss", bullish: "text-gain", "two-sided": "text-amber-500", mixed: "text-amber-500", none: "text-muted-foreground" };
+const BIAS: Record<string, string> = { bearish: "text-[#9aa0ac]", bullish: "text-[#f5c542]", "two-sided": "text-[#5b8cff]", mixed: "text-[#5b8cff]", none: "text-muted-foreground" };
 export const biasTone = (b?: string): string => BIAS[b ?? "none"] ?? BIAS.none;
 export function BiasBadge({ bias }: { bias?: string }) {
   return <span className={`text-xs font-semibold ${biasTone(bias)}`}>{biasText(bias)}</span>;
 }
 
 const STATUS: Record<string, [string, string]> = {
-  win: ["Win", "bg-gain/15 text-gain"],
-  loss: ["Loss", "bg-loss/15 text-loss"],
+  win: ["Win", "bg-[#f5c542]/15 text-[#f5c542]"],
+  loss: ["Loss", "bg-[#9aa0ac]/15 text-[#9aa0ac]"],
   be: ["Breakeven", "bg-secondary text-muted-foreground"],
   open: ["Open", "bg-sky-500/15 text-sky-400"],
   closed: ["Done", "bg-secondary text-muted-foreground"],
@@ -49,7 +51,7 @@ export function StatusBadge({ status }: { status: string }) {
 }
 export function SideBadge({ side }: { side?: string }) {
   if (!side || side === "unknown") return null;
-  return <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-gain" : side === "short" ? "text-loss" : "text-muted-foreground"}`}>{side}</span>;
+  return <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-[#f5c542]" : side === "short" ? "text-[#9aa0ac]" : "text-muted-foreground"}`}>{side}</span>;
 }
 export const NewBadge = () => <span className="rounded bg-primary px-1 py-0.5 text-[11px] font-bold text-primary-foreground">NEW</span>;
 
@@ -57,7 +59,7 @@ export const NewBadge = () => <span className="rounded bg-primary px-1 py-0.5 te
 export function ResultR({ t }: { t: CoachTrade }) {
   const r = t.r;
   if (typeof r !== "number" || t.status === "open") return null;
-  return <b className={`text-xs tabular-nums ${r > 0 ? "text-gain" : r < 0 ? "text-loss" : ""}`}>{fmtR(r, Number.isInteger(r) ? 0 : 2)}</b>;
+  return <b className={`text-xs tabular-nums ${r > 0 ? "text-[#f5c542]" : r < 0 ? "text-[#9aa0ac]" : ""}`}>{fmtR(r, Number.isInteger(r) ? 0 : 2)}</b>;
 }
 
 /** An open trade against the latest price, in words and R. No price is named: the trade's chart does that. */
@@ -67,7 +69,7 @@ export function LiveLine({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
   const p = livePnl(t, ctx.candles);
   if (!p) return <span className="text-[11px] text-muted-foreground">No live price for {t.instrument || "this"} yet</span>;
   return (
-    <span className={`text-[11px] ${p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "text-muted-foreground"}`}>
+    <span className={`text-[11px] ${p.d > 0 ? "text-[#f5c542]" : p.d < 0 ? "text-[#9aa0ac]" : "text-muted-foreground"}`}>
       <b>{p.above ? "Above" : "Below"} entry</b> · {p.d >= 0 ? "in favour" : "against"}
       {p.R != null ? (
         <>
@@ -135,7 +137,7 @@ export function NoteFold({ text, max = 110 }: { text?: unknown; max?: number }) 
 
 /* ------------------------------ levels on a chart ------------------------- */
 
-const OUT_COLOR: Record<string, string> = { held: "#10b981", broke: "#ef4444" };
+const OUT_COLOR: Record<string, string> = { held: "#f5c542", broke: "#9aa0ac" };
 
 /**
  * Levels as the chart draws them, and the marks where price touched each.
@@ -153,7 +155,8 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
       price: l.price,
       priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null,
       title: `${opts.single ? "" : `${coachShort(ctx, l.src)} · `}${shortLabel(l.label)}${scalp ? " (scalp)" : ""}`,
-      color: coachColor(ctx, l.src),
+      // Levels in one colour, as on the owner's TradingView; the coach is named in the label and the hover.
+      color: LEVEL,
       dotted: scalp,
       dashed: l.lvStale,
       strong: !!l.hit,
@@ -167,8 +170,8 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
 }
 
 /** Support green, resistance red, a target blue: the colour of the price says which. */
-const KIND_TEXT: Record<string, string> = { resistance: "text-loss", support: "text-gain", target: "text-sky-400", pivot: "" };
-const OC_TONE: Record<string, string> = { held: "text-gain", broke: "text-loss", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
+const KIND_TEXT: Record<string, string> = { resistance: "text-[#9aa0ac]", support: "text-[#f5c542]", target: "text-sky-400", pivot: "" };
+const OC_TONE: Record<string, string> = { held: "text-[#f5c542]", broke: "text-[#9aa0ac]", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
 
 /**
  * The levels of the chart beside it, as a ladder from the highest down,
@@ -183,10 +186,10 @@ export function LevelLadder({ ctx, k, levels, last, tag, all = true, quietOutcom
     if (last == null || done) return;
     done = true;
     out.push(
-      <div key="now" className="flex items-center gap-2 py-0.5 text-[11px] font-semibold text-primary">
-        <span className="h-px flex-1 bg-primary/50" />
+      <div key="now" className="flex items-center gap-2 py-0.5 text-[11px] font-semibold text-[#ff9800]">
+        <span className="h-px flex-1 bg-[#ff9800]/50" />
         Price now {fmtCallPrice(last, k)}
-        <span className="h-px flex-1 bg-primary/50" />
+        <span className="h-px flex-1 bg-[#ff9800]/50" />
       </div>,
     );
   };

@@ -31,7 +31,7 @@ function Form({ p }: { p: CoachPerf }) {
   return (
     <span className="inline-flex items-center gap-0.5" title={`Last ${p.form.length} closed trades, oldest first`} aria-label={`Last ${p.form.length} closed trades: ${p.form.map((t) => TRADE_STATUS_WORD[t.status] ?? t.status).join(", ")}`}>
       {p.form.map((t, i) => (
-        <i key={i} className={`h-2 w-2 rounded-full ${t.status === "win" ? "bg-gain" : t.status === "loss" ? "bg-loss" : "bg-muted-foreground/40"}`} />
+        <i key={i} className={`h-2 w-2 rounded-full ${t.status === "win" ? "bg-[#f5c542]" : t.status === "loss" ? "bg-[#9aa0ac]" : "bg-muted-foreground/40"}`} />
       ))}
     </span>
   );
@@ -184,7 +184,7 @@ function TradeTable({ ctx, list, fresh, onOpen }: { ctx: CallCtx; list: CoachTra
   );
 }
 
-const OC_TONE: Record<string, string> = { held: "text-gain", broke: "text-loss", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
+const OC_TONE: Record<string, string> = { held: "text-[#f5c542]", broke: "text-[#9aa0ac]", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
 
 /** Every level a coach gave and what price did there. Where each one is, is on the symbol's chart. */
 function LevelLog({ ctx, rows, go }: { ctx: CallCtx; rows: ScoredLevel[]; go: SectionProps["go"] }) {
@@ -452,8 +452,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           )}
           {ex ? (
             <>
-              <Kpi big={ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}` : "none"} cls="text-loss" what="worst against entry" sub={`${risk && ex.adv > 0 ? `${(ex.adv / risk).toFixed(2)}R of the stop distance · ` : ""}${ex.advAt ? when(ex.advAt * 1000) : ""}`} />
-              <Kpi big={ex.fav > 0 ? `+${fmtCallDist(ex.fav, k)}` : "none"} cls="text-gain" what="best in favour" sub={`${risk && ex.fav > 0 ? `${(ex.fav / risk).toFixed(2)}R · ` : ""}${ex.favAt ? when(ex.favAt * 1000) : ""}`} />
+              <Kpi big={ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}` : "none"} cls="text-[#9aa0ac]" what="worst against entry" sub={`${risk && ex.adv > 0 ? `${(ex.adv / risk).toFixed(2)}R of the stop distance · ` : ""}${ex.advAt ? when(ex.advAt * 1000) : ""}`} />
+              <Kpi big={ex.fav > 0 ? `+${fmtCallDist(ex.fav, k)}` : "none"} cls="text-[#f5c542]" what="best in favour" sub={`${risk && ex.fav > 0 ? `${(ex.fav / risk).toFixed(2)}R · ` : ""}${ex.favAt ? when(ex.favAt * 1000) : ""}`} />
             </>
           ) : (
             <Kpi big="–" what="worst against entry" sub={num(t.entry) && dir ? `no price history for ${k} yet` : "needs an entry and a side"} />

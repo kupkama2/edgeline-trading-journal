@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { useQuery } from "@tanstack/react-query";
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart, createSeriesMarkers, type SeriesMarker, type UTCTimestamp } from "lightweight-charts";
 import { useTheme } from "@/components/shell";
@@ -30,7 +31,7 @@ function palette(host: HTMLElement) {
     if (!v) return fallback;
     return alpha == null ? `hsl(${v})` : `hsl(${v} / ${alpha})`;
   };
-  return { bg: tok("--card", undefined, "transparent"), text: tok("--muted-foreground"), grid: tok("--border", 0.45), up: "#10b981", down: "#ef4444", entry: "#38bdf8" };
+  return { bg: tok("--card", undefined, "transparent"), text: tok("--muted-foreground"), grid: tok("--border", 0.45), up: CANDLE_UP, down: CANDLE_DOWN, entry: "#38bdf8" };
 }
 
 export default function PositionChart({ portfolio, p, avgEntry }: { portfolio: "sigil" | "astekz"; p: PositionMoves; avgEntry: number | null }) {

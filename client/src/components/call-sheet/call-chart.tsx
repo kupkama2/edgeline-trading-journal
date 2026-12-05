@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type SeriesMarker, type UTCTimestamp } from "lightweight-charts";
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
@@ -43,10 +44,10 @@ function palette(host: HTMLElement) {
     if (!v) return fallback;
     return alpha == null ? `hsl(${v})` : `hsl(${v} / ${alpha})`;
   };
-  return { bg: tok("--card", undefined, "transparent"), text: tok("--muted-foreground"), grid: tok("--border", 0.45), up: "#10b981", down: "#ef4444" };
+  return { bg: tok("--card", undefined, "transparent"), text: tok("--muted-foreground"), grid: tok("--border", 0.45), up: CANDLE_UP, down: CANDLE_DOWN };
 }
 const has = (d: CandleDoc | null | undefined): d is CandleDoc => !!d?.t?.length;
-const TONE: Record<string, string> = { held: "text-gain", broke: "text-loss", stalled: "text-amber-500", testing: "text-sky-400" };
+const TONE: Record<string, string> = { held: "text-[#f5c542]", broke: "text-[#9aa0ac]", stalled: "text-amber-500", testing: "text-sky-400" };
 
 /**
  * A Call Sheet chart: the kept quarter-hour candles of a symbol with the
