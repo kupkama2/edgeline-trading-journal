@@ -29,6 +29,8 @@ export interface CallSheetData {
   prices: PriceRun | null;
   /** Whether the task's door is open: a token is set on the server. */
   tokenSet: boolean;
+  /** The copy from the old page: whether Refresh can start it, and when it last ran and copied. */
+  copy?: { configured: boolean; lastFiredAt: string | null; lastRunAt: string | null; lastCopyAt: string | null; lastCopied: number | null };
 }
 interface CandlesData {
   candles: Record<string, CandleDoc>;
