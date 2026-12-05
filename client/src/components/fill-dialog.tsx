@@ -195,7 +195,7 @@ export function FillForm({
   const heading = (
     <span className="flex items-center gap-2 text-sm font-semibold">
       {kind === "partial" ? (
-        <Minus className="h-4 w-4 text-emerald-500" />
+        <Minus className="h-4 w-4 text-gain" />
       ) : (
         <Plus className="h-4 w-4 text-sky-400" />
       )}
@@ -229,7 +229,7 @@ export function FillForm({
             </div>
             <div>
               <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Banked</p>
-              <p className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-loss"}>
+              <p className={led.realizedPnL >= 0 ? "text-gain" : "text-loss"}>
                 {fmtMoney(led.realizedPnL)}
               </p>
             </div>
@@ -402,7 +402,7 @@ export function FillForm({
           {preview != null && (
             <p className="font-mono text-[12px]" data-testid="fill-preview">
               This banks{" "}
-              <span className={preview >= 0 ? "text-emerald-400" : "text-loss"}>
+              <span className={preview >= 0 ? "text-gain" : "text-loss"}>
                 {fmtMoney(preview)}
               </span>{" "}
               against avg {num(led.avgEntry)}.

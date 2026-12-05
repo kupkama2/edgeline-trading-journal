@@ -69,7 +69,7 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
         {ref.review && (
           <span
             className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
-              ref.review.verdict === "helped" ? "bg-emerald-500/15 text-emerald-400" : ref.review.verdict === "hurt" ? "bg-red-500/15 text-red-400" : "bg-secondary text-muted-foreground"
+              ref.review.verdict === "helped" ? "bg-gain/15 text-gain" : ref.review.verdict === "hurt" ? "bg-loss/15 text-loss" : "bg-secondary text-muted-foreground"
             }`}
             data-testid="badge-management-verdict"
           >
@@ -81,9 +81,9 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
 
       {/* The three numbers. */}
       <div className="grid grid-cols-3 gap-2 text-center">
-        <Stat label="Set and forget" value={fmtR(planR, plan.verdict ? "—" : "?")} money={planDollars} tone={planR == null ? "" : planR >= 0 ? "text-emerald-400" : "text-red-400"} testId="stat-plan-r" />
-        <Stat label={closed ? "As managed" : "Open now"} value={closed ? fmtR(actualR) : "running"} money={actualDollars} tone={actualR == null ? "" : actualR >= 0 ? "text-emerald-400" : "text-red-400"} testId="stat-actual-r" />
-        <Stat label="Management" value={fmtR(delta)} money={deltaDollars} tone={delta == null ? "" : Math.abs(delta) < 0.1 ? "text-muted-foreground" : delta > 0 ? "text-emerald-400" : "text-red-400"} testId="stat-delta-r" />
+        <Stat label="Set and forget" value={fmtR(planR, plan.verdict ? "—" : "?")} money={planDollars} tone={planR == null ? "" : planR >= 0 ? "text-gain" : "text-loss"} testId="stat-plan-r" />
+        <Stat label={closed ? "As managed" : "Open now"} value={closed ? fmtR(actualR) : "running"} money={actualDollars} tone={actualR == null ? "" : actualR >= 0 ? "text-gain" : "text-loss"} testId="stat-actual-r" />
+        <Stat label="Management" value={fmtR(delta)} money={deltaDollars} tone={delta == null ? "" : Math.abs(delta) < 0.1 ? "text-muted-foreground" : delta > 0 ? "text-gain" : "text-loss"} testId="stat-delta-r" />
       </div>
       <p className="mt-2 text-[12px] leading-snug text-muted-foreground" data-testid="text-plan-line">
         {planLine}
@@ -155,9 +155,9 @@ function Stat({ label, value, money, tone, testId }: { label: string; value: str
 function dot(kind: string): string {
   switch (kind) {
     case "stop":
-      return "bg-red-400";
+      return "bg-loss";
     case "target":
-      return "bg-emerald-400";
+      return "bg-gain";
     case "reduce":
     case "add":
       return "bg-sky-400";

@@ -257,7 +257,7 @@ export function DailyGuardCard({
           ) : s.isDailyWarning || s.isLossStreakHalt ? (
             <ShieldAlert className="h-4 w-4 text-amber-500" />
           ) : (
-            <ShieldCheck className="h-4 w-4 text-emerald-500" />
+            <ShieldCheck className="h-4 w-4 text-gain" />
           )}
           <span className="text-xs font-semibold tracking-tight">Today</span>
         </div>
@@ -353,7 +353,7 @@ function Stat({
       <p
         data-testid={testId}
         className={`font-mono text-sm font-bold ${
-          tone === "up" ? "text-emerald-400" : tone === "down" ? "text-loss" : "text-foreground"
+          tone === "up" ? "text-gain" : tone === "down" ? "text-loss" : "text-foreground"
         }`}
       >
         {value}

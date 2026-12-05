@@ -37,7 +37,7 @@ const price = (n: number) => (n >= 1 ? n.toLocaleString(undefined, { maximumFrac
  * blue and orange say what the portfolio did (built or left). A position they are
  * building that is under water is blue with a red figure, and reads as both.
  */
-const tone = (n: number) => (n >= 0 ? "text-emerald-400" : "text-red-400");
+const tone = (n: number) => (n >= 0 ? "text-gain" : "text-loss");
 
 export interface PositionNow {
   /** What it trades at now, when the portfolio still holds it. */
@@ -313,10 +313,10 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
     const good = side === "buy" ? (line.median ?? 0) >= 0 : (line.median ?? 0) <= 0;
     return (
       <span>
-        <span className={`font-mono font-semibold ${share >= 50 ? "text-emerald-400" : "text-red-400"}`}>{Math.round(share)}%</span>
+        <span className={`font-mono font-semibold ${share >= 50 ? "text-gain" : "text-loss"}`}>{Math.round(share)}%</span>
         <span className="text-muted-foreground">
           {" "}
-          ({line.right} of {line.n}) · median <span className={good ? "text-emerald-400" : "text-red-400"}>{pct(line.median)}</span>
+          ({line.right} of {line.n}) · median <span className={good ? "text-gain" : "text-loss"}>{pct(line.median)}</span>
         </span>
       </span>
     );
@@ -374,7 +374,7 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
                       <span className="min-w-0 flex-1 truncate font-sans font-semibold">{o.symbol}</span>
                       <span className="hidden shrink-0 text-muted-foreground sm:inline">7d {o.pct7 == null ? "—" : pct(o.pct7)}</span>
                       <span className="hidden shrink-0 text-muted-foreground sm:inline">30d {o.pct30 == null ? "—" : pct(o.pct30)}</span>
-                      <span className={`w-16 shrink-0 text-right ${right == null ? "text-muted-foreground" : right ? "text-emerald-400" : "text-red-400"}`}>{o.pctNow == null ? "—" : pct(o.pctNow)}</span>
+                      <span className={`w-16 shrink-0 text-right ${right == null ? "text-muted-foreground" : right ? "text-gain" : "text-loss"}`}>{o.pctNow == null ? "—" : pct(o.pctNow)}</span>
                     </li>
                   );
                 })}

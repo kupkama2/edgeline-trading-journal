@@ -55,7 +55,7 @@ function Axis({ r }: { r: AxisReport }) {
               <span
                 key={b.grade}
                 style={{ width: `${b.share * 100}%` }}
-                className={b.tone === "good" ? "bg-emerald-400" : "bg-amber-400/70"}
+                className={b.tone === "good" ? "bg-gain" : "bg-amber-400/70"}
                 title={`${b.label}: ${b.count}`}
               />
             ))}
@@ -67,12 +67,12 @@ function Axis({ r }: { r: AxisReport }) {
                 className="flex items-baseline justify-between gap-2 text-[12px]"
                 data-testid={`execution-${r.axis}-${b.grade}`}
               >
-                <span className={b.tone === "good" ? "text-emerald-400" : "text-amber-400"}>
+                <span className={b.tone === "good" ? "text-gain" : "text-amber-400"}>
                   {b.label}
                 </span>
                 <span className="font-mono text-muted-foreground">
                   {Math.round(b.share * 100)}% ·{" "}
-                  <span className={b.expectancyR >= 0 ? "text-emerald-400" : "text-loss"}>
+                  <span className={b.expectancyR >= 0 ? "text-gain" : "text-loss"}>
                     {b.expectancyR >= 0 ? "+" : ""}
                     {b.expectancyR.toFixed(2)}R
                   </span>

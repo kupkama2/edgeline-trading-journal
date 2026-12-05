@@ -21,16 +21,16 @@ export function GateTradeLine({ trade, onOpen }: { trade: TradeWithTags; onOpen?
   const long = trade.direction === "long";
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid={`gate-trade-${trade.id}`}>
-      <span className={`rounded px-1.5 py-0.5 font-mono text-[12px] font-bold uppercase ${long ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{trade.direction}</span>
+      <span className={`rounded px-1.5 py-0.5 font-mono text-[12px] font-bold uppercase ${long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}>{trade.direction}</span>
       <span className="text-base font-bold tracking-tight">{trade.symbol}</span>
       <span className="font-mono text-xs text-foreground/90">
         {num(trade.size)} @ {num(trade.entryPrice)}
       </span>
       <span className="font-mono text-xs text-muted-foreground">
-        stop {trade.initialStop != null ? <span className="text-red-400">{num(trade.initialStop)}</span> : <span className="text-amber-500">none</span>}
+        stop {trade.initialStop != null ? <span className="text-loss">{num(trade.initialStop)}</span> : <span className="text-amber-500">none</span>}
         {trade.initialTarget != null && (
           <>
-            {" "}· target <span className="text-emerald-400">{num(trade.initialTarget)}</span>
+            {" "}· target <span className="text-gain">{num(trade.initialTarget)}</span>
           </>
         )}
       </span>
@@ -58,13 +58,13 @@ export function GateRecordCard({ trade }: { trade: TradeWithTags }) {
   const where = { "entry-card": "on the entry card", terminal: "in the terminal", tracked: "after the fact, on the journal" }[g.where];
   // Folded by default: the verdict is the line that matters; the answers are there on a click.
   return (
-    <Card className={`border-card-border bg-card px-4 py-3 ${g.signal ? "border-sky-500/40" : reds.length ? "border-red-500/40" : "border-emerald-500/40"}`} data-testid="card-gate-record">
+    <Card className={`border-card-border bg-card px-4 py-3 ${g.signal ? "border-sky-500/40" : reds.length ? "border-loss/40" : "border-gain/40"}`} data-testid="card-gate-record">
       <details>
         <summary className="flex cursor-pointer select-none flex-wrap items-baseline justify-between gap-2 [&::-webkit-details-marker]:hidden">
           <span className="text-sm font-semibold tracking-tight">
             The gate <span className="ml-1 text-[12px] font-normal text-muted-foreground">{g.signal ? "marked" : "asked"} {where}, {new Date(g.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
           </span>
-          <span className={`font-mono text-[11px] uppercase tracking-wider ${g.signal ? "text-sky-400" : reds.length ? "text-red-400" : "text-emerald-400"}`} data-testid="text-gate-verdict">
+          <span className={`font-mono text-[11px] uppercase tracking-wider ${g.signal ? "text-sky-400" : reds.length ? "text-loss" : "text-gain"}`} data-testid="text-gate-verdict">
             {g.signal ? `signal · ${g.signal.from}${reds.length ? ` · ${reds.length} red` : ""}` : g.skipped ? "skipped · counts as red" : reds.length ? `${reds.length} red` : "green"}
           </span>
         </summary>
@@ -81,7 +81,7 @@ export function GateRecordCard({ trade }: { trade: TradeWithTags }) {
             return (
               <li key={q.id} className="flex items-baseline justify-between gap-3 py-1" data-testid={`gate-record-${q.id}`}>
                 <span className="text-foreground/90">{q.text}</span>
-                <span className={`font-mono text-[12px] font-semibold uppercase ${a == null ? "text-muted-foreground" : red ? "text-red-400" : "text-emerald-400"}`}>{a ?? "—"}</span>
+                <span className={`font-mono text-[12px] font-semibold uppercase ${a == null ? "text-muted-foreground" : red ? "text-loss" : "text-gain"}`}>{a ?? "—"}</span>
               </li>
             );
           })}
@@ -235,12 +235,12 @@ export function GateStatsCard({ trades }: { trades: TradeWithTags[] }) {
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
         <div className="rounded-md bg-secondary/40 p-2.5">
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">All green</p>
-          <p className="font-mono text-lg text-emerald-400" data-testid="text-gate-passed">{fmtR(report.passed.avgR)}</p>
+          <p className="font-mono text-lg text-gain" data-testid="text-gate-passed">{fmtR(report.passed.avgR)}</p>
           <p className="text-[11px] text-muted-foreground">{report.passed.n} {report.passed.n === 1 ? "trade" : "trades"} · average R</p>
         </div>
         <div className="rounded-md bg-secondary/40 p-2.5">
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">With a red answer</p>
-          <p className="font-mono text-lg text-red-400" data-testid="text-gate-failed">{fmtR(report.failed.avgR)}</p>
+          <p className="font-mono text-lg text-loss" data-testid="text-gate-failed">{fmtR(report.failed.avgR)}</p>
           <p className="text-[11px] text-muted-foreground">{report.failed.n} {report.failed.n === 1 ? "trade" : "trades"} · average R</p>
         </div>
         <div className="rounded-md bg-secondary/40 p-2.5">
@@ -268,7 +268,7 @@ export function GateStatsCard({ trades }: { trades: TradeWithTags[] }) {
         <ul className="mt-3 space-y-1 text-[12px]" data-testid="list-gate-red">
           {report.red.slice(0, 4).map((r) => (
             <li key={r.id} className="flex items-baseline gap-2">
-              <span className="font-mono text-red-400">{r.n}×</span>
+              <span className="font-mono text-loss">{r.n}×</span>
               <span className="text-foreground/90">{r.text}</span>
             </li>
           ))}
@@ -312,7 +312,7 @@ export function GateSettingsCard() {
     <button
       type="button"
       onClick={() => edit({ [k]: !g[k] } as Partial<GateSettings>)}
-      className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${g[k] ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
+      className={`rounded-md border px-2 py-0.5 text-[11px] transition-colors ${g[k] ? "border-gain/50 bg-gain/10 text-gain" : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"}`}
       title={says}
       data-testid={`button-gate-${k}`}
     >
@@ -339,7 +339,7 @@ export function GateSettingsCard() {
               <span className="w-4 text-right font-mono text-[11px] text-muted-foreground">{i + 1}</span>
               <Input value={q.text} onChange={(e) => editQ(i, { text: e.target.value })} className="h-7 min-w-[12rem] flex-1 text-xs" data-testid={`input-gate-text-${i}`} />
               <span className="text-[11px] text-muted-foreground">green on</span>
-              <button type="button" onClick={() => editQ(i, { good: q.good === "yes" ? "no" : "yes" })} className={`rounded-md border px-2 py-0.5 font-mono text-[11px] ${q.good === "yes" ? "border-emerald-500/50 text-emerald-400" : "border-red-500/50 text-red-400"}`} data-testid={`button-gate-good-${i}`}>
+              <button type="button" onClick={() => editQ(i, { good: q.good === "yes" ? "no" : "yes" })} className={`rounded-md border px-2 py-0.5 font-mono text-[11px] ${q.good === "yes" ? "border-gain/50 text-gain" : "border-loss/50 text-loss"}`} data-testid={`button-gate-good-${i}`}>
                 {q.good === "yes" ? "Yes" : "No"}
               </button>
               <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px] text-muted-foreground" onClick={() => edit({ questions: g.questions.filter((_, j) => j !== i) })} data-testid={`button-gate-remove-${i}`}>

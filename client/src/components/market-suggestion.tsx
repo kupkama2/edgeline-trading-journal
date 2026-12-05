@@ -158,7 +158,7 @@ export function MarketSuggestion({
           <p className="text-[12px]" data-testid="suggestion-r">
             Best reach goes from{" "}
             <span className="font-mono text-muted-foreground">{fmtR(before.mfeR)}</span> to{" "}
-            <span className="font-mono text-emerald-400">{fmtR(after.mfeR)}</span>.
+            <span className="font-mono text-gain">{fmtR(after.mfeR)}</span>.
           </p>
         )}
 

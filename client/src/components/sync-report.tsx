@@ -28,7 +28,7 @@ const HOW: Record<Row["how"], { label: string; hint: string; icon: typeof Plus; 
     label: "New from the venue",
     hint: "Written as a fact. Style, rationale and any stop the venue could not see are still yours to add.",
     icon: Plus,
-    tone: "border-emerald-500/40 text-emerald-400",
+    tone: "border-gain/40 text-gain",
   },
   updated: {
     label: "Brought up to date",
@@ -105,7 +105,7 @@ export function SyncReportDialog({
                       data-testid={`sync-report-trade-${w.id}`}
                     >
                       {w.direction === "long" ? (
-                        <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" />
+                        <ArrowUpRight className="h-3.5 w-3.5 text-gain" />
                       ) : (
                         <ArrowDownRight className="h-3.5 w-3.5 text-loss" />
                       )}

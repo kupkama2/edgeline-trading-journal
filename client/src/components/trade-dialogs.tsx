@@ -838,7 +838,7 @@ export function TradeEditor({
                     {addingPartials ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <Minus className="h-3 w-3 text-emerald-500" />
+                      <Minus className="h-3 w-3 text-gain" />
                     )}
                     Keep all {offeredExits.length} as separate exits
                   </Button>
@@ -982,8 +982,8 @@ export function TradeEditor({
                   onChange={setDirection}
                   ariaLabel="Direction"
                   options={[
-                    { id: "long", label: <><ArrowUpRight className="h-3.5 w-3.5" />Long</>, tone: "text-emerald-400", testId: "button-edit-direction-long" },
-                    { id: "short", label: <><ArrowDownRight className="h-3.5 w-3.5" />Short</>, tone: "text-red-400", testId: "button-edit-direction-short" },
+                    { id: "long", label: <><ArrowUpRight className="h-3.5 w-3.5" />Long</>, tone: "text-gain", testId: "button-edit-direction-long" },
+                    { id: "short", label: <><ArrowDownRight className="h-3.5 w-3.5" />Short</>, tone: "text-loss", testId: "button-edit-direction-short" },
                   ]}
                 />
               </div>
@@ -1290,7 +1290,7 @@ export function TradeEditor({
                     onClick={() => setFillKind("partial")}
                     data-testid="button-edit-log-partial"
                   >
-                    <Minus className="h-3 w-3 text-emerald-500" />
+                    <Minus className="h-3 w-3 text-gain" />
                     Take
                   </Button>
                   <Button
@@ -1331,7 +1331,7 @@ export function TradeEditor({
                           className={`shrink-0 text-[11px] font-normal ${
                             fl.kind === "add"
                               ? "border-sky-500/40 text-sky-400"
-                              : "border-emerald-500/40 text-emerald-400"
+                              : "border-gain/40 text-gain"
                           }`}
                         >
                           {fl.kind === "add" ? "added" : "took"}
@@ -1496,14 +1496,14 @@ export function TradeEditor({
                     {previewMetrics.fees > 0 ? "net " : ""}
                     <span
                       className={`text-sm font-semibold ${
-                        (previewMetrics.actualPnL ?? 0) >= 0 ? "text-emerald-400" : "text-loss"
+                        (previewMetrics.actualPnL ?? 0) >= 0 ? "text-gain" : "text-loss"
                       }`}
                       data-testid="edit-preview-pnl"
                     >
                       {previewMetrics.actualPnL != null ? fmtMoney(previewMetrics.actualPnL) : "—"}
                     </span>
                   </span>
-                  <span className={(previewMetrics.actualR ?? 0) >= 0 ? "text-emerald-400" : "text-loss"}>
+                  <span className={(previewMetrics.actualR ?? 0) >= 0 ? "text-gain" : "text-loss"}>
                     {fmtR(previewMetrics.actualR)}
                   </span>
                   <span title="What the untouched plan would have made">

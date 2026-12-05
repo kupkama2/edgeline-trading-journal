@@ -212,7 +212,7 @@ function Tag({ text, tone, read, onRemove }: { text: string; tone: "demon" | "go
   return (
     <span
       className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] ${
-        tone === "demon" ? "border-loss/40 text-loss" : "border-emerald-500/40 text-emerald-400"
+        tone === "demon" ? "border-loss/40 text-loss" : "border-gain/40 text-gain"
       }`}
       title={read ? "Read from your note" : "Set by you"}
     >

@@ -120,7 +120,7 @@ function BookColumn({ title, totals, tone }: { title: string; totals: BookTotals
 
 function Money({ v }: { v: number }) {
   return (
-    <span className={`font-mono ${v > 0 ? "text-emerald-400" : v < 0 ? "text-loss" : ""}`}>
+    <span className={`font-mono ${v > 0 ? "text-gain" : v < 0 ? "text-loss" : ""}`}>
       {fmtMoney(v)}
     </span>
   );

@@ -99,7 +99,7 @@ export function OpenTradeRow({
         <div className="flex items-center gap-2 pr-[4.75rem]">
           <span
             className={`flex h-6 w-6 items-center justify-center rounded ${
-              t.direction === "long" ? "bg-emerald-500/15 text-emerald-400" : "bg-loss/15 text-loss"
+              t.direction === "long" ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"
             }`}
           >
             {t.direction === "long" ? (
@@ -129,7 +129,7 @@ export function OpenTradeRow({
           </span>
           <span data-testid={`text-tps-${t.id}`}>
             TP{" "}
-            <span className="text-emerald-400">
+            <span className="text-gain">
               {[t.initialTarget, ...parseExtraTargets(t.extraTargets)]
                 .filter((x): x is number => x != null)
                 .map((x) => num(x))
@@ -148,7 +148,7 @@ export function OpenTradeRow({
               {standing.currentR != null && (
                 <>
                   {" · "}
-                  <span className={standing.currentR >= 0 ? "text-emerald-400" : "text-loss"}>
+                  <span className={standing.currentR >= 0 ? "text-gain" : "text-loss"}>
                     {fmtR(standing.currentR)}
                   </span>
                 </>
@@ -172,7 +172,7 @@ export function OpenTradeRow({
           </p>
         )}
         {standing?.crossedTarget && !standing.crossedStop && (
-          <p className="mt-1 text-[11px] text-emerald-400" data-testid={`text-crossed-${t.id}`}>
+          <p className="mt-1 text-[11px] text-gain" data-testid={`text-crossed-${t.id}`}>
             Price is through the target — still open?
           </p>
         )}
@@ -186,7 +186,7 @@ export function OpenTradeRow({
         {scaled && (
           <span className="font-mono text-[11px] text-muted-foreground" data-testid={`text-ledger-${t.id}`}>
             avg {num(led.avgEntry)} · {num(led.openQty)} on ·{" "}
-            <span className={led.realizedPnL >= 0 ? "text-emerald-400" : "text-loss"}>
+            <span className={led.realizedPnL >= 0 ? "text-gain" : "text-loss"}>
               {fmtMoney(led.realizedPnL)} banked
             </span>
           </span>
@@ -256,9 +256,9 @@ export function PendingTradeRow({
     <Card className="min-w-0 p-3" data-testid={`row-pending-${t.id}`}>
       <div className="flex items-center gap-2">
         {t.direction === "long" ? (
-          <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+          <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" />
         ) : (
-          <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-red-500" />
+          <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />
         )}
         <span className="shrink-0 font-mono text-xs font-semibold">{t.symbol}</span>
         {/* The one thing in the row allowed to give way. Everything else is a
@@ -485,14 +485,14 @@ export function ClosedTradeRow({
         <div className="ml-auto flex shrink-0 items-center gap-2">
         <span
           className={`shrink-0 font-mono text-sm font-bold ${
-            win ? "text-emerald-400" : "text-loss"
+            win ? "text-gain" : "text-loss"
           }`}
           data-testid={`text-actual-r-${t.id}`}
         >
           {fmtR(m.actualR)}
         </span>
         <span
-          className={`shrink-0 font-mono text-xs ${win ? "text-emerald-400/80" : "text-loss/80"}`}
+          className={`shrink-0 font-mono text-xs ${win ? "text-gain/80" : "text-loss/80"}`}
           title={m.fees > 0 ? `net of ${fmtFees(m.fees)} fees` : undefined}
         >
           {fmtMoney(m.actualPnL)}
@@ -618,7 +618,7 @@ export function ClosedTradeRow({
         <span>No-mgmt {fmtR(m.potentialR)}</span>
         <span
           className={
-            (m.managementDeltaR ?? 0) < 0 ? "text-loss/90" : "text-emerald-400/90"
+            (m.managementDeltaR ?? 0) < 0 ? "text-loss/90" : "text-gain/90"
           }
         >
           Δ {fmtR(m.managementDeltaR)}
@@ -651,7 +651,7 @@ export function ClosedTradeRow({
           {parseHighlights(t.highlights).map((h) => (
             <span
               key={h}
-              className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] leading-tight text-emerald-400"
+              className="rounded-full border border-gain/40 bg-gain/10 px-2 py-0.5 text-[11px] leading-tight text-gain"
             >
               {h}
             </span>

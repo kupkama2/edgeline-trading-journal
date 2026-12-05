@@ -14,7 +14,7 @@ const amount = (s: string) => {
 const said = (err: any) => String(err?.message ?? err).replace(/^\d{3}:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1");
 const daysSince = (date: string) => Math.floor((Date.now() - Date.parse(`${date}T00:00:00Z`)) / 86400_000);
 const pct = (n: number) => `${n >= 0 ? "+" : "−"}${Math.abs(n).toFixed(1)}%`;
-const tone = (n: number) => (Math.abs(n) < 0.005 ? "text-muted-foreground" : n > 0 ? "text-emerald-400" : "text-red-400");
+const tone = (n: number) => (Math.abs(n) < 0.005 ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss");
 
 /** The latest typed value of a position; null before the first. */
 export const latestOf = (p: TypedPosition) => p.values[p.values.length - 1] ?? null;
@@ -58,7 +58,7 @@ function Row({ p }: { p: TypedPosition }) {
           <Button size="sm" type="button" variant="ghost" className="h-8" onClick={() => setEditing(false)}>
             Cancel
           </Button>
-          <Button size="sm" type="button" variant="ghost" className="ml-auto h-8 text-muted-foreground hover:text-red-400" title="Remove this position and its values" onClick={() => window.confirm(`Remove ${p.name} and every value typed for it?`) && remove.mutate(p.id, { onError: fail })}>
+          <Button size="sm" type="button" variant="ghost" className="ml-auto h-8 text-muted-foreground hover:text-loss" title="Remove this position and its values" onClick={() => window.confirm(`Remove ${p.name} and every value typed for it?`) && remove.mutate(p.id, { onError: fail })}>
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
         </form>

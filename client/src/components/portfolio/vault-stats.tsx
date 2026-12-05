@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { downColor, upColor } from "@/lib/chart-theme";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { ChevronRight } from "lucide-react";
@@ -31,7 +32,7 @@ const pct = (x: number | null | undefined, d = 1) => (x == null || !Number.isFin
 const plain = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? "—" : `${(x * 100).toFixed(d)}%`);
 const ratio = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? "—" : x.toFixed(2));
 const day = (t: number) => new Date(t).toLocaleDateString([], { day: "numeric", month: "short", year: "2-digit" });
-const tone = (x: number | null | undefined) => (x == null ? "text-muted-foreground" : x >= 0 ? "text-emerald-400" : "text-red-400");
+const tone = (x: number | null | undefined) => (x == null ? "text-muted-foreground" : x >= 0 ? "text-gain" : "text-loss");
 
 function Tile({ label, value, sub, cls = "", title }: { label: string; value: string; sub?: string; cls?: string; title?: string }) {
   return (
@@ -71,7 +72,7 @@ function IndexChart({ vault, btc }: { vault: Sample[]; btc: Sample[] }) {
   return (
     <div data-testid="vault-index-chart">
       <p className="mb-1 flex flex-wrap gap-x-4 font-mono text-[12px]">
-        <span className="text-emerald-400">— $1 in the vault → ${v.value.toFixed(2)}</span>
+        <span className="text-gain">— $1 in the vault → ${v.value.toFixed(2)}</span>
         {b && <span className="text-amber-400">— $1 in BTC → ${b.value.toFixed(2)}</span>}
         <span className="text-muted-foreground">
           {day(t0)} to {day(v.t)} · log scale
@@ -80,7 +81,7 @@ function IndexChart({ vault, btc }: { vault: Sample[]; btc: Sample[] }) {
       <svg viewBox={`0 0 ${W} ${H}`} className="h-44 w-full touch-none" preserveAspectRatio="none" role="img" aria-label="A dollar in the vault against a dollar in BTC" onPointerMove={onMove} onPointerLeave={() => setAt(null)}>
         <line x1="0" x2={W} y1={y(1)} y2={y(1)} stroke="#64748b" strokeWidth="1" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />
         {btc.length > 1 && <path d={path(btc)} fill="none" stroke="#fbbf24" strokeWidth="1.25" opacity="0.85" vectorEffect="non-scaling-stroke" />}
-        <path d={path(vault)} fill="none" stroke="#34d399" strokeWidth="1.75" vectorEffect="non-scaling-stroke" />
+        <path d={path(vault)} fill="none" stroke={upColor()} strokeWidth="1.75" vectorEffect="non-scaling-stroke" />
         {at != null && <line x1={x(v.t)} x2={x(v.t)} y1="0" y2={H} stroke="#94a3b8" strokeWidth="1" vectorEffect="non-scaling-stroke" />}
       </svg>
     </div>
@@ -106,11 +107,11 @@ function UnderwaterChart({ index }: { index: Sample[] }) {
   return (
     <div data-testid="vault-underwater-chart">
       <p className="mb-1 font-mono text-[12px] text-muted-foreground">
-        Under its last high · deepest <span className="text-red-400">{plain(worst)}</span>
+        Under its last high · deepest <span className="text-loss">{plain(worst)}</span>
       </p>
       <svg viewBox={`0 0 ${W} ${H}`} className="h-16 w-full" preserveAspectRatio="none" role="img" aria-label="How far the vault stood under its last high">
-        <path d={`${line} L${W},0 L0,0 Z`} fill="#f87171" opacity="0.25" />
-        <path d={line} fill="none" stroke="#f87171" strokeWidth="1.25" vectorEffect="non-scaling-stroke" />
+        <path d={`${line} L${W},0 L0,0 Z`} fill={downColor()} opacity="0.25" />
+        <path d={line} fill="none" stroke={downColor()} strokeWidth="1.25" vectorEffect="non-scaling-stroke" />
       </svg>
     </div>
   );
@@ -165,7 +166,7 @@ function VaultLine({ address, name }: { address: string; name: string }) {
               Sharpe <span className="text-foreground">{ratio(s.sharpe)}</span>
             </span>
             <span title="The deepest fall from a high in the same twelve months.">
-              max drawdown <span className="text-red-400">{plain(s.drawdown?.depth)}</span>
+              max drawdown <span className="text-loss">{plain(s.drawdown?.depth)}</span>
             </span>
             <span className="hidden sm:inline">
               BTC corr <span className="text-foreground">{ratio(s.corr)}</span>
@@ -271,7 +272,7 @@ export function VaultExplorer({ address }: { address: string }) {
   const bar = (x: number | null) =>
     x == null ? null : (
       <span className="relative mx-1 hidden h-2 w-24 shrink-0 rounded-sm bg-secondary/40 sm:inline-block" aria-hidden>
-        <span className={`absolute top-0 h-2 rounded-sm ${x >= 0 ? "left-1/2 bg-emerald-400/70" : "right-1/2 bg-red-400/70"}`} style={{ width: `${Math.min(50, (Math.abs(x) / biggest) * 50)}%` }} />
+        <span className={`absolute top-0 h-2 rounded-sm ${x >= 0 ? "left-1/2 bg-gain/70" : "right-1/2 bg-loss/70"}`} style={{ width: `${Math.min(50, (Math.abs(x) / biggest) * 50)}%` }} />
       </span>
     );
 
@@ -312,7 +313,7 @@ export function VaultExplorer({ address }: { address: string }) {
             <Tile
               label="Max drawdown"
               value={plain(dd?.depth)}
-              cls="text-red-400"
+              cls="text-loss"
               sub={dd ? `${day(dd.peakAt)} → ${day(dd.troughAt)}${dd.recoveredAt ? `, back ${day(dd.recoveredAt)}` : ", not yet recovered"}` : "never below a high"}
               title="The deepest fall from a high, on the points the vault publishes: a point a week, and several a day over the last month. A fall and recovery inside one week before that is not seen."
             />
@@ -321,8 +322,8 @@ export function VaultExplorer({ address }: { address: string }) {
             <Tile label="Beta to BTC" value={ratio(s.beta)} sub="its move per 1% of BTC's" />
             <Tile label="When BTC rose" value={pct(s.whenBtcUp)} cls={tone(s.whenBtcUp)} sub="average period" />
             <Tile label="When BTC fell" value={pct(s.whenBtcDown)} cls={tone(s.whenBtcDown)} sub="average period" />
-            <Tile label="Best period" value={pct(s.best?.r)} cls="text-emerald-400" sub={s.best ? `to ${day(s.best.t)}` : undefined} />
-            <Tile label="Worst period" value={pct(s.worst?.r)} cls="text-red-400" sub={s.worst ? `to ${day(s.worst.t)}` : undefined} />
+            <Tile label="Best period" value={pct(s.best?.r)} cls="text-gain" sub={s.best ? `to ${day(s.best.t)}` : undefined} />
+            <Tile label="Worst period" value={pct(s.worst?.r)} cls="text-loss" sub={s.worst ? `to ${day(s.worst.t)}` : undefined} />
           </div>
 
           <Card className="space-y-3 border-card-border bg-card p-3 sm:p-4">

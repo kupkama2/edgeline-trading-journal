@@ -218,7 +218,7 @@ export function ReviewRow({
   return (
     <Card
       className={`border-card-border bg-card p-3.5 transition-colors ${
-        done ? "border-emerald-500/30" : ""
+        done ? "border-gain/30" : ""
       }`}
       data-testid={`card-review-${t.id}`}
       data-reviewed={done ? "true" : "false"}
@@ -265,10 +265,10 @@ export function ReviewRow({
             </span>
           ) : (
             <>
-              <span className={`font-bold ${win ? "text-emerald-400" : "text-loss"}`}>
+              <span className={`font-bold ${win ? "text-gain" : "text-loss"}`}>
                 {fmtR(m.actualR)}
               </span>
-              <span className={win ? "text-emerald-400/80" : "text-loss/80"}>
+              <span className={win ? "text-gain/80" : "text-loss/80"}>
                 {fmtMoney(m.actualPnL)}
               </span>
             </>

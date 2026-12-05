@@ -1215,7 +1215,7 @@ export function NewTradeCard({
             size="sm"
             variant="ghost"
             className={`h-7 gap-1.5 px-2 text-[12px] ${
-              tiltMode ? "bg-red-500/15 text-red-400 hover:text-red-400" : "text-muted-foreground hover:text-foreground"
+              tiltMode ? "bg-loss/15 text-loss hover:text-loss" : "text-muted-foreground hover:text-foreground"
             }`}
             onClick={() => setTiltMode((t) => !t)}
             data-testid="button-tilt-mode"
@@ -1328,8 +1328,8 @@ export function NewTradeCard({
                     }}
                     ariaLabel="Direction"
                     options={[
-                      { id: "long", label: <><ArrowUpRight className="h-3.5 w-3.5" />Long</>, tone: "text-emerald-400", testId: "button-direction-long" },
-                      { id: "short", label: <><ArrowDownRight className="h-3.5 w-3.5" />Short</>, tone: "text-red-400", testId: "button-direction-short" },
+                      { id: "long", label: <><ArrowUpRight className="h-3.5 w-3.5" />Long</>, tone: "text-gain", testId: "button-direction-long" },
+                      { id: "short", label: <><ArrowDownRight className="h-3.5 w-3.5" />Short</>, tone: "text-loss", testId: "button-direction-short" },
                     ]}
                   />
                 </FormItem>
@@ -1738,9 +1738,9 @@ export function NewTradeCard({
                level that means nothing — the emerald line still says which
                mode you are in, which is all it was ever saying. */
             <div className="space-y-3" data-testid="section-exit-fields">
-              <div className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <p className="text-[12px] font-semibold text-emerald-400">
+              <div className="flex flex-wrap items-center gap-2 rounded-md border border-gain/30 bg-gain/5 px-2.5 py-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-gain" />
+                <p className="text-[12px] font-semibold text-gain">
                   {autoClosed
                     ? "Exit detected in the screenshot — logging as a closed trade"
                     : "Logging a completed trade"}
@@ -1977,7 +1977,7 @@ export function NewTradeCard({
                 </span>
                 <span>
                   R:R{" "}
-                  <span className={preview.rr >= 2 ? "text-emerald-400" : "text-foreground"}>
+                  <span className={preview.rr >= 2 ? "text-gain" : "text-foreground"}>
                     {num(preview.rr, 1)}
                   </span>
                 </span>

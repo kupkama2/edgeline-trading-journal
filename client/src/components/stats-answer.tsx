@@ -15,7 +15,7 @@ import type { MistakeTag, TradeWithTags } from "@shared/schema";
  * hidden. The cards below still answer in the unit chosen.
  */
 const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString([], { day: "numeric", month: "short" });
-const tone = (r: number) => (r > 0 ? "text-emerald-400" : r < 0 ? "text-loss" : "text-muted-foreground");
+const tone = (r: number) => (r > 0 ? "text-gain" : r < 0 ? "text-loss" : "text-muted-foreground");
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function Tile({ label, value, sub, cls = "" }: { label: string; value: string; sub: string; cls?: string }) {
@@ -38,10 +38,10 @@ function Side({ title, rows, good, none, testId }: { title: string; rows: Factor
           <li key={f.id} data-testid={`answer-row-${f.id}`}>
             <div className="flex items-baseline justify-between gap-3 text-sm">
               <span className="min-w-0 truncate">{cap(f.label)}</span>
-              <span className={`shrink-0 font-mono font-semibold ${good ? "text-emerald-400" : "text-loss"}`}>{fmtR(f.totalR, 1)}</span>
+              <span className={`shrink-0 font-mono font-semibold ${good ? "text-gain" : "text-loss"}`}>{fmtR(f.totalR, 1)}</span>
             </div>
             <div className="mt-1 h-1.5 rounded-full bg-secondary" aria-hidden>
-              <div className={`h-1.5 rounded-full ${good ? "bg-emerald-400" : "bg-loss"}`} style={{ width: `${Math.max(4, f.share * 100)}%` }} />
+              <div className={`h-1.5 rounded-full ${good ? "bg-gain" : "bg-loss"}`} style={{ width: `${Math.max(4, f.share * 100)}%` }} />
             </div>
             <p className="mt-0.5 text-[11px] text-muted-foreground">
               {f.trades} {f.trades === 1 ? "trade" : "trades"}

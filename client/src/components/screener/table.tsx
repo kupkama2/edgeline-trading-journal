@@ -210,7 +210,7 @@ export function ScreenerTable({
             return (
               <tr
                 key={r.coin}
-                className={`cursor-pointer border-t border-border/40 transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:outline-none ${f.candidate ? "bg-emerald-500/5" : ""}`}
+                className={`cursor-pointer border-t border-border/40 transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:outline-none ${f.candidate ? "bg-gain/5" : ""}`}
                 onClick={() => onOpen(r.coin)}
                 // A row is opened by keyboard too: Enter on it, as on a button.
                 tabIndex={0}
@@ -260,7 +260,7 @@ export function ScreenerTable({
                     return (
                       <span
                         key={`${m.portfolio}:${m.name}`}
-                        className={`ml-1 inline-flex items-center rounded px-1 text-[11px] font-semibold uppercase ${held ? "bg-secondary text-muted-foreground" : up ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}
+                        className={`ml-1 inline-flex items-center rounded px-1 text-[11px] font-semibold uppercase ${held ? "bg-secondary text-muted-foreground" : up ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}
                         title={
                           held
                             ? `${who} holds ${m.name} (${m.symbol}), unchanged lately.${share} Matched on the ticker: check it is the same asset.`
@@ -295,30 +295,30 @@ export function ScreenerTable({
                   );
                 })}
                 <td
-                  className={`whitespace-nowrap px-1 py-1 text-right font-mono ${st?.rating == null ? "text-muted-foreground" : st.rating >= 80 ? "text-emerald-400" : st.rating <= 20 ? "text-red-400" : ""}`}
+                  className={`whitespace-nowrap px-1 py-1 text-right font-mono ${st?.rating == null ? "text-muted-foreground" : st.rating >= 80 ? "text-gain" : st.rating <= 20 ? "text-loss" : ""}`}
                   title={st?.rating != null ? `RS rating ${st.rating} of 99${st.ratingWas != null ? `, ${st.ratingWas} a week ago` : ""}` : "No rating: too few bars"}
                   data-testid={`screener-rating-${r.coin}`}
                 >
                   {st?.rating ?? "—"}
-                  {rose != null && Math.abs(rose) >= 10 && <span className={`ml-0.5 text-[11px] ${rose > 0 ? "text-emerald-400" : "text-red-400"}`}>{rose > 0 ? "▲" : "▼"}{Math.abs(rose)}</span>}
+                  {rose != null && Math.abs(rose) >= 10 && <span className={`ml-0.5 text-[11px] ${rose > 0 ? "text-gain" : "text-loss"}`}>{rose > 0 ? "▲" : "▼"}{Math.abs(rose)}</span>}
                 </td>
-                <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${alpha == null ? "text-muted-foreground" : alpha > 0.003 ? "text-emerald-400" : alpha < -0.003 ? "text-red-400" : ""}`} title={st?.beta != null ? `Beta to BTC ${st.beta.toFixed(2)}` : undefined}>
+                <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${alpha == null ? "text-muted-foreground" : alpha > 0.003 ? "text-gain" : alpha < -0.003 ? "text-loss" : ""}`} title={st?.beta != null ? `Beta to BTC ${st.beta.toFixed(2)}` : undefined}>
                   {fmtPct(alpha)}
                 </td>
                 <td
-                  className={`whitespace-nowrap px-1 py-1 text-right font-mono ${st?.capture == null ? "text-muted-foreground" : st.capture > CAPTURE_BAND ? "text-emerald-400" : st.capture < -CAPTURE_BAND ? "text-red-400" : ""}`}
+                  className={`whitespace-nowrap px-1 py-1 text-right font-mono ${st?.capture == null ? "text-muted-foreground" : st.capture > CAPTURE_BAND ? "text-gain" : st.capture < -CAPTURE_BAND ? "text-loss" : ""}`}
                   title={st?.upCapture != null && st.downCapture != null ? `On BTC's green hours it made ${st.upCapture.toFixed(2)}× BTC's gain; on the red hours it lost ${st.downCapture.toFixed(2)}× BTC's loss` : undefined}
                 >
                   {st?.capture == null ? "—" : `${st.capture > 0 ? "+" : "−"}${Math.abs(st.capture).toFixed(2)}`}
                 </td>
-                <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${m.rvol != null && m.rvol >= rvolMin ? "text-emerald-400" : ""}`}>{fmtX(m.rvol)}</td>
+                <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${m.rvol != null && m.rvol >= rvolMin ? "text-gain" : ""}`}>{fmtX(m.rvol)}</td>
                 <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${r.fundingAnnual != null && r.fundingAnnual > 0.3 ? "text-amber-500" : ""}`}>{fmtPct(r.fundingAnnual, 0)}</td>
                 <td className="whitespace-nowrap px-1 py-1 text-right" title={signalTitle(r, tf)} data-testid={`screener-score-${r.coin}`}>
                   <SignalDots s={r.signals?.[tf]} />
                 </td>
                 <td className={`whitespace-nowrap px-1 py-1 text-right font-mono ${rsiTone(r.price?.[tf]?.rsi)}`}>{r.price?.[tf]?.rsi != null ? r.price[tf].rsi!.toFixed(0) : "—"}</td>
                 <td
-                  className={`whitespace-nowrap px-1 py-1 text-right font-mono ${cvd == null ? "text-muted-foreground" : cvd.value > 0.02 ? "text-emerald-400" : cvd.value < -0.02 ? "text-red-400" : ""}`}
+                  className={`whitespace-nowrap px-1 py-1 text-right font-mono ${cvd == null ? "text-muted-foreground" : cvd.value > 0.02 ? "text-gain" : cvd.value < -0.02 ? "text-loss" : ""}`}
                   title={
                     cvd
                       ? `Binance ${cvd.source === "perp" ? "perp" : "spot"} ${cvd.symbol}: net taker buying ${fmtPct(cvd.value)} of volume over ${cvd.window}${r.spot && r.flow ? `; spot 24h ${fmtPct(r.spot.cvd24h)}, perp 24h ${fmtPct(r.flow.cvd24h)}` : ""}`
@@ -361,7 +361,7 @@ export const OI_READ = {
   "longs-out": "Price down, open interest down: longs closing",
 } as const;
 const OI_SHORT = { "new-longs": "L+", "short-covering": "SC", "new-shorts": "S+", "longs-out": "L−" } as const;
-const OI_TONE = { "new-longs": "text-emerald-400", "short-covering": "text-sky-400", "new-shorts": "text-red-400", "longs-out": "text-amber-500" } as const;
+const OI_TONE = { "new-longs": "text-gain", "short-covering": "text-sky-400", "new-shorts": "text-loss", "longs-out": "text-amber-500" } as const;
 
 const rsiTone = (x: number | null | undefined) => (x == null ? "" : x >= 70 ? "text-amber-500" : x <= 30 ? "text-sky-400" : "");
 
@@ -400,10 +400,10 @@ export function SignalDots({ s }: { s?: ScreenerRow["signals"][Timeframe] }) {
     <span className="inline-flex items-center gap-1">
       <span className="inline-flex gap-px">
         {votesOf(s).map((v, i) => (
-          <span key={SIGNAL_NAMES[i][0]} className={`inline-block h-1.5 w-1.5 rounded-full ${v > 0 ? "bg-emerald-400" : v < 0 ? "bg-red-400" : "bg-muted-foreground/30"}`} />
+          <span key={SIGNAL_NAMES[i][0]} className={`inline-block h-1.5 w-1.5 rounded-full ${v > 0 ? "bg-gain" : v < 0 ? "bg-loss" : "bg-muted-foreground/30"}`} />
         ))}
       </span>
-      <span className={`w-6 text-right font-mono text-[12px] font-semibold ${s.score >= 3 ? "text-emerald-400" : s.score <= -3 ? "text-red-400" : "text-foreground/80"}`}>
+      <span className={`w-6 text-right font-mono text-[12px] font-semibold ${s.score >= 3 ? "text-gain" : s.score <= -3 ? "text-loss" : "text-foreground/80"}`}>
         {s.score > 0 ? `+${s.score}` : s.score}
       </span>
     </span>
@@ -412,10 +412,10 @@ export function SignalDots({ s }: { s?: ScreenerRow["signals"][Timeframe] }) {
 
 function Flag({ tone, children, testId, title }: { tone: "emerald" | "sky" | "amber" | "red" | "muted"; children: React.ReactNode; testId?: string; title?: string }) {
   const cls = {
-    emerald: "border-emerald-500/60 bg-emerald-500/15 text-emerald-400",
+    emerald: "border-gain/60 bg-gain/15 text-gain",
     sky: "border-sky-500/50 bg-sky-500/10 text-sky-400",
     amber: "border-amber-500/50 bg-amber-500/10 text-amber-500",
-    red: "border-red-500/50 bg-red-500/10 text-red-400",
+    red: "border-loss/50 bg-loss/10 text-loss",
     muted: "border-border text-muted-foreground",
   }[tone];
   return (

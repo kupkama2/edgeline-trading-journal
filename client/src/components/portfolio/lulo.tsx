@@ -59,7 +59,7 @@ export function LuloSection() {
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Interest earned</p>
-                <p className="font-mono text-lg font-bold leading-tight text-emerald-400" data-testid="lulo-interest">
+                <p className="font-mono text-lg font-bold leading-tight text-gain" data-testid="lulo-interest">
                   +{fmtAmount(t.interestUsd, 2)}
                 </p>
                 <p className="font-mono text-[11px] text-muted-foreground">on {fmtAmount(t.depositedUsd, 2)} put in</p>
@@ -89,7 +89,7 @@ export function LuloSection() {
                   <li key={w.address} className="flex justify-between py-1">
                     <span>{w.label ?? short(w.address)}</span>
                     <span className="font-mono">
-                      {fmtAmount(w.account!.valueUsd, 2)} <span className="text-emerald-400">+{fmtAmount(w.account!.interestUsd, 2)}</span>
+                      {fmtAmount(w.account!.valueUsd, 2)} <span className="text-gain">+{fmtAmount(w.account!.interestUsd, 2)}</span>
                     </span>
                   </li>
                 ))}

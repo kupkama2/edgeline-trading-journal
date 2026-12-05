@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
+import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { X } from "lucide-react";
@@ -44,13 +44,8 @@ interface DayPlans {
   plans: DayPlan[];
 }
 
-const KIND_COLOR: Record<PlanKind, string> = {
-  "long-above": "#34d399",
-  "short-below": "#fb923c",
-  target: "#38bdf8",
-  invalid: "#f87171",
-  watch: "#a1a1aa",
-};
+const kindColor = (k: PlanKind): string =>
+  ({ "long-above": upColor(), "short-below": downColor(), target: "#ff9800", invalid: "#e0e3eb", watch: "#a1a1aa" })[k];
 const price = (n: number) => (n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
 const newId = () => Math.random().toString(36).slice(2, 10);
 
@@ -217,7 +212,7 @@ export default function PlanChart({ day }: { day: string }) {
         l.id,
         series.createPriceLine({
           price: l.price,
-          color: KIND_COLOR[l.kind],
+          color: kindColor(l.kind),
           lineWidth: l.id === picked ? 2 : 1,
           lineStyle: l.id === picked ? LineStyle.Solid : LineStyle.Dashed,
           axisLabelVisible: true,
@@ -283,7 +278,7 @@ export default function PlanChart({ day }: { day: string }) {
             <ul className="space-y-1" data-testid="plan-levels">
               {levels.map((l) => (
                 <li key={l.id} className={`flex items-center gap-2 rounded border px-2 py-1 ${l.id === picked ? "border-sky-500/60 bg-sky-500/10" : "border-border/60"}`} data-testid={`plan-level-${l.id}`} onClick={() => setPicked(l.id)}>
-                  <span className="h-0.5 w-5 shrink-0 rounded" style={{ background: KIND_COLOR[l.kind] }} aria-hidden />
+                  <span className="h-0.5 w-5 shrink-0 rounded" style={{ background: kindColor(l.kind) }} aria-hidden />
                   <select
                     value={l.kind}
                     onChange={(e) => write(levels.map((x) => (x.id === l.id ? { ...x, kind: e.target.value as PlanKind } : x)))}

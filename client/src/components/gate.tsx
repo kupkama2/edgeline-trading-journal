@@ -130,10 +130,10 @@ export function GateQuestions({
           )}
         </div>
       )}
-      <div className={`mt-2 divide-y divide-border/60 rounded-lg border ${anyRed ? "border-red-500/60" : left === 0 ? "border-emerald-500/60" : "border-border"}`}>
+      <div className={`mt-2 divide-y divide-border/60 rounded-lg border ${anyRed ? "border-loss/60" : left === 0 ? "border-gain/60" : "border-border"}`}>
         {questions.map((q) => {
           const a = answers[q.id];
-          const tone = (v: "yes" | "no") => (a !== v ? "border-border text-foreground hover:border-primary/40" : v === q.good ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-400" : "border-red-500/60 bg-red-500/15 text-red-400");
+          const tone = (v: "yes" | "no") => (a !== v ? "border-border text-foreground hover:border-primary/40" : v === q.good ? "border-gain/60 bg-gain/15 text-gain" : "border-loss/60 bg-loss/15 text-loss");
           const buttons = (
             <div className={compact ? "flex shrink-0 gap-1" : "mt-1.5 flex gap-1.5"}>
               {(["yes", "no"] as const).map((v) => (
@@ -169,7 +169,7 @@ export function GateQuestions({
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
         <span
-          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider ${left === 0 && !anyRed ? "border-emerald-500/60 text-emerald-400" : ready ? "border-red-500/60 text-red-400" : "border-border text-muted-foreground"}`}
+          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider ${left === 0 && !anyRed ? "border-gain/60 text-gain" : ready ? "border-loss/60 text-loss" : "border-border text-muted-foreground"}`}
           data-testid={`${testId}-state`}
         >
           {signalOpen ? "signal" : left === 0 && !anyRed ? "open" : ready ? `${reds} red` : "shut"}

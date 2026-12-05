@@ -109,13 +109,13 @@ function SideBox({ s, lead }: { s: EntrySide; lead: boolean }) {
   const exp = flat(s.expectancyR);
   return (
     <div
-      className={`rounded-md border px-3 py-2 ${lead ? "border-emerald-500/40 bg-emerald-500/5" : "border-border/60"}`}
+      className={`rounded-md border px-3 py-2 ${lead ? "border-gain/40 bg-gain/5" : "border-border/60"}`}
       data-testid={`entry-type-side-${s.type}`}
     >
       <p className="text-[11px] uppercase tracking-wider text-muted-foreground">
         {s.label} · {s.count} {s.count === 1 ? "trade" : "trades"}
       </p>
-      <p className={`font-mono text-lg font-bold ${s.measured === 0 || exp === 0 ? "text-muted-foreground" : exp > 0 ? "text-emerald-500" : "text-red-500"}`}>
+      <p className={`font-mono text-lg font-bold ${s.measured === 0 || exp === 0 ? "text-muted-foreground" : exp > 0 ? "text-gain" : "text-loss"}`}>
         {s.measured ? fmtR(exp) : "—"}
         <span className="ml-1 text-[11px] font-normal text-muted-foreground">per trade</span>
       </p>
@@ -127,7 +127,7 @@ function SideBox({ s, lead }: { s: EntrySide; lead: boolean }) {
         <dt className="text-muted-foreground">Profit factor</dt>
         <dd className="text-right font-mono">{s.profitFactor != null ? s.profitFactor.toFixed(2) : "—"}</dd>
         <dt className="text-muted-foreground">Net P&L</dt>
-        <dd className={`text-right font-mono ${s.totalPnL >= 0 ? "text-emerald-500" : "text-red-500"}`}>{fmtMoney(s.totalPnL)}</dd>
+        <dd className={`text-right font-mono ${s.totalPnL >= 0 ? "text-gain" : "text-loss"}`}>{fmtMoney(s.totalPnL)}</dd>
         {s.totalFees > 0 && (
           <>
             <dt className="text-muted-foreground">Fees</dt>

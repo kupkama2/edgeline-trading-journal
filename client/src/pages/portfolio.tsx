@@ -1,4 +1,5 @@
 import { fmtPctOf, said as saidOf } from "@/lib/format";
+import { downColor, upColor } from "@/lib/chart-theme";
 import { Section, Sections } from "@/components/sections";
 import { VaultPerformanceList } from "@/components/portfolio/vault-stats";
 import { SigilMoney, SigilSection } from "@/components/portfolio/sigil";
@@ -55,7 +56,7 @@ const qty = (x: number) => {
   return x.toLocaleString(undefined, { maximumFractionDigits: a >= 1000 ? 0 : a >= 1 ? 4 : 6 });
 };
 const px = (x: number | null | undefined) => (x == null ? "—" : x.toLocaleString(undefined, { maximumFractionDigits: x >= 100 ? 2 : x >= 1 ? 4 : 8 }));
-const tone = (x: number | null | undefined) => (x == null ? "" : x > 0 ? "text-emerald-400" : x < 0 ? "text-red-400" : "");
+const tone = (x: number | null | undefined) => (x == null ? "" : x > 0 ? "text-gain" : x < 0 ? "text-loss" : "");
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
 /** A line of the vault's account value, small. */
@@ -70,7 +71,7 @@ function Sparkline({ points }: { points: [number, number][] }) {
   const up = vs[vs.length - 1] >= vs[0];
   return (
     <svg width={w} height={h} className="inline-block align-middle" aria-hidden>
-      <path d={d} fill="none" stroke={up ? "#10b981" : "#ef4444"} strokeWidth={1.5} />
+      <path d={d} fill="none" stroke={up ? upColor() : downColor()} strokeWidth={1.5} />
     </svg>
   );
 }
@@ -599,7 +600,7 @@ export default function PortfolioPage() {
                 <li key={p.key} className="py-2" data-testid={`portfolio-perp-${p.asset}`}>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="min-w-0 truncate">
-                      <span className={`mr-1 rounded px-1 text-[11px] font-bold ${p.amount > 0 ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
+                      <span className={`mr-1 rounded px-1 text-[11px] font-bold ${p.amount > 0 ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
                       <span className="font-semibold">{p.asset}</span>
                       <span className="ml-1 text-[11px] text-muted-foreground">{p.leverage ? `${p.leverage}×` : ""} {p.label ?? short(p.address)}</span>
                     </span>
@@ -637,7 +638,7 @@ export default function PortfolioPage() {
                   {perps.map((p) => (
                     <tr key={p.key} className="border-t border-border/40" data-testid={`portfolio-perp-${p.asset}`}>
                       <td className="py-1.5">
-                        <span className={`mr-1 rounded px-1 text-[11px] font-bold ${p.amount > 0 ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
+                        <span className={`mr-1 rounded px-1 text-[11px] font-bold ${p.amount > 0 ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}>{p.amount > 0 ? "LONG" : "SHORT"}</span>
                         <span className="font-semibold">{p.asset}</span>
                         <span className="ml-1 text-[11px] text-muted-foreground">{p.leverage ? `${p.leverage}×` : ""} {p.label ?? short(p.address)}</span>
                       </td>
@@ -704,7 +705,7 @@ export default function PortfolioPage() {
                   {a.label && <span className="mr-2 font-semibold">{a.label}</span>}
                   <span className="font-mono text-muted-foreground">{a.address}</span>
                 </span>
-                <Button size="sm" variant="ghost" className="h-7 px-2 text-muted-foreground hover:text-red-400" onClick={() => remove.mutate(a.id)} title="Stop following" data-testid={`portfolio-remove-${a.id}`}>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-muted-foreground hover:text-loss" onClick={() => remove.mutate(a.id)} title="Stop following" data-testid={`portfolio-remove-${a.id}`}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
               </li>

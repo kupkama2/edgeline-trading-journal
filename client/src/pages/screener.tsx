@@ -277,7 +277,7 @@ export default function ScreenerPage() {
                 {run.breadth != null && " "}
                 {run.breadth != null && (
                   <span
-                    className={`ml-1 ${run.breadth >= 0.6 ? "text-emerald-400" : run.breadth <= 0.35 ? "text-red-400" : "text-foreground/80"}`}
+                    className={`ml-1 ${run.breadth >= 0.6 ? "text-gain" : run.breadth <= 0.35 ? "text-loss" : "text-foreground/80"}`}
                     title="Breadth: the share of alts whose ratio to BTC is above its own 20-day average. High is a tape where alts lead; low is one where BTC does."
                     data-testid="screener-breadth"
                   >
@@ -296,7 +296,7 @@ export default function ScreenerPage() {
                 <Loader2 className="h-3 w-3 animate-spin" /> {status.phase ?? "reading"} {status.progress.total ? `${status.progress.done}/${status.progress.total}` : ""}
               </span>
             )}
-            {status?.lastError && !status.running && <span className="ml-2 text-red-400">Last run failed: {status.lastError}</span>}
+            {status?.lastError && !status.running && <span className="ml-2 text-loss">Last run failed: {status.lastError}</span>}
           </p>
         </div>
         <div className={viewOnly ? "hidden" : "flex items-center gap-2"}>
@@ -377,7 +377,7 @@ export default function ScreenerPage() {
                       {settings.pinned.map((c) => (
                         <span key={c} className="inline-flex items-center gap-0.5 rounded border border-border px-1 py-0.5 font-mono text-[11px]">
                           {c}
-                          <button type="button" className="text-muted-foreground hover:text-red-400" onClick={() => pin.mutate({ coin: c, pin: false })} title={`Unpin ${c}: read only while over the volume line`} data-testid={`screener-unpin-${c}`}>
+                          <button type="button" className="text-muted-foreground hover:text-loss" onClick={() => pin.mutate({ coin: c, pin: false })} title={`Unpin ${c}: read only while over the volume line`} data-testid={`screener-unpin-${c}`}>
                             <X className="h-2.5 w-2.5" />
                           </button>
                         </span>
@@ -510,7 +510,7 @@ export default function ScreenerPage() {
                 title={`${s.sector}: median RS ${fmtPct(s.rs)} on ${tf}, ${Math.round((s.breadth ?? 0) * s.coins)} of ${s.coins} beating BTC, led by ${s.leader} (${fmtPct(s.leaderRs)})`}
                 data-testid={`screener-sector-${s.sector}`}
               >
-                {s.sector} <span className={`font-mono ${(s.rs ?? 0) > 0 ? "text-emerald-400" : (s.rs ?? 0) < 0 ? "text-red-400" : ""}`}>{fmtPct(s.rs)}</span>
+                {s.sector} <span className={`font-mono ${(s.rs ?? 0) > 0 ? "text-gain" : (s.rs ?? 0) < 0 ? "text-loss" : ""}`}>{fmtPct(s.rs)}</span>
               </button>
             ))}
           </div>

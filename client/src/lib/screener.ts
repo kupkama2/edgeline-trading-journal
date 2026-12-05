@@ -1,4 +1,5 @@
 import type { CallStance, TrackCell, TrackKey, TrackedCall } from "@shared/ai-track";
+import { downRgba, upRgba } from "@/lib/chart-theme";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import type { ExitPlan, ScreenerCandle, ScreenerRow, ScreenerSettings, Timeframe } from "@shared/screener";
@@ -230,7 +231,7 @@ export function heat(rs: number | null): string | undefined {
   if (rs == null) return undefined;
   const a = Math.min(1, Math.abs(rs) / 0.1);
   const alpha = 0.08 + 0.42 * a;
-  return rs >= 0 ? `rgba(16, 185, 129, ${alpha.toFixed(3)})` : `rgba(239, 68, 68, ${alpha.toFixed(3)})`;
+  return rs >= 0 ? upRgba(Number(alpha.toFixed(3))) : downRgba(Number(alpha.toFixed(3)));
 }
 
 /* ------------------------------- the AI read ------------------------------- */

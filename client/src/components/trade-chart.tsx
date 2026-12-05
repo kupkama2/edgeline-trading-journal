@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
+import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
 import {
   CandlestickSeries,
@@ -124,14 +124,14 @@ function palette(host: HTMLElement) {
     text: tok("--muted-foreground"),
     grid: tok("--border", 0.45),
     entry: tok("--foreground", 0.65),
-    // Deliberately not --primary: on the default theme that is red, and an
-    // exit line the same colour as the stop line is the one confusion this
-    // chart cannot afford.
-    exit: "#60a5fa",
+    // Deliberately not --primary or blue: stops are blue in the chart palette,
+    // and an exit line the same colour as the stop line is the one confusion
+    // this chart cannot afford.
+    exit: "#ff9800",
     up: CANDLE_UP,
     down: CANDLE_DOWN,
-    stop: "#ef4444",
-    target: "#10b981",
+    stop: downColor(),
+    target: upColor(),
   };
 }
 
@@ -490,8 +490,8 @@ function useReplay(trade: TradeWithTags, candles: Candle[]) {
 
 const kindTone: Record<ReplayEvent["kind"], string> = {
   entry: "text-sky-400",
-  stop: "text-red-400",
-  target: "text-emerald-400",
+  stop: "text-loss",
+  target: "text-gain",
   partial: "text-amber-400",
   add: "text-sky-300",
   exit: "text-foreground",
@@ -1172,7 +1172,7 @@ export function Candles({
             <button
               type="button"
               onClick={entryActions.onTp}
-              className="rounded border border-emerald-500/50 bg-background/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-400 shadow-sm backdrop-blur transition-colors hover:bg-emerald-500/15"
+              className="rounded border border-gain/50 bg-background/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-gain shadow-sm backdrop-blur transition-colors hover:bg-gain/15"
               data-testid="button-chart-add-tp"
             >
               +TP
@@ -1182,7 +1182,7 @@ export function Candles({
             <button
               type="button"
               onClick={entryActions.onSl}
-              className="rounded border border-red-500/50 bg-background/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-red-400 shadow-sm backdrop-blur transition-colors hover:bg-red-500/15"
+              className="rounded border border-loss/50 bg-background/90 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-loss shadow-sm backdrop-blur transition-colors hover:bg-loss/15"
               data-testid="button-chart-add-sl"
             >
               +SL

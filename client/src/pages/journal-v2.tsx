@@ -128,7 +128,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         <Fig
           label="today"
           value={s.total ? fmtMoney(s.pnl) : "—"}
-          tone={!s.total ? "text-muted-foreground" : s.pnl >= 0 ? "text-emerald-400" : "text-loss"}
+          tone={!s.total ? "text-muted-foreground" : s.pnl >= 0 ? "text-gain" : "text-loss"}
           testId="fig-today"
         />
         <Fig
@@ -139,13 +139,13 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         <Fig
           label="net R"
           value={card.count ? fmtR(card.totalR) : "—"}
-          tone={!card.count ? "text-muted-foreground" : card.totalR >= 0 ? "text-emerald-400" : "text-loss"}
+          tone={!card.count ? "text-muted-foreground" : card.totalR >= 0 ? "text-gain" : "text-loss"}
           testId="fig-total-r"
         />
         <Fig
           label="net"
           value={card.count ? fmtMoney(card.totalPnL) : "—"}
-          tone={!card.count ? "text-muted-foreground" : card.totalPnL >= 0 ? "text-emerald-400" : "text-loss"}
+          tone={!card.count ? "text-muted-foreground" : card.totalPnL >= 0 ? "text-gain" : "text-loss"}
           testId="fig-total-pnl"
         />
         <Fig
@@ -156,7 +156,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
         <Fig
           label="per trade"
           value={card.measured ? fmtR(card.expectancyR) : "—"}
-          tone={!card.measured ? "text-muted-foreground" : card.expectancyR >= 0 ? "text-emerald-400" : "text-loss"}
+          tone={!card.measured ? "text-muted-foreground" : card.expectancyR >= 0 ? "text-gain" : "text-loss"}
           testId="fig-expectancy"
         />
       </div>
@@ -733,12 +733,12 @@ export default function JournalV2() {
                       </span>
                       <span className="ml-auto flex items-baseline gap-2 font-mono text-[12px] tabular-nums">
                         {g.r != null && (
-                          <span className={g.r >= 0 ? "text-emerald-400/80" : "text-loss/80"}>
+                          <span className={g.r >= 0 ? "text-gain/80" : "text-loss/80"}>
                             {fmtR(g.r)}
                           </span>
                         )}
                         <span
-                          className={`font-semibold ${g.pnl >= 0 ? "text-emerald-400" : "text-loss"}`}
+                          className={`font-semibold ${g.pnl >= 0 ? "text-gain" : "text-loss"}`}
                           data-testid={`day-pnl-${g.key}`}
                         >
                           {fmtMoney(g.pnl)}
@@ -751,7 +751,7 @@ export default function JournalV2() {
                           title="Go over this day's trades"
                           className={`rounded px-2.5 py-1.5 text-[12px] sm:px-1.5 sm:py-0.5 sm:text-[11px] uppercase tracking-wider transition-colors ${
                             reviewedDays.has(g.key)
-                              ? "text-emerald-400/80 hover:text-emerald-400"
+                              ? "text-gain/80 hover:text-gain"
                               : "text-muted-foreground hover:text-foreground"
                           }`}
                           data-testid={`button-review-day-${g.key}`}

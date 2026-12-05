@@ -72,16 +72,16 @@ export function PlanHitButtons({
           <ShieldX className="h-4 w-4 shrink-0" />,
           "Stop hit",
           stop,
-          "border-red-500/60 bg-red-500/15 text-red-400",
-          "border-red-500/25 bg-red-500/5 text-red-400/90 hover:border-red-500/50 hover:bg-red-500/10",
+          "border-loss/60 bg-loss/15 text-loss",
+          "border-loss/25 bg-loss/5 text-loss/90 hover:border-loss/50 hover:bg-loss/10",
         )}
         {btn(
           "target_first",
           <Target className="h-4 w-4 shrink-0" />,
           "Target hit",
           target,
-          "border-emerald-500/60 bg-emerald-500/15 text-emerald-400",
-          "border-emerald-500/25 bg-emerald-500/5 text-emerald-400/90 hover:border-emerald-500/50 hover:bg-emerald-500/10",
+          "border-gain/60 bg-gain/15 text-gain",
+          "border-gain/25 bg-gain/5 text-gain/90 hover:border-gain/50 hover:bg-gain/10",
         )}
       </div>
       <button
@@ -138,7 +138,7 @@ export function PlanHitPrompt({ trade }: { trade: TradeWithTags }) {
         <span className="text-muted-foreground">Left alone:</span>
         <span
           className={
-            logged.v === "target_first" ? "font-medium text-emerald-400" : logged.v === "stop_first" ? "font-medium text-red-400" : "font-medium"
+            logged.v === "target_first" ? "font-medium text-gain" : logged.v === "stop_first" ? "font-medium text-loss" : "font-medium"
           }
         >
           {LABEL[logged.v]}

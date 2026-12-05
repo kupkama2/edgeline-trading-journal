@@ -137,7 +137,7 @@ export default function TerminalPage() {
         </Card>
       )}
       {acct && acct.env === "live" && acct.ipLocked === false && (
-        <Card className="flex items-center gap-2 border-red-500/50 bg-red-500/5 p-3 text-xs text-red-400" data-testid="bar-unlocked-key">
+        <Card className="flex items-center gap-2 border-loss/50 bg-loss/5 p-3 text-xs text-loss" data-testid="bar-unlocked-key">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>
             This live trading key is <b>not locked to an IP</b>. Anyone who obtains it can trade this account from anywhere.
@@ -156,7 +156,7 @@ function EnvBadge({ env }: { env: "live" | "testnet" }) {
   return (
     <span
       className={`rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
-        env === "testnet" ? "bg-amber-500/15 text-amber-500" : "bg-red-500/15 text-red-400"
+        env === "testnet" ? "bg-amber-500/15 text-amber-500" : "bg-loss/15 text-loss"
       }`}
       data-testid="badge-terminal-env"
     >
@@ -506,7 +506,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             {last != null && (
               <span className={`flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums ${tk?.changePct != null ? (up ? UP : DOWN) : ""}`} data-testid="text-terminal-last">
                 {num(last)}
-                <span className={`inline-block h-1.5 w-1.5 rounded-full ${tapeLive ? "animate-pulse bg-[#0ECB81]" : "bg-muted-foreground/40"}`} aria-label={tapeLive ? "live" : "polling"} />
+                <span className={`inline-block h-1.5 w-1.5 rounded-full ${tapeLive ? "animate-pulse bg-gain" : "bg-muted-foreground/40"}`} aria-label={tapeLive ? "live" : "polling"} />
               </span>
             )}
             {tk && (
@@ -542,7 +542,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               {live && (
                 <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">
                   Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}
-                  {live.ref.unprotected && live.t.status === "open" && <span className="ml-2 font-semibold text-[#F6465D]">No stop is resting on this position.</span>}
+                  {live.ref.unprotected && live.t.status === "open" && <span className="ml-2 font-semibold text-loss">No stop is resting on this position.</span>}
                 </p>
               )}
               {candlesQ.isError && (
@@ -679,11 +679,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 )}
 
                 <div className="grid grid-cols-2 gap-2 pt-1">
-                  <Button className={`h-10 bg-[#0ECB81] text-sm font-semibold text-white hover:bg-[#2EBD85] disabled:opacity-40 ${sizedLong && sizedLong.problems.length === 0 ? "" : ""}`} disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedLong || sizedLong.problems.length > 0} onClick={() => arm("long")} data-testid="button-terminal-long">
+                  <Button className={`h-10 bg-gain text-sm font-semibold text-black hover:bg-gain/85 disabled:opacity-40 ${sizedLong && sizedLong.problems.length === 0 ? "" : ""}`} disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedLong || sizedLong.problems.length > 0} onClick={() => arm("long")} data-testid="button-terminal-long">
                     {send.isPending && side === "long" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Buy / Long
                   </Button>
-                  <Button className="h-10 bg-[#F6465D] text-sm font-semibold text-white hover:bg-[#FF707E] disabled:opacity-40" disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedShort || sizedShort.problems.length > 0} onClick={() => arm("short")} data-testid="button-terminal-short">
+                  <Button className="h-10 bg-loss text-sm font-semibold text-white hover:bg-loss/85 disabled:opacity-40" disabled={!rule || !hedge || send.isPending || !(live ? ticketToo : true) || !sizedShort || sizedShort.problems.length > 0} onClick={() => arm("short")} data-testid="button-terminal-short">
                     {send.isPending && side === "short" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                     Sell / Short
                   </Button>
@@ -728,12 +728,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           {plan && sized && (
             <ul className="space-y-1 font-mono text-xs">
               <li>
-                <b className={side === "long" ? "text-emerald-400" : "text-red-400"}>{side.toUpperCase()}</b> {symbol} · {sized.qty} {rule?.baseAsset} · {leverage}×
+                <b className={side === "long" ? "text-gain" : "text-loss"}>{side.toUpperCase()}</b> {symbol} · {sized.qty} {rule?.baseAsset} · {leverage}×
               </li>
               <li>entry {entryType === "market" ? "at market" : `limit ${num(plan.entryPrice)}`}</li>
-              <li className="text-red-400">stop {num(plan.stop)} · first on the book</li>
+              <li className="text-loss">stop {num(plan.stop)} · first on the book</li>
               {plan.targets.map((t, i) => (
-                <li key={i} className="text-emerald-400">
+                <li key={i} className="text-gain">
                   target {plan.targets.length > 1 ? i + 1 : ""} {num(t)}
                 </li>
               ))}
@@ -744,7 +744,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           )}
           {env === "live" && (
             <label className="block space-y-1 pt-1">
-              <span className="block text-[11px] uppercase tracking-wider text-red-400">Real money — type SEND to confirm</span>
+              <span className="block text-[11px] uppercase tracking-wider text-loss">Real money — type SEND to confirm</span>
               <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus spellCheck={false} autoComplete="off" className="h-8 font-mono text-sm uppercase" data-testid="input-terminal-type-send" />
             </label>
           )}
@@ -752,7 +752,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             <Button variant="ghost" size="sm" onClick={() => { setConfirm(false); setTyped(""); }} data-testid="button-terminal-confirm-no">
               Not yet
             </Button>
-            <Button size="sm" className={`text-white ${side === "long" ? "bg-[#0ECB81] hover:bg-[#2EBD85]" : "bg-[#F6465D] hover:bg-[#FF707E]"}`} onClick={() => void doSend()} disabled={send.isPending || !armedToSend} data-testid="button-terminal-confirm-yes">
+            <Button size="sm" className={side === "long" ? "bg-gain text-black hover:bg-gain/85" : "bg-loss text-white hover:bg-loss/85"} onClick={() => void doSend()} disabled={send.isPending || !armedToSend} data-testid="button-terminal-confirm-yes">
               {send.isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
               Send
             </Button>
@@ -772,7 +772,7 @@ function AlertsBell() {
     <Button
       size="sm"
       variant="ghost"
-      className={`h-8 px-2 text-[12px] ${on ? "text-emerald-400" : "text-muted-foreground"}`}
+      className={`h-8 px-2 text-[12px] ${on ? "text-gain" : "text-muted-foreground"}`}
       title={on ? "Desktop alerts on: you are told when an original stop or target is hit." : state === "denied" ? "Desktop alerts are blocked in this browser's site settings." : "Turn on desktop alerts for original stop/target hits"}
       disabled={state === "denied"}
       onClick={() => {
@@ -876,8 +876,8 @@ function ManagePanel({
   const digits = rule ? Math.max(0, Math.round(-Math.log10(rule.tickSize))) : 2;
   const fmt = (v: number) => v.toFixed(digits);
 
-  const tone = (v: number | null | undefined) => (v == null ? "" : v >= 0 ? "text-emerald-400" : "text-red-400");
-  const sideCls = long ? "bg-emerald-500/15 text-emerald-400" : "bg-red-500/15 text-red-400";
+  const tone = (v: number | null | undefined) => (v == null ? "" : v >= 0 ? "text-gain" : "text-loss");
+  const sideCls = long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss";
 
   return (
     <Card className="overflow-hidden border-card-border bg-card" data-testid="card-terminal-manage">
@@ -944,13 +944,13 @@ function ManagePanel({
         {/* ---- protection ---- */}
         <section className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <SectionLabel tone={currentStop == null && !waiting ? "text-red-400" : undefined}>
+            <SectionLabel tone={currentStop == null && !waiting ? "text-loss" : undefined}>
               Stop{currentStop == null ? (waiting ? " · on fill" : " · none resting") : br.stop ? "" : " · on fill"}
             </SectionLabel>
             {!resting && pos && rNow != null && <span className="font-mono text-[11px] text-muted-foreground">{rNow >= 0 ? "+" : ""}{rNow.toFixed(2)}R now</span>}
           </div>
           <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
-            <Input value={stopIn} onChange={(e) => setStopIn(e.target.value)} inputMode="decimal" placeholder="stop price" className={`h-8 font-mono text-sm ${currentStop == null && !waiting ? "border-red-500/50" : ""}`} data-testid="input-manage-stop" />
+            <Input value={stopIn} onChange={(e) => setStopIn(e.target.value)} inputMode="decimal" placeholder="stop price" className={`h-8 font-mono text-sm ${currentStop == null && !waiting ? "border-loss/50" : ""}`} data-testid="input-manage-stop" />
             <Button size="sm" variant="outline" className={CHIP} disabled={busy || numOrNull(stopIn) == null || numOrNull(stopIn) === currentStop}
               onClick={() => run("Stop set", move.mutateAsync({ tradeId: t.id, kind: "stop", price: numOrNull(stopIn)! }), `${ref.symbol} stop ${stopIn}.`)} data-testid="button-manage-set-stop">
               {currentStop == null ? "Place" : "Set"}
@@ -1014,9 +1014,9 @@ function ManagePanel({
                 <ul className="space-y-0.5 font-mono text-[11px] text-muted-foreground" data-testid="list-manage-takes">
                   {br.targets.filter((o) => !o.closePosition).map((o) => (
                     <li key={o.orderId} className="flex items-center gap-2">
-                      <span className="h-1 w-1 rounded-full bg-emerald-400" />
+                      <span className="h-1 w-1 rounded-full bg-gain" />
                       <span>take {num(o.origQty)} at {num(o.stopPrice ?? 0)}</span>
-                      <button type="button" className="inline-flex items-center text-muted-foreground transition-colors hover:text-red-400" disabled={cancelOrder.isPending} title="Cancel this take"
+                      <button type="button" className="inline-flex items-center text-muted-foreground transition-colors hover:text-loss" disabled={cancelOrder.isPending} title="Cancel this take"
                         onClick={() => run("Take cancelled", cancelOrder.mutateAsync({ account, symbol: ref.symbol, orderId: o.orderId }), "Off the book.")} data-testid={`button-manage-cancel-take-${o.orderId}`}>
                         <X className="h-3 w-3" />
                       </button>
@@ -1048,7 +1048,7 @@ function ManagePanel({
             </section>
 
             <div className="grid grid-cols-[1fr_auto] gap-2 pt-1">
-              <Button variant="outline" className="h-9 border-red-500/40 text-xs font-semibold text-red-400 hover:bg-red-500/10 hover:text-red-300" disabled={busy || !pos}
+              <Button variant="outline" className="h-9 border-loss/40 text-xs font-semibold text-loss hover:bg-loss/10 hover:text-loss" disabled={busy || !pos}
                 onClick={() => arm.press("close", () => run("Closed at market", close.mutateAsync(t.id), "The position is flat and the brackets are off."))} data-testid="button-manage-close">
                 {arm.armed === "close" ? `Close ${fmt(held)} ${rule?.baseAsset ?? ""} at market? Press again` : "Close at market"}
               </Button>
@@ -1062,7 +1062,7 @@ function ManagePanel({
         {mineLog.length > 0 && (
           <ul className="space-y-0.5 border-t border-border/60 pt-2 font-mono text-[11px]" data-testid="list-manage-log">
             {mineLog.map((l) => (
-              <li key={l.id} className={`flex gap-2 truncate ${l.ok ? "text-muted-foreground/80" : "text-red-400"}`} title={l.response ?? ""}>
+              <li key={l.id} className={`flex gap-2 truncate ${l.ok ? "text-muted-foreground/80" : "text-loss"}`} title={l.response ?? ""}>
                 <span className="shrink-0 tabular-nums">{new Date(l.at).toLocaleTimeString(undefined, { hour: "2-digit", hourCycle: "h23", minute: "2-digit", second: "2-digit" })}</span>
                 <span className="truncate">{l.action} {l.ok ? "" : `— ${(l.response ?? "").slice(0, 80)}`}</span>
               </li>
@@ -1078,7 +1078,7 @@ function ManagePanel({
 // Taller under the sm breakpoint: these send orders, and a thumb needs more than 28px to hit the right one.
 const CHIP = "h-9 sm:h-7 rounded-md border-border/60 bg-secondary/30 px-2.5 font-mono text-[12px] hover:bg-secondary/70 disabled:opacity-40";
 /** The look of a button that has been pressed once and will act on the second press. */
-const ARMED = "border-red-500/70 bg-red-500/15 text-red-300 hover:bg-red-500/25";
+const ARMED = "border-loss/70 bg-loss/15 text-loss hover:bg-loss/25";
 
 /**
  * Two presses for anything that sends a market order.
@@ -1119,7 +1119,7 @@ function PlanWatchLine({ t, ref_, mark }: { t: TradeWithTags; ref_: NonNullable<
   if (plan.verdict) {
     const stop = plan.verdict === "stop_first";
     return (
-      <p className={`mt-1 text-[12px] font-medium ${stop ? "text-red-400" : "text-emerald-400"}`} data-testid="text-manage-plan-hit">
+      <p className={`mt-1 text-[12px] font-medium ${stop ? "text-loss" : "text-gain"}`} data-testid="text-manage-plan-hit">
         Original {stop ? "stop" : "target"} hit{plan.at ? ` at ${hhmm(plan.at)}` : ""} — set and forget {plan.planR != null ? fmtR(plan.planR) : ""}
         {nowR != null && <span className="text-muted-foreground">; you are at {fmtR(nowR)}</span>}
       </p>
@@ -1148,8 +1148,8 @@ function bracketsOf(ref: { tag: string; stopOrderId?: number | null; targetOrder
 
 /* ------------------------------ the bottom panel ------------------------------ */
 
-const UP = "text-[#0ECB81]";
-const DOWN = "text-[#F6465D]";
+const UP = "text-gain";
+const DOWN = "text-loss";
 
 function Tick({ k, v, tone = "" }: { k: string; v: string; tone?: string }) {
   return (
@@ -1286,7 +1286,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
               <td className={TD}>
                 <div className="flex items-center gap-2">
                   <span className="font-sans text-[12px] font-semibold">{ref.symbol}</span>
-                  <span className={`rounded px-1 py-px text-[11px] font-semibold ${long ? "bg-[#0ECB81]/15 text-[#0ECB81]" : "bg-[#F6465D]/15 text-[#F6465D]"}`}>{long ? "Long" : "Short"} {ref.leverage}x</span>
+                  <span className={`rounded px-1 py-px text-[11px] font-semibold ${long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}>{long ? "Long" : "Short"} {ref.leverage}x</span>
                   {t.status === "pending" && <span className="rounded bg-secondary px-1 py-px text-[11px] uppercase tracking-wider text-muted-foreground">resting</span>}
                 </div>
               </td>
@@ -1449,7 +1449,7 @@ function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[];
                 <td className={`${TD} text-right`}>
                   <button
                     type="button"
-                    className="text-muted-foreground transition-colors hover:text-[#F6465D] disabled:opacity-50"
+                    className="text-muted-foreground transition-colors hover:text-loss disabled:opacity-50"
                     disabled={cancel.isPending}
                     title="Cancel this order"
                     onClick={() =>

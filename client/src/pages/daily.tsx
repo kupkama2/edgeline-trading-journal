@@ -286,7 +286,7 @@ export default function Daily() {
                       <span
                         className={`ml-auto font-mono text-sm font-bold ${
                           m.tone === "good"
-                            ? "text-emerald-400"
+                            ? "text-gain"
                             : m.tone === "bad"
                               ? "text-loss"
                               : "text-foreground"
@@ -379,9 +379,9 @@ export default function Daily() {
                           <span
                             className={`font-mono text-[11px] leading-tight ${
                               m.tone === "good"
-                                ? "text-emerald-500"
+                                ? "text-gain"
                                 : m.tone === "bad"
-                                  ? "text-red-500"
+                                  ? "text-loss"
                                   : "text-muted-foreground"
                             }`}
                           >
@@ -424,7 +424,7 @@ export default function Daily() {
                   ) : dirty ? (
                     "typing…"
                   ) : (noteByDay.get(selected) ?? null) ? (
-                    <Check className="h-3 w-3 text-emerald-500" />
+                    <Check className="h-3 w-3 text-gain" />
                   ) : null}
                 </span>
                 <Button
@@ -469,9 +469,9 @@ export default function Daily() {
                     variant="secondary"
                     className={`font-mono ${
                       summary.totalPnL > 0
-                        ? "text-emerald-500"
+                        ? "text-gain"
                         : summary.totalPnL < 0
-                          ? "text-red-500"
+                          ? "text-loss"
                           : ""
                     }`}
                     data-testid="badge-day-pnl"
@@ -502,9 +502,9 @@ export default function Daily() {
                       data-testid={`row-day-trade-${t.id}`}
                     >
                       {t.direction === "long" ? (
-                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                        <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" />
                       ) : (
-                        <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-red-500" />
+                        <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />
                       )}
                       <span className="font-mono text-[12px] font-semibold">{t.symbol}</span>
                       <span className="font-mono text-[11px] text-muted-foreground">
@@ -516,9 +516,9 @@ export default function Daily() {
                             <span
                               className={
                                 m.actualR > 0
-                                  ? "text-emerald-500"
+                                  ? "text-gain"
                                   : m.actualR < 0
-                                    ? "text-red-500"
+                                    ? "text-loss"
                                     : ""
                               }
                             >

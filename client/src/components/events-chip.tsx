@@ -149,7 +149,7 @@ export function EventsChip() {
                 {list.map((e) => (
                   <li key={e.id} className="flex items-baseline gap-2">
                     <span className="w-10 shrink-0 font-mono text-muted-foreground">{e.kind === "earnings" && e.session !== "unknown" ? (e.session === "before-open" ? "pre" : "post") : hm(e.at)}</span>
-                    <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${e.impact === "high" ? "bg-red-500" : "bg-amber-500"}`} />
+                    <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${e.impact === "high" ? "bg-loss" : "bg-amber-500"}`} />
                     <span className="min-w-0">
                       {e.kind === "earnings" ? <b>{e.tag}</b> : null} {e.kind === "earnings" ? e.title.replace(/ earnings$/, "") : e.title}
                       {e.forecast && <span className="ml-1 text-muted-foreground">f {e.forecast}{e.previous ? ` · p ${e.previous}` : ""}</span>}

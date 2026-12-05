@@ -171,7 +171,7 @@ export function CoachCard() {
                                   <span className="font-medium">{t.symbol}</span>{" "}
                                   <span
                                     className={
-                                      r != null && r < 0 ? "text-red-400" : "text-emerald-400"
+                                      r != null && r < 0 ? "text-loss" : "text-gain"
                                     }
                                   >
                                     {r != null ? fmtR(r) : "—"}

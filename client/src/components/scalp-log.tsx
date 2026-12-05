@@ -200,11 +200,11 @@ export function ScalpLog({
             <span className="text-muted-foreground">
               {totals.count} {totals.count === 1 ? "scalp" : "scalps"} today
             </span>
-            <span className={totals.pnl > 0 ? "text-emerald-400" : totals.pnl < 0 ? "text-loss" : ""}>
+            <span className={totals.pnl > 0 ? "text-gain" : totals.pnl < 0 ? "text-loss" : ""}>
               {fmtMoney(totals.pnl)}
             </span>
             {totals.measured > 0 && (
-              <span className={totals.r > 0 ? "text-emerald-400" : totals.r < 0 ? "text-loss" : ""}>
+              <span className={totals.r > 0 ? "text-gain" : totals.r < 0 ? "text-loss" : ""}>
                 {totals.r > 0 ? "+" : ""}
                 {totals.r.toFixed(2)}R
               </span>
@@ -322,7 +322,7 @@ function ScalpChip({ trade, onUndo }: { trade: TradeWithTags; onUndo: () => void
   return (
     <span
       className={`group flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
-        up ? "border-emerald-500/40 text-emerald-400" : "border-loss/40 text-loss"
+        up ? "border-gain/40 text-gain" : "border-loss/40 text-loss"
       }`}
       data-testid={`chip-scalp-${trade.id}`}
     >

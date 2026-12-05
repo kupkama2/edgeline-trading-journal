@@ -89,7 +89,7 @@ function NotesButton({ notes }: { notes: string }) {
           data-testid="chat-notes-input"
         />
         <div className="flex items-center justify-end gap-2">
-          {save.isSuccess && text.trim() === notes && <span className="text-[12px] text-emerald-400">Saved</span>}
+          {save.isSuccess && text.trim() === notes && <span className="text-[12px] text-gain">Saved</span>}
           <Button size="sm" className="h-7 text-[12px]" disabled={save.isPending || text.trim() === notes} onClick={() => save.mutate(text)} data-testid="chat-notes-save">
             Save
           </Button>
@@ -259,7 +259,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
             <Button
               size="sm"
               variant="ghost"
-              className="h-8 px-2 text-muted-foreground hover:text-red-400"
+              className="h-8 px-2 text-muted-foreground hover:text-loss"
               disabled={del.isPending || answering}
               onClick={() => {
                 if (!window.confirm("Delete this conversation?")) return;

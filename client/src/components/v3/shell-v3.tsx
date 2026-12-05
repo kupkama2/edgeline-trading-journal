@@ -119,7 +119,7 @@ export function StripFigures() {
         {b.unpriced > 0 && <span className="text-amber-500"> +{b.unpriced} no stop</span>}
       </span>
       <span>
-        <span className="text-muted-foreground">today</span> <span className={b.today.trades === 0 ? "text-muted-foreground" : b.today.r >= 0 ? "text-emerald-400" : "text-loss"}>{b.today.trades === 0 ? "no trades" : fmtR(b.today.r, 1)}</span>
+        <span className="text-muted-foreground">today</span> <span className={b.today.trades === 0 ? "text-muted-foreground" : b.today.r >= 0 ? "text-gain" : "text-loss"}>{b.today.trades === 0 ? "no trades" : fmtR(b.today.r, 1)}</span>
       </span>
     </span>
   );

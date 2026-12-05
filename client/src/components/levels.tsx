@@ -48,9 +48,9 @@ export const LEVEL: Record<
   { icon: typeof Target; text: string; dot: string; label: string }
 > = {
   entry: { icon: Crosshair, text: "text-foreground/70", dot: "bg-foreground/60", label: "Entry" },
-  stop: { icon: ShieldAlert, text: "text-red-400", dot: "bg-red-500", label: "Stop" },
-  target: { icon: Target, text: "text-emerald-400", dot: "bg-emerald-500", label: "Target" },
-  tp: { icon: Flag, text: "text-emerald-400/80", dot: "bg-emerald-500/70", label: "TP" },
+  stop: { icon: ShieldAlert, text: "text-loss", dot: "bg-loss", label: "Stop" },
+  target: { icon: Target, text: "text-gain", dot: "bg-gain", label: "Target" },
+  tp: { icon: Flag, text: "text-gain/80", dot: "bg-gain/70", label: "TP" },
   exit: { icon: LogOut, text: "text-sky-400", dot: "bg-sky-400", label: "Exit" },
   /*
    * The four facts share the decisions' colours — adverse is red, favourable
@@ -58,18 +58,18 @@ export const LEVEL: Record<
    * question in the same units. What separates them is the arrow: a decision
    * is a line you drew, an excursion is a distance price covered.
    */
-  mae: { icon: ArrowDownRight, text: "text-red-400/90", dot: "bg-red-400/80", label: "Worst held" },
-  mfe: { icon: ArrowUpRight, text: "text-emerald-400/90", dot: "bg-emerald-400/80", label: "Best held" },
+  mae: { icon: ArrowDownRight, text: "text-loss/90", dot: "bg-loss/80", label: "Worst held" },
+  mfe: { icon: ArrowUpRight, text: "text-gain/90", dot: "bg-gain/80", label: "Best held" },
   ranAfter: {
     icon: ArrowUpRight,
-    text: "text-emerald-400/70",
-    dot: "bg-emerald-400/60",
+    text: "text-gain/70",
+    dot: "bg-gain/60",
     label: "Ran on to",
   },
   fellAfter: {
     icon: ArrowDownRight,
-    text: "text-red-400/70",
-    dot: "bg-red-400/60",
+    text: "text-loss/70",
+    dot: "bg-loss/60",
     label: "Fell to",
   },
 };
@@ -216,8 +216,8 @@ export function LevelLadder({
     <div className={`space-y-2 ${className}`} data-testid="level-ladder">
       <div className="relative h-6">
         <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-border" />
-        {ok(stop) && leg(stop, "bg-red-500/50")}
-        {ok(target) && leg(target, "bg-emerald-500/50")}
+        {ok(stop) && leg(stop, "bg-loss/50")}
+        {ok(target) && leg(target, "bg-gain/50")}
         {marks.map((m) => (
           <div
             key={`${m.kind}-${m.price}`}

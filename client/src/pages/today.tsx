@@ -33,7 +33,7 @@ const PlanChart = lazy(() => import("@/components/plan-chart"));
  */
 const localDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA");
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const tone = (r: number | null | undefined) => (r == null || r === 0 ? "text-muted-foreground" : r > 0 ? "text-emerald-400" : "text-loss");
+const tone = (r: number | null | undefined) => (r == null || r === 0 ? "text-muted-foreground" : r > 0 ? "text-gain" : "text-loss");
 /** A size of risk, not a result: no sign. */
 const risk = (r: number) => `${r.toFixed(1)}R`;
 /** A closed trade's day: today, a weekday within the week, a date before that. */
@@ -65,8 +65,8 @@ function StandingBar({ t }: { t: OpenLine }) {
       <span className="relative block h-2 rounded-full bg-secondary">
         {bar.entry != null && <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
         {bar.entry != null && <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />}
-        <span className={`absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm ${(t.openR ?? 0) >= 0 ? "bg-emerald-400" : "bg-loss"}`} style={{ left: pct(bar.price) }} />
-        <span className="absolute -top-1 right-0 h-4 w-0.5 bg-emerald-400" />
+        <span className={`absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm ${(t.openR ?? 0) >= 0 ? "bg-gain" : "bg-loss"}`} style={{ left: pct(bar.price) }} />
+        <span className="absolute -top-1 right-0 h-4 w-0.5 bg-gain" />
       </span>
       <span className="relative mt-1 block h-4 text-[11px] text-muted-foreground">
         <span className="absolute left-0">stop</span>
@@ -141,7 +141,7 @@ function Round({ day }: { day: string }) {
     <Card className="space-y-2.5 border-card-border bg-card p-4" data-testid="today-round">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <H2>Daily round · once a day</H2>
-        <span className={`text-[12px] ${left ? "text-amber-500" : "text-emerald-400"}`}>{left ? `${left} of ${STOPS.length} left today` : "Done for today"}</span>
+        <span className={`text-[12px] ${left ? "text-amber-500" : "text-gain"}`}>{left ? `${left} of ${STOPS.length} left today` : "Done for today"}</span>
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {STOPS.map((s) => {
@@ -152,7 +152,7 @@ function Round({ day }: { day: string }) {
                 <span className="block text-sm font-semibold">{s.name}</span>
                 <span className="block truncate text-[12px] text-muted-foreground">{s.id === "following" && fresh > 0 ? `${fresh} position ${fresh === 1 ? "change" : "changes"} in the last 3 days` : s.line}</span>
               </span>
-              <span className={`text-[12px] ${done ? "text-emerald-400" : "text-amber-500"}`}>{done ? "seen" : "to look"}</span>
+              <span className={`text-[12px] ${done ? "text-gain" : "text-amber-500"}`}>{done ? "seen" : "to look"}</span>
               <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             </Link>
           );
@@ -299,7 +299,7 @@ export default function TodayPage() {
         <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-needs">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <H2>Needs you · one list, in order</H2>
-            {needs.length === 0 && <span className="text-[11px] text-emerald-400">Nothing is waiting</span>}
+            {needs.length === 0 && <span className="text-[11px] text-gain">Nothing is waiting</span>}
           </div>
           {needs.length > 0 && (
             <ul className="space-y-1.5">
