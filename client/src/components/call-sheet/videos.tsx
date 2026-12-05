@@ -3,7 +3,8 @@ import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { saveCallDoc, type CallSheet } from "@/lib/call-sheet";
 import { sortedVideos, videoCall, videoStatus, type VideoDoc } from "@shared/call-sheet-stats";
-import type { CallCtx, CallDoc } from "@shared/call-sheet-view";
+import { coachIds, coachName, type CallCtx, type CallDoc } from "@shared/call-sheet-view";
+import { WATCH_TIERS, type VideoRule, type WatchTier } from "@shared/call-sheet-intake";
 import { BiasBadge, CoachTag, fmtCallTime, miniButton, safeLink } from "./record-bits";
 
 export interface SectionProps {
@@ -21,6 +22,95 @@ const Ext = ({ href, children }: { href: string; children: React.ReactNode }) =>
   </a>
 );
 const Label = ({ children }: { children: React.ReactNode }) => <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</span>;
+
+const TIER_TEXT: Record<string, string> = { watch: "font-medium text-gain", log: "text-foreground", skim: "", skip: "text-muted-foreground line-through" };
+const field = "h-7 rounded-md border border-border bg-background px-2 text-xs";
+
+/**
+ * meta/videoRules: which videos to watch, log, skim or skip, by presenter and
+ * words in the title. The first rule that fits decides; a video no rule fits
+ * goes by the coach's tier. Applied as each new video comes in.
+ */
+function VideoRules({ ctx, rules }: { ctx: CallCtx; rules: VideoRule[] }) {
+  const coaches = coachIds(ctx);
+  const [coach, setCoach] = useState(coaches[0] ?? "");
+  const [match, setMatch] = useState("");
+  const [tier, setTier] = useState<WatchTier>("watch");
+  const [error, setError] = useState(false);
+  const save = (next: VideoRule[]) => {
+    setError(false);
+    saveCallDoc("meta", "videoRules", { rules: next, updatedAt: new Date().toISOString() }).catch(() => setError(true));
+  };
+  const move = (i: number, d: -1 | 1) => {
+    const next = rules.slice();
+    const j = i + d;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j], next[i]];
+    save(next);
+  };
+  return (
+    <Card className="p-4" data-testid="card-video-rules">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold">Video rules</h2>
+        <p className="text-xs text-muted-foreground">first match wins · no match {"->"} coach tier (main: skim, muted: skip, rest: log)</p>
+      </div>
+      {rules.length ? (
+        <div className="mb-3">
+          {rules.map((r, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border py-1.5 text-xs first:border-t-0" data-testid={`row-video-rule-${i}`}>
+              <span className="w-5 tabular-nums text-muted-foreground">{i + 1}</span>
+              <span className="min-w-[8rem] font-medium">{coachName(ctx, r.coach)}</span>
+              <span className="min-w-[10rem] flex-1 text-muted-foreground">{r.titleMatch?.trim() && r.titleMatch.trim() !== "*" ? `title has "${r.titleMatch}"` : "every video"}</span>
+              <span className={`w-12 ${TIER_TEXT[r.tier] ?? ""}`}>{r.tier}</span>
+              <span className="flex gap-1">
+                <button type="button" className={miniButton} onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up">
+                  <ChevronUp className="h-3 w-3" />
+                </button>
+                <button type="button" className={miniButton} onClick={() => move(i, 1)} disabled={i === rules.length - 1} aria-label="Move down">
+                  <ChevronDown className="h-3 w-3" />
+                </button>
+                <button type="button" className={miniButton} onClick={() => save(rules.filter((_, n) => n !== i))} data-testid={`button-video-rule-remove-${i}`}>
+                  Remove
+                </button>
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="mb-3 text-xs text-muted-foreground">No rules yet. Every video goes by its coach's tier.</p>
+      )}
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!coach) return;
+          save([...rules, { coach, ...(match.trim() ? { titleMatch: match.trim() } : {}), tier }]);
+          setMatch("");
+        }}
+      >
+        <select className={field} value={coach} onChange={(e) => setCoach(e.target.value)} aria-label="Coach" data-testid="select-video-rule-coach">
+          {coaches.map((id) => (
+            <option key={id} value={id}>
+              {coachName(ctx, id)}
+            </option>
+          ))}
+        </select>
+        <input className={`${field} w-44`} value={match} onChange={(e) => setMatch(e.target.value)} placeholder="title has (empty: all)" aria-label="Words in the title" data-testid="input-video-rule-match" />
+        <select className={field} value={tier} onChange={(e) => setTier(e.target.value as WatchTier)} aria-label="Tier" data-testid="select-video-rule-tier">
+          {WATCH_TIERS.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="h-7 rounded-md border border-border px-2.5 text-xs font-medium hover:bg-secondary" data-testid="button-video-rule-add">
+          Add rule
+        </button>
+        {error && <span className="text-[11px] text-loss">Couldn't save the rules. Try again.</span>}
+      </form>
+    </Card>
+  );
+}
 
 /** What was read out of a video: the summary, the signals, and the stored call it became. */
 function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: SectionProps["go"] }) {
@@ -125,6 +215,14 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
       .catch(() => setError(true))
       .finally(() => setBusy(false));
   };
+  const deep = () => {
+    if (busy) return;
+    setBusy(true);
+    setError(false);
+    saveCallDoc("videos", v.id, { watchTier: "watch", deepRead: { state: "queued", askedAt: new Date().toISOString() } }, true)
+      .catch(() => setError(true))
+      .finally(() => setBusy(false));
+  };
   const Btn = ({ s, label, kind }: { s: string; label: string; kind?: "yes" | "no" }) => (
     <button
       type="button"
@@ -157,10 +255,21 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
             {edit && <Ext href={edit}>Edited version</Ext>}
             {url && <Ext href={url}>{edit ? "Live stream" : yt ? "Watch on YouTube" : "Open in Discord"}</Ext>}
             {yt && discord && <Ext href={discord}>Discord post</Ext>}
+            {v.watchTier && (
+              <span title={v.matchedRule != null ? `Set by rule ${v.matchedRule + 1} in Video rules` : "Set by the coach's tier"}>
+                tier <span className={TIER_TEXT[v.watchTier] ?? ""}>{v.watchTier}</span>
+              </span>
+            )}
+            {v.deepRead?.state && v.deepRead.state !== "none" && <span>full read {v.deepRead.state}</span>}
           </div>
           {v.note && <p className="mt-1 text-xs text-muted-foreground">{v.note}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {v.watchTier !== "watch" && (
+            <button type="button" disabled={busy} onClick={deep} className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-50" data-testid={`button-video-deep-${v.id}`} title="Move it to watch and queue a full read of the transcript">
+              Read in depth
+            </button>
+          )}
           {st === "new" ? (
             <>
               <Btn s="queue" label="Want to watch" kind="yes" />
@@ -188,11 +297,15 @@ export default function VideosSection({ sheet, go }: SectionProps) {
   const all = useMemo(() => sortedVideos((sheet.data?.videos ?? []) as VideoDoc[], ctx), [sheet.data?.videos, ctx]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [folds, setFolds] = useState<{ watched: boolean; skip: boolean }>({ watched: false, skip: false });
+  const rules = ((sheet.data?.meta.videoRules as { rules?: VideoRule[] } | undefined)?.rules ?? []) as VideoRule[];
   if (!all.length)
     return (
-      <div className="py-16 text-center">
-        <h2 className="text-base font-medium">No videos yet</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Videos and stream links the coaches post show up here after the next check.</p>
+      <div className="space-y-4">
+        <div className="py-16 text-center">
+          <h2 className="text-base font-medium">No videos yet</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Videos and stream links the coaches post show up here after the next check.</p>
+        </div>
+        <VideoRules ctx={ctx} rules={rules} />
       </div>
     );
   const by = (s: string) => all.filter((v) => videoStatus(v) === s);
@@ -223,6 +336,7 @@ export default function VideosSection({ sheet, go }: SectionProps) {
       {section("queue", "My watch list", `${queue.length} to watch`, queue, "Nothing on your list.")}
       {fold("watched", "Watched", by("watched"))}
       {fold("skip", "Skipped", by("skip"))}
+      <VideoRules ctx={ctx} rules={rules} />
     </div>
   );
 }

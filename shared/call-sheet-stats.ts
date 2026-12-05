@@ -221,6 +221,12 @@ export interface VideoDoc {
   date?: string;
   at?: string;
   status?: string;
+  /** Set at intake from meta/videoRules: watch, log, skim or skip. */
+  watchTier?: string;
+  /** Which rule set it (its place in the list), null when the coach's tier did. */
+  matchedRule?: number | null;
+  /** The full read of the transcript: queued for the ones to watch, or asked for by hand. */
+  deepRead?: { state?: string; askedAt?: string };
   note?: string;
   tldr?: string;
   verdict?: string;
@@ -230,11 +236,14 @@ export interface VideoDoc {
   [k: string]: unknown;
 }
 export const videoStatus = (v: Pick<VideoDoc, "status">): "new" | "queue" | "watched" | "skip" => (v.status === "queue" || v.status === "watched" || v.status === "skip" ? v.status : "new");
-/** The videos in view: first-tier coaches first, then newest first. */
+/** A video's watch tier rank: watch first, skip last; a video from before tiers ranks as logged. */
+const TIER_RANK: Record<string, number> = { watch: 0, log: 1, skim: 2, skip: 3 };
+const tierRank = (v: VideoDoc): number => TIER_RANK[String(v.watchTier)] ?? 1;
+/** The videos in view: the ones to watch first, then first-tier coaches, then newest first. */
 export function sortedVideos<V extends VideoDoc>(videos: V[], ctx: Pick<CallCtx, "hidden" | "tiers">): V[] {
   return videos
     .filter((v) => !isHidden(ctx, v.source ?? ""))
-    .sort((a, b) => Number(isT1(ctx, b.source ?? "")) - Number(isT1(ctx, a.source ?? "")) || String(b.at).localeCompare(String(a.at)));
+    .sort((a, b) => tierRank(a) - tierRank(b) || Number(isT1(ctx, b.source ?? "")) - Number(isT1(ctx, a.source ?? "")) || String(b.at).localeCompare(String(a.at)));
 }
 /** The stored call a video is the source of: by its link, or the coach's only video call of that day. */
 export function videoCall(v: VideoDoc, calls: CallDoc[], videos: VideoDoc[]): CallDoc | null {
