@@ -712,6 +712,13 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     const tookMs = nowFn() - t0;
     const errors = flagged.filter((r) => r.error).length;
     const id = await screenerStore.saveRun({ at, tookMs, body: JSON.stringify({ barsTo, fullReads, breadth, btc: btcMove, flowStatus: flowPass.status, liqStatus: liqPass.status, spotStatus: spotPass.status, anomalies, rows: flagged }), errors, universe: flagged.length, settings: JSON.stringify(settings) });
+    // The coins strongest against BTC, for the TradingView task's RS watchlist. A failure here never fails the run.
+    await import("./storage")
+      .then(async ({ callSheetStore }) => {
+        const { rsWatchlist } = await import("@shared/rs-watchlist");
+        await callSheetStore.set("meta", "rsWatchlist", JSON.stringify(rsWatchlist(flagged, new Date(at).toISOString())), new Date().toISOString());
+      })
+      .catch((err) => console.error(`[screener] rs watchlist: ${String(err?.message ?? err)}`));
     // The whole snapshot is kept — every perp, filtered or not — so OI history exists before a coin crosses the volume line. After the run, so a failed one leaves none.
     await screenerStore.saveSnapshot(
       at,
