@@ -27,6 +27,8 @@ export const intakePostSchema = z.object({
   imageUrls: z.array(z.string().max(2_000)).max(20).default([]),
   /** The channel's name, where the poster knows it: a hint when the channel is not in the map yet. */
   channelName: z.string().max(200).optional(),
+  /** The message's own link, when the sender knows it (a Discord message link needs the server id, which a post does not carry). */
+  url: z.string().max(500).optional(),
 });
 export type IntakePost = z.infer<typeof intakePostSchema>;
 /** Several at once, for a backfill. */
@@ -219,7 +221,7 @@ const levelOut = z.object({ kind: z.enum(["support", "resistance", "target", "pi
 
 /** What the parser hands back for one post. */
 export const parsedPostSchema = z.object({
-  kind: z.enum(["call", "trade", "video", "noise"]),
+  kind: z.enum(["call", "trade", "video", "video-summary", "noise"]),
   confidence: z.number().min(0).max(1).default(0.5),
   coach: z.string().max(64).nullable().optional(),
   headline: z.string().max(300).optional(),
@@ -232,6 +234,8 @@ export const parsedPostSchema = z.object({
     .max(8)
     .default([]),
   video: z.object({ title: z.string().max(300), url: z.string().max(2_000).optional() }).optional(),
+  /** A channel's written summary of a stream: which show, the stream's link when the post gives it, and the summary itself. */
+  summary: z.object({ show: z.string().max(160).default(""), videoUrl: z.string().max(2_000).optional(), text: z.string().max(6_000) }).optional(),
 });
 export type ParsedPost = z.infer<typeof parsedPostSchema>;
 
@@ -270,9 +274,10 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const fresh = parsed.items.map((it) => {
       const instrument = it.instrument.toUpperCase();
       const prev = before.find((b) => b.instrument.toUpperCase() === instrument);
-      const levels = [...(prev?.levels ?? [])];
+      const levels: Record<string, unknown>[] = [...(prev?.levels ?? [])];
       const keys = new Set(levels.map(levelKey));
-      for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push(l);
+      // Levels a written summary gives are tagged with it, so the page and the tasks can tell them from the coach's own post.
+      for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push(parsed.kind === "video-summary" ? { ...l, note: l.note ?? "TZ summary", src: "summary" } : l);
       return { ...it, instrument, levels, at: post.postedAt, postId: postDocId(post) };
     });
     const keep = before.filter((it) => !fresh.some((f) => f.instrument === it.instrument.toUpperCase()));
@@ -306,4 +311,67 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     out.push({ op: "update", collection: "videos", id: yt ? `yt_${yt}` : `dc_${slug(post.messageId)}`, data: { source: coach, kind: yt ? "youtube" : "discord", title: parsed.video.title, url, date: day, at: post.postedAt, postId: postDocId(post) } });
   }
   return out;
+}
+
+/* ------------------------------ stream schedule ---------------------------- */
+
+/**
+ * meta/streamSchedule: the regular slots of a shared stream channel, so a
+ * video is given to the coach whose slot it fits, not the one its title
+ * names (two coaches both call theirs "Daily Update"). `overrides` move one
+ * day's slot. Times are local to `tz` (default Europe/Prague).
+ */
+export interface StreamSlot {
+  /** 1 = Monday ... 7 = Sunday. */
+  days: number[];
+  /** "HH:MM" local time. */
+  time: string;
+  show: string;
+  coach: string;
+  tier?: WatchTier;
+  /** False while the host is a guess: the video is filed but flagged. */
+  confirmed?: boolean;
+}
+export interface StreamSchedule {
+  tz?: string;
+  slots: StreamSlot[];
+  overrides?: { date: string; time: string; show?: string; coach: string; tier?: WatchTier }[];
+  /** How far from a slot a stream may start and still be that slot, in minutes (default 120). */
+  windowMin?: number;
+}
+
+/** A moment's local weekday (1-7), date and minutes in a time zone. */
+export function localParts(ms: number, tz = "Europe/Prague"): { day: number; date: string; min: number } {
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const day = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(String(p.weekday)) + 1;
+  return { day, date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+const hm = (t: string) => {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + (m || 0);
+};
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * The slot a stream that started at `at` fits: the nearest within the window
+ * on that weekday (a day's override replaces the regular slots of that show),
+ * a title naming the slot's show winning a tie. Null when nothing fits: the
+ * video is then flagged, never guessed.
+ */
+export function slotFor(at: string, title: string, schedule: StreamSchedule | null | undefined): (StreamSlot & { override?: boolean; offMin: number }) | null {
+  if (!schedule?.slots?.length && !schedule?.overrides?.length) return null;
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) return null;
+  const { day, date, min } = localParts(ms, schedule.tz);
+  const win = schedule.windowMin ?? 120;
+  const over = (schedule.overrides ?? []).filter((o) => o.date === date).map((o) => ({ days: [day], time: o.time, show: o.show ?? "", coach: o.coach, tier: o.tier, confirmed: true, override: true }));
+  const moved = new Set(over.map((o) => norm(o.show)).filter(Boolean));
+  const regular = (schedule.slots ?? []).filter((s) => s.days.includes(day) && !moved.has(norm(s.show)));
+  const t = norm(title);
+  const fits = [...over, ...regular]
+    .map((s) => ({ ...s, offMin: Math.abs(min - hm(s.time)) }))
+    .filter((s) => s.offMin <= win)
+    .sort((a, b) => Number(!!b.show && t.includes(norm(b.show))) - Number(!!a.show && t.includes(norm(a.show))) || a.offMin - b.offMin);
+  return fits[0] ?? null;
 }

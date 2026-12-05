@@ -7,6 +7,7 @@ import {
   parsedPostSchema,
   postDocId,
   silentChannels,
+  slotFor,
   videoTier,
   withHeartbeat,
   withTabBeat,
@@ -144,6 +145,35 @@ describe("what a read post writes", () => {
   });
 });
 
+describe("the stream schedule", () => {
+  // Made-up slots, Prague time: two coaches both call their show "Daily Update".
+  const schedule = {
+    slots: [
+      { days: [1, 3, 5], time: "10:00", show: "Daily Update", coach: "zz-alba" },
+      { days: [2, 4], time: "14:30", show: "Daily Update", coach: "zz-borek" },
+      { days: [2, 4], time: "09:30", show: "Market Update", coach: "zz-cyra" },
+      { days: [5], time: "15:00", show: "Live Trading", coach: "zz-alba", confirmed: false },
+    ],
+    overrides: [{ date: "2026-12-15", time: "13:30", show: "Daily Update", coach: "zz-borek" }],
+  };
+  it("gives a stream to the coach whose slot it fits, whatever the title says", () => {
+    // Monday 30 Nov 2026, 10:05 Prague (09:05 UTC): the Monday slot, though the title names nobody.
+    expect(slotFor("2026-11-30T09:05:00Z", "Daily Update BTC live", schedule)?.coach).toBe("zz-alba");
+    // Tuesday 1 Dec 14:11 Prague: the other coach's Daily Update.
+    expect(slotFor("2026-12-01T13:11:00Z", "Daily Update", schedule)?.coach).toBe("zz-borek");
+    // Tuesday 09:40: the morning slot, not the afternoon one.
+    expect(slotFor("2026-12-01T08:40:00Z", "BTC + Stock Market Update", schedule)?.coach).toBe("zz-cyra");
+  });
+  it("follows a day's moved slot, flags an unconfirmed host, and fits nothing outside the window", () => {
+    // Tuesday 15 Dec: the Daily Update moved to 13:30.
+    expect(slotFor("2026-12-15T12:35:00Z", "Daily Update", schedule)).toMatchObject({ coach: "zz-borek", override: true });
+    expect(slotFor("2026-12-04T14:05:00Z", "Live Trading", schedule)).toMatchObject({ coach: "zz-alba", confirmed: false });
+    expect(slotFor("2026-12-02T18:00:00Z", "Daily Update", schedule)).toBeNull();
+    expect(slotFor("2026-12-05T09:00:00Z", "Daily Update", schedule)).toBeNull();
+    expect(slotFor("2026-12-01T13:11:00Z", "x", null)).toBeNull();
+  });
+});
+
 describe.skipIf(!DB)("the intake door and the reader", () => {
   afterEach(() => {
     vi.doUnmock("@anthropic-ai/sdk");
@@ -239,6 +269,45 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
       delete process.env.CALL_SHEET_TOKEN;
       delete process.env.CALL_SHEET_PARSE;
       server.close();
+      await callSheetStore.clear();
+    }
+  });
+
+  it("puts a written summary on its stream's video beside Edgeline's own, and its levels into the coach's call", async () => {
+    vi.doMock("@anthropic-ai/sdk", () => ({
+      default: class {
+        messages = {
+          create: async () => ({
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: JSON.stringify({ kind: "video-summary", confidence: 0.9, coach: null, headline: "Daily Update summary", items: [{ instrument: "BTC", bias: "two-sided", context: "gap fill", levels: [{ kind: "support", label: "gap low", price: 59600, priceHigh: null }] }], trades: [], video: null, summary: { show: "Daily Update", videoUrl: null, text: "- BTC gap 59,600 to 60,500" } }) }],
+          }),
+        };
+      },
+    }));
+    const { initSchema, callSheetStore } = await import("../server/storage");
+    await initSchema();
+    await callSheetStore.clear();
+    const at = "2026-12-02T08:45:00Z";
+    await callSheetStore.set("meta", "channels", JSON.stringify({ channels: CHANNELS }), at);
+    await callSheetStore.set("meta", "sources", JSON.stringify({ sources: SOURCES }), at);
+    await callSheetStore.set("videos", "yt_abcdefghijk", JSON.stringify({ source: "zz-borek", title: "Daily Update 2 Dec", date: "2026-12-02", at, tldr: "our own read", status: "new" }), at);
+    const { ingestPost, parsePending } = await import("../server/call-sheet-intake");
+    const key = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    try {
+      await ingestPost(post({ channelId: "222", messageId: "s1", postedAt: "2026-12-02T10:01:00Z", text: "Daily Update 02-12 - Summary ...", url: "https://discord.com/channels/9/222/s1" }));
+      expect(await parsePending()).toBe(1);
+      const v = JSON.parse((await callSheetStore.get("videos", "yt_abcdefghijk"))!.body);
+      expect(v).toMatchObject({ tldr: "our own read", tzSummary: "- BTC gap 59,600 to 60,500", tzSummarySource: "TZ written summary", tzSummaryMsg: "s1", tzSummaryUrl: "https://discord.com/channels/9/222/s1" });
+      const call = JSON.parse((await callSheetStore.get("calls", "2026-12-02__zz-borek"))!.body);
+      expect(call.items[0]).toMatchObject({ instrument: "BTC", levels: [{ price: 59600, note: "TZ summary", src: "summary" }] });
+      // A second summary with no video to go on makes one from the summary.
+      await ingestPost(post({ channelId: "222", messageId: "s2", postedAt: "2026-12-03T10:01:00Z", text: "Another summary" }));
+      await parsePending();
+      expect(JSON.parse((await callSheetStore.get("videos", "vs_s2"))!.body)).toMatchObject({ kind: "summary", title: "Daily Update (written summary)", tzSummaryMsg: "s2" });
+    } finally {
+      if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = key;
       await callSheetStore.clear();
     }
   });

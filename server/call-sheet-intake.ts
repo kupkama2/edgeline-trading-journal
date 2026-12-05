@@ -23,6 +23,7 @@ import {
   parseYoutubeFeed,
   parsedPostSchema,
   postDocId,
+  slotFor,
   videoTier,
   withHeartbeat,
   withTabBeat,
@@ -36,6 +37,7 @@ import {
   type IntakePost,
   type ParsedPost,
   type StoredPost,
+  type StreamSchedule,
   type VideoRule,
 } from "@shared/call-sheet-intake";
 import type { CallWrite } from "@shared/call-sheet";
@@ -113,7 +115,8 @@ export function registerCallSheetIntake(app: Express): void {
 /* ---------------------------------- parser --------------------------------- */
 
 const PARSE_SYSTEM = `You read one post from a trading coach's channel and record what it says, as JSON in the given schema.
-- kind: "call" for a market view (bias, levels, a plan); "trade" for a position they entered, closed or plan with an entry; "video" for a link to a video or stream; "noise" for anything else (chat, memes, admin).
+- kind: "call" for a market view (bias, levels, a plan); "trade" for a position they entered, closed or plan with an entry; "video" for a link to a video or stream; "video-summary" for a written summary of a stream or video (several points about what was covered, often titled like "Daily Update 02-12 - Summary"); "noise" for anything else (chat, memes, admin, schedules).
+- summary (only for "video-summary"): show = the stream's name as the post gives it, videoUrl = the stream's link if the post has one, text = the summary in English, kept in its structure (one line per point, "- " bullets), every price exactly as written. Levels and bias it gives still go in items.
 - items: one per instrument with its bias, a short context in their words, and each level with a price as a number. Leave out levels with no number.
 - trades: side, status, and entry / stop / target only when given as numbers, else null. r only when the post states the result in R. A post that closes or updates one of the open trades listed below is that trade: same instrument and side, with the new status.
 - coach: the presenter's name when the post says who is speaking, else null.
@@ -124,7 +127,7 @@ const PARSE_SYSTEM = `You read one post from a trading coach's channel and recor
 const num = { type: ["number", "null"] };
 const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 const RECORD_SCHEMA = obj({
-  kind: { type: "string", enum: ["call", "trade", "video", "noise"] },
+  kind: { type: "string", enum: ["call", "trade", "video", "video-summary", "noise"] },
   confidence: { type: "number" },
   coach: { type: ["string", "null"] },
   headline: { type: "string" },
@@ -139,6 +142,7 @@ const RECORD_SCHEMA = obj({
   },
   trades: { type: "array", items: obj({ instrument: { type: "string" }, side: { type: "string", enum: ["long", "short"] }, status: { type: "string", enum: ["planned", "open", "win", "loss", "be", "closed"] }, entry: num, stop: num, target: num, r: num, note: { type: "string" } }) },
   video: { anyOf: [obj({ title: { type: "string" }, url: { type: "string" } }), { type: "null" }] },
+  summary: { anyOf: [obj({ show: { type: "string" }, videoUrl: { type: ["string", "null"] }, text: { type: "string" } }), { type: "null" }] },
 });
 /** Nulls out: the schema's "nothing here" becomes a missing field, as the rest of the Call Sheet expects. */
 const dropNulls = (v: unknown): unknown => (Array.isArray(v) ? v.map(dropNulls) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)])) : v);
@@ -209,10 +213,12 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
     const rules = (await meta<{ rules?: VideoRule[] }>("videoRules"))?.rules ?? [];
     const tiers = (await meta<{ tiers?: Record<string, string> }>("coachPrefs"))?.tiers ?? {};
     const trades = (await callSheetStore.list("trades")).map((d) => ({ ...(parse(d.body) as Record<string, unknown>), id: d.id }));
+    const videos = (await callSheetStore.list("videos")).map((d) => ({ ...(parse(d.body) as Record<string, unknown>), id: d.id }));
+    const schedule = await meta<StreamSchedule>("streamSchedule");
     const writes: CallWrite[] = [];
     for (const { id, post } of waiting) {
       spent.n++;
-      writes.push(...(await readOne(id, post, { channels, sources, rules, tiers, trades }, now)));
+      writes.push(...(await readOne(id, post, { channels, sources, rules, tiers, trades, videos, schedule }, now)));
     }
     // One write for the whole batch, so the page is told once, not once a post.
     if (writes.length) await applyCallWrites(writes, new Date(now).toISOString());
@@ -229,6 +235,8 @@ interface ReadCtx {
   rules: VideoRule[];
   tiers: Record<string, string>;
   trades: Record<string, unknown>[];
+  videos: Record<string, unknown>[];
+  schedule: StreamSchedule | null;
 }
 
 /** Read one post and say what it writes. A call merging into a day already holding writes from this batch is merged in place. */
@@ -262,14 +270,20 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
       return [];
     }
     const named = parsed.coach ? coachForPost({ channelId: "", author: parsed.coach, text: "" }, { "": { coaches: ctx.channels[post.channelId]?.coaches } }, ctx.sources) : null;
-    const coach = hint ?? named;
+    if (parsed.kind === "video-summary" && parsed.summary) return await fileSummary(id, post, parsed, hint ?? named, ctx, now, model, save);
+    // A stream posted in a channel several coaches share: the schedule's slot decides whose it is, not the title.
+    const shared = !ctx.channels[post.channelId]?.coach;
+    const slot = parsed.kind === "video" && shared ? slotFor(post.postedAt, parsed.video?.title ?? post.text, ctx.schedule) : null;
+    const coach = slot?.coach ?? hint ?? named;
     if (!coach) {
       await save({ status: "unassigned", parsedAt: now, model, coach: null, result: { kind: parsed.kind, confidence: parsed.confidence, writes: 0 } });
       return [];
     }
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
-    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach)).map((w) => withVideoTier(w, ctx.rules, ctx.tiers));
+    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach))
+      .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
+      .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
     // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
     if (writes.length) await applyCallWrites(writes.filter((w) => w.collection === "calls"), now);
     writes.filter((w) => w.collection === "trades").forEach((w) => {
@@ -288,6 +302,52 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
     return [];
   }
 }
+
+/**
+ * A channel's written summary of a stream goes on that stream's video, beside
+ * Edgeline's own summary (never over it): the video the post links, else the
+ * coach's video of that day (or the day before) that started nearest before
+ * the summary, a title naming the same show winning. With no video yet, one
+ * is made from the summary. Levels in it still go into the coach's call.
+ */
+async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, named: string | null, ctx: ReadCtx, now: string, model: string, save: (p: Partial<StoredPost>) => Promise<unknown>): Promise<CallWrite[]> {
+  const sum = parsed.summary!;
+  const ytOf = (u?: string) => (u ? /(?:v=|youtu\.be\/|live\/)([A-Za-z0-9_-]{11})/.exec(u)?.[1] : undefined);
+  const linked = [sum.videoUrl, ...post.links].map(ytOf).find(Boolean);
+  const at = Date.parse(post.postedAt);
+  const day = new Date(at).toISOString().slice(0, 10);
+  const before = new Date(at - 86_400_000).toISOString().slice(0, 10);
+  const show = norm(sum.show);
+  let video = linked ? ctx.videos.find((v) => v.id === `yt_${linked}`) : undefined;
+  if (!video) {
+    video = ctx.videos
+      .filter((v) => (v.date === day || v.date === before) && Date.parse(String(v.at)) <= at + 5 * 60_000 && (!named || v.source === named) && !v.tzSummaryMsg)
+      .sort((a, b) => Number(!!show && norm(String(b.title)).includes(show)) - Number(!!show && norm(String(a.title)).includes(show)) || Date.parse(String(b.at)) - Date.parse(String(a.at)))[0];
+  }
+  const coach = (video?.source as string | undefined) ?? named;
+  const vid = video ? String(video.id) : linked ? `yt_${linked}` : `vs_${post.messageId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const fields = { tzSummary: sum.text.slice(0, 6_000), tzSummaryAt: post.postedAt, tzSummaryUrl: post.url ?? null, tzSummarySource: "TZ written summary", tzSummaryMsg: post.messageId };
+  const writes: CallWrite[] = [];
+  if (video) writes.push({ op: "update", collection: "videos", id: vid, data: fields });
+  else
+    writes.push({
+      op: "update",
+      collection: "videos",
+      id: vid,
+      data: { ...(coach ? { source: coach } : {}), kind: linked ? "youtube" : "summary", title: `${sum.show || "Stream"} (written summary)`, date: day, at: post.postedAt, status: "new", ...(linked ? { url: `https://www.youtube.com/watch?v=${linked}` } : {}), ...fields },
+    });
+  // Bias and levels in the summary are a call of the stream's coach, tagged with the summary.
+  if (coach && parsed.items.length) {
+    const existing = await callSheetStore.get("calls", `${day}__${coach}`);
+    const calls = writesFor({ ...parsed, trades: [], video: undefined }, post, coach, existing ? (parse(existing.body) as ExistingCall) : null).filter((w) => w.collection === "calls");
+    if (calls.length) await applyCallWrites(calls, now);
+  }
+  if (!video) ctx.videos.push({ id: vid, ...(writes[0].data ?? {}) });
+  else Object.assign(video, fields);
+  await save({ status: coach ? "parsed" : "unassigned", parsedAt: now, model, coach: coach ?? null, result: { kind: "video-summary", confidence: parsed.confidence, writes: writes.length + (coach ? parsed.items.length : 0) } });
+  return writes;
+}
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** A coach's trades still running, for the reader to match a close against. */
 function openTradesOf(trades: Record<string, unknown>[], coach: string): OpenTrade[] {

@@ -29,7 +29,7 @@ export type CallWrite = z.infer<typeof callWriteSchema>;
 export const callPushSchema = z.object({ writes: z.array(callWriteSchema).min(1).max(500) });
 
 /** What the page itself may write: the reader's own choices, never a coach's words. */
-export const PAGE_META = ["coachPrefs", "untracked", "dismissed", "videoRules"] as const;
+export const PAGE_META = ["coachPrefs", "untracked", "dismissed", "videoRules", "streamSchedule"] as const;
 export function pageMayWrite(collection: string, id: string): boolean {
   if (collection === "meta") return (PAGE_META as readonly string[]).includes(id);
   // A video marked watched or skipped; a trade closed by hand or given a result.

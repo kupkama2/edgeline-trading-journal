@@ -444,7 +444,15 @@ a channel with no entry goes by the names in `meta/sources`. A channel
 quiet for two hours on a weekday shows in the page's header; add
 `"quiet": true` to one that is quiet by nature. `meta/videoRules` (the
 Videos tab edits it) gives each new video its tier: watch, log, skim or
-skip. Both are data, written with the push door, never code.
+skip. `meta/streamSchedule` (`{tz, windowMin, slots: [{days: [1-7], time:
+"HH:MM", show, coach, confirmed?}], overrides: [{date, time, show, coach}]}`)
+decides whose a stream in a shared channel is: the slot it starts in, within
+two hours, not its title; a stream that fits no slot is flagged "no slot".
+A channel's written summary of a stream is put on that stream's video
+(`tzSummary`, beside Edgeline's own summary), and its levels go into the
+coach's call tagged as from the summary. All of these are data, written with
+the push door, never code. The scheduled tasks read their runbook and
+scripts from `meta/tools` with the token; the page never shows it.
 
 ## The event calendar
 

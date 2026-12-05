@@ -157,6 +157,7 @@
       links: Array.from(links).slice(0, 50),
       imageUrls: Array.from(images).slice(0, 20),
       channelName: channelName(),
+      url: location.origin + "/channels/" + ((/^\/channels\/([^/]+)\//.exec(location.pathname) || [])[1] || "@me") + "/" + channelId + "/" + messageId,
     };
   }
 
