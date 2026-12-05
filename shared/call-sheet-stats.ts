@@ -227,6 +227,9 @@ export interface VideoDoc {
   matchedRule?: number | null;
   /** The full read of the transcript: queued for the ones to watch, or asked for by hand. */
   deepRead?: { state?: string; askedAt?: string };
+  /** The stream-schedule slot that decided its coach, or noSlot when none fit. */
+  slot?: { show: string; time: string; confirmed: boolean; override?: boolean };
+  noSlot?: boolean;
   note?: string;
   tldr?: string;
   verdict?: string;

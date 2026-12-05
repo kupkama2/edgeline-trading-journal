@@ -11,7 +11,7 @@
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 
-export const LARGE_BODY = /^\/api\/(trades\/\d+\/images|trades\/\d+\/read-note|trades\/import(-csv|-positions)?|trades|parse-screenshot|read-close|notes\/read|analyze-rationale|debrief|chat(\/.*)?|sigil\/(upload|seed)|call-sheet\/(import|push|intake))\/?$/;
+export const LARGE_BODY = /^\/api\/(trades\/\d+\/images|trades\/\d+\/read-note|trades\/import(-csv|-positions)?|trades|parse-screenshot|read-close|notes\/read|analyze-rationale|debrief|chat(\/.*)?|sigil\/(upload|seed)|call-sheet\/(import|push|intake(\/heartbeat)?))\/?$/;
 
 const largeJson = express.json({ limit: "25mb" });
 const smallJson = express.json({ limit: "512kb" });

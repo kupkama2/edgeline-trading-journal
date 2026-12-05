@@ -7,8 +7,10 @@ import {
   parsedPostSchema,
   postDocId,
   silentChannels,
+  slotFor,
   videoTier,
   withHeartbeat,
+  withTabBeat,
   writesFor,
   type ChannelMap,
   type IntakePost,
@@ -44,7 +46,10 @@ describe("the intake body", () => {
     expect(intakeBodySchema.safeParse({ posts: [post(), post({ messageId: "m2" })] }).success).toBe(true);
     expect(intakeBodySchema.safeParse({ posts: [] }).success).toBe(false);
     expect(intakeBodySchema.safeParse({ ...post(), source: "elsewhere" }).success).toBe(false);
-    expect(postDocId(post())).toBe("discord-bot__m1");
+    expect(postDocId(post())).toBe("discord__m1");
+    // The same Discord message through the bot or the reader's tab is one post.
+    expect(postDocId(post({ source: "userscript" }))).toBe("discord__m1");
+    expect(postDocId(post({ source: "youtube", messageId: "abc" }))).toBe("youtube__abc");
   });
 });
 
@@ -60,6 +65,15 @@ describe("the heartbeat", () => {
     const tue = Date.parse("2026-03-10T14:00:00.000Z");
     expect(silentChannels(meta, CHANNELS, tue).map((c) => [c.name, c.hoursQuiet])).toEqual([["alba-desk", 4]]);
     expect(silentChannels(meta, CHANNELS, Date.parse("2026-03-14T14:00:00.000Z"))).toEqual([]);
+  });
+  it("counts a reader's open tab as alive on a quiet channel, and leaves unmapped channels out once there is a map", () => {
+    const meta = { channels: { "111": { lastAt: "2026-03-10T08:00:00.000Z", source: "userscript" as const }, "777": { lastAt: "2026-03-10T08:00:00.000Z", source: "youtube" as const } } };
+    const tue = Date.parse("2026-03-10T14:00:00.000Z");
+    expect(silentChannels(meta, CHANNELS, tue).map((c) => c.channelId)).toEqual(["111"]);
+    const beat = withTabBeat(meta, { source: "userscript", channelId: "111" }, new Date("2026-03-10T13:55:00.000Z"));
+    expect(silentChannels(beat, CHANNELS, tue)).toEqual([]);
+    // A tab that stopped beating is caught like a quiet channel.
+    expect(silentChannels(beat, CHANNELS, Date.parse("2026-03-10T16:30:00.000Z")).map((c) => c.channelId)).toEqual(["111"]);
   });
 });
 
@@ -105,13 +119,58 @@ describe("what a read post writes", () => {
       ["set", "trades", "2026-03-10-zz-alba-m1-1"],
       ["update", "videos", "yt_abcdefghijk"],
     ]);
-    const items = (w[0].data as { items: { instrument: string; bias: string }[] }).items;
+    const items = (w[0].data as { items: { instrument: string; bias: string; levels: { price: number }[] }[] }).items;
     expect(items.map((i) => [i.instrument, i.bias])).toEqual([["NQ", "bullish"], ["ES", "bullish"]]);
     expect(w[1].data).toMatchObject({ source: "zz-alba", instrument: "BTC", side: "long", status: "open", entry: 60000, stop: 59000 });
     expect(w[2].data).toMatchObject({ source: "zz-alba", kind: "youtube", title: "Daily Update" });
   });
+  it("adds a later post's levels to the ones already called that day, and keeps the first headline", () => {
+    const existing = { headline: "Morning plan", items: [{ instrument: "BTC", bias: "bullish", levels: [{ kind: "support", price: 95000 }, { kind: "resistance", price: 99000 }] }] };
+    const later = parsedPostSchema.parse({ kind: "call", confidence: 0.9, headline: "Update", items: [{ instrument: "BTC", bias: "bearish", context: "lost 97k", levels: [{ kind: "resistance", price: 97000 }, { kind: "support", price: 95000 }] }] });
+    const [w] = writesFor(later, post({ messageId: "m9" }), "zz-alba", existing);
+    const btc = (w.data as { items: { bias: string; levels: { price: number }[] }[]; headline?: string }).items[0];
+    expect(btc.bias).toBe("bearish");
+    expect(btc.levels.map((l) => l.price)).toEqual([95000, 99000, 97000]);
+    expect((w.data as { headline?: string }).headline).toBeUndefined();
+  });
+  it("closes the coach's open trade rather than opening a second", () => {
+    const close = parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [{ instrument: "btc", side: "long", status: "win", r: 2, note: "TP hit" }] });
+    const w = writesFor(close, post({ messageId: "m5" }), "zz-alba", null, [{ id: "t-open-1", instrument: "BTC", side: "long" }]);
+    expect(w).toEqual([{ op: "update", collection: "trades", id: "t-open-1", data: { status: "win", r: 2, closedAt: "2026-03-10T14:00:00.000Z", note: "TP hit", lastPostId: "discord__m5" } }]);
+    // No open trade on that side: a trade of its own.
+    expect(writesFor(close, post({ messageId: "m5" }), "zz-alba", null, [{ id: "t-open-1", instrument: "BTC", side: "short" }])[0]).toMatchObject({ op: "set", id: "2026-03-10-zz-alba-m5-1" });
+  });
   it("is nothing for a post with nothing in it", () => {
     expect(writesFor(parsedPostSchema.parse({ kind: "noise", confidence: 1 }), post(), "zz-alba", null)).toEqual([]);
+  });
+});
+
+describe("the stream schedule", () => {
+  // Made-up slots, Prague time: two coaches both call their show "Daily Update".
+  const schedule = {
+    slots: [
+      { days: [1, 3, 5], time: "10:00", show: "Daily Update", coach: "zz-alba" },
+      { days: [2, 4], time: "14:30", show: "Daily Update", coach: "zz-borek" },
+      { days: [2, 4], time: "09:30", show: "Market Update", coach: "zz-cyra" },
+      { days: [5], time: "15:00", show: "Live Trading", coach: "zz-alba", confirmed: false },
+    ],
+    overrides: [{ date: "2026-12-15", time: "13:30", show: "Daily Update", coach: "zz-borek" }],
+  };
+  it("gives a stream to the coach whose slot it fits, whatever the title says", () => {
+    // Monday 30 Nov 2026, 10:05 Prague (09:05 UTC): the Monday slot, though the title names nobody.
+    expect(slotFor("2026-11-30T09:05:00Z", "Daily Update BTC live", schedule)?.coach).toBe("zz-alba");
+    // Tuesday 1 Dec 14:11 Prague: the other coach's Daily Update.
+    expect(slotFor("2026-12-01T13:11:00Z", "Daily Update", schedule)?.coach).toBe("zz-borek");
+    // Tuesday 09:40: the morning slot, not the afternoon one.
+    expect(slotFor("2026-12-01T08:40:00Z", "BTC + Stock Market Update", schedule)?.coach).toBe("zz-cyra");
+  });
+  it("follows a day's moved slot, flags an unconfirmed host, and fits nothing outside the window", () => {
+    // Tuesday 15 Dec: the Daily Update moved to 13:30.
+    expect(slotFor("2026-12-15T12:35:00Z", "Daily Update", schedule)).toMatchObject({ coach: "zz-borek", override: true });
+    expect(slotFor("2026-12-04T14:05:00Z", "Live Trading", schedule)).toMatchObject({ coach: "zz-alba", confirmed: false });
+    expect(slotFor("2026-12-02T18:00:00Z", "Daily Update", schedule)).toBeNull();
+    expect(slotFor("2026-12-05T09:00:00Z", "Daily Update", schedule)).toBeNull();
+    expect(slotFor("2026-12-01T13:11:00Z", "x", null)).toBeNull();
   });
 });
 
@@ -130,7 +189,9 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
           create: async (req: { model: string }) => {
             seen.push(req.model);
             const confidence = seen.length === 1 ? 0.4 : 0.95;
-            return { content: [{ type: "tool_use", name: "record_post", input: { kind: "call", confidence, headline: "Range day", items: [{ instrument: "ES", bias: "bullish", context: "above the low", levels: [{ kind: "support", price: 5000 }] }] } }] };
+            if (seen.length === 3) throw Object.assign(new Error("overloaded"), { status: 529 });
+            const record = { kind: "call", confidence, coach: null, headline: "Range day", items: [{ instrument: "ES", bias: "bullish", context: "above the low", levels: [{ kind: "support", label: "", price: 5000, priceHigh: null }] }], trades: [], video: null };
+            return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(record) }] };
           },
         };
       },
@@ -159,19 +220,49 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
       expect((await (await send(post(), TOKEN)).json()).duplicates).toBe(1);
       const intake = JSON.parse((await callSheetStore.get("meta", "intake"))!.body);
       expect(intake.channels["111"].lastAt).toBe("2026-03-10T15:00:00.000Z");
-      expect(JSON.parse((await callSheetStore.get("posts", "discord-bot__m1"))!.body).status).toBe("new");
+      expect(JSON.parse((await callSheetStore.get("posts", "discord__m1"))!.body).status).toBe("new");
 
       // The reader, switched on.
       process.env.ANTHROPIC_API_KEY = "test-key";
       delete process.env.CALL_SHEET_PARSE;
-      await callSheetStore.remove("posts", "discord-bot__m2");
+      await callSheetStore.remove("posts", "discord__m2");
       expect(await parsePending()).toBe(1);
       expect(seen).toEqual(["claude-haiku-5-5", "claude-sonnet-5-5"]);
-      const stored = JSON.parse((await callSheetStore.get("posts", "discord-bot__m1"))!.body);
+      const stored = JSON.parse((await callSheetStore.get("posts", "discord__m1"))!.body);
       expect(stored).toMatchObject({ status: "parsed", coach: "zz-alba", model: "claude-sonnet-5-5", result: { kind: "call", writes: 1 } });
       const call = JSON.parse((await callSheetStore.get("calls", "2026-03-10__zz-alba"))!.body);
       expect(call).toMatchObject({ source: "zz-alba", headline: "Range day", items: [{ instrument: "ES", bias: "bullish" }] });
       expect(await parsePending()).toBe(0);
+
+      // A busy service: the post fails, waits, and is read again when due.
+      // Sent with the reader paused, so the door's own background read does not race the test's.
+      process.env.CALL_SHEET_PARSE = "off";
+      await send(post({ messageId: "m3", channelId: "111", text: "NQ plan for tomorrow" }), TOKEN);
+      await send(post({ messageId: "m4", channelId: "999", text: "hello", postedAt: "2026-03-10T16:00:00.000Z" }), TOKEN);
+      delete process.env.CALL_SHEET_PARSE;
+      const t0 = Date.now();
+      expect(await parsePending(1, t0)).toBe(1);
+      const failed = JSON.parse((await callSheetStore.get("posts", "discord__m3"))!.body);
+      expect(failed).toMatchObject({ status: "failed", tries: 1, permanent: false });
+      // A minute on, only the unmapped post is taken (and costs no read); the failed one is not due yet.
+      const calls = seen.length;
+      expect(await parsePending(25, t0 + 60_000)).toBe(1);
+      expect(seen.length).toBe(calls);
+      expect(JSON.parse((await callSheetStore.get("posts", "discord__m3"))!.body).status).toBe("failed");
+      expect(await parsePending(25, t0 + 11 * 60_000)).toBe(1);
+      expect(JSON.parse((await callSheetStore.get("posts", "discord__m3"))!.body).status).toBe("parsed");
+
+      // A channel nobody mapped costs no read.
+      const before = seen.length;
+      await parsePending(25, t0 + 12 * 60_000);
+      expect(seen.length).toBe(before);
+      expect(JSON.parse((await callSheetStore.get("posts", "discord__m4"))!.body).status).toBe("unassigned");
+
+      // The same message again with its picture drawn: the fuller copy is kept and read again.
+      process.env.CALL_SHEET_PARSE = "off";
+      const fuller = await (await send(post({ messageId: "m4", channelId: "999", text: "hello", postedAt: "2026-03-10T16:00:00.000Z", imageUrls: ["https://cdn.example.com/c.png"] }), TOKEN)).json();
+      expect(fuller.stored).toBe(1);
+      expect(JSON.parse((await callSheetStore.get("posts", "discord__m4"))!.body)).toMatchObject({ status: "new", imageUrls: ["https://cdn.example.com/c.png"] });
     } finally {
       if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = key;
@@ -182,11 +273,53 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
     }
   });
 
+  it("puts a written summary on its stream's video beside Edgeline's own, and its levels into the coach's call", async () => {
+    vi.doMock("@anthropic-ai/sdk", () => ({
+      default: class {
+        messages = {
+          create: async () => ({
+            stop_reason: "end_turn",
+            content: [{ type: "text", text: JSON.stringify({ kind: "video-summary", confidence: 0.9, coach: null, headline: "Daily Update summary", items: [{ instrument: "BTC", bias: "two-sided", context: "gap fill", levels: [{ kind: "support", label: "gap low", price: 59600, priceHigh: null }] }], trades: [], video: null, summary: { show: "Daily Update", videoUrl: null, text: "- BTC gap 59,600 to 60,500" } }) }],
+          }),
+        };
+      },
+    }));
+    const { initSchema, callSheetStore } = await import("../server/storage");
+    await initSchema();
+    await callSheetStore.clear();
+    const at = "2026-12-02T08:45:00Z";
+    await callSheetStore.set("meta", "channels", JSON.stringify({ channels: CHANNELS }), at);
+    await callSheetStore.set("meta", "sources", JSON.stringify({ sources: SOURCES }), at);
+    await callSheetStore.set("videos", "yt_abcdefghijk", JSON.stringify({ source: "zz-borek", title: "Daily Update 2 Dec", date: "2026-12-02", at, tldr: "our own read", status: "new" }), at);
+    const { ingestPost, parsePending } = await import("../server/call-sheet-intake");
+    const key = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    try {
+      await ingestPost(post({ channelId: "222", messageId: "s1", postedAt: "2026-12-02T10:01:00Z", text: "Daily Update 02-12 - Summary ...", url: "https://discord.com/channels/9/222/s1" }));
+      expect(await parsePending()).toBe(1);
+      const v = JSON.parse((await callSheetStore.get("videos", "yt_abcdefghijk"))!.body);
+      expect(v).toMatchObject({ tldr: "our own read", tzSummary: "- BTC gap 59,600 to 60,500", tzSummarySource: "TZ written summary", tzSummaryMsg: "s1", tzSummaryUrl: "https://discord.com/channels/9/222/s1" });
+      const call = JSON.parse((await callSheetStore.get("calls", "2026-12-02__zz-borek"))!.body);
+      expect(call.items[0]).toMatchObject({ instrument: "BTC", levels: [{ price: 59600, note: "TZ summary", src: "summary" }] });
+      // A second summary with no video to go on makes one from the summary.
+      await ingestPost(post({ channelId: "222", messageId: "s2", postedAt: "2026-12-03T10:01:00Z", text: "Another summary" }));
+      await parsePending();
+      expect(JSON.parse((await callSheetStore.get("videos", "vs_s2"))!.body)).toMatchObject({ kind: "summary", title: "Daily Update (written summary)", tzSummaryMsg: "s2" });
+    } finally {
+      if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = key;
+      await callSheetStore.clear();
+    }
+  });
+
   it("turns a followed channel's webhook post into the original's ids, and gives a video its tier", async () => {
     const { postFromDiscord, withVideoTier } = await import("../server/call-sheet-intake");
     const p = postFromDiscord({ id: "900", channel_id: "local", content: "Daily Update is live https://youtu.be/abcdefghijk", timestamp: "2026-03-10T08:00:00.000Z", author: { username: "Some Server #alba-desk" }, webhook_id: "w", message_reference: { channel_id: "111", message_id: "500" }, attachments: [{ url: "https://cdn.example.com/chart.png", content_type: "image/png" }] });
     expect(p).toMatchObject({ source: "discord-bot", channelId: "111", messageId: "500", author: "Some Server #alba-desk", links: ["https://youtu.be/abcdefghijk"], imageUrls: ["https://cdn.example.com/chart.png"] });
     expect(postFromDiscord({ id: "1", channel_id: "c", content: "", timestamp: "x", author: { username: "a" } })).toBeNull();
+    // A reply points at another message, but is a post of its own.
+    const reply = postFromDiscord({ id: "901", channel_id: "111", content: "TP hit", timestamp: "2026-03-10T09:00:00.000Z", author: { username: "Alba Quill" }, message_reference: { channel_id: "111", message_id: "500" } });
+    expect(reply).toMatchObject({ channelId: "111", messageId: "901" });
     const w = withVideoTier({ op: "update", collection: "videos", id: "yt_abcdefghijk", data: { source: "zz-alba", title: "Daily Update" } }, [{ coach: "zz-alba", titleMatch: "daily update", tier: "watch" }], {});
     expect(w.data).toMatchObject({ watchTier: "watch", matchedRule: 0, deepRead: { state: "queued" } });
   });

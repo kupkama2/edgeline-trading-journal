@@ -395,7 +395,10 @@ and the post is read into calls, trades and videos in the background.
   `CALL_SHEET_ESCALATE_MODEL` change the cheap and the strong model (a post
   with a chart image, or one the cheap model is unsure of, is read again by
   the strong one).
-- `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID`: a bot account in your own
+- The coaches' Discord channels, read in your own Chrome: the userscript
+  `tools/call-sheet-intake.user.js` (below). It is the way in for channels
+  with no Follow button.
+- `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID` (optional): a bot account in your own
   server, which follows the coaches' announcement channels. Every text
   channel of that server is read every `DISCORD_POLL_MIN` minutes (3). A
   followed post arrives as a webhook message; its original channel and
@@ -412,6 +415,28 @@ curl -X POST https://<host>/api/call-sheet/intake -H "Authorization: Bearer $CAL
   -d '{"source":"userscript","channelId":"…","messageId":"…","author":"…","postedAt":"2026-01-05T14:00:00Z","text":"…","links":[],"imageUrls":[]}'
 ```
 
+#### The userscript: one pinned tab per channel
+
+It reads only what Discord has already drawn in the tab: no calls to
+Discord's API, no Discord token, no clicks, scrolling or channel switching.
+Each tab reads its own channel, and only a channel on the allowlist (the
+ids in `meta/channels`, pulled with the token, or a list set in the
+script's menu). On load it sends the history on screen, then each new
+message as Discord draws it; a message sent twice is kept once, and one
+sent again with its picture or embed drawn replaces the thinner copy. Each
+tab says it is alive every five minutes, so a closed or discarded tab shows
+in the page's quiet-channel line like a stopped feed.
+
+1. Install Tampermonkey in Chrome, open the raw file of
+   `tools/call-sheet-intake.user.js` and install it.
+2. Tampermonkey menu → the script → "Set Edgeline address" (your
+   `https://….onrender.com`) and "Set Edgeline token" (`CALL_SHEET_TOKEN`).
+   Both stay in Tampermonkey's storage.
+3. Open each coach channel once in its own tab and pin it (right click →
+   Pin). Leave them open.
+4. Chrome → Settings → Performance → Memory Saver → "Always keep these sites
+   active" → add `discord.com`, so Chrome does not put the tabs to sleep.
+
 `meta/channels` says whose a channel is (`{"channels":{"<channelId>":
 {"coach":"<id>","name":"…"}}}`; a channel several presenters share has
 `"coaches":[…]` and the presenter's name in the post decides). A post from
@@ -419,7 +444,15 @@ a channel with no entry goes by the names in `meta/sources`. A channel
 quiet for two hours on a weekday shows in the page's header; add
 `"quiet": true` to one that is quiet by nature. `meta/videoRules` (the
 Videos tab edits it) gives each new video its tier: watch, log, skim or
-skip. Both are data, written with the push door, never code.
+skip. `meta/streamSchedule` (`{tz, windowMin, slots: [{days: [1-7], time:
+"HH:MM", show, coach, confirmed?}], overrides: [{date, time, show, coach}]}`)
+decides whose a stream in a shared channel is: the slot it starts in, within
+two hours, not its title; a stream that fits no slot is flagged "no slot".
+A channel's written summary of a stream is put on that stream's video
+(`tzSummary`, beside Edgeline's own summary), and its levels go into the
+coach's call tagged as from the summary. All of these are data, written with
+the push door, never code. The scheduled tasks read their runbook and
+scripts from `meta/tools` with the token; the page never shows it.
 
 ## The event calendar
 

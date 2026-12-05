@@ -102,6 +102,8 @@ export default function CallSheetPage() {
   const intake = sheet.data?.meta.intake as IntakeMeta | undefined;
   const ages = [hoursSince(feed?.lastRunAt), hoursSince(intake?.updatedAt)].filter((x): x is number => x != null);
   const readAge = ages.length ? Math.min(...ages) : null;
+  // Whichever wrote last: the hourly reading or the intake.
+  const lastRead = hoursSince(intake?.updatedAt) != null && (hoursSince(feed?.lastRunAt) == null || hoursSince(intake?.updatedAt)! < hoursSince(feed?.lastRunAt)!) ? intake?.updatedAt : feed?.lastRunAt;
   // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
   const stale = readAge == null || readAge > 2.5;
@@ -117,10 +119,15 @@ export default function CallSheetPage() {
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
         <p className="text-[11px] text-muted-foreground" data-testid="text-call-status">
           <span className={stale ? "font-medium text-amber-500" : ""} title={stale ? "The hourly reading of the coaches' channels has not written for a while: check that the task is running." : undefined}>
-            Coaches read {ago(feed?.lastRunAt)}
+            Coaches read {ago(lastRead)}
           </span>{" "}
           · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
         </p>
+        {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (
+          <p className="w-full text-[11px] text-muted-foreground sm:w-auto" data-testid="text-call-intake" title="Posts the intake holds: waiting to be read, failed after its tries, or from a channel with no coach mapped">
+            intake: new {intake.counts.new ?? 0} · <span className={intake.counts.failed ? "text-loss" : ""}>failed {intake.counts.failed ?? 0}</span> · unassigned {intake.counts.unassigned ?? 0}
+          </p>
+        ) : null}
         {quiet.length > 0 && (
           <p className="w-full text-[11px] text-amber-500 sm:w-auto" data-testid="text-call-quiet" title="No post from these channels for over two hours on a weekday: check the Discord bot and the intake.">
             quiet 2h+: {quiet.slice(0, 4).map((q) => `${q.name} ${q.hoursQuiet.toFixed(1)}h`).join(" · ")}
@@ -133,7 +140,7 @@ export default function CallSheetPage() {
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
             <kbd className="ml-1.5 hidden rounded border border-border px-1 text-[11px] font-normal text-muted-foreground lg:inline">{TABS.indexOf(t) + 1}</kbd>
-            {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 rounded-full bg-secondary px-1.5 py-0.5 text-[11px] tabular-nums">{newVideos}</span>}
+            {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 text-[11px] tabular-nums text-primary">{newVideos}</span>}
           </button>
         ))}
       </div>

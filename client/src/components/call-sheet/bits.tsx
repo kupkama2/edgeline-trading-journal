@@ -17,7 +17,7 @@ export const ago = (ms: number, now = Date.now()): string => {
 
 export const CARD = "rounded-lg border border-border bg-card p-3 sm:p-4";
 export const MINI = "rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground";
-export const CHIP = "rounded-full border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary aria-pressed:border-primary aria-pressed:bg-secondary aria-pressed:text-foreground";
+export const CHIP = "rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary aria-pressed:border-primary aria-pressed:bg-secondary aria-pressed:text-foreground";
 export const LABEL = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
 
 export function CoachTag({ ctx, id, short }: { ctx: CallCtx; id: string; short?: boolean }) {

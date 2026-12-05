@@ -251,7 +251,7 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
             {v.source ? <CoachTag ctx={ctx} id={v.source} className="text-foreground" /> : <span>{v.who ?? ""}</span>}
             <span>{fmtCallTime(v.at)}</span>
-            <span className="rounded border border-border px-1 py-px">{yt ? "YouTube" : "Discord video"}</span>
+            <span className="rounded border border-border px-1 py-px">{yt ? "YouTube" : v.kind === "summary" ? "written summary" : "Discord video"}</span>
             {edit && <Ext href={edit}>Edited version</Ext>}
             {url && <Ext href={url}>{edit ? "Live stream" : yt ? "Watch on YouTube" : "Open in Discord"}</Ext>}
             {yt && discord && <Ext href={discord}>Discord post</Ext>}
@@ -261,6 +261,17 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
               </span>
             )}
             {v.deepRead?.state && v.deepRead.state !== "none" && <span>full read {v.deepRead.state}</span>}
+            {v.slot && (
+              <span title={v.slot.confirmed ? "Coach set by the stream schedule" : "Coach set by the stream schedule; the host of this slot is not confirmed"}>
+                slot {v.slot.show} {v.slot.time}
+                {v.slot.confirmed ? "" : " ?"}
+              </span>
+            )}
+            {v.noSlot && (
+              <span className="text-amber-500" title="Posted in a shared stream channel at a time no slot in the stream schedule fits: check whose it is">
+                no slot
+              </span>
+            )}
           </div>
           {v.note && <p className="mt-1 text-xs text-muted-foreground">{v.note}</p>}
         </div>

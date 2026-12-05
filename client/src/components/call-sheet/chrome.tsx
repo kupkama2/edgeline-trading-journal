@@ -343,7 +343,7 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
         <h2 className="text-sm font-semibold">
           {news.main.length ? (
             <>
-              New{news.t1 ? " from T1" : ""} <span className="ml-1 rounded-full bg-primary px-1.5 py-0.5 text-[11px] text-primary-foreground">{news.main.length}</span>
+              New{news.t1 ? " from T1" : ""} <span className="ml-1 tabular-nums text-primary">{news.main.length}</span>
             </>
           ) : (
             "Nothing new from T1 coaches"
@@ -385,7 +385,7 @@ export function NearBar({ sheet, go }: { sheet: CallSheet; go: Go }) {
     <div className="flex flex-wrap items-center gap-1.5" data-testid="calls-near">
       <span className={LABEL}>Price near a level</span>
       {near.map((x) => (
-        <button key={x.k} type="button" className="flex items-center gap-1.5 rounded-full border border-amber-500/50 bg-amber-500/10 px-2.5 py-1 text-xs hover:bg-amber-500/20" onClick={() => go("symbols", x.k)}>
+        <button key={x.k} type="button" className="flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-secondary" onClick={() => go("symbols", x.k)}>
           <b>{x.k}</b>
           <span className="text-muted-foreground">{x.pct === 0 ? "inside" : `${(Math.abs(x.pct) * 100).toFixed(2)}% ${x.pct > 0 ? "below" : "above"}`}</span>
           <CoachTag ctx={sheet.ctx} id={x.l.src} short />

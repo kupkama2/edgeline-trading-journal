@@ -23,15 +23,21 @@ import {
   parseYoutubeFeed,
   parsedPostSchema,
   postDocId,
+  slotFor,
   videoTier,
   withHeartbeat,
+  withTabBeat,
+  tabBeatSchema,
   writesFor,
   type ChannelMap,
   type CoachName,
+  type ExistingCall,
+  type OpenTrade,
   type IntakeMeta,
   type IntakePost,
   type ParsedPost,
   type StoredPost,
+  type StreamSchedule,
   type VideoRule,
 } from "@shared/call-sheet-intake";
 import type { CallWrite } from "@shared/call-sheet";
@@ -47,13 +53,36 @@ const meta = async <T>(id: string): Promise<T | null> => {
 
 /* ---------------------------------- intake --------------------------------- */
 
+/**
+ * meta/intake is one document several writers change (each post's heartbeat,
+ * each tab's heartbeat, the Discord poller's place): every change goes
+ * through this queue, read and written in turn, so none is lost to another.
+ */
+let intakeQueue: Promise<unknown> = Promise.resolve();
+export function changeIntakeMeta(fn: (m: IntakeMeta) => IntakeMeta, now = new Date()): Promise<void> {
+  const run = intakeQueue.then(async () => {
+    const state = (await meta<IntakeMeta>("intake")) ?? {};
+    const next = fn(state);
+    if (next !== state) await callSheetStore.set("meta", "intake", JSON.stringify({ ...next, updatedAt: now.toISOString() }), now.toISOString());
+  });
+  intakeQueue = run.catch(() => undefined);
+  return run;
+}
+
 /** Store a post once. Returns whether it was new. The heartbeat moves either way, so a re-sent post still says the channel is alive. */
 export async function ingestPost(post: IntakePost, now = new Date()): Promise<{ id: string; stored: boolean }> {
   const id = postDocId(post);
-  const state = (await meta<IntakeMeta>("intake")) ?? {};
-  const beat = withHeartbeat(state, post);
-  if (beat !== state) await callSheetStore.set("meta", "intake", JSON.stringify({ ...beat, updatedAt: now.toISOString() }), now.toISOString());
-  if (await callSheetStore.get("posts", id)) return { id, stored: false };
+  await changeIntakeMeta((m) => withHeartbeat(m, post), now);
+  const had = await callSheetStore.get("posts", id);
+  if (had) {
+    // The same message again, but fuller (Discord drew its embed or image after the text): keep the fuller copy and read it again.
+    const old = parse(had.body) as unknown as StoredPost;
+    const richer = post.text.length > (old.text ?? "").length + 20 || post.imageUrls.length > (old.imageUrls ?? []).length;
+    if (!richer) return { id, stored: false };
+    const again: StoredPost = { ...old, text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
+    await callSheetStore.set("posts", id, JSON.stringify(again), now.toISOString());
+    return { id, stored: true };
+  }
   const stored: StoredPost = { ...post, status: "new", receivedAt: now.toISOString() };
   await callSheetStore.set("posts", id, JSON.stringify(stored), now.toISOString());
   return { id, stored: true };
@@ -73,89 +102,126 @@ export function registerCallSheetIntake(app: Express): void {
     res.json({ received: out.length, stored: out.filter((o) => o.stored).length, duplicates: out.filter((o) => !o.stored).length, posts: out });
     void parsePending().catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
   });
+
+  /** A reader's tab saying it is still open on its channel, posts or not: a quiet channel is told apart from a closed tab. */
+  app.post("/api/call-sheet/intake/heartbeat", tokenOnly, express.json({ limit: "16kb" }), async (req: Request, res: Response) => {
+    const parsed = tabBeatSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Send {source, channelId, channelName?}" });
+    await changeIntakeMeta((m) => withTabBeat(m, parsed.data, new Date()));
+    res.json({ ok: true });
+  });
 }
 
 /* ---------------------------------- parser --------------------------------- */
 
-const PARSE_SYSTEM = `You read one post from a trading coach's channel and record what it says. Reply only by calling the record_post tool.
-- kind: "call" for a market view (bias, levels, a plan); "trade" for a position they entered, closed or plan with an entry; "video" for a link to a video or stream; "noise" for anything else (chat, memes, admin).
+const PARSE_SYSTEM = `You read one post from a trading coach's channel and record what it says, as JSON in the given schema.
+- kind: "call" for a market view (bias, levels, a plan); "trade" for a position they entered, closed or plan with an entry; "video" for a link to a video or stream; "video-summary" for a written summary of a stream or video (several points about what was covered, often titled like "Daily Update 02-12 - Summary"); "noise" for anything else (chat, memes, admin, schedules).
+- summary (only for "video-summary"): show = the stream's name as the post gives it, videoUrl = the stream's link if the post has one, text = the summary in English, kept in its structure (one line per point, "- " bullets), every price exactly as written. Levels and bias it gives still go in items.
 - items: one per instrument with its bias, a short context in their words, and each level with a price as a number. Leave out levels with no number.
-- trades: side, status, and entry / stop / target only when given as numbers. r only when the post states the result in R.
+- trades: side, status, and entry / stop / target only when given as numbers, else null. r only when the post states the result in R. A post that closes or updates one of the open trades listed below is that trade: same instrument and side, with the new status.
 - coach: the presenter's name when the post says who is speaking, else null.
 - confidence: how sure you are that the record is right, 0 to 1.
-- Never invent a number. Instruments as tickers (BTC, ETH, ES, NQ, XAU).`;
+- Never invent a number. Instruments as tickers (BTC, ETH, ES, NQ, XAU). Empty arrays and null where the post says nothing.`;
 
-const RECORD_TOOL = {
-  name: "record_post",
-  description: "Record what the post says.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      kind: { type: "string", enum: ["call", "trade", "video", "noise"] },
-      confidence: { type: "number" },
-      coach: { type: ["string", "null"] },
-      headline: { type: "string" },
-      items: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            instrument: { type: "string" },
-            bias: { type: "string", enum: ["bullish", "bearish", "two-sided", "none"] },
-            context: { type: "string" },
-            levels: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["support", "resistance", "target", "pivot", "zone"] }, label: { type: "string" }, price: { type: "number" }, priceHigh: { type: "number" }, horizon: { type: "string", enum: ["scalp", "day", "swing"] }, note: { type: "string" } }, required: ["price"] } },
-          },
-          required: ["instrument"],
-        },
-      },
-      trades: {
-        type: "array",
-        items: { type: "object", properties: { instrument: { type: "string" }, side: { type: "string", enum: ["long", "short"] }, status: { type: "string", enum: ["planned", "open", "win", "loss", "be", "closed"] }, entry: { type: "number" }, stop: { type: "number" }, target: { type: "number" }, r: { type: "number" }, note: { type: "string" } }, required: ["instrument", "side"] },
-      },
-      video: { type: "object", properties: { title: { type: "string" }, url: { type: "string" } }, required: ["title"] },
-    },
-    required: ["kind", "confidence"],
+/** The record's JSON schema, in the strict form structured output takes: every field present, null where there is nothing. */
+const num = { type: ["number", "null"] };
+const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+const RECORD_SCHEMA = obj({
+  kind: { type: "string", enum: ["call", "trade", "video", "video-summary", "noise"] },
+  confidence: { type: "number" },
+  coach: { type: ["string", "null"] },
+  headline: { type: "string" },
+  items: {
+    type: "array",
+    items: obj({
+      instrument: { type: "string" },
+      bias: { type: "string", enum: ["bullish", "bearish", "two-sided", "none"] },
+      context: { type: "string" },
+      levels: { type: "array", items: obj({ kind: { type: "string", enum: ["support", "resistance", "target", "pivot", "zone"] }, label: { type: "string" }, price: { type: "number" }, priceHigh: num }) },
+    }),
   },
-};
+  trades: { type: "array", items: obj({ instrument: { type: "string" }, side: { type: "string", enum: ["long", "short"] }, status: { type: "string", enum: ["planned", "open", "win", "loss", "be", "closed"] }, entry: num, stop: num, target: num, r: num, note: { type: "string" } }) },
+  video: { anyOf: [obj({ title: { type: "string" }, url: { type: "string" } }), { type: "null" }] },
+  summary: { anyOf: [obj({ show: { type: "string" }, videoUrl: { type: ["string", "null"] }, text: { type: "string" } }), { type: "null" }] },
+});
+/** Nulls out: the schema's "nothing here" becomes a missing field, as the rest of the Call Sheet expects. */
+const dropNulls = (v: unknown): unknown => (Array.isArray(v) ? v.map(dropNulls) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)])) : v);
+
+/** An error worth trying again later (the service busy, a timeout), as against one that will fail the same way every time. */
+class Permanent extends Error {}
 
 let client: Anthropic | null = null;
 /** Read one post with one model. Images go along when the model is asked to look at them. */
-async function readWith(model: string, post: StoredPost, coachHint: string | null, withImages: boolean): Promise<ParsedPost> {
+async function readWith(model: string, post: StoredPost, coachHint: string | null, withImages: boolean, openTrades: OpenTrade[]): Promise<ParsedPost> {
   if (!client) client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const text = `Channel: ${post.channelName ?? post.channelId}\nAuthor: ${post.author}\nPosted: ${post.postedAt}${coachHint ? `\nCoach (from the channel): ${coachHint}` : ""}\nLinks: ${post.links.join(" ") || "none"}\n\n${post.text}`;
+  const open = openTrades.length ? `\nOpen trades of this coach: ${openTrades.map((t) => `${t.instrument} ${t.side}`).join(", ")}` : "";
+  const text = `Channel: ${post.channelName ?? post.channelId}\nAuthor: ${post.author}\nPosted: ${post.postedAt}${coachHint ? `\nCoach (from the channel): ${coachHint}` : ""}${open}\nLinks: ${post.links.join(" ") || "none"}\n\n${post.text}`;
   const content: any[] = [{ type: "text", text }];
   if (withImages) post.imageUrls.slice(0, 4).forEach((url) => content.push({ type: "image", source: { type: "url", url } }));
-  const res = await client.messages.create({
-    model,
-    max_tokens: 2048,
-    system: PARSE_SYSTEM,
-    tools: [RECORD_TOOL],
-    tool_choice: { type: "tool", name: "record_post" },
-    messages: [{ role: "user", content }],
-  } as any);
-  const call = (res as any).content.find((b: any) => b.type === "tool_use");
-  const out = parsedPostSchema.safeParse(call?.input ?? {});
-  if (!out.success) throw new Error(`the reply was not a record: ${out.error.issues[0]?.path.join(".")} ${out.error.issues[0]?.message}`);
+  let res: any;
+  try {
+    res = await client.messages.create({
+      model,
+      max_tokens: 8000,
+      system: PARSE_SYSTEM,
+      output_config: { effort: "low", format: { type: "json_schema", schema: RECORD_SCHEMA } },
+      messages: [{ role: "user", content }],
+    } as any);
+  } catch (err: any) {
+    // A request the API refuses outright (400, 404) fails the same way next time; busy, rate-limited or cut off is worth another go.
+    const status = Number(err?.status);
+    if (status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 429) throw new Permanent(String(err?.message ?? err));
+    throw err;
+  }
+  if (res.stop_reason === "refusal") throw new Permanent("the model declined to read it");
+  if (res.stop_reason === "max_tokens") throw new Error("the reply was cut off");
+  const raw = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
+  let json: unknown;
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    throw new Error("the reply was not JSON");
+  }
+  const out = parsedPostSchema.safeParse(dropNulls(json));
+  if (!out.success) throw new Permanent(`the reply was not a record: ${out.error.issues[0]?.path.join(".")} ${out.error.issues[0]?.message}`);
   return out.data;
 }
 
+const MAX_TRIES = 3;
+/** Posts read today, kept per server day: the reader stops at CALL_SHEET_PARSE_DAILY_MAX (300) and starts again tomorrow. */
+let spent = { day: "", n: 0 };
+const dailyMax = () => Math.max(1, Number(process.env.CALL_SHEET_PARSE_DAILY_MAX) || 300);
+
 let parsing: Promise<number> | null = null;
-/** Read every post still waiting, oldest first, a few at a time. Returns how many were read. */
-export function parsePending(limit = 25): Promise<number> {
+/** Read every post still waiting (new, or failed and due another try), oldest first, a few at a time. Returns how many were read. */
+export function parsePending(limit = 25, now = Date.now()): Promise<number> {
   if (!parseEnabled()) return Promise.resolve(0);
   if (parsing) return parsing;
   parsing = (async () => {
+    const today = new Date(now).toISOString().slice(0, 10);
+    if (spent.day !== today) spent = { day: today, n: 0 };
+    const room = Math.min(limit, dailyMax() - spent.n);
+    if (room <= 0) return 0;
     const waiting = (await callSheetStore.list("posts"))
       .map((d) => ({ id: d.id, post: parse(d.body) as unknown as StoredPost }))
-      .filter((x) => x.post.status === "new")
+      .filter((x) => x.post.status === "new" || (x.post.status === "failed" && (x.post.tries ?? 1) < MAX_TRIES && !x.post.permanent && Date.parse(x.post.nextTryAt ?? "") <= now))
       .sort((a, b) => Date.parse(a.post.postedAt) - Date.parse(b.post.postedAt))
-      .slice(0, limit);
+      .slice(0, room);
     if (!waiting.length) return 0;
     const channels = (await meta<{ channels?: ChannelMap }>("channels"))?.channels ?? {};
     const sources = (await meta<{ sources?: Record<string, CoachName> }>("sources"))?.sources ?? {};
     const rules = (await meta<{ rules?: VideoRule[] }>("videoRules"))?.rules ?? [];
     const tiers = (await meta<{ tiers?: Record<string, string> }>("coachPrefs"))?.tiers ?? {};
-    for (const { id, post } of waiting) await readOne(id, post, channels, sources, rules, tiers);
+    const trades = (await callSheetStore.list("trades")).map((d) => ({ ...(parse(d.body) as Record<string, unknown>), id: d.id }));
+    const videos = (await callSheetStore.list("videos")).map((d) => ({ ...(parse(d.body) as Record<string, unknown>), id: d.id }));
+    const schedule = await meta<StreamSchedule>("streamSchedule");
+    const writes: CallWrite[] = [];
+    for (const { id, post } of waiting) {
+      spent.n++;
+      writes.push(...(await readOne(id, post, { channels, sources, rules, tiers, trades, videos, schedule }, now)));
+    }
+    // One write for the whole batch, so the page is told once, not once a post.
+    if (writes.length) await applyCallWrites(writes, new Date(now).toISOString());
     return waiting.length;
   })().finally(() => {
     parsing = null;
@@ -163,30 +229,131 @@ export function parsePending(limit = 25): Promise<number> {
   return parsing;
 }
 
-async function readOne(id: string, post: StoredPost, channels: ChannelMap, sources: Record<string, CoachName>, rules: VideoRule[], tiers: Record<string, string>): Promise<void> {
-  const now = new Date().toISOString();
+interface ReadCtx {
+  channels: ChannelMap;
+  sources: Record<string, CoachName>;
+  rules: VideoRule[];
+  tiers: Record<string, string>;
+  trades: Record<string, unknown>[];
+  videos: Record<string, unknown>[];
+  schedule: StreamSchedule | null;
+}
+
+/** Read one post and say what it writes. A call merging into a day already holding writes from this batch is merged in place. */
+async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number): Promise<CallWrite[]> {
+  const now = new Date(nowMs).toISOString();
   const save = (patch: Partial<StoredPost>) => callSheetStore.set("posts", id, JSON.stringify({ ...post, ...patch }), now);
+  const hint = coachForPost(post, ctx.channels, ctx.sources);
+  // A channel nobody mapped, and no coach named: not worth a model's read. It waits as unassigned until the channel is mapped.
+  if (!hint && !ctx.channels[post.channelId] && Object.keys(ctx.channels).length) {
+    await save({ status: "unassigned", parsedAt: now, model: "none", coach: null });
+    return [];
+  }
   try {
-    const hint = coachForPost(post, channels, sources);
-    let model = PARSE_MODEL();
-    let parsed = await readWith(model, post, hint, false);
-    // A chart, or a reading the cheap model is unsure of: the stronger model looks again, at the images too.
-    if (parsed.kind !== "noise" && (post.imageUrls.length > 0 || parsed.confidence < 0.6)) {
-      model = ESCALATE_MODEL();
-      parsed = await readWith(model, post, hint, post.imageUrls.length > 0);
+    const open = hint ? openTradesOf(ctx.trades, hint) : [];
+    // A post that is mostly a chart goes straight to the model that looks at images.
+    const chartOnly = post.imageUrls.length > 0 && post.text.replace(/https?:\/\/\S+/g, "").trim().length < 40;
+    let model = chartOnly ? ESCALATE_MODEL() : PARSE_MODEL();
+    let parsed = await readWith(model, post, hint, chartOnly, open);
+    // A chart, or a reading the cheap model is unsure of: the stronger model looks again. If it fails, the first reading stands.
+    if (!chartOnly && parsed.kind !== "noise" && (post.imageUrls.length > 0 || parsed.confidence < 0.6)) {
+      try {
+        const again = await readWith(ESCALATE_MODEL(), post, hint, post.imageUrls.length > 0, open);
+        parsed = again;
+        model = ESCALATE_MODEL();
+      } catch (err: any) {
+        console.error(`[intake] second read of ${id}: ${String(err?.message ?? err).slice(0, 200)}`);
+      }
     }
-    if (parsed.kind === "noise") return void (await save({ status: "noise", parsedAt: now, model, coach: hint, result: { kind: "noise", confidence: parsed.confidence, writes: 0 } }));
-    const named = parsed.coach ? coachForPost({ channelId: "", author: parsed.coach, text: "" }, { "": { coaches: channels[post.channelId]?.coaches } }, sources) : null;
-    const coach = hint ?? named;
-    if (!coach) return void (await save({ status: "unassigned", parsedAt: now, model, coach: null, result: { kind: parsed.kind, confidence: parsed.confidence, writes: 0 } }));
+    if (parsed.kind === "noise") {
+      await save({ status: "noise", parsedAt: now, model, coach: hint, result: { kind: "noise", confidence: parsed.confidence, writes: 0 } });
+      return [];
+    }
+    const named = parsed.coach ? coachForPost({ channelId: "", author: parsed.coach, text: "" }, { "": { coaches: ctx.channels[post.channelId]?.coaches } }, ctx.sources) : null;
+    if (parsed.kind === "video-summary" && parsed.summary) return await fileSummary(id, post, parsed, hint ?? named, ctx, now, model, save);
+    // A stream posted in a channel several coaches share: the schedule's slot decides whose it is, not the title.
+    const shared = !ctx.channels[post.channelId]?.coach;
+    const slot = parsed.kind === "video" && shared ? slotFor(post.postedAt, parsed.video?.title ?? post.text, ctx.schedule) : null;
+    const coach = slot?.coach ?? hint ?? named;
+    if (!coach) {
+      await save({ status: "unassigned", parsedAt: now, model, coach: null, result: { kind: parsed.kind, confidence: parsed.confidence, writes: 0 } });
+      return [];
+    }
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
-    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as { items?: { instrument: string }[] }) : null).map((w) => withVideoTier(w, rules, tiers));
-    if (writes.length) await applyCallWrites(writes, now);
+    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach))
+      .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
+      .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
+    // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
+    if (writes.length) await applyCallWrites(writes.filter((w) => w.collection === "calls"), now);
+    writes.filter((w) => w.collection === "trades").forEach((w) => {
+      const i = ctx.trades.findIndex((t) => t.id === w.id);
+      const doc = { ...(i >= 0 && w.op === "update" ? ctx.trades[i] : {}), ...(w.data ?? {}), id: w.id };
+      if (i >= 0) ctx.trades[i] = doc;
+      else ctx.trades.push(doc);
+    });
     await save({ status: "parsed", parsedAt: now, model, coach, result: { kind: parsed.kind, confidence: parsed.confidence, writes: writes.length } });
+    return writes.filter((w) => w.collection !== "calls");
   } catch (err: any) {
-    await save({ status: "failed", parsedAt: now, error: String(err?.message ?? err).slice(0, 300) });
+    const tries = (post.tries ?? 0) + 1;
+    const permanent = err instanceof Permanent;
+    // Tried again in 10, then 40 minutes; a permanent failure, or the third, stays failed.
+    await save({ status: "failed", parsedAt: now, coach: hint, tries, permanent, nextTryAt: new Date(nowMs + 10 * 60_000 * 4 ** (tries - 1)).toISOString(), error: String(err?.message ?? err).slice(0, 300) });
+    return [];
   }
+}
+
+/**
+ * A channel's written summary of a stream goes on that stream's video, beside
+ * Edgeline's own summary (never over it): the video the post links, else the
+ * coach's video of that day (or the day before) that started nearest before
+ * the summary, a title naming the same show winning. With no video yet, one
+ * is made from the summary. Levels in it still go into the coach's call.
+ */
+async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, named: string | null, ctx: ReadCtx, now: string, model: string, save: (p: Partial<StoredPost>) => Promise<unknown>): Promise<CallWrite[]> {
+  const sum = parsed.summary!;
+  const ytOf = (u?: string) => (u ? /(?:v=|youtu\.be\/|live\/)([A-Za-z0-9_-]{11})/.exec(u)?.[1] : undefined);
+  const linked = [sum.videoUrl, ...post.links].map(ytOf).find(Boolean);
+  const at = Date.parse(post.postedAt);
+  const day = new Date(at).toISOString().slice(0, 10);
+  const before = new Date(at - 86_400_000).toISOString().slice(0, 10);
+  const show = norm(sum.show);
+  let video = linked ? ctx.videos.find((v) => v.id === `yt_${linked}`) : undefined;
+  if (!video) {
+    video = ctx.videos
+      .filter((v) => (v.date === day || v.date === before) && Date.parse(String(v.at)) <= at + 5 * 60_000 && (!named || v.source === named) && !v.tzSummaryMsg)
+      .sort((a, b) => Number(!!show && norm(String(b.title)).includes(show)) - Number(!!show && norm(String(a.title)).includes(show)) || Date.parse(String(b.at)) - Date.parse(String(a.at)))[0];
+  }
+  const coach = (video?.source as string | undefined) ?? named;
+  const vid = video ? String(video.id) : linked ? `yt_${linked}` : `vs_${post.messageId.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const fields = { tzSummary: sum.text.slice(0, 6_000), tzSummaryAt: post.postedAt, tzSummaryUrl: post.url ?? null, tzSummarySource: "TZ written summary", tzSummaryMsg: post.messageId };
+  const writes: CallWrite[] = [];
+  if (video) writes.push({ op: "update", collection: "videos", id: vid, data: fields });
+  else
+    writes.push({
+      op: "update",
+      collection: "videos",
+      id: vid,
+      data: { ...(coach ? { source: coach } : {}), kind: linked ? "youtube" : "summary", title: `${sum.show || "Stream"} (written summary)`, date: day, at: post.postedAt, status: "new", ...(linked ? { url: `https://www.youtube.com/watch?v=${linked}` } : {}), ...fields },
+    });
+  // Bias and levels in the summary are a call of the stream's coach, tagged with the summary.
+  if (coach && parsed.items.length) {
+    const existing = await callSheetStore.get("calls", `${day}__${coach}`);
+    const calls = writesFor({ ...parsed, trades: [], video: undefined }, post, coach, existing ? (parse(existing.body) as ExistingCall) : null).filter((w) => w.collection === "calls");
+    if (calls.length) await applyCallWrites(calls, now);
+  }
+  if (!video) ctx.videos.push({ id: vid, ...(writes[0].data ?? {}) });
+  else Object.assign(video, fields);
+  await save({ status: coach ? "parsed" : "unassigned", parsedAt: now, model, coach: coach ?? null, result: { kind: "video-summary", confidence: parsed.confidence, writes: writes.length + (coach ? parsed.items.length : 0) } });
+  return writes;
+}
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** A coach's trades still running, for the reader to match a close against. */
+function openTradesOf(trades: Record<string, unknown>[], coach: string): OpenTrade[] {
+  return trades
+    .filter((t) => t.source === coach && (t.status === "open" || t.status === "planned" || !t.status))
+    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long" }));
 }
 
 /** A video write gets its tier at intake: what the rules say for its presenter, and whether a full read is wanted. */
@@ -218,6 +385,7 @@ interface DiscordMessage {
   attachments?: { url: string; content_type?: string }[];
   embeds?: { url?: string; title?: string; description?: string; image?: { url: string }; thumbnail?: { url: string } }[];
   message_reference?: { channel_id?: string; message_id?: string; guild_id?: string };
+  flags?: number;
 }
 
 /**
@@ -229,13 +397,16 @@ interface DiscordMessage {
 export function postFromDiscord(m: DiscordMessage, localName?: string): IntakePost | null {
   if (!m.content && !m.embeds?.length && !m.attachments?.length) return null;
   const followed = m.webhook_id ? followedFrom(m.author.username) : null;
+  // Discord marks a followed channel's copy with the crosspost flag (2) and sends it as a webhook.
+  const crosspost = !!m.webhook_id || ((m.flags ?? 0) & 2) === 2;
   const text = [m.content, ...(m.embeds ?? []).map((e) => [e.title, e.description].filter(Boolean).join("\n"))].filter(Boolean).join("\n\n");
   const images = [...(m.attachments ?? []).filter((a) => (a.content_type ?? "").startsWith("image/")).map((a) => a.url), ...(m.embeds ?? []).map((e) => e.image?.url).filter((u): u is string => !!u)];
   const links = Array.from(new Set([...(text.match(/https?:\/\/\S+/g) ?? []), ...(m.embeds ?? []).map((e) => e.url).filter((u): u is string => !!u)]));
   return {
     source: "discord-bot",
-    channelId: m.message_reference?.channel_id ?? m.channel_id,
-    messageId: m.message_reference?.message_id ?? m.id,
+    // Only a followed channel's copy stands for the original; a reply points at another message too, but is a post of its own.
+    channelId: (crosspost && m.message_reference?.channel_id) || m.channel_id,
+    messageId: (crosspost && m.message_reference?.message_id) || m.id,
     author: followed ? `${followed.server} #${followed.channel}` : m.author.username,
     postedAt: m.timestamp,
     text: text.slice(0, 40_000),
@@ -253,57 +424,101 @@ export async function pollDiscord(): Promise<{ channels: number; posts: number }
   const chans = (await discord<{ id: string; name: string; type: number }[]>(`/guilds/${process.env.DISCORD_GUILD_ID}/channels`)).filter((c) => c.type === 0 || c.type === 5);
   let posts = 0;
   for (const c of chans) {
-    const after = seen[c.id];
-    const msgs = await discord<DiscordMessage[]>(`/channels/${c.id}/messages?limit=${after ? 100 : 20}${after ? `&after=${after}` : ""}`);
-    // Oldest first, so the heartbeat and the parser see them in order.
-    for (const m of msgs.slice().sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))) {
-      const p = postFromDiscord(m, c.name);
-      if (p && (await ingestPost(p)).stored) posts++;
-      if (!seen[c.id] || BigInt(m.id) > BigInt(seen[c.id])) seen[c.id] = m.id;
+    // One channel the bot cannot read, or a rate limit, stops that channel, not the poll: the others are read and every place is kept.
+    try {
+      for (let page = 0; page < 5; page++) {
+        const after = seen[c.id];
+        const msgs = await discord<DiscordMessage[]>(`/channels/${c.id}/messages?limit=${after ? 100 : 20}${after ? `&after=${after}` : ""}`);
+        // Oldest first, so the heartbeat and the parser see them in order.
+        for (const m of msgs.slice().sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))) {
+          const p = postFromDiscord(m, c.name);
+          if (p && (await ingestPost(p)).stored) posts++;
+          if (!seen[c.id] || BigInt(m.id) > BigInt(seen[c.id])) seen[c.id] = m.id;
+        }
+        // A full page means more are waiting: read on, up to 500 a channel a poll.
+        if (!after || msgs.length < 100) break;
+      }
+    } catch (err: any) {
+      console.error(`[intake] discord #${c.name}: ${String(err?.message ?? err).slice(0, 200)}`);
+      if (/slow down/.test(String(err?.message))) break;
     }
   }
   const now = new Date().toISOString();
-  const fresh = (await meta<IntakeMeta>("intake")) ?? {};
-  await callSheetStore.set("meta", "intake", JSON.stringify({ ...fresh, discord: seen, updatedAt: now }), now);
+  await changeIntakeMeta((m) => ({ ...m, discord: { ...(m.discord ?? {}), ...seen } }), new Date(now));
   return { channels: chans.length, posts };
 }
 
 /* --------------------------------- YouTube --------------------------------- */
 
-const ytIds = new Map<string, string>();
-/** A channel's id from its handle, read off the channel page once and kept. */
+const ytIds = new Map<string, { id: string | null; at: number }>();
+/** A channel's id from its handle: the channel page's canonical link, read once and kept; a miss is not asked again for a day. */
 async function channelIdFor(handle: string): Promise<string | null> {
   const h = handle.replace(/^@/, "");
-  if (ytIds.has(h)) return ytIds.get(h) ?? null;
-  const res = await fetch(`https://www.youtube.com/@${encodeURIComponent(h)}`, { headers: { "Accept-Language": "en" }, signal: AbortSignal.timeout(15_000) });
-  if (!res.ok) return null;
-  const id = /"(?:channelId|externalId)":"(UC[A-Za-z0-9_-]{22})"/.exec(await res.text())?.[1] ?? null;
-  if (id) ytIds.set(h, id);
+  const had = ytIds.get(h);
+  if (had && (had.id || Date.now() - had.at < 86_400_000)) return had.id;
+  // The consent cookie keeps a European server from being sent to the consent page, which has no channel on it.
+  const res = await fetch(`https://www.youtube.com/@${encodeURIComponent(h)}`, { headers: { "Accept-Language": "en", Cookie: "CONSENT=YES+1; SOCS=CAI" }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  const html = res?.ok ? await res.text() : "";
+  const id = /<link rel="canonical" href="https:\/\/www\.youtube\.com\/channel\/(UC[A-Za-z0-9_-]{22})"/.exec(html)?.[1] ?? /"externalId":"(UC[A-Za-z0-9_-]{22})"/.exec(html)?.[1] ?? null;
+  ytIds.set(h, { id, at: Date.now() });
   return id;
 }
 
-/** New uploads and streams from each followed YouTube channel become video posts, read like any other. */
+/**
+ * New uploads and streams from each followed YouTube channel. The feed
+ * already says what a video is, so no model reads it: the video is filed
+ * under its coach (the channel's entry in meta/channels, else its name) with
+ * its tier, or kept as unassigned.
+ */
 export async function pollYoutube(): Promise<{ channels: number; posts: number }> {
   const ids = (process.env.YOUTUBE_CHANNEL_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   for (const h of (process.env.YOUTUBE_HANDLES ?? "").split(",").map((s) => s.trim()).filter(Boolean)) {
     const id = await channelIdFor(h).catch(() => null);
     if (id) ids.push(id);
   }
+  const channels = (await meta<{ channels?: ChannelMap }>("channels"))?.channels ?? {};
+  const sources = (await meta<{ sources?: Record<string, CoachName> }>("sources"))?.sources ?? {};
+  const rules = (await meta<{ rules?: VideoRule[] }>("videoRules"))?.rules ?? [];
+  const tiers = (await meta<{ tiers?: Record<string, string> }>("coachPrefs"))?.tiers ?? {};
   let posts = 0;
+  const writes: CallWrite[] = [];
   for (const id of Array.from(new Set(ids))) {
-    const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) continue;
+    const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+    if (!res?.ok) continue;
     for (const e of parseYoutubeFeed(await res.text()).slice(0, 15)) {
-      const p: IntakePost = { source: "youtube", channelId: id, messageId: e.videoId, author: e.author, postedAt: e.published || new Date().toISOString(), text: `New video: ${e.title}`, links: [e.url], imageUrls: [], channelName: e.author };
-      if ((await ingestPost(p)).stored) posts++;
+      const p: IntakePost = { source: "youtube", channelId: id, messageId: e.videoId, author: e.author, postedAt: e.published || new Date().toISOString(), text: e.title, links: [e.url], imageUrls: [], channelName: e.author };
+      const { id: postId, stored } = await ingestPost(p);
+      if (!stored) continue;
+      posts++;
+      const coach = coachForPost(p, channels, sources);
+      const now = new Date().toISOString();
+      const stamp = { parsedAt: now, model: "feed", coach };
+      if (!coach) {
+        await callSheetStore.set("posts", postId, JSON.stringify({ ...p, status: "unassigned", receivedAt: now, ...stamp }), now);
+        continue;
+      }
+      const w = writesFor({ kind: "video", confidence: 1, items: [], trades: [], video: { title: e.title, url: e.url } }, p, coach, null).map((x) => withVideoTier(x, rules, tiers));
+      writes.push(...w);
+      await callSheetStore.set("posts", postId, JSON.stringify({ ...p, status: "parsed", receivedAt: now, ...stamp, result: { kind: "video", confidence: 1, writes: w.length } }), now);
     }
   }
+  if (writes.length) await applyCallWrites(writes);
   return { channels: ids.length, posts };
 }
 
 /* ---------------------------------- clock ---------------------------------- */
 
-let last = { discord: 0, youtube: 0, parse: 0 };
+/** Count the posts by status into meta/intake, written only when a count changed. */
+export async function countPosts(): Promise<void> {
+  const counts: Partial<Record<StoredPost["status"], number>> = {};
+  for (const d of await callSheetStore.list("posts")) {
+    const st = (parse(d.body) as { status?: StoredPost["status"] }).status ?? "new";
+    counts[st] = (counts[st] ?? 0) + 1;
+  }
+  await changeIntakeMeta((m) => (JSON.stringify(m.counts ?? {}) === JSON.stringify(counts) ? m : { ...m, counts }));
+}
+
+let last = { discord: 0, youtube: 0, parse: 0, count: 0 };
 let running = false;
 /** The screener clock's tick: Discord every few minutes, YouTube every quarter hour, the parser whenever anything waits. */
 export async function intakeTick(now = Date.now()): Promise<void> {
@@ -323,10 +538,14 @@ export async function intakeTick(now = Date.now()): Promise<void> {
       last.parse = now;
       await parsePending().catch((err) => console.error(`[intake] parse: ${String(err?.message ?? err)}`));
     }
+    if (now - last.count >= 5 * 60_000) {
+      last.count = now;
+      await countPosts().catch((err) => console.error(`[intake] count: ${String(err?.message ?? err)}`));
+    }
   } finally {
     running = false;
   }
 }
 
 /** For tests: forget when each poller last ran. */
-export const resetIntakeClock = () => void (last = { discord: 0, youtube: 0, parse: 0 });
+export const resetIntakeClock = () => void (last = { discord: 0, youtube: 0, parse: 0, count: 0 });
