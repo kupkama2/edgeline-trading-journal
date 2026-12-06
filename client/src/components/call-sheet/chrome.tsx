@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { INST_NAME, callDates, coachIds, coachName, coachShort, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
+import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
-import { tradeTime } from "@shared/call-sheet-trades";
+import { livePnl, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
@@ -404,118 +404,67 @@ export function NearBar({ sheet, go }: { sheet: CallSheet; go: Go }) {
 export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
   const { ctx } = sheet;
   const run = useMemo(() => runningTrades(ctx), [ctx]);
-  const hiddenCoaches = Array.from(ctx.untracked.coaches).filter((id) => coachIds(ctx).includes(id));
-  const hiddenOne = run.hidden.filter((t) => ctx.untracked.trades.has(t.id) && !ctx.untracked.coaches.has(t.source));
-  const untrack = (kind: "trades" | "coaches", id: string, on: boolean) => void setUntracked(ctx, kind, id, on).catch(() => undefined);
-  const row = (t: CoachTrade) => (
-    <div key={t.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 py-2 text-xs last:border-0">
-      {page.newTrades.has(t.id) && <NewBadge />}
-      <StatusBadge status={t.status} />
-      <CoachTag ctx={ctx} id={t.source} />
-      {t.instrument && (
-        <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
-          {t.instrument}
-        </button>
-      )}
-      <SideBadge side={t.side} />
-      <ResultR t={t} />
-      <span className="text-muted-foreground">{fmtWhen(tradeTime(t))}</span>
-      <LiveLine ctx={ctx} t={t} />
-      <CloseControl t={t} />
-      <button type="button" className={MINI} onClick={() => go("traders", `trade:${t.id}`)}>
-        Trade details →
+  const [all, setAll] = useState(false);
+  const open = (t: CoachTrade) => go("traders", `trade:${t.id}`);
+  // One line a trade: who, what, which way, and where it stands in R. Everything else is on the trade's page.
+  const live = run.rich.filter((t) => t.status === "open");
+  const shown = all ? live : live.slice(0, 12);
+  const figure = (t: CoachTrade) => {
+    const p = livePnl(t, ctx.candles);
+    if (!p) return { txt: "–", cls: "text-muted-foreground" };
+    if (p.R != null) return { txt: fmtR(p.R), cls: p.R > 0 ? "text-gain" : p.R < 0 ? "text-loss" : "" };
+    return { txt: `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), t.instrument)}`, cls: p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "" };
+  };
+  const row = (t: CoachTrade) => {
+    const f = figure(t);
+    const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
+    return (
+      <button key={t.id} type="button" onClick={() => open(t)} className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left text-sm hover:bg-secondary/60" data-testid={`row-running-${t.id}`}>
+        {page.newTrades.has(t.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="New" />}
+        <CoachTag ctx={ctx} id={t.source} short />
+        <b>{t.instrument}</b>
+        <SideBadge side={t.side} />
+        {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
+        <span className={`ml-auto font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
       </button>
-      <button type="button" className={MINI} title="Take this trade out of Running trades and off the TradingView chart" onClick={() => untrack("trades", t.id, true)}>
-        Hide
-      </button>
-      <button type="button" className={MINI} title="Stop showing any trade from this coach here and on the TradingView chart" onClick={() => untrack("coaches", t.source, true)}>
-        Hide all {coachShort(ctx, t.source)} trades
-      </button>
-      <span className="basis-full">
-        <NoteFold text={t.note} />
-      </span>
-    </div>
-  );
-  // Filled and live only: limits still waiting for their fill are the desk's own section.
-  const openRich = run.rich.filter((t) => t.status === "open");
-  const top = openRich.slice(0, 8);
-  const t1 = hasT1(ctx);
-  const a = top.filter((t) => !t1 || tierOf(ctx, t.source) === "t1");
-  const b = top.filter((t) => !a.includes(t));
+    );
+  };
   return (
     <section className={CARD} data-testid="calls-running">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <div className="mb-1 flex flex-wrap items-baseline gap-x-3">
         <h2 className="text-base font-semibold">Running trades</h2>
         <span className="text-xs text-muted-foreground">
-          {run.open} open
+          {live.length + run.thin.length}
           {run.netR != null && (
             <>
-              {" · "}
-              {run.tracked} tracked, net <b className={run.netR >= 0 ? "text-gain" : "text-loss"}>{fmtR(run.netR)}</b>
+              {" · net "}
+              <b className={run.netR >= 0 ? "text-gain" : "text-loss"}>{fmtR(run.netR)}</b>
             </>
           )}
-          {run.closed ? ` · ${run.closed} closed recently` : ""}
-          {run.hidden.length ? ` · ${run.hidden.length} hidden` : ""}
         </span>
       </div>
-      <div className="mt-2">
-        <div className="flex justify-end">
-          <button type="button" className={MINI} onClick={() => go("traders")}>
-            Traders →
-          </button>
-        </div>
-        {openRich.length + run.thin.length ? (
-          <>
-            {a.map(row)}
-            {b.length > 0 && a.length > 0 && <p className={`${LABEL} pt-2`}>Other coaches</p>}
-            {b.map(row)}
-            {openRich.length > 8 && <p className="pt-1 text-xs text-muted-foreground">+ {openRich.length - 8} more in the Traders tab</p>}
-            {run.thin.length > 0 && (
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs">
-                <span className={LABEL}>Also open, no entry posted</span>
-                {run.thin.map((t) => (
-                  <span key={t.id} className="inline-flex items-center gap-1">
-                    {coachShort(ctx, t.source)}
-                    <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
-                      {t.instrument}
-                    </button>
-                    <SideBadge side={t.side} />
-                    <CloseControl t={t} />
-                    <button type="button" className={MINI} onClick={() => untrack("trades", t.id, true)}>
-                      Hide
-                    </button>
-                  </span>
-                ))}
-              </p>
-            )}
-          </>
-        ) : (
-          <p className="py-2 text-xs text-muted-foreground">{run.hidden.length ? "Every recent trade is hidden." : "No filled trade running this week."}</p>
-        )}
-        {(hiddenCoaches.length > 0 || hiddenOne.length > 0) && (
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs text-muted-foreground">
-            <span className={LABEL}>
-              Hidden, not tracked ({run.hidden.length} {run.hidden.length === 1 ? "trade" : "trades"})
-            </span>
-            {hiddenCoaches.map((id) => (
-              <span key={id} className="inline-flex items-center gap-1">
-                All {coachName(ctx, id)} trades
-                <button type="button" className={MINI} onClick={() => untrack("coaches", id, false)}>
-                  show again
+      {live.length + run.thin.length ? (
+        <>
+          <div className="flex flex-col">{shown.map(row)}</div>
+          {live.length > 12 && (
+            <button type="button" className={`${MINI} mt-1`} onClick={() => setAll(!all)}>
+              {all ? "Fewer" : `${live.length - 12} more`}
+            </button>
+          )}
+          {run.thin.length > 0 && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
+              <span title="Open, but the coach posted no entry">No entry:</span>
+              {run.thin.map((t) => (
+                <button key={t.id} type="button" className="hover:text-foreground" onClick={() => open(t)}>
+                  {coachShort(ctx, t.source)} <b className="text-foreground">{t.instrument}</b>
                 </button>
-              </span>
-            ))}
-            {hiddenOne.map((t) => (
-              <span key={t.id} className="inline-flex items-center gap-1">
-                {coachShort(ctx, t.source)} {t.instrument || "trade"}
-                <button type="button" className={MINI} onClick={() => untrack("trades", t.id, false)}>
-                  show again
-                </button>
-              </span>
-            ))}
-          </p>
-        )}
-      </div>
+              ))}
+            </p>
+          )}
+        </>
+      ) : (
+        <p className="px-2 py-2 text-xs text-muted-foreground">Nothing running.</p>
+      )}
     </section>
   );
 }

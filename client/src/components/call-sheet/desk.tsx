@@ -35,15 +35,16 @@ function TradingViewLink({ k, src }: { k: string; src?: string }) {
 /** A coach's live trade to copy: entry, stop and target exactly as posted, drawn on the price they belong to. */
 function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; go: SectionProps["go"] }) {
   const k = t.instrument || "";
-  const [copied, setCopied] = useState<string | null>(null);
   const rr = postedRR(t);
-  const s = signalState(t, ctx.candles);
   const P = (x: unknown) => (isNum(x) ? fmtCallPrice(x, k) : "–");
+  const px = lastPrice(ctx.candles, k);
+  // How far price is from the limit, as one number.
+  const away = px != null && isNum(t.entry) ? `${((Math.abs(px - t.entry) / t.entry) * 100).toFixed(1)}% away` : "";
   const lines = useMemo<ChartLevel[]>(
     () =>
       (
         [
-          ["Entry", t.entry, "#38bdf8", false],
+          ["Entry", t.entry, "#b2b5be", false],
           ["Stop", t.stop, downColor(), true],
           ["Target", t.target, upColor(), true],
         ] as [string, unknown, string, boolean][]
@@ -52,66 +53,30 @@ function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew:
         .map(([title, price, color, dashed]) => ({ title, price, color, dashed, strong: !dashed })),
     [t.entry, t.stop, t.target],
   );
-  const copy = () => {
-    const text = [k, t.side, isNum(t.entry) && `entry ${t.entry}`, isNum(t.stop) && `stop ${t.stop}`, isNum(t.target) && `target ${t.target}`].filter(Boolean).join(" · ");
-    const done = (ok: boolean) => {
-      setCopied(ok ? "Copied" : "Select a number to copy it");
-      setTimeout(() => setCopied(null), 1800);
-    };
-    try {
-      navigator.clipboard.writeText(text).then(
-        () => done(true),
-        () => done(false),
-      );
-    } catch {
-      done(false);
-    }
-  };
   return (
     <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        {isNew && <NewBadge />}
-        <button type="button" className="text-sm font-semibold hover:underline" onClick={() => go("symbols", k)}>
-          {k || "Trade"}
-        </button>
+      <button type="button" onClick={() => go("traders", `trade:${t.id}`)} className="flex flex-wrap items-center gap-x-2 text-left hover:opacity-80">
+        {isNew && <span className="h-1.5 w-1.5 rounded-full bg-primary" title="New" />}
+        <CoachTag ctx={ctx} id={t.source} short />
+        <b className="text-sm">{k || "Trade"}</b>
         <SideBadge side={t.side} />
-        {t.status === "planned" && <StatusBadge status="planned" />}
-        <CoachTag ctx={ctx} id={t.source} />
-        <span className="ml-auto text-[11px] text-muted-foreground">{ago(tradeTime(t), ctx.now)}</span>
-      </div>
-      {/* The numbers and their chart together: neither is shown alone. */}
-      <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={[{ time: tradeStart(t) / 1000, color: "#38bdf8", text: "posted" }]} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} />
-      {ctx.candles[k]?.t?.length ? (
-        <div className="grid grid-cols-4 gap-2 rounded-md bg-secondary/50 px-2 py-1.5 text-center">
-          {(
-            [
-              ["Entry", P(t.entry)],
-              ["Stop", P(t.stop)],
-              ["Target", P(t.target)],
-              ["R:R", rr ? rr.toFixed(1) : "–"],
-            ] as [string, string][]
-          ).map(([label, v]) => (
-            <span key={label} className="flex flex-col">
-              <i className="text-[11px] not-italic text-muted-foreground">{label}</i>
-              <b className="select-all text-sm tabular-nums">{v}</b>
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <p className={`text-xs ${SIG_TONE[s.cls]}`}>{ctx.candles[k]?.t?.length ? s.txt : "Its entry, stop and target are in the copied text."}</p>
-      <NoteFold text={t.note} max={120} />
-      <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" className={CHIP} onClick={copy} data-testid={`button-copy-${t.id}`}>
-          {copied ?? "Copy numbers"}
-        </button>
-        <TradingViewLink k={k} src={ctx.candles[k]?.src} />
-        <button type="button" className={MINI} onClick={() => go("traders", `trade:${t.id}`)}>
-          Details →
-        </button>
-        <CloseControl t={t} />
-        <button type="button" className={MINI} onClick={() => void setUntracked(ctx, "trades", t.id, true).catch(() => undefined)}>
-          Hide
-        </button>
+        <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
+      </button>
+      <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} />
+      <div className="grid grid-cols-4 gap-2 text-center text-xs">
+        {(
+          [
+            ["Entry", P(t.entry)],
+            ["Stop", P(t.stop)],
+            ["Target", P(t.target)],
+            ["R:R", rr ? rr.toFixed(1) : "–"],
+          ] as [string, string][]
+        ).map(([label, v]) => (
+          <span key={label} className="flex flex-col">
+            <i className="text-[11px] not-italic text-muted-foreground">{label}</i>
+            <b className="select-all tabular-nums">{v}</b>
+          </span>
+        ))}
       </div>
     </article>
   );
@@ -129,7 +94,7 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
     <section id="d-signals" className="flex scroll-mt-4 flex-col gap-3" data-testid="calls-desk-signals">
       <div className="flex flex-wrap items-baseline gap-x-3">
         <h2 className="text-base font-semibold">Waiting for fill</h2>
-        <p className="text-xs text-muted-foreground">{cards.length} {cards.length === 1 ? "limit" : "limits"} not filled yet · entry, stop and target as the coach posted them. Mark one filled on its page.</p>
+        <p className="text-xs text-muted-foreground">{cards.length}</p>
       </div>
       {cards.length ? (
         <>
@@ -145,7 +110,7 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
           )}
         </>
       ) : (
-        <p className="text-xs text-muted-foreground">No coach limit waiting for a fill this week.</p>
+        <p className="text-xs text-muted-foreground">Nothing waiting.</p>
       )}
       {thin.length > 0 && (
         <details className="text-xs">
@@ -352,7 +317,7 @@ function VideosToWatch({ sheet, go }: { sheet: SectionProps["sheet"]; go: Sectio
     <section className={`${CARD} flex flex-col gap-2`} data-testid="calls-desk-videos">
       <div className="flex flex-wrap items-baseline gap-x-3">
         <h2 className="text-base font-semibold">Videos to watch</h2>
-        <p className="text-xs text-muted-foreground">{list.length ? `${list.length} new or on your list` : "You're caught up."}</p>
+        <p className="text-xs text-muted-foreground">{list.length || ""}</p>
         <button type="button" className={`${MINI} ml-auto`} onClick={() => go("videos")}>
           All videos →
         </button>
