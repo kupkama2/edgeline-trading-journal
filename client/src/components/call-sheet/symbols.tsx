@@ -35,7 +35,7 @@ function Spark({ ctx, k }: { ctx: CallCtx; k: string }) {
   if (!pts) return <span className="h-7 w-full" aria-hidden />;
   return (
     <svg viewBox="0 0 100 28" preserveAspectRatio="none" className="h-7 w-full" aria-label={`${k}, last two days ${pts.up ? "up" : "down"}`} role="img">
-      <path d={pts.d} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className={pts.up ? "stroke-[#f5c542]" : "stroke-[#9aa0ac]"} />
+      <path d={pts.d} fill="none" strokeWidth="1.5" vectorEffect="non-scaling-stroke" className={pts.up ? "stroke-bull" : "stroke-bear"} />
     </svg>
   );
 }

@@ -19,7 +19,7 @@ export interface SectionProps {
 }
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
-const SIG_TONE: Record<string, string> = { up: "text-[#f5c542]", dn: "text-[#9aa0ac]", warn: "text-amber-500", at: "text-sky-400", "": "text-muted-foreground" };
+const SIG_TONE: Record<string, string> = { up: "text-bull", dn: "text-bear", warn: "text-amber-500", at: "text-sky-400", "": "text-muted-foreground" };
 
 function TradingViewLink({ k, src }: { k: string; src?: string }) {
   const sym = tradingViewSymbol(k, src);

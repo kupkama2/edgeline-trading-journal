@@ -30,6 +30,10 @@
   /* A gain and a loss, the same in every theme: green up, red down. The theme menu can switch them to the chart palette (gold and blue). */
   --gain: 161 94% 30%;
   --loss: 6 78% 50%;
+  /* Bullish, bearish and two-sided: up and down by default, so one colour means one thing; the theme menu can set others. */
+  --bull: var(--gain);
+  --bear: var(--loss);
+  --two: 270 55% 52%;
   --primary-foreground: 0 0% 98%;
   --secondary: 220 12% 91%;
   --secondary-foreground: 220 25% 10%;
@@ -130,6 +134,7 @@
   --primary: 224 100% 58%;
   --gain: 158 64% 52%;
   --loss: 6 85% 57%;
+  --two: 270 75% 72%;
   --primary-foreground: 0 0% 100%;
   --secondary: 224 16% 17%;
   --secondary-foreground: 222 12% 86%;

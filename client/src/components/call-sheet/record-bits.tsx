@@ -29,7 +29,7 @@ export function CoachTag({ ctx, id, className = "" }: { ctx: CallCtx; id: string
   );
 }
 
-const BIAS_TONE: Record<string, string> = { bullish: "border-[#f5c542]/40 text-[#f5c542]", bearish: "border-[#9aa0ac]/40 text-[#9aa0ac]", "two-sided": "border-[#5b8cff]/40 text-[#5b8cff]", mixed: "border-[#5b8cff]/40 text-[#5b8cff]" };
+const BIAS_TONE: Record<string, string> = { bullish: "border-bull/40 text-bull", bearish: "border-bear/40 text-bear", "two-sided": "border-two/40 text-two", mixed: "border-two/40 text-two" };
 export function BiasBadge({ bias, text }: { bias?: string; text?: string }) {
   return <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold ${BIAS_TONE[bias ?? ""] ?? "border-border text-muted-foreground"}`}>{text ?? biasText(bias)}</span>;
 }
@@ -41,7 +41,7 @@ export function ResBadge({ status, short }: { status: string; short?: boolean })
 }
 export function SideWord({ side }: { side?: string }) {
   if (!side || side === "unknown") return null;
-  return <span className={`text-[11px] font-semibold uppercase tracking-wide ${side === "long" ? "text-[#f5c542]" : side === "short" ? "text-[#9aa0ac]" : "text-muted-foreground"}`}>{side}</span>;
+  return <span className={`text-[11px] font-semibold uppercase tracking-wide ${side === "long" ? "text-bull" : side === "short" ? "text-bear" : "text-muted-foreground"}`}>{side}</span>;
 }
 export const NewTag = () => <span className="rounded bg-primary px-1 py-0.5 text-[11px] font-bold leading-none text-primary-foreground">NEW</span>;
 export const tone = (n: number | null | undefined): string => (n == null || n === 0 ? "" : n > 0 ? "text-gain" : "text-loss");

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { downColor } from "@/lib/chart-theme";
+import { downColor, upColor } from "@/lib/chart-theme";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
@@ -186,7 +186,7 @@ function TradeTable({ ctx, list, fresh, onOpen }: { ctx: CallCtx; list: CoachTra
   );
 }
 
-const OC_TONE: Record<string, string> = { held: "text-[#f5c542]", broke: "text-[#9aa0ac]", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
+const OC_TONE: Record<string, string> = { held: "text-bull", broke: "text-bear", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
 
 /** Every level a coach gave and what price did there. Where each one is, is on the symbol's chart. */
 function LevelLog({ ctx, rows, go }: { ctx: CallCtx; rows: ScoredLevel[]; go: SectionProps["go"] }) {
@@ -426,7 +426,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         ? {
             lines: [
               { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: "stop", place: "Place stop", removable: num(own.stop) },
-              { id: "target", price: num(t.target) ? t.target : null, color: "#26c6da", title: "target", place: "Place target", removable: num(own.target) },
+              { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: "target", place: "Place target", removable: num(own.target) },
             ],
             onSet: setOwn,
           }
