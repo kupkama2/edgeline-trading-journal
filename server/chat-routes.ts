@@ -1,12 +1,12 @@
 /**
- * The chat's routes: the owner's alone, like the screener's. The answer to
+ * The chat's routes: the owner's, and those CHAT_EMAILS lends it to. The answer to
  * a message is a stream of server-sent events on the POST itself — the
  * model's thinking, its tool calls and its text as they happen — and the
  * conversation is stored only once a turn has finished.
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { adminOnly } from "./admin";
+import { chatOnly } from "./admin";
 import { chatStore } from "./storage";
 import { availableModels, bubblesOf, CHAT_EFFORTS, chatEnabled, ChatRefused, DEFAULT_CHAT_MODEL, runChat, type ChatEvent } from "./chat";
 
@@ -14,7 +14,7 @@ import { availableModels, bubblesOf, CHAT_EFFORTS, chatEnabled, ChatRefused, DEF
 const busy = new Set<number>();
 
 export function registerChatRoutes(app: Express): void {
-  app.use("/api/chat", adminOnly);
+  app.use("/api/chat", chatOnly);
 
   /** What the page needs to draw itself: whether a key is set, the models to choose from, and the conversations so far. */
   app.get("/api/chat", async (req: Request, res: Response) => {

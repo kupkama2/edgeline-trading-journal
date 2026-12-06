@@ -72,3 +72,18 @@ describe.skipIf(!process.env.DATABASE_URL)("a task rewriting a trade", () => {
     await callSheetStore.remove("trades", id);
   });
 });
+
+describe("a limit the reader marks as filled", () => {
+  it("runs as an open trade from the fill time, and taking it back makes it a limit again", async () => {
+    const { fillPatch } = await import("../shared/call-sheet-trades");
+    const limit = { ...base, status: "planned" };
+    const filled = withOwn({ ...limit, ...fillPatch(withOwn(limit), "2026-03-10T13:00:00Z") });
+    expect(filled.status).toBe("open");
+    expect(filled.openedAt).toBe("2026-03-10T13:00:00Z");
+    expect(filled.filledBy).toBe("you");
+    const back = withOwn({ ...limit, ...fillPatch(filled, null) });
+    expect(back.status).toBe("planned");
+    // A trade the coach already reports as open or closed is left as the coach has it.
+    expect(withOwn({ ...base, status: "win", own: { filledAt: "x" } }).status).toBe("win");
+  });
+});

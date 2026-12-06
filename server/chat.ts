@@ -559,7 +559,7 @@ async function runTool(userId: number, name: string, input: unknown): Promise<{ 
 
 /* ------------------------------- the prompt ------------------------------- */
 
-export const CHAT_SYSTEM = `You are the analyst inside Edgeline, a trading journal and relative-strength screener, talking with its owner: a discretionary trader of crypto perpetuals (and some stock and index markets) on Hyperliquid. They ask about the screener, their open positions, their past trades and statistics, and for setups.
+export const CHAT_SYSTEM = `You are the analyst inside Edgeline, a trading journal and relative-strength screener, talking with the person signed in: a discretionary trader of crypto perpetuals (and some stock and index markets) on Hyperliquid. They ask about the screener, their open positions, their past trades and statistics, and for setups.
 
 You have read-only tools over the site's own data. Nothing you do can place, change or close a trade, and you should never suggest that you can.
 

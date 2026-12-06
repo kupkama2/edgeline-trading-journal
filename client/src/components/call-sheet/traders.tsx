@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { fmtDuration, initialStop, livePnl, ownLevelsPatch, ownOf, tradeExcursion, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { fillPatch, fmtDuration, initialStop, livePnl, ownLevelsPatch, ownOf, tradeExcursion, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -442,6 +442,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
       <nav className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={miniButton} onClick={() => go("desk")} data-testid="button-trade-desk">
+          ← Desk
+        </button>
         <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
           ← {coachName(ctx, t.source)}'s record
         </button>
@@ -459,6 +462,16 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           <CoachTag ctx={ctx} id={t.source} className="text-sm" />
           <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
           <span className="ml-auto flex flex-wrap items-center gap-1.5">
+            {t.status === "planned" && (
+              <button type="button" className={miniButton} onClick={() => saveCallDoc("trades", t.id, fillPatch(t, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."))} data-testid="button-trade-fill" title="The limit filled: track it as a running trade from now">
+                Mark as filled
+              </button>
+            )}
+            {own.filledAt && (
+              <button type="button" className={miniButton} onClick={() => saveCallDoc("trades", t.id, fillPatch(t, null), true).catch(() => setSaveErr("Couldn't save that. Try again."))} data-testid="button-trade-unfill" title={`You marked it filled ${when(Date.parse(own.filledAt))}`}>
+                Filled by you · undo
+              </button>
+            )}
             <CloseControl t={t} />
             {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
           </span>

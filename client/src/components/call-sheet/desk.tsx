@@ -6,7 +6,8 @@ import { signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel } from "./call-chart";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen } from "./bits";
-import type { CallPage } from "./chrome";
+import { NearBar, NewsCard, RunningTrades, type CallPage } from "./chrome";
+import { sortedVideos, videoStatus, type VideoDoc } from "@shared/call-sheet-stats";
 
 export interface SectionProps {
   sheet: CallSheet;
@@ -104,7 +105,7 @@ function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew:
           {copied ?? "Copy numbers"}
         </button>
         <TradingViewLink k={k} src={ctx.candles[k]?.src} />
-        <button type="button" className={MINI} onClick={() => go("traders", t.id)}>
+        <button type="button" className={MINI} onClick={() => go("traders", `trade:${t.id}`)}>
           Details →
         </button>
         <CloseControl t={t} />
@@ -118,14 +119,17 @@ function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew:
 
 function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: SectionProps["go"] }) {
   const [all, setAll] = useState(false);
-  const { cards, thin, closed } = useMemo(() => deskSignals(ctx), [ctx]);
+  const sig = useMemo(() => deskSignals(ctx), [ctx]);
+  // Trades still waiting for their fill: a limit the coach set. Filled ones are the running trades above.
+  const cards = sig.cards.filter((t) => t.status === "planned");
+  const thin = sig.thin.filter((t) => t.status === "planned");
   const N = 6;
   const shown = all ? cards : cards.slice(0, N);
   return (
     <section id="d-signals" className="flex scroll-mt-4 flex-col gap-3" data-testid="calls-desk-signals">
       <div className="flex flex-wrap items-baseline gap-x-3">
-        <h2 className="text-base font-semibold">Signals</h2>
-        <p className="text-xs text-muted-foreground">{cards.length} to copy · entry, stop and target exactly as the coach posted them</p>
+        <h2 className="text-base font-semibold">Waiting for fill</h2>
+        <p className="text-xs text-muted-foreground">{cards.length} {cards.length === 1 ? "limit" : "limits"} not filled yet · entry, stop and target as the coach posted them. Mark one filled on its page.</p>
       </div>
       {cards.length ? (
         <>
@@ -141,16 +145,16 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
           )}
         </>
       ) : (
-        <p className="text-xs text-muted-foreground">No open coach trade with an entry price in the last week.</p>
+        <p className="text-xs text-muted-foreground">No coach limit waiting for a fill this week.</p>
       )}
       {thin.length > 0 && (
         <details className="text-xs">
-          <summary className="cursor-pointer text-muted-foreground">Also open: {thin.length} older than a week or without an entry price</summary>
+          <summary className="cursor-pointer text-muted-foreground">Also waiting: {thin.length} older than a week or without an entry price</summary>
           <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
             {thin.slice(0, 24).map((t) => (
               <span key={t.id} className="inline-flex items-center gap-1">
                 {coachShort(ctx, t.source)}
-                <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", t.id)}>
+                <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
                   {t.instrument || "trade"}
                 </button>
                 <SideBadge side={t.side} />
@@ -158,21 +162,6 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
             ))}
           </p>
         </details>
-      )}
-      {closed.length > 0 && (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-          <span className={LABEL}>Closed in the last day and a half</span>
-          {closed.map((t) => (
-            <span key={t.id} className="inline-flex items-center gap-1">
-              <StatusBadge status={t.status} />
-              {coachShort(ctx, t.source)}
-              <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", t.id)}>
-                {t.instrument || "trade"}
-              </button>
-              <ResultR t={t} />
-            </span>
-          ))}
-        </p>
       )}
     </section>
   );
@@ -334,6 +323,60 @@ function Ahead({ ctx, day, daily, outlook, go }: { ctx: CallCtx; day: string; da
   );
 }
 
+/** Trades closed in the last day and a half: what just finished, under the running ones. */
+function JustClosed({ ctx, go }: { ctx: CallCtx; go: SectionProps["go"] }) {
+  const { closed } = useMemo(() => deskSignals(ctx), [ctx]);
+  if (!closed.length) return null;
+  return (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className={LABEL}>Closed in the last day and a half</span>
+          {closed.map((t) => (
+            <span key={t.id} className="inline-flex items-center gap-1">
+              <StatusBadge status={t.status} />
+              {coachShort(ctx, t.source)}
+              <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
+                {t.instrument || "trade"}
+              </button>
+              <ResultR t={t} />
+            </span>
+          ))}
+        </p>
+  );
+}
+
+/** Videos to watch: the new ones still to decide on, then the watch list, newest first. */
+function VideosToWatch({ sheet, go }: { sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+  const ctx = sheet.ctx;
+  const list = useMemo(() => sortedVideos((sheet.data?.videos ?? []) as VideoDoc[], ctx).filter((v) => ["new", "queue"].includes(videoStatus(v))), [sheet.data?.videos, ctx]);
+  return (
+    <section className={`${CARD} flex flex-col gap-2`} data-testid="calls-desk-videos">
+      <div className="flex flex-wrap items-baseline gap-x-3">
+        <h2 className="text-base font-semibold">Videos to watch</h2>
+        <p className="text-xs text-muted-foreground">{list.length ? `${list.length} new or on your list` : "You're caught up."}</p>
+        <button type="button" className={`${MINI} ml-auto`} onClick={() => go("videos")}>
+          All videos →
+        </button>
+      </div>
+      {list.slice(0, 6).map((v) => (
+        <div key={v.id} className="flex flex-col gap-0.5 border-b border-border/60 pb-2 last:border-0 last:pb-0">
+          <span className="flex flex-wrap items-center gap-x-2 text-xs">
+            {v.source && <CoachTag ctx={ctx} id={v.source} />}
+            {typeof v.url === "string" && /^https:\/\//.test(v.url) ? (
+              <a href={v.url} target="_blank" rel="noreferrer" className="font-medium hover:underline">
+                {v.title || "Video"} ↗
+              </a>
+            ) : (
+              <span className="font-medium">{v.title || "Video"}</span>
+            )}
+            <span className="text-[11px] text-muted-foreground">{videoStatus(v) === "queue" ? "on your list" : "new"}</span>
+          </span>
+          {typeof v.tldr === "string" && v.tldr && <p className="line-clamp-2 text-xs text-muted-foreground">{v.tldr}</p>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 /** The desk: what was called for today, the trades to copy, and the setups ahead. */
 export default function DeskSection({ sheet, go, page }: SectionProps) {
   const { ctx } = sheet;
@@ -341,30 +384,24 @@ export default function DeskSection({ sheet, go, page }: SectionProps) {
   const day = page?.day ?? "";
   const daily = useMemo(() => coachRoles(meta, ctx, "daily"), [meta, ctx]);
   const outlook = useMemo(() => coachRoles(meta, ctx, "outlook"), [meta, ctx]);
-  const nSig = useMemo(() => deskSignals(ctx).cards.length, [ctx]);
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (!day) return <p className="py-10 text-center text-sm text-muted-foreground">No calls yet. They appear here once the morning run has read the coaches.</p>;
+  // The desk: running trades first, then limits waiting for a fill, the news and the videos to watch. The day's levels fold away below.
   return (
-    <div className="flex flex-col gap-6" data-testid="calls-desk">
-      <nav className="flex flex-wrap gap-1" aria-label="Sections">
-        {daily.length > 0 && (
-          <button type="button" className={CHIP} onClick={() => jump("d-today")}>
-            Today
-          </button>
-        )}
-        <button type="button" className={CHIP} onClick={() => jump("d-signals")}>
-          Signals{nSig ? ` · ${nSig}` : ""}
-        </button>
-        {outlook.length > 0 && (
-          <button type="button" className={CHIP} onClick={() => jump("d-ahead")}>
-            Ahead
-          </button>
-        )}
-      </nav>
-      <Daily ctx={ctx} day={day} ids={daily} go={go} />
+    <div className="flex flex-col gap-5" data-testid="calls-desk">
+      {page && <RunningTrades sheet={sheet} page={page} go={go} />}
+      <JustClosed ctx={ctx} go={go} />
       <Signals ctx={ctx} page={page} go={go} />
-      <Ahead ctx={ctx} day={day} daily={daily} outlook={outlook} go={go} />
-      {!daily.length && !outlook.length && <p className="text-xs text-muted-foreground">No coach is picked to give the day's levels or the outlook yet, so Today and Ahead are empty.{" "}<button type="button" className="font-medium text-primary hover:underline" onClick={() => go("coaches")}>Pick them under Coaches</button>.</p>}
+      {page && <NewsCard sheet={sheet} page={page} go={go} />}
+      <VideosToWatch sheet={sheet} go={go} />
+      <NearBar sheet={sheet} go={go} />
+      {day && (daily.length > 0 || outlook.length > 0) && (
+        <details className={CARD} data-testid="calls-desk-levels">
+          <summary className="cursor-pointer text-sm font-semibold">Levels: today and ahead</summary>
+          <div className="mt-3 flex flex-col gap-6">
+            <Daily ctx={ctx} day={day} ids={daily} go={go} />
+            <Ahead ctx={ctx} day={day} daily={daily} outlook={outlook} go={go} />
+          </div>
+        </details>
+      )}
     </div>
   );
 }

@@ -12,6 +12,8 @@ export interface SessionResponse {
   terminal?: boolean;
   /** The journal's owner: the terminal, the screener and the portfolio are theirs alone. */
   admin?: boolean;
+  /** The chat: the owner, and anyone the owner lends it to with CHAT_EMAILS. */
+  chat?: boolean;
   /** This visit is the demo journal: sample data, nothing saved. */
   demo?: boolean;
   /** Whether the server has a demo to offer. */

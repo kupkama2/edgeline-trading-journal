@@ -196,7 +196,7 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
       {t.date && <span className="text-muted-foreground">{fmtDay(t.date)}</span>}
       <LiveLine ctx={ctx} t={t} />
       <CloseControl t={t} />
-      <button type="button" className={MINI} onClick={() => go("traders", t.id)}>
+      <button type="button" className={MINI} onClick={() => go("traders", `trade:${t.id}`)}>
         Trade details →
       </button>
       <span className="basis-full">
@@ -411,7 +411,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       <StatusBadge status={t.status} />
       <CoachTag ctx={ctx} id={t.source} />
       {t.instrument && (
-        <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", t.id)}>
+        <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
           {t.instrument}
         </button>
       )}
@@ -420,7 +420,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       <span className="text-muted-foreground">{fmtWhen(tradeTime(t))}</span>
       <LiveLine ctx={ctx} t={t} />
       <CloseControl t={t} />
-      <button type="button" className={MINI} onClick={() => go("traders", t.id)}>
+      <button type="button" className={MINI} onClick={() => go("traders", `trade:${t.id}`)}>
         Trade details →
       </button>
       <button type="button" className={MINI} title="Take this trade out of Running trades and off the TradingView chart" onClick={() => untrack("trades", t.id, true)}>
@@ -434,14 +434,16 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       </span>
     </div>
   );
-  const top = run.rich.slice(0, 8);
+  // Filled and live only: limits still waiting for their fill are the desk's own section.
+  const openRich = run.rich.filter((t) => t.status === "open");
+  const top = openRich.slice(0, 8);
   const t1 = hasT1(ctx);
   const a = top.filter((t) => !t1 || tierOf(ctx, t.source) === "t1");
   const b = top.filter((t) => !a.includes(t));
   return (
-    <details className={CARD} data-testid="calls-running">
-      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className="text-sm font-semibold">All running trades</span>
+    <section className={CARD} data-testid="calls-running">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h2 className="text-base font-semibold">Running trades</h2>
         <span className="text-xs text-muted-foreground">
           {run.open} open
           {run.netR != null && (
@@ -453,26 +455,26 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           {run.closed ? ` · ${run.closed} closed recently` : ""}
           {run.hidden.length ? ` · ${run.hidden.length} hidden` : ""}
         </span>
-      </summary>
+      </div>
       <div className="mt-2">
         <div className="flex justify-end">
           <button type="button" className={MINI} onClick={() => go("traders")}>
             Traders →
           </button>
         </div>
-        {run.rich.length + run.thin.length ? (
+        {openRich.length + run.thin.length ? (
           <>
             {a.map(row)}
             {b.length > 0 && a.length > 0 && <p className={`${LABEL} pt-2`}>Other coaches</p>}
             {b.map(row)}
-            {run.rich.length > 8 && <p className="pt-1 text-xs text-muted-foreground">+ {run.rich.length - 8} more in the Traders tab</p>}
+            {openRich.length > 8 && <p className="pt-1 text-xs text-muted-foreground">+ {openRich.length - 8} more in the Traders tab</p>}
             {run.thin.length > 0 && (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs">
                 <span className={LABEL}>Also open, no entry posted</span>
                 {run.thin.map((t) => (
                   <span key={t.id} className="inline-flex items-center gap-1">
                     {coachShort(ctx, t.source)}
-                    <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", t.id)}>
+                    <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
                       {t.instrument}
                     </button>
                     <SideBadge side={t.side} />
@@ -486,7 +488,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
             )}
           </>
         ) : (
-          <p className="py-2 text-xs text-muted-foreground">{run.hidden.length ? "Every recent trade is hidden." : "No open trades this week and nothing closed in the last day and a half."}</p>
+          <p className="py-2 text-xs text-muted-foreground">{run.hidden.length ? "Every recent trade is hidden." : "No filled trade running this week."}</p>
         )}
         {(hiddenCoaches.length > 0 || hiddenOne.length > 0) && (
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-2 text-xs text-muted-foreground">
@@ -512,7 +514,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           </p>
         )}
       </div>
-    </details>
+    </section>
   );
 }
 
