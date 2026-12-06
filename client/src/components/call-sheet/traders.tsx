@@ -10,6 +10,7 @@ import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, s
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
 // The charting library is fetched when a trade is opened, not with the tables.
+import ReviewQueue from "./review-queue";
 const CallChart = lazy(() => import("./call-chart"));
 
 export interface SectionProps {
@@ -506,6 +507,11 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         )}
         {edit && <p className="text-[11px] text-muted-foreground">Place a stop or target with the buttons above the chart, then drag the line to move it. R is measured from the first stop{risk ? ` (1R = ${fmtCallDist(risk, k)})` : ""}.</p>}
         {saveErr && <p className="text-xs text-loss">{saveErr}</p>}
+        {own.reviewedAt && (
+          <p className="text-[11px] text-muted-foreground" data-testid="text-trade-reviewed">
+            Reviewed {when(Date.parse(own.reviewedAt))} · {own.decision === "discard" ? "let go: off the running trades, kept in the record" : "kept: tracked"}
+          </p>
+        )}
         {history.length > 1 && (
           <p className="text-xs text-muted-foreground" data-testid="text-stop-history">
             Stop:{" "}
@@ -591,6 +597,7 @@ export default function TradersSection({ sheet, arg, go }: SectionProps) {
 
   return (
     <div className="space-y-4">
+      <ReviewQueue ctx={ctx} onOpen={(id) => go("traders", `trade:${id}`)} />
       <p className="text-xs text-muted-foreground">Who is making money and whose levels work. Open a trader for the detail.</p>
       {arg?.startsWith("trade:") && <p className="text-xs text-loss">That trade is no longer on the sheet.</p>}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
