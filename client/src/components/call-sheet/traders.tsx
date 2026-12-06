@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { blendedR, coachStopOf, fillPatch, fmtDuration, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, tradeExcursion, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -520,6 +520,13 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           <CoachTag ctx={ctx} id={t.source} className="text-sm" />
           <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
           <span className="ml-auto flex flex-wrap items-center gap-1.5">
+            <span className="flex overflow-hidden rounded-md border border-border text-[11px]" role="group" aria-label="Kind of position" title={own.horizon ? "Set by you. Click it again to let the coach's words decide." : "Read from the coach's words. Click to set it yourself."}>
+              {HORIZONS.map((h) => (
+                <button key={h} type="button" aria-pressed={tradeHorizon(t) === h} onClick={() => saveCallDoc("trades", t.id, horizonPatch(t, own.horizon === h ? null : h), true).catch(() => setSaveErr("Couldn't save that. Try again."))} className={`px-2 py-1 ${tradeHorizon(t) === h ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`} data-testid={`button-horizon-${h}`}>
+                  {HORIZON_WORD[h].replace(/s$/, "")}
+                </button>
+              ))}
+            </span>
             {t.status === "planned" && (
               <button type="button" className={miniButton} onClick={() => saveCallDoc("trades", t.id, fillPatch(t, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."))} data-testid="button-trade-fill" title="The limit filled: track it as a running trade from now">
                 Mark as filled
