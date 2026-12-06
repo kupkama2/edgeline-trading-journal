@@ -49,7 +49,7 @@ export const LEVEL: Record<
 > = {
   entry: { icon: Crosshair, text: "text-foreground/70", dot: "bg-foreground/60", label: "Entry" },
   stop: { icon: ShieldAlert, text: "text-loss", dot: "bg-loss", label: "Stop" },
-  target: { icon: Target, text: "text-[#26c6da]", dot: "bg-[#26c6da]", label: "Target" },
+  target: { icon: Target, text: "text-gain", dot: "bg-gain", label: "Target" },
   tp: { icon: Flag, text: "text-gain/80", dot: "bg-gain/70", label: "TP" },
   exit: { icon: LogOut, text: "text-sky-400", dot: "bg-sky-400", label: "Exit" },
   /*

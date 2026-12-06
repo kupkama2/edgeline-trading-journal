@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { LEVEL } from "@/lib/chart-theme";
+import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { nearestRungs, shortLabel } from "@shared/call-sheet-desk";
@@ -31,7 +31,7 @@ export function CoachTag({ ctx, id, short }: { ctx: CallCtx; id: string; short?:
   );
 }
 
-const BIAS: Record<string, string> = { bearish: "text-[#9aa0ac]", bullish: "text-[#f5c542]", "two-sided": "text-[#5b8cff]", mixed: "text-[#5b8cff]", none: "text-muted-foreground" };
+const BIAS: Record<string, string> = { bearish: "text-bear", bullish: "text-bull", "two-sided": "text-two", mixed: "text-two", none: "text-muted-foreground" };
 export const biasTone = (b?: string): string => BIAS[b ?? "none"] ?? BIAS.none;
 export function BiasBadge({ bias }: { bias?: string }) {
   return <span className={`text-xs font-semibold ${biasTone(bias)}`}>{biasText(bias)}</span>;
@@ -51,7 +51,7 @@ export function StatusBadge({ status }: { status: string }) {
 }
 export function SideBadge({ side }: { side?: string }) {
   if (!side || side === "unknown") return null;
-  return <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-[#f5c542]" : side === "short" ? "text-[#9aa0ac]" : "text-muted-foreground"}`}>{side}</span>;
+  return <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-bull" : side === "short" ? "text-bear" : "text-muted-foreground"}`}>{side}</span>;
 }
 export const NewBadge = () => <span className="rounded bg-primary px-1 py-0.5 text-[11px] font-bold text-primary-foreground">NEW</span>;
 
@@ -137,7 +137,7 @@ export function NoteFold({ text, max = 110 }: { text?: unknown; max?: number }) 
 
 /* ------------------------------ levels on a chart ------------------------- */
 
-const OUT_COLOR: Record<string, string> = { held: "#f5c542", broke: "#9aa0ac" };
+const outColor = (status?: string): string => (status === "held" ? biasColor("bull") : status === "broke" ? biasColor("bear") : "#f59e0b");
 
 /**
  * Levels as the chart draws them, and the marks where price touched each.
@@ -165,15 +165,15 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
     });
     if (!opts.single) return;
     const o = levelOutcome(l, k, l.lvAt, ctx.candles);
-    if (o?.touchedAt && (o.status === "held" || o.status === "broke")) marks.push({ time: o.touchedAt, color: OUT_COLOR[o.status ?? ""] ?? "#f59e0b", text: o.status === "held" ? "held" : o.status === "broke" ? "broke" : "touch", from: o.side === "below" ? "above" : "below" });
+    if (o?.touchedAt && (o.status === "held" || o.status === "broke")) marks.push({ time: o.touchedAt, color: outColor(o.status), text: o.status === "held" ? "held" : o.status === "broke" ? "broke" : "touch", from: o.side === "below" ? "above" : "below" });
   });
-  if (opts.callAt) marks.push({ time: Date.parse(opts.callAt) / 1000, color: "#ab47bc", text: "call" });
+  if (opts.callAt) marks.push({ time: Date.parse(opts.callAt) / 1000, color: "#b2b5be", text: "call" });
   return { levels: out, marks };
 }
 
 /** Support green, resistance red, a target blue: the colour of the price says which. */
-const KIND_TEXT: Record<string, string> = { resistance: "text-[#9aa0ac]", support: "text-[#f5c542]", target: "text-[#26c6da]", pivot: "text-[#ab47bc]" };
-const OC_TONE: Record<string, string> = { held: "text-[#f5c542]", broke: "text-[#9aa0ac]", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
+const KIND_TEXT: Record<string, string> = { resistance: "text-bear", support: "text-bull", target: "text-gain", pivot: "" };
+const OC_TONE: Record<string, string> = { held: "text-bull", broke: "text-bear", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
 
 /**
  * The levels of the chart beside it, as a ladder from the highest down,

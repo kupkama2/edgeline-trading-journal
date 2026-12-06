@@ -29,6 +29,10 @@ export default {
         // Money up and money down. Not the accent: a theme may be green or blue, a loss is red in all of them.
         gain: "hsl(var(--gain) / <alpha-value>)",
         loss: "hsl(var(--loss) / <alpha-value>)",
+        // A coach's direction: bullish, bearish, two-sided. Up and down unless the reader picks other colours.
+        bull: "hsl(var(--bull) / <alpha-value>)",
+        bear: "hsl(var(--bear) / <alpha-value>)",
+        two: "hsl(var(--two) / <alpha-value>)",
         primary: {
           DEFAULT: "hsl(var(--primary) / <alpha-value>)",
           foreground: "hsl(var(--primary-foreground) / <alpha-value>)",

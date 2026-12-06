@@ -1,3 +1,4 @@
+import { hexToHsl } from "@/lib/chart-theme";
 import { EdgeScoreChip } from "@/components/edge-score";
 import { useEffect, useState, createContext, useContext } from "react";
 import { NyOpenChip } from "@/components/ny-open";
@@ -64,6 +65,36 @@ export const PALETTES = [
 ] as const;
 export type PaletteId = (typeof PALETTES)[number]["id"];
 
+/**
+ * Bullish, bearish and two-sided. "match" follows the up and down colours, so a bullish call and a winning trade
+ * read the same; the others are presets, and "custom" takes the reader's own two colours.
+ */
+export const BIAS_PRESETS = [
+  { id: "match", name: "Match up / down", bull: null, bear: null },
+  { id: "goldgrey", name: "Gold / grey", bull: "#f5c542", bear: "#9aa0ac" },
+  { id: "tealpink", name: "Teal / pink", bull: "#26a69a", bear: "#ec407a" },
+] as const;
+export interface BiasChoice {
+  id: "match" | "goldgrey" | "tealpink" | "custom";
+  bull?: string;
+  bear?: string;
+}
+const BIAS_KEY = "edgeline.bias";
+function storedBias(): BiasChoice {
+  try {
+    const v = JSON.parse(localStorage.getItem(BIAS_KEY) ?? "null");
+    if (v && ["match", "goldgrey", "tealpink", "custom"].includes(v.id)) return v as BiasChoice;
+  } catch {
+    /* default */
+  }
+  return { id: "match" };
+}
+const biasHex = (c: BiasChoice): { bull: string; bear: string } | null => {
+  if (c.id === "custom") return c.bull && c.bear ? { bull: c.bull, bear: c.bear } : null;
+  const p = BIAS_PRESETS.find((x) => x.id === c.id);
+  return p && p.bull && p.bear ? { bull: p.bull, bear: p.bear } : null;
+};
+
 function storedPalette(): PaletteId {
   try {
     return localStorage.getItem(PALETTE_KEY) === "chart" ? "chart" : "classic";
@@ -92,11 +123,15 @@ const ThemeCtx = createContext<{
   setTheme: (t: ThemeId) => void;
   palette: PaletteId;
   setPalette: (p: PaletteId) => void;
+  bias: BiasChoice;
+  setBias: (b: BiasChoice) => void;
 }>({
   theme: "chart",
   setTheme: () => {},
   palette: "classic",
   setPalette: () => {},
+  bias: { id: "match" },
+  setBias: () => {},
 });
 
 export const useTheme = () => useContext(ThemeCtx);
@@ -104,6 +139,7 @@ export const useTheme = () => useContext(ThemeCtx);
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<ThemeId>(storedTheme);
   const [palette, setPalette] = useState<PaletteId>(storedPalette);
+  const [bias, setBias] = useState<BiasChoice>(storedBias);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -131,8 +167,28 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [palette]);
 
+  // Bullish and bearish: set on the page as the two tokens everything reads; none set follows up and down.
+  useEffect(() => {
+    const root = document.documentElement;
+    const hex = biasHex(bias);
+    const bull = hex && hexToHsl(hex.bull);
+    const bear = hex && hexToHsl(hex.bear);
+    if (bull && bear) {
+      root.style.setProperty("--bull", bull);
+      root.style.setProperty("--bear", bear);
+    } else {
+      root.style.removeProperty("--bull");
+      root.style.removeProperty("--bear");
+    }
+    try {
+      localStorage.setItem(BIAS_KEY, JSON.stringify(bias));
+    } catch {
+      /* not remembered; still applied */
+    }
+  }, [bias]);
+
   return (
-    <ThemeCtx.Provider value={{ theme, setTheme, palette, setPalette }}>{children}</ThemeCtx.Provider>
+    <ThemeCtx.Provider value={{ theme, setTheme, palette, setPalette, bias, setBias }}>{children}</ThemeCtx.Provider>
   );
 }
 
@@ -187,7 +243,8 @@ const ADMIN_NAV = [
 ];
 
 function ThemePicker() {
-  const { theme, setTheme, palette, setPalette } = useTheme();
+  const { theme, setTheme, palette, setPalette, bias, setBias } = useTheme();
+  const custom = bias.id === "custom" ? bias : { id: "custom" as const, bull: "#22c55e", bear: "#ef4444" };
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -233,6 +290,25 @@ function ThemePicker() {
             {palette === p.id && <Check className="ml-auto h-3 w-3" />}
           </DropdownMenuItem>
         ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">Bullish / bearish</DropdownMenuLabel>
+        {BIAS_PRESETS.map((b) => (
+          <DropdownMenuItem key={b.id} onClick={() => setBias({ id: b.id })} data-testid={`bias-${b.id}`} className="gap-2 text-xs">
+            <span className="flex h-3 w-3 overflow-hidden rounded-full border border-border">
+              <span className="h-full w-1/2" style={{ background: b.bull ?? PALETTES.find((x) => x.id === palette)!.up }} />
+              <span className="h-full w-1/2" style={{ background: b.bear ?? PALETTES.find((x) => x.id === palette)!.down }} />
+            </span>
+            {b.name}
+            {bias.id === b.id && <Check className="ml-auto h-3 w-3" />}
+          </DropdownMenuItem>
+        ))}
+        {/* Own colours: two pickers in the menu itself, kept open while choosing. */}
+        <DropdownMenuItem onSelect={(e) => e.preventDefault()} className="gap-2 text-xs" data-testid="bias-custom">
+          <input type="color" aria-label="Bullish colour" value={custom.bull} onChange={(e) => setBias({ id: "custom", bull: e.target.value, bear: custom.bear })} className="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0" data-testid="input-bias-bull" />
+          <input type="color" aria-label="Bearish colour" value={custom.bear} onChange={(e) => setBias({ id: "custom", bull: custom.bull, bear: e.target.value })} className="h-4 w-4 cursor-pointer rounded border-0 bg-transparent p-0" data-testid="input-bias-bear" />
+          Own colours
+          {bias.id === "custom" && <Check className="ml-auto h-3 w-3" />}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
