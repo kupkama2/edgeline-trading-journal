@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -347,8 +347,19 @@ function ResultForm({ t, risk }: { t: CoachTrade; risk: number | null }) {
     setExit(typeof t.exit === "number" ? String(t.exit) : "");
     setMessage(null);
   }, [t.id]);
+  // Picking a result fills in what it is logged with: a loss at the first stop, a win at the target.
+  const pick = (s: (typeof RESULTS)[number][0]) => {
+    setStatus(s);
+    setMessage(null);
+    if (s === "closed") return;
+    const d = closeDefault(t, s);
+    setR(d.r != null ? String(d.r) : "");
+    setExit(d.exit != null ? String(d.exit) : "");
+    if (d.r == null) setMessage("No target on this trade: give the exit price or the R.");
+  };
   const save = () => {
     if (!status) return setMessage("Pick Win, Loss, Breakeven or Done first.");
+    if ((status === "win" || status === "loss") && !("r" in tradeResultPatch(t, { status, r, exit }, ""))) return setMessage(risk ? "Give the exit price or the R: every win and loss is logged with its R." : "Give the R: this trade has no stop to work it out from.");
     setBusy(true);
     saveCallDoc("trades", t.id, tradeResultPatch(t, { status, r, exit }, new Date().toISOString()), true)
       .then(() => setMessage("Saved."))
@@ -366,7 +377,7 @@ function ResultForm({ t, risk }: { t: CoachTrade; risk: number | null }) {
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Result">
           {RESULTS.map(([s, l]) => (
-            <button key={s} type="button" aria-pressed={status === s} onClick={() => setStatus(s)} className={`rounded-md border px-2.5 py-1 text-xs font-medium ${status === s ? "border-primary bg-secondary text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`} data-testid={`button-result-${s}`}>
+            <button key={s} type="button" aria-pressed={status === s} onClick={() => pick(s)} className={`rounded-md border px-2.5 py-1 text-xs font-medium ${status === s ? "border-primary bg-secondary text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`} data-testid={`button-result-${s}`}>
               {l}
             </button>
           ))}

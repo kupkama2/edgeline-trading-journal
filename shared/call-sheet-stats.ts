@@ -3,6 +3,7 @@
  * R, and how often price reacted at the levels they gave. Also the small
  * readings the coach, video and trade views share.
  */
+import { initialStop } from "./call-sheet-trades";
 import { isHidden, isT1, levelOutcome, median, type CallCtx, type CallDoc, type CallItem, type CallLevel, type CoachTrade, type LevelOutcome } from "./call-sheet-view";
 
 /** A level that has an outcome, with where and when it was given. */
@@ -284,7 +285,9 @@ export interface TradeResultInput {
  */
 export function tradeResultPatch(t: CoachTrade, input: TradeResultInput, nowIso: string): Record<string, unknown> {
   const dir = t.side === "long" ? 1 : t.side === "short" ? -1 : 0;
-  const risk = isNum(t.entry) && isNum(t.stop) ? Math.abs(t.entry - t.stop) : null;
+  // One R is the distance to the first stop, as everywhere else: a stop moved later does not change it.
+  const s0 = initialStop(t);
+  const risk = isNum(t.entry) && s0 != null ? Math.abs(t.entry - s0) : null;
   let r = parseFloat(input.r);
   const ex = parseFloat(input.exit);
   if (Number.isNaN(r) && !Number.isNaN(ex) && risk && dir && isNum(t.entry)) r = Math.round((((ex - t.entry) * dir) / risk) * 100) / 100;

@@ -83,44 +83,7 @@ export function LiveLine({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
   );
 }
 
-/** "Mark as done": the reader closes a coach's trade themselves, when the coach said it is over or it went stale. */
-export function CloseControl({ t }: { t: CoachTrade }) {
-  const [picking, setPicking] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (t.status !== "open" || !t.id) return null;
-  const close = (status: string) => {
-    setPicking(false);
-    setError(null);
-    saveCallDoc("trades", t.id, { status, closedAt: new Date().toISOString(), closedBy: "owner" }, true).catch(() => setError("Couldn't save that. Try again."));
-  };
-  if (!picking)
-    return (
-      <>
-        <button type="button" className={MINI} onClick={() => setPicking(true)} data-testid={`button-close-${t.id}`}>
-          Mark as done
-        </button>
-        {error && <span className="text-[11px] text-loss">{error}</span>}
-      </>
-    );
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      <span className={LABEL}>How did it end?</span>
-      {[
-        ["win", "Win"],
-        ["loss", "Loss"],
-        ["be", "Breakeven"],
-        ["closed", "Done, result unknown"],
-      ].map(([s, l]) => (
-        <button key={s} type="button" className={CHIP} onClick={() => close(s)}>
-          {l}
-        </button>
-      ))}
-      <button type="button" className={MINI} onClick={() => setPicking(false)}>
-        Cancel
-      </button>
-    </span>
-  );
-}
+export { CloseControl } from "./record-bits";
 
 /** A long note, a line of it until opened. */
 export function NoteFold({ text, max = 110 }: { text?: unknown; max?: number }) {
