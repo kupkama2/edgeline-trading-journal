@@ -4,7 +4,7 @@
  * and a coach's record alike.
  */
 import type { CandleDoc } from "./call-sheet";
-import { fmtCallDist, fmtCallPrice, lastPrice, type CoachTrade } from "./call-sheet-view";
+import { fmtCallDist, fmtCallPrice, lastPrice, type CallDoc, type CoachTrade } from "./call-sheet-view";
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 export const tradeDir = (t: Pick<CoachTrade, "side">): 1 | -1 | 0 => (t.side === "long" ? 1 : t.side === "short" ? -1 : 0);
@@ -35,6 +35,9 @@ export interface OwnLevels {
   stopInitial?: number;
   /** Every stop the trade has had, oldest first. */
   stops?: OwnStop[];
+  /** Gone through in the review of open trades: when, and whether the reader keeps tracking it or let it go. */
+  reviewedAt?: string;
+  decision?: "track" | "discard";
 }
 export const ownOf = (t: CoachTrade): OwnLevels => (t.own && typeof t.own === "object" ? (t.own as OwnLevels) : {});
 /** The coach's own numbers, whatever the reader set on top: kept on the trade by `withOwn` as `coachStop`/`coachTarget`. */
@@ -174,3 +177,77 @@ export function signalState(t: CoachTrade, candles: Record<string, CandleDoc>): 
   if (R != null ? Math.abs(R) < 0.15 : pct < 0.1) return { cls: "at", txt: `Price ${fmtCallPrice(px, k)} is at the entry` };
   return d > 0 ? { cls: "up", txt: `Price ${fmtCallPrice(px, k)} · ${far} past the entry, in the trade's favour` } : { cls: "dn", txt: `Price ${fmtCallPrice(px, k)} · ${far} on the stop side of the entry` };
 }
+
+/* ------------------------------ reviewing open trades ---------------------- */
+
+/** What makes an open trade uncertain, in plain words; empty when nothing does. */
+export function reviewReasons(t: CoachTrade): string[] {
+  const out: string[] = [];
+  if (!isNum(t.entry)) out.push("no entry");
+  if (!isNum(t.stop)) out.push("no stop");
+  else if (t.stopImplied && !isNum(ownOf(t).stop)) out.push("stop worked out from the coach's words");
+  if (typeof t.review === "string" && t.review.trim()) out.push("flagged by the scan");
+  return out;
+}
+/** Open (or waiting) trades that are uncertain and the reader has not gone through yet. */
+export const needsReview = (t: CoachTrade): boolean => (t.status === "open" || t.status === "planned") && !ownOf(t).reviewedAt && reviewReasons(t).length > 0;
+
+export interface StopIdea {
+  price: number;
+  /** Where it comes from, in a few words. */
+  why: string;
+}
+/**
+ * Stops worth offering for a trade without a sure one, nearest the entry first: the one the scan worked out from
+ * the coach's words, a price the note gives for the stop, the coach's own levels on the losing side of the entry,
+ * and the extreme of the day before the entry. Never above the entry for a long or below it for a short.
+ */
+export function suggestStops(t: CoachTrade, calls: CallDoc[], candles: Record<string, CandleDoc>): StopIdea[] {
+  const dir = tradeDir(t);
+  if (!isNum(t.entry) || !dir) return [];
+  const entry = t.entry;
+  const losing = (p: number) => (dir > 0 ? p < entry : p > entry);
+  const out: StopIdea[] = [];
+  const add = (price: number, why: string) => {
+    if (!isNum(price) || !losing(price)) return;
+    // Too far to be a stop for this trade: more than a fifth of the price away.
+    if (Math.abs(entry - price) / entry > 0.2) return;
+    if (out.some((x) => Math.abs(x.price - price) / entry < 0.0005)) return;
+    out.push({ price, why });
+  };
+  if (t.stopImplied && isNum(coachStopOf(t))) add(coachStopOf(t) as number, "worked out from the coach's words");
+  const note = `${typeof t.note === "string" ? t.note : ""} ${typeof t.review === "string" ? t.review : ""}`;
+  const re = /\b(?:stop|sl|invalidat\w*)\b[^0-9\n]{0,24}?(\d[\d,]*(?:\.\d+)?)/gi;
+  for (let m = re.exec(note); m; m = re.exec(note)) {
+    const n = Number(m[1].replace(/,/g, ""));
+    if (n > 0) add(n, "from the trade note");
+  }
+  // The coach's own levels on this symbol, from their calls up to the trade's day and the two days after.
+  const day = String(t.date ?? "");
+  const until = day ? new Date(Date.parse(`${day}T12:00:00Z`) + 2 * 864e5).toISOString().slice(0, 10) : "";
+  const levels: { price: number; label: string; date: string }[] = [];
+  calls
+    .filter((c) => c.source === t.source && (!day || (c.date >= new Date(Date.parse(`${day}T12:00:00Z`) - 5 * 864e5).toISOString().slice(0, 10) && c.date <= until)))
+    .forEach((c) => (c.items ?? []).filter((it) => it.instrument === t.instrument).forEach((it) => (it.levels ?? []).forEach((l) => isNum(l.price) && levels.push({ price: l.price, label: String(l.label ?? "level"), date: c.date }))));
+  levels
+    .filter((l) => losing(l.price))
+    .sort((a, b) => Math.abs(entry - a.price) - Math.abs(entry - b.price))
+    .slice(0, 2)
+    .forEach((l) => add(l.price, `coach's level: ${l.label}`));
+  // The day before the entry: below its low for a long, above its high for a short.
+  const cd = candles[t.instrument];
+  const t0 = tradeStart(t) / 1000;
+  if (cd?.t?.length && cd.h && cd.l && Number.isFinite(t0)) {
+    let ext: number | null = null;
+    for (let i = 0; i < cd.t.length; i++) {
+      if (cd.t[i] < t0 - 86400 || cd.t[i] > t0) continue;
+      const v = dir > 0 ? cd.l[i] : cd.h[i];
+      if (isNum(v)) ext = ext == null ? v : dir > 0 ? Math.min(ext, v) : Math.max(ext, v);
+    }
+    if (ext != null) add(ext, dir > 0 ? "low of the 24 hours before entry" : "high of the 24 hours before entry");
+  }
+  return out.sort((a, b) => Math.abs(entry - a.price) - Math.abs(entry - b.price));
+}
+
+/** What to save when the reader has gone through a trade: kept with their stop and target under `own`. */
+export const reviewPatch = (t: CoachTrade, decision: "track" | "discard", now: string): { own: OwnLevels } => ({ own: { ...ownOf(t), reviewedAt: now, decision } });
