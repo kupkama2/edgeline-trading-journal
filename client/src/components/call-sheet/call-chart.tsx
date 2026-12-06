@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
-import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type SeriesMarker, type UTCTimestamp } from "lightweight-charts";
+import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type SeriesMarker, type SeriesType, type UTCTimestamp } from "lightweight-charts";
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
 import { useCallCandles } from "@/lib/call-sheet";
@@ -18,6 +18,8 @@ export interface ChartLevel {
   dotted?: boolean;
   /** Drawn heavier: the level a line of the feed is about. */
   strong?: boolean;
+  /** Always kept in view, however far from the candles: a trade's entry. */
+  keep?: boolean;
   /** Read when the pointer is on the line: who, what, the note, and what price did there. */
   tip?: { who?: string; label?: string; note?: string; outcome?: string; tone?: "held" | "broke" | "stalled" | "testing" | "" };
 }
@@ -29,6 +31,22 @@ export interface ChartMark {
   text?: string;
   /** Above the bar pointing down, or below pointing up; a plain dot above when not given. */
   from?: "above" | "below";
+}
+/** A line the reader places and drags: their own stop or target on a trade. */
+export interface EditLine {
+  id: string;
+  price: number | null;
+  color: string;
+  title: string;
+  /** The button that places it: "Place stop". */
+  place: string;
+  /** The reader set it, so it can be taken away again. */
+  removable?: boolean;
+}
+export interface ChartEdit {
+  lines: EditLine[];
+  /** A line was placed or let go after a drag; null when taken away. */
+  onSet: (id: string, price: number | null) => void;
 }
 type Tf = "5m" | "15m" | "1h" | "4h" | "1d";
 const TFS: Tf[] = ["5m", "15m", "1h", "4h", "1d"];
@@ -65,6 +83,7 @@ export default function CallChart({
   testId,
   slot,
   note,
+  edit,
 }: {
   symbol: string;
   candles: CandleDoc | null | undefined;
@@ -78,6 +97,8 @@ export default function CallChart({
   slot?: string;
   /** Said after the chart's own line: whose levels these are. */
   note?: string;
+  /** Lines the reader places with a click and moves by dragging. */
+  edit?: ChartEdit;
 }) {
   const { theme } = useTheme();
   const [tf, setTfState] = useState<Tf>(() => {
@@ -112,6 +133,18 @@ export default function CallChart({
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
+  const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
+  const digitsRef = useRef(2);
+  const [built, setBuilt] = useState(0);
+  const [placing, setPlacing] = useState<string | null>(null);
+  const placingRef = useRef<string | null>(null);
+  placingRef.current = placing;
+  const editRef = useRef<ChartEdit | undefined>(edit);
+  editRef.current = edit;
+  const editKey = useMemo(() => JSON.stringify(edit?.lines ?? []), [edit]);
+  // The reader's lines are always kept in view: read by the scale as it is drawn, so dragging one never rebuilds the chart.
+  const keepRef = useRef<number[]>([]);
+  keepRef.current = (edit?.lines ?? []).map((l) => l.price).filter((p): p is number => typeof p === "number");
   const [tip, setTip] = useState<{ x: number; y: number; level: ChartLevel } | null>(null);
   const [recenter, setRecenter] = useState(0);
   const levelsKey = useMemo(() => JSON.stringify(levels), [levels]);
@@ -137,10 +170,12 @@ export default function CallChart({
     const lastC = doc.c[doc.c.length - 1];
     const digits = Math.min(8, Math.max(2, 3 - Math.floor(Math.log10(Math.max(1e-12, lastC)))));
     const priceFormat = { type: "price" as const, precision: digits, minMove: 1 / 10 ** digits };
+    digitsRef.current = digits;
     const line = !!doc.line || !doc.o || !doc.h || !doc.l;
     const series = line
       ? chart.addSeries(LineSeries, { color: colors.text, lineWidth: 2, priceFormat })
       : chart.addSeries(CandlestickSeries, { upColor: colors.up, downColor: colors.down, borderUpColor: colors.up, borderDownColor: colors.down, wickUpColor: colors.up, wickDownColor: colors.down, priceFormat });
+    seriesRef.current = series as ISeriesApi<SeriesType>;
     if (line) (series as any).setData(doc.t.map((t, i) => ({ time: T(t), value: doc.c[i] })));
     else (series as any).setData(doc.t.map((t, i) => ({ time: T(t), open: (doc.o as number[])[i], high: (doc.h as number[])[i], low: (doc.l as number[])[i], close: doc.c[i] })));
 
@@ -155,7 +190,7 @@ export default function CallChart({
       });
     });
     // The visible candles set the scale; only levels close to them are pulled in, so a far one never squashes the view.
-    if (prices.length) {
+    {
       series.applyOptions({
         autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
           const r = base();
@@ -163,7 +198,7 @@ export default function CallChart({
           const lo = r.priceRange.minValue;
           const hi = r.priceRange.maxValue;
           const pad = (hi - lo) * 0.6;
-          const near = prices.map((x) => x.p).filter((p) => p >= lo - pad && p <= hi + pad);
+          const near = [...prices.filter((x) => x.level.keep || (x.p >= lo - pad && x.p <= hi + pad)).map((x) => x.p), ...keepRef.current];
           return near.length ? { priceRange: { minValue: Math.min(lo, ...near), maxValue: Math.max(hi, ...near) }, margins: r.margins } : r;
         },
       });
@@ -185,7 +220,8 @@ export default function CallChart({
         if (m.time < doc.t[0]) return;
         const b = barAt(m.time);
         if (b == null) return;
-        const key = `${b}${m.text ?? ""}`;
+        // One mark a candle: two levels touched on the same bar would print their words over each other.
+        const key = `${b}`;
         if (seen.has(key)) return;
         seen.add(key);
         out.push({ time: T(b), position: m.from === "below" ? "belowBar" : "aboveBar", color: m.color, shape: m.from === "below" ? "arrowUp" : m.from === "above" ? "arrowDown" : "circle", text: m.text ?? "" });
@@ -221,12 +257,98 @@ export default function CallChart({
       chart.timeScale().setVisibleLogicalRange({ from: i, to: n + 3 });
     } else if (n > TF_VIEW[tf]) chart.timeScale().setVisibleLogicalRange({ from: n - TF_VIEW[tf], to: n + 3 });
     else chart.timeScale().fitContent();
+    // A click places the line being placed, at the price under the pointer.
+    chart.subscribeClick((prm) => {
+      const id = placingRef.current;
+      if (!id || !prm.point) return;
+      const p = series.coordinateToPrice(prm.point.y);
+      if (p == null) return;
+      setPlacing(null);
+      editRef.current?.onSet(id, Number((p as number).toFixed(digitsRef.current)));
+    });
+    setBuilt((n) => n + 1);
     return () => {
       chartRef.current = null;
+      seriesRef.current = null;
       setTip(null);
       chart.remove();
     };
   }, [doc, levelsKey, marksKey, theme, tf, from, recenter]);
+
+  /* The reader's own lines: drawn on the chart as it stands, so moving one never rebuilds the chart or loses the view. */
+  useEffect(() => {
+    const series = seriesRef.current;
+    const host = hostRef.current;
+    const chart = chartRef.current;
+    if (!series || !host || !chart) return;
+    const lines = (JSON.parse(editKey) as EditLine[]).filter((l) => typeof l.price === "number");
+    const drawn: { l: EditLine; pl: IPriceLine; price: number }[] = lines.map((l) => ({
+      l,
+      price: l.price as number,
+      pl: series.createPriceLine({ price: l.price as number, color: l.color, lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: `${l.title} ↕` }),
+    }));
+    if (!drawn.length) return () => undefined;
+    let drag: (typeof drawn)[number] | null = null;
+    const yOf = (e: PointerEvent) => e.clientY - host.getBoundingClientRect().top;
+    const near = (y: number) => {
+      let best: (typeof drawn)[number] | null = null;
+      let bd = 7;
+      drawn.forEach((d) => {
+        const c = series.priceToCoordinate(d.price);
+        if (c != null && Math.abs(c - y) < bd) {
+          bd = Math.abs(c - y);
+          best = d;
+        }
+      });
+      return best as (typeof drawn)[number] | null;
+    };
+    const down = (e: PointerEvent) => {
+      if (placingRef.current) return;
+      const hit = near(yOf(e));
+      if (!hit) return;
+      drag = hit;
+      e.preventDefault();
+      e.stopPropagation();
+      host.setPointerCapture?.(e.pointerId);
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+    };
+    const move = (e: PointerEvent) => {
+      const y = yOf(e);
+      if (!drag) {
+        host.style.cursor = placingRef.current ? "crosshair" : near(y) ? "ns-resize" : "";
+        return;
+      }
+      e.stopPropagation();
+      const p = series.coordinateToPrice(y);
+      if (p == null) return;
+      drag.price = Number((p as number).toFixed(digitsRef.current));
+      drag.pl.applyOptions({ price: drag.price });
+    };
+    const up = (e: PointerEvent) => {
+      if (!drag) return;
+      e.stopPropagation();
+      const d = drag;
+      drag = null;
+      chart.applyOptions({ handleScroll: true, handleScale: true });
+      if (d.price !== d.l.price) editRef.current?.onSet(d.l.id, d.price);
+    };
+    host.addEventListener("pointerdown", down, true);
+    host.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    return () => {
+      host.removeEventListener("pointerdown", down, true);
+      host.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      host.style.cursor = "";
+      drawn.forEach((d) => {
+        try {
+          series.removePriceLine(d.pl);
+        } catch {
+          /* the chart went first */
+        }
+      });
+    };
+  }, [editKey, built]);
 
   const upd = doc ? (doc.updatedAt ?? doc.t[doc.t.length - 1] + doc.tf) : null;
   const said = doc
@@ -241,7 +363,30 @@ export default function CallChart({
 
   return (
     <div data-testid={testId ?? `call-chart-${symbol}`} className="min-w-0">
-      <div className="mb-1 flex items-center justify-end gap-0.5" role="group" aria-label={`${symbol} chart timeframe`}>
+      <div className="mb-1 flex flex-wrap items-center justify-end gap-0.5" role="group" aria-label={`${symbol} chart timeframe`}>
+        {edit && (
+          <span className="mr-auto flex flex-wrap items-center gap-1">
+            {edit.lines.map((l) => (
+              <span key={l.id} className="inline-flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPlacing(placing === l.id ? null : l.id)}
+                  aria-pressed={placing === l.id}
+                  className="rounded border px-1.5 py-0.5 text-[11px] font-medium hover:bg-secondary aria-pressed:bg-secondary"
+                  style={{ borderColor: l.color, color: l.color }}
+                  data-testid={`button-place-${l.id}`}
+                >
+                  {placing === l.id ? "Click the chart…" : typeof l.price === "number" ? `Move ${l.title}` : l.place}
+                </button>
+                {typeof l.price === "number" && l.removable && (
+                  <button type="button" onClick={() => edit.onSet(l.id, null)} title={`Take your ${l.title} away`} className="rounded px-1 text-[11px] text-muted-foreground hover:text-foreground" data-testid={`button-clear-${l.id}`}>
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+          </span>
+        )}
         {TFS.map((x) => (
           <button key={x} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
             {x === "1d" ? "1D" : x}

@@ -260,6 +260,17 @@ export function symbolLadder(rows: BoardRow[], k: string, only: string | null): 
   }
   return { levels: lv.map((l, i) => ({ ...l, cluster: cl[i] })), agree, noPrice: all.filter((l) => !isNum(l.price) && (!pick || l.src === pick)), sources };
 }
+/**
+ * The coach a symbol's chart opens on: the one the reader last picked there when they still have levels on it,
+ * otherwise the coach whose call on it is the most recent. Null when no coach gave a price.
+ */
+export function defaultCoach(rows: BoardRow[], sources: string[], remembered?: string | null): string | null {
+  if (!sources.length) return null;
+  if (remembered && sources.includes(remembered)) return remembered;
+  const when = (r: BoardRow): number => Date.parse(String(r.it.at ?? r.call.at ?? r.call.date ?? "")) || 0;
+  const best = rows.filter((r) => sources.includes(r.src)).sort((a, b) => when(b) - when(a))[0];
+  return best?.src ?? sources[0];
+}
 /** Which rungs of a long ladder to show: the three either side of price. Null shows all. */
 export function nearestRungs(levels: CallLevel[], last: number | null, all: boolean): Set<number> | null {
   if (last == null || all || levels.length <= 8) return null;

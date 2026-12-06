@@ -141,8 +141,10 @@ const OUT_COLOR: Record<string, string> = { held: "#f5c542", broke: "#9aa0ac" };
 
 /**
  * Levels as the chart draws them, and the marks where price touched each.
- * `single` is one coach's levels: the label alone names the line, in that
- * coach's colour; otherwise each line carries its coach's short name.
+ * `single` is one coach's levels: orange lines as on the owner's TradingView,
+ * the label alone names each, and the held/broke marks are drawn. With
+ * several coaches each line takes its coach's colour and short name, and the
+ * marks are left out: a dozen arrows on the same candles read as noise.
  */
 export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit?: boolean })[], opts: { single?: boolean; callAt?: string | null } = {}): { levels: ChartLevel[]; marks: ChartMark[] } {
   const out: ChartLevel[] = [];
@@ -155,22 +157,22 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
       price: l.price,
       priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null,
       title: `${opts.single ? "" : `${coachShort(ctx, l.src)} · `}${shortLabel(l.label)}${scalp ? " (scalp)" : ""}`,
-      // Levels in one colour, as on the owner's TradingView; the coach is named in the label and the hover.
-      color: LEVEL,
+      color: opts.single ? LEVEL : coachColor(ctx, l.src),
       dotted: scalp,
       dashed: l.lvStale,
       strong: !!l.hit,
       tip: { who: coachName(ctx, l.src), label: `${l.label || "Level"}${l.confidence === "check" ? " (check)" : ""}`, note: l.note, outcome: oc?.txt, tone: oc?.cls },
     });
+    if (!opts.single) return;
     const o = levelOutcome(l, k, l.lvAt, ctx.candles);
-    if (o?.touchedAt) marks.push({ time: o.touchedAt, color: OUT_COLOR[o.status ?? ""] ?? "#f59e0b", text: o.status === "held" ? "held" : o.status === "broke" ? "broke" : "touch", from: o.side === "below" ? "above" : "below" });
+    if (o?.touchedAt && (o.status === "held" || o.status === "broke")) marks.push({ time: o.touchedAt, color: OUT_COLOR[o.status ?? ""] ?? "#f59e0b", text: o.status === "held" ? "held" : o.status === "broke" ? "broke" : "touch", from: o.side === "below" ? "above" : "below" });
   });
-  if (opts.callAt) marks.push({ time: Date.parse(opts.callAt) / 1000, color: "#38bdf8", text: "call" });
+  if (opts.callAt) marks.push({ time: Date.parse(opts.callAt) / 1000, color: "#ab47bc", text: "call" });
   return { levels: out, marks };
 }
 
 /** Support green, resistance red, a target blue: the colour of the price says which. */
-const KIND_TEXT: Record<string, string> = { resistance: "text-[#9aa0ac]", support: "text-[#f5c542]", target: "text-sky-400", pivot: "" };
+const KIND_TEXT: Record<string, string> = { resistance: "text-[#9aa0ac]", support: "text-[#f5c542]", target: "text-[#26c6da]", pivot: "text-[#ab47bc]" };
 const OC_TONE: Record<string, string> = { held: "text-[#f5c542]", broke: "text-[#9aa0ac]", stalled: "text-amber-500", testing: "text-sky-400", "": "text-muted-foreground" };
 
 /**

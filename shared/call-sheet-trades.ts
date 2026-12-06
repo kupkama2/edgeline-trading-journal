@@ -20,6 +20,72 @@ export function fmtDuration(ms: number): string {
   return d ? `${d}d ${h}h` : h ? `${h}h ${mm}m` : `${mm}m`;
 }
 
+/* ----------------------- the reader's own stop and target ------------------ */
+
+/** A stop or target the reader set on the chart, kept apart from what the coach posted. */
+export interface OwnStop {
+  price: number;
+  at: string;
+  by: "coach" | "you";
+}
+export interface OwnLevels {
+  stop?: number;
+  target?: number;
+  /** The first stop of the trade: the coach's if they gave one, otherwise the first one the reader set. R is measured from it. */
+  stopInitial?: number;
+  /** Every stop the trade has had, oldest first. */
+  stops?: OwnStop[];
+}
+export const ownOf = (t: CoachTrade): OwnLevels => (t.own && typeof t.own === "object" ? (t.own as OwnLevels) : {});
+/** The coach's own numbers, whatever the reader set on top: kept on the trade by `withOwn` as `coachStop`/`coachTarget`. */
+const coachStopOf = (t: CoachTrade): number | null => (isNum(t.coachStop) ? t.coachStop : "coachStop" in t ? null : isNum(t.stop) ? t.stop : null);
+const coachTargetOf = (t: CoachTrade): number | null => (isNum(t.coachTarget) ? t.coachTarget : "coachTarget" in t ? null : isNum(t.target) ? t.target : null);
+
+/**
+ * The trade as the page reads it: the reader's stop and target, when they set one, in place of the coach's, and
+ * the first stop kept as `stopInitial`. The coach's numbers stay on as `coachStop` and `coachTarget`.
+ */
+export function withOwn(t: CoachTrade): CoachTrade {
+  const own = ownOf(t);
+  if (!isNum(own.stop) && !isNum(own.target)) return t;
+  const coachStop = isNum(t.stop) ? t.stop : null;
+  const coachTarget = isNum(t.target) ? t.target : null;
+  const stop = isNum(own.stop) ? own.stop : coachStop;
+  const initial = isNum(own.stopInitial) ? own.stopInitial : isNum(t.stopInitial) ? t.stopInitial : (coachStop ?? stop);
+  return { ...t, coachStop, coachTarget, stop, target: isNum(own.target) ? own.target : coachTarget, ...(isNum(initial) ? { stopInitial: initial } : {}) };
+}
+
+/** The stop R is measured from: the first one the trade had. */
+export const initialStop = (t: CoachTrade): number | null => (isNum(t.stopInitial) ? t.stopInitial : isNum(t.stop) ? t.stop : null);
+
+/**
+ * What to save when the reader puts the stop or target at `price` (null takes theirs away, back to the coach's).
+ * `t` is the trade as the page reads it. The first stop is remembered and every move is added to the history.
+ */
+export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: number | null, now: string): { own: OwnLevels } {
+  const own = { ...ownOf(t) };
+  if (which === "target") {
+    if (price == null) delete own.target;
+    else own.target = price;
+    return { own };
+  }
+  const coachStop = coachStopOf(t);
+  if (price == null) {
+    delete own.stop;
+    // Back to the coach's stop, or none: the history goes with the reader's stops, the coach's first stop stays the start.
+    delete own.stops;
+    delete own.stopInitial;
+    return { own };
+  }
+  const stops = own.stops?.length ? own.stops.slice() : coachStop != null ? [{ price: coachStop, at: t.openedAt || (t.date ? `${t.date}T12:00:00Z` : now), by: "coach" as const }] : [];
+  if (stops[stops.length - 1]?.price !== price) stops.push({ price, at: now, by: "you" });
+  own.stop = price;
+  own.stops = stops;
+  own.stopInitial = isNum(own.stopInitial) ? own.stopInitial : (coachStop ?? price);
+  return { own };
+}
+export { coachStopOf, coachTargetOf };
+
 export interface LivePnl {
   px: number;
   /** In price, positive in the trade's favour. */
@@ -35,7 +101,9 @@ export function livePnl(t: CoachTrade, candles: Record<string, CandleDoc>): Live
   const dir = tradeDir(t);
   if (px == null || !dir) return null;
   const d = (px - t.entry) * dir;
-  const risk = isNum(t.stop) ? Math.abs(t.entry - t.stop) : null;
+  // R from the first stop: moving the stop later does not change what one R was.
+  const s0 = initialStop(t);
+  const risk = s0 != null ? Math.abs(t.entry - s0) : null;
   return { px, d, R: risk ? d / risk : null, above: px >= t.entry };
 }
 

@@ -171,18 +171,19 @@ export function Logo({ className = "" }: { className?: string }) {
 /* --------------------------------- shell -------------------------------- */
 
 const NAV = [
-  { href: "/", label: "Journal", icon: NotebookPen },
-  { href: "/calendar", label: "Calendar", icon: CalendarDays },
-  { href: "/review", label: "Review", icon: CalendarRange },
-  { href: "/stats", label: "Stats", icon: BarChart3 },
-  { href: "/settings", label: "Settings", icon: Settings2 },
+  // Each section its own accent, from the chart palette: orange and blue lead, teal, purple and pink add colour.
+  { href: "/", label: "Journal", icon: NotebookPen, tint: "#2962ff" },
+  { href: "/calendar", label: "Calendar", icon: CalendarDays, tint: "#26c6da" },
+  { href: "/review", label: "Review", icon: CalendarRange, tint: "#ab47bc" },
+  { href: "/stats", label: "Stats", icon: BarChart3, tint: "#ff9800" },
+  { href: "/settings", label: "Settings", icon: Settings2, tint: "#9aa0ac" },
 ];
 
 /** The owner's own tabs, before Settings. The terminal is reached by its address for now, not from the menu. */
 const ADMIN_NAV = [
-  { href: "/screener", label: "Screener", icon: Radar },
-  { href: "/portfolio", label: "Portfolio", icon: Wallet },
-  { href: "/calls", label: "Call sheet", icon: PhoneCall },
+  { href: "/screener", label: "Screener", icon: Radar, tint: "#26a69a" },
+  { href: "/portfolio", label: "Portfolio", icon: Wallet, tint: "#f5c542" },
+  { href: "/calls", label: "Call sheet", icon: PhoneCall, tint: "#ec407a" },
 ];
 
 function ThemePicker() {
@@ -411,7 +412,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <nav className="order-last flex w-full min-w-0 items-center justify-between gap-0.5 overflow-x-auto sm:justify-start sm:gap-1 lg:order-none lg:ml-1 lg:w-auto lg:shrink-0 lg:overflow-visible">
-            {nav.map(({ href, label, icon: Icon }) => {
+            {nav.map(({ href, label, icon: Icon, tint }) => {
               // /daily still resolves to the same page, so it must still
               // light the tab that replaced it.
               const active =
@@ -434,7 +435,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5" style={{ color: tint }} />
                   {/* The open tab keeps its name from md; the others are icons with a tooltip, named only when few enough to fit. */}
                   <span className={active ? "hidden md:inline" : roomy ? "hidden xl:inline" : "hidden"}>{label}</span>
                   {href === "/review" && <ReviewTabBadge />}
