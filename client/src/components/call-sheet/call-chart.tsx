@@ -3,7 +3,7 @@ import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type SeriesMarker, type SeriesType, type UTCTimestamp } from "lightweight-charts";
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
-import { useCallCandles } from "@/lib/call-sheet";
+import { invalidateCallSheet, useCallCandles } from "@/lib/call-sheet";
 import { useTheme } from "@/components/shell";
 
 /** A line across the chart: a coach's level, an entry, a stop. A zone when it has a second price. */
@@ -123,10 +123,16 @@ function CallChartNow({
     }
   };
   /* The longer timeframes are read from the server; four hours is the hours folded. */
-  const ask = tf === "15m" ? null : tf === "4h" ? "1h" : tf;
+  // A symbol the page has no quarter hours for yet (a trade just added) asks for them itself rather than waiting for the next price run.
+  const missing = !has(candles);
+  const ask = tf === "15m" ? (missing ? "15m" : null) : tf === "4h" ? "1h" : tf;
   const other = useCallCandles(ask ? symbol : null, ask);
+  useEffect(() => {
+    // Fetched for this chart: the page's own candles (the R figures, the other charts) are read again to include it.
+    if (missing && other.data?.candles) invalidateCallSheet(true);
+  }, [missing, other.data?.candles]);
   const { doc, partial } = useMemo<{ doc: CandleDoc | null; partial: boolean }>(() => {
-    if (tf === "15m") return { doc: has(candles) ? candles : null, partial: false };
+    if (tf === "15m") return { doc: has(candles) ? candles : has(other.data?.candles) ? (other.data!.candles as CandleDoc) : null, partial: false };
     const own = other.data?.candles;
     if (has(own)) return { doc: tf === "4h" ? aggregateBars(own, 14400) : own, partial: false };
     if (tf === "5m" || !has(candles)) return { doc: null, partial: false };
