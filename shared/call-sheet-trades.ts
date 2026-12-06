@@ -48,6 +48,8 @@ export interface OwnLevels {
   filledAt?: string;
   /** Profit taken along the way: when, at what price, and what share of the position. */
   partials?: TradePartial[];
+  /** What kind of position the reader says it is, over what the words suggest. */
+  horizon?: Horizon;
 }
 export interface TradePartial {
   at: string;
@@ -276,6 +278,37 @@ export function fillPatch(t: CoachTrade, at: string | null): { own: OwnLevels } 
   const own = { ...ownOf(t) };
   if (at) own.filledAt = at;
   else delete own.filledAt;
+  return { own };
+}
+
+/* --------------------------------- horizon --------------------------------- */
+
+/** A quick trade with a stop, a swing held for days and built in parts, or a long-term holding (spot, a portfolio buy). */
+export type Horizon = "trade" | "swing" | "hold";
+export const HORIZONS: Horizon[] = ["trade", "swing", "hold"];
+export const HORIZON_WORD: Record<Horizon, string> = { trade: "Trades", swing: "Swings", hold: "Long-term" };
+const isHorizon = (x: unknown): x is Horizon => HORIZONS.includes(x as Horizon);
+const HOLD_WORDS = /\bspot\b|long[- ]term|\bportfolio\b|\binvest|\bDCA\b|accumulat|build(ing)? (exposure|a position)|(zero|no) leverage|for next year|\bhodl|\d\+? months\b/i;
+const SWING_WORDS = /\bswings?\b|\bweekly\b|\bdaily\b|\bHTF\b|\b(1D|4h|12h)\b|scal(e|es|ing) (in|back)|\bre-?add|\badds? (planned|to)\b|\d+ ?% (of|size)\b|\b(puts|calls)\b|\bexpir/i;
+/**
+ * What kind of position a trade is: the reader's own choice, else what the check wrote, else read from the coach's
+ * words. Spot and portfolio buys are holdings; positions built in parts, on the high timeframes or through options
+ * are swings; the rest are trades.
+ */
+export function tradeHorizon(t: CoachTrade): Horizon {
+  const own = ownOf(t).horizon;
+  if (isHorizon(own)) return own;
+  if (isHorizon(t.horizon)) return t.horizon;
+  const note = typeof t.note === "string" ? t.note : "";
+  if (HOLD_WORDS.test(note)) return "hold";
+  if (SWING_WORDS.test(note)) return "swing";
+  return "trade";
+}
+/** Sets the reader's choice, or clears it with null so the words decide again. */
+export function horizonPatch(t: CoachTrade, h: Horizon | null): { own: OwnLevels } {
+  const own = { ...ownOf(t) };
+  if (h) own.horizon = h;
+  else delete own.horizon;
   return { own };
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
-import { livePnl, postedAtSec, rAt, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
@@ -416,7 +416,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const l = run.rich.filter((t) => t.status === "open");
     const rank = new Map<string, number>();
     l.forEach((t) => rank.has(t.source) || rank.set(t.source, rank.size));
-    return [...l].sort((x, y) => (rank.get(x.source) ?? 0) - (rank.get(y.source) ?? 0));
+    return [...l].sort((x, y) => HORIZONS.indexOf(tradeHorizon(x)) - HORIZONS.indexOf(tradeHorizon(y)) || (rank.get(x.source) ?? 0) - (rank.get(y.source) ?? 0));
   }, [run]);
   // A few trades get their chart each; many become a grid of small tiles.
   const charts = live.length <= CHART_MAX;
@@ -425,13 +425,17 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   const figure = (t: CoachTrade) => {
     const p = livePnl(t, ctx.candles);
     if (!p) return { txt: "–", cls: "text-muted-foreground" };
-    if (p.R != null) return { txt: fmtR(p.R), cls: p.R > 0 ? "text-gain" : p.R < 0 ? "text-loss" : "" };
-    return { txt: `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), t.instrument)}`, cls: p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "" };
+    const cls = p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "";
+    // A holding has no stop to measure R from: how far it has moved since the entry, in percent.
+    const pct = () => `${p.d >= 0 ? "+" : "−"}${((Math.abs(p.d) / (t.entry as number)) * 100).toFixed(1)}%`;
+    if (tradeHorizon(t) === "hold" || p.R == null) return { txt: pct(), cls };
+    return { txt: fmtR(p.R), cls };
   };
   /** Where the trade stands between its stop (−1R) and its target (or +3R), as a bar: entry tick, a fill to now, a dot. */
   const bar = (t: CoachTrade) => {
     const p = livePnl(t, ctx.candles);
-    if (p?.R == null) return <span className="block h-1.5 rounded-full bg-border/30" aria-hidden />;
+    // Nothing to measure against: a holding, or no stop.
+    if (p?.R == null || tradeHorizon(t) === "hold") return null;
     const tgt = typeof t.target === "number" ? rAt(t, t.target) : null;
     const hi = Math.max(3, tgt ?? 0, p.R);
     const lo = Math.min(-1, p.R);
@@ -460,6 +464,8 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       </span>
     );
   };
+  // Trades, swings and long-term holdings apart: they are read differently.
+  const groups = HORIZONS.map((h) => [h, shown.filter((t) => tradeHorizon(t) === h)] as const).filter(([, l]) => l.length);
   const tile = (t: CoachTrade) => (
     <button key={t.id} type="button" onClick={() => open(t)} className="flex min-w-0 flex-col gap-2.5 rounded-md border border-border/60 px-3 pb-3 pt-2 text-left hover:border-border hover:bg-secondary/50" data-testid={`row-running-${t.id}`}>
       {head(t)}
@@ -503,7 +509,16 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       </div>
       {live.length + run.thin.length ? (
         <>
-          <div className={`mt-2 grid gap-2 ${charts ? "gap-3 lg:grid-cols-2 2xl:grid-cols-3" : "sm:grid-cols-2 xl:grid-cols-3"}`}>{shown.map(charts ? card : tile)}</div>
+          {groups.map(([h, list]) => (
+            <div key={h} className="mt-2" data-testid={`running-${h}`}>
+              {groups.length > 1 && (
+                <p className={`${LABEL} mb-1.5 mt-3 flex items-baseline gap-2`}>
+                  {HORIZON_WORD[h]} <span className="font-normal tabular-nums text-muted-foreground">{list.length}</span>
+                </p>
+              )}
+              <div className={`grid gap-2 ${charts ? "gap-3 lg:grid-cols-2 2xl:grid-cols-3" : "sm:grid-cols-2 xl:grid-cols-3"}`}>{list.map(charts ? card : tile)}</div>
+            </div>
+          ))}
           {!charts && live.length > CAP && (
             <button type="button" className={`${MINI} mt-2`} onClick={() => setAll(!all)}>
               {all ? "Fewer" : `${live.length - CAP} more`}
