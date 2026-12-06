@@ -1,3 +1,4 @@
+import { forgetKeptQueries } from "@/lib/kept-queries";
 import { hexToHsl } from "@/lib/chart-theme";
 import { EdgeScoreChip } from "@/components/edge-score";
 import { useEffect, useState, createContext, useContext } from "react";
@@ -416,7 +417,7 @@ function DemoBanner() {
           <button
             type="button"
             className="font-semibold underline underline-offset-2 hover:text-sky-200"
-            onClick={() => void fetch("/api/logout", { method: "POST", credentials: "include" }).then(() => window.location.assign("/"))}
+            onClick={() => (forgetKeptQueries(), void fetch("/api/logout", { method: "POST", credentials: "include" }).then(() => window.location.assign("/")))}
             data-testid="demo-leave"
           >
             Sign in for your own

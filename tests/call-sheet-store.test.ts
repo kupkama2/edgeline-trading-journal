@@ -23,6 +23,10 @@ describe("where a Call Sheet symbol's price comes from", () => {
     expect(priceSources("ZZZ", HL, { nofeed: ["ZZZ"] })).toEqual([]);
     expect(priceSources("not a symbol", HL)).toEqual([]);
   });
+  it("reads a one-letter symbol as a stock ticker, straight from Yahoo", () => {
+    expect(priceSources("U", HL)).toEqual([{ venue: "yahoo", ticker: "U" }]);
+    expect(wantedSymbols([], [{ status: "open", instrument: "U" }], [], "2026-03-12")).toEqual(["U"]);
+  });
 });
 
 describe("a candle document", () => {
@@ -124,15 +128,26 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
 
       // The page: the owner's alone, and without the indicator's working document.
       expect((await fetch(`${base}/api/call-sheet`)).status).toBe(404);
-      const page = await (await fetch(`${base}/api/call-sheet`, { headers: owner })).json();
+      const first = await fetch(`${base}/api/call-sheet`, { headers: owner });
+      const page = await first.json();
       expect(page.calls[0]).toMatchObject({ id: "2026-03-10__coach-a", headline: "Range day" });
+      // Unchanged since: answered with a 304 and nothing sent.
+      const tag = first.headers.get("etag")!;
+      expect(tag).toBeTruthy();
+      expect((await fetch(`${base}/api/call-sheet`, { headers: { ...owner, "If-None-Match": tag } })).status).toBe(304);
       expect(page.trades[0]).toMatchObject({ id: "t1", instrument: "SOL" });
       expect(Object.keys(page.meta)).toEqual(["feed"]);
       expect(page.tokenSet).toBe(true);
 
       const put = (c: string, id: string, body: unknown) => fetch(`${base}/api/call-sheet/docs/${c}/${id}`, { method: "PUT", headers: owner, body: JSON.stringify(body) });
       expect((await put("meta", "coachPrefs", { data: { tiers: { "coach-a": "core" } } })).status).toBe(200);
-      expect((await put("trades", "t1", { data: { status: "closed" }, merge: true })).status).toBe(200);
+      const saved = await put("trades", "t1", { data: { status: "closed" }, merge: true });
+      expect(saved.status).toBe(200);
+      // The save says which state of the sheet it made, and the old tag no longer matches.
+      expect((await saved.json()).gen).toEqual(expect.any(Number));
+      const after = await fetch(`${base}/api/call-sheet`, { headers: { ...owner, "If-None-Match": tag } });
+      expect(after.status).toBe(200);
+      expect((await after.json()).trades[0]).toMatchObject({ id: "t1", status: "closed" });
       expect((await (await pull("collection=trades&id=t1")).json()).data).toMatchObject({ status: "closed", instrument: "SOL" });
       expect((await put("calls", "2026-03-10__coach-a", { data: { headline: "mine" } })).status).toBe(400);
       expect((await put("meta", "feed", { data: {} })).status).toBe(400);

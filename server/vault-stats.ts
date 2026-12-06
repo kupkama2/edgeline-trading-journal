@@ -15,19 +15,34 @@ const samples = (raw: unknown): Sample[] =>
     .filter((s) => Number.isFinite(s.t) && Number.isFinite(s.value));
 
 const kept = new Map<string, { at: number; body: Awaited<ReturnType<typeof readVaultStats>> }>();
+const reading = new Map<string, Promise<Awaited<ReturnType<typeof readVaultStats>>>>();
+
+/** BTC's daily closes, read once an hour and shared by every vault: five years covers any vault's record. */
+let btcKept: { at: number; closes: Promise<Sample[]> } | null = null;
+function btcCloses(now: number): Promise<Sample[]> {
+  if (btcKept && now - btcKept.at < 3600_000) return btcKept.closes;
+  const closes = readHlCandles("BTC", "1d", now - 5 * 365 * 86400_000, now, 5000)
+    .then((read) => (read?.candles ?? []).map((k) => ({ t: k.t, value: k.c })))
+    .catch(() => {
+      btcKept = null;
+      return [] as Sample[];
+    });
+  btcKept = { at: now, closes };
+  return closes;
+}
 
 export async function readVaultStats(address: string, now = Date.now()) {
-  const d = (await hlInfo({ type: "vaultDetails", vaultAddress: address }, 20_000, { lane: "background" })) as { name?: string; portfolio?: [string, { accountValueHistory?: unknown; pnlHistory?: unknown }][] } | null;
+  // The vault and BTC at once: someone is waiting on the page, so the vault goes in the "now" lane.
+  const [d, allCloses] = await Promise.all([
+    hlInfo({ type: "vaultDetails", vaultAddress: address }, 20_000) as Promise<{ name?: string; portfolio?: [string, { accountValueHistory?: unknown; pnlHistory?: unknown }][] } | null>,
+    btcCloses(now),
+  ]);
   const series = (name: string) => (d?.portfolio ?? []).find((p) => p?.[0] === name)?.[1];
   const all = series("allTime");
   const month = series("month");
   // A point a week for the whole record, several a day for the last month: the finer one wherever it reaches.
   const raw = spliceFiner(vaultPeriods(samples(all?.accountValueHistory), samples(all?.pnlHistory)), vaultPeriods(samples(month?.accountValueHistory), samples(month?.pnlHistory)));
-  let closes: Sample[] = [];
-  if (raw.length) {
-    const read = await readHlCandles("BTC", "1d", raw[0].from - 5 * 86400_000, now, 5000).catch(() => null);
-    closes = (read?.candles ?? []).map((k) => ({ t: k.t, value: k.c }));
-  }
+  const closes = raw.length ? allCloses.filter((c) => c.t >= raw[0].from - 5 * 86400_000) : [];
   const periods = withBtc(raw, closes);
   const index = indexOf(periods);
   // BTC over the same stamps, set to one where the vault's index starts.
@@ -45,7 +60,13 @@ export function registerVaultStatsRoutes(app: Express): void {
     const have = kept.get(address);
     if (have && Date.now() - have.at < 3600_000) return res.json(have.body);
     try {
-      const body = await readVaultStats(address);
+      // Two asks for the same vault at once share one read.
+      let p = reading.get(address);
+      if (!p) {
+        p = readVaultStats(address).finally(() => reading.delete(address));
+        reading.set(address, p);
+      }
+      const body = await p;
       if (kept.size > 200) kept.clear();
       kept.set(address, { at: Date.now(), body });
       res.json(body);

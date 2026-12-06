@@ -39,6 +39,23 @@ const vaultDetails = {
   followerState: { user: HL, vaultEquity: "12500.5", pnl: "2500.5", allTimePnl: "3100", daysFollowing: 40, vaultEntryTime: 1700000000000, lockupUntil: 1700345600000 },
 };
 
+describe("a vault's last day and week", () => {
+  it("is the vault's own return, time-weighted, and what the holding made over it", async () => {
+    const { madeOver } = await import("../shared/portfolio");
+    // 1,000 → +10 over the first stretch, then a 500 deposit (not a gain) and +15 on 1,510.
+    const day = { accountValueHistory: [[1, "1000"], [2, "1010"], [3, "1525"]], pnlHistory: [[1, "0"], [2, "10"], [3, "25"]] };
+    const week = { accountValueHistory: [[1, "1000"], [2, "1100"]], pnlHistory: [[1, "0"], [2, "100"]] };
+    const d = parseVaultDetails({ ...vaultDetails, portfolio: [["day", day], ["week", week], ...vaultDetails.portfolio] })!;
+    expect(d.r1d).toBeCloseTo(1.01 * (1 + 15 / 1010) - 1, 10);
+    expect(d.r7d).toBeCloseTo(0.1, 10);
+    // A holding of 1,100 now that rose 10%: it made 100.
+    expect(madeOver(1100, 0.1)).toBeCloseTo(100, 10);
+    expect(madeOver(1100, null)).toBeNull();
+    // No day or week in the venue's answer: no figure, rather than a made-up one.
+    expect(parseVaultDetails(vaultDetails)).toMatchObject({ r1d: null, r7d: null });
+  });
+});
+
 describe("reading each source", () => {
   it("Hyperliquid vaults, spot and prices", () => {
     expect(parseVaultEquities([{ vaultAddress: VAULT.toUpperCase().replace("0X", "0x"), equity: "12500.5" }, { vaultAddress: "junk" }])).toEqual([{ vaultAddress: VAULT, equity: 12500.5, lockedUntil: null }]);
@@ -334,7 +351,8 @@ describe.skipIf(!DB)("the portfolio", () => {
     const key = `evm:${EVM}:eth:native`;
     expect((await send("PUT", "/api/portfolio/cost", { key, cost: 3000 })).status).toBe(200);
     failBase = true;
-    const p = await (await send("GET", "/api/portfolio")).json();
+    // Refresh asks every chain again; an edit alone re-adds the portfolio up from what was read in the last minute.
+    const p = await (await send("GET", "/api/portfolio?fresh=1")).json();
     expect(p.positions.find((x: any) => x.key === key)).toMatchObject({ cost: 3000, costFrom: "owner", pnl: 1500, pnlPct: 0.5 });
     // The chain that failed is a line, and its last good read stands in for it rather than its tokens dropping out of the total.
     expect(p.errors).toEqual([{ address: EVM, where: "Base", stale: true, message: expect.stringMatching(/HTTP 500.*showing the read from/) }]);

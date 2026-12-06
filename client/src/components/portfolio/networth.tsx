@@ -1,3 +1,4 @@
+import { KEPT_FRESH_MS, KEPT_GC_MS } from "@/lib/kept-queries";
 import { AlertTriangle } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -22,7 +23,7 @@ const tone = (n: number) => (Math.abs(n) < 0.005 ? "text-muted-foreground" : n >
  */
 export function NetWorthSection() {
   // Read again whenever any part of the page is: the sum is only as fresh as its parts.
-  const { data: d, isLoading } = useQuery<NetWorth>({ queryKey: ["/api/networth"], refetchInterval: 60_000 });
+  const { data: d, isLoading } = useQuery<NetWorth>({ queryKey: ["/api/networth"], refetchInterval: 300_000, staleTime: KEPT_FRESH_MS, gcTime: KEPT_GC_MS });
   if (isLoading) return <p className="py-6 text-center text-xs text-muted-foreground">Adding it up…</p>;
   if (!d) return <p className="text-xs text-amber-500">The total could not be worked out just now.</p>;
   const known = d.parts.filter((p) => p.pnlUsd != null);

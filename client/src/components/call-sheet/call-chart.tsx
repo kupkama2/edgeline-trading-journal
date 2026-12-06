@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
-import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type SeriesMarker, type SeriesType, type UTCTimestamp } from "lightweight-charts";
+import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type SeriesMarker, type SeriesType, type UTCTimestamp } from "lightweight-charts";
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
 import { useCallCandles } from "@/lib/call-sheet";
@@ -155,14 +155,31 @@ export default function CallChart({
   const levelsKey = useMemo(() => JSON.stringify(levels), [levels]);
   const marksKey = useMemo(() => JSON.stringify(marks ?? []), [marks]);
 
+  // The chart is built once for a symbol, timeframe and theme; new bars, levels and marks are laid on it in place,
+  // so a price tick or a moved stop never rebuilds it or loses the reader's zoom.
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const isLine = !!doc && (!!doc.line || !doc.o || !doc.h || !doc.l);
+  const hasDoc = !!doc?.t?.length;
+  const offRef = useRef(0);
+  const pricesRef = useRef<{ p: number; level: ChartLevel }[]>([]);
+  const linesRef = useRef<IPriceLine[]>([]);
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const dataRef = useRef<CandleDoc | null>(null);
+  const toBars = (d: CandleDoc, line: boolean) => {
+    const T = (t: number) => (t + offRef.current) as UTCTimestamp;
+    return line ? d.t.map((t, i) => ({ time: T(t), value: d.c[i] })) : d.t.map((t, i) => ({ time: T(t), open: (d.o as number[])[i], high: (d.h as number[])[i], low: (d.l as number[])[i], close: d.c[i] }));
+  };
+
   useEffect(() => {
     const host = hostRef.current;
+    const doc = docRef.current;
     if (!host || !doc?.t?.length) return;
     const colors = palette(host);
     const daily = doc.tf >= 86400;
     // The reader's own clock, as on every other chart they look at.
     const off = daily ? 0 : -new Date().getTimezoneOffset() * 60;
-    const T = (t: number) => (t + off) as UTCTimestamp;
+    offRef.current = off;
     const chart = createChart(host, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: colors.bg }, textColor: colors.text, fontSize: 11 },
@@ -176,85 +193,50 @@ export default function CallChart({
     const digits = Math.min(8, Math.max(2, 3 - Math.floor(Math.log10(Math.max(1e-12, lastC)))));
     const priceFormat = { type: "price" as const, precision: digits, minMove: 1 / 10 ** digits };
     digitsRef.current = digits;
-    const line = !!doc.line || !doc.o || !doc.h || !doc.l;
+    const line = isLine;
     const series = line
       ? chart.addSeries(LineSeries, { color: colors.text, lineWidth: 2, priceFormat })
       : chart.addSeries(CandlestickSeries, { upColor: colors.up, downColor: colors.down, borderUpColor: colors.up, borderDownColor: colors.down, wickUpColor: colors.up, wickDownColor: colors.down, priceFormat });
     seriesRef.current = series as ISeriesApi<SeriesType>;
-    if (line) (series as any).setData(doc.t.map((t, i) => ({ time: T(t), value: doc.c[i] })));
-    else (series as any).setData(doc.t.map((t, i) => ({ time: T(t), open: (doc.o as number[])[i], high: (doc.h as number[])[i], low: (doc.l as number[])[i], close: doc.c[i] })));
+    (series as any).setData(toBars(doc, line));
+    dataRef.current = doc;
+    linesRef.current = [];
+    markersRef.current = line ? null : createSeriesMarkers(series as ISeriesApi<SeriesType>, []);
 
-    const drawn = JSON.parse(levelsKey) as ChartLevel[];
-    const prices: { p: number; level: ChartLevel }[] = [];
-    drawn.forEach((l) => {
-      const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
-      [l.price, l.priceHigh].forEach((p, i) => {
-        if (typeof p !== "number" || (i === 1 && p === l.price)) return;
-        series.createPriceLine({ price: p, color: l.color, lineWidth: l.strong ? 2 : 1, lineStyle: style, axisLabelVisible: true, title: i ? "" : l.title });
-        prices.push({ p, level: l });
-      });
-    });
     // The visible candles set the scale; only levels close to them are pulled in, so a far one never squashes the view.
-    {
-      series.applyOptions({
-        autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
-          const r = base();
-          if (!r?.priceRange) return r;
-          const lo = r.priceRange.minValue;
-          const hi = r.priceRange.maxValue;
-          const pad = (hi - lo) * 0.6;
-          const near = [...prices.filter((x) => x.level.keep || (x.p >= lo - pad && x.p <= hi + pad)).map((x) => x.p), ...keepRef.current];
-          return near.length ? { priceRange: { minValue: Math.min(lo, ...near), maxValue: Math.max(hi, ...near) }, margins: r.margins } : r;
-        },
-      });
-    }
+    series.applyOptions({
+      autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
+        const r = base();
+        if (!r?.priceRange) return r;
+        const lo = r.priceRange.minValue;
+        const hi = r.priceRange.maxValue;
+        const pad = (hi - lo) * 0.6;
+        const near = [...pricesRef.current.filter((x) => x.level.keep || (x.p >= lo - pad && x.p <= hi + pad)).map((x) => x.p), ...keepRef.current];
+        return near.length ? { priceRange: { minValue: Math.min(lo, ...near), maxValue: Math.max(hi, ...near) }, margins: r.margins } : r;
+      },
+    });
 
-    /* Marks sit on the bar they fell in, one a bar and word. */
-    if (!line) {
-      const barAt = (ts: number): number | null => {
-        let b: number | null = null;
-        for (let i = 0; i < doc.t.length; i++) {
-          if (doc.t[i] <= ts) b = doc.t[i];
-          else break;
+    chart.subscribeCrosshairMove((prm) => {
+      const prices = pricesRef.current;
+      if (!prices.some((x) => x.level.tip)) return;
+      if (!prm.point) return setTip(null);
+      let best: { p: number; level: ChartLevel } | null = null;
+      let bd = 7;
+      prices.forEach((x) => {
+        const y = series.priceToCoordinate(x.p);
+        if (y == null || !x.level.tip) return;
+        const d = Math.abs(y - prm.point!.y);
+        if (d < bd) {
+          bd = d;
+          best = x;
         }
-        return b;
-      };
-      const seen = new Set<string>();
-      const out: SeriesMarker<UTCTimestamp>[] = [];
-      (JSON.parse(marksKey) as ChartMark[]).forEach((m) => {
-        if (m.time < doc.t[0]) return;
-        const b = barAt(m.time);
-        if (b == null) return;
-        // One mark a candle: two levels touched on the same bar would print their words over each other.
-        const key = `${b}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        out.push({ time: T(b), position: m.from === "below" ? "belowBar" : "aboveBar", color: m.color, shape: m.from === "below" ? "arrowUp" : m.from === "above" ? "arrowDown" : "circle", text: m.text ?? "" });
       });
-      if (out.length) createSeriesMarkers(series, out.sort((a, b) => (a.time as number) - (b.time as number)));
-    }
-
-    if (prices.some((x) => x.level.tip)) {
-      chart.subscribeCrosshairMove((prm) => {
-        if (!prm.point) return setTip(null);
-        let best: { p: number; level: ChartLevel } | null = null;
-        let bd = 7;
-        prices.forEach((x) => {
-          const y = series.priceToCoordinate(x.p);
-          if (y == null || !x.level.tip) return;
-          const d = Math.abs(y - prm.point!.y);
-          if (d < bd) {
-            bd = d;
-            best = x;
-          }
-        });
-        if (!best) return setTip(null);
-        const W = host.clientWidth;
-        const tw = Math.min(260, W - 16);
-        const x = prm.point.x + 14 + tw > W - 60 ? prm.point.x - 14 - tw : prm.point.x + 14;
-        setTip({ x: Math.max(4, x), y: Math.max(4, Math.min(prm.point.y - 10, host.clientHeight - 110)), level: (best as { level: ChartLevel }).level });
-      });
-    }
+      if (!best) return setTip(null);
+      const W = host.clientWidth;
+      const tw = Math.min(260, W - 16);
+      const x = prm.point.x + 14 + tw > W - 60 ? prm.point.x - 14 - tw : prm.point.x + 14;
+      setTip({ x: Math.max(4, x), y: Math.max(4, Math.min(prm.point.y - 10, host.clientHeight - 110)), level: (best as { level: ChartLevel }).level });
+    });
 
     const n = doc.t.length;
     if (from && from < doc.t[n - 1] && from > doc.t[0]) {
@@ -280,10 +262,82 @@ export default function CallChart({
     return () => {
       chartRef.current = null;
       seriesRef.current = null;
+      markersRef.current = null;
+      linesRef.current = [];
+      dataRef.current = null;
       setTip(null);
       chart.remove();
     };
-  }, [doc, levelsKey, marksKey, theme, tf, from, recenter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasDoc, isLine, symbol, theme, tf, from, recenter]);
+
+  /* New bars on the chart as it stands: the view stays where the reader left it. */
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series || !doc?.t?.length || dataRef.current === doc) return;
+    const prev = dataRef.current;
+    dataRef.current = doc;
+    // Only the last bar changed or one was added: update it alone, the cheapest change there is.
+    const bars = toBars(doc, isLine);
+    if (prev && prev.t.length && doc.t.length >= prev.t.length && doc.t.length - prev.t.length <= 1 && doc.t[0] === prev.t[0]) {
+      // A bar was added: the one before it may have closed differently from what was drawn.
+      if (doc.t.length > prev.t.length && bars.length >= 2) (series as any).update(bars[bars.length - 2]);
+      (series as any).update(bars[bars.length - 1]);
+    } else (series as any).setData(bars);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc]);
+
+  /* The levels and the marks, redrawn on the chart as it stands. */
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series || !doc?.t?.length) return;
+    linesRef.current.forEach((l) => {
+      try {
+        series.removePriceLine(l);
+      } catch {
+        /* gone with an old series */
+      }
+    });
+    linesRef.current = [];
+    const drawn = JSON.parse(levelsKey) as ChartLevel[];
+    const prices: { p: number; level: ChartLevel }[] = [];
+    drawn.forEach((l) => {
+      const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
+      [l.price, l.priceHigh].forEach((p, i) => {
+        if (typeof p !== "number" || (i === 1 && p === l.price)) return;
+        linesRef.current.push(series.createPriceLine({ price: p, color: l.color, lineWidth: l.strong ? 2 : 1, lineStyle: style, axisLabelVisible: true, title: i ? "" : l.title }));
+        prices.push({ p, level: l });
+      });
+    });
+    pricesRef.current = prices;
+    /* Marks sit on the bar they fell in, one a bar and word. */
+    const m = markersRef.current;
+    if (m) {
+      const t = doc.t;
+      // The bar a time falls in: the last one that starts at or before it.
+      const barAt = (ts: number): number | null => {
+        let lo = 0;
+        let hi = t.length - 1;
+        if (ts < t[0]) return null;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (t[mid] <= ts) lo = mid;
+          else hi = mid - 1;
+        }
+        return t[lo];
+      };
+      const seen = new Set<number>();
+      const out: SeriesMarker<Time>[] = [];
+      (JSON.parse(marksKey) as ChartMark[]).forEach((mk) => {
+        const b = barAt(mk.time);
+        // One mark a candle: two levels touched on the same bar would print their words over each other.
+        if (b == null || seen.has(b)) return;
+        seen.add(b);
+        out.push({ time: (b + offRef.current) as UTCTimestamp, position: mk.from === "below" ? "belowBar" : "aboveBar", color: mk.color, shape: mk.from === "below" ? "arrowUp" : mk.from === "above" ? "arrowDown" : "circle", text: mk.text ?? "" });
+      });
+      m.setMarkers(out.sort((a, b) => (a.time as number) - (b.time as number)));
+    }
+  }, [levelsKey, marksKey, built, doc]);
 
   /* The reader's own lines: drawn on the chart as it stands, so moving one never rebuilds the chart or loses the view. */
   useEffect(() => {

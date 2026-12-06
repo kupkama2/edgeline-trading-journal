@@ -40,10 +40,22 @@ interface CandlesData {
 
 const SHEET = ["/api/call-sheet"] as const;
 const CANDLES = ["/api/call-sheet/candles"] as const;
-/** Refetch the documents; the candles too only when prices moved (`withPrices`), as they are most of the weight. */
-export const invalidateCallSheet = (withPrices = true) => {
-  void queryClient.invalidateQueries({ queryKey: SHEET });
-  if (withPrices) void queryClient.invalidateQueries({ queryKey: CANDLES });
+/** The highest number of the sheet this page holds: from its last read, or from its own last save. */
+let knownGen = 0;
+const knowGen = (g: unknown) => {
+  if (typeof g === "number" && g > knownGen) knownGen = g;
+};
+/**
+ * A change on the server: refetch the documents unless the page already holds that state (its own save comes back
+ * as an event too). A price run refetches the quarter-hour candles alone: the other timeframes keep their own clock.
+ */
+export const invalidateCallSheet = (withPrices = true, gen?: number) => {
+  if (withPrices) {
+    void queryClient.invalidateQueries({ queryKey: CANDLES, exact: true });
+    return;
+  }
+  if (typeof gen === "number" && gen <= knownGen) return;
+  void queryClient.invalidateQueries({ queryKey: SHEET, exact: true });
 };
 
 /* Coaches hidden on this device only: a way to quiet the page for a moment, not a choice the tasks should follow. */
@@ -87,6 +99,7 @@ const subscribeHidden = (f: () => void) => {
 };
 
 export interface CallSheet {
+  prices: PriceRun | null;
   loading: boolean;
   error: string | null;
   data: CallSheetData | null;
@@ -98,6 +111,7 @@ export interface CallSheet {
 /** The Call Sheet's documents and prices, and the reading context the shared code works from. */
 export function useCallSheet(): CallSheet {
   const sheet = useQuery<CallSheetData>({ queryKey: SHEET, staleTime: 60_000 });
+  knowGen((sheet.data as { gen?: number } | undefined)?.gen);
   const candles = useQuery<CandlesData>({ queryKey: CANDLES, staleTime: 60_000 });
   const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
   // The page's clock, a minute at a time: a refetch that brings nothing new keeps the same data (TanStack shares it), so nothing recomputes for it.
@@ -106,13 +120,15 @@ export function useCallSheet(): CallSheet {
     const t = setInterval(() => setMinute(Math.floor(Date.now() / 60_000)), 15_000);
     return () => clearInterval(t);
   }, []);
+  // The reader's own levels laid over every trade once per change of the trades, not once a minute.
+  const trades = useMemo(() => (sheet.data?.trades ?? []).map(withOwn), [sheet.data?.trades]);
   const ctx = useMemo<CallCtx>(() => {
     const d = sheet.data;
     const meta = d?.meta ?? {};
     return {
       calls: d?.calls ?? [],
       // The reader's own stop and target, set on a trade's chart, read in place of the coach's everywhere.
-      trades: (d?.trades ?? []).map(withOwn),
+      trades,
       candles: candles.data?.candles ?? {},
       sources: (meta.sources?.sources ?? {}) as Record<string, CoachSource>,
       hidden,
@@ -120,8 +136,10 @@ export function useCallSheet(): CallSheet {
       untracked: { trades: new Set<string>(meta.untracked?.trades ?? []), coaches: new Set<string>(meta.untracked?.coaches ?? []) },
       now: Date.now(),
     };
-  }, [sheet.data, candles.data, hidden, minute]);
+  }, [sheet.data, trades, candles.data, hidden, minute]);
   return {
+    /** The last price run: from the candles, which a run refreshes, else from the sheet. */
+    prices: candles.data?.prices ?? sheet.data?.prices ?? null,
     loading: sheet.isLoading,
     error: sheet.error ? String((sheet.error as Error).message ?? sheet.error) : null,
     data: sheet.data ?? null,
@@ -141,7 +159,8 @@ export async function saveCallDoc(collection: "meta" | "videos" | "trades", id: 
     return { ...old, [collection]: next } as CallSheetData;
   });
   try {
-    await apiRequest("PUT", `/api/call-sheet/docs/${collection}/${encodeURIComponent(id)}`, { data, merge });
+    const res = await apiRequest("PUT", `/api/call-sheet/docs/${collection}/${encodeURIComponent(id)}`, { data, merge });
+    knowGen(((await res.json().catch(() => null)) as { gen?: number } | null)?.gen);
   } catch (err) {
     if (before) queryClient.setQueryData(SHEET, before);
     throw err;

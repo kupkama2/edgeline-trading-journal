@@ -1330,7 +1330,7 @@ export const screenerStore = {
   /** The snapshot before `before` for every coin: what "OI change" is measured against. */
   async previousSnapshot(before: string): Promise<Map<string, { at: string; funding: number | null; openInterest: number | null; mark: number | null }>> {
     const rows = await sql<{ at: string; coin: string; funding: number | null; open_interest: number | null; mark: number | null }[]>`
-      SELECT DISTINCT ON (coin) at, coin, funding, open_interest, mark FROM screener_snapshots WHERE at < ${before} ORDER BY coin, at DESC`;
+      SELECT DISTINCT ON (coin) at, coin, funding, open_interest, mark FROM screener_snapshots WHERE at < ${before} AND at >= ${new Date(Date.parse(before) - 6 * 3600_000).toISOString()} ORDER BY coin, at DESC`;
     return new Map(rows.map((r) => [r.coin, { at: r.at, funding: r.funding, openInterest: r.open_interest, mark: r.mark }]));
   },
   /** For every coin, the snapshot at or before `target` and no older than `tolerance` before it. */
@@ -1563,6 +1563,16 @@ export const planLevelsStore = {
 };
 
 /** The Astekz portfolio's days, one good read each, and how the latest attempt went. */
+/**
+ * A number that moves with every write to the Call Sheet, the candles apart from the rest: what the page has is
+ * still current while it holds the same number, so the server can answer from what it built last time. It starts
+ * at the clock, so a restart never matches a number an old page holds.
+ */
+export const callSheetGen = { docs: Date.now(), candles: Date.now() };
+const bumpGen = (collection: string) => {
+  if (collection === "candles") callSheetGen.candles++;
+  else callSheetGen.docs++;
+};
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
   async get(collection: string, id: string): Promise<{ body: string; version: number; updatedAt: string } | null> {
@@ -1582,10 +1592,12 @@ export const callSheetStore = {
   async set(collection: string, id: string, body: string, updatedAt: string): Promise<number> {
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
       ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
+    bumpGen(collection);
     return rows[0]?.version ?? 1;
   },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
+    bumpGen(collection);
     return rows.length > 0;
   },
   async count(): Promise<Record<string, number>> {
@@ -1596,6 +1608,8 @@ export const callSheetStore = {
   },
   async clear(): Promise<void> {
     await sql`TRUNCATE call_sheet_docs`;
+    bumpGen("docs");
+    bumpGen("candles");
   },
 };
 
@@ -2191,22 +2205,18 @@ export class DatabaseStorage implements IStorage {
     if (rows.length === 0) return [];
     const ids = rows.map((t) => t.id);
 
-    const links = await db
-      .select()
-      .from(tradeMistakes)
-      .where(inArray(tradeMistakes.tradeId, ids));
-    // Counts only — the payloads stay in trade_images until a detail view asks.
-    const counts = await db
-      .select({ tradeId: tradeImages.tradeId, n: sqlx<number>`count(*)::int` })
-      .from(tradeImages)
-      .where(inArray(tradeImages.tradeId, ids))
-      .groupBy(tradeImages.tradeId);
+    // The tags, the image counts and the fills at once: three round trips for the price of one.
+    const [links, counts, allFills] = await Promise.all([
+      db.select().from(tradeMistakes).where(inArray(tradeMistakes.tradeId, ids)),
+      // Counts only — the payloads stay in trade_images until a detail view asks.
+      db
+        .select({ tradeId: tradeImages.tradeId, n: sqlx<number>`count(*)::int` })
+        .from(tradeImages)
+        .where(inArray(tradeImages.tradeId, ids))
+        .groupBy(tradeImages.tradeId),
+      db.select().from(tradeFills).where(inArray(tradeFills.tradeId, ids)).orderBy(tradeFills.time),
+    ]);
     const countFor = new Map(counts.map((c) => [c.tradeId, c.n]));
-    const allFills = await db
-      .select()
-      .from(tradeFills)
-      .where(inArray(tradeFills.tradeId, ids))
-      .orderBy(tradeFills.time);
     // Grouped once. Filtering the whole tag and fill lists per trade was
     // trades × (tags + fills), and this runs on every journal read, every
     // trade created and every sync.

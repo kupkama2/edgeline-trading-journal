@@ -29,8 +29,10 @@ export async function applyTradesWord(data: string | null | undefined): Promise<
     return true;
   };
   if (!word) return whole();
-  // Everything under the list that is about one trade (its screenshots) is read again, as it was.
-  void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === "/api/trades" && q.queryKey.length > 1 });
+  // What hangs under one trade (its screenshots) is read again only for the trades the word names: a stop moved on
+  // one trade used to re-download the screenshots of whichever trade was open.
+  const named = new Set<unknown>([...word.ids, ...word.gone]);
+  void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === "/api/trades" && q.queryKey.length > 1 && named.has(q.queryKey[1]) });
   if (!listState()?.data || listBusy()) return whole();
   for (const id of word.gone) queryClient.setQueryData<TradeWithTags[]>(TRADES, (old) => (old ? patchTradeList(old, id, null) : old));
   for (const id of word.ids) {
@@ -74,7 +76,15 @@ export function useLiveUpdates(): void {
     es.addEventListener("settings", settings);
     es.addEventListener("screener", invalidateScreener);
     es.addEventListener("sigil", invalidateFollowed);
-    es.addEventListener("callsheet", () => invalidateCallSheet(false));
+    es.addEventListener("callsheet", (e) => {
+      let gen: number | undefined;
+      try {
+        gen = JSON.parse((e as MessageEvent).data)?.gen;
+      } catch {
+        /* an older server: refetch */
+      }
+      invalidateCallSheet(false, gen);
+    });
     es.addEventListener("callsheetprices", () => invalidateCallSheet(true));
     return () => es.close();
   }, []);

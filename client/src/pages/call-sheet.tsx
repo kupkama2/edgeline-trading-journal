@@ -125,7 +125,7 @@ export default function CallSheetPage() {
   const { tab, arg } = under.current;
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
-  const prices = sheet.data?.prices;
+  const prices = sheet.prices;
   const newVideos = (sheet.data?.videos ?? []).filter((v) => !v.status || v.status === "new").length;
   /* 1 to 5 open the sections, / goes to the search. */
   useEffect(() => {

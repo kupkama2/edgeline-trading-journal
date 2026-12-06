@@ -22,6 +22,7 @@ import { openUserStream, worthAReadBack, type StreamHandle } from "./binance-str
 import { relayConnected, setRelayEventHandler, relayStreaming } from "./relay";
 import { oneAtATime } from "./venue-sync";
 import { trackEverywhere, trackUser } from "./tracker";
+import { listeningUsers } from "./events";
 import { fetch as undiciFetch } from "undici";
 import { egressFor } from "./egress";
 import { open } from "./secrets";
@@ -927,8 +928,11 @@ export function startTerminalWatch(intervalMs = 20_000, firstAfterMs = 0): void 
   setRelayEventHandler((userId, _account, msg) => {
     if (worthAReadBack(msg)) readBackSoon(userId);
   });
+  let passes = 0;
   const tick = async () => {
     if (watching) return;
+    // Nobody has the site open: a pass a minute instead of three, so the database can rest between them.
+    if (passes++ % 3 !== 0 && listeningUsers().length === 0) return;
     watching = true;
     try {
       // Streams first, so a pass can lean on them; then the tracker, for everyone, no allowlist.
