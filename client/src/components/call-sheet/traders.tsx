@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -393,6 +393,43 @@ function ResultForm({ t, risk }: { t: CoachTrade; risk: number | null }) {
   );
 }
 
+/** Page changes since the site loaded: with none, a trade opened from a link has nowhere to go back to. */
+let hashMoves = 0;
+if (typeof window !== "undefined") window.addEventListener("hashchange", () => hashMoves++);
+
+/** A trade opens over the page it was clicked on; a click outside it, or Escape, goes back there. */
+function TradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const downOutside = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.key === "Escape" && !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const was = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = was;
+    };
+  }, [onClose]);
+  return (
+    <div
+      className="fixed inset-0 z-40 overflow-y-auto bg-black/60 px-2 py-4 backdrop-blur-[2px] sm:px-6 sm:py-8"
+      onMouseDown={(e) => (downOutside.current = e.target === e.currentTarget)}
+      onClick={(e) => e.target === e.currentTarget && downOutside.current && onClose()}
+      data-testid="trade-sheet"
+    >
+      <div className="relative mx-auto max-w-6xl rounded-lg border border-border bg-background p-4 shadow-2xl sm:p-5">
+        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 rounded px-2 py-0.5 text-lg leading-none text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="button-trade-close">
+          ×
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"] }) {
   const k = t.instrument || "";
   const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
@@ -463,9 +500,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
       <nav className="flex flex-wrap items-center gap-1.5">
-        <button type="button" className={miniButton} onClick={() => go("desk")} data-testid="button-trade-desk">
-          ← Desk
-        </button>
         <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
           ← {coachName(ctx, t.source)}'s record
         </button>
@@ -699,7 +733,12 @@ export default function TradersSection({ sheet, arg, go }: SectionProps) {
 
   if (arg?.startsWith("trade:")) {
     const t = ctx.trades.find((x) => x.id === arg.slice(6));
-    if (t) return <TradeDetail ctx={ctx} t={t} go={go} />;
+    if (t)
+      return (
+        <TradeSheet onClose={() => (hashMoves > 0 ? window.history.back() : go("desk"))} key={t.id}>
+          <TradeDetail ctx={ctx} t={t} go={go} />
+        </TradeSheet>
+      );
   }
 
   const tr0 = ctx.trades.filter((t) => !isHidden(ctx, t.source));
