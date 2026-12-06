@@ -1,5 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import { terminalAllowed } from "./terminal";
+import { chatAllowedFor } from "./admin";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -369,6 +370,8 @@ export function setupAuth(app: Express) {
       provider: "google",
       terminal: Boolean(user?.isOwner) && terminalAllowed(user?.email),
       admin: Boolean(user?.isOwner),
+      // The chat: the owner's, and lent to the emails in CHAT_EMAILS; never to a demo visit.
+      chat: Boolean(user) && !req.session?.demo && chatAllowedFor(user),
       demo: Boolean(user && req.session?.demo),
       // The owner's own link, and never the demo's.
       demoOffered: demoEnabled(),
@@ -440,7 +443,7 @@ function setupLocalAccount(app: Express) {
 
   app.get("/api/session", async (_req: Request, res: Response) => {
     const user = await localUser();
-    res.json({ user: toSessionUser(user), provider: "local", terminal: user.isOwner && terminalAllowed(user.email), admin: user.isOwner });
+    res.json({ user: toSessionUser(user), provider: "local", terminal: user.isOwner && terminalAllowed(user.email), admin: user.isOwner, chat: chatAllowedFor(user) });
   });
 
   app.post("/api/logout", (_req: Request, res: Response) => res.json({ ok: true }));

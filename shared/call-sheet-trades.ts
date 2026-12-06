@@ -38,6 +38,8 @@ export interface OwnLevels {
   /** Gone through in the review of open trades: when, and whether the reader keeps tracking it or let it go. */
   reviewedAt?: string;
   decision?: "track" | "discard";
+  /** A limit the reader marked as filled themselves, and when: the trade reads as open from then. */
+  filledAt?: string;
 }
 export const ownOf = (t: CoachTrade): OwnLevels => (t.own && typeof t.own === "object" ? (t.own as OwnLevels) : {});
 /** The coach's own numbers, whatever the reader set on top: kept on the trade by `withOwn` as `coachStop`/`coachTarget`. */
@@ -48,8 +50,10 @@ const coachTargetOf = (t: CoachTrade): number | null => (isNum(t.coachTarget) ? 
  * The trade as the page reads it: the reader's stop and target, when they set one, in place of the coach's, and
  * the first stop kept as `stopInitial`. The coach's numbers stay on as `coachStop` and `coachTarget`.
  */
-export function withOwn(t: CoachTrade): CoachTrade {
-  const own = ownOf(t);
+export function withOwn(t0: CoachTrade): CoachTrade {
+  const own = ownOf(t0);
+  // A limit the reader filled by hand runs from then, whatever the coach's copy still says.
+  const t = own.filledAt && t0.status === "planned" ? { ...t0, status: "open", openedAt: own.filledAt, filledBy: "you" } : t0;
   if (!isNum(own.stop) && !isNum(own.target)) return t;
   const coachStop = isNum(t.stop) ? t.stop : null;
   const coachTarget = isNum(t.target) ? t.target : null;
@@ -251,3 +255,11 @@ export function suggestStops(t: CoachTrade, calls: CallDoc[], candles: Record<st
 
 /** What to save when the reader has gone through a trade: kept with their stop and target under `own`. */
 export const reviewPatch = (t: CoachTrade, decision: "track" | "discard", now: string): { own: OwnLevels } => ({ own: { ...ownOf(t), reviewedAt: now, decision } });
+
+/** What to save when the reader marks a waiting (limit) trade as filled, or takes that back with `at` null. */
+export function fillPatch(t: CoachTrade, at: string | null): { own: OwnLevels } {
+  const own = { ...ownOf(t) };
+  if (at) own.filledAt = at;
+  else delete own.filledAt;
+  return { own };
+}

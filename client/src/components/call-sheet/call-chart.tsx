@@ -289,8 +289,11 @@ export default function CallChart({
     }));
     if (!drawn.length) return () => undefined;
     let drag: (typeof drawn)[number] | null = null;
+    // The chart can be rebuilt (a new timeframe, new data) before this effect is: a handler on the old one does nothing.
+    const gone = () => seriesRef.current !== series;
     const yOf = (e: PointerEvent) => e.clientY - host.getBoundingClientRect().top;
     const near = (y: number) => {
+      if (gone()) return null;
       let best: (typeof drawn)[number] | null = null;
       let bd = 7;
       drawn.forEach((d) => {
@@ -303,7 +306,7 @@ export default function CallChart({
       return best as (typeof drawn)[number] | null;
     };
     const down = (e: PointerEvent) => {
-      if (placingRef.current) return;
+      if (placingRef.current || gone()) return;
       const hit = near(yOf(e));
       if (!hit) return;
       drag = hit;
@@ -313,6 +316,7 @@ export default function CallChart({
       chart.applyOptions({ handleScroll: false, handleScale: false });
     };
     const move = (e: PointerEvent) => {
+      if (gone()) return;
       const y = yOf(e);
       if (!drag) {
         host.style.cursor = placingRef.current ? "crosshair" : near(y) ? "ns-resize" : "";
@@ -326,6 +330,10 @@ export default function CallChart({
     };
     const up = (e: PointerEvent) => {
       if (!drag) return;
+      if (gone()) {
+        drag = null;
+        return;
+      }
       e.stopPropagation();
       const d = drag;
       drag = null;
@@ -340,6 +348,8 @@ export default function CallChart({
       host.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", up, true);
       host.style.cursor = "";
+      // A chart already removed takes its lines with it; touching them would queue a paint on a dead chart.
+      if (chartRef.current !== chart) return;
       drawn.forEach((d) => {
         try {
           series.removePriceLine(d.pl);

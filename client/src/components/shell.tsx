@@ -467,7 +467,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       >
         {session.data?.demo && <DemoBanner />}
         <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>
-        {session.data?.admin && <ChatDock />}
+        {(session.data?.chat ?? session.data?.admin) && <ChatDock />}
         <XpToaster />
       </ShellV3>
     );
@@ -542,7 +542,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>
       </main>
       {/* The owner's chat: a window in the corner of every page. */}
-      {session.data?.admin && <ChatDock />}
+      {(session.data?.chat ?? session.data?.admin) && <ChatDock />}
       <XpToaster />
     </div>
   );
