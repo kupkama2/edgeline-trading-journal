@@ -42,10 +42,10 @@
   --input: 220 12% 78%;
   --ring: 224 90% 50%;
   --chart-1: 40 92% 42%;
-  --chart-2: 220 6% 50%;
+  --chart-2: 186 70% 38%;
   --chart-3: 36 100% 45%;
   --chart-4: 224 90% 52%;
-  --chart-5: 270 60% 55%;
+  --chart-5: 291 47% 45%;
   --font-sans: 'Satoshi', 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-serif: Georgia, serif;
   --font-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
@@ -142,10 +142,10 @@
   --input: 224 15% 24%;
   --ring: 224 100% 58%;
   --chart-1: 44 90% 61%;
-  --chart-2: 223 7% 72%;
+  --chart-2: 186 66% 50%;
   --chart-3: 36 100% 50%;
   --chart-4: 224 100% 62%;
-  --chart-5: 272 68% 66%;
+  --chart-5: 291 47% 51%;
   --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 0% / 0);
   --shadow-xs: 0px 2px 0px 0px hsl(0 0% 0% / 0);
   --shadow-sm: 0px 2px 0px 0px hsl(0 0% 0% / 0), 0px 1px 2px -1px hsl(0 0% 0% / 0);

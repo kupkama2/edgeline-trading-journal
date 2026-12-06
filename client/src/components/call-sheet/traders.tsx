@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { fmtDuration, livePnl, tradeExcursion, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { fmtDuration, initialStop, livePnl, ownLevelsPatch, ownOf, tradeExcursion, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -388,7 +388,17 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const P = (n: unknown) => (num(n) ? fmtCallPrice(n, k) : "not given");
   const dir = t.side === "long" ? 1 : t.side === "short" ? -1 : 0;
   const open = t.status === "open";
-  const risk = num(t.entry) && num(t.stop) ? Math.abs(t.entry - t.stop) : null;
+  // One R is the distance to the first stop: moving the stop later does not change it.
+  const s0 = initialStop(t);
+  const risk = num(t.entry) && num(s0) ? Math.abs(t.entry - s0) : null;
+  const own = ownOf(t);
+  const stopMoved = num(s0) && num(t.stop) && s0 !== t.stop;
+  const history = own.stops ?? [];
+  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const setOwn = (which: string, price: number | null) => {
+    setSaveErr(null);
+    saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."));
+  };
   const rr = risk && num(t.entry) && num(t.target) ? Math.abs(t.target - t.entry) / risk : null;
   const p = livePnl(t, ctx.candles);
   const ex = tradeExcursion(t, ctx.candles, ctx.now);
@@ -402,13 +412,28 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const mine = !!t.closedBy;
   const candles = ctx.candles[k];
   const levels = useMemo(() => {
-    const out: { price: number; title: string; color: string; dashed?: boolean }[] = [];
-    if (num(t.entry)) out.push({ price: t.entry, title: "entry", color: coachColor(ctx, t.source) });
-    if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true });
-    if (num(t.target)) out.push({ price: t.target, title: "target", color: "#38bdf8", dashed: true });
+    const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean }[] = [];
+    if (num(t.entry)) out.push({ price: t.entry, title: "entry", color: coachColor(ctx, t.source), keep: true });
+    // Where the stop started, faint, once it has been moved: the stop and target themselves are the draggable lines.
+    if (stopMoved) out.push({ price: s0 as number, title: "initial stop", color: "#787b86", dotted: true });
     return out;
-    // The three prices and the coach are all the lines depend on.
-  }, [t.entry, t.stop, t.target, t.source, ctx.sources]);
+    // The prices and the coach are all the lines depend on.
+  }, [t.entry, s0, stopMoved, t.source, ctx.sources]);
+  const edit = useMemo(
+    () =>
+      open || t.status === "planned"
+        ? {
+            lines: [
+              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: "stop", place: "Place stop", removable: num(own.stop) },
+              { id: "target", price: num(t.target) ? t.target : null, color: "#26c6da", title: "target", place: "Place target", removable: num(own.target) },
+            ],
+            onSet: setOwn,
+          }
+        : undefined,
+    // The lines change only with the prices; the save goes through the latest trade.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [open, t.status, t.stop, t.target, own.stop, own.target, t.id, JSON.stringify(t.own ?? null)],
+  );
   const callLink = safeLink(found?.call.link);
   const plan = Array.isArray(found?.item.plan) ? (found?.item.plan as unknown[]).map(String) : [];
   const callLevels = (found?.item.levels ?? []).filter((l) => typeof l.price === "number").length;
@@ -440,8 +465,12 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         {/* The one place a trade's prices are written: directly above the chart that draws them. */}
         <div className="flex flex-wrap gap-2">
           <Kpi big={P(t.entry)} what="entry" />
-          <Kpi big={P(t.stop)} what="stop" sub={num(t.stop) ? dist(t.stop) : "none given"} />
-          <Kpi big={P(t.target)} what="target" sub={num(t.target) ? `${dist(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : "none given"} />
+          <Kpi
+            big={P(t.stop)}
+            what={num(own.stop) ? "stop · set by you" : "stop"}
+            sub={num(t.stop) ? `${dist(t.stop)}${stopMoved ? ` · started at ${P(s0)}` : ""}` : open ? "none given · place one on the chart" : "none given"}
+          />
+          <Kpi big={P(t.target)} what={num(own.target) ? "target · set by you" : "target"} sub={num(t.target) ? `${dist(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : open ? "none given · place one on the chart" : "none given"} />
           {open ? (
             p ? (
               <Kpi big={`${p.d > 0 ? "+" : p.d < 0 ? "−" : ""}${fmtCallDist(Math.abs(p.d), k)}`} cls={tone(p.d)} what={`now ${fmtCallPrice(p.px, k)}`} sub={`${p.d >= 0 ? "in favour" : "against"}${p.R != null ? ` · ${fmtR(p.R)}` : " · no stop, so no R"}`} />
@@ -472,8 +501,21 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         ) : null}
         {k && (
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
-            <CallChart symbol={k} candles={candles} levels={levels} height={420} from={Math.floor(t0 / 1000)} testId="chart-coach-trade" />
+            <CallChart symbol={k} candles={candles} levels={levels} height={420} from={Math.floor(t0 / 1000)} testId="chart-coach-trade" edit={edit} />
           </Suspense>
+        )}
+        {edit && <p className="text-[11px] text-muted-foreground">Place a stop or target with the buttons above the chart, then drag the line to move it. R is measured from the first stop{risk ? ` (1R = ${fmtCallDist(risk, k)})` : ""}.</p>}
+        {saveErr && <p className="text-xs text-loss">{saveErr}</p>}
+        {history.length > 1 && (
+          <p className="text-xs text-muted-foreground" data-testid="text-stop-history">
+            Stop:{" "}
+            {history.map((h, i) => (
+              <span key={i}>
+                {i ? " → " : ""}
+                <b className="font-medium text-foreground tabular-nums">{P(h.price)}</b> <span className="text-[11px]">({h.by === "coach" ? "coach" : when(Date.parse(h.at))})</span>
+              </span>
+            ))}
+          </p>
         )}
         {ex && (
           <p className="text-[11px] leading-relaxed text-muted-foreground">

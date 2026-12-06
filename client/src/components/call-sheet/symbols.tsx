@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CARRY_DAYS, INST_NAME, allLevels, board, consensus, dayDiff, fmtCallPrice, isUntracked, lastPrice, levelOutcome, sortInstruments, type BoardRow, type CallCtx, type Consensus } from "@shared/call-sheet-view";
-import { SYMBOL_GROUPS, consensusShort, rowsFor, symbolGroup, symbolLadder } from "@shared/call-sheet-desk";
-import type { CallSheet } from "@/lib/call-sheet";
+import { SYMBOL_GROUPS, consensusShort, defaultCoach, rowsFor, symbolGroup, symbolLadder } from "@shared/call-sheet-desk";
+import type { CallSheet, CallVideo } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
 import { BiasBadge, CARD, CHIP, CallLink, CoachTag, LABEL, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
 import { OlderToggle, TradeBrief, type CallPage } from "./chrome";
@@ -90,22 +90,100 @@ function Overview({ ctx, by, keys, page, older, go }: { ctx: CallCtx; by: Record
   );
 }
 
+/* The coach each symbol's chart was last left on ("all" for every coach), kept on this device. */
+const PICK_KEY = "edgeline.calls.symbolCoach";
+const readPick = (k: string): string | null => {
+  try {
+    return (JSON.parse(localStorage.getItem(PICK_KEY) ?? "{}") as Record<string, string>)[k] ?? null;
+  } catch {
+    return null;
+  }
+};
+const keepPick = (k: string, v: string) => {
+  try {
+    localStorage.setItem(PICK_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(PICK_KEY) ?? "{}"), [k]: v }));
+  } catch {
+    /* not kept */
+  }
+};
+const when = (iso?: unknown): string => {
+  const ms = Date.parse(String(iso ?? ""));
+  if (!Number.isFinite(ms)) return "";
+  const m = Math.max(0, Math.round((Date.now() - ms) / 6e4));
+  const rel = m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  return `${new Date(ms).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${rel}`;
+};
+
+/** What one coach said about the symbol, beside their levels: the read, the plan, when and where they said it. */
+function CoachBrief({ ctx, row, videos, levels }: { ctx: CallSheet["ctx"]; row: BoardRow; videos: CallVideo[]; levels: number }) {
+  const { call, it } = row;
+  const posted = when(it.at ?? call.at);
+  const video = call.format === "video" || /youtu/.test(String(call.link ?? "")) ? videos.find((v) => (call.link && v.url === call.link) || (v.source === row.src && v.date === call.date)) : undefined;
+  const tldr = typeof video?.tldr === "string" ? video.tldr : null;
+  const plan = Array.isArray(it.plan) ? it.plan.map(String) : [];
+  return (
+    <div className="flex flex-col gap-2 rounded-md border-l-2 border-[#ff9800] bg-[#1e222d] p-3" data-testid={`coach-brief-${row.src}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <CoachTag ctx={ctx} id={row.src} />
+        <BiasBadge bias={it.bias} />
+        <span className="text-[11px] text-muted-foreground">
+          {posted || fmtDay(call.date)}
+          {row.stale ? ` · from ${fmtDay(call.date)}` : ""} · {levels} {levels === 1 ? "level" : "levels"}
+        </span>
+        <span className="ml-auto">
+          <CallLink link={call.link} format={call.format} />
+        </span>
+      </div>
+      {typeof call.headline === "string" && call.headline && <p className="text-sm font-medium leading-snug">{call.headline}</p>}
+      {typeof it.context === "string" && it.context && <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{it.context}</p>}
+      {plan.length > 0 && (
+        <div className="flex flex-col gap-0.5">
+          <span className={LABEL}>Plan</span>
+          <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
+            {plan.map((p, i) => (
+              <li key={i}>{p}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {tldr && (
+        <p className="text-xs leading-relaxed">
+          <span className={`${LABEL} mr-1`}>Video</span>
+          {tldr}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** One symbol: its chart with every coach's levels, the same levels as a ladder beside it, what each coach says, and their trades on it. */
 function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet: CallSheet; k: string; rows: BoardRow[]; keys: string[]; day: string; showPrice: boolean; page?: CallPage; go: SectionProps["go"] }) {
   const { ctx } = sheet;
-  const [only, setOnly] = useState<string | null>(null);
+  // One coach at a time by default: the one last picked on this symbol, else whoever spoke about it last. "all" shows everyone.
+  const [only, setOnlyState] = useState<string | null>(() => readPick(k));
   const [allLv, setAllLv] = useState(false);
   useEffect(() => {
-    setOnly(null);
+    setOnlyState(readPick(k));
     setAllLv(false);
   }, [k]);
+  const setOnly = (v: string | null) => {
+    setOnlyState(v ?? "all");
+    keepPick(k, v ?? "all");
+  };
   const cd = ctx.candles[k];
   const hasChart = !!cd?.t?.length;
   const last = showPrice ? lastPrice(ctx.candles, k) : null;
   const cons = consensus(rows);
-  const ladder = useMemo(() => symbolLadder(rows, k, only), [rows, k, only]);
-  const pick = only && ladder.sources.includes(only) ? only : null;
-  const drawn = useMemo(() => chartLevels(ctx, k, ladder.levels), [ctx, k, ladder]);
+  const sources = useMemo(() => symbolLadder(rows, k, null).sources, [rows, k]);
+  const pick = only === "all" ? null : defaultCoach(rows, sources, only);
+  const ladder = useMemo(() => symbolLadder(rows, k, pick), [rows, k, pick]);
+  const drawn = useMemo(() => chartLevels(ctx, k, ladder.levels, { single: !!pick }), [ctx, k, ladder, pick]);
+  const pickRow = pick ? rows.find((r) => r.src === pick) : undefined;
+  const perCoach = useMemo(() => {
+    const n: Record<string, number> = {};
+    rows.forEach((r) => (n[r.src] = r.levels.filter((l) => typeof l.price === "number").length));
+    return n;
+  }, [rows]);
   const trades = ctx.trades.filter((t) => t.instrument === k && !ctx.hidden.has(t.source) && (t.status === "open" || dayDiff(day, t.date ?? day) <= CARRY_DAYS)).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
   return (
     <div className="flex flex-col gap-4" data-testid={`calls-symbol-${k}`}>
@@ -131,12 +209,15 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
               All coaches
             </button>
             {ladder.sources.map((s) => (
-              <button key={s} type="button" className={CHIP} aria-pressed={pick === s} onClick={() => setOnly(s)}>
+              <button key={s} type="button" className={CHIP} aria-pressed={pick === s} onClick={() => setOnly(s)} data-testid={`button-levels-${s}`}>
                 <CoachTag ctx={ctx} id={s} />
+                <span className="ml-1 text-[11px] text-muted-foreground tabular-nums">{perCoach[s] ?? 0}</span>
               </button>
             ))}
           </div>
         )}
+        {pickRow && <CoachBrief ctx={ctx} row={pickRow} videos={sheet.data?.videos ?? []} levels={ladder.levels.length} />}
+        {!pick && ladder.sources.length > 1 && <p className="text-[11px] text-muted-foreground">Every coach's levels, each in their own colour. Pick a coach to see their read and plan beside their levels.</p>}
         <div className="grid gap-4 2xl:grid-cols-[3fr_2fr]">
           <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={460} slot="symbol" />
           <div className="flex min-w-0 flex-col gap-2">
@@ -144,7 +225,7 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
               <p className="text-xs text-muted-foreground">No prices given for this symbol.</p>
             ) : hasChart ? (
               <>
-                <LevelLadder ctx={ctx} k={k} levels={ladder.levels} last={last} all={allLv} />
+                <LevelLadder ctx={ctx} k={k} levels={ladder.levels} last={last} all={allLv} tag={!pick} />
                 {last != null && ladder.levels.length > 8 && (
                   <button type="button" className={`${MINI} self-start`} onClick={() => setAllLv(!allLv)}>
                     {allLv ? "Show only the nearest levels" : `Show all ${ladder.levels.length} levels`}

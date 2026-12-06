@@ -51,6 +51,11 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
         else merged[k] = v;
       });
       data = merged;
+    } else if (w.collection === "trades" && !("own" in data)) {
+      // The reader's own stop and target live on the trade under `own`: a task rewriting the trade keeps them.
+      const have = await callSheetStore.get(w.collection, w.id);
+      const own = have ? parse(have.body).own : undefined;
+      if (own && typeof own === "object") data = { ...data, own };
     }
     const body = JSON.stringify(data);
     if (body.length > 4_000_000) throw Object.assign(new Error(`${w.collection}/${w.id} is too large to keep`), { status: 413 });

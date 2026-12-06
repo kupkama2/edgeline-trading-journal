@@ -1,3 +1,4 @@
+import { withOwn } from "@shared/call-sheet-trades";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
@@ -110,7 +111,8 @@ export function useCallSheet(): CallSheet {
     const meta = d?.meta ?? {};
     return {
       calls: d?.calls ?? [],
-      trades: d?.trades ?? [],
+      // The reader's own stop and target, set on a trade's chart, read in place of the coach's everywhere.
+      trades: (d?.trades ?? []).map(withOwn),
       candles: candles.data?.candles ?? {},
       sources: (meta.sources?.sources ?? {}) as Record<string, CoachSource>,
       hidden,
