@@ -27,9 +27,9 @@
   --popover-foreground: 220 25% 10%;
   --popover-border: 220 12% 88%;
   --primary: 224 90% 50%;
-  /* A gain and a loss, the same in every theme, in the chart palette: gold up, blue down. No red or green anywhere. */
-  --gain: 40 92% 38%;
-  --loss: 224 90% 50%;
+  /* A gain and a loss, the same in every theme: green up, red down. The theme menu can switch them to the chart palette (gold and blue). */
+  --gain: 161 94% 30%;
+  --loss: 6 78% 50%;
   --primary-foreground: 0 0% 98%;
   --secondary: 220 12% 91%;
   --secondary-foreground: 220 25% 10%;
@@ -37,14 +37,14 @@
   --muted-foreground: 220 10% 40%;
   --accent: 220 14% 92%;
   --accent-foreground: 220 25% 10%;
-  --destructive: 224 90% 50%;
+  --destructive: 0 76% 45%;
   --destructive-foreground: 0 0% 98%;
   --input: 220 12% 78%;
   --ring: 224 90% 50%;
-  --chart-1: 40 92% 42%;
+  --chart-1: 152 60% 36%;
   --chart-2: 186 70% 38%;
   --chart-3: 36 100% 45%;
-  --chart-4: 224 90% 52%;
+  --chart-4: 0 76% 50%;
   --chart-5: 291 47% 45%;
   --font-sans: 'Satoshi', 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-serif: Georgia, serif;
@@ -128,8 +128,8 @@
   --popover-foreground: 222 12% 86%;
   --popover-border: 224 15% 21%;
   --primary: 224 100% 58%;
-  --gain: 44 90% 61%;
-  --loss: 224 100% 64%;
+  --gain: 158 64% 52%;
+  --loss: 6 85% 57%;
   --primary-foreground: 0 0% 100%;
   --secondary: 224 16% 17%;
   --secondary-foreground: 222 12% 86%;
@@ -137,14 +137,14 @@
   --muted-foreground: 222 9% 62%;
   --accent: 224 18% 14%;
   --accent-foreground: 222 12% 86%;
-  --destructive: 224 100% 58%;
+  --destructive: 0 78% 48%;
   --destructive-foreground: 0 0% 100%;
   --input: 224 15% 24%;
   --ring: 224 100% 58%;
-  --chart-1: 44 90% 61%;
+  --chart-1: 152 62% 50%;
   --chart-2: 186 66% 50%;
   --chart-3: 36 100% 50%;
-  --chart-4: 224 100% 62%;
+  --chart-4: 6 85% 60%;
   --chart-5: 291 47% 51%;
   --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 0% / 0);
   --shadow-xs: 0px 2px 0px 0px hsl(0 0% 0% / 0);
@@ -375,21 +375,21 @@
   --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(6 85% 57% / 0.06), transparent 65%);
 }
 
-/* Money colours. Default: the chart palette (gold up, blue down) set in :root
-   and .dark. "classic" brings back green up, red down, in any theme. */
-[data-palette='classic'] {
-  --gain: 161 94% 30%;
-  --loss: 6 78% 50%;
-  --destructive: 0 76% 45%;
-  --chart-1: 152 60% 36%;
-  --chart-4: 0 76% 50%;
+/* Money colours. Default green up, red down (:root and .dark). "chart" switches
+   them to the chart palette, gold up and blue down, in any theme. */
+[data-palette='chart'] {
+  --gain: 40 92% 38%;
+  --loss: 224 90% 50%;
+  --destructive: 224 90% 50%;
+  --chart-1: 40 92% 42%;
+  --chart-4: 224 90% 52%;
 }
-.dark[data-palette='classic'] {
-  --gain: 158 64% 52%;
-  --loss: 6 85% 57%;
-  --destructive: 0 78% 48%;
-  --chart-1: 152 62% 50%;
-  --chart-4: 6 85% 60%;
+.dark[data-palette='chart'] {
+  --gain: 44 90% 61%;
+  --loss: 224 100% 64%;
+  --destructive: 224 100% 58%;
+  --chart-1: 44 90% 61%;
+  --chart-4: 224 100% 62%;
 }
 
 /* Terminal — phosphor green on near-black. The pit-desk aesthetic. */

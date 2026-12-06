@@ -120,7 +120,7 @@ export default function ReviewQueue({ ctx, onOpen }: { ctx: CallCtx; onOpen: (id
               <b className="tabular-nums">{num(t.target) ? fmtCallPrice(t.target, t.instrument) : "none"}</b>
             </span>
             {p && (
-              <span className={p.d >= 0 ? "text-[#f5c542]" : "text-[#9aa0ac]"}>
+              <span className={p.d >= 0 ? "text-gain" : "text-loss"}>
                 <span className={LABEL}>Now </span>
                 <b className="tabular-nums">{fmtCallPrice(p.px, t.instrument)}</b>
                 {p.R != null ? ` · ${fmtR(p.R)}` : ""}

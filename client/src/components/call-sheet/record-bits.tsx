@@ -34,7 +34,7 @@ export function BiasBadge({ bias, text }: { bias?: string; text?: string }) {
   return <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-semibold ${BIAS_TONE[bias ?? ""] ?? "border-border text-muted-foreground"}`}>{text ?? biasText(bias)}</span>;
 }
 
-const RES_TONE: Record<string, string> = { win: "bg-[#f5c542]/15 text-[#f5c542]", loss: "bg-[#9aa0ac]/15 text-[#9aa0ac]", be: "bg-secondary text-foreground", open: "bg-sky-500/15 text-sky-400", planned: "bg-amber-500/15 text-amber-500", closed: "bg-secondary text-muted-foreground" };
+const RES_TONE: Record<string, string> = { win: "bg-gain/15 text-gain", loss: "bg-loss/15 text-loss", be: "bg-secondary text-foreground", open: "bg-sky-500/15 text-sky-400", planned: "bg-amber-500/15 text-amber-500", closed: "bg-secondary text-muted-foreground" };
 export function ResBadge({ status, short }: { status: string; short?: boolean }) {
   const word = short && status === "be" ? "Flat" : (TRADE_STATUS_WORD[status] ?? status);
   return <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold ${RES_TONE[status] ?? "bg-secondary text-muted-foreground"}`}>{word}</span>;
@@ -44,7 +44,7 @@ export function SideWord({ side }: { side?: string }) {
   return <span className={`text-[11px] font-semibold uppercase tracking-wide ${side === "long" ? "text-[#f5c542]" : side === "short" ? "text-[#9aa0ac]" : "text-muted-foreground"}`}>{side}</span>;
 }
 export const NewTag = () => <span className="rounded bg-primary px-1 py-0.5 text-[11px] font-bold leading-none text-primary-foreground">NEW</span>;
-export const tone = (n: number | null | undefined): string => (n == null || n === 0 ? "" : n > 0 ? "text-[#f5c542]" : "text-[#9aa0ac]");
+export const tone = (n: number | null | undefined): string => (n == null || n === 0 ? "" : n > 0 ? "text-gain" : "text-loss");
 export const rText = (r: unknown): string => (typeof r === "number" && Number.isFinite(r) ? fmtR(r, Math.abs(r) >= 5 ? 1 : 2) : "–");
 
 /** An open trade against the latest price, in R alone: the price itself is on the trade's page, with its chart. */
