@@ -1,8 +1,8 @@
 import { Suspense, lazy } from "react";
 import { useLayout } from "@/lib/layout";
-import JournalV2 from "@/pages/journal-v2";
 
-// Only fetched under the layout that draws it.
+// Each only fetched under the layout that draws it.
+const JournalV2 = lazy(() => import("@/pages/journal-v2"));
 const JournalV3 = lazy(() => import("@/pages/journal-v3"));
 
 /**
@@ -15,10 +15,5 @@ const JournalV3 = lazy(() => import("@/pages/journal-v3"));
  */
 export default function Journal() {
   const { version } = useLayout();
-  if (version !== "v3") return <JournalV2 />;
-  return (
-    <Suspense fallback={null}>
-      <JournalV3 />
-    </Suspense>
-  );
+  return <Suspense fallback={null}>{version === "v3" ? <JournalV3 /> : <JournalV2 />}</Suspense>;
 }

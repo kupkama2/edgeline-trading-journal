@@ -73,7 +73,7 @@ const TONE: Record<string, string> = { held: "text-bull", broke: "text-bear", st
  * built from the quarter hours meanwhile. A level is only ever shown here,
  * on its price; the pointer on a line reads what it is.
  */
-export default function CallChart({
+function CallChartNow({
   symbol,
   candles,
   levels,
@@ -495,4 +495,21 @@ export default function CallChart({
       {said && <p className="mt-1 text-[11px] text-muted-foreground">{said}</p>}
     </div>
   );
+}
+
+/**
+ * A chart is built when it comes near the screen, not before: the desk can hold a dozen of them, and building
+ * every one at once, most of them below the fold, held up the first paint. Once built it stays.
+ */
+export default function CallChart(props: Parameters<typeof CallChartNow>[0]) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (near || !ref.current) return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && setNear(true), { rootMargin: "400px 0px" });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [near]);
+  if (near) return <CallChartNow {...props} />;
+  return <div ref={ref} data-testid={props.testId ?? `call-chart-${props.symbol}`} className="min-w-0" style={{ height: (props.height ?? 300) + 48 }} aria-busy="true" />;
 }

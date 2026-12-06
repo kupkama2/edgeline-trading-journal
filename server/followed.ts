@@ -29,7 +29,8 @@ const parse = <T,>(raw: string): T | null => {
 /** Both portfolios' changes over the window, as they are kept. */
 async function recentChanges(now: number) {
   const since = new Date(now - WINDOW_DAYS * 86400_000).toISOString().slice(0, 10);
-  const sigil = (await sigilStore.changes()).map((b) => parse<SigilChange>(b)).filter((c): c is SigilChange => !!c && c.date >= since);
+  // Only the window's days are read, not every change ever kept.
+  const sigil = (await sigilStore.changes(since)).map((b) => parse<SigilChange>(b)).filter((c): c is SigilChange => !!c && c.date >= since);
   const days = (await astekzStore.all(WINDOW_DAYS + 1))
     .map((r) => {
       const snap = parse<AstekzSnapshot>(r.body);

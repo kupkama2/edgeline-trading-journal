@@ -124,6 +124,14 @@ describe.skipIf(!DB)("one account cannot reach another", () => {
   it("cannot see the other account's screenshots", async () => {
     expect(await B.listTradeImages(aTradeId)).toEqual([]);
     expect((await A.listTradeImages(aTradeId)).length).toBe(1);
+    // The list without bytes, and the bytes by id: both scoped the same way.
+    const refs = await A.listTradeImageRefs(aTradeId);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).not.toHaveProperty("data");
+    expect(await B.listTradeImageRefs(aTradeId)).toEqual([]);
+    expect(await A.tradeImageData(refs[0].id)).toEqual(expect.any(String));
+    expect(await B.tradeImageData(refs[0].id)).toBeNull();
+    expect(await A.countTradeImages(aTradeId)).toBe(1);
   });
 
   it("counts only its own storage", async () => {

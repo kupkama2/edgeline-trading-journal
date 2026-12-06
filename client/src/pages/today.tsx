@@ -6,7 +6,6 @@ import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { useAccountSettings, useDailyNotes, useMarks, useMistakeTags, useSaveDailyNote, useTrades } from "@/lib/data";
 import { useReviewPressure } from "@/components/review-debt";
-import type { SigilState } from "@/lib/sigil";
 import { owedOutcome } from "@shared/aftermath";
 import { journalHealth } from "@shared/health";
 import { useGuardRails } from "@/lib/prefs";
@@ -187,7 +186,8 @@ export default function TodayPage() {
   const { data: notes } = useDailyNotes();
   const admin = Boolean(session.data?.admin);
   const moves = useQuery<{ events: MoveEvent[] }>({ queryKey: ["/api/followed/moves"], retry: false, staleTime: 10 * 60_000, enabled: admin });
-  const sigil = useQuery<SigilState>({ queryKey: ["/api/sigil"], retry: false, staleTime: 10 * 60_000, enabled: admin });
+  // Only the latest export's day is needed here, not the whole Sigil record.
+  const sigilDay = useQuery<{ day: string | null }>({ queryKey: ["/api/sigil/latest-day"], retry: false, staleTime: 10 * 60_000, enabled: admin });
   const needs = useMemo(() => {
     if (!b || !trades) return [];
     const feeAccounts = new Set(accountSettings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
@@ -195,7 +195,7 @@ export default function TodayPage() {
     const unreviewed = debt.owed + debt.today.length;
     const oldest = debt.days[0]?.key ?? null;
     const cut = localDay(now - 2 * 86400_000);
-    const latest = sigil.data?.latest?.day ?? null;
+    const latest = sigilDay.data?.day ?? null;
     return needsYou({
       open: b.open,
       unreviewed,
@@ -207,7 +207,7 @@ export default function TodayPage() {
       exportAgeDays: admin && latest ? Math.max(0, Math.round((new Date(`${day}T12:00:00Z`).getTime() - new Date(`${latest}T12:00:00Z`).getTime()) / 86400_000)) : null,
       planWritten: !notes || Boolean(notes.find((n) => n.day === day)?.body.trim()),
     });
-  }, [b, trades, accountSettings, pressure.debt, now, sigil.data, admin, moves.data, day, notes]);
+  }, [b, trades, accountSettings, pressure.debt, now, sigilDay.data, admin, moves.data, day, notes]);
 
   /* One row is always selected, and the pane at the foot of the page is its chart: J and K move, Enter opens the trade. */
   const [, navigate] = useLocation();

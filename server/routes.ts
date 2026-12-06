@@ -1645,8 +1645,22 @@ export async function registerRoutes(
    * never carries payloads. GET here is the only place full image data leaves
    * the server, and it is always scoped to one trade someone is looking at.
    */
+  // The list carries each screenshot's address, not its bytes: the browser fetches each image once and keeps it.
   app.get("/api/trades/:id/images", async (req, res) => {
-    res.json(await store(req).listTradeImages(Number(req.params.id)));
+    const refs = await store(req).listTradeImageRefs(Number(req.params.id));
+    res.json(refs.map((r) => ({ ...r, url: `/api/images/${r.id}`, data: `/api/images/${r.id}` })));
+  });
+
+  /** One screenshot as an image. Screenshots never change once stored (they are only added or deleted), so it is cached for good. */
+  app.get("/api/images/:id", async (req, res) => {
+    const data = await store(req).tradeImageData(Number(req.params.id));
+    if (!data) return res.status(404).json({ message: "No such image" });
+    const m = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]*)$/i.exec(data);
+    if (!m) return res.status(415).json({ message: "Not a stored image" });
+    res.setHeader("Content-Type", m[1].toLowerCase() === "image/svg+xml" ? "application/octet-stream" : m[1]);
+    res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(Buffer.from(m[2], "base64"));
   });
 
   app.post("/api/trades/:id/images", async (req, res) => {
@@ -1658,11 +1672,10 @@ export async function registerRoutes(
       return res.status(404).json({ message: "Trade not found" });
     // A dozen shots tell a trade's whole story; an unbounded gallery is how a
     // free-tier database quietly fills with near-duplicates.
-    if ((await store(req).listTradeImages(tradeId)).length >= 12)
+    if ((await store(req).countTradeImages(tradeId)) >= 12)
       return res.status(400).json({ message: "This trade already has 12 screenshots — delete one first." });
-    res
-      .status(201)
-      .json(await store(req).addTradeImage(tradeId, parsed.data.kind ?? "other", parsed.data.data));
+    const added = await store(req).addTradeImage(tradeId, parsed.data.kind ?? "other", parsed.data.data);
+    res.status(201).json(added ? { ...added, url: `/api/images/${added.id}` } : added);
   });
 
   /** Storage awareness: what the screenshots cost, against the 512 MB tier. */

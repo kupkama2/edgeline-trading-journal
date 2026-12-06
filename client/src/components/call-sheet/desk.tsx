@@ -349,6 +349,7 @@ export default function DeskSection({ sheet, go, page }: SectionProps) {
   const day = page?.day ?? "";
   const daily = useMemo(() => coachRoles(meta, ctx, "daily"), [meta, ctx]);
   const outlook = useMemo(() => coachRoles(meta, ctx, "outlook"), [meta, ctx]);
+  const [levelsOpen, setLevelsOpen] = useState(false);
   // The desk: running trades first, then limits waiting for a fill, the news and the videos to watch. The day's levels fold away below.
   return (
     <div className="flex flex-col gap-5" data-testid="calls-desk">
@@ -359,12 +360,15 @@ export default function DeskSection({ sheet, go, page }: SectionProps) {
       <VideosToWatch sheet={sheet} go={go} />
       <NearBar sheet={sheet} go={go} />
       {day && (daily.length > 0 || outlook.length > 0) && (
-        <details className={CARD} data-testid="calls-desk-levels">
+        <details className={CARD} data-testid="calls-desk-levels" onToggle={(e) => setLevelsOpen((e.currentTarget as HTMLDetailsElement).open)}>
           <summary className="cursor-pointer text-sm font-semibold">Levels: today and ahead</summary>
-          <div className="mt-3 flex flex-col gap-6">
-            <Daily ctx={ctx} day={day} ids={daily} go={go} />
-            <Ahead ctx={ctx} day={day} daily={daily} outlook={outlook} go={go} />
-          </div>
+          {/* Drawn only once opened: folded, its charts were still being built at zero size. */}
+          {levelsOpen && (
+            <div className="mt-3 flex flex-col gap-6">
+              <Daily ctx={ctx} day={day} ids={daily} go={go} />
+              <Ahead ctx={ctx} day={day} daily={daily} outlook={outlook} go={go} />
+            </div>
+          )}
         </details>
       )}
     </div>

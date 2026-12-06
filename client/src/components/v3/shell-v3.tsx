@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ArrowUpRight, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { store } from "@/lib/scoped-storage";
 import { Logo } from "@/components/shell";
 import type { SessionResponse } from "@/components/login-gate";
-import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMarks, useTrades } from "@/lib/data";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -22,6 +21,7 @@ import { activeHref, placesFor, type Place, type PlaceGroup } from "@/components
  * jump by name, N for a new trade, ? for the list.
  */
 const key = (k: string) => (k === "," ? "," : k.toUpperCase());
+const JumpPalette = lazy(() => import("@/components/v3/jump-palette"));
 
 function Kbd({ children }: { children: React.ReactNode }) {
   return <kbd className="rounded border border-border/80 px-1 font-mono text-[11px] leading-4 text-muted-foreground">{children}</kbd>;
@@ -220,43 +220,12 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         <main className="mx-auto max-w-5xl px-3 py-5 md:px-6 md:py-6">{children}</main>
       </div>
 
-      <CommandDialog open={jump} onOpenChange={setJump}>
-        <CommandInput placeholder="Jump to a page…" data-testid="v3-jump-input" />
-        <CommandList>
-          <CommandEmpty>No page by that name.</CommandEmpty>
-          {groups.map((g) => (
-            <CommandGroup key={g.name} heading={g.name}>
-              {g.places.map((p) => (
-                <CommandItem
-                  key={p.href}
-                  value={p.label}
-                  onSelect={() => {
-                    setJump(false);
-                    if (p.external) window.open(p.href, "_blank", "noreferrer");
-                    else navigate(p.href);
-                  }}
-                >
-                  <p.icon className="mr-2 h-4 w-4" />
-                  {p.label}
-                  <span className="ml-auto font-mono text-[11px] text-muted-foreground">G {key(p.key)}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          ))}
-          <CommandGroup heading="Do">
-            <CommandItem
-              value="New trade"
-              onSelect={() => {
-                setJump(false);
-                navigate("/trade/new");
-              }}
-            >
-              New trade
-              <span className="ml-auto font-mono text-[11px] text-muted-foreground">N</span>
-            </CommandItem>
-          </CommandGroup>
-        </CommandList>
-      </CommandDialog>
+      {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
+      {jump && (
+        <Suspense fallback={null}>
+          <JumpPalette groups={groups} onClose={() => setJump(false)} go={(href, external) => (external ? window.open(href, "_blank", "noreferrer") : navigate(href))} />
+        </Suspense>
+      )}
 
       <Dialog open={help} onOpenChange={setHelp}>
         <DialogContent className="max-w-md" data-testid="v3-shortcuts">
