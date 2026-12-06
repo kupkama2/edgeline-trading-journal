@@ -84,6 +84,7 @@ export default function CallChart({
   slot,
   note,
   edit,
+  pick,
 }: {
   symbol: string;
   candles: CandleDoc | null | undefined;
@@ -99,6 +100,8 @@ export default function CallChart({
   note?: string;
   /** Lines the reader places with a click and moves by dragging. */
   edit?: ChartEdit;
+  /** While active, a click on the chart gives back its time (seconds) and price: a partial profit being placed. */
+  pick?: { active: boolean; onPick: (time: number, price: number) => void };
 }) {
   const { theme } = useTheme();
   const [tf, setTfState] = useState<Tf>(() => {
@@ -141,6 +144,8 @@ export default function CallChart({
   placingRef.current = placing;
   const editRef = useRef<ChartEdit | undefined>(edit);
   editRef.current = edit;
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
   const editKey = useMemo(() => JSON.stringify(edit?.lines ?? []), [edit]);
   // The reader's lines are always kept in view: read by the scale as it is drawn, so dragging one never rebuilds the chart.
   const keepRef = useRef<number[]>([]);
@@ -259,6 +264,11 @@ export default function CallChart({
     else chart.timeScale().fitContent();
     // A click places the line being placed, at the price under the pointer.
     chart.subscribeClick((prm) => {
+      if (pickRef.current?.active && prm.point && prm.time != null) {
+        const p = series.coordinateToPrice(prm.point.y);
+        if (p != null) pickRef.current.onPick((prm.time as number) - off, Number((p as number).toFixed(digitsRef.current)));
+        return;
+      }
       const id = placingRef.current;
       if (!id || !prm.point) return;
       const p = series.coordinateToPrice(prm.point.y);

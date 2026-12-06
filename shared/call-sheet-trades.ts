@@ -40,6 +40,15 @@ export interface OwnLevels {
   decision?: "track" | "discard";
   /** A limit the reader marked as filled themselves, and when: the trade reads as open from then. */
   filledAt?: string;
+  /** Profit taken along the way: when, at what price, and what share of the position. */
+  partials?: TradePartial[];
+}
+export interface TradePartial {
+  at: string;
+  price: number;
+  /** Share of the original position taken off, 0 to 100. */
+  pct: number;
+  label?: string;
 }
 export const ownOf = (t: CoachTrade): OwnLevels => (t.own && typeof t.own === "object" ? (t.own as OwnLevels) : {});
 /** The coach's own numbers, whatever the reader set on top: kept on the trade by `withOwn` as `coachStop`/`coachTarget`. */
@@ -262,4 +271,91 @@ export function fillPatch(t: CoachTrade, at: string | null): { own: OwnLevels } 
   if (at) own.filledAt = at;
   else delete own.filledAt;
   return { own };
+}
+
+/* ------------------------------ partial profits ---------------------------- */
+
+export const partialsOf = (t: CoachTrade): TradePartial[] => (Array.isArray(ownOf(t).partials) ? (ownOf(t).partials as TradePartial[]).filter((p) => isNum(p.price) && isNum(p.pct) && p.pct > 0) : []).sort((a, b) => a.at.localeCompare(b.at));
+export const partialsPatch = (t: CoachTrade, list: TradePartial[]): { own: OwnLevels } => ({ own: { ...ownOf(t), partials: list.slice().sort((a, b) => a.at.localeCompare(b.at)) } });
+
+/** A price as R from the entry, measured against the first stop; null without an entry, side or stop. */
+export function rAt(t: CoachTrade, price: number): number | null {
+  const dir = tradeDir(t);
+  const s0 = initialStop(t);
+  if (!isNum(t.entry) || !dir || s0 == null || s0 === t.entry) return null;
+  return ((price - t.entry) * dir) / Math.abs(t.entry - s0);
+}
+
+export interface Blended {
+  /** R banked by the partials, weighted by their share. */
+  banked: number;
+  /** Share taken off so far, 0 to 100. */
+  takenPct: number;
+  /** What is left, at the price now, in R (of the whole position: weighted by its share). */
+  openR: number | null;
+  openPct: number;
+  /** The whole trade: banked plus the open part at the price now. */
+  total: number | null;
+}
+/** The trade with its partial profits: what was banked, what is still on, and the two together. */
+export function blendedR(t: CoachTrade, priceNow: number | null): Blended | null {
+  const parts = partialsOf(t);
+  let banked = 0;
+  let taken = 0;
+  for (const p of parts) {
+    const r = rAt(t, p.price);
+    if (r == null) return null;
+    const pct = Math.min(p.pct, 100 - taken);
+    if (pct <= 0) break;
+    banked += (r * pct) / 100;
+    taken += pct;
+  }
+  const openPct = Math.max(0, 100 - taken);
+  const rNow = priceNow != null ? rAt(t, priceNow) : null;
+  if (!parts.length && rNow == null) return null;
+  const openR = openPct === 0 ? 0 : rNow != null ? (rNow * openPct) / 100 : null;
+  return { banked, takenPct: taken, openR, openPct, total: openR != null ? banked + openR : openPct === 0 ? banked : null };
+}
+
+export interface PartialIdea {
+  at: string;
+  price: number;
+  label: string;
+  /** The words it was read from. */
+  quote: string;
+}
+/**
+ * Profits the note says were taken, to offer as partials: a time ("10:05 UTC") followed by profit words (TP1, take
+ * profit, partial, trim, scale out), with the price the note gives there ("~1,234") or the candle at that time.
+ * The share taken is never guessed: the reader adds it.
+ */
+export function notePartials(t: CoachTrade, candles: Record<string, CandleDoc>): PartialIdea[] {
+  const note = typeof t.note === "string" ? t.note : "";
+  const t0 = tradeStart(t);
+  if (!note || !Number.isFinite(t0)) return [];
+  const day0 = new Date(t0).toISOString().slice(0, 10);
+  const re = /(\d{1,2}):(\d{2})(?:\s*UTC)?\s*[:\-]/g;
+  const hits: { i: number; h: number; m: number }[] = [];
+  for (let m = re.exec(note); m; m = re.exec(note)) hits.push({ i: m.index, h: Number(m[1]), m: Number(m[2]) });
+  const out: PartialIdea[] = [];
+  hits.forEach((x, k) => {
+    const seg = note.slice(x.i, k + 1 < hits.length ? hits[k + 1].i : note.length);
+    const word = /\b(TP\s?\d|take profits?|took profits?|taking profits?|partials?|trim(?:med)?|scal(?:e|ed|ing) out)\b/i.exec(seg);
+    if (!word || x.h > 23 || x.m > 59) return;
+    let at = Date.parse(`${day0}T${String(x.h).padStart(2, "0")}:${String(x.m).padStart(2, "0")}:00Z`);
+    if (at < t0 - 60_000) at += 864e5;
+    const said = /~\s?(\d[\d,]*(?:\.\d+)?)/.exec(seg);
+    let price = said ? Number(said[1].replace(/,/g, "")) : NaN;
+    if (!(price > 0)) {
+      const cd = candles[t.instrument];
+      if (cd?.t?.length) {
+        let best = -1;
+        for (let i = 0; i < cd.t.length; i++) if (cd.t[i] <= at / 1000) best = i;
+        if (best >= 0) price = cd.c[best];
+      }
+    }
+    if (!(price > 0)) return;
+    out.push({ at: new Date(at).toISOString(), price, label: /^tp/i.test(word[1]) ? word[1].replace(/\s/g, "").toUpperCase() : "Profit", quote: seg.trim().slice(0, 140) });
+  });
+  return out;
 }
