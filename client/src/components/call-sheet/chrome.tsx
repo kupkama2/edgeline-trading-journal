@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
-import { livePnl, tradeTime } from "@shared/call-sheet-trades";
+import { livePnl, rAt, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
@@ -415,17 +415,40 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     if (p.R != null) return { txt: fmtR(p.R), cls: p.R > 0 ? "text-gain" : p.R < 0 ? "text-loss" : "" };
     return { txt: `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), t.instrument)}`, cls: p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "" };
   };
+  /** Where the trade stands between its stop (−1R) and its target (or +3R), as a bar: entry tick, a fill to now, a dot. */
+  const bar = (t: CoachTrade) => {
+    const p = livePnl(t, ctx.candles);
+    if (p?.R == null) return <span className="flex-1" />;
+    const tgt = typeof t.target === "number" ? rAt(t, t.target) : null;
+    const hi = Math.max(3, tgt ?? 0, p.R);
+    const lo = Math.min(-1, p.R);
+    const x = (v: number) => `${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`;
+    const up = p.R >= 0;
+    return (
+      <span className="relative mx-2 hidden h-1.5 flex-1 rounded-full bg-border/60 sm:block" aria-hidden>
+        <span className={`absolute inset-y-0 rounded-full ${up ? "bg-gain/70" : "bg-loss/70"}`} style={{ left: up ? x(0) : x(p.R), width: `calc(${up ? x(p.R) : x(0)} - ${up ? x(0) : x(p.R)})` }} />
+        <span className="absolute -top-0.5 h-2.5 w-px bg-muted-foreground/70" style={{ left: x(0) }} />
+        {tgt != null && tgt > 0 && <span className="absolute -top-0.5 h-2.5 w-px bg-gain" style={{ left: x(tgt) }} />}
+        <span className={`absolute -top-[3px] h-3 w-3 -translate-x-1/2 rounded-full border-2 border-[#131722] ${up ? "bg-gain" : "bg-loss"}`} style={{ left: x(p.R) }} />
+      </span>
+    );
+  };
   const row = (t: CoachTrade) => {
     const f = figure(t);
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
       <button key={t.id} type="button" onClick={() => open(t)} className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left text-sm hover:bg-secondary/60" data-testid={`row-running-${t.id}`}>
-        {page.newTrades.has(t.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="New" />}
-        <CoachTag ctx={ctx} id={t.source} short />
-        <b>{t.instrument}</b>
-        <SideBadge side={t.side} />
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${page.newTrades.has(t.id) ? "bg-primary" : ""}`} title={page.newTrades.has(t.id) ? "New" : undefined} />
+        <span className="w-14 shrink-0">
+          <CoachTag ctx={ctx} id={t.source} short />
+        </span>
+        <b className="w-14 shrink-0">{t.instrument}</b>
+        <span className="w-12 shrink-0">
+          <SideBadge side={t.side} />
+        </span>
         {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
-        <span className={`ml-auto font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
+        {bar(t)}
+        <span className={`w-16 shrink-0 text-right font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
       </button>
     );
   };
