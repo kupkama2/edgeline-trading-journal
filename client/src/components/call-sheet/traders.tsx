@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { fillPatch, fmtDuration, initialStop, livePnl, ownLevelsPatch, ownOf, tradeExcursion, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { blendedR, coachStopOf, fillPatch, fmtDuration, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, rAt, tradeExcursion, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -39,6 +39,16 @@ function Form({ p }: { p: CoachPerf }) {
   );
 }
 
+/** One reading on the trade's strip: small, as the chart beside it carries the prices. */
+function Stat({ big, what, sub, cls = "", big2 }: { big: React.ReactNode; what: string; sub?: React.ReactNode; cls?: string; big2?: boolean }) {
+  return (
+    <div className="flex min-w-[96px] flex-col">
+      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{what}</span>
+      <span className={`${big2 ? "text-xl" : "text-sm"} font-semibold tabular-nums ${cls}`}>{big}</span>
+      {sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}
+    </div>
+  );
+}
 function Kpi({ big, what, sub, cls = "" }: { big: React.ReactNode; what: string; sub?: React.ReactNode; cls?: string }) {
   return (
     <div className="min-w-[8.5rem] flex-1 rounded-md border border-border px-3 py-2">
@@ -396,12 +406,23 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const stopMoved = num(s0) && num(t.stop) && s0 !== t.stop;
   const history = own.stops ?? [];
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const partials = partialsOf(t);
+  const ideas = useMemo(() => notePartials(t, ctx.candles).filter((x) => !partials.some((y) => Math.abs(Date.parse(y.at) - Date.parse(x.at)) < 5 * 60_000)), [t, ctx.candles, partials]);
+  const [picking, setPicking] = useState(false);
+  const [draft, setDraft] = useState<{ at: string; price: number; pct: string; label?: string } | null>(null);
+  const savePartials = (list: TradePartial[]) => {
+    setSaveErr(null);
+    saveCallDoc("trades", t.id, partialsPatch(t, list), true).catch(() => setSaveErr("Couldn't save that. Try again."));
+  };
+  // Partials on the chart, at the candle they were taken in.
+  const partialMarks = useMemo(() => partials.map((x, i) => ({ time: Math.floor(Date.parse(x.at) / 1000), color: upColor(), text: `${x.label || `TP${i + 1}`} ${x.pct}%`, from: "above" as const })), [partials]);
   const setOwn = (which: string, price: number | null) => {
     setSaveErr(null);
     saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."));
   };
   const rr = risk && num(t.entry) && num(t.target) ? Math.abs(t.target - t.entry) / risk : null;
   const p = livePnl(t, ctx.candles);
+  const blend = blendedR(t, p?.px ?? null);
   const ex = tradeExcursion(t, ctx.candles, ctx.now);
   const t0 = tradeStart(t);
   const t1 = open ? ctx.now : tradeTime(t);
@@ -476,33 +497,34 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
           </span>
         </div>
-        {/* The one place a trade's prices are written: directly above the chart that draws them. */}
-        <div className="flex flex-wrap gap-2">
-          <Kpi big={P(t.entry)} what="entry" />
-          <Kpi
-            big={P(t.stop)}
-            what={num(own.stop) ? "stop · set by you" : "stop"}
-            sub={num(t.stop) ? `${dist(t.stop)}${stopMoved ? ` · started at ${P(s0)}` : ""}` : open ? "none given · place one on the chart" : "none given"}
+        {/* What the chart cannot say at a glance: R, how far it went each way, whose stop. The prices themselves are on the chart. */}
+        <div className="flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-md border border-border/70 px-3 py-2" data-testid="trade-strip">
+          <Stat
+            big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
+            cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
+            what={partials.length ? "whole trade" : open ? "R now" : "result"}
+            sub={partials.length && blend ? `${fmtR(blend.banked)} banked on ${blend.takenPct}% · ${blend.openPct}% open${blend.openR != null && blend.openPct ? ` ${fmtR(blend.openR)}` : ""}` : open ? (p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)} · now ${fmtCallPrice(p.px, k)}${p.R == null ? " · no stop, so no R" : ""}` : num(t.entry) ? `no live price for ${k} yet` : "entry not posted") : `${stLbl}${mine ? " · marked by you" : ""}`}
+            big2
           />
-          <Kpi big={P(t.target)} what={num(own.target) ? "target · set by you" : "target"} sub={num(t.target) ? `${dist(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : open ? "none given · place one on the chart" : "none given"} />
-          {open ? (
-            p ? (
-              <Kpi big={`${p.d > 0 ? "+" : p.d < 0 ? "−" : ""}${fmtCallDist(Math.abs(p.d), k)}`} cls={tone(p.d)} what={`now ${fmtCallPrice(p.px, k)}`} sub={`${p.d >= 0 ? "in favour" : "against"}${p.R != null ? ` · ${fmtR(p.R)}` : " · no stop, so no R"}`} />
-            ) : (
-              <Kpi big="–" what="live result" sub={num(t.entry) ? `no live price for ${k} yet` : "entry not posted"} />
-            )
-          ) : (
-            <Kpi big={rText(t.r)} cls={num(t.r) ? tone(t.r) : ""} what="result" sub={`${stLbl}${mine ? " · marked by you" : ""}`} />
-          )}
-          {ex ? (
-            <>
-              <Kpi big={ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}` : "none"} cls={ex.adv > 0 ? "text-loss" : ""} what="worst against entry" sub={`${risk && ex.adv > 0 ? `${(ex.adv / risk).toFixed(2)}R of the stop distance · ` : ""}${ex.advAt ? when(ex.advAt * 1000) : ""}`} />
-              <Kpi big={ex.fav > 0 ? `+${fmtCallDist(ex.fav, k)}` : "none"} cls={ex.fav > 0 ? "text-gain" : ""} what="best in favour" sub={`${risk && ex.fav > 0 ? `${(ex.fav / risk).toFixed(2)}R · ` : ""}${ex.favAt ? when(ex.favAt * 1000) : ""}`} />
-            </>
-          ) : (
-            <Kpi big="–" what="worst against entry" sub={num(t.entry) && dir ? `no price history for ${k} yet` : "needs an entry and a side"} />
-          )}
-          <Kpi big={fmtDuration(t1 - t0)} what={open ? "open for" : "held for"} sub={`${approx ? "about " : ""}since ${when(t0)}${open ? "" : ` · closed ${when(t1)}`}`} />
+          <Stat
+            big={ex ? (ex.adv > 0 ? (risk ? `−${(ex.adv / risk).toFixed(2)}R` : `−${fmtCallDist(ex.adv, k)}`) : "none") : "–"}
+            cls={ex && ex.adv > 0 ? "text-loss" : ""}
+            what="worst against"
+            sub={ex && ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}${ex.advAt ? ` · ${when(ex.advAt * 1000)}` : ""}` : ex ? "never went against the entry" : num(t.entry) && dir ? `no price history for ${k} yet` : "needs an entry and a side"}
+          />
+          <Stat
+            big={ex ? (ex.fav > 0 ? (risk ? `+${(ex.fav / risk).toFixed(2)}R` : `+${fmtCallDist(ex.fav, k)}`) : "none") : "–"}
+            cls={ex && ex.fav > 0 ? "text-gain" : ""}
+            what="best"
+            sub={ex && ex.fav > 0 ? `+${fmtCallDist(ex.fav, k)}${ex.favAt ? ` · ${when(ex.favAt * 1000)}` : ""}` : ""}
+          />
+          <Stat
+            big={num(t.stop) ? (num(own.stop) ? "Yours" : t.stopImplied ? "Worked out" : "Coach's") : "None"}
+            what="stop"
+            sub={num(t.stop) ? `${P(t.stop)}${stopMoved ? ` · started at ${P(s0)}${coachStopOf(t) != null && coachStopOf(t) !== s0 ? "" : ""}` : ""}${num(own.stop) && coachStopOf(t) != null ? ` · coach's ${P(coachStopOf(t))}` : ""}${risk ? ` · 1R = ${fmtCallDist(risk, k)}` : ""}` : open ? "place one on the chart" : "none given"}
+          />
+          <Stat big={num(t.target) ? (num(own.target) ? "Yours" : "Coach's") : "None"} what="target" sub={num(t.target) ? `${P(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : ""} />
+          <Stat big={fmtDuration(t1 - t0)} what={open ? "open for" : "held for"} sub={`${approx ? "about " : ""}since ${when(t0)}`} />
         </div>
         {ex?.stopHit ? (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
@@ -515,7 +537,17 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         ) : null}
         {k && (
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
-            <CallChart symbol={k} candles={candles} levels={levels} height={420} from={Math.floor(t0 / 1000)} testId="chart-coach-trade" edit={edit} />
+            <CallChart
+              symbol={k}
+              candles={candles}
+              levels={levels}
+              marks={partialMarks}
+              height={560}
+              from={Math.floor(t0 / 1000)}
+              testId="chart-coach-trade"
+              edit={edit}
+              pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
+            />
           </Suspense>
         )}
         {edit && <p className="text-[11px] text-muted-foreground">Place a stop or target with the buttons above the chart, then drag the line to move it. R is measured from the first stop{risk ? ` (1R = ${fmtCallDist(risk, k)})` : ""}.</p>}
@@ -535,6 +567,81 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
               </span>
             ))}
           </p>
+        )}
+        {(open || partials.length > 0) && (
+          <div className="flex flex-col gap-2 rounded-md border border-border/70 p-3" data-testid="trade-partials">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold">Partial profits</span>
+              {blend && partials.length > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  {blend.takenPct}% taken, <b className={tone(blend.banked)}>{fmtR(blend.banked)}</b> banked · {blend.openPct}% still on
+                </span>
+              )}
+              {open && (
+                <button type="button" className={`${miniButton} ml-auto`} aria-pressed={picking} onClick={() => setPicking(!picking)} data-testid="button-add-partial">
+                  {picking ? "Click the chart where it was taken…" : "Add partial"}
+                </button>
+              )}
+            </div>
+            {!risk && <p className="text-[11px] text-muted-foreground">Set a stop to count partials in R.</p>}
+            {partials.map((x, i) => (
+              <div key={`${x.at}-${i}`} className="flex flex-wrap items-center gap-x-3 text-xs">
+                <span className="font-medium">{x.label || `TP${i + 1}`}</span>
+                <span className="text-muted-foreground">{when(Date.parse(x.at))}</span>
+                <span className="tabular-nums">{P(x.price)}</span>
+                <span className="tabular-nums">{x.pct}%</span>
+                {rAt(t, x.price) != null && <b className={`tabular-nums ${tone(rAt(t, x.price) as number)}`}>{fmtR(rAt(t, x.price) as number)}</b>}
+                <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground" onClick={() => savePartials(partials.filter((_, k2) => k2 !== i))} title="Remove this partial">
+                  ×
+                </button>
+              </div>
+            ))}
+            {ideas.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">From the note</span>
+                {ideas.map((x) => (
+                  <div key={x.at} className="flex flex-wrap items-center gap-x-3 text-xs">
+                    <span className="font-medium">{x.label}</span>
+                    <span className="text-muted-foreground">{when(Date.parse(x.at))}</span>
+                    <span className="tabular-nums">{P(x.price)}</span>
+                    {rAt(t, x.price) != null && <span className={`tabular-nums ${tone(rAt(t, x.price) as number)}`}>{fmtR(rAt(t, x.price) as number)}</span>}
+                    <button type="button" className={miniButton} onClick={() => setDraft({ at: x.at, price: x.price, pct: "", label: x.label })} data-testid={`button-partial-idea-${x.at}`}>
+                      Add with %
+                    </button>
+                    <span className="basis-full truncate text-[11px] text-muted-foreground" title={x.quote}>
+                      “{x.quote}”
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {draft && (
+              <div className="flex flex-wrap items-end gap-2 border-t border-border/60 pt-2 text-xs" data-testid="partial-draft">
+                <span className="self-center">
+                  {draft.label ?? "Partial"} at <b className="tabular-nums">{P(draft.price)}</b> · {when(Date.parse(draft.at))}
+                </span>
+                <label className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+                  % taken off
+                  <input autoFocus inputMode="decimal" value={draft.pct} onChange={(e) => setDraft({ ...draft, pct: e.target.value })} placeholder="e.g. 25" className="w-20 rounded-md border border-border bg-background px-2 py-1 text-sm tabular-nums" data-testid="input-partial-pct" />
+                </label>
+                <button
+                  type="button"
+                  disabled={!(Number(draft.pct) > 0 && Number(draft.pct) <= 100)}
+                  onClick={() => {
+                    savePartials([...partials, { at: draft.at, price: draft.price, pct: Number(draft.pct), ...(draft.label ? { label: draft.label } : {}) }]);
+                    setDraft(null);
+                  }}
+                  className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                  data-testid="button-partial-save"
+                >
+                  Save
+                </button>
+                <button type="button" className={miniButton} onClick={() => setDraft(null)}>
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
         )}
         {ex && (
           <p className="text-[11px] leading-relaxed text-muted-foreground">

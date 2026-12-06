@@ -312,10 +312,12 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   const row = (i: FeedItem) => {
     const key = feedKey(i);
     const isOpen = open === key;
+    // A line about a trade goes straight to the trade's page; any other line opens in place.
+    const trade = isTradeLine(i) ? (feedContext(ctx, i).trade ?? undefined) : undefined;
     return (
       <div key={key} className={`rounded-md border px-2 py-1.5 ${isTradeLine(i) ? "border-primary/40" : "border-border"} ${isOpen ? "bg-secondary/40" : ""}`}>
         <div className="flex items-center gap-2">
-          <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : key)} data-testid="button-feed-open">
+          <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left" aria-expanded={trade ? undefined : isOpen} onClick={() => (trade ? go("traders", `trade:${trade.id}`) : setOpen(isOpen ? null : key))} data-testid="button-feed-open" title={trade ? "Open the trade" : undefined}>
             <span className={LABEL}>{FEED_KIND[i.kind ?? ""] ?? "Update"}</span>
             {i.source && <CoachTag ctx={ctx} id={i.source} />}
             {i.kind === "trade_close" && i.result ? <StatusBadge status={RESULT[i.result] ? i.result : "closed"} /> : i.kind === "trade_open" ? <StatusBadge status="open" /> : null}
@@ -325,13 +327,13 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
               {i.text ? `${i.instrument ? " · " : ""}${i.text}` : ""}
             </span>
             <span className="text-[11px] text-muted-foreground">{fmtWhen(feedMs(i.at))}</span>
-            <span className="text-[11px] text-muted-foreground">{isOpen ? "▴" : "▾"}</span>
+            <span className="text-[11px] text-muted-foreground">{trade ? "→" : isOpen ? "▴" : "▾"}</span>
           </button>
           <button type="button" className={MINI} aria-label="Dismiss" title="Dismiss" onClick={() => page.dismiss([key])}>
             ✕
           </button>
         </div>
-        {isOpen && <FeedDetail sheet={sheet} item={i} go={go} />}
+        {isOpen && !trade && <FeedDetail sheet={sheet} item={i} go={go} />}
       </div>
     );
   };
