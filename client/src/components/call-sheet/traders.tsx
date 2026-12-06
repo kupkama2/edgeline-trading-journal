@@ -1,11 +1,11 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { blendedR, coachStopOf, fillPatch, fmtDuration, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, rAt, tradeExcursion, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { blendedR, coachStopOf, fillPatch, fmtDuration, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, tradeExcursion, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -393,6 +393,43 @@ function ResultForm({ t, risk }: { t: CoachTrade; risk: number | null }) {
   );
 }
 
+/** Page changes since the site loaded: with none, a trade opened from a link has nowhere to go back to. */
+let hashMoves = 0;
+if (typeof window !== "undefined") window.addEventListener("hashchange", () => hashMoves++);
+
+/** A trade opens over the page it was clicked on; a click outside it, or Escape, goes back there. */
+function TradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const downOutside = useRef(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.key === "Escape" && !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const was = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = was;
+    };
+  }, [onClose]);
+  return (
+    <div
+      className="fixed inset-0 z-40 overflow-y-auto bg-black/60 px-2 py-4 backdrop-blur-[2px] sm:px-6 sm:py-8"
+      onMouseDown={(e) => (downOutside.current = e.target === e.currentTarget)}
+      onClick={(e) => e.target === e.currentTarget && downOutside.current && onClose()}
+      data-testid="trade-sheet"
+    >
+      <div className="relative mx-auto max-w-6xl rounded-lg border border-border bg-background p-4 shadow-2xl sm:p-5">
+        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 rounded px-2 py-0.5 text-lg leading-none text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="button-trade-close">
+          ×
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"] }) {
   const k = t.instrument || "";
   const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
@@ -416,6 +453,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   };
   // Partials on the chart, at the candle they were taken in.
   const partialMarks = useMemo(() => partials.map((x, i) => ({ time: Math.floor(Date.parse(x.at) / 1000), color: upColor(), text: `${x.label || `TP${i + 1}`} ${x.pct}%`, from: "above" as const })), [partials]);
+  // A dot at the minute the post went up, to see what price did after it.
+  const posted = postedAtSec(t);
+  const marks = useMemo(() => [...(posted != null ? [{ time: posted, color: "#b2b5be", text: "posted" }] : []), ...partialMarks], [posted, partialMarks]);
   const setOwn = (which: string, price: number | null) => {
     setSaveErr(null);
     saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."));
@@ -463,9 +503,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
       <nav className="flex flex-wrap items-center gap-1.5">
-        <button type="button" className={miniButton} onClick={() => go("desk")} data-testid="button-trade-desk">
-          ← Desk
-        </button>
         <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
           ← {coachName(ctx, t.source)}'s record
         </button>
@@ -535,13 +572,18 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             Price reached the target at {when(ex.tgtHit * 1000)}. This stays {stLbl} until the trader reports it or you mark it.
           </p>
         ) : null}
+        {note && (
+          <p className="border-l-2 border-border pl-3 text-sm leading-relaxed" data-testid="text-trade-note">
+            {note}
+          </p>
+        )}
         {k && (
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <CallChart
               symbol={k}
               candles={candles}
               levels={levels}
-              marks={partialMarks}
+              marks={marks}
               height={560}
               from={Math.floor(t0 / 1000)}
               testId="chart-coach-trade"
@@ -648,7 +690,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             Excursions are measured on {tfLabel(ex.tf)} bars from {approx ? "the approximate " : ""}open time, so a bar that straddles the entry can include a move from before it. Prices are the exchange feed, which can differ from the trader's perp price.
           </p>
         )}
-        {note && <p className="text-sm leading-relaxed">{note}</p>}
       </Card>
       {found && (
         <Card className="space-y-2 p-4" data-testid="card-trade-call">
@@ -699,7 +740,12 @@ export default function TradersSection({ sheet, arg, go }: SectionProps) {
 
   if (arg?.startsWith("trade:")) {
     const t = ctx.trades.find((x) => x.id === arg.slice(6));
-    if (t) return <TradeDetail ctx={ctx} t={t} go={go} />;
+    if (t)
+      return (
+        <TradeSheet onClose={() => (hashMoves > 0 ? window.history.back() : go("desk"))} key={t.id}>
+          <TradeDetail ctx={ctx} t={t} go={go} />
+        </TradeSheet>
+      );
   }
 
   const tr0 = ctx.trades.filter((t) => !isHidden(ctx, t.source));

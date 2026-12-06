@@ -8,3 +8,22 @@
   (deploys, logs, environment variables) and Neon (the database) have
   connectors; when one that would help is missing, say so and ask the owner
   to connect it rather than working around it.
+
+## Design: less is more
+
+The owner's standing rules for every screen:
+
+- **The chart is the main source of information.** Prices that are drawn on
+  a chart (entry, stop, target, levels) are not repeated in big tiles beside
+  it.
+- **A number, not a sentence.** "+5.2R", not "Above entry · in favour ·
+  +5.2R". No redundant words, no explanations of what is obvious.
+- **One line per item in a list**: who, what, which way, the one figure that
+  matters. No notes, no badges that restate the figure.
+- **No buttons on list rows.** Clicking the item opens its own page; the
+  settings and actions (mark done, hide, stop, target) live there.
+- **Design, not decoration.** Give lists visual structure (alignment, a
+  small bar or marker) instead of more text.
+- **Colour has one meaning each**: green/red for up/down and money, orange
+  for coach levels, purple for two-sided, blue for buttons and links.
+  Plain icons in navigation. No extra accents.

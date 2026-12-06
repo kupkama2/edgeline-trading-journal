@@ -11,6 +11,12 @@ export const tradeDir = (t: Pick<CoachTrade, "side">): 1 | -1 | 0 => (t.side ===
 /** When a trade was last heard of: closed, opened, or noon of its day. Milliseconds. */
 export const tradeTime = (t: CoachTrade): number => Date.parse(t.closedAt || t.openedAt || `${t.date}T12:00:00Z`);
 export const tradeStart = (t: CoachTrade): number => Date.parse(t.openedAt || `${t.date}T12:00:00Z`);
+/** The minute the coach's post went up, in seconds, when the sheet has a time for it rather than only a day. */
+export function postedAtSec(t: CoachTrade): number | null {
+  const at = typeof t.postedAt === "string" && t.postedAt ? t.postedAt : t.openedAt;
+  const ms = at ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
 export function fmtDuration(ms: number): string {
   if (!(ms > 0)) return "–";
   const m = Math.round(ms / 6e4);

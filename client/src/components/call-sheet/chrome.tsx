@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
-import { livePnl, tradeTime } from "@shared/call-sheet-trades";
+import { livePnl, postedAtSec, rAt, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
+import { downColor, upColor } from "@/lib/chart-theme";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
@@ -401,32 +402,89 @@ export function NearBar({ sheet, go }: { sheet: CallSheet; go: Go }) {
 /* ------------------------------ running trades ---------------------------- */
 
 /** Every running coach trade and how it stands, folded away until wanted. */
+/** Up to this many running trades are shown with their charts. */
+const CHART_MAX = 5;
+
 export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
   const { ctx } = sheet;
   const run = useMemo(() => runningTrades(ctx), [ctx]);
   const [all, setAll] = useState(false);
   const open = (t: CoachTrade) => go("traders", `trade:${t.id}`);
   // One line a trade: who, what, which way, and where it stands in R. Everything else is on the trade's page.
-  const live = run.rich.filter((t) => t.status === "open");
-  const shown = all ? live : live.slice(0, 12);
+  // Same coach side by side, in the order the list already ranks them.
+  const live = useMemo(() => {
+    const l = run.rich.filter((t) => t.status === "open");
+    const rank = new Map<string, number>();
+    l.forEach((t) => rank.has(t.source) || rank.set(t.source, rank.size));
+    return [...l].sort((x, y) => (rank.get(x.source) ?? 0) - (rank.get(y.source) ?? 0));
+  }, [run]);
+  // A few trades get their chart each; many become a grid of small tiles.
+  const charts = live.length <= CHART_MAX;
+  const CAP = 18;
+  const shown = charts || all ? live : live.slice(0, CAP);
   const figure = (t: CoachTrade) => {
     const p = livePnl(t, ctx.candles);
     if (!p) return { txt: "–", cls: "text-muted-foreground" };
     if (p.R != null) return { txt: fmtR(p.R), cls: p.R > 0 ? "text-gain" : p.R < 0 ? "text-loss" : "" };
     return { txt: `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), t.instrument)}`, cls: p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "" };
   };
-  const row = (t: CoachTrade) => {
+  /** Where the trade stands between its stop (−1R) and its target (or +3R), as a bar: entry tick, a fill to now, a dot. */
+  const bar = (t: CoachTrade) => {
+    const p = livePnl(t, ctx.candles);
+    if (p?.R == null) return <span className="block h-1.5 rounded-full bg-border/30" aria-hidden />;
+    const tgt = typeof t.target === "number" ? rAt(t, t.target) : null;
+    const hi = Math.max(3, tgt ?? 0, p.R);
+    const lo = Math.min(-1, p.R);
+    const x = (v: number) => `${(((v - lo) / (hi - lo)) * 100).toFixed(1)}%`;
+    const up = p.R >= 0;
+    return (
+      <span className="relative mx-1.5 block h-1.5 rounded-full bg-border/60" aria-hidden>
+        <span className={`absolute inset-y-0 rounded-full ${up ? "bg-gain/70" : "bg-loss/70"}`} style={{ left: up ? x(0) : x(p.R), width: `calc(${up ? x(p.R) : x(0)} - ${up ? x(0) : x(p.R)})` }} />
+        <span className="absolute -top-0.5 h-2.5 w-px bg-muted-foreground/70" style={{ left: x(0) }} />
+        {tgt != null && tgt > 0 && <span className="absolute -top-0.5 h-2.5 w-px bg-gain" style={{ left: x(tgt) }} />}
+        <span className={`absolute -top-[3px] h-3 w-3 -translate-x-1/2 rounded-full border-2 border-[#131722] ${up ? "bg-gain" : "bg-loss"}`} style={{ left: x(p.R) }} />
+      </span>
+    );
+  };
+  const head = (t: CoachTrade) => {
     const f = figure(t);
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
-      <button key={t.id} type="button" onClick={() => open(t)} className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left text-sm hover:bg-secondary/60" data-testid={`row-running-${t.id}`}>
+      <span className="flex items-center gap-2 text-sm">
         {page.newTrades.has(t.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="New" />}
         <CoachTag ctx={ctx} id={t.source} short />
         <b>{t.instrument}</b>
         <SideBadge side={t.side} />
         {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
         <span className={`ml-auto font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
-      </button>
+      </span>
+    );
+  };
+  const tile = (t: CoachTrade) => (
+    <button key={t.id} type="button" onClick={() => open(t)} className="flex min-w-0 flex-col gap-2.5 rounded-md border border-border/60 px-3 pb-3 pt-2 text-left hover:border-border hover:bg-secondary/50" data-testid={`row-running-${t.id}`}>
+      {head(t)}
+      {bar(t)}
+    </button>
+  );
+  const card = (t: CoachTrade) => {
+    const k = t.instrument || "";
+    const lines = (
+      [
+        ["Entry", t.entry, "#b2b5be", false],
+        ["Stop", t.stop, downColor(), true],
+        ["Target", t.target, upColor(), true],
+      ] as [string, unknown, string, boolean][]
+    )
+      .filter((x): x is [string, number, string, boolean] => typeof x[1] === "number" && Number.isFinite(x[1]))
+      .map(([title, price, color, dashed]) => ({ title, price, color, dashed, strong: !dashed }));
+    return (
+      <article key={t.id} className="flex min-w-0 flex-col gap-2 rounded-md border border-border/60 p-3" data-testid={`row-running-${t.id}`}>
+        <button type="button" onClick={() => open(t)} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
+          {head(t)}
+        </button>
+        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} />
+        {bar(t)}
+      </article>
     );
   };
   return (
@@ -445,10 +503,10 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       </div>
       {live.length + run.thin.length ? (
         <>
-          <div className="flex flex-col">{shown.map(row)}</div>
-          {live.length > 12 && (
-            <button type="button" className={`${MINI} mt-1`} onClick={() => setAll(!all)}>
-              {all ? "Fewer" : `${live.length - 12} more`}
+          <div className={`mt-2 grid gap-2 ${charts ? "gap-3 lg:grid-cols-2 2xl:grid-cols-3" : "sm:grid-cols-2 xl:grid-cols-3"}`}>{shown.map(charts ? card : tile)}</div>
+          {!charts && live.length > CAP && (
+            <button type="button" className={`${MINI} mt-2`} onClick={() => setAll(!all)}>
+              {all ? "Fewer" : `${live.length - CAP} more`}
             </button>
           )}
           {run.thin.length > 0 && (

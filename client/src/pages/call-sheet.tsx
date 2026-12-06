@@ -114,8 +114,15 @@ export default function CallSheetPage() {
   const [, navigate] = useLocation();
   const sheet = useCallSheet();
   const page = useCallPage(sheet);
-  const tab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "desk";
-  const arg = params?.arg ? decodeURIComponent(params.arg) : null;
+  const urlTab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "desk";
+  const urlArg = params?.arg ? decodeURIComponent(params.arg) : null;
+  // A trade opens over the page it was clicked on, so that page stays underneath it.
+  const tradeUrl = urlTab === "traders" && !!urlArg?.startsWith("trade:");
+  const tradeOpen = tradeUrl && sheet.ctx.trades.some((t) => t.id === urlArg?.slice(6));
+  const under = useRef<{ tab: TabId; arg: string | null }>({ tab: "desk", arg: null });
+  // A trade that is no longer on the sheet falls through to the traders page, which says so.
+  if (!tradeUrl || (!tradeOpen && !sheet.loading)) under.current = { tab: urlTab, arg: urlArg };
+  const { tab, arg } = under.current;
   const go = (t: TabId, a?: string | null) => navigate(`/calls/${t}${a ? `/${encodeURIComponent(a)}` : ""}`);
   const feed = sheet.data?.meta.feed as { lastRunAt?: string | number; lastChangeAt?: string | number } | undefined;
   const prices = sheet.data?.prices;
@@ -206,6 +213,7 @@ export default function CallSheetPage() {
           {/* Who counts and who gives the day's levels: set where the coaches are. */}
           {tab === "coaches" && !arg && <CoachPicker sheet={sheet} />}
           <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
+          {tradeOpen && <TradersSection sheet={sheet} arg={urlArg} go={go} />}
           {/* Until every task writes here, a newer export of the old page can be laid over what is here. */}
           {tab === "coaches" && !arg && (
             <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
