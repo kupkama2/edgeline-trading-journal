@@ -24,6 +24,7 @@
  *
  * Everything here is pure; the reads are in server/portfolio.ts.
  */
+import { compound, vaultPeriods, type Sample } from "./vault-stats";
 
 export type AddressKind = "hyperliquid" | "evm" | "solana";
 
@@ -87,6 +88,9 @@ export interface VaultHolding {
   apr: number | null;
   /** The vault's account value over the last month, for a sparkline: [ms, usd]. */
   history: [number, number][];
+  /** The vault's own return over the last day and week, time-weighted. */
+  r1d?: number | null;
+  r7d?: number | null;
 }
 
 export interface PortfolioRead {
@@ -143,6 +147,8 @@ export function parseVaultDetails(json: unknown): {
   enteredAt: number | null;
   lockedUntil: number | null;
   history: [number, number][];
+  r1d: number | null;
+  r7d: number | null;
 } | null {
   const j = json as any;
   if (!j || typeof j !== "object") return null;
@@ -162,8 +168,22 @@ export function parseVaultDetails(json: unknown): {
     enteredAt: num(f?.vaultEntryTime),
     lockedUntil: num(f?.lockupUntil),
     history,
+    r1d: periodReturn(periods, "day"),
+    r7d: periodReturn(periods, "week"),
   };
 }
+
+/**
+ * The vault's own return over the venue's last day or week: P&L made over each stretch, over the value at its start,
+ * compounded, so money moving in or out is not counted as a gain or a loss.
+ */
+function periodReturn(periods: any[], name: "day" | "week"): number | null {
+  const s = periods.find((p) => Array.isArray(p) && p[0] === name)?.[1];
+  const rows = (raw: unknown): Sample[] => (Array.isArray(raw) ? raw : []).map((x: any) => ({ t: Number(x?.[0]), value: Number(x?.[1]) })).filter((x) => Number.isFinite(x.t) && Number.isFinite(x.value));
+  return compound(vaultPeriods(rows(s?.accountValueHistory), rows(s?.pnlHistory)));
+}
+/** What a holding of `equity` now made over a stretch in which the vault returned `r`. */
+export const madeOver = (equity: number, r: number | null): number | null => (r == null || r <= -1 ? null : equity - equity / (1 + r));
 
 /** `spotClearinghouseState`: `{ balances: [{ coin, token, total, hold, entryNtl }] }`, empty balances left out. */
 export function parseSpotBalances(json: unknown): { coin: string; total: number; entryNtl: number | null }[] {

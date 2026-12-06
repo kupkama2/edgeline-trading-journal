@@ -17,7 +17,7 @@ import express, { type Express, type NextFunction, type Request, type Response }
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { adminOnly } from "./admin";
-import { callSheetStore } from "./storage";
+import { callSheetGen, callSheetStore } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
 import { lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
@@ -81,7 +81,8 @@ function tellPage(prices: boolean): void {
     timer: setTimeout(() => {
       const p = pending?.prices;
       pending = null;
-      notifyAll(p ? "callsheetprices" : "callsheet");
+      // The number the sheet is at: a page that already has it (its own save) need not fetch anything.
+      notifyAll(p ? "callsheetprices" : "callsheet", () => ({ gen: callSheetGen.docs }));
     }, 400),
   };
 }
@@ -130,24 +131,67 @@ export function registerCallSheetPush(app: Express): void {
 // `replace` is still accepted from older files and ignored: an import never empties anything.
 const importSchema = z.object({ collections: z.record(z.string(), z.record(z.string(), z.record(z.string(), z.unknown()))), replace: z.boolean().optional() });
 
+/* ------------------------------ built once per change ----------------------------- */
+
+/** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
+const META_OUT = ["pinegen", "pinepost", "tools", "rsWatchlist", "artifactSync"];
+let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
+let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
+/** The page's documents as one JSON fragment, rebuilt only when a write moved the number. Two asks at once share one build. */
+async function sheetDocs(): Promise<{ gen: number; json: string; copy: Record<string, unknown> }> {
+  const gen = callSheetGen.docs;
+  if (sheetBuilt?.gen === gen) return sheetBuilt;
+  if (sheetBuilding) return sheetBuilding;
+  sheetBuilding = (async () => {
+    const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
+    const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
+    const metaOut: Record<string, unknown> = {};
+    meta.filter((d) => !META_OUT.includes(d.id)).forEach((d) => (metaOut[d.id] = parse(d.body)));
+    // The copy task's bookkeeping: only when it last ran and copied, not its list of hashes.
+    const sync = meta.find((d) => d.id === "artifactSync");
+    const s = sync ? parse(sync.body) : {};
+    const copy = { lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null };
+    const daysOut: Record<string, unknown> = {};
+    days.forEach((d) => (daysOut[d.id] = parse(d.body)));
+    const json = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades))},"videos":${JSON.stringify(docs(videos))},"meta":${JSON.stringify(metaOut)}`;
+    // A write that landed while this was read moves the number again, so the next ask builds afresh.
+    const built = { gen, json, copy };
+    if (callSheetGen.docs === gen) sheetBuilt = built;
+    return built;
+  })().finally(() => {
+    sheetBuilding = null;
+  });
+  return sheetBuilding;
+}
+
+let candlesBuilt: { gen: number; json: string } | null = null;
+/** Every symbol's quarter-hour candles as one JSON object, rebuilt only when the candles changed. */
+async function candlesJson(): Promise<string> {
+  const gen = callSheetGen.candles;
+  if (candlesBuilt?.gen === gen) return candlesBuilt.json;
+  const out: Record<string, unknown> = {};
+  (await callSheetStore.list("candles")).filter((d) => !d.id.includes("@")).forEach((d) => (out[d.id] = parse(d.body)));
+  const json = JSON.stringify(out);
+  if (callSheetGen.candles === gen) candlesBuilt = { gen, json };
+  return json;
+}
+
 /** The page's door: the owner's, behind the wall. */
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
-  app.get("/api/call-sheet", async (_req: Request, res: Response) => {
-    const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
-    const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
-    const metaOut: Record<string, unknown> = {};
-    // Working documents the tasks read with the token, not the page: the indicator generator and the runbook with its scripts.
-    meta.filter((d) => !["pinegen", "pinepost", "tools", "rsWatchlist", "artifactSync"].includes(d.id)).forEach((d) => (metaOut[d.id] = parse(d.body)));
-    // The copy task's bookkeeping: only when it last ran and copied, not its list of hashes.
-    const sync = meta.find((d) => d.id === "artifactSync");
-    const s = sync ? parse(sync.body) : {};
-    const copy = { ...copyStatus(), lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null };
-    const daysOut: Record<string, unknown> = {};
-    days.forEach((d) => (daysOut[d.id] = parse(d.body)));
-    res.json({ calls: docs(calls), days: daysOut, trades: docs(trades), videos: docs(videos), meta: metaOut, prices: lastPriceRun, copy, tokenSet: (process.env.CALL_SHEET_TOKEN ?? "").length >= 24 });
+  app.get("/api/call-sheet", async (req: Request, res: Response) => {
+    // The documents are built into one string once per change, and an unchanged sheet is answered with a 304
+    // before the database is asked: only the price run's status and the copy's clock are added fresh.
+    const copyNow = copyStatus();
+    const tag = `W/"cs-${callSheetGen.docs}-${lastPriceRun?.at ?? 0}-${copyNow.lastFiredAt ?? 0}"`;
+    res.setHeader("ETag", tag);
+    res.setHeader("Cache-Control", "private, no-cache");
+    if (req.headers["if-none-match"] === tag) return res.status(304).end();
+    const docs = await sheetDocs();
+    const copy = { ...copyNow, ...docs.copy };
+    res.type("application/json").send(`{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
   });
 
   /** The quarter-hour candles of every symbol; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
@@ -165,9 +209,11 @@ export function registerCallSheetRoutes(app: Express): void {
       const r = await refreshSymbol(symbol, tf as "5m" | "15m" | "1h" | "1d").catch((err) => ({ doc: null, error: String(err?.message ?? err).slice(0, 200) }));
       return res.json({ symbol, tf, candles: r.doc ?? doc, error: r.doc ? null : r.error });
     }
-    const out: Record<string, unknown> = {};
-    (await callSheetStore.list("candles")).filter((d) => !d.id.includes("@")).forEach((d) => (out[d.id] = parse(d.body)));
-    res.json({ candles: out, prices: lastPriceRun });
+    const tag = `W/"cc-${callSheetGen.candles}-${lastPriceRun?.at ?? 0}"`;
+    res.setHeader("ETag", tag);
+    res.setHeader("Cache-Control", "private, no-cache");
+    if (req.headers["if-none-match"] === tag) return res.status(304).end();
+    res.type("application/json").send(`{"candles":${await candlesJson()},"prices":${JSON.stringify(lastPriceRun)}}`);
   });
 
   /** Read the prices now. Answered when the run is done. */
@@ -197,7 +243,7 @@ export function registerCallSheetRoutes(app: Express): void {
     if (!body?.data || typeof body.data !== "object" || Array.isArray(body.data)) return res.status(400).json({ message: "Send {data: {...}}." });
     try {
       const [w] = await applyCallWrites([{ op: body.merge ? "update" : "set", collection, id, data: body.data as Record<string, unknown> }]);
-      res.json(w);
+      res.json({ ...w, gen: callSheetGen.docs });
     } catch (err) {
       fail(res, err);
     }

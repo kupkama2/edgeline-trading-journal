@@ -90,7 +90,13 @@ const lastGood = new Map<string, { at: number; value: unknown }>();
 const KEEP_MS = 24 * 60 * 60_000;
 
 /** Any read, with the last answer standing in when this one fails. Every source goes through here, so one chain down for an hour is a note, not a hole in the total. */
+/** Reads from before this moment are not reused: set by Refresh, which asks every source again. */
+let freshSince = 0;
 async function kept<T>(key: string, where: string, a: PortfolioAddress, out: Part, read: () => Promise<T>): Promise<T> {
+  // A source read in the last minute is used again: hiding a row or typing a cost re-adds the portfolio up
+  // from what was just read, in milliseconds, instead of asking every chain again.
+  const recent = lastGood.get(key);
+  if (recent && recent.at >= freshSince && Date.now() - recent.at < CACHE_MS) return recent.value as T;
   try {
     const value = await read();
     lastGood.set(key, { at: Date.now(), value });
@@ -176,29 +182,36 @@ async function readHyperliquid(a: PortfolioAddress, costs: Map<string, number>, 
   } else out.errors.push({ address: a.address, where: "Hyperliquid spot", message: String(spot.reason?.message ?? spot.reason) });
 
   if (equities.status === "fulfilled") {
-    for (const v of parseVaultEquities(equities.value)) {
-      try {
-        const d = parseVaultDetails(await hlKept({ type: "vaultDetails", vaultAddress: v.vaultAddress, user }, `vault ${v.vaultAddress.slice(0, 8)}…`, a, out));
-        out.vaults.push({
-          key: positionKey("hyperliquid", a.address, "vault", v.vaultAddress),
-          vaultAddress: v.vaultAddress,
-          name: d?.name ?? v.vaultAddress,
-          address: a.address,
-          label: a.label,
-          equity: d?.equity ?? v.equity,
-          pnl: d?.pnl ?? null,
-          allTimePnl: d?.allTimePnl ?? null,
-          daysFollowing: d?.daysFollowing ?? null,
-          enteredAt: d?.enteredAt ?? null,
-          lockedUntil: d?.lockedUntil ?? v.lockedUntil,
-          apr: d?.apr ?? null,
-          history: d?.history ?? [],
-        });
-      } catch (err: any) {
-        out.vaults.push({ key: positionKey("hyperliquid", a.address, "vault", v.vaultAddress), vaultAddress: v.vaultAddress, name: v.vaultAddress, address: a.address, label: a.label, equity: v.equity, pnl: null, allTimePnl: null, daysFollowing: null, enteredAt: null, lockedUntil: v.lockedUntil, apr: null, history: [] });
-        out.errors.push({ address: a.address, where: `vault ${v.vaultAddress.slice(0, 8)}…`, message: String(err?.message ?? err) });
-      }
-    }
+    // Every vault at once: one after another, an account in ten vaults waited for ten round trips.
+    const rows = await Promise.all(
+      parseVaultEquities(equities.value).map(async (v) => {
+        const key = positionKey("hyperliquid", a.address, "vault", v.vaultAddress);
+        try {
+          const d = parseVaultDetails(await hlKept({ type: "vaultDetails", vaultAddress: v.vaultAddress, user }, `vault ${v.vaultAddress.slice(0, 8)}…`, a, out));
+          return {
+            key,
+            vaultAddress: v.vaultAddress,
+            name: d?.name ?? v.vaultAddress,
+            address: a.address,
+            label: a.label,
+            equity: d?.equity ?? v.equity,
+            pnl: d?.pnl ?? null,
+            allTimePnl: d?.allTimePnl ?? null,
+            daysFollowing: d?.daysFollowing ?? null,
+            enteredAt: d?.enteredAt ?? null,
+            lockedUntil: d?.lockedUntil ?? v.lockedUntil,
+            apr: d?.apr ?? null,
+            history: d?.history ?? [],
+            r1d: d?.r1d ?? null,
+            r7d: d?.r7d ?? null,
+          };
+        } catch (err: any) {
+          out.errors.push({ address: a.address, where: `vault ${v.vaultAddress.slice(0, 8)}…`, message: String(err?.message ?? err) });
+          return { key, vaultAddress: v.vaultAddress, name: v.vaultAddress, address: a.address, label: a.label, equity: v.equity, pnl: null, allTimePnl: null, daysFollowing: null, enteredAt: null, lockedUntil: v.lockedUntil, apr: null, history: [] as [number, number][] };
+        }
+      }),
+    );
+    out.vaults.push(...rows);
   } else out.errors.push({ address: a.address, where: "Hyperliquid vaults", message: String(equities.reason?.message ?? equities.reason) });
   return out;
 }
@@ -369,9 +382,35 @@ export function dayChange(now: { value: number; sig: string }, history: { at: st
   return { change: now.value - near.value, why: null };
 }
 
+/** How old a read may be and still be shown at once while a new one is made behind it. */
+const STALE_MS = 30 * 60_000;
+const reading = new Map<number, Promise<PortfolioRead>>();
+/**
+ * The portfolio, as fast as it can be had: a read under a minute old as it is; an older one (up to half an hour)
+ * at once, with a new read started behind it; otherwise a new read. Two asks at once share one read.
+ */
 export async function readPortfolio(userId: number, opts: { fresh?: boolean } = {}): Promise<PortfolioRead> {
   const hit = cache.get(userId);
-  if (hit && !opts.fresh && Date.now() - hit.at < CACHE_MS) return hit.read;
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (opts.fresh) {
+    freshSince = Date.now();
+    return readOnce(userId);
+  }
+  if (hit && age < CACHE_MS) return hit.read;
+  if (hit && age < STALE_MS) {
+    readOnce(userId).catch(() => {});
+    return hit.read;
+  }
+  return readOnce(userId);
+}
+function readOnce(userId: number): Promise<PortfolioRead> {
+  const on = reading.get(userId);
+  if (on) return on;
+  const p = readPortfolioNow(userId).finally(() => reading.delete(userId));
+  reading.set(userId, p);
+  return p;
+}
+async function readPortfolioNow(userId: number): Promise<PortfolioRead> {
   const [rows, costs, hidden, pnls] = await Promise.all([portfolioStore.addresses(userId), portfolioStore.costs(userId), portfolioStore.hidden(userId), portfolioStore.pnls(userId)]);
   const addresses: PortfolioAddress[] = rows.map((r) => ({ id: r.id, kind: r.kind as AddressKind, address: r.address, label: r.label }));
   // Spot prices are read once per portfolio, and only when a Hyperliquid spot balance needs them.

@@ -83,7 +83,7 @@ export function subscribe(userId: number, res: Response): void {
 }
 
 /** The record changed for this person: every open tab is told, once per burst. */
-export function notify(userId: number, kind: ChangeKind, trade?: TradeChange): void {
+export function notify(userId: number, kind: ChangeKind, trade?: TradeChange, extra?: () => Record<string, unknown>): void {
   if (!listeners.has(userId)) return;
   const key = `${userId}:${kind}`;
   const open = pending.get(key);
@@ -105,7 +105,7 @@ export function notify(userId: number, kind: ChangeKind, trade?: TradeChange): v
       const set = listeners.get(userId);
       if (!set) return;
       const named = kind === "trades" && burst.ids && burst.ids.size <= MAX_NAMED;
-      const data = named ? { at: Date.now(), ids: Array.from(burst.ids!).filter((id) => !burst.gone.has(id)), gone: Array.from(burst.gone) } : { at: Date.now() };
+      const data = { ...(named ? { at: Date.now(), ids: Array.from(burst.ids!).filter((id) => !burst.gone.has(id)), gone: Array.from(burst.gone) } : { at: Date.now() }), ...(extra?.() ?? {}) };
       for (const res of Array.from(set)) {
         try {
           res.write(`event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -120,8 +120,8 @@ export function notify(userId: number, kind: ChangeKind, trade?: TradeChange): v
 }
 
 /** The same word to every tab of every person: the screener's run landed. */
-export function notifyAll(kind: ChangeKind): void {
-  for (const userId of Array.from(listeners.keys())) notify(userId, kind);
+export function notifyAll(kind: ChangeKind, extra?: () => Record<string, unknown>): void {
+  for (const userId of Array.from(listeners.keys())) notify(userId, kind, undefined, extra);
 }
 
 /** Everyone with a tab open now: who the server's own clocks have a reason to work for. */

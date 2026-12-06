@@ -1,3 +1,4 @@
+import { keepQueries } from "./kept-queries";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
 const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
@@ -68,3 +69,5 @@ export const queryClient = new QueryClient({
     },
   },
 });
+
+keepQueries(queryClient);

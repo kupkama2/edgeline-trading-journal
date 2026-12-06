@@ -1,3 +1,4 @@
+import { forgetKeptQueries } from "@/lib/kept-queries";
 /**
  * Who you are signed in as, and the way out.
  *
@@ -30,6 +31,7 @@ export function AccountMenu() {
     mutationFn: async () => (await apiRequest("POST", "/api/logout", {})).json(),
     onSuccess: () => {
       queryClient.clear();
+      forgetKeptQueries();
       window.location.href = "/";
     },
   });

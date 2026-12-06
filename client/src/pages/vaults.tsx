@@ -1,3 +1,4 @@
+import { KEPT_FRESH_MS, KEPT_GC_MS } from "@/lib/kept-queries";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRoute } from "wouter";
 import { ArrowLeft } from "lucide-react";
@@ -14,7 +15,7 @@ interface Page {
 
 export default function VaultsPage() {
   const [, params] = useRoute("/portfolio/vaults/:address");
-  const page = useQuery<Page>({ queryKey: ["/api/portfolio"] });
+  const page = useQuery<Page>({ queryKey: ["/api/portfolio"], staleTime: KEPT_FRESH_MS, gcTime: KEPT_GC_MS });
   const seen = new Set<string>();
   const held = (page.data?.vaults ?? []).filter((v) => (seen.has(v.vaultAddress) ? false : (seen.add(v.vaultAddress), true)));
   const asked = (params?.address ?? "").toLowerCase();

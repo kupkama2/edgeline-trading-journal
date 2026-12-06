@@ -1,7 +1,8 @@
+import { KEPT_FRESH_MS, KEPT_GC_MS } from "@/lib/kept-queries";
 import { fmtPctOf, said as saidOf } from "@/lib/format";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { Section, Sections } from "@/components/sections";
-import { VaultPerformanceList } from "@/components/portfolio/vault-stats";
+import { VaultLine } from "@/components/portfolio/vault-stats";
 import { SigilMoney, SigilSection } from "@/components/portfolio/sigil";
 import { AstekzSection } from "@/components/portfolio/astekz";
 import { LuloSection } from "@/components/portfolio/lulo";
@@ -11,7 +12,7 @@ import { Link, useRoute } from "wouter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ColorType, createChart, LineSeries, type IChartApi, type UTCTimestamp } from "lightweight-charts";
-import { AlertTriangle, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +21,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { usePublicMode } from "@/lib/public-mode";
 import { useTheme } from "@/components/shell";
-import { DUST_USD, isDust, type AddressKind, type PortfolioRead, type Position, type VaultHolding } from "@shared/portfolio";
+import { DUST_USD, isDust, madeOver, type AddressKind, type PortfolioRead, type Position, type VaultHolding } from "@shared/portfolio";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
 import { parseLooseNumber } from "@shared/loose-number";
 import { amountsHidden, WITHHELD } from "@shared/redact";
@@ -58,6 +59,118 @@ const qty = (x: number) => {
 const px = (x: number | null | undefined) => (x == null ? "—" : x.toLocaleString(undefined, { maximumFractionDigits: x >= 100 ? 2 : x >= 1 ? 4 : 8 }));
 const tone = (x: number | null | undefined) => (x == null ? "" : x > 0 ? "text-gain" : x < 0 ? "text-loss" : "");
 const short = (a: string) => (a.length > 14 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+/** A change in dollars and percent, as one figure pair: "+$1,204 +2.1%". */
+function Change({ usd: u, r }: { usd: number | null; r: number | null }) {
+  if (u == null && r == null) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className={`font-mono tabular-nums ${tone(r ?? u)}`}>
+      {usd(u, true)}
+      <span className="ml-1.5 text-[11px] opacity-80">{pct(r)}</span>
+    </span>
+  );
+}
+
+/**
+ * The vaults, one line each: what is in it, and what it made over the last day and week, in dollars and percent.
+ * A click opens the vault's details underneath; the totals sit on top.
+ */
+function VaultList({ vaults, hiddenKeys, shadeOf, onPnl, onHide }: { vaults: VaultHolding[]; hiddenKeys: Set<string>; shadeOf: (k: string) => any; onPnl: (key: string, pnl: number | null) => void; onHide: (key: string, hidden: boolean) => void }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const rows = vaults.map((v) => ({ v, d1: madeOver(v.equity, v.r1d ?? null), d7: madeOver(v.equity, v.r7d ?? null) }));
+  const live = rows.filter((x) => !hiddenKeys.has(x.v.key));
+  const eq = live.reduce((a, x) => a + x.v.equity, 0);
+  const sum = (k: "d1" | "d7") => (live.some((x) => x[k] != null) ? live.reduce((a, x) => a + (x[k] ?? 0), 0) : null);
+  const t1 = sum("d1");
+  const t7 = sum("d7");
+  const rOf = (made: number | null) => (made != null && eq - made > 0 ? made / (eq - made) : null);
+  const cols = "grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-4 sm:grid-cols-[minmax(0,1fr)_7rem_9.5rem_9.5rem_1rem]";
+  return (
+    <Card className="border-card-border bg-card p-2 sm:p-3" data-testid="portfolio-vaults">
+      <div className={`${cols} px-2 pb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground`}>
+        <span>Vault</span>
+        <span className="hidden text-right sm:block">Equity</span>
+        <span className="text-right">24h</span>
+        <span className="text-right">7d</span>
+        <span className="hidden sm:block" />
+      </div>
+      <ul className="divide-y divide-border/40 text-sm" data-testid="portfolio-vault-list">
+        {rows.map(({ v, d1, d7 }) => {
+          const on = open === v.key;
+          return (
+            <li key={v.key} className={hiddenKeys.has(v.key) ? "opacity-50" : ""} data-testid={`portfolio-vault-${v.vaultAddress}`}>
+              <button type="button" onClick={() => setOpen(on ? null : v.key)} aria-expanded={on} className={`${cols} w-full rounded px-2 py-2 text-left hover:bg-secondary/50`} data-testid={`button-vault-${v.vaultAddress}`}>
+                <span className="min-w-0 truncate">
+                  <span className="font-semibold">{v.name}</span>
+                  <span className="ml-2 font-mono text-[12px] text-muted-foreground sm:hidden">{usd(v.equity)}</span>
+                </span>
+                <span className="hidden text-right font-mono sm:block">{usd(v.equity)}</span>
+                <span className="text-right text-[12px] sm:text-sm">
+                  <Change usd={d1} r={v.r1d ?? null} />
+                </span>
+                <span className="text-right text-[12px] sm:text-sm">
+                  <Change usd={d7} r={v.r7d ?? null} />
+                </span>
+                <span className="hidden self-center text-muted-foreground sm:block">{on ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</span>
+              </button>
+              {on && (
+                <div className="mb-2 ml-2 mr-2 space-y-2 rounded-md bg-secondary/30 p-3 text-xs" data-testid={`vault-details-${v.vaultAddress}`}>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                    <span>
+                      <span className="text-muted-foreground">P&amp;L since entry </span>
+                      <PnlCell k={v.key} pnl={v.pnl} pct={v.pnl != null && v.equity - v.pnl > 0 ? v.pnl / (v.equity - v.pnl) : null} own={v.pnlFrom === "owner"} onSave={onPnl} />
+                    </span>
+                    <span>
+                      <span className="text-muted-foreground">All-time </span>
+                      <span className={`font-mono ${tone(v.allTimePnl)}`}>{usd(v.allTimePnl, true)}</span>
+                    </span>
+                    <span>
+                      <span className="text-muted-foreground">Days in </span>
+                      <span className="font-mono">{v.daysFollowing ?? "—"}</span>
+                    </span>
+                    <span>
+                      <span className="text-muted-foreground">Vault APR </span>
+                      <span className={`font-mono ${tone(v.apr)}`}>{pct(v.apr)}</span>
+                    </span>
+                    {v.lockedUntil && v.lockedUntil > Date.now() ? <span className="text-muted-foreground">Locked until {new Date(v.lockedUntil).toLocaleDateString()}</span> : null}
+                    <span className="text-muted-foreground">
+                      {v.label ?? short(v.address)}
+                      <ShadeTag shade={shadeOf(v.key)} />
+                    </span>
+                    <span className="ml-auto flex items-center gap-2">
+                      <Sparkline points={v.history} />
+                      <a href={`https://app.hyperliquid.xyz/vaults/${v.vaultAddress}`} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                        Hyperliquid ↗
+                      </a>
+                      <HideButton k={v.key} hidden={hiddenKeys.has(v.key)} onHide={onHide} />
+                    </span>
+                  </div>
+                  <VaultLine address={v.vaultAddress} name="Performance and risk" sub="" />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {rows.length > 1 && (
+        <div className={`${cols} border-t border-border/60 px-2 pt-2 text-sm font-semibold`} data-testid="portfolio-vault-total">
+          <span>
+            Total
+            <span className="ml-2 font-mono text-[12px] font-normal text-muted-foreground sm:hidden">{usd(eq)}</span>
+          </span>
+          <span className="hidden text-right font-mono sm:block">{usd(eq)}</span>
+          <span className="text-right text-[12px] sm:text-sm">
+            <Change usd={t1} r={rOf(t1)} />
+          </span>
+          <span className="text-right text-[12px] sm:text-sm">
+            <Change usd={t7} r={rOf(t7)} />
+          </span>
+          <span className="hidden sm:block" />
+        </div>
+      )}
+    </Card>
+  );
+}
 
 /** A line of the vault's account value, small. */
 function Sparkline({ points }: { points: [number, number][] }) {
@@ -272,7 +385,7 @@ export default function PortfolioPage() {
   const [onFollowing] = useRoute("/portfolio/following");
   const tab: "money" | "following" = onFollowing ? "following" : "money";
   const { toast } = useToast();
-  const page = useQuery<Page>({ queryKey: ["/api/portfolio"], refetchInterval: 120_000 });
+  const page = useQuery<Page>({ queryKey: ["/api/portfolio"], refetchInterval: 120_000, staleTime: KEPT_FRESH_MS, gcTime: KEPT_GC_MS, refetchOnMount: true });
   const refresh = useMutation({
     mutationFn: async () => (await apiRequest("GET", "/api/portfolio?fresh=1")).json(),
     onSuccess: (d) => queryClient.setQueryData(["/api/portfolio"], d),
@@ -499,89 +612,7 @@ export default function PortfolioPage() {
       {/* ------------------------------ vaults ------------------------------ */}
       {d && vaults.length > 0 && (
         <Section id="vaults" title="Hyperliquid vaults" hint="what is in each vault, and how each has performed">
-        <Card className="border-card-border bg-card p-4" data-testid="portfolio-vaults">
-          {narrow ? (
-            <ul className="mt-1 divide-y divide-border/40 text-xs" data-testid="portfolio-vault-list">
-              {vaults.map((v: VaultHolding) => (
-                <li key={v.key} className={`py-2 ${hiddenKeys.has(v.key) ? "opacity-50" : ""}`} data-testid={`portfolio-vault-${v.vaultAddress}`}>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="min-w-0 truncate">
-                      <a href={`https://app.hyperliquid.xyz/vaults/${v.vaultAddress}`} target="_blank" rel="noreferrer" className="font-semibold hover:text-sky-400">
-                        {v.name}
-                      </a>
-                      <ShadeTag shade={shadeOf(v.key)} />
-                    </span>
-                    <span className="shrink-0 font-mono text-sm font-semibold">{usd(v.equity)}</span>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-[12px] text-muted-foreground">
-                      {v.label ?? short(v.address)}
-                      {v.daysFollowing != null ? ` · ${v.daysFollowing}d in` : ""}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2.5">
-                      <PnlCell k={v.key} pnl={v.pnl} pct={v.pnl != null && v.equity - v.pnl > 0 ? v.pnl / (v.equity - v.pnl) : null} own={v.pnlFrom === "owner"} onSave={onPnl} />
-                      <HideButton k={v.key} hidden={hiddenKeys.has(v.key)} onHide={onHide} />
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
-                    <span className="min-w-0 truncate">
-                      APR <span className={`font-mono ${tone(v.apr)}`}>{pct(v.apr)}</span> · all-time <span className={`font-mono ${tone(v.allTimePnl)}`}>{usd(v.allTimePnl, true)}</span>
-                      {v.lockedUntil && v.lockedUntil > Date.now() ? ` · locked until ${new Date(v.lockedUntil).toLocaleDateString()}` : ""}
-                    </span>
-                    <span className="shrink-0">
-                      <Sparkline points={v.history} />
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full min-w-[620px] text-xs">
-              <thead className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                <tr>
-                  <th className="py-1 text-left">Vault</th>
-                  <th className="py-1 text-right">Equity</th>
-                  <th className="py-1 text-right">P&L</th>
-                  <th className="py-1 text-right">All-time P&L</th>
-                  <th className="py-1 text-right">Days in</th>
-                  <th className="py-1 text-right">Vault APR</th>
-                  <th className="py-1 text-right">Vault, 30d</th>
-                  <th className="w-6" />
-                </tr>
-              </thead>
-              <tbody>
-                {vaults.map((v: VaultHolding) => (
-                  <tr key={v.key} className={`border-t border-border/40 ${hiddenKeys.has(v.key) ? "opacity-50" : ""}`} data-testid={`portfolio-vault-${v.vaultAddress}`}>
-                    <td className="py-1.5">
-                      <a href={`https://app.hyperliquid.xyz/vaults/${v.vaultAddress}`} target="_blank" rel="noreferrer" className="font-semibold hover:text-sky-400">
-                        {v.name}
-                      </a>
-                      <span className="ml-1 text-[11px] text-muted-foreground">{v.label ?? short(v.address)}{v.lockedUntil && v.lockedUntil > Date.now() ? ` · locked until ${new Date(v.lockedUntil).toLocaleDateString()}` : ""}</span>
-                      <ShadeTag shade={shadeOf(v.key)} />
-                    </td>
-                    <td className="py-1.5 text-right font-mono">{usd(v.equity)}</td>
-                    <td className="py-1.5 text-right font-mono">
-                      <PnlCell k={v.key} pnl={v.pnl} pct={v.pnl != null && v.equity - v.pnl > 0 ? v.pnl / (v.equity - v.pnl) : null} own={v.pnlFrom === "owner"} onSave={onPnl} />
-                    </td>
-                    <td className={`py-1.5 text-right font-mono ${tone(v.allTimePnl)}`}>{usd(v.allTimePnl, true)}</td>
-                    <td className="py-1.5 text-right font-mono">{v.daysFollowing ?? "—"}</td>
-                    <td className={`py-1.5 text-right font-mono ${tone(v.apr)}`}>{pct(v.apr)}</td>
-                    <td className="py-1.5 text-right">
-                      <Sparkline points={v.history} />
-                    </td>
-                    <td className="py-1.5 pl-2 text-right">
-                      <HideButton k={v.key} hidden={hiddenKeys.has(v.key)} onHide={onHide} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          )}
-        </Card>
-        {/* How each vault has done on its own record: risk-adjusted return, drawdown, and the market's worst days. */}
-        <VaultPerformanceList vaults={vaults.map((v: VaultHolding) => ({ address: v.vaultAddress, name: v.name }))} />
+        <VaultList vaults={vaults} hiddenKeys={hiddenKeys} shadeOf={shadeOf} onPnl={onPnl} onHide={onHide} />
         </Section>
       )}
 

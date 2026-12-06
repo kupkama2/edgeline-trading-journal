@@ -1,3 +1,4 @@
+import { KEPT_GC_MS } from "@/lib/kept-queries";
 import { useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { useQuery } from "@tanstack/react-query";
@@ -129,12 +130,14 @@ function useVaultStats(address: string, enabled = true) {
     },
     enabled,
     staleTime: 60 * 60_000,
+    // Kept in the browser for a day: the vault's record gains a point a week.
+    gcTime: KEPT_GC_MS,
     retry: false,
   });
 }
 
 /** One folded line a vault on the Portfolio page: its headline figures, and the way into its own page. */
-function VaultLine({ address, name }: { address: string; name: string }) {
+export function VaultLine({ address, name, sub = "performance and risk" }: { address: string; name: string; sub?: string }) {
   const q = useVaultStats(address);
   // The last twelve months, not the vault's whole life: a vault that did well two years ago and badly since should read as it is now.
   const year = useMemo(() => lastDays(q.data?.periods ?? [], 365), [q.data]);
@@ -149,7 +152,7 @@ function VaultLine({ address, name }: { address: string; name: string }) {
       data-testid={`vault-stats-${address}`}
     >
       <span className="text-sm font-semibold">{name}</span>
-      <span className="text-[12px] text-muted-foreground">performance and risk</span>
+      {sub && <span className="text-[12px] text-muted-foreground">{sub}</span>}
       <span className="ml-auto flex flex-wrap items-baseline gap-x-3 font-mono text-[12px] text-muted-foreground">
         {q.isLoading && <span>reading…</span>}
         {q.isError && <span className="text-amber-500">not read just now</span>}
