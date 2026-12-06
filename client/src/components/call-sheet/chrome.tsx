@@ -447,7 +447,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           {run.netR != null && (
             <>
               {" · "}
-              {run.tracked} tracked, net <b className={run.netR >= 0 ? "text-[#f5c542]" : "text-[#9aa0ac]"}>{fmtR(run.netR)}</b>
+              {run.tracked} tracked, net <b className={run.netR >= 0 ? "text-gain" : "text-loss"}>{fmtR(run.netR)}</b>
             </>
           )}
           {run.closed ? ` · ${run.closed} closed recently` : ""}

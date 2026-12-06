@@ -38,8 +38,8 @@ export function BiasBadge({ bias }: { bias?: string }) {
 }
 
 const STATUS: Record<string, [string, string]> = {
-  win: ["Win", "bg-[#f5c542]/15 text-[#f5c542]"],
-  loss: ["Loss", "bg-[#9aa0ac]/15 text-[#9aa0ac]"],
+  win: ["Win", "bg-gain/15 text-gain"],
+  loss: ["Loss", "bg-loss/15 text-loss"],
   be: ["Breakeven", "bg-secondary text-muted-foreground"],
   open: ["Open", "bg-sky-500/15 text-sky-400"],
   closed: ["Done", "bg-secondary text-muted-foreground"],
@@ -59,7 +59,7 @@ export const NewBadge = () => <span className="rounded bg-primary px-1 py-0.5 te
 export function ResultR({ t }: { t: CoachTrade }) {
   const r = t.r;
   if (typeof r !== "number" || t.status === "open") return null;
-  return <b className={`text-xs tabular-nums ${r > 0 ? "text-[#f5c542]" : r < 0 ? "text-[#9aa0ac]" : ""}`}>{fmtR(r, Number.isInteger(r) ? 0 : 2)}</b>;
+  return <b className={`text-xs tabular-nums ${r > 0 ? "text-gain" : r < 0 ? "text-loss" : ""}`}>{fmtR(r, Number.isInteger(r) ? 0 : 2)}</b>;
 }
 
 /** An open trade against the latest price, in words and R. No price is named: the trade's chart does that. */
@@ -69,7 +69,7 @@ export function LiveLine({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
   const p = livePnl(t, ctx.candles);
   if (!p) return <span className="text-[11px] text-muted-foreground">No live price for {t.instrument || "this"} yet</span>;
   return (
-    <span className={`text-[11px] ${p.d > 0 ? "text-[#f5c542]" : p.d < 0 ? "text-[#9aa0ac]" : "text-muted-foreground"}`}>
+    <span className={`text-[11px] ${p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "text-muted-foreground"}`}>
       <b>{p.above ? "Above" : "Below"} entry</b> · {p.d >= 0 ? "in favour" : "against"}
       {p.R != null ? (
         <>

@@ -8,10 +8,11 @@ export const LEVEL = "#ff9800";
 
 /*
  * Money up and money down for code that needs a hex (canvas charts, SVG
- * strokes). Follows the palette switch in the theme menu: gold and blue by
- * default, green and red when "classic" is picked. Read at draw time.
+ * strokes). Follows the palette switch in the theme menu: green and red by
+ * default, gold and blue when "chart" is picked. Read at draw time.
  */
-const classic = () => typeof document !== "undefined" && document.documentElement.dataset.palette === "classic";
+// Green and red unless the theme menu picked the chart palette.
+const classic = () => typeof document === "undefined" || document.documentElement.dataset.palette !== "chart";
 export const upColor = () => (classic() ? "#10b981" : "#f5c542");
 export const downColor = () => (classic() ? "#ef4444" : "#2962ff");
 /** Same colours with an alpha, for fills. */
