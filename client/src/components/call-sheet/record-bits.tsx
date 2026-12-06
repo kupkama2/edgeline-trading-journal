@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, isUntracked, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { livePnl } from "@shared/call-sheet-trades";
+import { closeDefault, closePatch, livePnl, winNeeds } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD } from "@shared/call-sheet-stats";
 import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
 
@@ -71,15 +71,23 @@ export function LiveLine({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
 const mini = "rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50";
 export const miniButton = mini;
 
-/** The reader can close a trade: the coach said it is done, or it has gone stale. */
+/**
+ * The reader closes a trade, and the result is logged with it: a loss at the first stop (−1R), a win at the target.
+ * A win with no target asks for one first, so no win or loss is saved without its R.
+ */
 export function CloseControl({ t }: { t: CoachTrade }) {
   const [picking, setPicking] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
   if (t.status !== "open" || !t.id) return null;
-  const close = (status: string) => {
+  const close = (status: "win" | "loss" | "be" | "closed", given: number | null = null) => {
+    const patch = closePatch(t, status, given, new Date().toISOString());
+    if (!patch) return setAsking(true);
     setPicking(false);
+    setAsking(false);
     setError(null);
-    saveCallDoc("trades", t.id, { status, closedAt: new Date().toISOString(), closedBy: "reader" }, true).catch(() => setError("Couldn't save that. Try again."));
+    saveCallDoc("trades", t.id, patch, true).catch(() => setError("Couldn't save that. Try again."));
   };
   if (!picking)
     return (
@@ -90,24 +98,41 @@ export function CloseControl({ t }: { t: CoachTrade }) {
         {error && <span className="text-[11px] text-loss">{error}</span>}
       </>
     );
+  const cancel = (
+    <button type="button" className={mini} onClick={() => (setPicking(false), setAsking(false))}>
+      Cancel
+    </button>
+  );
+  if (asking) {
+    const what = winNeeds(t) === "r" ? "R won" : "Target price";
+    const n = Number(typed.replace(/,/g, ""));
+    return (
+      <form className="inline-flex flex-wrap items-center gap-1" onSubmit={(e) => (e.preventDefault(), n > 0 && close("win", n))} data-testid={`form-win-${t.id}`}>
+        <input autoFocus inputMode="decimal" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={what} aria-label={what} className="w-28 rounded-md border border-border bg-background px-2 py-1 text-xs tabular-nums" data-testid={`input-win-${t.id}`} />
+        <button type="submit" disabled={!(n > 0)} className={`${mini} disabled:opacity-50`}>
+          Save win
+        </button>
+        {cancel}
+      </form>
+    );
+  }
+  const R = (s: "win" | "loss" | "be") => closeDefault(t, s).r;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      <span className="text-[11px] text-muted-foreground">How did it end?</span>
       {(
         [
-          ["win", "Win"],
-          ["loss", "Loss"],
-          ["be", "Breakeven"],
-          ["closed", "Done, result unknown"],
+          ["win", "Win", R("win")],
+          ["loss", "Loss", R("loss")],
+          ["be", "Breakeven", null],
+          ["closed", "Unknown", null],
         ] as const
-      ).map(([s, l]) => (
-        <button key={s} type="button" className={mini} onClick={() => close(s)}>
+      ).map(([s, l, r]) => (
+        <button key={s} type="button" className={mini} onClick={() => close(s)} data-testid={`button-close-${s}-${t.id}`}>
           {l}
+          {r != null && <span className={`ml-1 tabular-nums ${r >= 0 ? "text-gain" : "text-loss"}`}>{fmtR(r)}</span>}
         </button>
       ))}
-      <button type="button" className={mini} onClick={() => setPicking(false)}>
-        Cancel
-      </button>
+      {cancel}
     </span>
   );
 }

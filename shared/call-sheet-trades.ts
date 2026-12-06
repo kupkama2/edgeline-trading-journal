@@ -398,3 +398,36 @@ export function notePartials(t: CoachTrade, candles: Record<string, CandleDoc>):
   });
   return out;
 }
+
+/* ------------------------------ closing a trade ---------------------------- */
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+/**
+ * The result a closed trade is logged with unless the reader says otherwise: a loss is the first stop (−1R), a win
+ * is the target, a breakeven is nought. Profit taken along the way counts in. `r` is null when it cannot be worked
+ * out: a win with no target, or with no stop to measure it by.
+ */
+export function closeDefault(t: CoachTrade, status: "win" | "loss" | "be"): { r: number | null; exit: number | null } {
+  if (status === "be") return { r: r2(blendedR(t, isNum(t.entry) ? t.entry : null)?.total ?? 0), exit: isNum(t.entry) ? t.entry : null };
+  const exit = status === "loss" ? initialStop(t) : isNum(t.target) ? t.target : null;
+  const total = exit != null ? (blendedR(t, exit)?.total ?? null) : null;
+  if (total != null) return { r: r2(total), exit };
+  return { r: status === "loss" ? -1 : null, exit };
+}
+/** What a win still needs before it can be logged: a target price when there is a stop to measure it by, else the R itself. */
+export const winNeeds = (t: CoachTrade): "target" | "r" | null => (closeDefault(t, "win").r != null ? null : rAt(t, isNum(t.entry) ? t.entry : NaN) != null ? "target" : "r");
+/**
+ * The patch that closes a trade with its result. `given` is what the reader typed when asked: the target the win
+ * reached, or the R. Null when a win has neither a default nor an answer, so every win and loss is saved with its R.
+ */
+export function closePatch(t: CoachTrade, status: "win" | "loss" | "be" | "closed", given: number | null, nowIso: string): Record<string, unknown> | null {
+  const base = { status, closedAt: nowIso, closedBy: "reader", manual: true };
+  if (status === "closed") return base;
+  const d = closeDefault(t, status);
+  if (d.r != null) return { ...base, r: d.r, ...(d.exit != null ? { exit: d.exit } : {}) };
+  if (given == null || !Number.isFinite(given)) return null;
+  if (winNeeds(t) === "r") return { ...base, r: r2(given) };
+  const withTarget = { ...t, target: given };
+  const r = closeDefault(withTarget, "win").r;
+  return r == null ? null : { ...base, r, exit: given, ...ownLevelsPatch(t, "target", given, nowIso) };
+}
