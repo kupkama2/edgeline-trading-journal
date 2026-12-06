@@ -23,6 +23,10 @@ describe("where a Call Sheet symbol's price comes from", () => {
     expect(priceSources("ZZZ", HL, { nofeed: ["ZZZ"] })).toEqual([]);
     expect(priceSources("not a symbol", HL)).toEqual([]);
   });
+  it("reads a one-letter symbol as a stock ticker, straight from Yahoo", () => {
+    expect(priceSources("U", HL)).toEqual([{ venue: "yahoo", ticker: "U" }]);
+    expect(wantedSymbols([], [{ status: "open", instrument: "U" }], [], "2026-03-12")).toEqual(["U"]);
+  });
 });
 
 describe("a candle document", () => {

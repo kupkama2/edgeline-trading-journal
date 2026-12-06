@@ -98,7 +98,8 @@ export interface SymbolRegistry {
   nofeed?: string[];
 }
 
-const SYMBOL = /^[A-Z0-9]{2,12}$/;
+// One letter is a stock ticker (U, F, T, C), never a coin.
+const SYMBOL = /^[A-Z0-9]{1,12}$/;
 
 /**
  * Where a symbol's candles come from, in the order to try. A coin is asked
@@ -112,6 +113,7 @@ export function priceSources(symbol: string, hlCoins: ReadonlySet<string>, regis
   const yahoo = YAHOO[k] ?? registry.yahoo?.[k];
   const out: PriceSource[] = [];
   if (YAHOO[k]) return [{ venue: "yahoo", ticker: YAHOO[k] }];
+  if (k.length === 1) return [{ venue: "yahoo", ticker: k }];
   if (HL_TRADFI[k]) out.push({ venue: "hyperliquid", coin: HL_TRADFI[k] });
   else if (hlCoins.has(k)) out.push({ venue: "hyperliquid", coin: k });
   if (!HL_TRADFI[k] && !yahoo) {
