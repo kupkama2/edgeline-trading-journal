@@ -84,14 +84,22 @@ function VaultList({ vaults, hiddenKeys, shadeOf, onPnl, onHide }: { vaults: Vau
   const t1 = sum("d1");
   const t7 = sum("d7");
   const rOf = (made: number | null) => (made != null && eq - made > 0 ? made / (eq - made) : null);
-  const cols = "grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-4 sm:grid-cols-[minmax(0,1fr)_7rem_9.5rem_9.5rem_1rem]";
+  // P&L since entry: the venue's figure, or the one typed in; percent of what went in (equity less the P&L).
+  const pnlPct = (v: VaultHolding) => (v.pnl != null && v.equity - v.pnl > 0 ? v.pnl / (v.equity - v.pnl) : null);
+  const withPnl = live.filter((x) => x.v.pnl != null);
+  const tPnl = withPnl.length ? withPnl.reduce((a, x) => a + (x.v.pnl as number), 0) : null;
+  const tIn = withPnl.reduce((a, x) => a + x.v.equity - (x.v.pnl as number), 0);
+  const tPnlPct = tPnl != null && tIn > 0 ? tPnl / tIn : null;
+  // On a phone the name takes its own line and the three figures sit under it; wider, one line a vault.
+  const cols = "grid grid-cols-3 items-baseline gap-x-3 gap-y-0.5 sm:gap-x-4 sm:grid-cols-[minmax(0,1fr)_7rem_9.5rem_9.5rem_9.5rem_1rem]";
   return (
     <Card className="border-card-border bg-card p-2 sm:p-3" data-testid="portfolio-vaults">
       <div className={`${cols} px-2 pb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground`}>
-        <span>Vault</span>
+        <span className="hidden sm:block">Vault</span>
         <span className="hidden text-right sm:block">Equity</span>
         <span className="text-right">24h</span>
         <span className="text-right">7d</span>
+        <span className="text-right">P&amp;L</span>
         <span className="hidden sm:block" />
       </div>
       <ul className="divide-y divide-border/40 text-sm" data-testid="portfolio-vault-list">
@@ -100,7 +108,7 @@ function VaultList({ vaults, hiddenKeys, shadeOf, onPnl, onHide }: { vaults: Vau
           return (
             <li key={v.key} className={hiddenKeys.has(v.key) ? "opacity-50" : ""} data-testid={`portfolio-vault-${v.vaultAddress}`}>
               <button type="button" onClick={() => setOpen(on ? null : v.key)} aria-expanded={on} className={`${cols} w-full rounded px-2 py-2 text-left hover:bg-secondary/50`} data-testid={`button-vault-${v.vaultAddress}`}>
-                <span className="min-w-0 truncate">
+                <span className="col-span-3 min-w-0 truncate sm:col-span-1">
                   <span className="font-semibold">{v.name}</span>
                   <span className="ml-2 font-mono text-[12px] text-muted-foreground sm:hidden">{usd(v.equity)}</span>
                 </span>
@@ -110,6 +118,9 @@ function VaultList({ vaults, hiddenKeys, shadeOf, onPnl, onHide }: { vaults: Vau
                 </span>
                 <span className="text-right text-[12px] sm:text-sm">
                   <Change usd={d7} r={v.r7d ?? null} />
+                </span>
+                <span className="text-right text-[12px] sm:text-sm" title={v.pnlFrom === "owner" ? "The P&L you typed in" : "Since entry, as Hyperliquid states it"}>
+                  <Change usd={v.pnl} r={pnlPct(v)} />
                 </span>
                 <span className="hidden self-center text-muted-foreground sm:block">{on ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</span>
               </button>
@@ -154,7 +165,7 @@ function VaultList({ vaults, hiddenKeys, shadeOf, onPnl, onHide }: { vaults: Vau
       </ul>
       {rows.length > 1 && (
         <div className={`${cols} border-t border-border/60 px-2 pt-2 text-sm font-semibold`} data-testid="portfolio-vault-total">
-          <span>
+          <span className="col-span-3 sm:col-span-1">
             Total
             <span className="ml-2 font-mono text-[12px] font-normal text-muted-foreground sm:hidden">{usd(eq)}</span>
           </span>
@@ -164,6 +175,9 @@ function VaultList({ vaults, hiddenKeys, shadeOf, onPnl, onHide }: { vaults: Vau
           </span>
           <span className="text-right text-[12px] sm:text-sm">
             <Change usd={t7} r={rOf(t7)} />
+          </span>
+          <span className="text-right text-[12px] sm:text-sm">
+            <Change usd={tPnl} r={tPnlPct} />
           </span>
           <span className="hidden sm:block" />
         </div>
