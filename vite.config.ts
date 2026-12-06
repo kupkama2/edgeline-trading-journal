@@ -29,6 +29,9 @@ export default defineConfig({
           if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "react";
           if (/[\\/]node_modules[\\/]@radix-ui[\\/]/.test(id)) return "radix";
           if (/[\\/]node_modules[\\/]@tanstack[\\/]/.test(id)) return "tanstack";
+          // Kept across deploys: the Stats charts and the icons change far less often than the app.
+          if (/[\\/]node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor|internmap|decimal\.js-light)[\\/]/.test(id)) return "charts";
+          if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return "icons";
           return undefined;
         },
       },

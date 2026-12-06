@@ -753,7 +753,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
 /** Who is making money and whose levels work; one coach's record; one trade. */
 export default function TradersSection({ sheet, arg, go }: SectionProps) {
   const ctx = sheet.ctx;
-  const rows0 = useMemo(() => scoredLevels(ctx), [ctx]);
+  // Every level's outcome, read from the candles: only the record pages need it, not an open trade.
+  const onTrade = !!arg?.startsWith("trade:");
+  const rows0 = useMemo(() => (onTrade ? [] : scoredLevels(ctx)), [ctx, onTrade]);
   const fresh = useMemo(() => newTradeIds(sheet.data?.meta.feed as CallFeed | undefined, new Set<string>(sheet.data?.meta.dismissed?.keys ?? [])), [sheet.data]);
 
   if (arg?.startsWith("trade:")) {

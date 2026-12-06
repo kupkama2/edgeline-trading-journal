@@ -387,19 +387,26 @@ export interface SigilState {
 export async function sigilState(): Promise<SigilState> {
   const row = await sigilStore.latest();
   const latest = row ? parse<SigilSnapshot>(row.body) : null;
-  const prevRow = row ? await sigilStore.before(row.day) : null;
+  // Everything else at once: seven reads one after another was most of the page's wait.
+  const [prevRow, history, changeRows, assets, watchRaw, entryRaw] = await Promise.all([
+    row ? sigilStore.before(row.day) : Promise.resolve(null),
+    sigilStore.history(),
+    sigilStore.changes(),
+    sigilAssets(),
+    sigilStore.meta("watchlist"),
+    sigilStore.meta("entry"),
+  ]);
   const prev = prevRow ? parse<SigilSnapshot>(prevRow.body) : null;
-  const history = await sigilStore.history();
   // With no earlier snapshot kept, the day before in the value history still says what it was worth.
   const before = row ? history.filter((h) => h.date < row.day).slice(-1)[0] : undefined;
   return {
     latest: latest && row ? { ...latest, day: row.day } : null,
     previous: prev && prevRow ? { day: prevRow.day, valueUsd: prev.portfolioValueUsd } : before ? { day: before.date, valueUsd: before.valueUsd } : null,
     history,
-    changes: (await sigilStore.changes()).map((b) => parse<SigilChange>(b)).filter((c): c is SigilChange => !!c),
-    assets: await sigilAssets(),
-    watchlist: parse<Record<string, unknown>>(await sigilStore.meta("watchlist")),
-    entryUsd: parse<{ valueUsd: number }>(await sigilStore.meta("entry"))?.valueUsd ?? null,
+    changes: changeRows.map((b) => parse<SigilChange>(b)).filter((c): c is SigilChange => !!c),
+    assets,
+    watchlist: parse<Record<string, unknown>>(watchRaw),
+    entryUsd: parse<{ valueUsd: number }>(entryRaw)?.valueUsd ?? null,
     enrich: sigilEnrichStatus(),
     lists: { segments: SIGIL_SEGMENTS, ecos: SIGIL_ECOS, kinds: SIGIL_KINDS },
   };
@@ -460,6 +467,11 @@ export function registerSigilRoutes(app: Express): void {
 
   app.get("/api/sigil", async (_req: Request, res: Response) => {
     res.json(await sigilState());
+  });
+
+  /** The day of the latest export alone: what the home page asks, without the whole record. */
+  app.get("/api/sigil/latest-day", async (_req: Request, res: Response) => {
+    res.json({ day: await sigilStore.latestDay() });
   });
 
   app.post("/api/sigil/upload", async (req: Request, res: Response) => {

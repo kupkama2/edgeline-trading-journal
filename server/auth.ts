@@ -209,6 +209,41 @@ async function resolveAccount(profile: {
   return user;
 }
 
+
+/**
+ * The session store with the last half minute of reads kept in memory. Each page load makes ten or more API calls,
+ * and every one read its session from Postgres; a session only changes when this server writes or destroys it,
+ * and both of those go through here and drop the kept copy. Half a minute bounds how long a row removed from the
+ * table by hand would still be honoured.
+ */
+const SESSION_KEEP_MS = 30_000;
+function cachedStore<S extends session.Store>(store: S): S {
+  const kept = new Map<string, { at: number; sess: session.SessionData | null }>();
+  const get = store.get.bind(store);
+  const set = store.set.bind(store);
+  const destroy = store.destroy.bind(store);
+  store.get = (sid, cb) => {
+    const k = kept.get(sid);
+    if (k && Date.now() - k.at < SESSION_KEEP_MS) return cb(null, k.sess ? structuredClone(k.sess) : k.sess);
+    get(sid, (err, sess) => {
+      if (!err) {
+        if (kept.size > 5000) kept.clear();
+        kept.set(sid, { at: Date.now(), sess: sess ? structuredClone(sess) : null });
+      }
+      cb(err, sess);
+    });
+  };
+  store.set = (sid, sess, cb) => {
+    kept.delete(sid);
+    set(sid, sess, cb);
+  };
+  store.destroy = (sid, cb) => {
+    kept.delete(sid);
+    destroy(sid, cb);
+  };
+  return store;
+}
+
 export function setupAuth(app: Express) {
   const misconfigured = authConfigError(process.env);
   if (misconfigured) throw new Error(`[auth] ${misconfigured}`);
@@ -224,7 +259,7 @@ export function setupAuth(app: Express) {
     secret: process.env.SESSION_SECRET || randomBytes(32).toString("hex"),
     resave: false,
     saveUninitialized: false,
-    store: new PgStore({
+    store: cachedStore(new PgStore({
       conString: process.env.DATABASE_URL,
       tableName: "user_sessions",
       createTableIfMissing: true,
@@ -236,7 +271,7 @@ export function setupAuth(app: Express) {
        * sign-in either way.
        */
       disableTouch: true,
-    }),
+    })),
     cookie: {
       httpOnly: true,
       sameSite: "lax", // must survive the redirect back from Google

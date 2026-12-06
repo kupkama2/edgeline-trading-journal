@@ -1097,7 +1097,19 @@ export async function trackedAccountsEverywhere(): Promise<AccountSettings[]> {
   return copies(memo.tracked);
 }
 
+/** Who has a terminal trade on: asked by the watch every pass, so the answer is kept for a minute. */
+let terminalUsersKept: { at: number; ids: number[] } | null = null;
 export async function terminalUsers(): Promise<number[]> {
+  if (terminalUsersKept && Date.now() - terminalUsersKept.at < 60_000) return terminalUsersKept.ids;
+  const ids = await terminalUsersNow();
+  terminalUsersKept = { at: Date.now(), ids };
+  return ids;
+}
+/** A new terminal trade is seen by the next pass, not a minute later. */
+export function forgetTerminalUsers(): void {
+  terminalUsersKept = null;
+}
+async function terminalUsersNow(): Promise<number[]> {
   const rows = await db
     .selectDistinct({ userId: trades.userId })
     .from(trades)
@@ -1480,8 +1492,16 @@ export const sigilStore = {
     const rows = await sql<{ body: string }[]>`SELECT body FROM sigil_changes WHERE day = ${day}`;
     return rows[0]?.body ?? null;
   },
-  async changes(): Promise<string[]> {
-    const rows = await sql<{ body: string }[]>`SELECT body FROM sigil_changes ORDER BY day DESC`;
+  /** The day of the latest snapshot alone, without its body. */
+  async latestDay(): Promise<string | null> {
+    const rows = await sql<{ day: string }[]>`SELECT day FROM sigil_snapshots ORDER BY day DESC LIMIT 1`;
+    return rows[0]?.day ?? null;
+  },
+  /** The changes, newest first; from `since` (a day, inclusive) on when given. */
+  async changes(since?: string): Promise<string[]> {
+    const rows = since
+      ? await sql<{ body: string }[]>`SELECT body FROM sigil_changes WHERE day >= ${since} ORDER BY day DESC`
+      : await sql<{ body: string }[]>`SELECT body FROM sigil_changes ORDER BY day DESC`;
     return rows.map((r) => r.body);
   },
   async putHistory(day: string, value: number, count: number): Promise<void> {
@@ -1964,6 +1984,11 @@ export interface IStorage {
   tradeByExternalId(externalId: string): Promise<TradeWithTags | undefined>;
 
   listTradeImages(tradeId: number): Promise<TradeImage[]>;
+  /** A trade's screenshots without their bytes: what the gallery lists before it loads each one. */
+  listTradeImageRefs(tradeId: number): Promise<Omit<TradeImage, "data">[]>;
+  /** One screenshot's stored data, when the trade is this account's. */
+  tradeImageData(id: number): Promise<string | null>;
+  countTradeImages(tradeId: number): Promise<number>;
   imageUsage(): Promise<{ images: number; bytes: number }>;
   addTradeImage(tradeId: number, kind: string, data: string): Promise<TradeImage | undefined>;
   deleteTradeImage(id: number): Promise<void>;
@@ -2258,6 +2283,7 @@ export class DatabaseStorage implements IStorage {
     // Every writer comes through here — the form, an import, a sync — so the
     // 1R default is applied once, here, for all of them.
     const withTarget = { ...(t as any), ...targetFields(t as any), ...noteFields(t as any) };
+    if (withTarget.terminal) forgetTerminalUsers();
     // A finished trade logged with its note has been gone over in the logging.
     if (withTarget.status === "closed" && String(withTarget.notes ?? "").trim() && !withTarget.reviewedAt) withTarget.reviewedAt = new Date().toISOString();
     const [row] = await db
@@ -2560,6 +2586,11 @@ export class DatabaseStorage implements IStorage {
 
   /** Every trade the terminal sent and is still responsible for reading back. */
   /** The trades the terminal or the tracker has a hand in: with `openOnly`, those still on or waiting to fill. */
+  /** The terminal trades on now, status "open" alone: what the tracker reads every pass, from the open-trades index. */
+  async listTerminalOpen(): Promise<TradeWithTags[]> {
+    return this.tradesWhere(and(this.owns(trades), eq(trades.status, "open"), isNotNull(trades.terminal), ne(trades.terminal, "")));
+  }
+
   async listTerminalTrades(openOnly = false): Promise<TradeWithTags[]> {
     // A ref, not an empty string: a trade logged by hand carries "" there, and is nobody's errand.
     const base = and(this.owns(trades), isNotNull(trades.terminal), ne(trades.terminal, ""), ne(trades.status, "cancelled"));
@@ -2645,6 +2676,25 @@ export class DatabaseStorage implements IStorage {
       .from(tradeImages)
       .where(eq(tradeImages.tradeId, tradeId))
       .orderBy(tradeImages.id);
+  }
+
+  async listTradeImageRefs(tradeId: number): Promise<Omit<TradeImage, "data">[]> {
+    if (!(await this.ownsTrade(tradeId))) return [];
+    return db
+      .select({ id: tradeImages.id, tradeId: tradeImages.tradeId, kind: tradeImages.kind, createdAt: tradeImages.createdAt })
+      .from(tradeImages)
+      .where(eq(tradeImages.tradeId, tradeId))
+      .orderBy(tradeImages.id);
+  }
+
+  async tradeImageData(id: number): Promise<string | null> {
+    const [img] = await db.select({ tradeId: tradeImages.tradeId, data: tradeImages.data }).from(tradeImages).where(eq(tradeImages.id, id));
+    if (!img || !(await this.ownsTrade(img.tradeId))) return null;
+    return img.data;
+  }
+
+  async countTradeImages(tradeId: number): Promise<number> {
+    return this.imageCountFor(tradeId);
   }
 
   async addTradeImage(
