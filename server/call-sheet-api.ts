@@ -20,7 +20,7 @@ import { adminOnly } from "./admin";
 import { callSheetGen, callSheetStore } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
-import { lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
+import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask } from "./call-sheet-refresh";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
@@ -62,7 +62,35 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
     out.push({ collection: w.collection, id: w.id, op: w.op, version: await callSheetStore.set(w.collection, w.id, body, now) });
   }
   if (out.length) tellPage(writes.some((w) => w.collection === "candles"));
+  void fetchNewSymbols(writes);
   return out;
+}
+
+/**
+ * A trade on a symbol with no candles yet gets them now, not at the next price run up to ten minutes later:
+ * a trade copied in and opened straight away showed "no price feed" for a coin that has one.
+ */
+const fetching = new Set<string>();
+async function fetchNewSymbols(writes: CallWrite[]): Promise<void> {
+  // Off where prices are off, and in the test runs, which have no venues to ask.
+  if (!callSheetPricesEnabled() || process.env.VITEST) return;
+  const symbols = new Set<string>();
+  for (const w of writes) {
+    if (w.collection !== "trades" || w.op === "delete") continue;
+    const k = typeof w.data?.instrument === "string" ? w.data.instrument.trim().toUpperCase() : "";
+    if (/^[A-Z0-9]{1,12}$/.test(k) && !fetching.has(k)) symbols.add(k);
+  }
+  let got = false;
+  for (const k of Array.from(symbols)) {
+    fetching.add(k);
+    try {
+      if (await callSheetStore.get("candles", k)) continue;
+      got = !!(await refreshSymbol(k, "15m").catch(() => ({ doc: null }))).doc || got;
+    } finally {
+      fetching.delete(k);
+    }
+  }
+  if (got) tellPage(true);
 }
 
 /**
@@ -137,11 +165,13 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 const META_OUT = ["pinegen", "pinepost", "tools", "rsWatchlist", "artifactSync"];
 let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
 let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
+let sheetBuildingGen = 0;
 /** The page's documents as one JSON fragment, rebuilt only when a write moved the number. Two asks at once share one build. */
 async function sheetDocs(): Promise<{ gen: number; json: string; copy: Record<string, unknown> }> {
   const gen = callSheetGen.docs;
   if (sheetBuilt?.gen === gen) return sheetBuilt;
-  if (sheetBuilding) return sheetBuilding;
+  if (sheetBuilding && sheetBuildingGen === gen) return sheetBuilding;
+  sheetBuildingGen = gen;
   sheetBuilding = (async () => {
     const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
     const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
@@ -166,14 +196,14 @@ async function sheetDocs(): Promise<{ gen: number; json: string; copy: Record<st
 
 let candlesBuilt: { gen: number; json: string } | null = null;
 /** Every symbol's quarter-hour candles as one JSON object, rebuilt only when the candles changed. */
-async function candlesJson(): Promise<string> {
+async function candlesJson(): Promise<{ gen: number; json: string }> {
   const gen = callSheetGen.candles;
-  if (candlesBuilt?.gen === gen) return candlesBuilt.json;
+  if (candlesBuilt?.gen === gen) return candlesBuilt;
   const out: Record<string, unknown> = {};
   (await callSheetStore.list("candles")).filter((d) => !d.id.includes("@")).forEach((d) => (out[d.id] = parse(d.body)));
-  const json = JSON.stringify(out);
-  if (callSheetGen.candles === gen) candlesBuilt = { gen, json };
-  return json;
+  const built = { gen, json: JSON.stringify(out) };
+  if (callSheetGen.candles === gen) candlesBuilt = built;
+  return built;
 }
 
 /** The page's door: the owner's, behind the wall. */
@@ -185,11 +215,12 @@ export function registerCallSheetRoutes(app: Express): void {
     // The documents are built into one string once per change, and an unchanged sheet is answered with a 304
     // before the database is asked: only the price run's status and the copy's clock are added fresh.
     const copyNow = copyStatus();
-    const tag = `W/"cs-${callSheetGen.docs}-${lastPriceRun?.at ?? 0}-${copyNow.lastFiredAt ?? 0}"`;
-    res.setHeader("ETag", tag);
+    const tagOf = (gen: number) => `W/"cs-${gen}-${lastPriceRun?.at ?? 0}-${copyNow.lastFiredAt ?? 0}"`;
     res.setHeader("Cache-Control", "private, no-cache");
-    if (req.headers["if-none-match"] === tag) return res.status(304).end();
+    if (req.headers["if-none-match"] === tagOf(callSheetGen.docs)) return res.status(304).end();
     const docs = await sheetDocs();
+    // The tag names the state actually sent: a build that began before a write is not passed off as the newer one.
+    res.setHeader("ETag", tagOf(docs.gen));
     const copy = { ...copyNow, ...docs.copy };
     res.type("application/json").send(`{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
   });
@@ -199,7 +230,7 @@ export function registerCallSheetRoutes(app: Express): void {
     const symbol = req.query.symbol == null ? null : String(req.query.symbol).toUpperCase();
     const tf = String(req.query.tf ?? "15m");
     if (symbol) {
-      if (!/^[A-Z0-9]{2,12}$/.test(symbol) || !["5m", "15m", "1h", "1d"].includes(tf)) return res.status(400).json({ message: "Which symbol, at 5m, 15m, 1h or 1d?" });
+      if (!/^[A-Z0-9]{1,12}$/.test(symbol) || !["5m", "15m", "1h", "1d"].includes(tf)) return res.status(400).json({ message: "Which symbol, at 5m, 15m, 1h or 1d?" });
       const id = tf === "15m" ? symbol : `${symbol}@${tf}`;
       const have = await callSheetStore.get("candles", id);
       const doc = have ? (parse(have.body) as { fetchedAt?: number }) : null;
@@ -209,11 +240,12 @@ export function registerCallSheetRoutes(app: Express): void {
       const r = await refreshSymbol(symbol, tf as "5m" | "15m" | "1h" | "1d").catch((err) => ({ doc: null, error: String(err?.message ?? err).slice(0, 200) }));
       return res.json({ symbol, tf, candles: r.doc ?? doc, error: r.doc ? null : r.error });
     }
-    const tag = `W/"cc-${callSheetGen.candles}-${lastPriceRun?.at ?? 0}"`;
-    res.setHeader("ETag", tag);
+    const tagOf = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
     res.setHeader("Cache-Control", "private, no-cache");
-    if (req.headers["if-none-match"] === tag) return res.status(304).end();
-    res.type("application/json").send(`{"candles":${await candlesJson()},"prices":${JSON.stringify(lastPriceRun)}}`);
+    if (req.headers["if-none-match"] === tagOf(callSheetGen.candles)) return res.status(304).end();
+    const built = await candlesJson();
+    res.setHeader("ETag", tagOf(built.gen));
+    res.type("application/json").send(`{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`);
   });
 
   /** Read the prices now. Answered when the run is done. */

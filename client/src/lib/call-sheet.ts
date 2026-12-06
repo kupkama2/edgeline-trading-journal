@@ -50,11 +50,10 @@ const knowGen = (g: unknown) => {
  * as an event too). A price run refetches the quarter-hour candles alone: the other timeframes keep their own clock.
  */
 export const invalidateCallSheet = (withPrices = true, gen?: number) => {
-  if (withPrices) {
-    void queryClient.invalidateQueries({ queryKey: CANDLES, exact: true });
-    return;
-  }
-  if (typeof gen === "number" && gen <= knownGen) return;
+  if (withPrices) void queryClient.invalidateQueries({ queryKey: CANDLES, exact: true });
+  // A burst of writes is one word: a trade and its first prices can arrive as a price word, so the
+  // documents are read again whenever the server is past what the page holds, whatever the word.
+  if (typeof gen === "number" ? gen <= knownGen : withPrices) return;
   void queryClient.invalidateQueries({ queryKey: SHEET, exact: true });
 };
 
@@ -193,7 +192,7 @@ export const setCoachRole = (meta: Record<string, any> | undefined, id: string, 
 };
 
 /** One symbol at another timeframe, read when a chart asks for it. */
-export const useCallCandles = (symbol: string | null, tf: "5m" | "1h" | "1d" | null) =>
+export const useCallCandles = (symbol: string | null, tf: "5m" | "15m" | "1h" | "1d" | null) =>
   useQuery<{ candles: CandleDoc | null; error: string | null }>({
     queryKey: ["/api/call-sheet/candles", symbol, tf],
     queryFn: async () => (await apiRequest("GET", `/api/call-sheet/candles?symbol=${encodeURIComponent(symbol as string)}&tf=${tf}`)).json(),

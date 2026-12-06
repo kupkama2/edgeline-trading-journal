@@ -76,16 +76,16 @@ export function useLiveUpdates(): void {
     es.addEventListener("settings", settings);
     es.addEventListener("screener", invalidateScreener);
     es.addEventListener("sigil", invalidateFollowed);
-    es.addEventListener("callsheet", (e) => {
-      let gen: number | undefined;
+    const genOf = (e: Event): number | undefined => {
       try {
-        gen = JSON.parse((e as MessageEvent).data)?.gen;
+        const g = JSON.parse((e as MessageEvent).data)?.gen;
+        return typeof g === "number" ? g : undefined;
       } catch {
-        /* an older server: refetch */
+        return undefined;
       }
-      invalidateCallSheet(false, gen);
-    });
-    es.addEventListener("callsheetprices", () => invalidateCallSheet(true));
+    };
+    es.addEventListener("callsheet", (e) => invalidateCallSheet(false, genOf(e)));
+    es.addEventListener("callsheetprices", (e) => invalidateCallSheet(true, genOf(e)));
     return () => es.close();
   }, []);
 }
