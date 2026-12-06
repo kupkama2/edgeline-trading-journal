@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
-import { livePnl, rAt, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { livePnl, postedAtSec, rAt, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
@@ -482,7 +482,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <button type="button" onClick={() => open(t)} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
           {head(t)}
         </button>
-        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} />
+        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} />
         {bar(t)}
       </article>
     );

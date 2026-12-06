@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { blendedR, coachStopOf, fillPatch, fmtDuration, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, rAt, tradeExcursion, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { blendedR, coachStopOf, fillPatch, fmtDuration, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, tradeExcursion, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -453,6 +453,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   };
   // Partials on the chart, at the candle they were taken in.
   const partialMarks = useMemo(() => partials.map((x, i) => ({ time: Math.floor(Date.parse(x.at) / 1000), color: upColor(), text: `${x.label || `TP${i + 1}`} ${x.pct}%`, from: "above" as const })), [partials]);
+  // A dot at the minute the post went up, to see what price did after it.
+  const posted = postedAtSec(t);
+  const marks = useMemo(() => [...(posted != null ? [{ time: posted, color: "#b2b5be", text: "posted" }] : []), ...partialMarks], [posted, partialMarks]);
   const setOwn = (which: string, price: number | null) => {
     setSaveErr(null);
     saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."));
@@ -569,13 +572,18 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             Price reached the target at {when(ex.tgtHit * 1000)}. This stays {stLbl} until the trader reports it or you mark it.
           </p>
         ) : null}
+        {note && (
+          <p className="border-l-2 border-border pl-3 text-sm leading-relaxed" data-testid="text-trade-note">
+            {note}
+          </p>
+        )}
         {k && (
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <CallChart
               symbol={k}
               candles={candles}
               levels={levels}
-              marks={partialMarks}
+              marks={marks}
               height={560}
               from={Math.floor(t0 / 1000)}
               testId="chart-coach-trade"
@@ -682,7 +690,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             Excursions are measured on {tfLabel(ex.tf)} bars from {approx ? "the approximate " : ""}open time, so a bar that straddles the entry can include a move from before it. Prices are the exchange feed, which can differ from the trader's perp price.
           </p>
         )}
-        {note && <p className="text-sm leading-relaxed">{note}</p>}
       </Card>
       {found && (
         <Card className="space-y-2 p-4" data-testid="card-trade-call">
