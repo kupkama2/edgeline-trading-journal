@@ -21,6 +21,18 @@ describe("a trade played again on the candles", () => {
     // A stop half as wide is touched exactly by the dip: it counts as stopped. Wider stops win less per trade.
     expect(f.w).toEqual([-1, 4, 3, 2, 1.5]);
     expect(f.w).toHaveLength(STOP_WIDTHS.length);
+    // It never came back to the entry after +1R: a breakeven stop changes nothing.
+    expect(f.be).toEqual([3, 3, 3]);
+  });
+  it("moves the stop to the entry once price has reached the mark", () => {
+    // Up 1.5R, back through the entry, then on to the target.
+    const back = replayTrade(long, [...day, ...bars(0, [[103.2, 100.5], [102, 99.8], [106.5, 101]])], BAR)!;
+    expect(back).toMatchObject({ how: "target", held: 3 });
+    expect(back.be).toEqual([0, 0, 3]);
+    // Up 1R and then to the stop: the breakeven stop saves the loss.
+    const round = replayTrade(long, [...day, ...bars(0, [[102.1, 100.5], [101, 97.5], [99, 97]])], BAR)!;
+    expect(round).toMatchObject({ how: "stop", held: -1 });
+    expect(round.be).toEqual([0, -1, -1]);
   });
   it("counts a bar that touches both as the stop, and sees the target reached afterwards", () => {
     const f = replayTrade(long, [...day, ...bars(0, [[100.5, 99.5], [106.2, 97.9], [107, 101], [106, 104]])], BAR)!;
@@ -39,7 +51,7 @@ describe("a trade played again on the candles", () => {
     const f = replayTrade(long, [...day, ...bars(0, [[101, 99], [103, 100], [106.5, 102]])], BAR)!;
     expect(parseReplay(JSON.stringify(f))).toEqual(f);
     expect(parseReplay(JSON.stringify({ ...f, v: 0 }))).toBeNull();
-    expect(parseReplay('{"v":1,"none":"2026-03-10"}')).toBeNull();
+    expect(parseReplay('{"v":2,"none":"2026-03-10"}')).toBeNull();
   });
 });
 

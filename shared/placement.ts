@@ -10,9 +10,12 @@
  */
 import type { Candle } from "./binance";
 
-export const REPLAY_VERSION = 1;
+export const REPLAY_VERSION = 2;
 /** Stop distances tried, as multiples of the trade's own. */
 export const STOP_WIDTHS = [0.5, 0.75, 1, 1.5, 2] as const;
+
+/** Reaches, in R, at which the stop is tried moved to the entry. */
+export const BREAKEVEN_AT = [1, 1.5, 2] as const;
 
 export interface ReplayFacts {
   v: number;
@@ -31,6 +34,8 @@ export interface ReplayFacts {
   mins: number;
   /** The result at each stop width, same entry, target price and money risked: in the order of STOP_WIDTHS. */
   w: number[];
+  /** The result with the stop moved to the entry once price had reached each of BREAKEVEN_AT. */
+  be: number[];
   /** After a stop-out: the best reach in what the window had left, in R. Null when not stopped. */
   after: number | null;
   /** How far price had run the trade's way over the day before the entry, in percent. */
@@ -97,6 +102,16 @@ export function replayTrade(t: ReplayTrade, candles: Candle[], barSec: number): 
     }
     return Math.max(-1, last / x);
   });
+  // The stop goes to the entry from the bar after the one that reached the mark: inside a bar the order is unknown.
+  const be = BREAKEVEN_AT.map((x) => {
+    let armed = false;
+    for (const k of c) {
+      if (adv(k) >= (armed ? 0 : 1)) return armed ? 0 : -1;
+      if (fav(k) >= T) return T;
+      if (fav(k) >= x) armed = true;
+    }
+    return Math.max(armed ? 0 : -1, last);
+  });
   let after: number | null = null;
   if (how === "stop") {
     after = 0;
@@ -128,6 +143,7 @@ export function replayTrade(t: ReplayTrade, candles: Candle[], barSec: number): 
     mae: r3(mae),
     mins: Math.round(((c[end].t - t0) / 60_000) * 10) / 10,
     w: w.map(r3),
+    be: be.map(r3),
     after: after == null ? null : r3(after),
     run24: run24 == null ? null : r3(run24),
     pos: pos == null ? null : r3(pos),
@@ -139,7 +155,7 @@ export function parseReplay(raw: unknown): ReplayFacts | null {
   if (typeof raw !== "string" || !raw) return null;
   try {
     const f = JSON.parse(raw) as ReplayFacts;
-    return f && f.v === REPLAY_VERSION && Array.isArray(f.w) && f.w.length === STOP_WIDTHS.length ? f : null;
+    return f && f.v === REPLAY_VERSION && Array.isArray(f.w) && f.w.length === STOP_WIDTHS.length && Array.isArray(f.be) && f.be.length === BREAKEVEN_AT.length ? f : null;
   } catch {
     return null;
   }
@@ -187,6 +203,8 @@ export interface Placement {
   held: number;
   /** The total at each stop width, in the order of STOP_WIDTHS. */
   widths: number[];
+  /** The total with the stop moved to the entry at each of BREAKEVEN_AT. */
+  breakeven: number[];
   stops: { n: number; neverWorked: number; within1h: number; reachedTarget: number; savedBy15: number; savedBy2: number };
   /** Winners' worst dip before the target: the median, and how many stayed inside half the stop. */
   winners: { n: number; medianDip: number | null; insideHalf: number };
@@ -219,6 +237,7 @@ export function placement(rows: (Replayed & { short?: boolean })[]): Placement |
     actual: rows.reduce((a, r) => a + r.actual, 0),
     held: rows.reduce((a, r) => a + r.f.held, 0),
     widths: STOP_WIDTHS.map((_, i) => rows.reduce((a, r) => a + r.f.w[i], 0)),
+    breakeven: BREAKEVEN_AT.map((_, i) => rows.reduce((a, r) => a + r.f.be[i], 0)),
     stops: {
       n: st.length,
       neverWorked: st.filter((r) => r.f.mfe < 0.25).length,

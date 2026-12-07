@@ -3,7 +3,7 @@ import { Card } from "@/components/ui/card";
 import { apiRequest } from "@/lib/queryClient";
 import { invalidateTrades } from "@/lib/data";
 import { closedTrades, computeMetrics, fmtR } from "@shared/metrics";
-import { STOP_WIDTHS, parseReplay, placement, type Bucket } from "@shared/placement";
+import { BREAKEVEN_AT, STOP_WIDTHS, parseReplay, placement, type Bucket } from "@shared/placement";
 import type { TradeWithTags } from "@shared/schema";
 
 const tone = (x: number) => (x > 0.05 ? "text-gain" : x < -0.05 ? "text-loss" : "text-muted-foreground");
@@ -117,6 +117,27 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
                   <div className="text-[11px] text-muted-foreground">{w === 1 ? "yours" : `${w}×`}</div>
                   <div className="text-sm font-semibold">
                     <R v={p.widths[i]} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground" title="The plan, with the stop moved to the entry once price had run this far.">
+              Breakeven stop
+            </p>
+            <div className="grid grid-cols-4 gap-1.5 text-center">
+              <div className="rounded-md bg-secondary px-1 py-1.5" data-testid="placement-be-none">
+                <div className="text-[11px] text-muted-foreground">never</div>
+                <div className="text-sm font-semibold">
+                  <R v={p.held} />
+                </div>
+              </div>
+              {BREAKEVEN_AT.map((x, i) => (
+                <div key={x} className="rounded-md bg-secondary/40 px-1 py-1.5" data-testid={`placement-be-${x}`}>
+                  <div className="text-[11px] text-muted-foreground">at +{x}R</div>
+                  <div className="text-sm font-semibold">
+                    <R v={p.breakeven[i]} />
                   </div>
                 </div>
               ))}
