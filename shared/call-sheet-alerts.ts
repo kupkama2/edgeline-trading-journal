@@ -5,7 +5,7 @@
  * key, so it is told once however often the sheet is read.
  */
 import { FEED_KIND, feedKey, feedMs, newsItems, type Feed } from "./call-sheet-desk";
-import { isInferred, tradeDir } from "./call-sheet-trades";
+import { isInferred, tradeDir, tradeTime } from "./call-sheet-trades";
 import { coachName, fmtCallPrice, hasT1, isHidden, isT1, isUntracked, lastPrice, type CallCtx, type CoachTrade } from "./call-sheet-view";
 
 export interface CallAlert {
@@ -60,4 +60,22 @@ export function crossingAlerts(ctx: CallCtx): CallAlert[] {
     });
   }
   return out;
+}
+
+/**
+ * Trades that appeared in the last hours, open or waiting for a fill, whichever way they came in: written with a
+ * feed line by the hourly scan, or straight from Discord by the intake, which writes none. The key is the one the
+ * feed line for the same trade has, so a trade that has both is told once.
+ */
+export function openedAlerts(ctx: CallCtx): CallAlert[] {
+  const t1 = hasT1(ctx);
+  return ctx.trades
+    .filter((t) => (t.status === "open" || t.status === "planned") && ctx.now - tradeTime(t) <= FRESH_MS)
+    .filter((t) => !isHidden(ctx, t.source) && !isUntracked(ctx, t) && !(t1 && !isT1(ctx, t.source)))
+    .map((t) => ({
+      key: `feed|${["trade", "trade_open", t.id].join("|")}`,
+      title: `${coachName(ctx, t.source)} · ${t.instrument} ${t.side ?? ""} · ${t.status === "planned" ? "limit placed" : "new trade"}`.replace(/\s+/g, " "),
+      body: isNum(t.entry) ? `Entry ${fmtCallPrice(t.entry, t.instrument)}${isNum(t.stop) ? ` · stop ${fmtCallPrice(t.stop, t.instrument)}` : ""}${isNum(t.target) ? ` · target ${fmtCallPrice(t.target, t.instrument)}` : ""}` : "",
+      to: `traders/trade:${t.id}`,
+    }));
 }

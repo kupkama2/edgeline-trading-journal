@@ -148,3 +148,16 @@ describe("a limit not yet filled", () => {
     expect(ex).toMatchObject({ adv: 1, fav: 3 });
   });
 });
+
+describe("a new trade", () => {
+  it("is told once whether it came with a feed line or not, and only while fresh", async () => {
+    const { openedAlerts, feedAlerts } = await import("@shared/call-sheet-alerts");
+    const fresh = trade({ openedAt: new Date(NOW - 600_000).toISOString() });
+    const old = trade({ id: "t9", openedAt: new Date(NOW - 2 * 86400_000).toISOString() });
+    const out = openedAlerts(ctxOf([fresh, old], {}));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ title: "One · AAA long · new trade", body: "Entry 100 · stop 95 · target 110", to: "traders/trade:t1" });
+    const line = feedAlerts({ items: [{ at: fresh.openedAt as string, kind: "trade_open", source: "c-one", instrument: "AAA", tradeId: "t1", text: "long" }] }, ctxOf([], {}), new Set());
+    expect(line[0].key).toBe(out[0].key);
+  });
+});
