@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -466,7 +466,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const partialMarks = useMemo(() => partials.map((x, i) => ({ time: Math.floor(Date.parse(x.at) / 1000), color: upColor(), text: `${x.label || `TP${i + 1}`} ${x.pct}%`, from: "above" as const })), [partials]);
   // A dot at the minute the post went up, to see what price did after it.
   const posted = postedAtSec(t);
-  const marks = useMemo(() => [...(posted != null ? [{ time: posted, color: "#b2b5be", text: "posted" }] : []), ...partialMarks], [posted, partialMarks]);
+  const basicMarks = useMemo(() => [...(posted != null ? [{ time: posted, color: "#b2b5be", text: "posted" }] : []), ...partialMarks], [posted, partialMarks]);
   const setOwn = (which: string, price: number | null) => {
     setSaveErr(null);
     saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."));
@@ -475,6 +475,18 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const p = livePnl(t, ctx.candles);
   const blend = blendedR(t, p?.px ?? null);
   const ex = tradeExcursion(t, ctx.candles, ctx.now);
+  // Where price crossed the stop or the target, and when the trade was closed: on the chart, at the candle.
+  const closedSec = !open && t.status !== "planned" && typeof t.closedAt === "string" && Number.isFinite(Date.parse(t.closedAt)) ? Math.floor(Date.parse(t.closedAt) / 1000) : null;
+  const marks = useMemo(
+    () => [
+      ...basicMarks,
+      ...(ex?.stopHit ? [{ time: ex.stopHit, color: downColor(), text: "stop hit" }] : []),
+      ...(ex?.tgtHit ? [{ time: ex.tgtHit, color: upColor(), text: "target hit", from: "above" as const }] : []),
+      // The close itself, unless it is the same candle as the cross.
+      ...(closedSec != null && Math.abs(closedSec - (ex?.stopHit ?? ex?.tgtHit ?? 0)) > (ex?.tf ?? 900) ? [{ time: closedSec, color: "#b2b5be", text: "closed" }] : []),
+    ],
+    [basicMarks, ex?.stopHit, ex?.tgtHit, ex?.tf, closedSec],
+  );
   const t0 = tradeStart(t);
   const t1 = open ? ctx.now : tradeTime(t);
   const note = typeof t.note === "string" ? t.note : "";
@@ -489,9 +501,15 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     if (num(t.entry)) out.push({ price: t.entry, title: "entry", color: coachColor(ctx, t.source), keep: true });
     // Where the stop started, faint, once it has been moved: the stop and target themselves are the draggable lines.
     if (stopMoved) out.push({ price: s0 as number, title: "initial stop", color: "#787b86", dotted: true });
+    // A finished trade has no lines to drag: its stop, target and exit are drawn as they ended.
+    if (!open && t.status !== "planned") {
+      if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true, keep: true });
+      if (num(t.target)) out.push({ price: t.target, title: "target", color: upColor(), dashed: true, keep: true });
+      if (num(t.exit) && t.exit !== t.stop && t.exit !== t.target) out.push({ price: t.exit, title: "exit", color: "#b2b5be", keep: true });
+    }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [t.entry, s0, stopMoved, t.source, ctx.sources]);
+  }, [t.entry, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
   const edit = useMemo(
     () =>
       open || t.status === "planned"
@@ -546,6 +564,16 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             {own.filledAt && (
               <button type="button" className={miniButton} onClick={() => saveCallDoc("trades", t.id, fillPatch(t, null), true).catch(() => setSaveErr("Couldn't save that. Try again."))} data-testid="button-trade-unfill" title={`You marked it filled ${when(Date.parse(own.filledAt))}`}>
                 Filled by you · undo
+              </button>
+            )}
+            {!open && t.status !== "planned" && (
+              <button type="button" className={miniButton} onClick={() => saveCallDoc("trades", t.id, runningPatch(t, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."))} data-testid="button-trade-running" title="You are still in it: track it as a running trade again">
+                Still running
+              </button>
+            )}
+            {typeof t.keptOpen === "string" && (
+              <button type="button" className={miniButton} onClick={() => saveCallDoc("trades", t.id, runningPatch(t, null), true).catch(() => setSaveErr("Couldn't save that. Try again."))} data-testid="button-trade-running-undo" title={`The sheet has it as ${TRADE_STATUS_WORD[t.keptOpen] ?? t.keptOpen}`}>
+                Kept running by you · undo
               </button>
             )}
             <CloseControl t={t} />

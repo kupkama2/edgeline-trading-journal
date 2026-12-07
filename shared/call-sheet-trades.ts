@@ -50,6 +50,8 @@ export interface OwnLevels {
   partials?: TradePartial[];
   /** What kind of position the reader says it is, over what the words suggest. */
   horizon?: Horizon;
+  /** The reader is still in a trade the sheet has as closed (a stop that price crossed but did not take them out): since when. */
+  running?: string;
 }
 export interface TradePartial {
   at: string;
@@ -63,6 +65,25 @@ export const ownOf = (t: CoachTrade): OwnLevels => (t.own && typeof t.own === "o
 const coachStopOf = (t: CoachTrade): number | null => (isNum(t.coachStop) ? t.coachStop : "coachStop" in t ? null : isNum(t.stop) ? t.stop : null);
 const coachTargetOf = (t: CoachTrade): number | null => (isNum(t.coachTarget) ? t.coachTarget : "coachTarget" in t ? null : isNum(t.target) ? t.target : null);
 
+const DONE = ["win", "loss", "be", "closed"];
+/**
+ * Closed on the sheet, but the reader says they are still in it. Holds until a close newer than their word:
+ * a result the coach reports afterwards, or their own.
+ */
+const stillRunning = (t: CoachTrade): boolean => {
+  const at = Date.parse(ownOf(t).running ?? "");
+  if (!Number.isFinite(at) || !DONE.includes(t.status)) return false;
+  const closed = Date.parse(typeof t.closedAt === "string" ? t.closedAt : "");
+  return !(closed > at);
+};
+/** What to save when the reader keeps a closed trade running, or takes that back with `at` null. */
+export function runningPatch(t: CoachTrade, at: string | null): { own: OwnLevels } {
+  const own = { ...ownOf(t) };
+  if (at) own.running = at;
+  else delete own.running;
+  return { own };
+}
+
 /**
  * The trade as the page reads it: the reader's stop and target, when they set one, in place of the coach's, and
  * the first stop kept as `stopInitial`. The coach's numbers stay on as `coachStop` and `coachTarget`.
@@ -70,7 +91,8 @@ const coachTargetOf = (t: CoachTrade): number | null => (isNum(t.coachTarget) ? 
 export function withOwn(t0: CoachTrade): CoachTrade {
   const own = ownOf(t0);
   // A limit the reader filled by hand runs from then, whatever the coach's copy still says.
-  const t = own.filledAt && t0.status === "planned" ? { ...t0, status: "open", openedAt: own.filledAt, filledBy: "you" } : t0;
+  const filled = own.filledAt && t0.status === "planned" ? { ...t0, status: "open", openedAt: own.filledAt, filledBy: "you" } : t0;
+  const t = stillRunning(filled) ? { ...filled, status: "open", keptOpen: filled.status, r: undefined, closedAt: undefined, exit: undefined } : filled;
   if (!isNum(own.stop) && !isNum(own.target)) return t;
   const coachStop = isNum(t.stop) ? t.stop : null;
   const coachTarget = isNum(t.target) ? t.target : null;
