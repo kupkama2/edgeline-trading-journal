@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
@@ -28,6 +28,12 @@ export interface CallPage {
   markSeen: () => void;
   /** Trades the latest check brought. */
   newTrades: ReadonlySet<string>;
+  /** The feed line being gone through, one after another; null when not. */
+  walk: FeedItem | null;
+  setWalk: (i: FeedItem | null) => void;
+  /** Lines skipped in this pass: left in the list, not offered again until the pass ends. */
+  skipped: ReadonlySet<string>;
+  skip: (key: string) => void;
 }
 
 // When the reader last cleared the list. A new name: the old one was also written by merely having the page open.
@@ -58,7 +64,11 @@ export function useCallPage(sheet: CallSheet): CallPage {
   const day = picked && days.includes(picked) ? picked : (days[0] ?? "");
   const feed = (sheet.data?.meta.feed as Feed | undefined) ?? null;
   const keys = sheet.data?.meta.dismissed?.keys as string[] | undefined;
-  const dismissed = useMemo(() => new Set<string>(keys ?? []), [keys]);
+  // Dismissed here and not yet back from the server: counted at once, so one after another never loses the one before.
+  const [local, setLocal] = useState<string[]>([]);
+  const dismissed = useMemo(() => new Set<string>([...(keys ?? []), ...local]), [keys, local]);
+  const [walk, setWalkItem] = useState<FeedItem | null>(null);
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
   const newTrades = useMemo(() => newTradeIds(feed, dismissed), [feed, dismissed]);
   return {
     day,
@@ -71,6 +81,7 @@ export function useCallPage(sheet: CallSheet): CallPage {
     dismissed,
     dismiss: (more) => {
       const next = Array.from(new Set([...Array.from(dismissed), ...more])).slice(-200);
+      setLocal((l) => [...l, ...more].slice(-200));
       void saveCallDoc("meta", "dismissed", { keys: next }).catch(() => undefined);
     },
     seenAt,
@@ -80,7 +91,79 @@ export function useCallPage(sheet: CallSheet): CallPage {
       setSeenAt(now);
     },
     newTrades,
+    walk,
+    setWalk: (i) => {
+      setWalkItem(i);
+      if (!i) setSkipped(new Set());
+    },
+    skipped,
+    skip: (key) => setSkipped((x) => new Set([...Array.from(x), key])),
   };
+}
+
+/**
+ * Going through what is new, one line after another: a bar at the foot of the screen, over whatever the line
+ * opened. Enter marks the line done (it leaves the list) and opens the next; the right arrow leaves it for later.
+ */
+export function WalkBar({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
+  const { ctx } = sheet;
+  const cur = page.walk;
+  const left = useMemo(() => {
+    const n = newsItems(page.feed, ctx, page.seenAt, page.dismissed);
+    return [...n.main, ...n.rest].filter((i) => !page.skipped.has(feedKey(i)));
+  }, [page.feed, ctx, page.seenAt, page.dismissed, page.skipped]);
+  const show = (i: FeedItem | null) => {
+    page.setWalk(i);
+    const trade = i && isTradeLine(i) ? feedContext(ctx, i).trade : null;
+    if (trade) go("traders", `trade:${trade.id}`);
+    else go("desk");
+  };
+  const move = (done: boolean) => {
+    if (!cur) return;
+    const key = feedKey(cur);
+    if (done) page.dismiss([key]);
+    else page.skip(key);
+    show(left.find((i) => feedKey(i) !== key) ?? null);
+  };
+  const moveRef = useRef(move);
+  moveRef.current = move;
+  useEffect(() => {
+    if (!cur) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable))) return;
+      if (e.key !== "Enter" && e.key !== "ArrowRight") return;
+      // Before a focused button takes the Enter as a click.
+      e.preventDefault();
+      e.stopPropagation();
+      moveRef.current(e.key === "Enter");
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [cur]);
+  if (!cur) return null;
+  const others = left.filter((i) => feedKey(i) !== feedKey(cur)).length;
+  return (
+    <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-3" data-testid="calls-walk">
+      <div className="flex max-w-full items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
+        <span className="flex min-w-0 items-center gap-2 text-xs">
+          {cur.source && <CoachTag ctx={ctx} id={cur.source} />}
+          {cur.instrument && <b>{cur.instrument}</b>}
+          <span className="text-muted-foreground">{FEED_KIND[cur.kind ?? ""] ?? "Update"}</span>
+        </span>
+        <span className="text-xs tabular-nums text-muted-foreground">{others} left</span>
+        <button type="button" onClick={() => move(false)} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-secondary" data-testid="button-walk-skip">
+          Skip →
+        </button>
+        <button type="button" onClick={() => move(true)} className="rounded-md bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90" data-testid="button-walk-done">
+          Done ⏎
+        </button>
+        <button type="button" onClick={() => page.setWalk(null)} aria-label="Stop going through" className="text-sm text-muted-foreground hover:text-foreground" data-testid="button-walk-stop">
+          ×
+        </button>
+      </div>
+    </div>
+  );
 }
 
 /* ----------------------------- search and day ----------------------------- */
@@ -305,13 +388,14 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
     );
   const row = (i: FeedItem) => {
     const key = feedKey(i);
-    const isOpen = open === key;
+    const walking = !!page.walk && feedKey(page.walk) === key;
+    const isOpen = open === key || walking;
     // A line about a trade goes straight to the trade's page; any other line opens in place.
     const trade = isTradeLine(i) ? (feedContext(ctx, i).trade ?? undefined) : undefined;
     return (
-      <div key={key} className={`rounded-md border px-2 py-1.5 ${isTradeLine(i) ? "border-primary/40" : "border-border"} ${isOpen ? "bg-secondary/40" : ""}`}>
+      <div key={key} ref={walking ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} className={`rounded-md border px-2 py-1.5 ${isTradeLine(i) ? "border-primary/40" : "border-border"} ${isOpen ? "bg-secondary/40" : ""}`}>
         <div className="flex items-center gap-2">
-          <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left" aria-expanded={trade ? undefined : isOpen} onClick={() => (trade ? go("traders", `trade:${trade.id}`) : setOpen(isOpen ? null : key))} data-testid="button-feed-open" title={trade ? "Open the trade" : undefined}>
+          <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left" aria-expanded={trade ? undefined : isOpen} onClick={() => (page.setWalk(isOpen && !trade ? null : i), trade ? go("traders", `trade:${trade.id}`) : setOpen(isOpen ? null : key))} data-testid="button-feed-open" title={trade ? "Open the trade" : undefined}>
             <span className={LABEL}>{FEED_KIND[i.kind ?? ""] ?? "Update"}</span>
             {i.source && <CoachTag ctx={ctx} id={i.source} />}
             {i.kind === "trade_close" && i.result ? <StatusBadge status={RESULT[i.result] ? i.result : "closed"} /> : i.kind === "trade_open" ? <StatusBadge status="open" /> : null}
@@ -332,7 +416,9 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
     );
   };
   const N = 6;
-  const shown = all ? news.main : news.main.slice(0, N);
+  const walkKey = page.walk ? feedKey(page.walk) : null;
+  const inRest = !!walkKey && news.rest.some((i) => feedKey(i) === walkKey);
+  const shown = all || (walkKey && news.main.findIndex((i) => feedKey(i) === walkKey) >= N) ? news.main : news.main.slice(0, N);
   return (
     <section className={`${CARD} flex flex-col gap-2`} aria-label="New" data-testid="calls-news">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -361,7 +447,7 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
           <button type="button" className={`${MINI} self-start`} aria-expanded={other} onClick={() => setOther(!other)}>
             {other ? "▴ Hide" : "▾ Show"} other coaches ({news.rest.length})
           </button>
-          {other && news.rest.map(row)}
+          {(other || inRest) && news.rest.map(row)}
         </>
       )}
     </section>
