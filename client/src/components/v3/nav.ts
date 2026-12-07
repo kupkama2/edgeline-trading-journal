@@ -43,7 +43,7 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
           {
             name: "Daily round",
             places: [
-              { href: "/portfolio", label: "My money", short: "Money", icon: Wallet, key: "m" },
+              { href: "/portfolio", label: "Portfolio", short: "Money", icon: Wallet, key: "m" },
               { href: "/portfolio/vaults", label: "Vaults", icon: Landmark, key: "v" },
               { href: "/portfolio/following", label: "Following", short: "Follow", icon: Users, key: "f" },
               { href: "/calls", label: "Call sheet", short: "Calls", icon: PhoneCall, key: "l" },
@@ -61,6 +61,16 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
     },
   ];
   return groups.filter((g) => g.places.length > 0);
+}
+
+/**
+ * The places kept across the top of the page: the three the day is spent in. The owner's are Today, the Call
+ * sheet and the money; anyone else's are Today, the journal and the stats. Every other place is in the sidebar.
+ */
+export function mainPlaces(session: SessionResponse | undefined): Place[] {
+  const all = placesFor(session).flatMap((g) => g.places);
+  const want = session?.admin ? ["/", "/calls", "/portfolio"] : ["/", "/journal", "/stats"];
+  return want.map((href) => all.find((p) => p.href === href)).filter((p): p is Place => !!p);
 }
 
 /** Which place a location belongs to: the longest address that starts it. */

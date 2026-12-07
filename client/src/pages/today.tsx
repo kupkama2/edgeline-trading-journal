@@ -18,6 +18,7 @@ import { fmtR } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, type OpenLine, type Tally } from "@shared/today";
 
 // The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
+const TodayCalls = lazy(() => import("@/components/call-sheet/today-calls"));
 const TradeChart = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })));
 const PlanChart = lazy(() => import("@/components/plan-chart"));
 
@@ -293,6 +294,13 @@ export default function TodayPage() {
           </p>
         )}
       </Card>
+
+      {/* The Call Sheet's new lines, right under the open trades: the two things looked at first. */}
+      {admin && (
+        <Suspense fallback={null}>
+          <TodayCalls />
+        </Suspense>
+      )}
 
       {/* ------------------------------ needs you ----------------------------- */}
       {b && (
