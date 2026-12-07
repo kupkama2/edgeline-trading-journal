@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { saveCallDoc, type CallSheet } from "@/lib/call-sheet";
+import { apiRequest } from "@/lib/queryClient";
 import { pcRunPatch, sortedVideos, videoCall, videoRead, videoStatus, type VideoDoc, type VideoRead } from "@shared/call-sheet-stats";
 import { coachIds, coachName, type CallCtx, type CallDoc } from "@shared/call-sheet-view";
 import { WATCH_TIERS, type VideoRule, type WatchTier } from "@shared/call-sheet-intake";
@@ -209,6 +210,8 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
   const [error, setError] = useState(false);
   const st = videoStatus(v);
   const read = videoRead(v);
+  // Whether this press started the PC at once; null before a press.
+  const [woke, setWoke] = useState<boolean | null>(null);
   const yt = v.kind === "youtube";
   const has = !!(v.tldr || v.tzSummary || (v.signals ?? []).length || call);
   const set = (status: string) => {
@@ -224,6 +227,10 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
     setBusy(true);
     setError(false);
     saveCallDoc("videos", v.id, pcRunPatch(new Date().toISOString()), true)
+      // Then wake the PC; if that cannot be done, the video waits for its next run.
+      .then(() => apiRequest("POST", "/api/call-sheet/pc-run"))
+      .then((r) => r.json())
+      .then((r: { started?: boolean }) => setWoke(r.started === true))
       .catch(() => setError(true))
       .finally(() => setBusy(false));
   };
@@ -265,7 +272,7 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
               </span>
             )}
             <span className={READ_TONE[read]} title={read === "failed" ? v.pcRun?.reason : v.deep?.at ? `Read ${fmtCallTime(v.deep.at)}` : undefined} data-testid={`text-video-read-${v.id}`}>
-              {READ_WORD[read]}
+              {read === "asked" && woke ? "PC started" : READ_WORD[read]}
               {read === "transcribed" || read === "frames" ? ` · ${v.deep?.frames ?? 0} frames` : ""}
             </span>
             {v.slot && (

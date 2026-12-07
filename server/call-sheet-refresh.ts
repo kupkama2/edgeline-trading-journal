@@ -81,3 +81,46 @@ export async function fireCopyTask(opts: { env?: NodeJS.ProcessEnv; fetchImpl?: 
 export const resetCopyCooldown = () => {
   lastFiredAt = null;
 };
+
+/* ------------------------------ the reader's PC ---------------------------- */
+
+/**
+ * "Run on PC" on a video: start the task that reads asked-for videos on the
+ * reader's own computer, now instead of at its next hour. The same kind of
+ * API trigger as the copy's, for a task that runs on that computer:
+ * CALL_SHEET_PC_URL and CALL_SHEET_PC_TOKEN. Off until both are set, and the
+ * video then waits for the PC's next scheduled run.
+ */
+export const PC_COOLDOWN_MS = 60_000;
+let pcFiredAt: number | null = null;
+
+function pcConfig(env: NodeJS.ProcessEnv = process.env): { url: string; token: string } | null {
+  const url = (env.CALL_SHEET_PC_URL ?? "").trim();
+  const token = (env.CALL_SHEET_PC_TOKEN ?? "").trim();
+  return FIRE_URL.test(url) && token.length >= 20 ? { url, token } : null;
+}
+
+/** Start the PC's task. `started` false with a plain reason when it could not be: the video stays asked for. */
+export async function firePcTask(opts: { env?: NodeJS.ProcessEnv; fetchImpl?: typeof fetch; now?: number } = {}): Promise<{ started: boolean; reason?: string }> {
+  const now = opts.now ?? Date.now();
+  const cfg = pcConfig(opts.env);
+  if (!cfg) return { started: false, reason: "not set up" };
+  // One run reads every video asked for: a second press within a minute rides on the first.
+  if (pcFiredAt && now - pcFiredAt < PC_COOLDOWN_MS) return { started: true };
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(cfg.url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${cfg.token}`, "anthropic-version": "2023-06-01", "anthropic-beta": "experimental-cc-routine-2026-04-01", "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Started from Edgeline's Run on PC button: read the videos asked for (pcRun.state asked), nothing else." }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return { started: false, reason: res.status === 401 ? "token refused" : res.status === 429 ? "hourly limit reached" : res.status === 404 ? "task not found" : `Claude answered ${res.status}` };
+  } catch {
+    return { started: false, reason: "Claude could not be reached" };
+  }
+  pcFiredAt = now;
+  return { started: true };
+}
+export const resetPcCooldown = () => {
+  pcFiredAt = null;
+};
