@@ -27,6 +27,7 @@ import { hyperliquidAssets } from "./hyperliquid";
 import { pairForTradeAt, readCandlesAt } from "./candles";
 import { chartWindow } from "./chart-window";
 import { listeningUsers } from "./events";
+import { replaySweep } from "./placement";
 
 const RECENT_MS = 24 * 60 * 60_000;
 
@@ -111,6 +112,8 @@ export function startChartWarm(every = Number(process.env.CHART_WARM_MS ?? "6000
       });
       const users = Array.from(there);
       for (let i = 0; i < users.length; i++) await warmFor(users[i], now);
+      // And a couple of trades not yet played again on the candles, for the Stats page's placement card.
+      for (let i = 0; i < users.length; i++) await replaySweep(users[i], 2, now).catch(() => null);
     } catch (err: any) {
       console.error("[charts] warm:", String(err?.message ?? err).slice(0, 200));
     } finally {

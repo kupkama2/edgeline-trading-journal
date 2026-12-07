@@ -313,6 +313,8 @@ export const trades = pgTable("trades", {
    * person can set it or correct it. See shared/entry-type.ts.
    */
   entryType: text("entry_type"),
+  /** The trade played again on the candles (shared/replay.ts), as JSON. Written by the server alone. */
+  replay: text("replay"),
   /**
    * For an order that never filled: would the target have been reached anyway?
    * This is the counterfactual that makes "Didn't Take Planned Trade" costly
@@ -535,7 +537,8 @@ export const stopGradeEnum = z.enum(["tight", "good", "wide"]);
 export const exitGradeEnum = z.enum(["early", "perfect", "late"]);
 
 const tradeFields = createInsertSchema(trades)
-  .omit({ id: true, userId: true })
+  // `replay` is the server's own working: never taken from a request.
+  .omit({ id: true, userId: true, replay: true })
   .extend({
     symbol: z.string().min(1),
     styleId: z.number().int().nullable().optional(),

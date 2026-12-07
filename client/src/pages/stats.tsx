@@ -25,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StyleSwitcher } from "@/components/style-switcher";
 import { DenomToggle } from "@/lib/denom";
 import { CURRENT, ChapterSwitch, useChapters } from "@/lib/chapters";
+import { PlacementCard } from "@/components/placement-card";
 import { ReviewGate, useReviewPressure } from "@/components/review-debt";
 import { useStyleScopedTrades } from "@/lib/style-filter";
 import { useMistakeTags, useTrades } from "@/lib/data";
@@ -89,8 +90,12 @@ export default function Stats() {
    * journal back on the current one; otherwise the list, the calendar, and
    * the loss and tilt guards all went on reading last quarter.
    */
-  const { setView } = useChapters();
-  useEffect(() => () => setView(CURRENT), [setView]);
+  const { setView, view, spans } = useChapters();
+  // The stats open on the whole record, every chapter: one click narrows them to the current one.
+  useEffect(() => {
+    setView({ kind: "all" });
+    return () => setView(CURRENT);
+  }, [setView]);
 
   if (review.shut) {
     return (
@@ -120,6 +125,20 @@ export default function Stats() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Which chapter. Here and on the calendar: every other page shows
               the current one, and the choice lasts until you leave. */}
+          {spans.length > 0 && (
+            <div className="inline-flex rounded-md border border-border p-0.5 text-xs" role="group" aria-label="Which trades">
+              {(
+                [
+                  ["all", "All", { kind: "all" }],
+                  ["current", "This chapter", CURRENT],
+                ] as const
+              ).map(([id, label, v]) => (
+                <button key={id} type="button" aria-pressed={view.kind === id} onClick={() => setView(v)} className={`rounded px-2 py-1 font-medium ${view.kind === id ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`} data-testid={`button-chapter-${id}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <ChapterSwitch />
           <DenomToggle />
           <StyleSwitcher />
@@ -154,6 +173,8 @@ export default function Stats() {
           </button>
         ))}
       </div>
+
+      {half === "edge" && <PlacementCard trades={scoped} />}
 
       {half === "edge" ? (
         <Analysis embedded />

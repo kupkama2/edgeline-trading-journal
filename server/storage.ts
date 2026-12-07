@@ -186,6 +186,8 @@ ALTER TABLE trades ADD COLUMN IF NOT EXISTS traded_poorly BOOLEAN NOT NULL DEFAU
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS scalp BOOLEAN NOT NULL DEFAULT FALSE;
 -- How a trade was entered: 'limit' or 'market' (shared/entry-type.ts).
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS entry_type TEXT;
+-- The trade played again on the candles, as JSON (shared/replay.ts).
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS replay TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS net_pnl DOUBLE PRECISION;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS risk_amount DOUBLE PRECISION;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS net_mfe DOUBLE PRECISION;
@@ -2313,6 +2315,8 @@ export class DatabaseStorage implements IStorage {
      * clears the target on a trade with a stop gets the default back.
      */
     const touchesTarget = ["initialStop", "initialTarget", "entryPrice", "direction", "status"].some((k) => k in t);
+    // The plan changed: the trade played again on the candles no longer describes it, and is worked out afresh.
+    const touchesPlan = ["initialStop", "initialTarget", "entryPrice", "direction", "entryTime", "exitTime", "account", "pricePair"].some((k) => k in t);
     // The one note, with the why derived from it (shared/notes.ts).
     const touchesNote = ["notes", "rationale", "reviewNote"].some((k) => k in t);
     if (Object.keys(t).length > 0 && (touchesTarget || touchesNote)) {
@@ -2320,6 +2324,7 @@ export class DatabaseStorage implements IStorage {
       if (before && touchesTarget) t = { ...t, ...targetFields({ ...before, ...(t as any) }, t as any) } as UpdateTrade;
       if (before && touchesNote) t = { ...t, ...noteFields(t as any, before) } as UpdateTrade;
     }
+    if (touchesPlan) (t as any).replay = null;
     // Drizzle throws on an empty SET clause, so a tags-only patch just reads.
     const [row] =
       Object.keys(t).length > 0
@@ -2586,6 +2591,11 @@ export class DatabaseStorage implements IStorage {
 
   /** Every trade the terminal sent and is still responsible for reading back. */
   /** The trades the terminal or the tracker has a hand in: with `openOnly`, those still on or waiting to fill. */
+  /** The server's replay of a trade, kept on it. Quiet: no page is told to reload for it. */
+  async setReplay(id: number, replay: string): Promise<void> {
+    await db.update(trades).set({ replay }).where(and(eq(trades.id, id), this.owns(trades)));
+  }
+
   /** The terminal trades on now, status "open" alone: what the tracker reads every pass, from the open-trades index. */
   async listTerminalOpen(): Promise<TradeWithTags[]> {
     return this.tradesWhere(and(this.owns(trades), eq(trades.status, "open"), isNotNull(trades.terminal), ne(trades.terminal, "")));
