@@ -1,24 +1,22 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowUpRight, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
-import { store } from "@/lib/scoped-storage";
+import { ArrowUpRight, Menu, Search } from "lucide-react";
 import { Logo } from "@/components/shell";
 import type { SessionResponse } from "@/components/login-gate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMarks, useTrades } from "@/lib/data";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { fmtR } from "@shared/metrics";
 import { todayBoard } from "@shared/today";
-import { activeHref, placesFor, type Place, type PlaceGroup } from "@/components/v3/nav";
+import { activeHref, mainPlaces, placesFor, type Place, type PlaceGroup } from "@/components/v3/nav";
 
 /**
- * The V3 layout: a sidebar of places in four groups, one status line across
- * the top of every page, and the page beside them. Everything the old header
- * carried is still here, moved: the clocks and alerts to the status line,
- * the score, theme, layout and account to the foot of the sidebar.
+ * The V3 layout: the three places the day is spent in across the top, one
+ * status line under them, and the page below at full width. Every other
+ * place is in a sidebar that comes out when the pointer reaches the left
+ * edge. The score, theme, layout and account ride at the end of the top row.
  *
  * The keyboard goes everywhere the sidebar does: G then a letter, Ctrl+K to
- * jump by name, N for a new trade, ? for the list.
+ * jump by name, N for a new trade, [ for the sidebar, ? for the list.
  */
 const key = (k: string) => (k === "," ? "," : k.toUpperCase());
 const JumpPalette = lazy(() => import("@/components/v3/jump-palette"));
@@ -51,8 +49,6 @@ function PlaceLink({ p, active, wide }: { p: Place; active: boolean; wide: boole
     </Link>
   );
 }
-
-const WIDE_KEY = "edgeline.sidebar.wide";
 
 /** Where the keyboard is being typed into something: no shortcut may fire. */
 function typing(e: KeyboardEvent): boolean {
@@ -128,97 +124,118 @@ export function StripFigures() {
 export function ShellV3({ session, strip, foot, children }: { session: SessionResponse | undefined; strip: React.ReactNode; foot: React.ReactNode; children: React.ReactNode }) {
   const [location, navigate] = useLocation();
   const groups = useMemo(() => placesFor(session), [session]);
+  const main = useMemo(() => mainPlaces(session), [session]);
   const active = activeHref(groups, location.startsWith("/trade/") ? "/journal" : location);
   const [jump, setJump] = useState(false);
   const [help, setHelp] = useState(false);
   /*
-   * A rail by default: on a screen turned on its side every pixel of width is the page's, and the
-   * places are few enough to be known by their icon and a short name. The wide sidebar, with full
-   * names and each shortcut, is one key or one click away and remembered.
+   * The screen is taller than it is wide, so the width is the page's: the three places the day is spent in
+   * sit across the top, and every other place is in a sidebar that is not there until the pointer reaches
+   * the left edge (or the menu button is pressed, which also pins it).
    */
-  const [wide, setWide] = useState(() => store.get(WIDE_KEY) === "1");
-  const open = useMemo(
-    () => ({
-      jump: () => setJump(true),
-      help: () => setHelp(true),
-      rail: () =>
-        setWide((w) => {
-          store.set(WIDE_KEY, w ? "0" : "1");
-          return !w;
-        }),
-    }),
-    [],
-  );
+  const [hover, setHover] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const shown = hover || pinned;
+  const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const enter = () => {
+    if (leave.current) clearTimeout(leave.current);
+    setHover(true);
+  };
+  // A moment's grace, so a pointer that slips off the edge does not shut it.
+  const out = () => {
+    if (leave.current) clearTimeout(leave.current);
+    leave.current = setTimeout(() => setHover(false), 250);
+  };
+  const open = useMemo(() => ({ jump: () => setJump(true), help: () => setHelp(true), rail: () => setPinned((x) => !x) }), []);
   useShortcuts(groups, open);
+  // Going somewhere closes it.
+  useEffect(() => {
+    setHover(false);
+    setPinned(false);
+  }, [location]);
   const flat = groups.flatMap((g) => g.places);
-  // Mounted once, in the one place there is room for it: the chips in it keep alerts and toasts of their own.
-  const phone = useIsMobile();
 
   return (
-    <div className="min-h-screen bg-background text-foreground md:flex" data-testid="shell-v3">
-      {/* A phone has no room for a sidebar: the places become one row that scrolls. */}
-      <aside className={`sticky top-0 z-40 flex shrink-0 gap-1 overflow-x-auto border-b border-border/70 bg-background/95 px-2 py-1.5 backdrop-blur md:h-screen md:flex-col md:gap-4 md:overflow-y-auto md:overflow-x-visible md:border-b-0 md:border-r md:py-4 ${wide ? "md:w-[196px] md:px-2.5" : "md:w-16 md:items-center md:px-1.5"}`} data-wide={wide ? "1" : "0"}>
-        <Link href="/" className="flex shrink-0 items-center gap-2 px-1.5" data-testid="link-home">
+    <div className="min-h-screen bg-background text-foreground" data-testid="shell-v3">
+      <header className="sticky top-0 z-30 border-b border-border/70 bg-background/95 backdrop-blur">
+        <div className="flex items-center gap-1 px-2 py-1.5 md:px-4">
+          <button
+            type="button"
+            onClick={open.rail}
+            onMouseEnter={enter}
+            onMouseLeave={out}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground"
+            title="All pages · ["
+            aria-label="All pages"
+            aria-expanded={shown}
+            data-testid="v3-menu"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+          <Link href="/" className="mr-1 flex shrink-0 items-center px-1" data-testid="link-home" aria-label="Edgeline">
+            <Logo className="h-6 w-6 text-primary" />
+          </Link>
+          <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5">
+            {main.map((p) => {
+              const on = p.href === active || (p.href !== "/" && (active ?? "").startsWith(`${p.href}/`));
+              return (
+                <Link
+                  key={p.href}
+                  href={p.href}
+                  aria-current={on ? "page" : undefined}
+                  className={`flex h-9 items-center gap-1.5 rounded-md px-2.5 text-[13px] transition-colors sm:px-3 ${on ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground"}`}
+                  data-testid={`v3-main-${p.label.toLowerCase().replace(/\s+/g, "-")}`}
+                  title={`${p.label} · G ${key(p.key)}`}
+                >
+                  <p.icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{p.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+          <span className="ml-auto flex shrink-0 items-center gap-1.5" data-testid="v3-strip-foot">
+            <button type="button" onClick={() => setJump(true)} className="hidden h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground sm:flex" title="Jump to a page · Ctrl K" aria-label="Jump to a page" data-testid="v3-jump">
+              <Search className="h-4 w-4" />
+            </button>
+            {foot}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 px-3 py-1 md:px-5" data-testid="v3-strip">
+          {strip}
+        </div>
+      </header>
+
+      {/* The pointer at the left edge brings the sidebar out. */}
+      <div className="fixed inset-y-0 left-0 z-40 hidden w-2 md:block" onMouseEnter={enter} onMouseLeave={out} aria-hidden data-testid="v3-edge" />
+      {pinned && <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setPinned(false)} aria-hidden />}
+      <aside
+        onMouseEnter={enter}
+        onMouseLeave={out}
+        aria-hidden={!shown}
+        className={`fixed inset-y-0 left-0 z-50 flex w-[208px] flex-col gap-4 overflow-y-auto border-r border-border/70 bg-background px-2.5 py-4 shadow-xl transition-transform duration-150 ${shown ? "translate-x-0" : "-translate-x-full"}`}
+        data-testid="v3-sidebar"
+        data-open={shown ? "1" : "0"}
+      >
+        <Link href="/" className="flex shrink-0 items-center gap-2 px-1.5" tabIndex={shown ? 0 : -1}>
           <Logo className="h-6 w-6 text-primary" />
-          {wide && <span className="hidden text-sm font-bold tracking-tight md:inline">Edgeline</span>}
+          <span className="text-sm font-bold tracking-tight">Edgeline</span>
         </Link>
-        <button
-          type="button"
-          onClick={() => setJump(true)}
-          className={`hidden h-9 items-center gap-2 rounded-md border border-border/70 text-xs text-muted-foreground transition-colors hover:text-foreground md:flex ${wide ? "px-2.5" : "w-[52px] justify-center"}`}
-          title="Jump to a page · Ctrl K"
-          aria-label="Jump to a page"
-          data-testid="v3-jump"
-        >
-          <Search className="h-3.5 w-3.5" />
-          {wide && <span className="flex-1 text-left">Jump to…</span>}
-          {wide && <Kbd>Ctrl K</Kbd>}
-        </button>
-        <nav aria-label="Main" className="flex shrink-0 gap-1 md:flex-col md:gap-4">
-          {groups.map((g, gi) => (
-            <div key={g.name} className="flex gap-1 md:flex-col md:gap-0.5">
-              {wide ? <p className="hidden px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:block">{g.name}</p> : gi > 0 && <span className="mx-auto hidden h-px w-8 bg-border/70 md:block" aria-hidden />}
+        <nav aria-label="All pages" className="flex flex-col gap-4">
+          {groups.map((g) => (
+            <div key={g.name} className="flex flex-col gap-0.5">
+              <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{g.name}</p>
               {g.places.map((p) => (
-                <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} wide={wide} />
+                <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} wide />
               ))}
             </div>
           ))}
         </nav>
-        <div className={`hidden flex-col gap-2 border-t border-border/70 pt-3 md:mt-auto md:flex ${wide ? "" : "items-center"}`} data-testid="v3-foot">
-          {/* The score, theme and account need a sidebar's width: with the rail they ride on the status line instead. */}
-          {!phone && wide && foot}
-          <button
-            type="button"
-            onClick={open.rail}
-            className={`flex h-9 items-center gap-2 rounded-md text-xs text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground ${wide ? "px-2.5" : "w-[52px] justify-center"}`}
-            title={wide ? "Shrink the sidebar to a rail · [" : "Widen the sidebar · ["}
-            aria-label={wide ? "Shrink the sidebar to a rail" : "Widen the sidebar"}
-            aria-pressed={wide}
-            data-testid="v3-rail-toggle"
-          >
-            {wide ? <PanelLeftClose className="h-4 w-4" /> : <PanelLeftOpen className="h-4 w-4" />}
-            {wide && <span>Shrink to a rail</span>}
-          </button>
-          {wide && (
-            <button type="button" onClick={() => setHelp(true)} className="px-2.5 text-left font-mono text-[11px] text-muted-foreground hover:text-foreground" data-testid="v3-help">
-              ? keyboard shortcuts
-            </button>
-          )}
-        </div>
+        <button type="button" onClick={() => setHelp(true)} className="mt-auto px-2.5 text-left font-mono text-[11px] text-muted-foreground hover:text-foreground" data-testid="v3-help" tabIndex={shown ? 0 : -1}>
+          ? keyboard shortcuts
+        </button>
       </aside>
 
-      <div className="min-w-0 flex-1">
-        <div className="sticky top-[45px] z-30 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border/70 bg-background/90 px-3 py-1.5 backdrop-blur md:top-0 md:px-6" data-testid="v3-strip">
-          {strip}
-          {/* On a phone the sidebar's foot has nowhere to be: it rides at the end of the status line. */}
-          {(phone || !wide) && (
-            <span className="flex items-center gap-1.5" data-testid="v3-strip-foot">
-              {foot}
-            </span>
-          )}
-        </div>
-        <main className="mx-auto max-w-5xl px-3 py-5 md:px-6 md:py-6">{children}</main>
-      </div>
+      <main className="mx-auto max-w-5xl px-3 py-5 md:px-6 md:py-6">{children}</main>
 
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (
@@ -245,7 +262,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
               </li>
             ))}
             <li className="flex items-center justify-between gap-2">
-              Widen or shrink the sidebar <Kbd>[</Kbd>
+              All pages <Kbd>[</Kbd>
             </li>
             <li className="flex items-center justify-between gap-2">
               This list <Kbd>?</Kbd>
