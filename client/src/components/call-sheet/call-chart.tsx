@@ -6,6 +6,12 @@ import { aggregateBars } from "@shared/call-sheet-desk";
 import { invalidateCallSheet, useCallCandles } from "@/lib/call-sheet";
 import { useTheme } from "@/components/shell";
 
+/** A #rrggbb colour at an opacity; anything else is left as it is. */
+const faded = (color: string, a: number): string => {
+  const m = a < 1 ? /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color) : null;
+  return m ? `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${a})` : color;
+};
+
 /** A line across the chart: a coach's level, an entry, a stop. A zone when it has a second price. */
 export interface ChartLevel {
   price: number;
@@ -18,6 +24,8 @@ export interface ChartLevel {
   dotted?: boolean;
   /** Drawn heavier: the level a line of the feed is about. */
   strong?: boolean;
+  /** How strongly it is drawn, 0 to 1: levels far from the price fade, and the faintest lose their label. */
+  fade?: number;
   /** Always kept in view, however far from the candles: a trade's entry. */
   keep?: boolean;
   /** Read when the pointer is on the line: who, what, the note, and what price did there. */
@@ -42,6 +50,8 @@ export interface EditLine {
   place: string;
   /** The reader set it, so it can be taken away again. */
   removable?: boolean;
+  /** Dashed: a price worked out from the coach's words, not one they gave. */
+  dashed?: boolean;
 }
 export interface ChartEdit {
   lines: EditLine[];
@@ -311,7 +321,8 @@ function CallChartNow({
       const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
       [l.price, l.priceHigh].forEach((p, i) => {
         if (typeof p !== "number" || (i === 1 && p === l.price)) return;
-        linesRef.current.push(series.createPriceLine({ price: p, color: l.color, lineWidth: l.strong ? 2 : 1, lineStyle: style, axisLabelVisible: true, title: i ? "" : l.title }));
+        const a = l.strong ? 1 : (l.fade ?? 1);
+        linesRef.current.push(series.createPriceLine({ price: p, color: faded(l.color, a), lineWidth: l.strong ? 2 : 1, lineStyle: style, axisLabelVisible: a >= 0.45, title: i || a < 0.65 ? "" : l.title }));
         prices.push({ p, level: l });
       });
     });
@@ -355,7 +366,7 @@ function CallChartNow({
     const drawn: { l: EditLine; pl: IPriceLine; price: number }[] = lines.map((l) => ({
       l,
       price: l.price as number,
-      pl: series.createPriceLine({ price: l.price as number, color: l.color, lineWidth: 2, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: `${l.title} ↕` }),
+      pl: series.createPriceLine({ price: l.price as number, color: l.color, lineWidth: 2, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: `${l.title} ↕` }),
     }));
     if (!drawn.length) return () => undefined;
     let drag: (typeof drawn)[number] | null = null;

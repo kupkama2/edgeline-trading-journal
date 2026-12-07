@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { aggLevels, coachPerf, coachVerdict, feedKey, newTradeIds, rankCoaches, scoredLevels, sortedVideos, tradeCall, tradeResultPatch, videoCall, videoStatus, type ScoredLevel } from "../shared/call-sheet-stats";
+import { aggLevels, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, sortedVideos, tradeCall, tradeResultPatch, videoCall, videoStatus, type ScoredLevel } from "../shared/call-sheet-stats";
+import { feedKey } from "../shared/call-sheet-desk";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 const lvl = (src: string, status: string, kind = "support", extra: Record<string, unknown> = {}): ScoredLevel => ({ date: "2026-03-10", src, inst: "ES", l: { price: 5000, kind }, o: { status, overshoot: 2, bounce: 20, overshootPct: 0.04, bouncePct: 0.4, ...extra } });

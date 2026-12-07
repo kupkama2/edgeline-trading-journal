@@ -196,14 +196,15 @@ export interface CallFeed {
   lastChangeAt?: string;
   lastRunAt?: string;
 }
-/** What a feed line is known by when it is dismissed. */
-export const feedKey = (i: FeedItem): string => [i.at, i.kind, i.source, i.instrument, String(i.text ?? "").slice(0, 40)].join("|");
+/** What a trade's feed line is known by when it is dismissed: as `feedKey` in call-sheet-desk has it, and as it was before. */
+const isDismissed = (dismissed: ReadonlySet<string>, i: FeedItem): boolean =>
+  dismissed.has(["trade", i.kind, i.tradeId].join("|")) || dismissed.has([i.at, i.kind, i.source, i.instrument, String(i.text ?? "").slice(0, 40)].join("|"));
 /** Trades the last check that changed anything brought, less the ones dismissed. */
 export function newTradeIds(feed: CallFeed | null | undefined, dismissed: ReadonlySet<string>): Set<string> {
   const out = new Set<string>();
   if (!feed?.lastChangeAt) return out;
   (feed.items ?? []).forEach((i) => {
-    if (i.at === feed.lastChangeAt && i.tradeId && !dismissed.has(feedKey(i))) out.add(i.tradeId);
+    if (i.at === feed.lastChangeAt && i.tradeId && !isDismissed(dismissed, i)) out.add(i.tradeId);
   });
   return out;
 }

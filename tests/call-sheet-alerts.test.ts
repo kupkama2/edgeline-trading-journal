@@ -23,6 +23,7 @@ describe("what the Call Sheet rings for", () => {
   it("sees a limit reached, a stop hit and a target hit, each way round", () => {
     expect(tradeCrossing(trade({ status: "planned" }), 100.5)).toBeNull();
     expect(tradeCrossing(trade({ status: "planned" }), 99.9)).toBe("fill");
+    expect(tradeCrossing(trade({ status: "planned", entryImplied: true }), 99.9)).toBeNull();
     expect(tradeCrossing(trade({ status: "planned", side: "short" }), 100.1)).toBe("fill");
     expect(tradeCrossing(trade({}), 94)).toBe("stop");
     expect(tradeCrossing(trade({}), 111)).toBe("target");
@@ -61,5 +62,38 @@ describe("a closed trade the reader is still in", () => {
     expect(withOwn({ ...lost, closedAt: "2026-03-10T09:00:00Z", ...runningPatch(lost, "2026-03-10T08:00:00Z") }).status).toBe("loss");
     // Taken back.
     expect(withOwn({ ...kept, status: "loss", ...runningPatch(kept, null) }).status).toBe("loss");
+  });
+});
+
+describe("levels on a chart", () => {
+  it("sorts a level by kind and fades the far ones", async () => {
+    const { levelFades, levelSort } = await import("@shared/call-sheet-desk");
+    expect(levelSort({ price: 1, priceHigh: 2, label: "Box: pwVAL" })).toBe("box");
+    expect(levelSort({ price: 1, label: "pwPOC 7,415" })).toBe("profile");
+    expect(levelSort({ price: 1, label: "Yearly POC (daily chart)" })).toBe("big");
+    expect(levelSort({ price: 1, label: "Key 7,372" })).toBe("other");
+    const fades = levelFades([{ price: 110 }, { price: 101 }, { price: 95, priceHigh: 99 }, { price: 150 }], 100);
+    // Nearest full, farthest faintest, a zone measured from its near edge.
+    expect(fades).toEqual([0.47, 1, 0.73, 0.2]);
+    expect(levelFades([{ price: 5 }], 100)).toEqual([1]);
+  });
+});
+
+describe("a feed line reported twice", () => {
+  it("is one line, and stays dismissed", async () => {
+    const { feedKey, isDismissed, newsItems } = await import("@shared/call-sheet-desk");
+    const first = { at: new Date(NOW - 7200_000).toISOString(), kind: "trade_close", source: "c-one", instrument: "AAA", tradeId: "t1", text: "AAA long stopped" };
+    const again = { ...first, at: new Date(NOW - 600_000).toISOString(), text: "One: AAA long closed with the stop-out" };
+    expect(feedKey(again)).toBe(feedKey(first));
+    const call = { at: first.at, kind: "call", source: "c-one", instrument: "AAA", text: "One 7 Dec 06:15 UTC: range low held" };
+    const callAgain = { ...call, at: again.at, text: "One 7 Dec 06:15 UTC: AAA held the range low overnight" };
+    expect(feedKey(callAgain)).toBe(feedKey(call));
+    // A later post the same day is another line.
+    expect(feedKey({ ...call, text: "One 7 Dec 09:40 UTC: lost the range low" })).not.toBe(feedKey(call));
+    const ctx = ctxOf([], {});
+    expect(newsItems({ items: [first, again, call, callAgain] }, ctx, NOW - 86400_000, new Set()).main).toHaveLength(2);
+    expect(newsItems({ items: [again] }, ctx, NOW - 86400_000, new Set([feedKey(first)])).main).toHaveLength(0);
+    // Dismissed under the key lines had before.
+    expect(isDismissed(new Set([[first.at, first.kind, first.source, first.instrument, first.text.slice(0, 40)].join("|")]), first)).toBe(true);
   });
 });

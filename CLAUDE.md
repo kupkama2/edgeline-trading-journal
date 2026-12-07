@@ -27,3 +27,7 @@ The owner's standing rules for every screen:
 - **Colour has one meaning each**: green/red for up/down and money, orange
   for coach levels, purple for two-sided, blue for buttons and links.
   Plain icons in navigation. No extra accents.
+- **Levels on a chart**: one coach's levels are coloured by kind (boxes
+  orange, value-area levels sky, higher-timeframe levels yellow, the rest
+  grey) and fade the farther they are from price; the faintest lose their
+  label. A price that was inferred, not given by the coach, is dashed.
