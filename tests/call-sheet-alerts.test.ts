@@ -72,9 +72,11 @@ describe("levels on a chart", () => {
     expect(levelSort({ price: 1, label: "pwPOC 7,415" })).toBe("profile");
     expect(levelSort({ price: 1, label: "Yearly POC (daily chart)" })).toBe("big");
     expect(levelSort({ price: 1, label: "Key 7,372" })).toBe("other");
-    const fades = levelFades([{ price: 110 }, { price: 101 }, { price: 95, priceHigh: 99 }, { price: 150 }], 100);
+    const fades = levelFades([{ price: 110 }, { price: 101 }, { price: 95, priceHigh: 99 }, { price: 150 }, { price: 130 }, { price: 80 }], 100);
     // Nearest full, farthest faintest, a zone measured from its near edge.
-    expect(fades).toEqual([0.47, 1, 0.73, 0.2]);
+    expect(fades).toEqual([0.68, 1, 0.84, 0.2, 0.36, 0.52]);
+    // A handful all stay full.
+    expect(levelFades([{ price: 110 }, { price: 150 }], 100)).toEqual([1, 1]);
     expect(levelFades([{ price: 5 }], 100)).toEqual([1]);
   });
 });
@@ -95,5 +97,18 @@ describe("a feed line reported twice", () => {
     expect(newsItems({ items: [again] }, ctx, NOW - 86400_000, new Set([feedKey(first)])).main).toHaveLength(0);
     // Dismissed under the key lines had before.
     expect(isDismissed(new Set([[first.at, first.kind, first.source, first.instrument, first.text.slice(0, 40)].join("|")]), first)).toBe(true);
+  });
+});
+
+describe("a price the coach did not give", () => {
+  it("is known by its flag or by its note, and a symbol by its market", async () => {
+    const { isInferred } = await import("@shared/call-sheet-trades");
+    const { marketOf } = await import("@shared/call-sheet");
+    expect(isInferred(trade({ stopImplied: true }), "stop")).toBe(true);
+    expect(isInferred(trade({ note: "Stop number inferred: just above the 50,168.6 level on his chart" }), "stop")).toBe(true);
+    expect(isInferred(trade({ note: "entry 45,000 is approximate" }), "entry")).toBe(true);
+    expect(isInferred(trade({ note: "Stop 95 and target 110 as posted." }), "stop")).toBe(false);
+    expect(isInferred(trade({ note: "Stop number inferred." }), "target")).toBe(false);
+    expect(["BTC", "ES", "NVDA", "EURUSD", "XAU", "VVV"].map((k) => marketOf(k))).toEqual(["crypto", "index", "stock", "fx", "commodity", "crypto"]);
   });
 });

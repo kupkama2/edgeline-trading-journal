@@ -5,7 +5,7 @@
  * key, so it is told once however often the sheet is read.
  */
 import { FEED_KIND, feedKey, feedMs, newsItems, type Feed } from "./call-sheet-desk";
-import { tradeDir } from "./call-sheet-trades";
+import { isInferred, tradeDir } from "./call-sheet-trades";
 import { coachName, fmtCallPrice, hasT1, isHidden, isT1, isUntracked, lastPrice, type CallCtx, type CoachTrade } from "./call-sheet-view";
 
 export interface CallAlert {
@@ -35,7 +35,7 @@ export function tradeCrossing(t: CoachTrade, px: number | null): "fill" | "stop"
   const dir = tradeDir(t);
   if (px == null || !dir || !isNum(t.entry)) return null;
   // An entry the scan worked out is not a limit the coach placed: nothing to ring for.
-  if (t.status === "planned") return !t.entryImplied && (dir > 0 ? px <= t.entry : px >= t.entry) ? "fill" : null;
+  if (t.status === "planned") return !isInferred(t, "entry") && (dir > 0 ? px <= t.entry : px >= t.entry) ? "fill" : null;
   if (t.status !== "open") return null;
   if (isNum(t.stop) && (dir > 0 ? px <= t.stop : px >= t.stop)) return "stop";
   if (isNum(t.target) && (dir > 0 ? px >= t.target : px <= t.target)) return "target";

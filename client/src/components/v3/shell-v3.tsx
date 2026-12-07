@@ -28,13 +28,12 @@ function Kbd({ children }: { children: React.ReactNode }) {
 /** A place in the sidebar: a full row when the sidebar is wide, an icon over a short name when it is a rail. */
 function PlaceLink({ p, active, wide }: { p: Place; active: boolean; wide: boolean }) {
   const on = active ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground";
-  const cls = wide ? `flex h-9 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors ${on}` : `flex h-9 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors md:h-12 md:w-[52px] md:flex-col md:justify-center md:gap-0.5 md:px-0 ${on}`;
+  const cls = wide ? `flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors ${on}` : `flex h-9 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors md:h-12 md:w-[52px] md:flex-col md:justify-center md:gap-0.5 md:px-0 ${on}`;
   const inner = (
     <>
       <p.icon className="h-4 w-4 shrink-0" />
       <span className={wide ? "min-w-0 flex-1 truncate" : "min-w-0 truncate md:max-w-[50px] md:text-[11px] md:font-normal md:leading-none"}>{wide ? p.label : (p.short ?? p.label)}</span>
       {p.external && <ArrowUpRight className={`h-3 w-3 opacity-60 ${wide ? "" : "md:hidden"}`} />}
-      {wide && <span className="hidden font-mono text-[11px] text-muted-foreground/80 lg:inline">G {key(p.key)}</span>}
     </>
   );
   const id = `v3-link-${p.label.toLowerCase().replace(/\s+/g, "-")}`;
@@ -208,31 +207,28 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
       {/* The pointer at the left edge brings the sidebar out. */}
       <div className="fixed inset-y-0 left-0 z-40 hidden w-2 md:block" onMouseEnter={enter} onMouseLeave={out} aria-hidden data-testid="v3-edge" />
       {pinned && <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setPinned(false)} aria-hidden />}
+      {/* A panel that floats over the corner of the page, not a wall down its side: it fits what it holds. */}
       <aside
         onMouseEnter={enter}
         onMouseLeave={out}
         aria-hidden={!shown}
-        className={`fixed inset-y-0 left-0 z-50 flex w-[208px] flex-col gap-4 overflow-y-auto border-r border-border/70 bg-background px-2.5 py-4 shadow-xl transition-transform duration-150 ${shown ? "translate-x-0" : "-translate-x-full"}`}
+        className={`fixed left-2 top-2 z-50 flex max-h-[calc(100vh-1rem)] w-[212px] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-popover/95 p-2 shadow-2xl shadow-black/40 backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${shown ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
         data-testid="v3-sidebar"
         data-open={shown ? "1" : "0"}
       >
-        <Link href="/" className="flex shrink-0 items-center gap-2 px-1.5" tabIndex={shown ? 0 : -1}>
-          <Logo className="h-6 w-6 text-primary" />
+        <Link href="/" className="flex shrink-0 items-center gap-2 px-2.5 pt-1.5" tabIndex={shown ? 0 : -1}>
+          <Logo className="h-5 w-5 text-primary" />
           <span className="text-sm font-bold tracking-tight">Edgeline</span>
         </Link>
-        <nav aria-label="All pages" className="flex flex-col gap-4">
-          {groups.map((g) => (
-            <div key={g.name} className="flex flex-col gap-0.5">
-              <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{g.name}</p>
+        <nav aria-label="All pages" className="flex flex-col">
+          {groups.map((g, gi) => (
+            <div key={g.name} className={`flex flex-col gap-px ${gi ? "mt-1.5 border-t border-border/60 pt-1.5" : ""}`}>
               {g.places.map((p) => (
                 <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} wide />
               ))}
             </div>
           ))}
         </nav>
-        <button type="button" onClick={() => setHelp(true)} className="mt-auto px-2.5 text-left font-mono text-[11px] text-muted-foreground hover:text-foreground" data-testid="v3-help" tabIndex={shown ? 0 : -1}>
-          ? keyboard shortcuts
-        </button>
       </aside>
 
       <main className="mx-auto max-w-5xl px-3 py-5 md:px-6 md:py-6">{children}</main>

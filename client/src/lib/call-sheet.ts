@@ -2,7 +2,7 @@ import { withOwn } from "@shared/call-sheet-trades";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
-import type { CandleDoc } from "@shared/call-sheet";
+import { withLivePrice, type CandleDoc } from "@shared/call-sheet";
 import { coachColorIndex, type CallCtx, type CallDoc, type CoachSource, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 
 /** A coach's video, as the hourly reading files it. */
@@ -119,6 +119,31 @@ export function useCallSheet(): CallSheet {
     const t = setInterval(() => setMinute(Math.floor(Date.now() / 60_000)), 15_000);
     return () => clearInterval(t);
   }, []);
+  // The price now, asked every fifteen seconds while the tab is in front, laid over each symbol's last candle:
+  // the charts, the R figures and the alerts move between the server's price runs.
+  const symbols = useMemo(() => Object.keys(candles.data?.candles ?? {}).sort().join(","), [candles.data]);
+  const live = useQuery<{ at: number; last: Record<string, number> }>({
+    queryKey: ["/api/call-sheet/last", symbols],
+    queryFn: async () => (await apiRequest("GET", `/api/call-sheet/last?symbols=${encodeURIComponent(symbols)}`)).json(),
+    enabled: symbols.length > 0,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    staleTime: 10_000,
+    retry: false,
+  });
+  const liveCandles = useMemo(() => {
+    const docs = candles.data?.candles ?? {};
+    const last = live.data?.last;
+    if (!last) return docs;
+    const nowSec = (live.data?.at ?? Date.now()) / 1000;
+    let changed = false;
+    const out: typeof docs = {};
+    for (const k of Object.keys(docs)) {
+      out[k] = withLivePrice(docs[k], last[k], nowSec);
+      if (out[k] !== docs[k]) changed = true;
+    }
+    return changed ? out : docs;
+  }, [candles.data, live.data]);
   // The reader's own levels laid over every trade once per change of the trades, not once a minute.
   const trades = useMemo(() => (sheet.data?.trades ?? []).map(withOwn), [sheet.data?.trades]);
   const ctx = useMemo<CallCtx>(() => {
@@ -128,14 +153,14 @@ export function useCallSheet(): CallSheet {
       calls: d?.calls ?? [],
       // The reader's own stop and target, set on a trade's chart, read in place of the coach's everywhere.
       trades,
-      candles: candles.data?.candles ?? {},
+      candles: liveCandles,
       sources: (meta.sources?.sources ?? {}) as Record<string, CoachSource>,
       hidden,
       tiers: (meta.coachPrefs?.tiers ?? {}) as Record<string, Tier>,
       untracked: { trades: new Set<string>(meta.untracked?.trades ?? []), coaches: new Set<string>(meta.untracked?.coaches ?? []) },
       now: Date.now(),
     };
-  }, [sheet.data, trades, candles.data, hidden, minute]);
+  }, [sheet.data, trades, liveCandles, hidden, minute]);
   return {
     /** The last price run: from the candles, which a run refreshes, else from the sheet. */
     prices: candles.data?.prices ?? sheet.data?.prices ?? null,

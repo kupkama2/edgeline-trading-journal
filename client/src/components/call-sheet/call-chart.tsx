@@ -6,6 +6,15 @@ import { aggregateBars } from "@shared/call-sheet-desk";
 import { invalidateCallSheet, useCallCandles } from "@/lib/call-sheet";
 import { useTheme } from "@/components/shell";
 
+/** The clock the times are drawn in: this device's own, named, so a chart opened elsewhere says so. */
+const ZONE = (() => {
+  try {
+    return `${Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/_/g, " ")} time`;
+  } catch {
+    return "your local time";
+  }
+})();
+
 /** A #rrggbb colour at an opacity; anything else is left as it is. */
 const faded = (color: string, a: number): string => {
   const m = a < 1 ? /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color) : null;
@@ -316,6 +325,12 @@ function CallChartNow({
     });
     linesRef.current = [];
     const drawn = JSON.parse(levelsKey) as ChartLevel[];
+    // Enough decimals for the levels too: a coach's 1.0835 on a chart priced to three places read as 1.084.
+    const need = Math.min(8, Math.max(digitsRef.current, ...drawn.flatMap((l) => [l.price, l.priceHigh]).map((p) => (typeof p === "number" ? (String(p).split(".")[1] ?? "").length : 0))));
+    if (need > digitsRef.current) {
+      digitsRef.current = need;
+      series.applyOptions({ priceFormat: { type: "price", precision: need, minMove: 1 / 10 ** need } });
+    }
     const prices: { p: number; level: ChartLevel }[] = [];
     drawn.forEach((l) => {
       const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
@@ -444,7 +459,7 @@ function CallChartNow({
   const upd = doc ? (doc.updatedAt ?? doc.t[doc.t.length - 1] + doc.tf) : null;
   const said = doc
     ? [
-        `${TF_NAME[tf]} ${doc.line ? "closes" : "candles"}${upd ? ` to ${new Date(upd * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : ""}${doc.tf >= 86400 ? "" : ", your local time"}.`,
+        `${TF_NAME[tf]} ${doc.line ? "closes" : "candles"}${upd ? ` to ${new Date(upd * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : ""}${doc.tf >= 86400 ? "" : `, ${ZONE}`}.`,
         partial ? "Built from the 15-minute data, so it covers about the last 10 days." : "",
         note ?? candles?.note ?? "",
       ]

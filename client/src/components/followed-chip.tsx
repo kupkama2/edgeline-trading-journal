@@ -40,6 +40,14 @@ function writeSet(key: string, ids: Iterable<string>): void {
   }
 }
 
+/** The moves already looked at, in this browser; and a way to mark more, which the bell hears at once. */
+const SEEN_EVENT = "edgeline:followed-seen";
+export const followedSeen = (): Set<string> => readSet(SEEN_KEY) ?? new Set();
+export function markFollowedSeen(ids: Iterable<string>): void {
+  writeSet(SEEN_KEY, [...Array.from(followedSeen()), ...Array.from(ids)]);
+  window.dispatchEvent(new Event(SEEN_EVENT));
+}
+
 const day = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString([], { day: "numeric", month: "short" });
 const line = (e: MoveEvent) => `${NAMES[e.portfolio]} ${e.kind === "opened" ? "opened" : "closed"} ${e.symbol}`;
 
@@ -50,6 +58,12 @@ export function FollowedChip() {
   const events = useMemo(() => q.data?.events ?? [], [q.data]);
   const [seen, setSeen] = useState<Set<string>>(() => readSet(SEEN_KEY) ?? new Set());
   const [open, setOpen] = useState(false);
+  // Marked as seen somewhere else on the page (the Today list): count again.
+  useEffect(() => {
+    const on = () => setSeen(followedSeen());
+    window.addEventListener(SEEN_EVENT, on);
+    return () => window.removeEventListener(SEEN_EVENT, on);
+  }, []);
   const [perm, setPerm] = useState<string>(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
 
   // First time in this browser: everything older than a few days counts as seen.
