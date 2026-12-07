@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
@@ -30,15 +30,16 @@ export interface CallPage {
   newTrades: ReadonlySet<string>;
 }
 
-const SEEN_KEY = "edgeline.calls.seen";
+// When the reader last cleared the list. A new name: the old one was also written by merely having the page open.
+const SEEN_KEY = "edgeline.calls.cleared";
 const readSeen = (): number => {
   try {
     const s = Number(localStorage.getItem(SEEN_KEY));
     if (s > 0) return s;
   } catch {
-    /* a private window: a day back */
+    /* a private window: a day and a half back */
   }
-  return Date.now() - 864e5;
+  return Date.now() - 1.5 * 864e5;
 };
 const writeSeen = (ms: number) => {
   try {
@@ -53,11 +54,7 @@ export function useCallPage(sheet: CallSheet): CallPage {
   const [picked, setDay] = useState<string | null>(null);
   const [showOld, setShowOld] = useState(false);
   const [seenAt, setSeenAt] = useState(readSeen);
-  /* A minute and a half on the page counts as having looked: the next visit starts from now. */
-  useEffect(() => {
-    const timer = setTimeout(() => writeSeen(Date.now()), 90_000);
-    return () => clearTimeout(timer);
-  }, []);
+  // Nothing leaves the list by being looked at: only Clear all, or a line's own ✕.
   const day = picked && days.includes(picked) ? picked : (days[0] ?? "");
   const feed = (sheet.data?.meta.feed as Feed | undefined) ?? null;
   const keys = sheet.data?.meta.dismissed?.keys as string[] | undefined;
@@ -298,16 +295,12 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   const [all, setAll] = useState(false);
   const [other, setOther] = useState(false);
   const news = useMemo(() => newsItems(page.feed, ctx, page.seenAt, page.dismissed), [page.feed, ctx, page.seenAt, page.dismissed]);
-  const checked = page.feed?.lastRunAt ? ` · Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
-  const since = fmtWhen(page.seenAt);
+  const checked = page.feed?.lastRunAt ? `Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
   if (!news.main.length && !news.rest.length)
     return (
-      <section className={`${CARD} flex flex-wrap items-baseline gap-x-3`} aria-label="New since you last looked" data-testid="calls-news">
+      <section className={`${CARD} flex flex-wrap items-baseline gap-x-3`} aria-label="New" data-testid="calls-news">
         <h2 className="text-sm font-semibold">Nothing new</h2>
-        <span className="text-xs text-muted-foreground">
-          since you last looked, {since}
-          {checked}
-        </span>
+        <span className="text-xs text-muted-foreground">{checked}</span>
       </section>
     );
   const row = (i: FeedItem) => {
@@ -341,7 +334,7 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   const N = 6;
   const shown = all ? news.main : news.main.slice(0, N);
   return (
-    <section className={`${CARD} flex flex-col gap-2`} aria-label="New since you last looked" data-testid="calls-news">
+    <section className={`${CARD} flex flex-col gap-2`} aria-label="New" data-testid="calls-news">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold">
           {news.main.length ? (
@@ -352,12 +345,9 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
             "Nothing new from T1 coaches"
           )}
         </h2>
-        <span className="text-xs text-muted-foreground">
-          since {since}
-          {checked}
-        </span>
-        <button type="button" className={`${MINI} ml-auto`} onClick={page.markSeen} data-testid="button-calls-seen">
-          Mark all seen
+        <span className="text-xs text-muted-foreground">{checked}</span>
+        <button type="button" className={`${MINI} ml-auto`} onClick={page.markSeen} data-testid="button-calls-seen" title="Empty the list. Until then every line stays.">
+          Clear all
         </button>
       </div>
       {shown.map(row)}
