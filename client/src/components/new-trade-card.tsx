@@ -144,7 +144,7 @@ export function NewTradeCard({
    */
   const [expanded, setExpanded] = useState(defaultExpanded);
   /*
-   * The gate, hard: the form is under it until every answer is green. One
+   * The gate: the form is under it until the answers are confirmed. One
    * pass per opening of the card — shut it and the next trade is asked
    * again — and the answers go on the trade it saves.
    */
