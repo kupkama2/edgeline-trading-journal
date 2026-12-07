@@ -4,7 +4,7 @@ import type { SessionResponse } from "@/components/login-gate";
 import { chime, primeChimeOnTouch } from "@/components/ny-open";
 import { useToast } from "@/hooks/use-toast";
 import { useCallSheet } from "@/lib/call-sheet";
-import { crossingAlerts, feedAlerts, type CallAlert } from "@shared/call-sheet-alerts";
+import { crossingAlerts, feedAlerts, openedAlerts, type CallAlert } from "@shared/call-sheet-alerts";
 import type { Feed } from "@shared/call-sheet-desk";
 
 /* On unless switched off, on this device. */
@@ -100,7 +100,9 @@ function Watcher() {
   const keys = sheet.data?.meta.dismissed?.keys as string[] | undefined;
   useEffect(() => {
     if (!sheet.data) return;
-    const now = [...feedAlerts(feed, sheet.ctx, new Set(keys ?? [])), ...crossingAlerts(sheet.ctx)];
+    // A trade can come with a feed line and on its own: one alert per key.
+    const all = [...feedAlerts(feed, sheet.ctx, new Set(keys ?? [])), ...openedAlerts(sheet.ctx), ...crossingAlerts(sheet.ctx)];
+    const now = all.filter((a, i) => all.findIndex((b) => b.key === a.key) === i);
     const told = readTold();
     // The first time on this device: what is already there is not news.
     if (told == null) return writeTold(now.map((a) => a.key));
