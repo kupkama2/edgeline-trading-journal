@@ -9,7 +9,7 @@ import CoachesSection from "@/components/call-sheet/coaches";
 import VideosSection from "@/components/call-sheet/videos";
 import TradersSection from "@/components/call-sheet/traders";
 import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-sheet-intake";
-import { CoachPicker, EventsStrip, JumpBar, useCallPage } from "@/components/call-sheet/chrome";
+import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/components/call-sheet/chrome";
 
 const TABS = [
   { id: "desk", label: "Desk" },
@@ -216,6 +216,7 @@ export default function CallSheetPage() {
           {tab === "coaches" && !arg && <CoachPicker sheet={sheet} />}
           <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
           {tradeOpen && <TradersSection sheet={sheet} arg={urlArg} go={go} />}
+          <WalkBar sheet={sheet} page={page} go={go} />
           {/* Until every task writes here, a newer export of the old page can be laid over what is here. */}
           {tab === "coaches" && !arg && (
             <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
