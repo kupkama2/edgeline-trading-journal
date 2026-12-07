@@ -5,6 +5,7 @@ import { useHashLocation } from "wouter/use-hash-location";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
+import { SigilPaste } from "@/components/sigil-paste";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Shell, ThemeProvider } from "@/components/shell";
 import { GuardrailProvider } from "@/components/daily-guard";
@@ -37,6 +38,8 @@ const DailyReview = lazy(() => import("@/pages/daily-review"));
 const Settings = lazy(() => import("@/pages/settings"));
 const Stats = lazy(() => import("@/pages/stats"));
 const Review = lazy(() => import("@/pages/review"));
+// Off the first load: it reads the whole Call Sheet, and waits a few seconds before it does.
+const CallAlerts = lazy(() => import("@/components/call-alerts").then((m) => ({ default: m.CallAlerts })));
 const TerminalPage = lazy(() => import("@/pages/terminal"));
 const ScreenerPage = lazy(() => import("@/pages/screener"));
 const PortfolioPageLazy = lazy(() => import("@/pages/portfolio"));
@@ -159,6 +162,10 @@ function App() {
                 <Router hook={useHashLocation}>
                   <Shell>
                     <AppRouter />
+                    <SigilPaste />
+                    <Suspense fallback={null}>
+                      <CallAlerts />
+                    </Suspense>
                   </Shell>
                 </Router>
               </GuardrailProvider>

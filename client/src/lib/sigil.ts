@@ -48,6 +48,9 @@ export const invalidateFollowed = () => {
 export const useSigil = () => useQuery<SigilState>({ queryKey: SIGIL });
 export const useAstekz = () => useQuery<AstekzState>({ queryKey: ASTEKZ });
 
+/** A refusal as the server worded it, without the status and the JSON around it. */
+export const sigilSaid = (err: any) => String(err?.message ?? err).replace(/^\d{3}:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").replace(/\\"/g, '"');
+
 export function useSigilUpload() {
   return useMutation({
     mutationFn: async (file: File) => (await apiRequest("POST", "/api/sigil/upload", { filename: file.name, text: await file.text() })).json() as Promise<SigilUploadResult>,

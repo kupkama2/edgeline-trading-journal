@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { useToast } from "@/hooks/use-toast";
 import { fmtAmount } from "@shared/metrics";
 import { changeCount, ecoOf, isQuiet, isUnverified, pragueDay, segmentOf, sigilGroups, sigilMovers, sigilReport, sigilStreaks, type SigilAsset, type SigilChange, type SigilPosition } from "@shared/sigil";
-import { useEnrichSigilAsset, useSaveSigilAsset, useSaveSigilEntry, useTypedPositions, useSigil, useSigilSeed, useSigilUpload, type SigilState } from "@/lib/sigil";
+import { useEnrichSigilAsset, useSaveSigilAsset, useSaveSigilEntry, useTypedPositions, useSigil, useSigilSeed, useSigilUpload, sigilSaid, type SigilState } from "@/lib/sigil";
 import { Donut, ValueLine } from "./charts";
 import { Section, Sections } from "@/components/sections";
 import { TypedPositions } from "./typed";
@@ -27,7 +27,7 @@ const pct = (n: number | null | undefined, d = 1) => {
 const tone = (n: number | null | undefined) => (n == null || Math.abs(n) < 0.05 ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss");
 const qty = (n: number) => (Math.abs(n) >= 1000 ? Math.round(n).toLocaleString() : Math.abs(n) >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
 const price = (n: number | null) => (n == null ? "—" : n >= 1 ? n.toLocaleString(undefined, { maximumFractionDigits: 2 }) : n.toLocaleString(undefined, { maximumSignificantDigits: 4 }));
-const said = (err: any) => String(err?.message ?? err).replace(/^\d{3}:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1");
+const said = sigilSaid;
 const dayGap = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400_000);
 
 /** A day's record as lines: the same report an upload answers with. */

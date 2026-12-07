@@ -1,3 +1,4 @@
+import { CallAlertsSwitch } from "@/components/call-alerts";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
@@ -92,6 +93,7 @@ function RefreshNow({ copy }: { copy: NonNullable<CallSheetData["copy"]> }) {
         <span title="Set CALL_SHEET_COPY_URL and CALL_SHEET_COPY_TOKEN on the server to turn this on.">refresh not set up</span>
       )}
       {state.message && <span className={state.error ? "text-loss" : ""} data-testid="text-call-refresh">{state.message}</span>}
+      <CallAlertsSwitch />
     </span>
   );
 }

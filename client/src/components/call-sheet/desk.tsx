@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, fmtCallPrice, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSymbol, type AheadBlock } from "@shared/call-sheet-desk";
@@ -342,7 +342,23 @@ function VideosToWatch({ sheet, go }: { sheet: SectionProps["sheet"]; go: Sectio
   );
 }
 
-/** The desk: what was called for today, the trades to copy, and the setups ahead. */
+/* The desk's parts, in the reader's order: what is new first unless they moved it. Kept on this device. */
+const PARTS = ["news", "running", "closed", "signals", "videos", "near", "levels"] as const;
+type Part = (typeof PARTS)[number];
+const PART_NAME: Record<Part, string> = { news: "New", running: "Running trades", closed: "Just closed", signals: "Waiting for a fill", videos: "Videos", near: "Near a level", levels: "Levels" };
+const ORDER_KEY = "edgeline.calls.desk-order";
+function readOrder(): Part[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ORDER_KEY) ?? "[]");
+    const kept = (Array.isArray(raw) ? raw : []).filter((x): x is Part => PARTS.includes(x));
+    // A part added since the order was saved goes at the end.
+    return [...kept, ...PARTS.filter((x) => !kept.includes(x))];
+  } catch {
+    return [...PARTS];
+  }
+}
+
+/** The desk: what is new, the running trades, the limits waiting, and the day's levels. */
 export default function DeskSection({ sheet, go, page }: SectionProps) {
   const { ctx } = sheet;
   const meta = sheet.data?.meta ?? {};
@@ -350,16 +366,30 @@ export default function DeskSection({ sheet, go, page }: SectionProps) {
   const daily = useMemo(() => coachRoles(meta, ctx, "daily"), [meta, ctx]);
   const outlook = useMemo(() => coachRoles(meta, ctx, "outlook"), [meta, ctx]);
   const [levelsOpen, setLevelsOpen] = useState(false);
-  // The desk: running trades first, then limits waiting for a fill, the news and the videos to watch. The day's levels fold away below.
-  return (
-    <div className="flex flex-col gap-5" data-testid="calls-desk">
-      {page && <RunningTrades sheet={sheet} page={page} go={go} />}
-      <JustClosed ctx={ctx} go={go} />
-      <Signals ctx={ctx} page={page} go={go} />
-      {page && <NewsCard sheet={sheet} page={page} go={go} />}
-      <VideosToWatch sheet={sheet} go={go} />
-      <NearBar sheet={sheet} go={go} />
-      {day && (daily.length > 0 || outlook.length > 0) && (
+  const [order, setOrder] = useState(readOrder);
+  const [arranging, setArranging] = useState(false);
+  const move = (id: Part, by: number) => {
+    const i = order.indexOf(id);
+    const j = i + by;
+    if (j < 0 || j >= order.length) return;
+    const next = [...order];
+    [next[i], next[j]] = [next[j], next[i]];
+    setOrder(next);
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(next));
+    } catch {
+      /* not kept */
+    }
+  };
+  const parts: Record<Part, React.ReactNode> = {
+    news: page ? <NewsCard sheet={sheet} page={page} go={go} /> : null,
+    running: page ? <RunningTrades sheet={sheet} page={page} go={go} /> : null,
+    closed: <JustClosed ctx={ctx} go={go} />,
+    signals: <Signals ctx={ctx} page={page} go={go} />,
+    videos: <VideosToWatch sheet={sheet} go={go} />,
+    near: <NearBar sheet={sheet} go={go} />,
+    levels:
+      day && (daily.length > 0 || outlook.length > 0) ? (
         <details className={CARD} data-testid="calls-desk-levels" onToggle={(e) => setLevelsOpen((e.currentTarget as HTMLDetailsElement).open)}>
           <summary className="cursor-pointer text-sm font-semibold">Levels: today and ahead</summary>
           {/* Drawn only once opened: folded, its charts were still being built at zero size. */}
@@ -370,7 +400,32 @@ export default function DeskSection({ sheet, go, page }: SectionProps) {
             </div>
           )}
         </details>
-      )}
+      ) : null,
+  };
+  return (
+    <div className="flex flex-col gap-5" data-testid="calls-desk">
+      {arranging ? (
+        <ol className={`${CARD} flex flex-col gap-1`} data-testid="calls-desk-arrange">
+          {order.map((id, i) => (
+            <li key={id} className="flex items-center gap-2 text-sm">
+              <span className="w-4 text-right text-xs tabular-nums text-muted-foreground">{i + 1}</span>
+              <span className="flex-1">{PART_NAME[id]}</span>
+              <button type="button" disabled={i === 0} onClick={() => move(id, -1)} className="rounded border border-border px-2 py-0.5 text-xs disabled:opacity-30" aria-label={`Move ${PART_NAME[id]} up`} data-testid={`button-desk-up-${id}`}>
+                ↑
+              </button>
+              <button type="button" disabled={i === order.length - 1} onClick={() => move(id, 1)} className="rounded border border-border px-2 py-0.5 text-xs disabled:opacity-30" aria-label={`Move ${PART_NAME[id]} down`} data-testid={`button-desk-down-${id}`}>
+                ↓
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {order.map((id) => (
+        <Fragment key={id}>{parts[id]}</Fragment>
+      ))}
+      <button type="button" onClick={() => setArranging((x) => !x)} className="self-end text-xs text-primary hover:underline" data-testid="button-desk-arrange">
+        {arranging ? "Done" : "Change the order"}
+      </button>
     </div>
   );
 }
