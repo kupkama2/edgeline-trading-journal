@@ -103,12 +103,34 @@ describe("a feed line reported twice", () => {
 describe("a price the coach did not give", () => {
   it("is known by its flag or by its note, and a symbol by its market", async () => {
     const { isInferred } = await import("@shared/call-sheet-trades");
-    const { marketOf } = await import("@shared/call-sheet");
+    const { marketOf } = await import("@shared/call-sheet-live");
     expect(isInferred(trade({ stopImplied: true }), "stop")).toBe(true);
     expect(isInferred(trade({ note: "Stop number inferred: just above the 50,168.6 level on his chart" }), "stop")).toBe(true);
     expect(isInferred(trade({ note: "entry 45,000 is approximate" }), "entry")).toBe(true);
     expect(isInferred(trade({ note: "Stop 95 and target 110 as posted." }), "stop")).toBe(false);
     expect(isInferred(trade({ note: "Stop number inferred." }), "target")).toBe(false);
+    // Not across another level or a comma; through a price with a decimal point.
+    expect(isInferred(trade({ note: "Entry 100, stop inferred from the swing low" }), "entry")).toBe(false);
+    expect(isInferred(trade({ note: "Stop 95 and target inferred" }), "stop")).toBe(false);
+    expect(isInferred(trade({ note: "Stop 1.0835 inferred off the chart" }), "stop")).toBe(true);
+    expect(isInferred(trade({ note: "entry approximately 45,000.5" }), "entry")).toBe(true);
     expect(["BTC", "ES", "NVDA", "EURUSD", "XAU", "VVV"].map((k) => marketOf(k))).toEqual(["crypto", "index", "stock", "fx", "commodity", "crypto"]);
+  });
+});
+
+describe("the price now on a candle", () => {
+  it("keeps what earlier ticks showed, opens a bar at the last price, and never skips a bar", async () => {
+    const { withLivePrice } = await import("@shared/call-sheet-live");
+    const doc = { instrument: "AAA", tf: 900, t: [0, 900], o: [10, 11], h: [12, 13], l: [9, 10], c: [11, 12], updatedAt: 1800, fetchedAt: 1800 };
+    const a = withLivePrice(doc, 15, 1000);
+    expect(a.h[1]).toBe(15);
+    // A dip on the next tick keeps the high already seen.
+    const b = withLivePrice(doc, 11.5, 1100, a);
+    expect([b.h[1], b.c[1]]).toEqual([15, 11.5]);
+    // The next bar opens at the last price seen, not the server's close.
+    const c = withLivePrice(doc, 11.8, 1900, b);
+    expect([c.t.length, c.o[2], c.h[2], c.l[2]]).toEqual([3, 11.5, 11.8, 11.5]);
+    // A document two bars behind is left alone.
+    expect(withLivePrice(doc, 20, 2800)).toBe(doc);
   });
 });

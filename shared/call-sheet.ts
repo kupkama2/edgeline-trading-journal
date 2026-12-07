@@ -49,7 +49,7 @@ export type PriceSource =
  * few hundredths of a percent. Gold and silver follow spot, which is what
  * the coaches quote.
  */
-const HL_TRADFI: Record<string, string> = {
+export const HL_TRADFI: Record<string, string> = {
   NVDA: "xyz:NVDA",
   AAPL: "xyz:AAPL",
   MRNA: "xyz:MRNA",
@@ -88,20 +88,6 @@ const YAHOO: Record<string, string> = {
   GBPJPY: "GBPJPY=X",
   EURGBP: "EURGBP=X",
 };
-
-/** What kind of market a symbol is, for a small tag beside it: an index, a stock, a currency pair, a commodity, or crypto. */
-export type Market = "index" | "stock" | "fx" | "commodity" | "crypto";
-const INDEX = new Set(["ES", "MES", "NQ", "MNQ", "YM", "US30", "SPX", "US500", "US100", "SP500", "DXY", "RTY"]);
-const COMMODITY = new Set(["XAU", "XAG", "GOLD", "SILVER", "WTI", "OIL", "BRENTOIL", "CL", "NG"]);
-export const MARKET_WORD: Record<Market, string> = { index: "Index", stock: "Stock", fx: "FX", commodity: "Cmdty", crypto: "Crypto" };
-export function marketOf(symbol: string, registry: SymbolRegistry = {}): Market {
-  const k = symbol.toUpperCase();
-  if (INDEX.has(k) || /^XYZ100$/.test(k)) return "index";
-  if (COMMODITY.has(k)) return "commodity";
-  if (/^[A-Z]{6}$/.test(k) && /(USD|EUR|JPY|GBP|CHF|CAD|AUD|NZD)$/.test(k) && /^(USD|EUR|JPY|GBP|CHF|CAD|AUD|NZD)/.test(k)) return "fx";
-  if (HL_TRADFI[k] || registry.yahoo?.[k] || k.length === 1) return "stock";
-  return "crypto";
-}
 
 /** No feed anywhere: never asked for. */
 const NO_FEED = new Set(["DXY", "SPACEX", "SPX", "US500", "US100"]);
@@ -216,36 +202,6 @@ export function wantedSymbols(calls: { date?: string; items?: { instrument?: str
   }
   for (const t of trades) if (t.status === "open" && t.instrument) out.add(t.instrument);
   return Array.from(out).filter((k) => SYMBOL.test(k)).sort();
-}
-
-/* ------------------------------- live prices ------------------------------- */
-
-/**
- * A candle document with the price as it is now laid over it: the bar still forming takes the price as its
- * close (and its high or low when it goes past them), and a new bar is opened when the last one has ended.
- * The same document comes back when there is nothing to change, so nothing that reads it recomputes.
- */
-export function withLivePrice(doc: CandleDoc, price: number | undefined, nowSec: number): CandleDoc {
-  const n = doc.t?.length ?? 0;
-  if (!n || !(typeof price === "number" && price > 0) || !(doc.tf > 0)) return doc;
-  const start = Math.floor(nowSec / doc.tf) * doc.tf;
-  const last = doc.t[n - 1];
-  // Bars from long ago (a market that is shut, a feed that stopped) are not stitched to a price from now.
-  if (start < last || start - last > 4 * doc.tf) return doc;
-  const cols = { t: doc.t.slice(), o: doc.o?.slice(), h: doc.h?.slice(), l: doc.l?.slice(), c: doc.c.slice() };
-  if (start > last) {
-    cols.t.push(start);
-    cols.o?.push(doc.c[n - 1]);
-    cols.h?.push(Math.max(doc.c[n - 1], price));
-    cols.l?.push(Math.min(doc.c[n - 1], price));
-    cols.c.push(price);
-  } else {
-    if (doc.c[n - 1] === price) return doc;
-    cols.c[n - 1] = price;
-    if (cols.h) cols.h[n - 1] = Math.max(cols.h[n - 1], price);
-    if (cols.l) cols.l[n - 1] = Math.min(cols.l[n - 1], price);
-  }
-  return { ...doc, ...cols, updatedAt: Math.max(doc.updatedAt ?? 0, nowSec) };
 }
 
 /** The Hyperliquid market a symbol's live price is read from, when its prices come from there. */

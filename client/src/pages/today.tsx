@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { Check, ChevronRight } from "lucide-react";
-import { followedSeen, markFollowedSeen } from "@/components/followed-chip";
+import { SEEN_EVENT, followedSeen, markFollowedSeen } from "@/components/followed-chip";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { useAccountSettings, useDailyNotes, useMarks, useMistakeTags, useSaveDailyNote, useTrades } from "@/lib/data";
@@ -192,6 +192,12 @@ export default function TodayPage() {
   const sigilDay = useQuery<{ day: string | null }>({ queryKey: ["/api/sigil/latest-day"], retry: false, staleTime: 10 * 60_000, enabled: admin });
   // Moves already looked at stop counting: opening the list, or the check beside it, marks them.
   const [seenMoves, setSeenMoves] = useState(followedSeen);
+  // The bell marks them too.
+  useEffect(() => {
+    const on = () => setSeenMoves(followedSeen());
+    window.addEventListener(SEEN_EVENT, on);
+    return () => window.removeEventListener(SEEN_EVENT, on);
+  }, []);
   const freshMoves = useMemo(() => {
     const cut = localDay(now - 2 * 86400_000);
     return (moves.data?.events ?? []).filter((e) => e.date >= cut && !seenMoves.has(e.id));

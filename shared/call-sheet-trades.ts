@@ -462,5 +462,8 @@ export function isInferred(t: CoachTrade, which: "entry" | "stop" | "target"): b
   if (t[`${which}Implied`] === true) return true;
   const note = typeof t.note === "string" ? t.note : "";
   const w = which === "target" ? "(?:target|tp)" : which;
-  return new RegExp(`\\b${w}\\b[^.|]{0,40}\\b(?:inferred|implied|worked out|approximate|approx|estimated?)\\b|\\b(?:inferred|implied|approximate|estimated)\\s+${w}\\b`, "i").test(note);
+  // Between the word and "inferred": numbers (with their decimal points) and words, but no other level and no clause break.
+  const gap = "(?:\\d+(?:[.,]\\d+)*|(?!\\b(?:entry|stop|target|tp)\\b)[^.,;|\\d]){0,40}?";
+  const word = "(?:inferred|implied|worked out|approx\\w*|estimated?)";
+  return new RegExp(`\\b${w}\\b${gap}\\b${word}\\b|\\b(?:inferred|implied|approximate|estimated)\\s+${w}\\b`, "i").test(note);
 }

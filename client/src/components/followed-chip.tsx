@@ -41,7 +41,7 @@ function writeSet(key: string, ids: Iterable<string>): void {
 }
 
 /** The moves already looked at, in this browser; and a way to mark more, which the bell hears at once. */
-const SEEN_EVENT = "edgeline:followed-seen";
+export const SEEN_EVENT = "edgeline:followed-seen";
 export const followedSeen = (): Set<string> => readSet(SEEN_KEY) ?? new Set();
 export function markFollowedSeen(ids: Iterable<string>): void {
   writeSet(SEEN_KEY, [...Array.from(followedSeen()), ...Array.from(ids)]);
@@ -99,9 +99,8 @@ export function FollowedChip() {
   }, [q.data, events, unseen, toast]);
 
   const markAll = () => {
-    const all = new Set([...Array.from(seen), ...events.map((e) => e.id)]);
-    writeSet(SEEN_KEY, all);
-    setSeen(all);
+    markFollowedSeen(events.map((e) => e.id));
+    setSeen(followedSeen());
   };
   const allow = async () => {
     try {

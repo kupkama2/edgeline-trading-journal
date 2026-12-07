@@ -1,8 +1,9 @@
 import { withOwn } from "@shared/call-sheet-trades";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
-import { withLivePrice, type CandleDoc } from "@shared/call-sheet";
+import type { CandleDoc } from "@shared/call-sheet";
+import { withLivePrice } from "@shared/call-sheet-live";
 import { coachColorIndex, type CallCtx, type CallDoc, type CoachSource, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 
 /** A coach's video, as the hourly reading files it. */
@@ -131,6 +132,8 @@ export function useCallSheet(): CallSheet {
     staleTime: 10_000,
     retry: false,
   });
+  // Each tick is folded into the last one's documents, so a forming bar keeps what it has shown.
+  const liveRef = useRef<Record<string, CandleDoc>>({});
   const liveCandles = useMemo(() => {
     const docs = candles.data?.candles ?? {};
     const last = live.data?.last;
@@ -139,9 +142,11 @@ export function useCallSheet(): CallSheet {
     let changed = false;
     const out: typeof docs = {};
     for (const k of Object.keys(docs)) {
-      out[k] = withLivePrice(docs[k], last[k], nowSec);
+      // Only over Hyperliquid's own candles: its price on another venue's bars would be stitched to the wrong market.
+      out[k] = String(docs[k].src ?? "").startsWith("hyperliquid") ? withLivePrice(docs[k], last[k], nowSec, liveRef.current[k]) : docs[k];
       if (out[k] !== docs[k]) changed = true;
     }
+    liveRef.current = out;
     return changed ? out : docs;
   }, [candles.data, live.data]);
   // The reader's own levels laid over every trade once per change of the trades, not once a minute.

@@ -35,14 +35,16 @@ const parse = <T>(raw: string | undefined | null): T | null => {
 
 /** Hyperliquid's own perps, by name: asked once an hour, since a listing is rare. */
 let hlCoins: { at: number; names: Set<string> } = { at: 0, names: new Set() };
+let hlFailAt = 0;
 async function hyperliquidCoins(now: number): Promise<Set<string>> {
-  if (now - hlCoins.at < 3600_000 && hlCoins.names.size) return hlCoins.names;
+  if ((now - hlCoins.at < 3600_000 && hlCoins.names.size) || now - hlFailAt < 60_000) return hlCoins.names;
   try {
     const meta = (await hlInfo({ type: "meta" }, 12_000, { lane: "background" })) as { universe?: { name?: string; isDelisted?: boolean }[] } | null;
     const names = new Set((meta?.universe ?? []).filter((u) => u?.name && !u.isDelisted).map((u) => String(u.name).toUpperCase()));
     if (names.size) hlCoins = { at: now, names };
   } catch {
-    /* the last list stands */
+    // The last list stands, and the venue is not asked again for a minute: a live-price poll does not wait on an outage.
+    hlFailAt = now;
   }
   return hlCoins.names;
 }

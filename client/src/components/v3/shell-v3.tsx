@@ -26,7 +26,7 @@ function Kbd({ children }: { children: React.ReactNode }) {
 }
 
 /** A place in the sidebar: a full row when the sidebar is wide, an icon over a short name when it is a rail. */
-function PlaceLink({ p, active, wide }: { p: Place; active: boolean; wide: boolean }) {
+function PlaceLink({ p, active, wide, hidden }: { p: Place; active: boolean; wide: boolean; hidden?: boolean }) {
   const on = active ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground";
   const cls = wide ? `flex h-8 items-center gap-2.5 rounded-md px-2.5 text-[13px] transition-colors ${on}` : `flex h-9 items-center gap-2 rounded-md px-2.5 text-[13px] transition-colors md:h-12 md:w-[52px] md:flex-col md:justify-center md:gap-0.5 md:px-0 ${on}`;
   const inner = (
@@ -39,11 +39,11 @@ function PlaceLink({ p, active, wide }: { p: Place; active: boolean; wide: boole
   const id = `v3-link-${p.label.toLowerCase().replace(/\s+/g, "-")}`;
   const title = `${p.label} · G ${key(p.key)}${p.external ? " (opens in a new tab)" : ""}`;
   return p.external ? (
-    <a href={p.href} target="_blank" rel="noreferrer" className={cls} data-testid={id} title={title}>
+    <a href={p.href} target="_blank" rel="noreferrer" className={cls} data-testid={id} title={title} tabIndex={hidden ? -1 : undefined}>
       {inner}
     </a>
   ) : (
-    <Link href={p.href} className={cls} aria-current={active ? "page" : undefined} data-testid={id} title={title}>
+    <Link href={p.href} className={cls} aria-current={active ? "page" : undefined} data-testid={id} title={title} tabIndex={hidden ? -1 : undefined}>
       {inner}
     </Link>
   );
@@ -224,7 +224,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
           {groups.map((g, gi) => (
             <div key={g.name} className={`flex flex-col gap-px ${gi ? "mt-1.5 border-t border-border/60 pt-1.5" : ""}`}>
               {g.places.map((p) => (
-                <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} wide />
+                <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} wide hidden={!shown} />
               ))}
             </div>
           ))}

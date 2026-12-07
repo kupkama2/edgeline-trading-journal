@@ -163,6 +163,7 @@ function CallChartNow({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<SeriesType> | null>(null);
   const digitsRef = useRef(2);
+  const baseDigitsRef = useRef(2);
   const [built, setBuilt] = useState(0);
   const [placing, setPlacing] = useState<string | null>(null);
   const placingRef = useRef<string | null>(null);
@@ -218,6 +219,7 @@ function CallChartNow({
     const digits = Math.min(8, Math.max(2, 3 - Math.floor(Math.log10(Math.max(1e-12, lastC)))));
     const priceFormat = { type: "price" as const, precision: digits, minMove: 1 / 10 ** digits };
     digitsRef.current = digits;
+    baseDigitsRef.current = digits;
     const line = isLine;
     const series = line
       ? chart.addSeries(LineSeries, { color: colors.text, lineWidth: 2, priceFormat })
@@ -304,7 +306,10 @@ function CallChartNow({
     dataRef.current = doc;
     // Only the last bar changed or one was added: update it alone, the cheapest change there is.
     const bars = toBars(doc, isLine);
-    if (prev && prev.t.length && doc.t.length >= prev.t.length && doc.t.length - prev.t.length <= 1 && doc.t[0] === prev.t[0]) {
+    // The series takes an update only for its last bar or a later one: anything else is drawn afresh.
+    const lastDrawn = prev?.t[prev.t.length - 1];
+    const before = doc.t[doc.t.length - (doc.t.length > (prev?.t.length ?? 0) ? 2 : 1)];
+    if (prev && prev.t.length && doc.t.length >= prev.t.length && doc.t.length - prev.t.length <= 1 && doc.t[0] === prev.t[0] && before === lastDrawn) {
       // A bar was added: the one before it may have closed differently from what was drawn.
       if (doc.t.length > prev.t.length && bars.length >= 2) (series as any).update(bars[bars.length - 2]);
       (series as any).update(bars[bars.length - 1]);
@@ -326,7 +331,9 @@ function CallChartNow({
     linesRef.current = [];
     const drawn = JSON.parse(levelsKey) as ChartLevel[];
     // Enough decimals for the levels too: a coach's 1.0835 on a chart priced to three places read as 1.084.
-    const need = Math.min(8, Math.max(digitsRef.current, ...drawn.flatMap((l) => [l.price, l.priceHigh]).map((p) => (typeof p === "number" ? (String(p).split(".")[1] ?? "").length : 0))));
+    // At most two places past the chart's own, and from the price rounded to ten figures, so a float's long tail is not read as precision.
+    const decimals = (p: number) => (String(Number(p.toPrecision(10))).split(".")[1] ?? "").length;
+    const need = Math.min(8, baseDigitsRef.current + 2, Math.max(digitsRef.current, ...drawn.flatMap((l) => [l.price, l.priceHigh]).map((p) => (typeof p === "number" ? decimals(p) : 0))));
     if (need > digitsRef.current) {
       digitsRef.current = need;
       series.applyOptions({ priceFormat: { type: "price", precision: need, minMove: 1 / 10 ** need } });
