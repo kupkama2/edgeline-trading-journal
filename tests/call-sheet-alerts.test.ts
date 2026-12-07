@@ -134,3 +134,17 @@ describe("the price now on a candle", () => {
     expect(withLivePrice(doc, 20, 2800)).toBe(doc);
   });
 });
+
+describe("a limit not yet filled", () => {
+  it("has no best or worst until price reaches its entry", async () => {
+    const { tradeExcursion } = await import("@shared/call-sheet-trades");
+    const t0 = NOW / 1000 - 3 * 900;
+    const cd = { instrument: "AAA", tf: 900, t: [t0, t0 + 900, t0 + 1800], o: [95, 96, 98], h: [96, 97, 101], l: [94, 95, 97], c: [96, 97, 100], updatedAt: 0, fetchedAt: 0 };
+    const planned = trade({ status: "planned", side: "short", entry: 105, stop: 108, target: 90, openedAt: new Date(t0 * 1000).toISOString() });
+    expect(tradeExcursion(planned, { AAA: cd } as never, NOW)).toBeNull();
+    // Once a bar trades through the entry, it is measured from there.
+    const touched = { ...planned, entry: 100 };
+    const ex = tradeExcursion(touched, { AAA: cd } as never, NOW);
+    expect(ex).toMatchObject({ adv: 1, fav: 3 });
+  });
+});

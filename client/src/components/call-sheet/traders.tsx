@@ -502,6 +502,13 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     if (num(t.entry)) out.push({ price: t.entry, title: isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry") });
     // Where the stop started, faint, once it has been moved: the stop and target themselves are the draggable lines.
     if (stopMoved) out.push({ price: s0 as number, title: "initial stop", color: "#787b86", dotted: true });
+    // A zone the coach gave for the entry, the stop or the target: its far edge drawn beside the price itself.
+    const zone = (lo: unknown, hi: unknown, title: string, color: string) => {
+      if (num(lo) && num(hi) && hi !== lo) out.push({ price: hi, title: `${title} zone`, color, dotted: true, keep: true });
+    };
+    zone(t.entry, t.entryHigh, "entry", coachColor(ctx, t.source));
+    zone(t.stop, t.stopHigh, "stop", downColor());
+    zone(t.target, t.targetHigh, "target", upColor());
     // A finished trade has no lines to drag: its stop, target and exit are drawn as they ended.
     if (!open && t.status !== "planned") {
       if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true, keep: true });
@@ -510,7 +517,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [t.entry, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  }, [t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(
@@ -596,7 +603,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             big={ex ? (ex.adv > 0 ? (risk ? `−${(ex.adv / risk).toFixed(2)}R` : `−${fmtCallDist(ex.adv, k)}`) : "none") : "–"}
             cls={ex && ex.adv > 0 ? "text-loss" : ""}
             what="worst against"
-            sub={ex && ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}${ex.advAt ? ` · ${when(ex.advAt * 1000)}` : ""}` : ex ? "never went against the entry" : num(t.entry) && dir ? `no price history for ${k} yet` : "needs an entry and a side"}
+            sub={ex && ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}${ex.advAt ? ` · ${when(ex.advAt * 1000)}` : ""}` : ex ? "never went against the entry" : t.status === "planned" ? "entry not reached" : num(t.entry) && dir ? `no price history for ${k} yet` : "needs an entry and a side"}
           />
           <Stat
             big={ex ? (ex.fav > 0 ? (risk ? `+${(ex.fav / risk).toFixed(2)}R` : `+${fmtCallDist(ex.fav, k)}`) : "none") : "–"}

@@ -169,7 +169,7 @@ export function tradeExcursion(t: CoachTrade, candles: Record<string, CandleDoc>
   const dir = tradeDir(t);
   if (!cd?.t?.length || cd.line || !cd.h || !cd.l || !isNum(t.entry) || !dir) return null;
   const from = tradeStart(t) / 1000;
-  const to = (t.status === "open" ? now : tradeTime(t)) / 1000;
+  const to = (t.status === "open" || t.status === "planned" ? now : tradeTime(t)) / 1000;
   let adv = 0;
   let fav = 0;
   let advAt: number | null = null;
@@ -177,9 +177,15 @@ export function tradeExcursion(t: CoachTrade, candles: Record<string, CandleDoc>
   let n = 0;
   let stopHit: number | null = null;
   let tgtHit: number | null = null;
+  // A limit not yet filled has gone nowhere: it is measured from the first bar that traded through its entry, if any did.
+  let filled = t.status !== "planned";
   for (let i = 0; i < cd.t.length; i++) {
     if (cd.t[i] + cd.tf <= from) continue;
     if (cd.t[i] > to) break;
+    if (!filled) {
+      if (!(cd.l[i] <= t.entry && cd.h[i] >= t.entry)) continue;
+      filled = true;
+    }
     n++;
     const a = dir > 0 ? t.entry - cd.l[i] : cd.h[i] - t.entry;
     const f = dir > 0 ? cd.h[i] - t.entry : t.entry - cd.l[i];
