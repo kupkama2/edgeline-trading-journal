@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { saveCallDoc, type CallSheet } from "@/lib/call-sheet";
-import { sortedVideos, videoCall, videoStatus, type VideoDoc } from "@shared/call-sheet-stats";
+import { pcRunPatch, sortedVideos, videoCall, videoRead, videoStatus, type VideoDoc, type VideoRead } from "@shared/call-sheet-stats";
 import { coachIds, coachName, type CallCtx, type CallDoc } from "@shared/call-sheet-view";
 import { WATCH_TIERS, type VideoRule, type WatchTier } from "@shared/call-sheet-intake";
 import { BiasBadge, CoachTag, fmtCallTime, miniButton, safeLink } from "./record-bits";
@@ -201,10 +201,14 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
   );
 }
 
+const READ_WORD: Record<VideoRead, string> = { asked: "waiting for the PC", transcribed: "transcribed", frames: "frames only", failed: "PC read failed", none: "not read" };
+const READ_TONE: Record<VideoRead, string> = { asked: "text-primary", transcribed: "text-foreground", frames: "text-amber-500", failed: "text-loss", none: "" };
+
 function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: CallCtx; call: CallDoc | null; open: boolean; onToggle: () => void; go: SectionProps["go"] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const st = videoStatus(v);
+  const read = videoRead(v);
   const yt = v.kind === "youtube";
   const has = !!(v.tldr || v.tzSummary || (v.signals ?? []).length || call);
   const set = (status: string) => {
@@ -219,7 +223,7 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
     if (busy) return;
     setBusy(true);
     setError(false);
-    saveCallDoc("videos", v.id, { watchTier: "watch", deepRead: { state: "queued", askedAt: new Date().toISOString() } }, true)
+    saveCallDoc("videos", v.id, pcRunPatch(new Date().toISOString()), true)
       .catch(() => setError(true))
       .finally(() => setBusy(false));
   };
@@ -260,7 +264,10 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
                 tier <span className={TIER_TEXT[v.watchTier] ?? ""}>{v.watchTier}</span>
               </span>
             )}
-            {v.deepRead?.state && v.deepRead.state !== "none" && <span>full read {v.deepRead.state}</span>}
+            <span className={READ_TONE[read]} title={read === "failed" ? v.pcRun?.reason : v.deep?.at ? `Read ${fmtCallTime(v.deep.at)}` : undefined} data-testid={`text-video-read-${v.id}`}>
+              {READ_WORD[read]}
+              {read === "transcribed" || read === "frames" ? ` · ${v.deep?.frames ?? 0} frames` : ""}
+            </span>
             {v.slot && (
               <span title={v.slot.confirmed ? "Coach set by the stream schedule" : "Coach set by the stream schedule; the host of this slot is not confirmed"}>
                 slot {v.slot.show} {v.slot.time}
@@ -276,9 +283,9 @@ function VideoRow({ v, ctx, call, open, onToggle, go }: { v: VideoDoc; ctx: Call
           {v.note && <p className="mt-1 text-xs text-muted-foreground">{v.note}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {v.watchTier !== "watch" && (
-            <button type="button" disabled={busy} onClick={deep} className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-50" data-testid={`button-video-deep-${v.id}`} title="Move it to watch and queue a full read of the transcript">
-              Read in depth
+          {read !== "asked" && (
+            <button type="button" disabled={busy} onClick={deep} className="rounded-md border border-border px-2 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-50" data-testid={`button-video-deep-${v.id}`} title="Your PC transcribes it and reads the frames on its next run, within the hour while the PC is on">
+              {read === "none" || read === "failed" ? "Run on PC" : "Run again"}
             </button>
           )}
           {st === "new" ? (
