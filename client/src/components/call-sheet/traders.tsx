@@ -498,7 +498,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const candles = ctx.candles[k];
   const levels = useMemo(() => {
     const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean }[] = [];
-    if (num(t.entry)) out.push({ price: t.entry, title: "entry", color: coachColor(ctx, t.source), keep: true });
+    // A price the scan worked out, not one the coach gave, is dashed and says so.
+    if (num(t.entry)) out.push({ price: t.entry, title: t.entryImplied ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: !!t.entryImplied });
     // Where the stop started, faint, once it has been moved: the stop and target themselves are the draggable lines.
     if (stopMoved) out.push({ price: s0 as number, title: "initial stop", color: "#787b86", dotted: true });
     // A finished trade has no lines to drag: its stop, target and exit are drawn as they ended.
@@ -509,21 +510,23 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [t.entry, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  }, [t.entry, t.entryImplied, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  const stopInferred = !!t.stopImplied && !num(own.stop);
+  const targetInferred = !!t.targetImplied && !num(own.target);
   const edit = useMemo(
     () =>
       open || t.status === "planned"
         ? {
             lines: [
-              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: "stop", place: "Place stop", removable: num(own.stop) },
-              { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: "target", place: "Place target", removable: num(own.target) },
+              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: stopInferred ? "stop (inferred)" : "stop", place: "Place stop", removable: num(own.stop), dashed: stopInferred },
+              { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: targetInferred ? "target (inferred)" : "target", place: "Place target", removable: num(own.target), dashed: targetInferred },
             ],
             onSet: setOwn,
           }
         : undefined,
     // The lines change only with the prices; the save goes through the latest trade.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, t.status, t.stop, t.target, own.stop, own.target, t.id, JSON.stringify(t.own ?? null)],
+    [open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null)],
   );
   const callLink = safeLink(found?.call.link);
   const plan = Array.isArray(found?.item.plan) ? (found?.item.plan as unknown[]).map(String) : [];
@@ -606,7 +609,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             what="stop"
             sub={num(t.stop) ? `${P(t.stop)}${stopMoved ? ` · started at ${P(s0)}${coachStopOf(t) != null && coachStopOf(t) !== s0 ? "" : ""}` : ""}${num(own.stop) && coachStopOf(t) != null ? ` · coach's ${P(coachStopOf(t))}` : ""}${risk ? ` · 1R = ${fmtCallDist(risk, k)}` : ""}` : open ? "place one on the chart" : "none given"}
           />
-          <Stat big={num(t.target) ? (num(own.target) ? "Yours" : "Coach's") : "None"} what="target" sub={num(t.target) ? `${P(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : ""} />
+          <Stat big={num(t.target) ? (num(own.target) ? "Yours" : t.targetImplied ? "Worked out" : "Coach's") : "None"} what="target" sub={num(t.target) ? `${P(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : ""} />
           <Stat big={fmtDuration(t1 - t0)} what={open ? "open for" : "held for"} sub={`${approx ? "about " : ""}since ${when(t0)}`} />
         </div>
         {ex?.stopHit ? (

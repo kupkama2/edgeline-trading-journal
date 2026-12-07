@@ -196,14 +196,15 @@ export interface CallFeed {
   lastChangeAt?: string;
   lastRunAt?: string;
 }
-/** What a feed line is known by when it is dismissed. */
-export const feedKey = (i: FeedItem): string => [i.at, i.kind, i.source, i.instrument, String(i.text ?? "").slice(0, 40)].join("|");
+/** What a trade's feed line is known by when it is dismissed: as `feedKey` in call-sheet-desk has it, and as it was before. */
+const isDismissed = (dismissed: ReadonlySet<string>, i: FeedItem): boolean =>
+  dismissed.has(["trade", i.kind, i.tradeId].join("|")) || dismissed.has([i.at, i.kind, i.source, i.instrument, String(i.text ?? "").slice(0, 40)].join("|"));
 /** Trades the last check that changed anything brought, less the ones dismissed. */
 export function newTradeIds(feed: CallFeed | null | undefined, dismissed: ReadonlySet<string>): Set<string> {
   const out = new Set<string>();
   if (!feed?.lastChangeAt) return out;
   (feed.items ?? []).forEach((i) => {
-    if (i.at === feed.lastChangeAt && i.tradeId && !dismissed.has(feedKey(i))) out.add(i.tradeId);
+    if (i.at === feed.lastChangeAt && i.tradeId && !isDismissed(dismissed, i)) out.add(i.tradeId);
   });
   return out;
 }
@@ -228,6 +229,10 @@ export interface VideoDoc {
   matchedRule?: number | null;
   /** The full read of the transcript: queued for the ones to watch, or asked for by hand. */
   deepRead?: { state?: string; askedAt?: string };
+  /** What the full read left: whether there was a transcript, and how many frames were read. Written by the read itself. */
+  deep?: { at?: string; transcript?: boolean; frames?: number; version?: string };
+  /** A read on the reader's own PC, asked for by hand: asked, then done or failed, set by the PC's run. */
+  pcRun?: { state?: string; askedAt?: string; doneAt?: string; reason?: string };
   /** The stream-schedule slot that decided its coach, or noSlot when none fit. */
   slot?: { show: string; time: string; confirmed: boolean; override?: boolean };
   noSlot?: boolean;
@@ -240,6 +245,20 @@ export interface VideoDoc {
   [k: string]: unknown;
 }
 export const videoStatus = (v: Pick<VideoDoc, "status">): "new" | "queue" | "watched" | "skip" => (v.status === "queue" || v.status === "watched" || v.status === "skip" ? v.status : "new");
+/** How far a video has been read: asked of the PC and waiting, transcribed, read from frames alone, failed, or not at all. */
+export type VideoRead = "asked" | "transcribed" | "frames" | "failed" | "none";
+export function videoRead(v: Pick<VideoDoc, "deep" | "pcRun">): VideoRead {
+  const asked = Date.parse(v.pcRun?.askedAt ?? "");
+  const read = Date.parse(v.deep?.at ?? "");
+  // Asked again after the last read: waiting, whatever was read before.
+  if (v.pcRun?.state === "asked" && !(read > asked)) return "asked";
+  if (v.deep?.transcript) return "transcribed";
+  if (v.deep) return "frames";
+  return v.pcRun?.state === "failed" ? "failed" : "none";
+}
+/** What to save when the reader asks their PC to read a video. */
+export const pcRunPatch = (now: string) => ({ pcRun: { state: "asked", askedAt: now }, deepRead: { state: "queued", askedAt: now } });
+
 /** A video's watch tier rank: watch first, skip last; a video from before tiers ranks as logged. */
 const TIER_RANK: Record<string, number> = { watch: 0, log: 1, skim: 2, skip: 3 };
 const tierRank = (v: VideoDoc): number => TIER_RANK[String(v.watchTier)] ?? 1;

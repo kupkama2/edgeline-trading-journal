@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { COPY_COOLDOWN_MS, copyStatus, fireCopyTask, resetCopyCooldown } from "../server/call-sheet-refresh";
+import { COPY_COOLDOWN_MS, PC_COOLDOWN_MS, copyStatus, fireCopyTask, firePcTask, resetCopyCooldown, resetPcCooldown } from "../server/call-sheet-refresh";
 
 // A made-up task id and token: nothing here is real.
 const URL_OK = "https://api.anthropic.com/v1/claude_code/routines/trig_01TESTTESTTESTTESTTEST/fire";
@@ -50,5 +50,23 @@ describe("Refresh now: starting the copy task", () => {
     const f = ok();
     await fireCopyTask({ env: ENV, fetchImpl: f as never });
     expect(f).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("starting the reader's PC on a video", () => {
+  const PC = { CALL_SHEET_PC_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_0123456789abcdef/fire", CALL_SHEET_PC_TOKEN: "t".repeat(40) } as unknown as NodeJS.ProcessEnv;
+  it("says so when it is not set up, starts it when it is, and lets a second press ride on the first", async () => {
+    resetPcCooldown();
+    expect(await firePcTask({ env: {} as NodeJS.ProcessEnv })).toEqual({ started: false, reason: "not set up" });
+    let calls = 0;
+    const ok = async () => (calls++, new Response("{}", { status: 200 }));
+    expect(await firePcTask({ env: PC, fetchImpl: ok as never, now: 1_000 })).toEqual({ started: true });
+    expect(await firePcTask({ env: PC, fetchImpl: ok as never, now: 2_000 })).toEqual({ started: true });
+    expect(calls).toBe(1);
+    expect(await firePcTask({ env: PC, fetchImpl: ok as never, now: 1_000 + PC_COOLDOWN_MS + 1 })).toEqual({ started: true });
+    expect(calls).toBe(2);
+    resetPcCooldown();
+    const refused = async () => new Response("{}", { status: 401 });
+    expect(await firePcTask({ env: PC, fetchImpl: refused as never })).toEqual({ started: false, reason: "token refused" });
   });
 });

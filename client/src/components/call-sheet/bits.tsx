@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
-import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { nearestRungs, shortLabel } from "@shared/call-sheet-desk";
+import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
+import { levelFades, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
 import { livePnl } from "@shared/call-sheet-trades";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import type { ChartLevel, ChartMark } from "./call-chart";
@@ -102,6 +102,9 @@ export function NoteFold({ text, max = 110 }: { text?: unknown; max?: number }) 
 
 const outColor = (status?: string): string => (status === "held" ? biasColor("bull") : status === "broke" ? biasColor("bear") : "#f59e0b");
 
+/** A coach's levels by kind: the boxes they trade from in the level orange, value-area levels, higher-timeframe levels, and the rest quiet. */
+const SORT_COLOR: Record<LevelSort, string> = { box: LEVEL, profile: "#38bdf8", big: "#eab308", other: "#94a3b8" };
+
 /**
  * Levels as the chart draws them, and the marks where price touched each.
  * `single` is one coach's levels: orange lines as on the owner's TradingView,
@@ -112,7 +115,8 @@ const outColor = (status?: string): string => (status === "held" ? biasColor("bu
 export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit?: boolean })[], opts: { single?: boolean; callAt?: string | null } = {}): { levels: ChartLevel[]; marks: ChartMark[] } {
   const out: ChartLevel[] = [];
   const marks: ChartMark[] = [];
-  levels.forEach((l) => {
+  const fades = levelFades(levels, lastPrice(ctx.candles, k));
+  levels.forEach((l, i) => {
     if (typeof l.price !== "number") return;
     const oc = outcomeText(l, k, ctx.candles);
     const scalp = l.horizon === "scalp";
@@ -120,7 +124,9 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
       price: l.price,
       priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null,
       title: `${opts.single ? "" : `${coachShort(ctx, l.src)} · `}${shortLabel(l.label)}${scalp ? " (scalp)" : ""}`,
-      color: opts.single ? LEVEL : coachColor(ctx, l.src),
+      // One coach: the colour says what kind of level it is. Several: whose it is.
+      color: opts.single ? SORT_COLOR[levelSort(l)] : coachColor(ctx, l.src),
+      fade: fades[i],
       dotted: scalp,
       dashed: l.lvStale,
       strong: !!l.hit,
@@ -142,9 +148,11 @@ const OC_TONE: Record<string, string> = { held: "text-bull", broke: "text-bear",
  * The levels of the chart beside it, as a ladder from the highest down,
  * with where price is now among them. Only ever drawn next to that chart.
  */
-export function LevelLadder({ ctx, k, levels, last, tag, all = true, quietOutcome }: { ctx: CallCtx; k: string; levels: (BoardLevel & { cluster?: boolean; hit?: boolean })[]; last: number | null; /** Name the coach and the day on each rung. */ tag?: boolean; /** Show every rung rather than the nearest. */ all?: boolean; /** Leave out "not reached yet". */ quietOutcome?: boolean }) {
+export function LevelLadder({ ctx, k, levels, last, tag, all }: { ctx: CallCtx; k: string; levels: (BoardLevel & { cluster?: boolean; hit?: boolean })[]; last: number | null; /** Name the coach and the day on each rung. */ tag?: boolean; /** Show every rung rather than the nearest; left out, the ladder has its own switch. */ all?: boolean; quietOutcome?: boolean }) {
   const rows = levels.slice().sort((a, b) => (levelMid(b) as number) - (levelMid(a) as number));
-  const show = nearestRungs(rows, last, all);
+  // The few either side of the price unless asked for all: the far ones are on the chart.
+  const [more, setMore] = useState(false);
+  const show = nearestRungs(rows, last, all ?? more);
   const out: ReactNode[] = [];
   let done = false;
   const now = () => {
@@ -203,7 +211,8 @@ export function LevelLadder({ ctx, k, levels, last, tag, all = true, quietOutcom
           {typeof l.idea === "string" && l.idea && <span className="text-[11px] text-foreground">↳ {l.idea}</span>}
           {l.note && <span className="text-[11px] text-muted-foreground">{l.note}</span>}
           <span className="flex flex-wrap gap-x-2 text-[11px]">
-            {oc && (!quietOutcome || oc.cls) && <span className={OC_TONE[oc.cls]}>{oc.txt}</span>}
+            {/* Only what price did there: "not reached yet" is what the distance already says. */}
+            {oc && oc.cls && <span className={OC_TONE[oc.cls]}>{oc.txt}</span>}
             {!tag && l.lvStale && <span className="text-muted-foreground">Called {fmtDay(l.lvDate)}</span>}
           </span>
         </span>
@@ -211,7 +220,16 @@ export function LevelLadder({ ctx, k, levels, last, tag, all = true, quietOutcom
     );
   });
   now();
-  return <div className="flex flex-col divide-y divide-border/50">{out}</div>;
+  return (
+    <div className="flex flex-col divide-y divide-border/50">
+      {out}
+      {all == null && show && (
+        <button type="button" onClick={() => setMore(true)} className="py-1.5 text-left text-xs text-primary hover:underline" data-testid="button-ladder-all">
+          All {rows.length} levels
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** A coach's notes on a symbol: the context, and the plan as a list. */

@@ -34,7 +34,8 @@ export function feedAlerts(feed: Feed | null | undefined, ctx: CallCtx, dismisse
 export function tradeCrossing(t: CoachTrade, px: number | null): "fill" | "stop" | "target" | null {
   const dir = tradeDir(t);
   if (px == null || !dir || !isNum(t.entry)) return null;
-  if (t.status === "planned") return (dir > 0 ? px <= t.entry : px >= t.entry) ? "fill" : null;
+  // An entry the scan worked out is not a limit the coach placed: nothing to ring for.
+  if (t.status === "planned") return !t.entryImplied && (dir > 0 ? px <= t.entry : px >= t.entry) ? "fill" : null;
   if (t.status !== "open") return null;
   if (isNum(t.stop) && (dir > 0 ? px <= t.stop : px >= t.stop)) return "stop";
   if (isNum(t.target) && (dir > 0 ? px >= t.target : px <= t.target)) return "target";

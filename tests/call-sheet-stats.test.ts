@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { aggLevels, coachPerf, coachVerdict, feedKey, newTradeIds, rankCoaches, scoredLevels, sortedVideos, tradeCall, tradeResultPatch, videoCall, videoStatus, type ScoredLevel } from "../shared/call-sheet-stats";
+import { pcRunPatch, videoRead, aggLevels, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, sortedVideos, tradeCall, tradeResultPatch, videoCall, videoStatus, type ScoredLevel } from "../shared/call-sheet-stats";
+import { feedKey } from "../shared/call-sheet-desk";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 const lvl = (src: string, status: string, kind = "support", extra: Record<string, unknown> = {}): ScoredLevel => ({ date: "2026-03-10", src, inst: "ES", l: { price: 5000, kind }, o: { status, overshoot: 2, bounce: 20, overshootPct: 0.04, bouncePct: 0.4, ...extra } });
@@ -109,5 +110,19 @@ describe("a trade's call and its marked result", () => {
     expect(tradeResultPatch(t, { status: "be", r: "", exit: "" }, "now").r).toBe(0);
     expect(tradeResultPatch({ ...t, stop: null }, { status: "closed", r: "", exit: "4970" }, "now").r).toBeUndefined();
     expect(tradeResultPatch({ ...t, status: "loss", closedAt: "before" }, { status: "win", r: "1", exit: "" }, "now").closedAt).toBe("before");
+  });
+});
+
+describe("how far a video has been read", () => {
+  it("says transcribed, frames only, waiting for the PC, failed or not read", () => {
+    expect(videoRead({})).toBe("none");
+    expect(videoRead({ deep: { at: "2026-03-10T10:00:00Z", transcript: true, frames: 7 } })).toBe("transcribed");
+    expect(videoRead({ deep: { at: "2026-03-10T10:00:00Z", transcript: false, frames: 8 } })).toBe("frames");
+    const asked = pcRunPatch("2026-03-10T12:00:00Z");
+    expect(videoRead(asked)).toBe("asked");
+    // Asked again after an earlier read: waiting; read after the ask: done.
+    expect(videoRead({ ...asked, deep: { at: "2026-03-10T10:00:00Z", transcript: true } })).toBe("asked");
+    expect(videoRead({ ...asked, deep: { at: "2026-03-10T13:00:00Z", transcript: true } })).toBe("transcribed");
+    expect(videoRead({ pcRun: { state: "failed", reason: "private video" } })).toBe("failed");
   });
 });

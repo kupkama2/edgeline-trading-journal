@@ -71,17 +71,31 @@ export interface Feed {
   lastChangeAt?: string;
 }
 export const FEED_KIND: Record<string, string> = { call: "Call", video: "Video", bias: "Bias", level: "Level", trade_open: "Trade", trade_close: "Closed" };
-/** What a feed line is remembered by once dismissed. */
-export const feedKey = (i: FeedItem): string => [i.at, i.kind, i.source, i.instrument, String(i.text ?? "").slice(0, 40)].join("|");
 const feedRank = (i: FeedItem): number => (i.kind === "trade_open" || i.kind === "trade_close" ? 0 : i.kind === "video" ? 2 : 1);
 export const isTradeLine = (i: FeedItem): boolean => feedRank(i) === 0;
+/**
+ * What a feed line is remembered by, for dismissing it and for telling of it once. It is what the line is about,
+ * not when the check ran or how it worded it: a later check that reports the same thing again is the same line.
+ * A trade line is its trade and whether it opened or closed. Any other is its kind, coach, symbol and the time
+ * of the post when the text gives one ("06:15 UTC"), else the day of the check.
+ */
+export const feedKey = (i: FeedItem): string => {
+  if (i.tradeId && isTradeLine(i)) return ["trade", i.kind, i.tradeId].join("|");
+  const text = String(i.text ?? "");
+  const day = /\b(\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec))\b/.exec(text)?.[1];
+  const time = /\b(\d{1,2}:\d{2})(?: ?UTC| Prague)?/.exec(text)?.[1];
+  return [i.kind, i.source, i.instrument, day ?? String(i.at ?? "").slice(0, 10), time ?? ""].join("|");
+};
+/** The key lines had before, kept so what was dismissed then stays dismissed. */
+const oldFeedKey = (i: FeedItem): string => [i.at, i.kind, i.source, i.instrument, String(i.text ?? "").slice(0, 40)].join("|");
+export const isDismissed = (dismissed: ReadonlySet<string>, i: FeedItem): boolean => dismissed.has(feedKey(i)) || dismissed.has(oldFeedKey(i));
 
 /** Trades the latest check brought: marked as new wherever they are listed. */
 export function newTradeIds(feed: Feed | null | undefined, dismissed: ReadonlySet<string>): Set<string> {
   const out = new Set<string>();
   if (!feed?.lastChangeAt) return out;
   (feed.items ?? []).forEach((i) => {
-    if (i.at === feed.lastChangeAt && i.tradeId && !dismissed.has(feedKey(i))) out.add(i.tradeId);
+    if (i.at === feed.lastChangeAt && i.tradeId && !isDismissed(dismissed, i)) out.add(i.tradeId);
   });
   return out;
 }
@@ -95,9 +109,11 @@ export interface News {
 /** Feed lines since `seenAt` (milliseconds), newest first, without the hidden, the dismissed and trades not followed. */
 export function newsItems(feed: Feed | null | undefined, ctx: CallCtx, seenAt: number, dismissed: ReadonlySet<string>): News {
   const items = (feed?.items ?? [])
-    .filter((i) => i && i.at && feedMs(i.at) > seenAt && !(i.source && isHidden(ctx, i.source)) && !dismissed.has(feedKey(i)))
+    .filter((i) => i && i.at && feedMs(i.at) > seenAt && !(i.source && isHidden(ctx, i.source)) && !isDismissed(dismissed, i))
     .filter((i) => !(isTradeLine(i) && ((i.source && ctx.untracked.coaches.has(i.source)) || (i.tradeId && ctx.untracked.trades.has(i.tradeId)))))
-    .sort((a, b) => b.at.localeCompare(a.at) || feedRank(a) - feedRank(b));
+    .sort((a, b) => b.at.localeCompare(a.at) || feedRank(a) - feedRank(b))
+    // The same thing reported by two checks is one line: the newest.
+    .filter((i, n, all) => all.findIndex((x) => feedKey(x) === feedKey(i)) === n);
   const t1 = hasT1(ctx);
   return { main: t1 ? items.filter((i) => !i.source || isT1(ctx, i.source)) : items, rest: t1 ? items.filter((i) => !!i.source && !isT1(ctx, i.source)) : [], t1 };
 }
@@ -311,6 +327,33 @@ export function postedRR(t: CoachTrade): number | null {
 }
 
 /** A level a trade can be built on, rather than one given in passing. */
+/** What kind of level it is, for telling them apart on a chart: a box the coach trades from, a value-area level, a higher-timeframe level, or any other. */
+export type LevelSort = "box" | "profile" | "big" | "other";
+export function levelSort(l: CallLevel): LevelSort {
+  const label = l.label ?? "";
+  if (l.tradable === true || isNum(l.priceHigh) || /^box\b/i.test(label)) return "box";
+  if (/yearly|monthly|weekly|giga|\bhtf\b|daily chart/i.test(label)) return "big";
+  if (/\b(n|p|pm|pw|nw|d|w|m)?(poc|vah|val|vwap|avwap)\b/i.test(label)) return "profile";
+  return "other";
+}
+/**
+ * How strongly to draw each level, 1 down to 0.2, by how near it is to the price: the nearest at full strength,
+ * the farthest faint. By rank, not distance, so one far level does not flatten the rest.
+ */
+export function levelFades(levels: CallLevel[], last: number | null): number[] {
+  if (last == null || levels.length < 2) return levels.map(() => 1);
+  const dist = levels.map((l) => {
+    const lo = isNum(l.price) ? l.price : NaN;
+    const hi = isNum(l.priceHigh) ? l.priceHigh : lo;
+    // A zone the price is inside is at no distance.
+    return last >= Math.min(lo, hi) && last <= Math.max(lo, hi) ? 0 : Math.min(Math.abs(lo - last), Math.abs(hi - last));
+  });
+  const order = dist.map((x, i) => [x, i] as const).sort((a, b) => a[0] - b[0]);
+  const out = levels.map(() => 1);
+  order.forEach(([, i], rank) => (out[i] = Math.round((1 - 0.8 * (rank / (levels.length - 1))) * 100) / 100));
+  return out;
+}
+
 export const isKeyLevel = (l: CallLevel): boolean => l.horizon !== "scalp" && (l.tradable === true || (l.tradable == null && (isNum(l.priceHigh) || /box|entry|key/i.test(l.label ?? ""))));
 
 export interface DailyPick {

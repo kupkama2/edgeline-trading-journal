@@ -21,7 +21,7 @@ import { callSheetGen, callSheetStore } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
 import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
-import { copyStatus, fireCopyTask } from "./call-sheet-refresh";
+import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
 export const parse = (raw: string): Record<string, unknown> => {
@@ -264,6 +264,11 @@ export function registerCallSheetRoutes(app: Express): void {
     } catch (err) {
       fail(res, err);
     }
+  });
+
+  /** Start the reader's PC on the videos asked for, now. Says whether it started; when not, they wait for the PC's next run. */
+  app.post("/api/call-sheet/pc-run", async (_req: Request, res: Response) => {
+    res.json(await firePcTask());
   });
 
   /** The reader's own choices: which coaches count, what is hidden or dismissed, a video seen, a trade closed by hand. */
