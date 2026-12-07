@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
+import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
@@ -359,7 +360,13 @@ function FeedDetail({ sheet, item, go }: { sheet: CallSheet; item: FeedItem; go:
       {cd ? (
         <div className="flex min-w-0 flex-col gap-2">
           <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={280} slot="feed" note={`${item.source ? coachName(ctx, item.source) : "This coach"}'s levels only.`} testId={`call-chart-feed-${k}`} />
-          {priced.length > 0 && <LevelLadder ctx={ctx} k={k} levels={priced} last={last} />}
+          {/* The levels are on the chart, each labelled; the list stays folded for what price did at each. */}
+          {priced.length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{priced.length} levels as a list</summary>
+              <LevelLadder ctx={ctx} k={k} levels={priced} last={last} />
+            </details>
+          )}
           {noPrice.length > 0 && <p className="text-[11px] text-muted-foreground">Without a price: {noPrice.map((l) => l.label).join("; ")}</p>}
         </div>
       ) : (
@@ -530,13 +537,23 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const f = figure(t);
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
-      <span className="flex items-center gap-2 text-sm">
-        {page.newTrades.has(t.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="New" />}
-        <CoachTag ctx={ctx} id={t.source} short />
-        <b>{t.instrument}</b>
-        <SideBadge side={t.side} />
-        {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
-        <span className={`ml-auto font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
+      // The symbol leads, the side as an arrow, the market as a quiet tag; whose trade it is under it, small.
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {page.newTrades.has(t.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="New" />}
+            {(t.side === "long" || t.side === "short") && (
+              <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : "text-gain"}`} aria-label={t.side}>
+                {t.side === "short" ? "▼" : "▲"}
+              </span>
+            )}
+            <b className="truncate text-[15px] leading-tight tracking-tight">{t.instrument}</b>
+            <span className="shrink-0 rounded border border-border/70 px-1 text-[10px] font-medium uppercase leading-4 tracking-wide text-muted-foreground">{MARKET_WORD[marketOf(t.instrument, ctx.candles[t.instrument]?.src)]}</span>
+            {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
+          </span>
+          <span className="truncate text-[11px] text-muted-foreground">{coachName(ctx, t.source)}</span>
+        </span>
+        <span className={`ml-auto shrink-0 text-base font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
       </span>
     );
   };

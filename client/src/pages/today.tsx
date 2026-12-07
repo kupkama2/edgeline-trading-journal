@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { ChevronRight } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
+import { SEEN_EVENT, followedSeen, markFollowedSeen } from "@/components/followed-chip";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { useAccountSettings, useDailyNotes, useMarks, useMistakeTags, useSaveDailyNote, useTrades } from "@/lib/data";
@@ -189,13 +190,28 @@ export default function TodayPage() {
   const moves = useQuery<{ events: MoveEvent[] }>({ queryKey: ["/api/followed/moves"], retry: false, staleTime: 10 * 60_000, enabled: admin });
   // Only the latest export's day is needed here, not the whole Sigil record.
   const sigilDay = useQuery<{ day: string | null }>({ queryKey: ["/api/sigil/latest-day"], retry: false, staleTime: 10 * 60_000, enabled: admin });
+  // Moves already looked at stop counting: opening the list, or the check beside it, marks them.
+  const [seenMoves, setSeenMoves] = useState(followedSeen);
+  // The bell marks them too.
+  useEffect(() => {
+    const on = () => setSeenMoves(followedSeen());
+    window.addEventListener(SEEN_EVENT, on);
+    return () => window.removeEventListener(SEEN_EVENT, on);
+  }, []);
+  const freshMoves = useMemo(() => {
+    const cut = localDay(now - 2 * 86400_000);
+    return (moves.data?.events ?? []).filter((e) => e.date >= cut && !seenMoves.has(e.id));
+  }, [moves.data, now, seenMoves]);
+  const clearMoves = () => {
+    markFollowedSeen(freshMoves.map((e) => e.id));
+    setSeenMoves(followedSeen());
+  };
   const needs = useMemo(() => {
     if (!b || !trades) return [];
     const feeAccounts = new Set(accountSettings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase()));
     const debt = pressure.debt;
     const unreviewed = debt.owed + debt.today.length;
     const oldest = debt.days[0]?.key ?? null;
-    const cut = localDay(now - 2 * 86400_000);
     const latest = sigilDay.data?.day ?? null;
     return needsYou({
       open: b.open,
@@ -204,11 +220,11 @@ export default function TodayPage() {
       reviewHref: debt.next ? `/review/day/${debt.next}` : "/review",
       noOutcome: owedOutcome(trades.filter((t) => t.status === "closed")).length,
       missing: journalHealth(trades, now, feeAccounts).reduce((n, i) => n + i.trades.length, 0),
-      freshMoves: admin && moves.data ? moves.data.events.filter((e) => e.date >= cut).length : null,
+      freshMoves: admin && moves.data ? freshMoves.length : null,
       exportAgeDays: admin && latest ? Math.max(0, Math.round((new Date(`${day}T12:00:00Z`).getTime() - new Date(`${latest}T12:00:00Z`).getTime()) / 86400_000)) : null,
       planWritten: !notes || Boolean(notes.find((n) => n.day === day)?.body.trim()),
     });
-  }, [b, trades, accountSettings, pressure.debt, now, sigilDay.data, admin, moves.data, day, notes]);
+  }, [b, trades, accountSettings, pressure.debt, now, sigilDay.data, admin, moves.data, freshMoves, day, notes]);
 
   /* One row is always selected, and the pane at the foot of the page is its chart: J and K move, Enter opens the trade. */
   const [, navigate] = useLocation();
@@ -312,16 +328,18 @@ export default function TodayPage() {
           {needs.length > 0 && (
             <ul className="space-y-1.5">
               {needs.map((n) => (
-                <li key={n.id}>
+                <li key={n.id} className="flex items-stretch gap-1.5">
                   <Link
                     href={n.href}
                     // The plan is written on this page: its row puts the cursor in the box rather than going anywhere.
                     onClick={(e) => {
+                      // Going to look at the moves is having seen them.
+                      if (n.id === "moves") clearMoves();
                       if (n.id !== "plan") return;
                       e.preventDefault();
                       document.querySelector<HTMLTextAreaElement>('[data-testid="today-plan"]')?.focus();
                     }}
-                    className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2 transition-colors hover:border-primary/40"
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md border border-border/60 px-3 py-2 transition-colors hover:border-primary/40"
                     data-testid={`today-need-${n.id}`}
                   >
                     <span className="w-7 shrink-0 font-mono text-base font-semibold text-amber-500">{n.n}</span>
@@ -332,6 +350,11 @@ export default function TodayPage() {
                     <span className="shrink-0 text-xs text-sky-400">{n.act}</span>
                     <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                   </Link>
+                  {n.id === "moves" && (
+                    <button type="button" onClick={clearMoves} className="flex w-9 shrink-0 items-center justify-center rounded-md border border-border/60 text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground" title="Seen: take it off the list" aria-label="Mark the moves as seen" data-testid="today-need-moves-seen">
+                      <Check className="h-4 w-4" />
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>

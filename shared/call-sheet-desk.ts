@@ -341,7 +341,8 @@ export function levelSort(l: CallLevel): LevelSort {
  * the farthest faint. By rank, not distance, so one far level does not flatten the rest.
  */
 export function levelFades(levels: CallLevel[], last: number | null): number[] {
-  if (last == null || levels.length < 2) return levels.map(() => 1);
+  // A handful of levels all keep their strength and their labels: fading is for a crowded chart.
+  if (last == null || levels.length <= 5) return levels.map(() => 1);
   const dist = levels.map((l) => {
     const lo = isNum(l.price) ? l.price : NaN;
     const hi = isNum(l.priceHigh) ? l.priceHigh : lo;

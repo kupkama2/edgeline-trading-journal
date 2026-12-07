@@ -72,9 +72,11 @@ describe("levels on a chart", () => {
     expect(levelSort({ price: 1, label: "pwPOC 7,415" })).toBe("profile");
     expect(levelSort({ price: 1, label: "Yearly POC (daily chart)" })).toBe("big");
     expect(levelSort({ price: 1, label: "Key 7,372" })).toBe("other");
-    const fades = levelFades([{ price: 110 }, { price: 101 }, { price: 95, priceHigh: 99 }, { price: 150 }], 100);
+    const fades = levelFades([{ price: 110 }, { price: 101 }, { price: 95, priceHigh: 99 }, { price: 150 }, { price: 130 }, { price: 80 }], 100);
     // Nearest full, farthest faintest, a zone measured from its near edge.
-    expect(fades).toEqual([0.47, 1, 0.73, 0.2]);
+    expect(fades).toEqual([0.68, 1, 0.84, 0.2, 0.36, 0.52]);
+    // A handful all stay full.
+    expect(levelFades([{ price: 110 }, { price: 150 }], 100)).toEqual([1, 1]);
     expect(levelFades([{ price: 5 }], 100)).toEqual([1]);
   });
 });
@@ -95,5 +97,40 @@ describe("a feed line reported twice", () => {
     expect(newsItems({ items: [again] }, ctx, NOW - 86400_000, new Set([feedKey(first)])).main).toHaveLength(0);
     // Dismissed under the key lines had before.
     expect(isDismissed(new Set([[first.at, first.kind, first.source, first.instrument, first.text.slice(0, 40)].join("|")]), first)).toBe(true);
+  });
+});
+
+describe("a price the coach did not give", () => {
+  it("is known by its flag or by its note, and a symbol by its market", async () => {
+    const { isInferred } = await import("@shared/call-sheet-trades");
+    const { marketOf } = await import("@shared/call-sheet-live");
+    expect(isInferred(trade({ stopImplied: true }), "stop")).toBe(true);
+    expect(isInferred(trade({ note: "Stop number inferred: just above the 50,168.6 level on his chart" }), "stop")).toBe(true);
+    expect(isInferred(trade({ note: "entry 45,000 is approximate" }), "entry")).toBe(true);
+    expect(isInferred(trade({ note: "Stop 95 and target 110 as posted." }), "stop")).toBe(false);
+    expect(isInferred(trade({ note: "Stop number inferred." }), "target")).toBe(false);
+    // Not across another level or a comma; through a price with a decimal point.
+    expect(isInferred(trade({ note: "Entry 100, stop inferred from the swing low" }), "entry")).toBe(false);
+    expect(isInferred(trade({ note: "Stop 95 and target inferred" }), "stop")).toBe(false);
+    expect(isInferred(trade({ note: "Stop 1.0835 inferred off the chart" }), "stop")).toBe(true);
+    expect(isInferred(trade({ note: "entry approximately 45,000.5" }), "entry")).toBe(true);
+    expect(["BTC", "ES", "NVDA", "EURUSD", "XAU", "VVV"].map((k) => marketOf(k))).toEqual(["crypto", "index", "stock", "fx", "commodity", "crypto"]);
+  });
+});
+
+describe("the price now on a candle", () => {
+  it("keeps what earlier ticks showed, opens a bar at the last price, and never skips a bar", async () => {
+    const { withLivePrice } = await import("@shared/call-sheet-live");
+    const doc = { instrument: "AAA", tf: 900, t: [0, 900], o: [10, 11], h: [12, 13], l: [9, 10], c: [11, 12], updatedAt: 1800, fetchedAt: 1800 };
+    const a = withLivePrice(doc, 15, 1000);
+    expect(a.h[1]).toBe(15);
+    // A dip on the next tick keeps the high already seen.
+    const b = withLivePrice(doc, 11.5, 1100, a);
+    expect([b.h[1], b.c[1]]).toEqual([15, 11.5]);
+    // The next bar opens at the last price seen, not the server's close.
+    const c = withLivePrice(doc, 11.8, 1900, b);
+    expect([c.t.length, c.o[2], c.h[2], c.l[2]]).toEqual([3, 11.5, 11.8, 11.5]);
+    // A document two bars behind is left alone.
+    expect(withLivePrice(doc, 20, 2800)).toBe(doc);
   });
 });

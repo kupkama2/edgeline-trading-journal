@@ -9,10 +9,10 @@
  * decided in shared/call-sheet.ts.
  */
 import { callSheetStore } from "./storage";
-import { hlInfo, readHlCandles } from "./hyperliquid";
+import { fetchAllMids, hlInfo, readHlCandles } from "./hyperliquid";
 import { readCandlesAt } from "./candles";
 import { notifyAll } from "./events";
-import { buildCandleDoc, priceSources, sourceName, wantedSymbols, type Bar, type CandleDoc, type PriceSource, type SymbolRegistry } from "@shared/call-sheet";
+import { buildCandleDoc, liveCoin, priceSources, sourceName, wantedSymbols, type Bar, type CandleDoc, type PriceSource, type SymbolRegistry } from "@shared/call-sheet";
 
 const YAHOO_BASE = () => (process.env.YAHOO_BASE || "https://query1.finance.yahoo.com").replace(/\/+$/, "");
 const EVERY_MS = () => Math.max(2, Number(process.env.CALL_SHEET_PRICES_MIN) || 10) * 60_000;
@@ -35,14 +35,16 @@ const parse = <T>(raw: string | undefined | null): T | null => {
 
 /** Hyperliquid's own perps, by name: asked once an hour, since a listing is rare. */
 let hlCoins: { at: number; names: Set<string> } = { at: 0, names: new Set() };
+let hlFailAt = 0;
 async function hyperliquidCoins(now: number): Promise<Set<string>> {
-  if (now - hlCoins.at < 3600_000 && hlCoins.names.size) return hlCoins.names;
+  if ((now - hlCoins.at < 3600_000 && hlCoins.names.size) || now - hlFailAt < 60_000) return hlCoins.names;
   try {
     const meta = (await hlInfo({ type: "meta" }, 12_000, { lane: "background" })) as { universe?: { name?: string; isDelisted?: boolean }[] } | null;
     const names = new Set((meta?.universe ?? []).filter((u) => u?.name && !u.isDelisted).map((u) => String(u.name).toUpperCase()));
     if (names.size) hlCoins = { at: now, names };
   } catch {
-    /* the last list stands */
+    // The last list stands, and the venue is not asked again for a minute: a live-price poll does not wait on an outage.
+    hlFailAt = now;
   }
   return hlCoins.names;
 }
@@ -143,4 +145,39 @@ export async function callSheetPricesTick(now = Date.now()): Promise<boolean> {
   if (!counts.calls && !counts.trades) return void (lastRun = now), false;
   void refreshCallSheetPrices(now).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
   return true;
+}
+
+/* ------------------------------- live prices ------------------------------- */
+
+const LIVE_MS = 10_000;
+/** The venue's mid prices by book ("" is its own), each kept ten seconds and shared by everyone asking. */
+const mids = new Map<string, { at: number; run: Promise<Record<string, number>> }>();
+const midsOf = (dex: string, now: number): Promise<Record<string, number>> => {
+  const have = mids.get(dex);
+  if (have && now - have.at < LIVE_MS) return have.run;
+  const run = fetchAllMids(dex || undefined).catch(() => ({}) as Record<string, number>);
+  mids.set(dex, { at: now, run });
+  return run;
+};
+
+/**
+ * The price now of every symbol whose candles come from Hyperliquid: one read of the venue's mid prices (two
+ * with the builder book the stocks and metals are on). Symbols priced elsewhere are left out and keep the
+ * price run's pace.
+ */
+export async function livePrices(symbols: string[], now = Date.now()): Promise<{ at: number; last: Record<string, number> }> {
+  if (!callSheetPricesEnabled()) return { at: now, last: {} };
+  const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols").catch(() => null))?.body) ?? {};
+  const coins = await hyperliquidCoins(now);
+  const last: Record<string, number> = {};
+  await Promise.all(
+    symbols.map(async (k) => {
+      const coin = liveCoin(k, coins, registry);
+      if (!coin) return;
+      const book = await midsOf(coin.includes(":") ? coin.split(":")[0] : "", now);
+      const px = book[coin] ?? book[coin.toUpperCase()];
+      if (px > 0) last[k] = px;
+    }),
+  );
+  return { at: now, last };
 }

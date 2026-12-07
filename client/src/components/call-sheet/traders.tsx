@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -499,7 +499,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const levels = useMemo(() => {
     const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean }[] = [];
     // A price the scan worked out, not one the coach gave, is dashed and says so.
-    if (num(t.entry)) out.push({ price: t.entry, title: t.entryImplied ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: !!t.entryImplied });
+    if (num(t.entry)) out.push({ price: t.entry, title: isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry") });
     // Where the stop started, faint, once it has been moved: the stop and target themselves are the draggable lines.
     if (stopMoved) out.push({ price: s0 as number, title: "initial stop", color: "#787b86", dotted: true });
     // A finished trade has no lines to drag: its stop, target and exit are drawn as they ended.
@@ -510,9 +510,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [t.entry, t.entryImplied, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
-  const stopInferred = !!t.stopImplied && !num(own.stop);
-  const targetInferred = !!t.targetImplied && !num(own.target);
+  }, [t.entry, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  const stopInferred = isInferred(t, "stop") && !num(own.stop);
+  const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(
     () =>
       open || t.status === "planned"
@@ -605,11 +605,11 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             sub={ex && ex.fav > 0 ? `+${fmtCallDist(ex.fav, k)}${ex.favAt ? ` · ${when(ex.favAt * 1000)}` : ""}` : ""}
           />
           <Stat
-            big={num(t.stop) ? (num(own.stop) ? "Yours" : t.stopImplied ? "Worked out" : "Coach's") : "None"}
+            big={num(t.stop) ? (num(own.stop) ? "Yours" : stopInferred ? "Worked out" : "Coach's") : "None"}
             what="stop"
             sub={num(t.stop) ? `${P(t.stop)}${stopMoved ? ` · started at ${P(s0)}${coachStopOf(t) != null && coachStopOf(t) !== s0 ? "" : ""}` : ""}${num(own.stop) && coachStopOf(t) != null ? ` · coach's ${P(coachStopOf(t))}` : ""}${risk ? ` · 1R = ${fmtCallDist(risk, k)}` : ""}` : open ? "place one on the chart" : "none given"}
           />
-          <Stat big={num(t.target) ? (num(own.target) ? "Yours" : t.targetImplied ? "Worked out" : "Coach's") : "None"} what="target" sub={num(t.target) ? `${P(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : ""} />
+          <Stat big={num(t.target) ? (num(own.target) ? "Yours" : targetInferred ? "Worked out" : "Coach's") : "None"} what="target" sub={num(t.target) ? `${P(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : ""} />
           <Stat big={fmtDuration(t1 - t0)} what={open ? "open for" : "held for"} sub={`${approx ? "about " : ""}since ${when(t0)}`} />
         </div>
         {ex?.stopHit ? (

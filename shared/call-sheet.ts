@@ -10,7 +10,7 @@
  * agree on: which collections exist, what may be written, and where each
  * symbol's price comes from.
  */
-import { z } from "zod";
+import * as z from "zod";
 
 /** `posts` holds each raw post the intake received, before and after it was read. */
 export const CALL_COLLECTIONS = ["calls", "days", "trades", "videos", "meta", "candles", "posts"] as const;
@@ -49,7 +49,7 @@ export type PriceSource =
  * few hundredths of a percent. Gold and silver follow spot, which is what
  * the coaches quote.
  */
-const HL_TRADFI: Record<string, string> = {
+export const HL_TRADFI: Record<string, string> = {
   NVDA: "xyz:NVDA",
   AAPL: "xyz:AAPL",
   MRNA: "xyz:MRNA",
@@ -202,4 +202,10 @@ export function wantedSymbols(calls: { date?: string; items?: { instrument?: str
   }
   for (const t of trades) if (t.status === "open" && t.instrument) out.add(t.instrument);
   return Array.from(out).filter((k) => SYMBOL.test(k)).sort();
+}
+
+/** The Hyperliquid market a symbol's live price is read from, when its prices come from there. */
+export function liveCoin(symbol: string, hlCoins: ReadonlySet<string>, registry: SymbolRegistry = {}): string | null {
+  const first = priceSources(symbol, hlCoins, registry)[0];
+  return first?.venue === "hyperliquid" ? first.coin : null;
 }

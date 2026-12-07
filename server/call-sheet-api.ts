@@ -20,7 +20,7 @@ import { adminOnly } from "./admin";
 import { callSheetGen, callSheetStore } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
-import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol } from "./call-sheet-prices";
+import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, livePrices } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
@@ -223,6 +223,13 @@ export function registerCallSheetRoutes(app: Express): void {
     res.setHeader("ETag", tagOf(docs.gen));
     const copy = { ...copyNow, ...docs.copy };
     res.type("application/json").send(`{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
+  });
+
+  /** The price now of the symbols asked for, where it can be had cheaply: laid over the last candle by the page between price runs. */
+  app.get("/api/call-sheet/last", async (req: Request, res: Response) => {
+    const symbols = Array.from(new Set(String(req.query.symbols ?? "").toUpperCase().split(","))).filter((k) => /^[A-Z0-9]{1,12}$/.test(k)).slice(0, 120);
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(symbols.length ? await livePrices(symbols).catch(() => ({ at: Date.now(), last: {} })) : { at: Date.now(), last: {} });
   });
 
   /** The quarter-hour candles of every symbol; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */

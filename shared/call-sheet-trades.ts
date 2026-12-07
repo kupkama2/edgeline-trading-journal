@@ -453,3 +453,17 @@ export function closePatch(t: CoachTrade, status: "win" | "loss" | "be" | "close
   const r = closeDefault(withTarget, "win").r;
   return r == null ? null : { ...base, r, exit: given, ...ownLevelsPatch(t, "target", given, nowIso) };
 }
+
+/**
+ * Whether a trade's entry, stop or target was worked out rather than given by the coach: flagged by the scan, or,
+ * on trades from before the flags, said so in its note ("stop number inferred", "implied stop", "entry is approximate").
+ */
+export function isInferred(t: CoachTrade, which: "entry" | "stop" | "target"): boolean {
+  if (t[`${which}Implied`] === true) return true;
+  const note = typeof t.note === "string" ? t.note : "";
+  const w = which === "target" ? "(?:target|tp)" : which;
+  // Between the word and "inferred": numbers (with their decimal points) and words, but no other level and no clause break.
+  const gap = "(?:\\d+(?:[.,]\\d+)*|(?!\\b(?:entry|stop|target|tp)\\b)[^.,;|\\d]){0,40}?";
+  const word = "(?:inferred|implied|worked out|approx\\w*|estimated?)";
+  return new RegExp(`\\b${w}\\b${gap}\\b${word}\\b|\\b(?:inferred|implied|approximate|estimated)\\s+${w}\\b`, "i").test(note);
+}
