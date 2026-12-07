@@ -1,5 +1,7 @@
 /**
- * The pre-trade gate: the questions before every entry. Any red answer, no trade.
+ * The pre-trade gate: the questions before every entry. Every answer starts
+ * green; the trader flips the ones that are off, and a trade taken with a red
+ * answer goes on with it on the record.
  *
  * The questions are the trader's own (editable in Settings), each with the
  * answer that is "green". One is inverted on purpose — "Would I want to
@@ -37,7 +39,7 @@ const LATER_DEFAULTS = ["size"];
 
 export interface GateSettings {
   questions: GateQuestion[];
-  /** The gate over the entry card: hard — the form stays shut until every answer is green. */
+  /** The gate over the entry card: the form stays under it until the answers are confirmed. */
   entryCard: boolean;
   /** Send in the terminal needs a green gate for the symbol, good for ten minutes. */
   terminal: boolean;
@@ -130,6 +132,17 @@ export function parseGate(raw: string | null | undefined): GateRecord | null {
 }
 
 export const formatGate = (g: GateRecord) => JSON.stringify(g);
+
+/** Every question answered: the good answer, but for the ones flipped red. */
+export function gateAnswers(questions: GateQuestion[], red: Iterable<string>, onlyRed = false): Record<string, "yes" | "no"> {
+  const off = new Set(red);
+  const out: Record<string, "yes" | "no"> = {};
+  for (const q of questions) {
+    if (off.has(q.id)) out[q.id] = q.good === "yes" ? "no" : "yes";
+    else if (!onlyRed) out[q.id] = q.good;
+  }
+  return out;
+}
 
 /** The questions answered red, by id. A skipped gate is red on all of them. */
 export function redAnswers(questions: GateQuestion[], g: GateRecord | null): string[] {

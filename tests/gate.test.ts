@@ -1,12 +1,22 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { DEFAULT_GATE_QUESTIONS, formatGate, gateLeft, gatePassed, gateReport, gateUnanswered, parseGate, readGate, redAnswers, signalFrom } from "../shared/gate";
+import { DEFAULT_GATE_QUESTIONS, formatGate, gateAnswers, gateLeft, gatePassed, gateReport, gateUnanswered, parseGate, readGate, redAnswers, signalFrom } from "../shared/gate";
 
 /** The pre-trade gate: its rules, and the answers on the record. */
 const Q = DEFAULT_GATE_QUESTIONS;
 const green = { calm: "yes", planned: "yes", entry: "yes", stop: "no", bias: "yes", loss: "yes", size: "yes" } as const;
 
 describe("the gate's rules", () => {
+  it("starts every answer green and flips the ones marked off", () => {
+    expect(gateAnswers(Q, [])).toEqual(green);
+    const flipped = gateAnswers(Q, ["stop", "bias"]);
+    expect(flipped).toEqual({ ...green, stop: "yes", bias: "no" });
+    const at = "2026-03-10T12:00:00Z";
+    expect(gatePassed(Q, { at, answers: gateAnswers(Q, []), where: "entry-card" })).toBe(true);
+    expect(redAnswers(Q, { at, answers: flipped, where: "entry-card" })).toEqual(["stop", "bias"]);
+    // A signal carries only what was flipped.
+    expect(gateAnswers(Q, ["bias"], true)).toEqual({ bias: "no" });
+  });
   it("is green only when every answer is the good one — the stop question on No", () => {
     expect(gatePassed(Q, { at: "x", answers: { ...green }, where: "entry-card" })).toBe(true);
     expect(gatePassed(Q, { at: "x", answers: { ...green, stop: "yes" }, where: "entry-card" })).toBe(false);

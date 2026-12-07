@@ -115,13 +115,10 @@ export function TradeGateCard({ trade }: { trade: TradeWithTags }) {
       <GateQuestions
         questions={prefs.gate.questions}
         where="tracked"
-        afterTheFact
         compact
         onDone={write}
-        onSkip={write}
         onSignal={write}
         title="Pre-trade questions"
-        blurb="Already on, so a red answer goes on the record, not in the way."
         testId="trade-gate-q"
       />
     </Card>
@@ -206,13 +203,10 @@ export function TrackedGateBanner({ trades }: { trades: TradeWithTags[] }) {
         key={first.id}
         questions={prefs.gate.questions}
         where="tracked"
-        afterTheFact
         compact
         onDone={write}
-        onSkip={write}
         onSignal={write}
         title="Pre-trade questions"
-        blurb="Already on, so a red answer goes on the record, not in the way."
         testId="tracked-gate-q"
       />
     </Card>
@@ -324,12 +318,12 @@ export function GateSettingsCard() {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h2 className="text-sm font-semibold">Pre-trade gate</h2>
-          <p className="mt-0.5 text-[12px] text-muted-foreground">The questions before every entry. Any red answer, no trade. Where it stands:</p>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">Where the questions stand:</p>
         </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        <Toggle k="entryCard" label="entry card — hard" says="The form stays shut until every answer is green." />
-        <Toggle k="terminal" label="terminal Send" says="Send asks once per symbol; a green gate holds ten minutes." />
+        <Toggle k="entryCard" label="entry card" says="Before the form opens." />
+        <Toggle k="terminal" label="terminal Send" says="Send asks once per symbol; the answers hold ten minutes." />
         <Toggle k="tracked" label="tracked positions" says="A position the tracker finds asks after the fact; red answers go on the record." />
       </div>
       <ol className="mt-3 space-y-2">
