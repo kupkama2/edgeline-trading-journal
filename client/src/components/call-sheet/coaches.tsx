@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { CARRY_DAYS, INST_NAME, coachName, fmtCallPrice, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
@@ -10,6 +10,8 @@ import CallChart from "./call-chart";
 import { BiasBadge, CopyForTv, LABEL, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
+import { TradeUnfold } from "./traders";
+import { useUnfold } from "./unfold";
 
 export interface SectionProps {
   sheet: CallSheet;
@@ -118,8 +120,8 @@ function CoachRail({ ctx, rows, quiet, cur, go }: { ctx: CallCtx; rows: ReturnTy
   );
 }
 
-/** One trade, one line: what, which way, the one figure that matters. The trade opens on a click. */
-function TradeRow({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; go: SectionProps["go"] }) {
+/** One trade, one line: what, which way, the one figure that matters. A click unfolds the trade under it. */
+function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; open: boolean; onToggle: () => void }) {
   const side = t.side ?? t.direction;
   let figure: { text: string; tone: string } | null = null;
   if (t.status === "open") {
@@ -131,7 +133,7 @@ function TradeRow({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew: b
   } else if (typeof t.r === "number") figure = { text: fmtR(t.r, 1), tone: t.r >= 0 ? "text-gain" : "text-loss" };
   const word = t.status === "open" ? "Open" : t.status === "planned" ? "Limit" : "Closed";
   return (
-    <button type="button" onClick={() => go("traders", `trade:${t.id}`)} className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-secondary/60" data-testid={`row-coach-trade-${t.id}`}>
+    <button type="button" onClick={onToggle} aria-expanded={open} className={`flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-secondary/60 ${open ? "bg-secondary/60" : ""}`} data-testid={`row-coach-trade-${t.id}`}>
       <span className={`h-4 w-0.5 shrink-0 rounded ${side === "long" ? "bg-bull" : side === "short" ? "bg-bear" : "bg-border"}`} aria-hidden />
       <span className="w-12 shrink-0 text-[11px] text-muted-foreground">{word}</span>
       <span className="text-sm font-semibold">{t.instrument}</span>
@@ -277,6 +279,7 @@ function Timeline({ list }: { list: CoachUpdate[] }) {
 
 /** Coach by coach: everything one coach said lately in one screen, one coach after another. */
 export default function CoachesSection({ sheet, arg, go, day: chosen, page }: SectionProps) {
+  const u = useUnfold();
   const ctx = sheet.ctx;
   const day = chosen || new Date(ctx.now).toISOString().slice(0, 10);
   const news = useMemo(() => (page ? newsItems(page.feed, ctx, page.seenAt, page.dismissed) : null), [page?.feed, ctx, page?.seenAt, page?.dismissed]);
@@ -380,7 +383,10 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
         {trades.length > 0 && (
           <section className="rounded-lg border border-border bg-card p-2" aria-label="Trades" data-testid="coach-trades">
             {trades.map((t) => (
-              <TradeRow key={t.id} ctx={ctx} t={t} isNew={marks.current.trades.has(t.id)} go={go} />
+              <Fragment key={t.id}>
+                <TradeRow ctx={ctx} t={t} isNew={marks.current.trades.has(t.id)} open={u.id === t.id} onToggle={() => u.toggle(t.id)} />
+                {u.id === t.id && <TradeUnfold ctx={ctx} t={t} go={go} />}
+              </Fragment>
             ))}
           </section>
         )}

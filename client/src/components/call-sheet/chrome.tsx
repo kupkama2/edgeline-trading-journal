@@ -7,6 +7,8 @@ import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
+import { TradeUnfold } from "./traders";
+import { useUnfold } from "./unfold";
 import CallChart from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
@@ -272,6 +274,7 @@ export function EventsStrip({ sheet, page }: { sheet: CallSheet; page: CallPage 
 
 /** A coach trade in a line or two: what it is, how it stands, and the ways on from it. No prices: its chart is a click away. */
 export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade; go: Go; isNew?: boolean }) {
+  const [open, setOpen] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-testid={`call-trade-${t.id}`}>
       {isNew && <NewBadge />}
@@ -282,12 +285,17 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
       {t.date && <span className="text-muted-foreground">{fmtDay(t.date)}</span>}
       <LiveLine ctx={ctx} t={t} />
       <CloseControl t={t} />
-      <button type="button" className={MINI} onClick={() => go("traders", `trade:${t.id}`)}>
-        Trade details →
+      <button type="button" className={MINI} aria-expanded={open} onClick={() => setOpen(!open)}>
+        Trade details {open ? "▴" : "▾"}
       </button>
       <span className="basis-full">
         <NoteFold text={t.note} />
       </span>
+      {open && (
+        <span className="basis-full">
+          <TradeUnfold ctx={ctx} t={t} go={go} />
+        </span>
+      )}
     </div>
   );
 }
@@ -426,10 +434,16 @@ const writeFolded = (f: ReadonlySet<string>) => {
   }
 };
 
+/** The running list's grid: rows two a column on wide screens, a hairline between them, an unfolded trade across both. */
+const ROWS = "mt-1 grid grid-flow-row-dense gap-x-8 pr-5 lg:grid-cols-2 rounded-md bg-secondary/20 px-1 [&>*:last-child]:border-b-0 lg:[&>*:nth-last-child(2)]:border-b-0";
+
 export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
   const { ctx } = sheet;
   const run = useMemo(() => runningTrades(ctx), [ctx]);
-  const open = (t: CoachTrade) => go("traders", `trade:${t.id}`);
+  // A click unfolds the trade under its row, a second click folds it back: the list stays where it is.
+  const u = useUnfold();
+  const open = (t: CoachTrade) => u.toggle(t.id);
+  const unfold = (t: CoachTrade) => (u.id === t.id ? <TradeUnfold key={`u-${t.id}`} ctx={ctx} t={t} go={go} /> : null);
   // One line a trade: who, what, which way, and where it stands in R. Everything else is on the trade's page.
   // Same coach side by side, in the order the list already ranks them.
   const live = useMemo(() => {
@@ -523,8 +537,8 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const h = tradeHorizon(t);
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
-      <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
-        <button type="button" onClick={() => open(t)} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
+      <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${u.id === t.id ? "bg-secondary/60" : ""} ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
+        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
             {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}
           </span>
@@ -566,7 +580,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       .map(([title, price, color, dashed]) => ({ title, price, color, dashed, strong: !dashed }));
     return (
       <article key={t.id} className="flex min-w-0 flex-col gap-2 rounded-md border border-border/60 p-3" data-testid={`row-running-${t.id}`}>
-        <button type="button" onClick={() => open(t)} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
+        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
           {head(t)}
         </button>
         <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} />
@@ -593,26 +607,27 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           {groups.map(([m, list]) => (
             <div key={m} data-testid={`running-${m}`}>
               {groupHead(m, MARKET_GROUP[m], list.length, netOf(list))}
-              {!folded.has(m) && (charts ? <div className="mt-1.5 grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.map(card)}</div> : <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2 rounded-md bg-secondary/20 px-1 [&>*:last-child]:border-b-0 lg:[&>*:nth-last-child(2)]:border-b-0">{list.map((t) => row(t))}</div>)}
+              {!folded.has(m) && (charts ? <div className="mt-1.5 grid grid-flow-row-dense gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.flatMap((t) => [card(t), unfold(t)])}</div> : <div className={ROWS}>{list.flatMap((t) => [row(t), unfold(t)])}</div>)}
             </div>
           ))}
           {run.hidden.length > 0 && (
             <div data-testid="running-hidden">
               {/* Folded until opened: hidden trades are out of the way, not gone. */}
               {groupHead("hidden", "Hidden", run.hidden.length, null)}
-              {!folded.has("hidden") && <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2 rounded-md bg-secondary/20 px-1 [&>*:last-child]:border-b-0 lg:[&>*:nth-last-child(2)]:border-b-0">{run.hidden.map((t) => row(t, true))}</div>}
+              {!folded.has("hidden") && <div className={ROWS}>{run.hidden.flatMap((t) => [row(t, true), unfold(t)])}</div>}
             </div>
           )}
           {run.thin.length > 0 && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
               <span title="Open, but the coach posted no entry">No entry:</span>
               {run.thin.map((t) => (
-                <button key={t.id} type="button" className="hover:text-foreground" onClick={() => open(t)}>
+                <button key={t.id} type="button" className="hover:text-foreground" aria-expanded={u.id === t.id} onClick={() => open(t)}>
                   {coachShort(ctx, t.source)} <b className="text-foreground">{t.instrument}</b>
                 </button>
               ))}
             </p>
           )}
+          {run.thin.map(unfold)}
         </>
       ) : (
         <p className="px-2 py-2 text-xs text-muted-foreground">Nothing running.</p>
