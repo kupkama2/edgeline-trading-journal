@@ -22,6 +22,7 @@ import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
 import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, livePrices } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
+import { PineError, pineIndicator } from "./call-sheet-pine";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
 export const parse = (raw: string): Record<string, unknown> => {
@@ -32,6 +33,16 @@ export const parse = (raw: string): Record<string, unknown> => {
     return {};
   }
 };
+
+async function sendPine(res: Response): Promise<void> {
+  res.setHeader("Cache-Control", "private, no-store");
+  try {
+    res.json(await pineIndicator());
+  } catch (err) {
+    if (err instanceof PineError) return void res.status(503).json({ message: err.message });
+    res.status(500).json({ message: String((err as Error)?.message ?? err).slice(0, 300) });
+  }
+}
 
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
 export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString()): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
@@ -138,6 +149,9 @@ export function registerCallSheetPush(app: Express): void {
     }
   });
 
+  /** The built "Levels" indicator, for the hourly task: the same file the page's button copies. */
+  app.get("/api/call-sheet/indicator", tokenOnly, async (_req: Request, res: Response) => sendPine(res));
+
   /** One document, a whole collection, or what changed in it since a time. `ids=1` lists ids and versions only. */
   app.get("/api/call-sheet/pull", tokenOnly, async (req: Request, res: Response) => {
     const collection = String(req.query.collection ?? "");
@@ -162,7 +176,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "tools", "rsWatchlist", "artifactSync"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync"];
 let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
 let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
 let sheetBuildingGen = 0;
@@ -224,6 +238,9 @@ export function registerCallSheetRoutes(app: Express): void {
     const copy = { ...copyNow, ...docs.copy };
     res.type("application/json").send(`{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
   });
+
+  /** The "Levels" indicator built from the sheet as it is now, to paste into TradingView's Pine editor. */
+  app.get("/api/call-sheet/pine", async (_req: Request, res: Response) => sendPine(res));
 
   /** The price now of the symbols asked for, where it can be had cheaply: laid over the last candle by the page between price runs. */
   app.get("/api/call-sheet/last", async (req: Request, res: Response) => {
