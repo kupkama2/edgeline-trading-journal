@@ -10,3 +10,14 @@ describe("risk waiting for a fill", () => {
     expect(openRisk(book).trades).toBe(1);
   });
 });
+
+import { waitingStanding } from "../shared/today";
+describe("a waiting order against the live price", () => {
+  it("says how far price is from the entry and places both on the stop-to-target bar", () => {
+    expect(waitingStanding({ direction: "long", entryPrice: 100, initialStop: 90, initialTarget: 140 }, 110)).toEqual({ away: 10 / 110, bar: { entry: 0.2, price: 0.4 } });
+    expect(waitingStanding({ direction: "short", entryPrice: 100, initialStop: 110, initialTarget: 60 }, 95).bar).toEqual({ entry: 0.2, price: 0.3 });
+    expect(waitingStanding({ direction: "long", entryPrice: 100, initialStop: 90, initialTarget: 140 }, 200).bar?.price).toBe(1);
+    expect(waitingStanding({ direction: "long", entryPrice: 100, initialStop: null, initialTarget: 140 }, 110)).toEqual({ away: 10 / 110, bar: null });
+    expect(waitingStanding({ direction: "long", entryPrice: 100, initialStop: 90, initialTarget: 140 }, null).away).toBeNull();
+  });
+});

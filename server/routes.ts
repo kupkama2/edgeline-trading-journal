@@ -1176,7 +1176,8 @@ export async function registerRoutes(
    * The standing against the plan is worked out on the client from this.
    */
   app.get("/api/marks", async (req, res) => {
-    const open = (await store(req).listOpenTrades()).filter((t) => !t.contract?.trim());
+    // Waiting orders too: how far price is from each entry is read off the same marks.
+    const open = (await store(req).listOnOrWaiting()).filter((t) => !t.contract?.trim());
     if (open.length === 0) return res.json({});
     const cat = await ensureCatalogue().catch(() => []);
     const hlNames = open.some((t) => venueOfAccount(t.account) === "hyperliquid")
