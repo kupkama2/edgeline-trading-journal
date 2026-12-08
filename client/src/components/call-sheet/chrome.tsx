@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
+import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
@@ -289,6 +289,25 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
 }
 
 /** What sits behind one feed line: the coach's notes, the trade, and a chart with only that coach's levels. */
+/**
+ * A coach's notes on a symbol pulled apart for reading top down: the line that says which way he leans, the plan
+ * (what he will do where), and the context (market read, options, flows, remarks) for after the chart.
+ */
+function splitPlan(plan: unknown, context: unknown): { bias: string | null; plan: string[]; context: string[]; intro: string | null } {
+  const steps = Array.isArray(plan) ? plan.map(String).filter((x) => x.trim()) : [];
+  let bias: string | null = null;
+  const out: string[] = [];
+  const ctxLines: string[] = [];
+  for (const raw of steps) {
+    const m = /^\s*([A-Za-z ]{3,24}):\s*(.+)$/.exec(raw);
+    const head = m?.[1].trim().toLowerCase() ?? "";
+    if (/^bias\b/.test(head) && !bias) bias = m![2];
+    else if (/^(context|options?|remarks?|notes?|flows?|funding|oi|open interest|sentiment|macro|news|background)\b/.test(head)) ctxLines.push(raw);
+    else out.push(raw);
+  }
+  return { bias, plan: out, context: ctxLines, intro: typeof context === "string" && context.trim() ? context : null };
+}
+
 function FeedDetail({ sheet, item, go }: { sheet: CallSheet; item: FeedItem; go: Go }) {
   const { ctx } = sheet;
   const { call, it, trade, levels, at, day } = feedContext(ctx, item);
@@ -301,65 +320,51 @@ function FeedDetail({ sheet, item, go }: { sheet: CallSheet; item: FeedItem; go:
   const video = item.kind === "video" ? (sheet.data?.videos ?? []).filter((v) => v.source === item.source && Math.abs(feedMs(v.at) - feedMs(item.at)) <= 36 * 36e5)[0] : null;
   const stale = call && call.date < day ? <span className="text-[11px] text-muted-foreground">From {fmtDay(call.date)}</span> : null;
   const nothing = !it && !call?.headline && !trade && !video;
+  // Top down: which way he leans, the trades he is looking for, the chart, and only then the context behind it.
+  const parts = splitPlan(it?.plan, it?.context);
+  const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim());
   return (
-    <div className={`mt-2 grid gap-4 border-t border-border pt-3 ${cd ? "lg:grid-cols-2" : ""}`}>
-      <div className="flex min-w-0 flex-col gap-2">
-        {it ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              {item.source && <CoachTag ctx={ctx} id={item.source} />}
-              <BiasBadge bias={it.bias} />
-              {k && (
-                <button type="button" className="text-xs font-semibold hover:underline" onClick={() => go("symbols", k)}>
-                  {INST_NAME[k] ?? k}
-                </button>
-              )}
-              {stale}
-            </div>
-            <Plan context={it.context} plan={it.plan} />
-          </>
-        ) : call?.headline ? (
-          <>
-            <div className="flex flex-wrap items-center gap-2">
-              {item.source && <CoachTag ctx={ctx} id={item.source} />}
-              {stale}
-            </div>
-            <p className="text-xs">{call.headline}</p>
-          </>
-        ) : null}
-        {trade && (
-          <div className="flex flex-col gap-1">
-            <span className={LABEL}>The trade</span>
-            <TradeBrief ctx={ctx} t={trade} go={go} />
-          </div>
-        )}
-        {video && (
-          <div className="flex flex-col gap-1">
-            <span className={LABEL}>The video</span>
-            <button type="button" className="text-left text-xs font-medium hover:underline" onClick={() => go("videos")}>
-              {String(video.title ?? "Open in Videos")} →
-            </button>
-          </div>
-        )}
-        {typeof call?.missing === "string" && call.missing && <p className="text-xs text-amber-500">{call.missing}</p>}
-        {nothing && <p className="text-xs text-muted-foreground">Nothing more is stored for this update than the line above.</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          {k && (it || cd) && (
-            <button type="button" className={CHIP} onClick={() => go("symbols", k)}>
-              Open the full {k} page →
+    <div className="mt-2 flex flex-col gap-3 border-t border-border pt-3">
+      {(it || call?.headline) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {item.source && <CoachTag ctx={ctx} id={item.source} />}
+          {it && <span className="text-base font-bold"><BiasBadge bias={it.bias} /></span>}
+          {k && (
+            <button type="button" className="text-sm font-semibold hover:underline" onClick={() => go("symbols", k)}>
+              {INST_NAME[k] ?? k}
             </button>
           )}
-          <CallLink link={call?.link} format={call?.format} />
-          {item.source && (
-            <button type="button" className={MINI} onClick={() => go("traders", item.source)}>
-              {coachName(ctx, item.source)}'s record →
-            </button>
-          )}
+          {stale}
         </div>
-      </div>
+      )}
+      {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
+      {!it && call?.headline && <p className="text-sm">{call.headline}</p>}
+      {(parts.plan.length > 0 || ideas.length > 0 || trade) && (
+        <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-secondary/30 px-3 py-2">
+          <span className={LABEL}>The trades he is looking for</span>
+          {parts.plan.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-4 text-[13px] leading-snug">
+              {parts.plan.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+          {ideas.length > 0 && (
+            <ul className="space-y-0.5 text-[13px] leading-snug">
+              {ideas.map((l, i) => (
+                <li key={i} className="flex gap-2">
+                  <b className="shrink-0 tabular-nums">{fmtCallPrice(l.price, k)}</b>
+                  <span>{String(l.idea)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {trade && <TradeBrief ctx={ctx} t={trade} go={go} />}
+        </div>
+      )}
       {cd ? (
         <div className="flex min-w-0 flex-col gap-2">
-          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={280} slot="feed" note={`${item.source ? coachName(ctx, item.source) : "This coach"}'s levels only.`} testId={`call-chart-feed-${k}`} />
+          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={460} slot="feed" note={`${item.source ? coachName(ctx, item.source) : "This coach"}'s levels only.`} testId={`call-chart-feed-${k}`} />
           {/* The levels are on the chart, each labelled; the list stays folded for what price did at each. */}
           {priced.length > 0 && (
             <details className="text-xs">
@@ -372,6 +377,39 @@ function FeedDetail({ sheet, item, go }: { sheet: CallSheet; item: FeedItem; go:
       ) : (
         k && levels.length > 0 && <p className="text-[11px] text-muted-foreground">No price feed for {k}, so there is no chart and its levels are not listed.</p>
       )}
+      {(parts.context.length > 0 || parts.intro) && (
+        <div className="flex flex-col gap-1">
+          <span className={LABEL}>Context</span>
+          {parts.intro && <p className="text-xs leading-relaxed text-muted-foreground">{parts.intro}</p>}
+          {parts.context.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-muted-foreground">
+              {parts.context.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {video && (
+        <button type="button" className="self-start text-left text-xs font-medium hover:underline" onClick={() => go("videos")}>
+          {String(video.title ?? "Open in Videos")} →
+        </button>
+      )}
+      {typeof call?.missing === "string" && call.missing && <p className="text-xs text-amber-500">{call.missing}</p>}
+      {nothing && <p className="text-xs text-muted-foreground">Nothing more is stored for this update than the line above.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {k && (it || cd) && (
+          <button type="button" className={CHIP} onClick={() => go("symbols", k)}>
+            Open the full {k} page →
+          </button>
+        )}
+        <CallLink link={call?.link} format={call?.format} />
+        {item.source && (
+          <button type="button" className={MINI} onClick={() => go("traders", item.source)}>
+            {coachName(ctx, item.source)}'s record →
+          </button>
+        )}
+      </div>
     </div>
   );
 }
