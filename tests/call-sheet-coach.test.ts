@@ -59,7 +59,7 @@ describe("a coach's merged view", () => {
       "c-one",
       DAY,
     );
-    expect(v.instruments.find((i) => i.instrument === "ES")!.levels.map((l) => l.label)).toEqual(["Today", "Swing low"]);
+    expect(v.instruments.find((i) => i.instrument === "ES")!.levels.map((l) => l.label)).toEqual(["Today"]);
     expect(v.instruments.find((i) => i.instrument === "NQ")!.levels.map((l) => l.label)).toEqual(["NQ shelf"]);
   });
 
@@ -72,7 +72,7 @@ describe("a coach's merged view", () => {
     expect(v.instruments[0].levels).toHaveLength(4);
   });
 
-  it("keeps a swing level past the carry window and drops a plain one", () => {
+  it("drops an older day's swing level too once a newer day gives levels", () => {
     const v = coachView(
       base([
         { id: "a", date: "2026-03-02", source: "c-one", items: [{ instrument: "BTC", levels: [{ label: "Yearly open", price: 90000, horizon: "swing" }, { label: "Intraday", price: 95000 }] }] },
@@ -82,7 +82,7 @@ describe("a coach's merged view", () => {
       DAY,
     );
     const labels = v.instruments[0].levels.map((l) => l.label);
-    expect(labels).toEqual(["Today", "Yearly open"]);
+    expect(labels).toEqual(["Today"]);
     expect(v.instruments[0].levels[0].confidence).toBe("check");
   });
 
