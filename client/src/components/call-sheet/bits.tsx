@@ -145,6 +145,9 @@ const outColor = (status?: string): string => (status === "held" ? biasColor("bu
 
 /** A coach's levels by kind: the boxes they trade from in the level orange, value-area levels, higher-timeframe levels, and the rest quiet. */
 const SORT_COLOR: Record<LevelSort, string> = { box: LEVEL, profile: "#38bdf8", big: "#eab308", other: "#94a3b8" };
+/** A box the coach drew on his chart (`chartBox`, two prices): filled magenta as on the owner's TradingView. */
+const CHART_BOX = "#e040fb";
+const isChartBox = (l: BoardLevel): boolean => l.chartBox === true && typeof l.priceHigh === "number" && l.priceHigh !== l.price;
 
 /**
  * Levels as the chart draws them, and the marks where price touched each.
@@ -164,7 +167,7 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
     const near = (side: "bull-above" | "bear-below") =>
       levels
         .map((l, i) => ({ l, i }))
-        .filter(({ l }) => typeof l.price === "number" && levelLean(l) === side)
+        .filter(({ l }) => typeof l.price === "number" && !isChartBox(l) && levelLean(l) === side)
         .sort((a, b) => Math.abs((a.l.price as number) - last) - Math.abs((b.l.price as number) - last))[0];
     const up = near("bull-above");
     const dn = near("bear-below");
@@ -175,14 +178,17 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
     if (typeof l.price !== "number") return;
     const oc = outcomeText(l, k, ctx.candles);
     const scalp = l.horizon === "scalp";
+    const box = !!opts.single && isChartBox(l);
     out.push({
       price: l.price,
       priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null,
       title: `${opts.single ? "" : `${coachShort(ctx, l.src)} · `}${shortLabel(l.label)}${scalp ? " (scalp)" : ""}`,
       // One coach: the colour says what kind of level it is. Several: whose it is.
-      color: opts.single ? SORT_COLOR[levelSort(l)] : coachColor(ctx, l.src),
-      fade: fades[i],
-      fill: lean.get(i) ?? (opts.single && typeof l.priceHigh === "number" && l.priceHigh !== l.price && l.horizon !== "scalp" ? "zone" : undefined),
+      color: box ? CHART_BOX : opts.single ? SORT_COLOR[levelSort(l)] : coachColor(ctx, l.src),
+      // A drawn box stays visible however far it is: it is where he trades from.
+      fade: box ? Math.max(fades[i], 0.7) : fades[i],
+      fillAlpha: box ? 0.3 : undefined,
+      fill: box ? "zone" : lean.get(i) ?? (opts.single && typeof l.priceHigh === "number" && l.priceHigh !== l.price && l.horizon !== "scalp" ? "zone" : undefined),
       dotted: scalp,
       dashed: l.lvStale,
       strong: !!l.hit,
