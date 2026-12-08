@@ -7,7 +7,7 @@
  */
 import type { Trade, TradeFill } from "./schema";
 import { computeMetrics, isSettled } from "./metrics";
-import { bookedSoFar } from "./fills";
+import { bookedSoFar, positionLedger } from "./fills";
 import { initialRiskOnTrade, openRisk, restingRisk, type RestingRisk } from "./exposure";
 import { standingOf } from "./marks";
 
@@ -23,6 +23,9 @@ export interface OpenLine {
   bookedR: number | null;
   /** Unrealised on what is left, in R. Null without a live price or a stop. */
   openR: number | null;
+  /** The same two in dollars: banked by takes, and unrealised on what is left at the live price. */
+  bookedUsd: number | null;
+  openUsd: number | null;
   /** Distance to the stop in force and to the target, in R. */
   toStopR: number | null;
   toTargetR: number | null;
@@ -37,6 +40,9 @@ export interface TodayBoard {
   /** Sum of the open lines that could be priced; null when none could. */
   openR: number | null;
   bookedR: number;
+  /** The same two in dollars; open is null when nothing could be priced. */
+  openUsd: number | null;
+  bookedUsd: number;
   /** What every working stop hit at once would cost, in R, and how many open trades have no stop. */
   atRiskR: number;
   /** The same in dollars. */
@@ -55,6 +61,8 @@ export interface TodayBoard {
 export interface Tally {
   trades: number;
   r: number;
+  /** Net result in dollars. */
+  usd: number;
 }
 
 const startOfDay = (now: Date) => new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -66,6 +74,9 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number }>
   const open: OpenLine[] = [];
   let openR = 0;
   let bookedR = 0;
+  let openUsd = 0;
+  let bookedUsd = 0;
+  let anyUsd = false;
   for (const t of trades) {
     if (t.status !== "open") continue;
     const mark = marks?.[t.id];
@@ -75,6 +86,14 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number }>
     const booked = b && risk && risk > 0 ? b.booked / risk : b ? null : 0;
     if (s?.currentR != null) openR += s.currentR;
     if (booked) bookedR += booked;
+    const led = positionLedger(t);
+    const oUsd = mark && led.openQty > 0 ? (mark.price - led.avgEntry) * led.openQty * (t.pointValue ?? 1) * (t.direction === "short" ? -1 : 1) : mark ? 0 : null;
+    const bUsd = b ? b.booked : 0;
+    if (oUsd != null) {
+      openUsd += oUsd;
+      anyUsd = true;
+    }
+    bookedUsd += bUsd;
     open.push({
       id: t.id,
       symbol: t.symbol,
@@ -82,6 +101,8 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number }>
       leftPct: b ? b.leftPct : 100,
       bookedR: booked,
       openR: s?.currentR ?? null,
+      bookedUsd: bUsd,
+      openUsd: oUsd,
       toStopR: s?.toStopR ?? null,
       toTargetR: s?.toTargetR ?? null,
       crossed: s?.crossedStop ? "stop" : s?.crossedTarget ? "target" : null,
@@ -93,18 +114,23 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number }>
 
   const settled = trades
     .filter((t) => isSettled(t) && t.exitTime)
-    .map((t) => ({ t, at: new Date(t.exitTime as string).getTime(), r: computeMetrics(t).actualR }))
+    .map((t) => {
+      const m = computeMetrics(t);
+      return { t, at: new Date(t.exitTime as string).getTime(), r: m.actualR, usd: m.actualPnL ?? m.grossPnL ?? 0 };
+    })
     .filter((x) => Number.isFinite(x.at))
     .sort((a, b) => b.at - a.at);
   const tally = (from: number): Tally => {
     let n = 0;
     let r = 0;
+    let usd = 0;
     for (const x of settled) {
       if (x.at < from) break;
       n++;
       r += x.r ?? 0;
+      usd += x.usd;
     }
-    return { trades: n, r };
+    return { trades: n, r, usd };
   };
   const last30 = settled.slice(0, 30).filter((x) => x.r != null);
   const wins = last30.filter((x) => (x.r as number) > 0).length;
@@ -115,6 +141,8 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number }>
     pending: trades.filter((t) => t.status === "pending").length,
     openR: open.some((t) => t.openR != null) ? openR : null,
     bookedR,
+    openUsd: anyUsd ? openUsd : null,
+    bookedUsd,
     atRiskR: risk.r,
     atRiskDollars: risk.dollars,
     unpriced: risk.unpriced,

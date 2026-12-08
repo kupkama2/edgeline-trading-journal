@@ -57,7 +57,11 @@ describe("the Today board", () => {
       undefined,
       NOW,
     );
-    expect(b.today).toEqual({ trades: 1, r: 1 });
+    expect(b.today).toMatchObject({ trades: 1, r: 1 });
+    // And in dollars: one unit from 100, so +$10 today, +$25 this week, +$15 this month.
+    expect(b.today.usd).toBeCloseTo(10);
+    expect(b.week.usd).toBeCloseTo(25);
+    expect(b.month.usd).toBeCloseTo(15);
     expect(b.week.trades).toBe(3);
     expect(b.week.r).toBeCloseTo(2.5);
     expect(b.month.trades).toBe(4);

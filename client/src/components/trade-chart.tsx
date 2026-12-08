@@ -176,8 +176,9 @@ export function TradeChart({
   const dTpsKey = dTps ? dTps.join(",") : "";
   // The adds and takes, for their marks on the bars they filled in.
   const fillMarks = useMemo(
-    () => (trade.fills ?? []).map((f) => ({ kind: f.kind === "add" ? ("add" as const) : ("partial" as const), time: new Date(f.time).getTime(), size: f.size })),
-    [trade.fills],
+    // Each fill as a share of the position the trade opened with: "took 20%".
+    () => (trade.fills ?? []).map((f) => ({ kind: f.kind === "add" ? ("add" as const) : ("partial" as const), time: new Date(f.time).getTime(), size: f.size, pct: trade.size > 0 ? (f.size / trade.size) * 100 : null })),
+    [trade.fills, trade.size],
   );
   const levels = useMemo<Level[]>(() => chartLevels(trade, draft), [
     trade,
@@ -602,7 +603,7 @@ export function Candles({
   /** The replay's events so far, marked on the bars they fell in. */
   events?: ReplayEvent[];
   /** Adds and takes, marked on their bars outside the replay; several on one bar are one mark with a count. */
-  fills?: { kind: "add" | "partial"; time: number; size: number }[];
+  fills?: { kind: "add" | "partial"; time: number; size: number; pct?: number | null }[];
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -896,15 +897,16 @@ export function Candles({
          it happens — a stop moved, a piece off, an add, the exit. */
       const tone = (k: ReplayEvent["kind"]) => (k === "stop" ? colors.stop : k === "target" || k === "partial" ? colors.target : k === "exit" ? colors.exit : k === "plan-hit" ? colors.text : colors.entry);
       const label = (e: ReplayEvent) =>
-        e.kind === "entry" ? "in" : e.kind === "exit" ? "out" : e.kind === "stop" ? `SL ${e.stop != null ? num(e.stop) : ""}` : e.kind === "target" ? `TP ${e.targets[0] != null ? num(e.targets[0]) : ""}` : e.kind === "partial" ? "took" : e.kind === "add" ? "add" : "tape";
+        e.kind === "entry" ? "in" : e.kind === "exit" ? "out" : e.kind === "stop" ? `SL ${e.stop != null ? num(e.stop) : ""}` : e.kind === "target" ? `TP ${e.targets[0] != null ? num(e.targets[0]) : ""}` : e.kind === "partial" || e.kind === "add" ? "" : "tape";
       for (const e of events) {
         if (e.at > drawnUntil) continue;
-        const above = e.kind === "stop" ? !long : e.kind === "entry" ? !long : long;
+        const above = e.kind === "stop" ? !long : e.kind === "entry" ? !long : e.kind === "add" ? !long : long;
         marks.push({
           time: snap(e.at),
           position: above ? "aboveBar" : "belowBar",
-          shape: e.kind === "entry" ? (long ? "arrowUp" : "arrowDown") : e.kind === "exit" ? "circle" : "square",
-          color: tone(e.kind),
+          shape: e.kind === "entry" ? (long ? "arrowUp" : "arrowDown") : e.kind === "exit" ? "circle" : e.kind === "partial" || e.kind === "add" ? ((e.kind === "add") === long ? "arrowUp" : "arrowDown") : "square",
+          // Fills as on the live chart: a buy green, a sell red.
+          color: e.kind === "partial" || e.kind === "add" ? ((e.kind === "add") === long ? "#22c55e" : "#ef4444") : tone(e.kind),
           text: label(e),
           size: e.kind === "plan-hit" ? 0 : 1,
         });
@@ -933,24 +935,27 @@ export function Candles({
        * marked "out".
        */
       const exitBar = exitMs != null ? snap(exitMs) : null;
-      const byBar = new Map<string, { time: Time; kind: "add" | "partial"; n: number }>();
+      const byBar = new Map<string, { time: Time; kind: "add" | "partial"; pct: number | null }>();
       for (const f of fills ?? []) {
         if (f.time > drawnUntil) continue;
         const time = snap(f.time);
         if (f.kind === "partial" && exitBar != null && time === exitBar) continue;
         const key = `${time}:${f.kind}`;
         const had = byBar.get(key);
-        if (had) had.n += 1;
-        else byBar.set(key, { time, kind: f.kind, n: 1 });
+        const pct = f.pct ?? null;
+        if (had) had.pct = had.pct != null && pct != null ? had.pct + pct : null;
+        else byBar.set(key, { time, kind: f.kind, pct });
       }
+      const pctText = (p: number | null) => (p == null ? "" : p < 1 ? `${p.toFixed(1)}%` : `${Math.round(p)}%`);
       for (const m of Array.from(byBar.values())) {
+        // A buy is green and points up, a sell red and points down: a take on a long is a sell, an add a buy.
+        const buy = (m.kind === "add") === long;
         marks.push({
           time: m.time,
-          // An add sits with the entry, a take with the exit.
-          position: m.kind === "add" ? (long ? "belowBar" : "aboveBar") : long ? "aboveBar" : "belowBar",
-          shape: "square",
-          color: m.kind === "add" ? colors.entry : colors.target,
-          text: `${m.kind === "add" ? "add" : "took"}${m.n > 1 ? ` ×${m.n}` : ""}`,
+          position: buy ? "belowBar" : "aboveBar",
+          shape: buy ? "arrowUp" : "arrowDown",
+          color: buy ? "#22c55e" : "#ef4444",
+          text: pctText(m.pct),
         });
       }
       // The engine wants its marks in time order.

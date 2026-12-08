@@ -5,7 +5,7 @@ import { Logo } from "@/components/shell";
 import type { SessionResponse } from "@/components/login-gate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMarks, useTrades } from "@/lib/data";
-import { fmtR } from "@shared/metrics";
+import { fmtMoney, fmtR } from "@shared/metrics";
 import { todayBoard } from "@shared/today";
 import { activeHref, mainPlaces, placesFor, type Place, type PlaceGroup } from "@/components/v3/nav";
 
@@ -120,7 +120,7 @@ export function StripFigures() {
         )}
       </span>
       <span>
-        <span className="text-muted-foreground">today</span> <span className={b.today.trades === 0 ? "text-muted-foreground" : b.today.r >= 0 ? "text-gain" : "text-loss"}>{b.today.trades === 0 ? "no trades" : fmtR(b.today.r, 1)}</span>
+        <span className="text-muted-foreground">today</span> <span className={b.today.trades === 0 ? "text-muted-foreground" : b.today.r >= 0 ? "text-gain" : "text-loss"}>{b.today.trades === 0 ? "no trades" : `${fmtR(b.today.r, 1)} ${fmtMoney(b.today.usd)}`}</span>
       </span>
     </span>
   );
