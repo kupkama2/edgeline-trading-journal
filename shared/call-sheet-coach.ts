@@ -3,9 +3,9 @@
  * one reading per instrument, their trades, and the raw updates behind it.
  * A coach who posts ES on Monday and BTC on Tuesday shows both. On each
  * symbol the newest day with levels is the map: levels from an older day
- * that were not posted again are gone (swing levels excepted); within that
- * day a later post's level with the same name or price replaces the earlier
- * one; two different levels from the same post are never merged.
+ * that were not posted again are gone, swing levels too; within that day a
+ * later post's level with the same name or price replaces the earlier one;
+ * two different levels from the same post are never merged.
  *
  * Display only: reads the stored documents, writes nothing.
  */
@@ -30,8 +30,8 @@ import { tradeTime } from "./call-sheet-trades";
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
-/** Levels marked swing are kept this many days; the rest for CARRY_DAYS. */
-export const SWING_DAYS = 10;
+/** How far back a coach's posts are read: enough to tell what the bias was before a flip. No level is kept from that far back. */
+export const LOOKBACK_DAYS = 10;
 /** Closed trades listed for this long. */
 const CLOSED_MS = 2 * 864e5;
 /** Two prices this close (as a share of price) are the same level. */
@@ -114,8 +114,12 @@ export function coachTrades(ctx: CallCtx, id: string): CoachTrades {
 }
 
 /** Everything one coach said in the last few days, one reading per instrument. */
-export function coachView(ctx: CallCtx, id: string, day: string): CoachView {
-  const docs = docsOf(ctx, id, day, SWING_DAYS);
+/**
+ * `older`: also the levels from earlier days the coach did not post again (the last CARRY_DAYS days, and
+ * swing levels from the whole lookback), each marked with its day. Off by default: the newest day is the map.
+ */
+export function coachView(ctx: CallCtx, id: string, day: string, opts: { older?: boolean } = {}): CoachView {
+  const docs = docsOf(ctx, id, day, LOOKBACK_DAYS);
   const trades = coachTrades(ctx, id);
   const live = [...trades.open, ...trades.planned];
   // Every post on each instrument, newest first.
@@ -135,13 +139,14 @@ export function coachView(ctx: CallCtx, id: string, day: string): CoachView {
     const levels: CoachLevel[] = [];
     const takenLabels = new Set<string>();
     const takenPrices: unknown[] = [];
-    // The newest day with levels is the map: an older day's level the coach did not post again is gone, unless it was marked swing.
+    // The newest day with levels is the map: an older day's level the coach did not post again is gone, even one marked swing.
     const levelDay = recent.find((p) => (p.it.levels ?? []).some(Boolean))?.c.date ?? null;
     for (const p of all) {
       const here: CoachLevel[] = [];
       for (const l of p.it.levels ?? []) {
         if (!l) continue;
-        if (l.horizon !== "swing" && (levelDay == null || p.c.date < levelDay)) continue;
+        const stale = levelDay == null || p.c.date < levelDay;
+        if (stale && !(opts.older && (dayDiff(day, p.c.date) <= CARRY_DAYS || l.horizon === "swing"))) continue;
         const lk = labelKey(l);
         if ((lk && takenLabels.has(lk)) || takenPrices.some((x) => samePrice(x, l.price))) continue;
         here.push({ ...l, src: id, lvStale: p.c.date < day, lvDate: p.c.date, lvAt: String(p.it.at ?? p.c.at ?? "") || undefined, from: p.c.date < day ? p.c.date : null });

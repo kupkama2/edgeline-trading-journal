@@ -59,7 +59,24 @@ describe("a coach's merged view", () => {
       "c-one",
       DAY,
     );
-    expect(v.instruments.find((i) => i.instrument === "ES")!.levels.map((l) => l.label)).toEqual(["Today", "Swing low"]);
+    expect(v.instruments.find((i) => i.instrument === "ES")!.levels.map((l) => l.label)).toEqual(["Today"]);
+    // With older levels asked for, the ones not posted again come back, marked with their day.
+    const w = coachView(
+      base([
+        { id: "a", date: "2026-03-09", source: "c-one", items: [{ instrument: "ES", levels: [{ label: "Old low", price: 5900 }, { label: "Swing low", price: 5800, horizon: "swing" }] }] },
+        { id: "b", date: DAY, source: "c-one", items: [{ instrument: "ES", levels: [{ label: "Today", price: 6000 }, { label: "Same low", price: 5900 }] }] },
+        { id: "c", date: "2026-03-01", source: "c-one", items: [{ instrument: "ES", levels: [{ label: "Far plain", price: 5700 }, { label: "Far swing", price: 5600, horizon: "swing" }] }] },
+      ]),
+      "c-one",
+      DAY,
+      { older: true },
+    );
+    expect(w.instruments[0].levels.map((l) => [l.label, l.from])).toEqual([
+      ["Today", null],
+      ["Same low", null],
+      ["Swing low", "2026-03-09"],
+      ["Far swing", "2026-03-01"],
+    ]);
     expect(v.instruments.find((i) => i.instrument === "NQ")!.levels.map((l) => l.label)).toEqual(["NQ shelf"]);
   });
 
@@ -72,7 +89,7 @@ describe("a coach's merged view", () => {
     expect(v.instruments[0].levels).toHaveLength(4);
   });
 
-  it("keeps a swing level past the carry window and drops a plain one", () => {
+  it("drops an older day's swing level too once a newer day gives levels", () => {
     const v = coachView(
       base([
         { id: "a", date: "2026-03-02", source: "c-one", items: [{ instrument: "BTC", levels: [{ label: "Yearly open", price: 90000, horizon: "swing" }, { label: "Intraday", price: 95000 }] }] },
@@ -82,7 +99,7 @@ describe("a coach's merged view", () => {
       DAY,
     );
     const labels = v.instruments[0].levels.map((l) => l.label);
-    expect(labels).toEqual(["Today", "Yearly open"]);
+    expect(labels).toEqual(["Today"]);
     expect(v.instruments[0].levels[0].confidence).toBe("check");
   });
 

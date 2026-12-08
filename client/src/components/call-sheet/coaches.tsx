@@ -64,6 +64,7 @@ const msOf = (iso: string | null | undefined): number | null => {
 /** "Tue 14:05", or the day alone when only that is known. */
 const whenText = (iso: string | null, date: string | null): string => (msOf(iso) != null ? fmtWhen(msOf(iso)!) : date ? fmtDay(date) : "");
 const weekday = (d: string): string => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short" });
+const OLDER_KEY = "edgeline.calls.coach-older";
 const NewDot = () => <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="New" />;
 const BIAS_WORD: Record<string, string> = { bullish: "bullish", bearish: "bearish", "two-sided": "two-sided", mixed: "two-sided" };
 
@@ -283,7 +284,30 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
   const rail = useMemo(() => coachRail(ctx, day, unseenCounts(fresh)), [ctx, day, fresh]);
   const known = arg && (rail.rows.some((r) => r.id === arg) || rail.quiet.includes(arg) || tierOf(ctx, arg) === "muted" || ctx.sources[arg]);
   const cur = known ? arg : (rail.rows.find((r) => r.unseen > 0) ?? rail.rows[0])?.id ?? null;
-  const view = useMemo(() => (cur ? coachView(ctx, cur, day) : null), [ctx, cur, day]);
+  // Older levels the coach did not post again: off by default, remembered on this device.
+  const [older, setOlderState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(OLDER_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setOlder = (on: boolean) => {
+    setOlderState(on);
+    try {
+      localStorage.setItem(OLDER_KEY, on ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  };
+  const view = useMemo(() => (cur ? coachView(ctx, cur, day, { older }) : null), [ctx, cur, day, older]);
+  const olderCount = useMemo(() => {
+    if (!cur || !view) return 0;
+    const all = older ? view : coachView(ctx, cur, day, { older: true });
+    const now = older ? coachView(ctx, cur, day) : view;
+    const n = (v: typeof view) => v.instruments.reduce((a, i) => a + i.levels.length, 0);
+    return n(all) - n(now);
+  }, [ctx, cur, day, older, view]);
   // What was new from this coach when it was opened stays marked while it is open; opening it marks it seen.
   const marks = useRef<{ id: string | null; instruments: Set<string>; trades: Set<string> }>({ id: null, instruments: new Set(), trades: new Set() });
   if (marks.current.id !== cur) {
@@ -338,6 +362,11 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
           {view.lastAt && <span className="text-xs text-muted-foreground">{whenText(view.lastAt, view.lastAt.slice(0, 10))}</span>}
           <TierPicker ctx={ctx} id={cur} />
           <span className="ml-auto flex items-center gap-2">
+            {olderCount > 0 && (
+              <button type="button" className={MINI} aria-pressed={older} onClick={() => setOlder(!older)} title="Levels from earlier days the coach did not post again, marked with their day" data-testid="button-coach-older">
+                {older ? `Hide ${olderCount} older` : `+${olderCount} older`}
+              </button>
+            )}
             <button type="button" className={MINI} onClick={() => go("traders", cur)}>
               Full record →
             </button>
