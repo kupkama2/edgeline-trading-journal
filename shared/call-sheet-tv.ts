@@ -8,10 +8,10 @@
  *
  *   # a comment line
  *   [ES]                                   later lines are for ES (and MES) charts only; [*] for every chart
- *   7466.75 wVAH @SEV /r                   a level: price, label, then tags
- *   7432-7440 Igor box @IGO /s !           a zone (low-high); ! = boxed / key level
- *   7415 Prev weekly POC @KRI ?            ? = unsure price (dashed), ~ = scalp only (dotted)
- *   long 7400 sl 7380 tp 7480 @SEV ES long a coach trade, drawn as a position box
+ *   7466.75 wVAH @ONE /r                   a level: price, label, then tags
+ *   7432-7440 Two box @TWO /s !            a zone (low-high); ! = boxed / key level
+ *   7415 Prev weekly POC @THR ?            ? = unsure or inferred price (dashed), ~ = scalp only (dotted)
+ *   long 7400 sl 7380 tp 7480 @ONE ES long a coach trade, drawn as a position box
  *
  * Items are split by new lines or by ";", so one line pasted into a single-line field works too.
  * Kinds: /r resistance, /s support, /t target, /p pivot (the default when none is given).
@@ -65,7 +65,7 @@ export function tvLevelLine(l: BoardLevel, tag: string): string | null {
   const kind = KIND[l.kind ?? ""];
   if (kind) parts.push(kind);
   if (levelSort(l) === "box") parts.push("!");
-  if (l.confidence === "check") parts.push("?");
+  if (l.confidence === "check" || l.inferred === true) parts.push("?");
   if (l.horizon === "scalp") parts.push("~");
   return parts.join(" ");
 }
