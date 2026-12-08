@@ -40,6 +40,8 @@ export interface ChartLevel {
    * (bullish above it, bearish below it) washed in green or red.
    */
   fill?: "zone" | "above" | "below";
+  /** How strong a zone's fill is before fading: 0.18 when not given; a box the coach drew is stronger. */
+  fillAlpha?: number;
   /** Always kept in view, however far from the candles: a trade's entry. */
   keep?: boolean;
   /** Read when the pointer is on the line: who, what, the note, and what price did there. */
@@ -221,7 +223,7 @@ function CallChartNow({
         if (b == null || b === a) continue;
         top = Math.min(a, b);
         bottom = Math.max(a, b);
-        bg = faded(l.color, 0.18 * (l.fade ?? 1));
+        bg = faded(l.color, (l.fillAlpha ?? 0.18) * (l.fade ?? 1));
       } else {
         top = l.fill === "above" ? 0 : a;
         bottom = l.fill === "above" ? a : H;
