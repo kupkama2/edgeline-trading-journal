@@ -517,10 +517,12 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const stLbl = TRADE_STATUS_WORD[t.status] ?? t.status;
   const mine = !!t.closedBy;
   const candles = ctx.candles[k];
+  // Drawn as a box on the chart: an entry, a side, and a fill.
+  const boxed = num(t.entry) && t.status !== "planned" && !!dir;
   const levels = useMemo(() => {
-    const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean }[] = [];
+    const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean; bare?: boolean }[] = [];
     // A price the scan worked out, not one the coach gave, is dashed and says so.
-    if (num(t.entry)) out.push({ price: t.entry, title: isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry") });
+    if (num(t.entry)) out.push({ price: t.entry, title: isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
     // A layered entry: every rung, filled ones solid, resting ones dotted. The entry line is their filled average.
     tradeLadders(t).forEach((r) => {
       if (num(t.entry) && Math.abs(r.price - t.entry) <= Math.abs(t.entry) * 1e-6) return;
@@ -538,13 +540,18 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     zone(t.target, t.targetHigh, "target", upColor());
     // A finished trade has no lines to drag: its stop, target and exit are drawn as they ended.
     if (!open && t.status !== "planned") {
-      if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true, keep: true });
-      if (num(t.target)) out.push({ price: t.target, title: "target", color: upColor(), dashed: true, keep: true });
+      if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true, keep: true, bare: boxed });
+      if (num(t.target)) out.push({ price: t.target, title: "target", color: upColor(), dashed: true, keep: true, bare: boxed });
       if (num(t.exit) && t.exit !== t.stop && t.exit !== t.target) out.push({ price: t.exit, title: "exit", color: "#b2b5be", keep: true });
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  }, [boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  // The trade as a box from where it opened to now or its close: its entry, stop and target need no lines across.
+  const position = useMemo(
+    () => (num(t.entry) && t.status !== "planned" && dir ? { from: Math.floor(t0 / 1000), to: open ? null : Math.floor(t1 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null } : null),
+    [t.entry, t.stop, t.target, t.status, dir, t0, t1, open],
+  );
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(
@@ -552,15 +559,15 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
       open || t.status === "planned"
         ? {
             lines: [
-              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: stopInferred ? "stop (inferred)" : "stop", place: "Place stop", removable: num(own.stop), dashed: stopInferred },
-              { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: targetInferred ? "target (inferred)" : "target", place: "Place target", removable: num(own.target), dashed: targetInferred },
+              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: stopInferred ? "stop (inferred)" : "stop", place: "Place stop", removable: num(own.stop), dashed: stopInferred, bare: boxed },
+              { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: targetInferred ? "target (inferred)" : "target", place: "Place target", removable: num(own.target), dashed: targetInferred, bare: boxed },
             ],
             onSet: setOwn,
           }
         : undefined,
     // The lines change only with the prices; the save goes through the latest trade.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null)],
+    [boxed, open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null)],
   );
   const callLink = safeLink(found?.call.link);
   const plan = Array.isArray(found?.item.plan) ? (found?.item.plan as unknown[]).map(String) : [];
@@ -613,38 +620,38 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
                 Kept running by you · undo
               </button>
             )}
+            {open && (
+              <button type="button" className={miniButton} aria-pressed={picking} onClick={() => setPicking(!picking)} data-testid="button-add-partial">
+                {picking ? "Cancel partial" : "Add partial"}
+              </button>
+            )}
             <CloseControl t={t} />
             {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
           </span>
         </div>
-        {/* What the chart cannot say at a glance: R, how far it went each way, whose stop. The prices themselves are on the chart. */}
-        <div className="flex flex-wrap items-stretch gap-x-6 gap-y-2 rounded-md border border-border/70 px-3 py-2" data-testid="trade-strip">
+        {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
+        <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">
           <Stat
             big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
             cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
             what={partials.length ? "whole trade" : open ? "R now" : "result"}
-            sub={partials.length && blend ? `${fmtR(blend.banked)} banked on ${blend.takenPct}% · ${blend.openPct}% open${blend.openR != null && blend.openPct ? ` ${fmtR(blend.openR)}` : ""}` : open ? (p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)} · now ${fmtCallPrice(p.px, k)}${p.R == null ? " · no stop, so no R" : ""}` : num(t.entry) ? `no live price for ${k} yet` : "entry not posted") : `${stLbl}${mine ? " · marked by you" : ""}`}
+            sub={partials.length && blend ? `${fmtR(blend.banked)} banked · ${blend.openPct}% open` : !open && t.status !== "planned" ? `${stLbl}${mine ? " · by you" : ""}` : undefined}
             big2
           />
           <Stat
-            big={ex ? (ex.adv > 0 ? (risk ? `−${(ex.adv / risk).toFixed(2)}R` : `−${fmtCallDist(ex.adv, k)}`) : "none") : "–"}
+            big={ex ? (ex.adv > 0 ? (risk ? `−${(ex.adv / risk).toFixed(2)}R` : `−${fmtCallDist(ex.adv, k)}`) : "0R") : "–"}
             cls={ex && ex.adv > 0 ? "text-loss" : ""}
-            what="worst against"
-            sub={ex && ex.adv > 0 ? `−${fmtCallDist(ex.adv, k)}${ex.advAt ? ` · ${when(ex.advAt * 1000)}` : ""}` : ex ? "never went against the entry" : t.status === "planned" ? "entry not reached" : num(t.entry) && dir ? `no price history for ${k} yet` : "needs an entry and a side"}
+            what="worst"
+            sub={ex?.advAt && ex.adv > 0 ? when(ex.advAt * 1000) : undefined}
+            big2
           />
           <Stat
-            big={ex ? (ex.fav > 0 ? (risk ? `+${(ex.fav / risk).toFixed(2)}R` : `+${fmtCallDist(ex.fav, k)}`) : "none") : "–"}
+            big={ex ? (ex.fav > 0 ? (risk ? `+${(ex.fav / risk).toFixed(2)}R` : `+${fmtCallDist(ex.fav, k)}`) : "0R") : "–"}
             cls={ex && ex.fav > 0 ? "text-gain" : ""}
             what="best"
-            sub={ex && ex.fav > 0 ? `+${fmtCallDist(ex.fav, k)}${ex.favAt ? ` · ${when(ex.favAt * 1000)}` : ""}` : ""}
+            sub={ex?.favAt && ex.fav > 0 ? when(ex.favAt * 1000) : undefined}
+            big2
           />
-          <Stat
-            big={num(t.stop) ? (num(own.stop) ? "Yours" : stopInferred ? "Worked out" : "Coach's") : "None"}
-            what="stop"
-            sub={num(t.stop) ? `${P(t.stop)}${stopMoved ? ` · started at ${P(s0)}${coachStopOf(t) != null && coachStopOf(t) !== s0 ? "" : ""}` : ""}${num(own.stop) && coachStopOf(t) != null ? ` · coach's ${P(coachStopOf(t))}` : ""}${risk ? ` · 1R = ${fmtCallDist(risk, k)}` : ""}` : open ? "place one on the chart" : "none given"}
-          />
-          <Stat big={num(t.target) ? (num(own.target) ? "Yours" : targetInferred ? "Worked out" : "Coach's") : "None"} what="target" sub={num(t.target) ? `${P(t.target)}${rr ? ` · planned ${rr.toFixed(1)}R` : ""}` : ""} />
-          <Stat big={fmtDuration(t1 - t0)} what={open ? "open for" : "held for"} sub={`${approx ? "about " : ""}since ${when(t0)}`} />
         </div>
         {ex?.stopHit ? (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
@@ -655,11 +662,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             Price reached the target at {when(ex.tgtHit * 1000)}. This stays {stLbl} until the trader reports it or you mark it.
           </p>
         ) : null}
-        {note && (
-          <p className="border-l-2 border-border pl-3 text-sm leading-relaxed" data-testid="text-trade-note">
-            {note}
-          </p>
-        )}
         {k && (
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <CallChart
@@ -672,10 +674,15 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
               testId="chart-coach-trade"
               edit={edit}
               pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
+              position={position}
             />
           </Suspense>
         )}
-        {edit && <p className="text-[11px] text-muted-foreground">Place a stop or target with the buttons above the chart, then drag the line to move it. R is measured from the first stop{risk ? ` (1R = ${fmtCallDist(risk, k)})` : ""}.</p>}
+        {note && (
+          <p className="border-l-2 border-border pl-3 text-sm leading-relaxed" data-testid="text-trade-note">
+            {note}
+          </p>
+        )}
         {saveErr && <p className="text-xs text-loss">{saveErr}</p>}
         {own.reviewedAt && (
           <p className="text-[11px] text-muted-foreground" data-testid="text-trade-reviewed">
@@ -693,7 +700,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             ))}
           </p>
         )}
-        {(open || partials.length > 0) && (
+        {(partials.length > 0 || ideas.length > 0 || picking || draft) && (
           <div className="flex flex-col gap-2 rounded-md border border-border/70 p-3" data-testid="trade-partials">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-semibold">Partial profits</span>
@@ -702,11 +709,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
                   {blend.takenPct}% taken, <b className={tone(blend.banked)}>{fmtR(blend.banked)}</b> banked · {blend.openPct}% still on
                 </span>
               )}
-              {open && (
-                <button type="button" className={`${miniButton} ml-auto`} aria-pressed={picking} onClick={() => setPicking(!picking)} data-testid="button-add-partial">
-                  {picking ? "Click the chart where it was taken…" : "Add partial"}
-                </button>
-              )}
+              {picking && <span className="ml-auto text-xs text-muted-foreground">Click the chart where it was taken</span>}
             </div>
             {!risk && <p className="text-[11px] text-muted-foreground">Set a stop to count partials in R.</p>}
             {partials.map((x, i) => (
@@ -767,11 +770,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
               </div>
             )}
           </div>
-        )}
-        {ex && (
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            Excursions are measured on {tfLabel(ex.tf)} bars from {approx ? "the approximate " : ""}open time, so a bar that straddles the entry can include a move from before it. Prices are the exchange feed, which can differ from the trader's perp price.
-          </p>
         )}
       </Card>
       {found && (

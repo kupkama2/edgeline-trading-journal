@@ -44,6 +44,8 @@ export interface ChartLevel {
   fillAlpha?: number;
   /** Always kept in view, however far from the candles: a trade's entry. */
   keep?: boolean;
+  /** Only its label on the price scale, no line across: a trade's price that its position box already draws. */
+  bare?: boolean;
   /** Read when the pointer is on the line: who, what, the note, and what price did there. */
   tip?: { who?: string; label?: string; note?: string; outcome?: string; tone?: "held" | "broke" | "stalled" | "testing" | "" };
 }
@@ -68,6 +70,21 @@ export interface EditLine {
   removable?: boolean;
   /** Dashed: a price worked out from the coach's words, not one they gave. */
   dashed?: boolean;
+  /** Only its label and handle on the price scale: the position box draws where it is. */
+  bare?: boolean;
+}
+/**
+ * A trade drawn as a box, from the bar it opened in to now (or its close): green from the entry to the target,
+ * red from the entry to the stop.
+ */
+export interface ChartPosition {
+  /** Seconds. */
+  from: number;
+  /** Seconds; the last bar when open. */
+  to?: number | null;
+  entry: number;
+  stop?: number | null;
+  target?: number | null;
 }
 export interface ChartEdit {
   lines: EditLine[];
@@ -111,6 +128,7 @@ function CallChartNow({
   note,
   edit,
   pick,
+  position,
 }: {
   symbol: string;
   candles: CandleDoc | null | undefined;
@@ -128,6 +146,7 @@ function CallChartNow({
   edit?: ChartEdit;
   /** While active, a click on the chart gives back its time (seconds) and price: a partial profit being placed. */
   pick?: { active: boolean; onPick: (time: number, price: number) => void };
+  position?: ChartPosition | null;
 }) {
   const { theme } = useTheme();
   const [tf, setTfState] = useState<Tf>(() => {
@@ -187,6 +206,10 @@ function CallChartNow({
   const [recenter, setRecenter] = useState(0);
   const levelsKey = useMemo(() => JSON.stringify(levels), [levels]);
   const marksKey = useMemo(() => JSON.stringify(marks ?? []), [marks]);
+  const posRef = useRef(position);
+  posRef.current = position;
+  // While a stop or target is dragged, the box follows the line, not the saved price.
+  const dragRef = useRef<{ id: string; price: number } | null>(null);
 
   // The chart is built once for a symbol, timeframe and theme; new bars, levels and marks are laid on it in place,
   // so a price tick or a moved stop never rebuilds it or loses the reader's zoom.
@@ -234,8 +257,44 @@ function CallChartNow({
       if (bottom - top < 1) continue;
       html += `<div style="position:absolute;left:0;width:${W}px;top:${top}px;height:${bottom - top}px;background:${bg}"></div>`;
     }
+    // The trade's box: its time span across, entry to target in green and entry to stop in red.
+    const pos = posRef.current;
+    const d = docRef.current;
+    if (pos && d?.t?.length) {
+      const t = d.t;
+      const n = t.length;
+      const first = t.findIndex((x) => x >= pos.from - (d.tf || 0));
+      let last = n - 1;
+      if (pos.to != null) while (last > 0 && t[last] > pos.to) last--;
+      const ts = chart.timeScale();
+      const xa = first < 0 ? null : ts.logicalToCoordinate(first as never);
+      const xl = ts.logicalToCoordinate(last as never);
+      const xb = xl == null ? null : xl + ts.options().barSpacing / 2;
+      const ey = y(pos.entry);
+      if (xa != null && xb != null && ey != null && xb > xa) {
+        const left = Math.max(0, xa);
+        const width = Math.min(W, xb) - left;
+        const drag = dragRef.current;
+        const at = (id: "stop" | "target") => (drag?.id === id ? drag.price : pos[id]);
+        const box = (price: number | null | undefined, rgb: string) => {
+          const py = typeof price === "number" ? y(price) : null;
+          if (py == null) return;
+          const top = Math.max(0, Math.min(ey, py));
+          const bottom = Math.min(H, Math.max(ey, py));
+          if (bottom - top >= 1 && width > 1) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${top}px;height:${bottom - top}px;background:rgba(${rgb},0.16);box-shadow:inset 0 0 0 1px rgba(${rgb},0.35)"></div>`;
+        };
+        box(at("target"), "34,197,94");
+        box(at("stop"), "239,68,68");
+        if (width > 1 && ey >= 0 && ey <= H) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${ey - 0.5}px;height:1px;background:rgba(178,181,190,0.9)"></div>`;
+      }
+    }
     if (layer.innerHTML !== html) layer.innerHTML = html;
   };
+  const posKey = JSON.stringify(position ?? null);
+  useEffect(() => {
+    dragRef.current = null;
+    requestAnimationFrame(() => paintRef.current());
+  }, [posKey]);
   const toBars = (d: CandleDoc, line: boolean) => {
     const T = (t: number) => (t + offRef.current) as UTCTimestamp;
     return line ? d.t.map((t, i) => ({ time: T(t), value: d.c[i] })) : d.t.map((t, i) => ({ time: T(t), open: (d.o as number[])[i], high: (d.h as number[])[i], low: (d.l as number[])[i], close: d.c[i] }));
@@ -393,7 +452,7 @@ function CallChartNow({
       [l.price, l.priceHigh].forEach((p, i) => {
         if (typeof p !== "number" || (i === 1 && p === l.price)) return;
         const a = l.strong ? 1 : (l.fade ?? 1);
-        linesRef.current.push(series.createPriceLine({ price: p, color: faded(l.color, a), lineWidth: l.strong ? 2 : 1, lineStyle: style, axisLabelVisible: a >= 0.45, title: i || a < 0.65 ? "" : l.title }));
+        linesRef.current.push(series.createPriceLine({ price: p, color: faded(l.color, a), lineWidth: l.strong ? 2 : 1, lineStyle: style, lineVisible: !l.bare, axisLabelVisible: a >= 0.45, title: i || a < 0.65 || l.bare ? "" : l.title }));
         prices.push({ p, level: l });
       });
     });
@@ -439,7 +498,7 @@ function CallChartNow({
     const drawn: { l: EditLine; pl: IPriceLine; price: number }[] = lines.map((l) => ({
       l,
       price: l.price as number,
-      pl: series.createPriceLine({ price: l.price as number, color: l.color, lineWidth: 2, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, axisLabelVisible: true, title: `${l.title} ↕` }),
+      pl: series.createPriceLine({ price: l.price as number, color: l.color, lineWidth: 2, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid, lineVisible: !l.bare, axisLabelVisible: true, title: l.bare ? "" : `${l.title} ↕` }),
     }));
     if (!drawn.length) return () => undefined;
     let drag: (typeof drawn)[number] | null = null;
@@ -481,6 +540,8 @@ function CallChartNow({
       if (p == null) return;
       drag.price = Number((p as number).toFixed(digitsRef.current));
       drag.pl.applyOptions({ price: drag.price });
+      dragRef.current = { id: drag.l.id, price: drag.price };
+      paintRef.current();
     };
     const up = (e: PointerEvent) => {
       if (!drag) return;
@@ -492,7 +553,9 @@ function CallChartNow({
       const d = drag;
       drag = null;
       chart.applyOptions({ handleScroll: true, handleScale: true });
+      // The box keeps the dragged price until the saved one comes back.
       if (d.price !== d.l.price) editRef.current?.onSet(d.l.id, d.price);
+      else dragRef.current = null;
     };
     host.addEventListener("pointerdown", down, true);
     host.addEventListener("pointermove", move, true);
