@@ -1,9 +1,11 @@
 /**
  * One coach's view: every call they made in the last few days folded into
  * one reading per instrument, their trades, and the raw updates behind it.
- * A coach who posts ES on Monday and BTC on Tuesday shows both; a newer
- * level with the same name or price replaces the older one; two different
- * levels from the same post are never merged.
+ * A coach who posts ES on Monday and BTC on Tuesday shows both. On each
+ * symbol the newest day with levels is the map: levels from an older day
+ * that were not posted again are gone (swing levels excepted); within that
+ * day a later post's level with the same name or price replaces the earlier
+ * one; two different levels from the same post are never merged.
  *
  * Display only: reads the stored documents, writes nothing.
  */
@@ -133,12 +135,13 @@ export function coachView(ctx: CallCtx, id: string, day: string): CoachView {
     const levels: CoachLevel[] = [];
     const takenLabels = new Set<string>();
     const takenPrices: unknown[] = [];
+    // The newest day with levels is the map: an older day's level the coach did not post again is gone, unless it was marked swing.
+    const levelDay = recent.find((p) => (p.it.levels ?? []).some(Boolean))?.c.date ?? null;
     for (const p of all) {
-      const old = dayDiff(day, p.c.date);
       const here: CoachLevel[] = [];
       for (const l of p.it.levels ?? []) {
         if (!l) continue;
-        if (old > CARRY_DAYS && l.horizon !== "swing") continue;
+        if (l.horizon !== "swing" && (levelDay == null || p.c.date < levelDay)) continue;
         const lk = labelKey(l);
         if ((lk && takenLabels.has(lk)) || takenPrices.some((x) => samePrice(x, l.price))) continue;
         here.push({ ...l, src: id, lvStale: p.c.date < day, lvDate: p.c.date, lvAt: String(p.it.at ?? p.c.at ?? "") || undefined, from: p.c.date < day ? p.c.date : null });

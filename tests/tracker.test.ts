@@ -926,4 +926,38 @@ describe.skipIf(!DB)("the journal following an account on its venue", () => {
     expect(t.status).toBe("closed");
     expect(computeMetrics(t).grossPnL).toBeCloseTo(100, 6);
   });
+
+  it("writes a resting limit as a trade waiting for a fill, keeps it in step, opens it on the fill and cancels one pulled", async () => {
+    const T = Date.now() - 5 * MIN;
+    const kid = (oid: number, type: string, px: string) => ({ coin: "LMT", oid, side: "A", limitPx: px, sz: "5", isTrigger: true, triggerPx: px, orderType: type, reduceOnly: true, isPositionTpsl: false, timestamp: T, children: [] });
+    const entry = (px: string) => ({ coin: "LMT", oid: 9991, side: "B", limitPx: px, sz: "5", isTrigger: false, triggerPx: null, orderType: "Limit", reduceOnly: false, isPositionTpsl: false, timestamp: T, children: [kid(9992, "Stop Market", "9"), kid(9993, "Take Profit Market", "13")] });
+    const pulled = { coin: "CNL", oid: 9995, side: "A", limitPx: "50", sz: "2", isTrigger: false, triggerPx: null, orderType: "Limit", reduceOnly: false, isPositionTpsl: false, timestamp: T, children: [] };
+    const keepOrders = hlOrders.slice();
+    hlOrders = [...keepOrders, entry("10"), pulled];
+    await run();
+    await run();
+    const waiting = async () => (await store.listTrades()).filter((t: any) => String(t.externalId ?? "").startsWith(`hl-order:${HL}:`));
+    let w = await waiting();
+    expect(w).toHaveLength(2);
+    const lmt = w.find((t: any) => t.symbol === "LMT")!;
+    expect(lmt).toMatchObject({ status: "pending", direction: "long", size: 5, entryPrice: 10, initialStop: 9, initialTarget: 13, riskAmount: 5, account: HL, entryType: "limit" });
+    expect(w.find((t: any) => t.symbol === "CNL")).toMatchObject({ status: "pending", direction: "short", initialStop: null });
+
+    // Moved on the venue: the same trade follows it.
+    hlOrders = [...keepOrders, entry("10.5"), pulled];
+    await run();
+    expect(await get(`/api/trades/${lmt.id}`)).toMatchObject({ status: "pending", entryPrice: 10.5, riskAmount: 7.5 });
+
+    // Filled: that trade turns open and is followed; the other was pulled and is cancelled.
+    hlOrders = keepOrders;
+    hlFills.push({ coin: "LMT", px: "10.5", sz: "5", side: "B", time: Date.now() - 30_000, startPosition: "0", dir: "Open Long", closedPnl: "0", fee: "0.1", tid: 9994, oid: 9991, crossed: false });
+    hlPositions = [...hlPositions, { position: { coin: "LMT", szi: "5", entryPx: "10.5", liquidationPx: "5", unrealizedPnl: "0", leverage: { type: "cross", value: 3 } } }];
+    await run();
+    const open = await get(`/api/trades/${lmt.id}`);
+    expect(open).toMatchObject({ status: "open", entryPrice: 10.5, size: 5, initialStop: 9 });
+    expect(JSON.parse(open.terminal)).toMatchObject({ venue: "hyperliquid", symbol: "LMT", tracked: true, entryOrderId: 9991 });
+    expect((await store.listTrades()).filter((t: any) => t.symbol === "LMT")).toHaveLength(1);
+    expect((await store.listTrades()).find((t: any) => t.symbol === "CNL")).toMatchObject({ status: "cancelled" });
+    hlPositions = hlPositions.filter((p) => p.position.coin !== "LMT");
+  });
 });
