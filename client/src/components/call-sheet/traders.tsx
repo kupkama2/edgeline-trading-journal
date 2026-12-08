@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -500,6 +500,12 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean }[] = [];
     // A price the scan worked out, not one the coach gave, is dashed and says so.
     if (num(t.entry)) out.push({ price: t.entry, title: isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry") });
+    // A layered entry: every rung, filled ones solid, resting ones dotted. The entry line is their filled average.
+    tradeLadders(t).forEach((r) => {
+      if (num(t.entry) && Math.abs(r.price - t.entry) <= Math.abs(t.entry) * 1e-6) return;
+      out.push({ price: r.price, title: `ladder ${r.n}${r.filled ? " filled" : ""}`, color: coachColor(ctx, t.source), dotted: !r.filled, keep: true });
+    });
+    laterTargets(t).forEach((p, i) => out.push({ price: p, title: `TP${i + 2}`, color: upColor(), dotted: true, keep: true }));
     // Where the stop started, faint, once it has been moved: the stop and target themselves are the draggable lines.
     if (stopMoved) out.push({ price: s0 as number, title: "initial stop", color: "#787b86", dotted: true });
     // A zone the coach gave for the entry, the stop or the target: its far edge drawn beside the price itself.
@@ -517,7 +523,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  }, [t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(

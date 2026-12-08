@@ -166,3 +166,19 @@ describe("what is new, by coach", () => {
     expect(unseenMarks(g[0].items)).toEqual({ instruments: new Set(["ES", "NQ"]), trades: new Set(["t9"]) });
   });
 });
+
+import { laterTargets, tradeLadders } from "../shared/call-sheet-trades";
+describe("a layered entry", () => {
+  const t: CoachTrade = { id: "x", source: "c-one", instrument: "AAA", status: "open", entry: 100, ladders: [100, 95, 90], filled: [100], target: 120, targets: [120, 130] };
+  it("lists every rung and which are filled", () => {
+    expect(tradeLadders(t)).toEqual([
+      { price: 100, n: 1, filled: true },
+      { price: 95, n: 2, filled: false },
+      { price: 90, n: 3, filled: false },
+    ]);
+    expect(tradeLadders({ ...t, ladders: [100] })).toEqual([]);
+  });
+  it("keeps the targets after the first", () => {
+    expect(laterTargets(t)).toEqual([130]);
+  });
+});
