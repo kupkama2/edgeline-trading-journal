@@ -7,6 +7,8 @@ import { setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel } from "./call-chart";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { NearBar, NewsCard, RunningTrades, type CallPage } from "./chrome";
+import { TradeUnfold } from "./traders";
+import { useUnfold } from "./unfold";
 import { sortedVideos, videoStatus, type VideoDoc } from "@shared/call-sheet-stats";
 
 export interface SectionProps {
@@ -33,7 +35,7 @@ function TradingViewLink({ k, src }: { k: string; src?: string }) {
 }
 
 /** A coach's live trade to copy: entry, stop and target exactly as posted, drawn on the price they belong to. */
-function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; go: SectionProps["go"] }) {
+function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; open: boolean; onToggle: () => void }) {
   const k = t.instrument || "";
   const rr = postedRR(t);
   const P = (x: unknown) => (isNum(x) ? fmtCallPrice(x, k) : "–");
@@ -55,7 +57,7 @@ function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew:
   );
   return (
     <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
-      <button type="button" onClick={() => go("traders", `trade:${t.id}`)} className="flex flex-wrap items-center gap-x-2 text-left hover:opacity-80">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex flex-wrap items-center gap-x-2 text-left hover:opacity-80">
         {isNew && <span className="h-1.5 w-1.5 rounded-full bg-primary" title="New" />}
         <CoachTag ctx={ctx} id={t.source} short />
         <b className="text-sm">{k || "Trade"}</b>
@@ -84,6 +86,7 @@ function SignalCard({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew:
 
 function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: SectionProps["go"] }) {
   const [all, setAll] = useState(false);
+  const u = useUnfold();
   const sig = useMemo(() => deskSignals(ctx), [ctx]);
   // Trades still waiting for their fill: a limit the coach set. Filled ones are the running trades above.
   const cards = sig.cards.filter((t) => t.status === "planned");
@@ -98,9 +101,12 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
       </div>
       {cards.length ? (
         <>
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div className="grid grid-flow-row-dense gap-3 lg:grid-cols-2">
             {shown.map((t) => (
-              <SignalCard key={t.id} ctx={ctx} t={t} isNew={!!page?.newTrades.has(t.id)} go={go} />
+              <Fragment key={t.id}>
+                <SignalCard ctx={ctx} t={t} isNew={!!page?.newTrades.has(t.id)} open={u.id === t.id} onToggle={() => u.toggle(t.id)} />
+                {u.id === t.id && <TradeUnfold ctx={ctx} t={t} go={go} />}
+              </Fragment>
             ))}
           </div>
           {cards.length > N && (
@@ -119,13 +125,14 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
             {thin.slice(0, 24).map((t) => (
               <span key={t.id} className="inline-flex items-center gap-1">
                 {coachShort(ctx, t.source)}
-                <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
+                <button type="button" className="font-semibold hover:underline" aria-expanded={u.id === t.id} onClick={() => u.toggle(t.id)}>
                   {t.instrument || "trade"}
                 </button>
                 <SideBadge side={t.side} />
               </span>
             ))}
           </p>
+          {thin.slice(0, 24).map((t) => u.id === t.id && <TradeUnfold key={t.id} ctx={ctx} t={t} go={go} />)}
         </details>
       )}
     </section>
@@ -292,21 +299,25 @@ function Ahead({ ctx, day, daily, outlook, go }: { ctx: CallCtx; day: string; da
 /** Trades closed in the last day and a half: what just finished, under the running ones. */
 function JustClosed({ ctx, go }: { ctx: CallCtx; go: SectionProps["go"] }) {
   const { closed } = useMemo(() => deskSignals(ctx), [ctx]);
+  const u = useUnfold();
   if (!closed.length) return null;
   return (
+      <div>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className={LABEL}>Closed in the last day and a half</span>
           {closed.map((t) => (
             <span key={t.id} className="inline-flex items-center gap-1">
               <StatusBadge status={t.status} />
               {coachShort(ctx, t.source)}
-              <button type="button" className="font-semibold hover:underline" onClick={() => go("traders", `trade:${t.id}`)}>
+              <button type="button" className="font-semibold hover:underline" aria-expanded={u.id === t.id} onClick={() => u.toggle(t.id)}>
                 {t.instrument || "trade"}
               </button>
               <ResultR t={t} />
             </span>
           ))}
         </p>
+        {closed.map((t) => u.id === t.id && <TradeUnfold key={t.id} ctx={ctx} t={t} go={go} />)}
+      </div>
   );
 }
 

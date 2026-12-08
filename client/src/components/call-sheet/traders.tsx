@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -11,6 +11,7 @@ import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBa
 
 // The charting library is fetched when a trade is opened, not with the tables.
 import ReviewQueue from "./review-queue";
+import { useUnfold } from "./unfold";
 const CallChart = lazy(() => import("./call-chart"));
 
 export interface SectionProps {
@@ -149,7 +150,10 @@ function TraderCard({ ctx, p, onOpen }: { ctx: CallCtx; p: CoachPerf; onOpen: ()
 const th = "whitespace-nowrap px-2 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 const td = "px-2 py-1.5 align-top text-xs";
 
-function TradeTable({ ctx, list, fresh, onOpen }: { ctx: CallCtx; list: CoachTrade[]; fresh: ReadonlySet<string>; onOpen: (id: string) => void }) {
+function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]; fresh: ReadonlySet<string>; go: SectionProps["go"] }) {
+  // A click unfolds the trade under its row; a second click folds it back.
+  const u = useUnfold();
+  const onOpen = u.toggle;
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[640px] border-collapse">
@@ -165,12 +169,13 @@ function TradeTable({ ctx, list, fresh, onOpen }: { ctx: CallCtx; list: CoachTra
         </thead>
         <tbody>
           {list.map((t) => (
-            <tr key={t.id} className="cursor-pointer border-b border-border/60 hover:bg-secondary/40" onClick={() => onOpen(t.id)} title="Open this trade and its chart" data-testid={`row-trader-trade-${t.id}`}>
+            <Fragment key={t.id}>
+            <tr className={`cursor-pointer border-b border-border/60 hover:bg-secondary/40 ${u.id === t.id ? "bg-secondary/40" : ""}`} onClick={() => onOpen(t.id)} aria-expanded={u.id === t.id} data-testid={`row-trader-trade-${t.id}`}>
               <td className={`${td} whitespace-nowrap`}>
                 {fmtCallDate(t.date)} {fresh.has(t.id) && <NewTag />}
               </td>
               <td className={`${td} font-semibold`}>
-                <button type="button" className="hover:text-primary hover:underline" onClick={() => onOpen(t.id)}>
+                <button type="button" className="hover:text-primary hover:underline" onClick={(e) => (e.stopPropagation(), onOpen(t.id))}>
                   {t.instrument || "–"}
                 </button>
               </td>
@@ -189,6 +194,14 @@ function TradeTable({ ctx, list, fresh, onOpen }: { ctx: CallCtx; list: CoachTra
                 )}
               </td>
             </tr>
+            {u.id === t.id && (
+              <tr className="border-b border-border/60">
+                <td colSpan={6} className="p-2">
+                  <TradeUnfold ctx={ctx} t={t} go={go} />
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
         </tbody>
       </table>
@@ -249,7 +262,6 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
   const v = coachVerdict(p);
   const sorted = p.tr.slice().sort((x, y) => String(y.date).localeCompare(String(x.date)));
   const open = sorted.filter((t) => t.status === "open");
-  const openTrade = (id: string) => go("traders", `trade:${id}`);
   const thin = p.nR < 15 && p.lv.touched < 20;
   return (
     <div className="space-y-4">
@@ -305,12 +317,12 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
       {open.length > 0 && (
         <Card className="p-4" data-testid="card-trader-open">
           <h2 className="mb-2 text-sm font-semibold">Open now</h2>
-          <TradeTable ctx={ctx} list={open} fresh={fresh} onOpen={openTrade} />
+          <TradeTable ctx={ctx} list={open} fresh={fresh} go={go} />
         </Card>
       )}
       {sorted.length > 0 && (
         <Fold title="All trades" count={sorted.length} testId="card-trader-trades" defaultOpen={sorted.length <= 12}>
-          <TradeTable ctx={ctx} list={sorted} fresh={fresh} onOpen={openTrade} />
+          <TradeTable ctx={ctx} list={sorted} fresh={fresh} go={go} />
         </Fold>
       )}
       {p.rows.length > 0 && (
@@ -437,6 +449,15 @@ function TradeSheet({ onClose, children }: { onClose: () => void; children: Reac
         </button>
         {children}
       </div>
+    </div>
+  );
+}
+
+/** One trade unfolded under the row it was clicked on: the same detail as its own page, in place. */
+export function TradeUnfold({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"] }) {
+  return (
+    <div className="col-span-full my-1.5 rounded-md border border-border/60 bg-background p-3 sm:p-4" data-testid={`trade-unfold-${t.id}`}>
+      <TradeDetail ctx={ctx} t={t} go={go} />
     </div>
   );
 }
