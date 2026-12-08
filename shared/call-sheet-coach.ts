@@ -3,9 +3,9 @@
  * one reading per instrument, their trades, and the raw updates behind it.
  * A coach who posts ES on Monday and BTC on Tuesday shows both. On each
  * symbol the newest day with levels is the map: levels from an older day
- * that were not posted again are gone, swing levels too (owner, 8 Dec); within that
- * day a later post's level with the same name or price replaces the earlier
- * one; two different levels from the same post are never merged.
+ * that were not posted again are gone, swing levels too; within that day a
+ * later post's level with the same name or price replaces the earlier one;
+ * two different levels from the same post are never merged.
  *
  * Display only: reads the stored documents, writes nothing.
  */
@@ -30,8 +30,8 @@ import { tradeTime } from "./call-sheet-trades";
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
-/** Levels marked swing are kept this many days; the rest for CARRY_DAYS. */
-export const SWING_DAYS = 10;
+/** How far back a coach's posts are read: enough to tell what the bias was before a flip. No level is kept from that far back. */
+export const LOOKBACK_DAYS = 10;
 /** Closed trades listed for this long. */
 const CLOSED_MS = 2 * 864e5;
 /** Two prices this close (as a share of price) are the same level. */
@@ -115,7 +115,7 @@ export function coachTrades(ctx: CallCtx, id: string): CoachTrades {
 
 /** Everything one coach said in the last few days, one reading per instrument. */
 export function coachView(ctx: CallCtx, id: string, day: string): CoachView {
-  const docs = docsOf(ctx, id, day, SWING_DAYS);
+  const docs = docsOf(ctx, id, day, LOOKBACK_DAYS);
   const trades = coachTrades(ctx, id);
   const live = [...trades.open, ...trades.planned];
   // Every post on each instrument, newest first.
@@ -135,7 +135,7 @@ export function coachView(ctx: CallCtx, id: string, day: string): CoachView {
     const levels: CoachLevel[] = [];
     const takenLabels = new Set<string>();
     const takenPrices: unknown[] = [];
-    // The newest day with levels is the map: an older day's level the coach did not post again is gone, even one marked swing (owner, 8 Dec 2026).
+    // The newest day with levels is the map: an older day's level the coach did not post again is gone, even one marked swing.
     const levelDay = recent.find((p) => (p.it.levels ?? []).some(Boolean))?.c.date ?? null;
     for (const p of all) {
       const here: CoachLevel[] = [];
