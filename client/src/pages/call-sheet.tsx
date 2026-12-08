@@ -1,7 +1,7 @@
 import { CallAlertsSwitch } from "@/components/call-alerts";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
-import { apiRequest } from "@/lib/queryClient";
+import { API_BASE, apiRequest } from "@/lib/queryClient";
 import { invalidateCallSheet, useCallSheet, type CallSheetData } from "@/lib/call-sheet";
 import DeskSection from "@/components/call-sheet/desk";
 import SymbolsSection from "@/components/call-sheet/symbols";
@@ -98,6 +98,53 @@ function RefreshNow({ copy }: { copy: NonNullable<CallSheetData["copy"]> }) {
   );
 }
 
+/**
+ * The whole "Levels" TradingView indicator, built by the server from the sheet as it is now, onto the clipboard:
+ * for pasting into TradingView's Pine editor when the connector's daily calls are spent.
+ */
+function CopyIndicator() {
+  const [state, setState] = useState<{ busy: boolean; message: string | null; error: boolean; title?: string }>({ busy: false, message: null, error: false });
+  const press = async () => {
+    setState({ busy: true, message: null, error: false });
+    const job = fetch(`${API_BASE}/api/call-sheet/pine`, { credentials: "include" }).then(async (r) => {
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body?.message ?? `The indicator could not be built (${r.status}).`);
+      return body as { code: string; bytes: number; levels: number | null; trades: number | null; build: string; notes: string[]; generatedAt: string };
+    });
+    try {
+      // Handed to the clipboard while it is still being built, so the click still counts as the reader's own.
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": job.then((j) => new Blob([j.code], { type: "text/plain" })) })]);
+      } else {
+        await navigator.clipboard.writeText((await job).code);
+      }
+      const j = await job;
+      const kb = `${Math.round(j.bytes / 1024)} KB`;
+      setState({
+        busy: false,
+        error: j.notes.length > 0,
+        message: `Copied · ${kb} · ${j.levels ?? "?"} levels · ${j.trades ?? "?"} trades${j.notes.length ? ` · ${j.notes.join("; ")}` : ""}`,
+        title: `Built ${new Date(j.generatedAt).toLocaleTimeString()} (${j.build}). Paste it into TradingView's Pine editor over the Levels script and save.`,
+      });
+    } catch (err: any) {
+      const reason = await job.then(() => null, (e: Error) => e.message);
+      setState({ busy: false, error: true, message: (reason ?? String(err?.message ?? "Could not copy.")).slice(0, 240) });
+    }
+  };
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2 text-[11px]">
+      <button type="button" disabled={state.busy} onClick={() => void press()} className="rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-secondary disabled:opacity-50" title="The whole Levels indicator, built from the Call Sheet now, to paste into TradingView's Pine editor" data-testid="button-copy-indicator">
+        {state.busy ? "Building…" : "Copy indicator"}
+      </button>
+      {state.message && (
+        <span className={state.error ? "text-amber-500" : "text-muted-foreground"} title={state.title} data-testid="text-copy-indicator">
+          {state.message}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** Where the keyboard is being typed into something: no shortcut may fire. */
 const typing = (e: KeyboardEvent): boolean => {
   const el = e.target as HTMLElement | null;
@@ -175,6 +222,7 @@ export default function CallSheetPage() {
           · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
         </p>
         {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
+        <CopyIndicator />
         {intake?.counts && (intake.counts.new || intake.counts.failed || intake.counts.unassigned) ? (
           <p className="w-full text-[11px] text-muted-foreground sm:w-auto" data-testid="text-call-intake" title="Posts the intake holds: waiting to be read, failed after its tries, or from a channel with no coach mapped">
             intake: new {intake.counts.new ?? 0} · <span className={intake.counts.failed ? "text-loss" : ""}>failed {intake.counts.failed ?? 0}</span> · unassigned {intake.counts.unassigned ?? 0}

@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { pragueDaysAgo, renameToLevels } from "../server/call-sheet-pine";
+
+/**
+ * The "Levels" indicator built on the server, as the hourly task builds it: generator, post-processing,
+ * rename, patch. The real scripts are private documents; these stand-ins only show the steps run in
+ * order, on the right inputs, and that a failing step is said rather than hidden.
+ */
+const DB = !!process.env.DATABASE_URL;
+let hasPython = true;
+try {
+  execFileSync("python3", ["-c", "print(1)"]);
+} catch {
+  hasPython = false;
+}
+
+const GEN = `import os, sys, json, pathlib
+calls = sorted(p.stem for p in pathlib.Path(sys.argv[1]).glob("*.json"))
+trades = sorted(p.stem for p in pathlib.Path(sys.argv[2]).glob("*.json"))
+lite = os.environ.get("LITE") == "1"
+print('//@version=6')
+print('indicator("Old name", "Old", overlay=true)')
+print("// calls " + " ".join(calls))
+print("// trades " + " ".join(trades))
+if lite: print("// lite")
+sys.stderr.write("SIZE %d bytes, %d levels, %d trades (%s)\\n" % (50000 if lite else 70000, len(calls), len(trades), "lite" if lite else "compact"))
+`;
+const POST = `import sys
+s = open(sys.argv[1]).read()
+sys.stdout.write(s + "// post\\n")
+`;
+const PATCH_OK = `import sys
+s = open(sys.argv[1]).read()
+if 'indicator("Levels"' not in s: sys.exit("rename missing")
+sys.stdout.write(s + "// patched\\n")
+`;
+const PATCH_BAD = `import sys
+sys.exit("anchor missing")
+`;
+
+describe("the indicator's name", () => {
+  it("becomes Levels, title and short title", () => {
+    expect(renameToLevels('//@version=6\nindicator("Old levels name", "OLD", overlay=true)')).toBe('//@version=6\nindicator("Levels", "Levels", overlay=true)');
+    expect(renameToLevels('indicator("X", shorttitle = "Y", overlay=true)')).toBe('indicator("Levels", shorttitle = "Levels", overlay=true)');
+  });
+  it("counts ten days back from today in Prague", () => {
+    expect(pragueDaysAgo(10, Date.parse("2026-12-08T23:30:00Z"))).toBe("2026-11-29");
+    expect(pragueDaysAgo(10, Date.parse("2026-12-08T12:00:00Z"))).toBe("2026-11-28");
+  });
+});
+
+describe.skipIf(!DB || !hasPython)("building the indicator on the server", () => {
+  it("runs generator, post, rename and patch in order on the last ten days and the live trades", async () => {
+    const { initSchema, callSheetStore } = await import("../server/storage");
+    await initSchema();
+    const at = new Date().toISOString();
+    const today = pragueDaysAgo(0);
+    const put = (c: string, id: string, data: unknown) => callSheetStore.set(c, id, JSON.stringify(data), at);
+    await put("meta", "pinegen", { code: GEN });
+    await put("meta", "pinepost", { code: POST });
+    await put("meta", "pinepatch", { code: PATCH_OK, version: "test" });
+    await put("calls", `${today}__pine-recent`, { date: today, source: "c-one", items: [] });
+    await put("calls", "2000-01-01__pine-old", { date: "2000-01-01", source: "c-one", items: [] });
+    await put("trades", "pine-open", { status: "open", source: "c-one", instrument: "AAA" });
+    await put("trades", "pine-closed", { status: "win", source: "c-one", instrument: "AAA" });
+
+    const { pineIndicator } = await import("../server/call-sheet-pine");
+    const b = await pineIndicator();
+    expect(b.code).toContain(`__pine-recent`);
+    expect(b.code).not.toContain("pine-old");
+    expect(b.code).toMatch(/\/\/ trades .*pine-open/);
+    expect(b.code).not.toContain("pine-closed");
+    // Over 60,000 bytes the lite build is taken, then post, rename and patch, in that order.
+    expect(b.build).toBe("lite");
+    expect(b.code).toContain('indicator("Levels", "Levels", overlay=true)');
+    expect(b.code.indexOf("// lite")).toBeLessThan(b.code.indexOf("// post"));
+    expect(b.code.indexOf("// post")).toBeLessThan(b.code.indexOf("// patched"));
+    expect(b.notes).toEqual([]);
+    expect(b.bytes).toBe(Buffer.byteLength(b.code));
+    expect(b.trades).toBeGreaterThanOrEqual(1);
+
+    // A patch that fails is left out and said, never half applied.
+    await put("meta", "pinepatch", { code: PATCH_BAD, version: "bad" });
+    const c = await pineIndicator();
+    expect(c.code).not.toContain("// patched");
+    expect(c.code).toContain("// post");
+    expect(c.notes.join(" ")).toMatch(/levels_patch failed.*anchor missing/);
+
+    for (const [col, id] of [["meta", "pinegen"], ["meta", "pinepost"], ["meta", "pinepatch"], ["calls", `${today}__pine-recent`], ["calls", "2000-01-01__pine-old"], ["trades", "pine-open"], ["trades", "pine-closed"]]) await callSheetStore.remove(col, id);
+  });
+});

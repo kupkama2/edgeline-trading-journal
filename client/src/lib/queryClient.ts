@@ -1,7 +1,7 @@
 import { keepQueries } from "./kept-queries";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
-const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
+export const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 
 /** A path on the API, on whichever origin it is served from. */
 export const apiUrl = (path: string) => `${API_BASE}${path}`;

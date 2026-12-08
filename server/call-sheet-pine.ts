@@ -1,0 +1,174 @@
+/**
+ * The "Levels" TradingView indicator, built here from the Call Sheet, for the owner to paste into
+ * TradingView's Pine editor when the connector's daily calls are spent.
+ *
+ * The same steps the hourly indicator task runs, in the same order, from the same code: the generator
+ * (meta/pinegen), its post-processing (meta/pinepost), the rename to "Levels", and the last patch
+ * (meta/pinepatch). The code lives in those private documents, not in this public repository: it names
+ * the coaches. A change to the indicator is a new version of a document, and the next build uses it.
+ *
+ * Needs python3 on the server; says so plainly when it is missing.
+ */
+import { spawn } from "node:child_process";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { callSheetGen, callSheetStore } from "./storage";
+
+export interface PineBuild {
+  code: string;
+  generatedAt: string;
+  bytes: number;
+  levels: number | null;
+  trades: number | null;
+  build: "compact" | "lite";
+  /** What ran and what was skipped, one line each: shown under the button only when something was. */
+  notes: string[];
+  versions: { pinegen: number | null; pinepost: number | null; pinepatch: number | null };
+}
+
+const parse = (raw: string | undefined): Record<string, any> => {
+  try {
+    const v = JSON.parse(raw ?? "");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+};
+
+/** The day `days` before today in Prague, as the task counts its ten days of calls. */
+export function pragueDaysAgo(days: number, now = Date.now()): string {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Prague", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The rename the task does after pine_post: the indicator's title and short title become "Levels". */
+export function renameToLevels(s: string): string {
+  const a = s.replace(/^indicator\(\s*"[^"]*"(\s*,\s*"[^"]*")?/m, (_m, two) => `indicator("Levels"${two ? ', "Levels"' : ""}`);
+  return a.replace(/shorttitle\s*=\s*"[^"]*"/, 'shorttitle = "Levels"');
+}
+
+function python(args: string[], cwd: string, env: Record<string, string> = {}): Promise<{ code: number; out: string; err: string }> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(process.env.PYTHON_BIN || "python3", ["-I", ...args], { cwd, env: { PATH: process.env.PATH ?? "", HOME: cwd, ...env } });
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => p.kill("SIGKILL"), 60_000);
+    p.stdout.on("data", (b) => (out += b));
+    p.stderr.on("data", (b) => (err += b));
+    p.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    p.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? 1, out, err });
+    });
+  });
+}
+
+let built: { gen: number; result: PineBuild } | null = null;
+let building: Promise<PineBuild> | null = null;
+
+/** The indicator as of now; built again only when a Call Sheet document changed since the last build. */
+export function pineIndicator(now = Date.now()): Promise<PineBuild> {
+  const gen = callSheetGen.docs;
+  if (built?.gen === gen) return Promise.resolve(built.result);
+  if (building) return building;
+  building = buildPine(now)
+    .then((result) => {
+      if (callSheetGen.docs === gen) built = { gen, result };
+      return result;
+    })
+    .finally(() => {
+      building = null;
+    });
+  return building;
+}
+
+export class PineError extends Error {}
+
+async function buildPine(now: number): Promise<PineBuild> {
+  const [gen, post, patch, untracked, prefs] = await Promise.all(["pinegen", "pinepost", "pinepatch", "untracked", "coachPrefs"].map((id) => callSheetStore.get("meta", id)));
+  const genCode = parse(gen?.body).code;
+  if (typeof genCode !== "string" || !genCode) throw new PineError("The generator (meta/pinegen) is not in Edgeline yet.");
+  const from = pragueDaysAgo(10, now);
+  const [calls, trades] = await Promise.all([callSheetStore.list("calls"), callSheetStore.list("trades")]);
+  const dir = await mkdtemp(join(tmpdir(), "levels-"));
+  const notes: string[] = [];
+  try {
+    await mkdir(join(dir, "calls"));
+    await mkdir(join(dir, "trades"));
+    // Laid out as the task's adapter writes them: one <id>.json per document, {id, version, updatedAt, data}.
+    const file = (d: { id: string; version: number; updatedAt: string }, data: unknown) => JSON.stringify({ id: d.id, version: d.version, updatedAt: d.updatedAt, data });
+    for (const c of calls) {
+      const data = parse(c.body);
+      if (String(data.date ?? "") >= from) await writeFile(join(dir, "calls", `${c.id}.json`), file(c, data));
+    }
+    for (const t of trades) {
+      const data = parse(t.body);
+      if (data.status === "open" || data.status === "planned") await writeFile(join(dir, "trades", `${t.id}.json`), file(t, data));
+    }
+    if (untracked) await writeFile(join(dir, "trades", "untracked.json"), file({ id: "untracked", ...untracked }, parse(untracked.body)));
+    if (prefs) await writeFile(join(dir, "trades", "coachPrefs.json"), file({ id: "coachPrefs", ...prefs }, parse(prefs.body)));
+    await writeFile(join(dir, "pine_gen.py"), genCode);
+
+    let run: Awaited<ReturnType<typeof python>>;
+    try {
+      run = await python(["pine_gen.py", "./calls", "./trades"], dir);
+    } catch {
+      throw new PineError("python3 is not available on the server, so the indicator cannot be built here.");
+    }
+    if (run.code !== 0) throw new PineError(`The generator failed: ${run.err.trim().slice(-300)}`);
+    let size = Number(/SIZE (\d+)/.exec(run.err)?.[1] ?? 0);
+    let stats = run.err;
+    let build: PineBuild["build"] = "compact";
+    // As the task: past 60,000 bytes the generator's lite build is used.
+    if (size > 60_000) {
+      const lite = await python(["pine_gen.py", "./calls", "./trades"], dir, { LITE: "1" });
+      if (lite.code === 0) {
+        run = lite;
+        stats = lite.err;
+        size = Number(/SIZE (\d+)/.exec(lite.err)?.[1] ?? size);
+        build = "lite";
+      }
+    }
+    let code = run.out;
+
+    const postCode = parse(post?.body).code;
+    if (typeof postCode === "string" && postCode) {
+      await writeFile(join(dir, "pine_post.py"), postCode);
+      await writeFile(join(dir, "levels.pine"), code);
+      const p = await python(["pine_post.py", "levels.pine"], dir);
+      if (p.code === 0 && p.out) code = p.out;
+      else notes.push(`pine_post failed: ${p.err.trim().slice(-200) || `exit ${p.code}`}`);
+    } else notes.push("No pine_post in Edgeline: built without it.");
+
+    code = renameToLevels(code);
+
+    const patchCode = parse(patch?.body).code;
+    if (typeof patchCode === "string" && patchCode) {
+      await writeFile(join(dir, "levels_patch.py"), patchCode);
+      await writeFile(join(dir, "levels.pine"), code);
+      const p = await python(["levels_patch.py", "levels.pine"], dir);
+      if (p.code === 0 && p.out) code = p.out;
+      else notes.push(`levels_patch failed, built without it: ${p.err.trim().slice(-200) || `exit ${p.code}`}`);
+    } else notes.push("No levels_patch in Edgeline (meta/pinepatch): built without it.");
+
+    const m = /(\d+) levels, (\d+) trades/.exec(stats);
+    return {
+      code,
+      generatedAt: new Date(now).toISOString(),
+      bytes: Buffer.byteLength(code),
+      levels: m ? Number(m[1]) : null,
+      trades: m ? Number(m[2]) : null,
+      build,
+      notes,
+      versions: { pinegen: gen?.version ?? null, pinepost: post?.version ?? null, pinepatch: patch?.version ?? null },
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
