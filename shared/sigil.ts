@@ -292,6 +292,9 @@ export interface SigilStreak {
   live: boolean;
   /** How the streak ended, when it did: the position was closed, or opened. */
   ended?: "removed" | null;
+  /** Its share of the whole portfolio before the first step and after the last, in percent. */
+  weightFrom?: number | null;
+  weightTo?: number | null;
 }
 
 /**
@@ -305,7 +308,7 @@ export interface SigilStreak {
  */
 export function sigilStreaks(changes: SigilChange[], minSteps = 2): SigilStreak[] {
   const ordered = changes.filter((c) => c.status === "ok").slice().sort((a, b) => a.date.localeCompare(b.date));
-  type Run = { name: string; symbol: string; dir: 1 | -1; steps: { date: string; pct: number }[]; from: number; to: number; last: number; ended?: "removed" };
+  type Run = { name: string; symbol: string; dir: 1 | -1; steps: { date: string; pct: number }[]; from: number; to: number; last: number; ended?: "removed"; wFrom: number | null; wTo: number | null };
   const open = new Map<string, Run>();
   const done: Run[] = [];
   const close = (k: string) => {
@@ -315,8 +318,12 @@ export function sigilStreaks(changes: SigilChange[], minSteps = 2): SigilStreak[
   };
   ordered.forEach((c, i) => {
     const touched = new Set<string>();
-    const step = (name: string, symbol: string, pct: number, from: number, to: number, ended?: "removed") => {
+    const share = (usd: number) => (c.portfolioValueUsd > 0 ? (usd / c.portfolioValueUsd) * 100 : null);
+    const step = (name: string, symbol: string, pct: number, from: number, to: number, usd: number, ended?: "removed") => {
       const k = `${name}|${symbol}`;
+      // The share after this step (nothing after a close), and before it at this day's price.
+      const after = ended ? 0 : share(usd);
+      const before = from === 0 ? 0 : ended ? share(usd) : after != null && to > 0 ? (after * from) / to : null;
       touched.add(k);
       const dir = pct >= 0 ? 1 : -1;
       const r = open.get(k);
@@ -324,16 +331,17 @@ export function sigilStreaks(changes: SigilChange[], minSteps = 2): SigilStreak[
         r.steps.push({ date: c.date, pct });
         r.to = to;
         r.last = i;
+        r.wTo = after;
         if (ended) r.ended = ended;
       } else {
         close(k);
-        open.set(k, { name, symbol, dir, steps: [{ date: c.date, pct }], from, to, last: i, ...(ended ? { ended } : {}) });
+        open.set(k, { name, symbol, dir, steps: [{ date: c.date, pct }], from, to, last: i, wFrom: before, wTo: after, ...(ended ? { ended } : {}) });
       }
       if (ended) close(k);
     };
-    for (const a of c.added) step(a.name, a.symbol, 100, 0, a.amount);
-    for (const r of c.resized) step(r.name, r.symbol, r.pct, r.from, r.to);
-    for (const r of c.removed) step(r.name, r.symbol, -100, r.amount, 0, "removed");
+    for (const a of c.added) step(a.name, a.symbol, 100, 0, a.amount, a.totalUsd);
+    for (const r of c.resized) step(r.name, r.symbol, r.pct, r.from, r.to, r.totalUsd);
+    for (const r of c.removed) step(r.name, r.symbol, -100, r.amount, 0, r.totalUsd, "removed");
     // A name this update left alone is no longer on a run.
     Array.from(open.keys()).forEach((k) => {
       if (!touched.has(k) && open.get(k)!.last < i) close(k);
@@ -353,6 +361,8 @@ export function sigilStreaks(changes: SigilChange[], minSteps = 2): SigilStreak[
       totalPct: r.from > 0 ? Math.round((r.to / r.from - 1) * 1000) / 10 : 100,
       live: r.last === lastIndex && !r.ended,
       ended: r.ended ?? null,
+      weightFrom: r.wFrom,
+      weightTo: r.wTo,
     }))
     .sort((a, b) => Number(b.live) - Number(a.live) || b.steps[b.steps.length - 1].date.localeCompare(a.steps[a.steps.length - 1].date) || b.steps.length - a.steps.length);
 }

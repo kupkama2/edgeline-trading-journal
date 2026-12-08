@@ -21,6 +21,8 @@ import type { AstekzChange } from "./astekz";
 
 export interface MoveUpdate {
   date: string;
+  /** What the whole portfolio was worth at this update, where the source says: each move's share of it. */
+  totalUsd?: number | null;
   opened: { key: string; name: string; symbol: string; amount: number; valueUsd: number | null }[];
   closed: { key: string; name: string; symbol: string; amount: number; valueUsd: number | null }[];
   resized: { key: string; name: string; symbol: string; from: number; to: number; valueUsd: number | null }[];
@@ -37,6 +39,8 @@ export interface MoveStep {
   pct: number | null;
   /** What the position was worth at the step, where the source says (for a close: what it was worth before). */
   valueUsd: number | null;
+  /** The position's share of the whole portfolio after the step (for a close, before it), in percent; null when unknown. */
+  weight?: number | null;
   /**
    * The price at the step, where the source's value and amount give one. It
    * is the price on the day the change was SEEN, which stands in for the
@@ -63,6 +67,12 @@ export interface PositionMoves {
   firstDate: string;
   lastDate: string;
   valueUsd: number | null;
+  /**
+   * The position's share of the whole portfolio before the run and after it, in percent: the context a growth in
+   * amount needs (tripled from 0.1% to 0.3% of the portfolio is still small). Null where the source gives no total.
+   */
+  weightFrom: number | null;
+  weightTo: number | null;
   /** The average price of everything bought on record, weighted by amount. Null when no buy has a price. */
   avgEntry: number | null;
   /** Whether that covers the whole position: false when it was already held before the record starts, so only the adds are in it. */
@@ -96,12 +106,13 @@ export function positionMoves(updates: MoveUpdate[]): PositionMoves[] {
     by.set(key, p);
   };
   for (const u of ordered) {
-    for (const o of u.opened) push(o.key, o.name, o.symbol, { date: u.date, kind: "open", from: 0, to: o.amount, pct: null, valueUsd: o.valueUsd, price: priceOf(o.valueUsd, o.amount) });
+    const w = (v: number | null) => (v != null && u.totalUsd != null && u.totalUsd > 0 ? (v / u.totalUsd) * 100 : null);
+    for (const o of u.opened) push(o.key, o.name, o.symbol, { date: u.date, kind: "open", from: 0, to: o.amount, pct: null, valueUsd: o.valueUsd, weight: w(o.valueUsd), price: priceOf(o.valueUsd, o.amount) });
     for (const r of u.resized) {
       if (!(r.from > 0) || r.to === r.from) continue;
-      push(r.key, r.name, r.symbol, { date: u.date, kind: r.to > r.from ? "add" : "trim", from: r.from, to: r.to, pct: (r.to / r.from - 1) * 100, valueUsd: r.valueUsd, price: priceOf(r.valueUsd, r.to) });
+      push(r.key, r.name, r.symbol, { date: u.date, kind: r.to > r.from ? "add" : "trim", from: r.from, to: r.to, pct: (r.to / r.from - 1) * 100, valueUsd: r.valueUsd, weight: w(r.valueUsd), price: priceOf(r.valueUsd, r.to) });
     }
-    for (const c of u.closed) push(c.key, c.name, c.symbol, { date: u.date, kind: "close", from: c.amount, to: 0, pct: -100, valueUsd: c.valueUsd, price: priceOf(c.valueUsd, c.amount) });
+    for (const c of u.closed) push(c.key, c.name, c.symbol, { date: u.date, kind: "close", from: c.amount, to: 0, pct: -100, valueUsd: c.valueUsd, weight: w(c.valueUsd), price: priceOf(c.valueUsd, c.amount) });
   }
   const out: PositionMoves[] = [];
   by.forEach((p, key) => {
@@ -112,6 +123,10 @@ export function positionMoves(updates: MoveUpdate[]): PositionMoves[] {
     const run = p.steps.slice(i);
     const runFrom = run[0].from;
     const fresh = run[0].kind === "open";
+    // Before the run: nothing for a fresh position; else the first step's share scaled back to the amount before it (at that day's price).
+    const w0 = run[0].weight;
+    const weightFrom = fresh ? 0 : w0 != null && run[0].to > 0 ? (w0 * run[0].from) / run[0].to : null;
+    const weightTo = last.kind === "close" ? 0 : (last.weight ?? null);
     out.push({
       key,
       name: p.name,
@@ -126,6 +141,8 @@ export function positionMoves(updates: MoveUpdate[]): PositionMoves[] {
       firstDate: run[0].date,
       lastDate: last.date,
       valueUsd: last.valueUsd,
+      weightFrom,
+      weightTo,
       avgEntry: weighted(p.steps, true),
       entryWhole: p.steps[0].kind === "open",
       avgExit: weighted(p.steps, false),
@@ -159,6 +176,7 @@ export function sigilUpdates(changes: SigilChange[]): MoveUpdate[] {
     .filter((c) => c.status === "ok")
     .map((c) => ({
       date: c.date,
+      totalUsd: c.portfolioValueUsd,
       opened: c.added.map((a) => ({ key: k(a), name: a.name, symbol: a.symbol, amount: a.amount, valueUsd: a.totalUsd })),
       closed: c.removed.map((a) => ({ key: k(a), name: a.name, symbol: a.symbol, amount: a.amount, valueUsd: a.totalUsd })),
       resized: c.resized.map((r) => ({ key: k(r), name: r.name, symbol: r.symbol, from: r.from, to: r.to, valueUsd: r.totalUsd })),

@@ -161,3 +161,26 @@ describe("a new trade", () => {
     expect(line[0].key).toBe(out[0].key);
   });
 });
+
+describe("a followed position's share of the portfolio", () => {
+  it("is known before the moves and after them", async () => {
+    const { positionMoves } = await import("@shared/position-moves");
+    const [p] = positionMoves([
+      { date: "2026-12-01", totalUsd: 100_000, opened: [], closed: [], resized: [{ key: "x", name: "X", symbol: "X", from: 10, to: 20, valueUsd: 200 }] },
+      { date: "2026-12-02", totalUsd: 100_000, opened: [], closed: [], resized: [{ key: "x", name: "X", symbol: "X", from: 20, to: 30, valueUsd: 300 }] },
+    ]);
+    // Tripled in amount, from 0.1% of the portfolio to 0.3%.
+    expect(p.weightFrom).toBeCloseTo(0.1, 5);
+    expect(p.weightTo).toBeCloseTo(0.3, 5);
+  });
+});
+
+describe("which side of a level a coach leans to", () => {
+  it("reads it from the label and the idea", async () => {
+    const { levelLean } = await import("@shared/call-sheet-desk");
+    expect(levelLean({ price: 48300, label: "Above = recovery to 49,950" })).toBe("bull-above");
+    expect(levelLean({ price: 45800, label: "Anchored VWAP", idea: "lose it and the HTF bearish bias kicks in, new low" })).toBe("bear-below");
+    expect(levelLean({ price: 49950, label: "Short area just below 50K" })).toBeNull();
+    expect(levelLean({ price: 48750, label: "pdHigh" })).toBeNull();
+  });
+});

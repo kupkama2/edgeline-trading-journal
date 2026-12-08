@@ -468,18 +468,39 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
   const valueBefore = (date: string) => d!.history.filter((h) => h.date < date).slice(-1)[0]?.valueUsd ?? null;
   const live = derived.streaks.filter((s) => s.live);
   const past = derived.streaks.filter((s) => !s.live).slice(0, 6);
-  const streakLine = (s: (typeof derived.streaks)[number]) => (
-    <li key={`${s.symbol}-${s.steps[0].date}`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1" data-testid={`sigil-streak-${s.symbol}`}>
-      <span className={`inline-flex items-center gap-1 font-semibold ${s.direction === "up" ? "text-gain" : "text-loss"}`}>
-        {s.direction === "up" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
-        {s.name} <span className="font-mono text-[11px] font-normal text-muted-foreground">{s.symbol}</span>
-      </span>
-      <span className="font-mono text-[12px]">{s.steps.map((x) => (x.pct === 100 && s.from === 0 && x === s.steps[0] ? "opened" : x.pct === -100 ? "closed" : pct(x.pct))).join(", ")}</span>
-      <span className="text-[12px] text-muted-foreground">
-        over {s.steps.length} updates ({s.steps[0].date.slice(5)} to {s.steps[s.steps.length - 1].date.slice(5)}){s.from > 0 && !s.ended ? `, ${pct(s.totalPct)} in all` : ""}
-      </span>
-    </li>
-  );
+  // One line a name: which way, how many times in a row, and how big it was and is in the whole fund. The single steps are in the hover.
+  const shareText = (w: number) => (w === 0 ? "0%" : w < 0.1 ? "<0.1%" : w < 10 ? `${w.toFixed(1)}%` : `${Math.round(w)}%`);
+  const streakLine = (s: (typeof derived.streaks)[number]) => {
+    const n = s.steps.length;
+    const opened = s.from === 0;
+    const verb = s.direction === "up" ? (opened ? `opened, then added ${n - 1} ${n - 1 === 1 ? "time" : "times"}` : `added ${n} times in a row`) : s.ended ? `cut ${n - 1} ${n - 1 === 1 ? "time" : "times"}, then sold out` : `cut ${n} times in a row`;
+    const steps = s.steps.map((x) => (x.pct === 100 && opened && x === s.steps[0] ? "opened" : x.pct === -100 ? "closed" : pct(x.pct))).join(", ");
+    return (
+      <li key={`${s.symbol}-${s.steps[0].date}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 py-1.5" data-testid={`sigil-streak-${s.symbol}`} title={`Each update: ${steps}`}>
+        <span className="min-w-0">
+          <span className={`inline-flex items-center gap-1 font-semibold ${s.direction === "up" ? "text-gain" : "text-loss"}`}>
+            {s.direction === "up" ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
+            {s.symbol}
+          </span>
+          <span className="ml-1.5 text-muted-foreground">{s.name}</span>
+          <span className="block text-[12px] text-muted-foreground">
+            {verb} · {s.steps[0].date.slice(5)} → {s.steps[n - 1].date.slice(5)}
+            {!opened && !s.ended ? ` · amount ${pct(s.totalPct)}` : ""}
+          </span>
+        </span>
+        {/* The size that matters: its share of the fund before and after. */}
+        <span className="text-right font-mono text-[12px]">
+          {s.weightTo != null ? (
+            <>
+              <span className="text-muted-foreground">{s.weightFrom != null ? `${shareText(s.weightFrom)} → ` : ""}</span>
+              <span className="font-semibold">{shareText(s.weightTo)}</span>
+              <span className="block text-[11px] text-muted-foreground">of the fund</span>
+            </>
+          ) : null}
+        </span>
+      </li>
+    );
+  };
 
   return (
     <div className="space-y-3" data-testid="sigil-root">
@@ -569,7 +590,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
         portfolio="sigil"
         nowFor={(p) => {
           const held = latest.positions.find((x) => `${x.name}|${x.symbol}` === p.key);
-          return held ? { price: held.priceUsd ?? (held.amount > 0 ? held.totalUsd / held.amount : null) } : undefined;
+          return held ? { price: held.priceUsd ?? (held.amount > 0 ? held.totalUsd / held.amount : null), weight: latest.portfolioValueUsd > 0 ? (held.totalUsd / latest.portfolioValueUsd) * 100 : null } : undefined;
         }}
         testId="sigil-moves"
         empty="Positions opened, added to, cut and closed show here from the second upload on."
@@ -602,7 +623,7 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
       <Section id="streaks" title="Positioning streaks" hint={live.length ? `${live.length} running` : "none running"} defaultOpen={false}>
       <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="sigil-streaks">
         <p className="text-[12px] font-semibold uppercase tracking-wider text-muted-foreground">Positioning streaks</p>
-        <p className="mb-1 text-[12px] text-muted-foreground">Names sized the same way on two or more updates in a row, by amount held.</p>
+        <p className="mb-1 text-[12px] text-muted-foreground">Names the fund added to, or cut, on several updates running. Right: the name's share of the whole fund before and after.</p>
         {live.length ? <ul className="divide-y divide-border/40 text-xs">{live.map(streakLine)}</ul> : <p className="py-1 text-xs text-muted-foreground">No streak is running as of the latest update.</p>}
         {past.length > 0 && (
           <div className="mt-2" data-testid="sigil-streaks-ended">

@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { levelFades, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
+import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
 import { livePnl } from "@shared/call-sheet-trades";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import type { ChartLevel, ChartMark } from "./call-chart";
@@ -115,7 +115,21 @@ const SORT_COLOR: Record<LevelSort, string> = { box: LEVEL, profile: "#38bdf8", 
 export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit?: boolean })[], opts: { single?: boolean; callAt?: string | null } = {}): { levels: ChartLevel[]; marks: ChartMark[] } {
   const out: ChartLevel[] = [];
   const marks: ChartMark[] = [];
-  const fades = levelFades(levels, lastPrice(ctx.candles, k));
+  const last = lastPrice(ctx.candles, k);
+  const fades = levelFades(levels, last);
+  // One coach's chart is shaded: his zones filled, and the side he leans to of his nearest "above/below" level each way washed in.
+  const lean = new Map<number, "above" | "below">();
+  if (opts.single && last != null) {
+    const near = (side: "bull-above" | "bear-below") =>
+      levels
+        .map((l, i) => ({ l, i }))
+        .filter(({ l }) => typeof l.price === "number" && levelLean(l) === side)
+        .sort((a, b) => Math.abs((a.l.price as number) - last) - Math.abs((b.l.price as number) - last))[0];
+    const up = near("bull-above");
+    const dn = near("bear-below");
+    if (up) lean.set(up.i, "above");
+    if (dn) lean.set(dn.i, "below");
+  }
   levels.forEach((l, i) => {
     if (typeof l.price !== "number") return;
     const oc = outcomeText(l, k, ctx.candles);
@@ -127,6 +141,7 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
       // One coach: the colour says what kind of level it is. Several: whose it is.
       color: opts.single ? SORT_COLOR[levelSort(l)] : coachColor(ctx, l.src),
       fade: fades[i],
+      fill: lean.get(i) ?? (opts.single && typeof l.priceHigh === "number" && l.priceHigh !== l.price && l.horizon !== "scalp" ? "zone" : undefined),
       dotted: scalp,
       dashed: l.lvStale,
       strong: !!l.hit,
