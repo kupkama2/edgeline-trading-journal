@@ -90,6 +90,7 @@ const DB = process.env.DATABASE_URL;
 let fake: Server;
 let app: Server;
 let base = "";
+let macroDown = false;
 let earningsDown = false;
 
 beforeAll(async () => {
@@ -101,7 +102,17 @@ beforeAll(async () => {
         res.writeHead(status, { "content-type": "application/json" });
         res.end(JSON.stringify(o));
       };
-      if (u.pathname === "/ff.json") return json(ff);
+      if (u.pathname === "/ff.json") return macroDown ? json({ message: "Request denied" }, 429) : json(ff);
+      if (u.pathname === "/tv-cal")
+        return json({
+          status: "ok",
+          result: [
+            { title: "CPI", country: "US", importance: 1, date: "2026-11-12T13:30:00.000Z", forecast: 0.3, previous: 0.4 },
+            { title: "Fed Interest Rate Decision", country: "US", importance: 1, date: "2026-11-11T19:00:00.000Z", forecast: null, previous: 4.5 },
+            { title: "Building Permits", country: "US", importance: -1, date: "2026-11-11T13:30:00.000Z" },
+            { title: "ECB Rate", country: "EU", importance: 1, date: "2026-11-11T13:15:00.000Z" },
+          ],
+        });
       if (u.pathname === "/api/calendar/earnings") {
         if (earningsDown) return json({ message: "blocked" }, 403);
         const day = u.searchParams.get("date");
@@ -113,6 +124,7 @@ beforeAll(async () => {
   });
   const f = `http://127.0.0.1:${(fake.address() as any).port}`;
   process.env.CALENDAR_MACRO_URL = `${f}/ff.json`;
+  process.env.CALENDAR_TV_URL = `${f}/tv-cal`;
   process.env.CALENDAR_EARNINGS_BASE = f;
   const { initSchema, accounts } = await import("../server/storage");
   const { registerRoutes } = await import("../server/routes");
@@ -164,5 +176,18 @@ describe.skipIf(!DB)("the download", () => {
     const r = await (await fetch(`${base}/api/calendar`)).json();
     expect(Array.isArray(r.events)).toBe(true);
     expect(r.status.earnings.error).toMatch(/HTTP 403/);
+  });
+
+  it("reads the week's releases from TradingView when Forex Factory's feed refuses", async () => {
+    const { refreshCalendar } = await import("../server/calendar");
+    const { calendarStore } = await import("../server/storage");
+    macroDown = true;
+    const st = await refreshCalendar(Date.parse("2026-11-10T08:00:00Z"));
+    macroDown = false;
+    expect(st.macro.events).toBe(2);
+    expect(st.macro.error).toMatch(/HTTP 429.*read from TradingView instead/);
+    const ids = (await calendarStore.between("2026-11-10T00:00:00Z", "2026-11-14T00:00:00Z")).map((e) => e.id);
+    expect(ids).toEqual(expect.arrayContaining(["macro:CPI:2026-11-12T13:30:00.000Z", "macro:Fed Interest Rate Decision:2026-11-11T19:00:00.000Z"]));
+    expect(ids.some((id) => id.includes("Building Permits") || id.includes("ECB"))).toBe(false);
   });
 });

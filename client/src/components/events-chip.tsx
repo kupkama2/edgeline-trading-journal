@@ -19,7 +19,8 @@ import { alertsDue, type CalendarEvent } from "@shared/calendar";
 const GIVEN_KEY = "edgeline.calendar.given";
 
 const localDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA");
-const hm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+/** European time, said as such: the releases are timed in New York and read in Prague. */
+const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Prague" });
 const left = (ms: number) => {
   const m = Math.max(0, Math.round(ms / 60_000));
   return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`;
@@ -76,7 +77,7 @@ export function EventsChip() {
     }
     const said = due.map((a) => ({
       title: a.kind === "morning" ? `Today: ${a.events.length} event${a.events.length === 1 ? "" : "s"} that move the tape` : `In an hour: ${a.events[0].title}`,
-      body: a.events.map((e) => `${hm(e.at)} ${e.title}${e.forecast ? ` (forecast ${e.forecast})` : ""}`).join(" · "),
+      body: a.events.map((e) => `${hm(e.at)} Prague · ${e.title}${e.forecast ? ` (forecast ${e.forecast})` : ""}`).join(" · "),
     }));
     // The page shows one toast at a time: several alerts due together go in one.
     toast({ title: said.map((x) => x.title).join(" · "), description: said.length === 1 ? said[0].body : said.find((x) => x.title.startsWith("Today"))?.body ?? said[0].body });
