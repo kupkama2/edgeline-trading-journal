@@ -444,9 +444,10 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   const figure = (t: CoachTrade) => {
     const p = livePnl(t, ctx.candles);
     if (!p) return { txt: "–", cls: "text-muted-foreground" };
-    const cls = p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "";
+    const flat = tradeHorizon(t) === "hold" || p.R == null ? Math.abs(p.d) / (t.entry as number) < 0.0005 : Math.abs(p.R) < 0.005;
+    const cls = flat ? "text-muted-foreground" : p.d > 0 ? "text-gain" : "text-loss";
     // A holding has no stop to measure R from: how far it has moved since the entry, in percent.
-    const pct = () => `${p.d >= 0 ? "+" : "−"}${((Math.abs(p.d) / (t.entry as number)) * 100).toFixed(1)}%`;
+    const pct = () => (flat ? "0.0%" : `${p.d >= 0 ? "+" : "−"}${((Math.abs(p.d) / (t.entry as number)) * 100).toFixed(1)}%`);
     if (tradeHorizon(t) === "hold" || p.R == null) return { txt: pct(), cls };
     return { txt: fmtR(p.R), cls };
   };
@@ -522,7 +523,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const h = tradeHorizon(t);
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
-      <div key={t.id} className={`group relative flex min-w-0 items-center rounded-md hover:bg-secondary/50 ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
+      <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
         <button type="button" onClick={() => open(t)} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
             {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}
@@ -592,14 +593,14 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           {groups.map(([m, list]) => (
             <div key={m} data-testid={`running-${m}`}>
               {groupHead(m, MARKET_GROUP[m], list.length, netOf(list))}
-              {!folded.has(m) && (charts ? <div className="mt-1.5 grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.map(card)}</div> : <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2">{list.map((t) => row(t))}</div>)}
+              {!folded.has(m) && (charts ? <div className="mt-1.5 grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.map(card)}</div> : <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2 rounded-md bg-secondary/20 px-1 [&>*:last-child]:border-b-0 lg:[&>*:nth-last-child(2)]:border-b-0">{list.map((t) => row(t))}</div>)}
             </div>
           ))}
           {run.hidden.length > 0 && (
             <div data-testid="running-hidden">
               {/* Folded until opened: hidden trades are out of the way, not gone. */}
               {groupHead("hidden", "Hidden", run.hidden.length, null)}
-              {!folded.has("hidden") && <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2">{run.hidden.map((t) => row(t, true))}</div>}
+              {!folded.has("hidden") && <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2 rounded-md bg-secondary/20 px-1 [&>*:last-child]:border-b-0 lg:[&>*:nth-last-child(2)]:border-b-0">{run.hidden.map((t) => row(t, true))}</div>}
             </div>
           )}
           {run.thin.length > 0 && (
