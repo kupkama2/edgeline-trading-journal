@@ -64,6 +64,30 @@ export function parseForexFactory(json: unknown): CalendarEvent[] {
   return out;
 }
 
+/**
+ * TradingView's public economic calendar, the second source when Forex Factory's feed fails:
+ * `{ status, result: [{ title, country, importance, date, forecast, previous }] }`, importance 1 high,
+ * 0 medium, -1 low, dates in UTC. Kept by the same rule as the first source.
+ */
+export function parseTradingViewCalendar(json: unknown): CalendarEvent[] {
+  const rows = (json as { result?: unknown })?.result;
+  if (!Array.isArray(rows)) return [];
+  const out: CalendarEvent[] = [];
+  for (const r of rows as any[]) {
+    const title = String(r?.title ?? "").trim();
+    const country = String(r?.country ?? "").toUpperCase();
+    const importance = Number(r?.importance);
+    const t = Date.parse(String(r?.date ?? ""));
+    if (!title || country !== "US" || !Number.isFinite(t)) continue;
+    const high = importance >= 1;
+    if (!high && !(ALWAYS.test(title) && importance === 0)) continue;
+    const at = new Date(t).toISOString();
+    const num = (v: unknown) => (v == null || v === "" ? null : String(v));
+    out.push({ id: `macro:${title}:${at}`, kind: "macro", title, tag: "USD", at, impact: high ? "high" : "medium", forecast: num(r?.forecast), previous: num(r?.previous) });
+  }
+  return out;
+}
+
 /** Companies crypto moves with, whatever their size. */
 export const CRYPTO_NAMES = new Set(["COIN", "MSTR", "HOOD", "MARA", "RIOT", "CLSK", "GLXY", "CRCL", "SQ", "XYZ", "PYPL"]);
 export const EARNINGS_MIN_CAP = 200e9;

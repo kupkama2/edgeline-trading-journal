@@ -12,9 +12,11 @@ import { fetch as undiciFetch } from "undici";
 import type { Express } from "express";
 import { egressFor } from "./egress";
 import { calendarStore } from "./storage";
-import { nextWeekdaysNy, parseForexFactory, parseNasdaqEarnings, type CalendarEvent } from "@shared/calendar";
+import { nextWeekdaysNy, parseForexFactory, parseNasdaqEarnings, parseTradingViewCalendar, type CalendarEvent } from "@shared/calendar";
 
 const MACRO_URL = process.env.CALENDAR_MACRO_URL || "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
+/** The second source for macro releases, asked only when the first fails. */
+const TV_CALENDAR_URL = process.env.CALENDAR_TV_URL || "https://economic-calendar.tradingview.com/events";
 const EARNINGS_BASE = (process.env.CALENDAR_EARNINGS_BASE || "https://api.nasdaq.com").replace(/\/+$/, "");
 const EVERY_MS = 12 * 3600_000;
 
@@ -27,13 +29,13 @@ export interface CalendarStatus {
 let status: CalendarStatus = { fetchedAt: null, macro: { events: 0, error: null }, earnings: { events: 0, error: null } };
 export const calendarStatus = () => status;
 
-async function getJson(url: string): Promise<unknown> {
+async function getJson(url: string, extra: Record<string, string> = {}): Promise<unknown> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20_000);
   try {
     const res = await undiciFetch(url, {
       // Nasdaq answers a plain client with nothing; it wants to look like a browser asking.
-      headers: { accept: "application/json, text/plain, */*", "user-agent": "Mozilla/5.0 (compatible; Edgeline journal calendar)" },
+      headers: { accept: "application/json, text/plain, */*", "user-agent": "Mozilla/5.0 (compatible; Edgeline journal calendar)", ...extra },
       signal: ctl.signal,
       dispatcher: egressFor(url),
     } as any);
@@ -56,6 +58,21 @@ export async function refreshCalendar(now = Date.now()): Promise<CalendarStatus>
     next.macro.events = macro.length;
   } catch (err: any) {
     next.macro.error = String(err?.message ?? err).slice(0, 200);
+    console.warn(`[calendar] Forex Factory feed failed: ${next.macro.error}`);
+  }
+  // The first source down (it went quiet for days once and the week showed no CPI, no Fed): ask the second.
+  if (!macro) {
+    try {
+      const from = new Date(now - 86400_000).toISOString();
+      const to = new Date(now + 8 * 86400_000).toISOString();
+      const raw = await getJson(`${TV_CALENDAR_URL}?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&countries=US`, { origin: "https://www.tradingview.com", referer: "https://www.tradingview.com/" });
+      if (!Array.isArray((raw as { result?: unknown })?.result)) throw new Error("the TradingView calendar did not send a list");
+      macro = parseTradingViewCalendar(raw);
+      next.macro.events = macro.length;
+      next.macro.error = `${next.macro.error} (read from TradingView instead)`.slice(0, 240);
+    } catch (err: any) {
+      console.warn(`[calendar] TradingView calendar failed too: ${String(err?.message ?? err).slice(0, 200)}`);
+    }
   }
   let earnings: CalendarEvent[] | null = null;
   try {
@@ -70,6 +87,7 @@ export async function refreshCalendar(now = Date.now()): Promise<CalendarStatus>
     next.earnings.events = earnings.length;
   } catch (err: any) {
     next.earnings.error = String(err?.message ?? err).slice(0, 200);
+    console.warn(`[calendar] earnings feed failed: ${next.earnings.error}`);
     earnings = null;
   }
   // A source that failed keeps what it had; one that answered replaces its own kind from now on.
