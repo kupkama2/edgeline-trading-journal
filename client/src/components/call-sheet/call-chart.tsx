@@ -221,7 +221,7 @@ function CallChartNow({
         if (b == null || b === a) continue;
         top = Math.min(a, b);
         bottom = Math.max(a, b);
-        bg = faded(l.color, 0.18 * (l.fade ?? 1));
+        bg = faded(l.color, (l.color === "#e040fb" ? 0.3 : 0.18) * (l.fade ?? 1));
       } else {
         top = l.fill === "above" ? 0 : a;
         bottom = l.fill === "above" ? a : H;
