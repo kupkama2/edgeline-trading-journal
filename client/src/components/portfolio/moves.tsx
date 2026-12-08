@@ -44,6 +44,8 @@ export interface PositionNow {
   price: number | null;
   /** The portfolio's own average cost, where it publishes one: better than one worked out from the days changes were seen. */
   avgEntry?: number | null;
+  /** Its share of the whole portfolio in the latest update, in percent. */
+  weight?: number | null;
 }
 
 const STEP_WORD: Record<MoveStep["kind"], string> = { open: "Opened", add: "Added", trim: "Cut", close: "Closed" };
@@ -64,6 +66,14 @@ function StepBars({ p }: { p: PositionMoves }) {
       )}
     </span>
   );
+}
+
+const share = (w: number) => (w === 0 ? "0%" : w < 0.1 ? "<0.1%" : w < 10 ? `${w.toFixed(1)}%` : `${Math.round(w)}%`);
+/** "0.1% → 0.3%": the share before the run and now; the latest holding's share where known, else the last move's. */
+function weightLine(p: PositionMoves, now?: PositionNow): string | null {
+  const to = p.state === "closed" ? 0 : (now?.weight ?? p.weightTo);
+  if (to == null) return null;
+  return p.weightFrom == null || (p.fresh && p.state !== "closed") ? (p.fresh ? `new · ${share(to)}` : share(to)) : `${share(p.weightFrom)} → ${share(to)}`;
 }
 
 function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves; note?: string; testId: string; portfolio: "sigil" | "astekz"; now?: PositionNow; mine?: string }) {
@@ -98,6 +108,13 @@ function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves;
               {note ? ` · ${note}` : ""}
             </span>
             <span className="block text-[12px] leading-snug text-foreground/90">{howText(p)}</span>
+            {/* How big it is in the whole portfolio, before the run and now: a tripled position can still be a sliver. */}
+            {weightLine(p, now) && (
+              <span className="block font-mono text-[12px]" data-testid={`${testId}-${p.symbol}-weight`} title="Share of the whole portfolio, before these moves and now">
+                {weightLine(p, now)}
+                <span className="text-muted-foreground"> of the portfolio</span>
+              </span>
+            )}
             {/* No price on the card: a level without its chart is a number to misread. The card says how far price is from their average, and the chart it opens has the prices. */}
             {(since != null || exitVs != null) && (
               <span className="block font-mono text-[12px] text-muted-foreground" data-testid={`${testId}-${p.symbol}-entry`}>

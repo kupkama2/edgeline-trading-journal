@@ -161,3 +161,16 @@ describe("a new trade", () => {
     expect(line[0].key).toBe(out[0].key);
   });
 });
+
+describe("a followed position's share of the portfolio", () => {
+  it("is known before the moves and after them", async () => {
+    const { positionMoves } = await import("@shared/position-moves");
+    const [p] = positionMoves([
+      { date: "2026-12-01", totalUsd: 100_000, opened: [], closed: [], resized: [{ key: "x", name: "X", symbol: "X", from: 10, to: 20, valueUsd: 200 }] },
+      { date: "2026-12-02", totalUsd: 100_000, opened: [], closed: [], resized: [{ key: "x", name: "X", symbol: "X", from: 20, to: 30, valueUsd: 300 }] },
+    ]);
+    // Tripled in amount, from 0.1% of the portfolio to 0.3%.
+    expect(p.weightFrom).toBeCloseTo(0.1, 5);
+    expect(p.weightTo).toBeCloseTo(0.3, 5);
+  });
+});
