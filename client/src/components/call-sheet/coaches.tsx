@@ -1,10 +1,15 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
-import { Card } from "@/components/ui/card";
 import { setCoachTier, type CallSheet } from "@/lib/call-sheet";
-import { CARRY_DAYS, INST_NAME, callDates, coachIds, coachName, dayDiff, isHidden, tierOf, type CallCtx, type CallDoc, type CoachTrade, type Tier } from "@shared/call-sheet-view";
-import { newTradeIds, type CallFeed } from "@shared/call-sheet-stats";
-import { BiasBadge, CoachTag, TradeLine, fmtCallDate, fmtCallTime, miniButton, safeLink } from "./record-bits";
+import { CARRY_DAYS, INST_NAME, coachName, fmtCallPrice, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
+import { feedKey, newsItems, shortLabel } from "@shared/call-sheet-desk";
+import { livePnl } from "@shared/call-sheet-trades";
+import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
+import { fmtR } from "@shared/metrics";
+import CallChart from "./call-chart";
+import { BiasBadge, LABEL, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { CoachTag, safeLink } from "./record-bits";
+import { splitPlan, type CallPage } from "./chrome";
 
 export interface SectionProps {
   sheet: CallSheet;
@@ -14,6 +19,7 @@ export interface SectionProps {
   go: (tab: "desk" | "symbols" | "coaches" | "videos" | "traders", arg?: string | null) => void;
   /** The day shown, when the page has one chosen; the latest otherwise. */
   day?: string | null;
+  page?: CallPage;
 }
 
 const TIERS: { id: Tier; label: string; title: string }[] = [
@@ -51,174 +57,322 @@ function TierPicker({ ctx, id }: { ctx: CallCtx; id: string }) {
   );
 }
 
-function CoachCard({ ctx, id, call, trades, day, fresh, go, alone }: { ctx: CallCtx; id: string; call: CallDoc | null; trades: CoachTrade[]; day: string; fresh: ReadonlySet<string>; go: SectionProps["go"]; alone: boolean }) {
-  const link = safeLink(call?.link);
-  const group = ctx.sources[id]?.group;
+const msOf = (iso: string | null | undefined): number | null => {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? ms : null;
+};
+/** "Tue 14:05", or the day alone when only that is known. */
+const whenText = (iso: string | null, date: string | null): string => (msOf(iso) != null ? fmtWhen(msOf(iso)!) : date ? fmtDay(date) : "");
+const weekday = (d: string): string => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short" });
+const NewDot = () => <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="New" />;
+const BIAS_WORD: Record<string, string> = { bullish: "bullish", bearish: "bearish", "two-sided": "two-sided", mixed: "two-sided" };
+
+/** The coaches to go through, one line each: name, last post, something new, trades running. */
+function CoachRail({ ctx, rows, quiet, cur, go }: { ctx: CallCtx; rows: ReturnType<typeof coachRail>["rows"]; quiet: string[]; cur: string | null; go: SectionProps["go"] }) {
+  const groups: [string, typeof rows][] = [
+    ["Main", rows.filter((r) => r.tier === "t1")],
+    ["Other", rows.filter((r) => r.tier !== "t1")],
+  ];
   return (
-    <Card className="flex flex-col gap-3 p-4" data-testid={`card-coach-${id}`}>
-      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="min-w-0">
-          <h2 className="text-base font-semibold">
-            <CoachTag ctx={ctx} id={id} />
-          </h2>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-            {call && call.date < day && <span className="rounded bg-amber-500/15 px-1 py-px font-medium text-amber-500">From {fmtCallDate(call.date)}</span>}
-            {call && <span className="rounded border border-border px-1 py-px">{call.format || "text"}</span>}
-            <span>
-              {group ?? ""}
-              {call?.at ? `${group ? " · " : ""}${fmtCallTime(call.at)}` : ""}
-            </span>
-          </p>
-        </div>
-        <TierPicker ctx={ctx} id={id} />
-      </div>
-      {call?.headline && <p className={`text-sm font-medium leading-relaxed ${alone ? "" : "line-clamp-3"}`} title={alone ? undefined : call.headline}>{call.headline}</p>}
-      {(call?.items ?? []).map((it, i) => {
-        const plan = Array.isArray(it.plan) ? (it.plan as unknown[]).map(String) : [];
-        const levels = it.levels ?? [];
-        const estimated = levels.filter((l) => l.confidence === "check").length;
-        const notes = (
-          <>
-            {it.context && <p className="text-xs leading-relaxed text-muted-foreground">{it.context}</p>}
-            {plan.length > 0 && (
-              <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
-                {plan.map((p, n) => (
-                  <li key={n}>{p}</li>
-                ))}
-              </ul>
-            )}
-          </>
-        );
-        return (
-          <div key={`${it.instrument}-${i}`} className={`space-y-1.5 border-t border-border ${alone ? "pt-3" : "pt-2"}`}>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => go("symbols", it.instrument)} className="text-sm font-semibold hover:text-primary hover:underline" title={`Open ${it.instrument} and its chart`}>
-                {INST_NAME[it.instrument] ?? it.instrument}
+    <nav className="flex gap-3 overflow-x-auto pb-1 lg:sticky lg:top-3 lg:flex-col lg:gap-2 lg:overflow-visible lg:pb-0" aria-label="Coaches" data-testid="coach-rail">
+      {groups.map(([name, list]) =>
+        list.length ? (
+          <div key={name} className="flex shrink-0 gap-1 lg:flex-col">
+            <span className={`${LABEL} hidden px-2 lg:block`}>{name}</span>
+            {list.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => go("coaches", r.id)}
+                aria-current={r.id === cur ? "page" : undefined}
+                className={`flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-secondary/60 ${r.id === cur ? "bg-secondary text-foreground" : "text-muted-foreground"}`}
+                data-testid={`rail-coach-${r.id}`}
+              >
+                <span className={`min-w-0 flex-1 truncate font-medium ${r.id === cur ? "text-foreground" : ""}`}>{coachName(ctx, r.id)}</span>
+                {r.unseen > 0 && <NewDot />}
+                <span className="hidden text-[11px] tabular-nums lg:inline">{r.lastAt ? ago(Date.parse(r.lastAt), ctx.now) : ""}</span>
+                {r.open > 0 && (
+                  <span className="rounded bg-secondary px-1 text-[11px] tabular-nums text-foreground" title={`${r.open} open or waiting for a fill`}>
+                    {r.open}
+                  </span>
+                )}
               </button>
-              <BiasBadge bias={it.bias} />
-              {/* Where the levels are is drawn on the symbol's chart, not written here. */}
-              {levels.length > 0 && (
-                <button type="button" onClick={() => go("symbols", it.instrument)} className="ml-auto text-[11px] font-medium text-primary hover:underline" data-testid={`button-coach-levels-${id}-${it.instrument}`}>
-                  {levels.length} {levels.length === 1 ? "level" : "levels"}
-                  {estimated > 0 ? `, ${estimated} to check` : ""} on the chart →
-                </button>
-              )}
-            </div>
-            {alone ? (
-              notes
-            ) : (it.context || plan.length > 0) ? (
-              <details className="group">
-                <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">Notes and plan</summary>
-                <div className="mt-1.5 space-y-1.5">{notes}</div>
-              </details>
-            ) : null}
+            ))}
           </div>
-        );
-      })}
-      {trades.length > 0 && (
-        <div className="border-t border-border pt-3">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Recent trades</span>
-          {trades.map((t) => (
-            <TradeLine key={t.id} ctx={ctx} t={t} isNew={fresh.has(t.id)} onOpen={(tid) => go("traders", `trade:${tid}`)} compact={!alone} />
-          ))}
-        </div>
+        ) : null,
       )}
-      {typeof call?.missing === "string" && call.missing && <p className="rounded border border-dashed border-border px-2 py-1.5 text-xs text-muted-foreground">{call.missing}</p>}
-      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1">
-        <button type="button" className={miniButton} onClick={() => go("traders", id)} data-testid={`button-coach-record-${id}`}>
-          Full record: all trades and levels →
-        </button>
-        {!alone && (
-          <button type="button" className={miniButton} onClick={() => go("coaches", id)}>
-            This coach alone
-          </button>
-        )}
-        {link && (
-          <a href={link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline">
-            {call?.format === "video" ? "Watch the call" : "Open the post"}
-            <ArrowUpRight className="h-3 w-3" />
-          </a>
-        )}
-      </div>
-    </Card>
+      {quiet.length > 0 && (
+        <details className="hidden px-2 text-[11px] text-muted-foreground lg:block">
+          <summary className="cursor-pointer hover:text-foreground">Quiet lately ({quiet.length})</summary>
+          <div className="mt-1 flex flex-col gap-0.5">
+            {quiet.map((id) => (
+              <button key={id} type="button" className="truncate text-left hover:text-foreground" onClick={() => go("coaches", id)}>
+                {coachName(ctx, id)}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
+    </nav>
   );
 }
 
-/** Coach by coach: the latest call each made, in their words, and their last few trades. */
-export default function CoachesSection({ sheet, arg, go, day: chosen }: SectionProps) {
-  const ctx = sheet.ctx;
-  const day = chosen || callDates(ctx.calls)[0] || new Date(ctx.now).toISOString().slice(0, 10);
-  const fresh = useMemo(() => newTradeIds(sheet.data?.meta.feed as CallFeed | undefined, new Set<string>(sheet.data?.meta.dismissed?.keys ?? [])), [sheet.data]);
-  const all = coachIds(ctx);
-  const only = arg && all.includes(arg) ? arg : null;
-  const cards = (only ? [only] : all)
-    .filter((id) => only || !isHidden(ctx, id))
-    .map((id) => {
-      const call =
-        ctx.calls
-          .filter((c) => c.source === id && c.date <= day && dayDiff(day, c.date) <= CARRY_DAYS)
-          .sort((a, b) => b.date.localeCompare(a.date) || String(b.at ?? "").localeCompare(String(a.at ?? "")))[0] ?? null;
-      const trades = ctx.trades
-        .filter((t) => t.source === id && String(t.date) <= day)
-        .sort((a, b) => String(b.date).localeCompare(String(a.date)))
-        .slice(0, only ? 12 : 3);
-      return { id, call, trades };
-    })
-    .filter((c) => only || c.call || c.trades.length)
-    // Main coaches first; within each, the most recent call first.
-    .sort((a, b) => Number(tierOf(ctx, b.id) === "t1") - Number(tierOf(ctx, a.id) === "t1") || String(b.call?.at ?? b.call?.date ?? "").localeCompare(String(a.call?.at ?? a.call?.date ?? "")));
-  const muted = all.filter((id) => ctx.tiers[id] === "muted");
-  const quiet = only ? [] : all.filter((id) => !isHidden(ctx, id) && !cards.some((c) => c.id === id));
-
+/** One trade, one line: what, which way, the one figure that matters. The trade opens on a click. */
+function TradeRow({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; go: SectionProps["go"] }) {
+  const side = t.side ?? t.direction;
+  let figure: { text: string; tone: string } | null = null;
+  if (t.status === "open") {
+    const p = livePnl(t, ctx.candles);
+    if (p?.R != null) figure = { text: fmtR(p.R, 1), tone: p.R >= 0 ? "text-gain" : "text-loss" };
+  } else if (t.status === "planned") {
+    const px = lastPrice(ctx.candles, t.instrument);
+    if (px != null && typeof t.entry === "number" && t.entry) figure = { text: `${((Math.abs(px - t.entry) / t.entry) * 100).toFixed(2)}% to entry`, tone: "text-muted-foreground" };
+  } else if (typeof t.r === "number") figure = { text: fmtR(t.r, 1), tone: t.r >= 0 ? "text-gain" : "text-loss" };
+  const word = t.status === "open" ? "Open" : t.status === "planned" ? "Limit" : "Closed";
   return (
-    <div className="space-y-4">
-      {only && (
-        <nav className="flex flex-wrap items-center gap-1.5" aria-label="Coaches">
-          <button type="button" className={miniButton} onClick={() => go("coaches")} data-testid="button-coaches-all">
-            ← All coaches
-          </button>
-        </nav>
+    <button type="button" onClick={() => go("traders", `trade:${t.id}`)} className="flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-secondary/60" data-testid={`row-coach-trade-${t.id}`}>
+      <span className={`h-4 w-0.5 shrink-0 rounded ${side === "long" ? "bg-bull" : side === "short" ? "bg-bear" : "bg-border"}`} aria-hidden />
+      <span className="w-12 shrink-0 text-[11px] text-muted-foreground">{word}</span>
+      <span className="text-sm font-semibold">{t.instrument}</span>
+      {side && side !== "unknown" && <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-bull" : "text-bear"}`}>{side}</span>}
+      {typeof t.entry === "number" && <span className="text-[11px] tabular-nums text-muted-foreground">{fmtCallPrice(t.entry, t.instrument)}</span>}
+      {isNew && <NewDot />}
+      <span className={`ml-auto text-sm font-semibold tabular-nums ${figure?.tone ?? ""}`}>{figure?.text ?? ""}</span>
+    </button>
+  );
+}
+
+/** Everything the coach said on one symbol: bias, the trades he is looking for, his levels on the chart, then the context. */
+function InstrumentCard({ ctx, inst, id, day, isNew, go }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; go: SectionProps["go"] }) {
+  const k = inst.instrument;
+  const cd = ctx.candles[k];
+  const last = lastPrice(ctx.candles, k);
+  const priced = inst.levels.filter((l) => typeof l.price === "number");
+  // An older post's level says its day ("· Fri"); dashed is kept for a price to check, not for age.
+  const drawn = useMemo(
+    () =>
+      chartLevels(
+        ctx,
+        k,
+        priced.map((l) => ({ ...l, label: l.from ? `${shortLabel(l.label).slice(0, 17)} · ${weekday(l.from)}` : l.label, lvStale: l.confidence === "check" || l.inferred === true })),
+        { single: true, callAt: inst.at },
+      ),
+    [ctx, k, inst],
+  );
+  const parts = splitPlan(inst.item?.plan, inst.item?.context);
+  const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim() && !l.from);
+  const old = inst.date && inst.date < day;
+  return (
+    <section className={`flex flex-col gap-3 rounded-lg border bg-card p-3 sm:p-4 ${isNew ? "border-primary/60" : "border-border"}`} data-testid={`coach-inst-${k}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button type="button" onClick={() => go("symbols", k)} className="text-base font-semibold hover:underline" title={`Open ${k} with every coach`}>
+          {INST_NAME[k] ?? k}
+        </button>
+        {inst.bias && (
+          <span className="text-sm font-bold">
+            <BiasBadge bias={inst.bias} />
+          </span>
+        )}
+        {inst.flipped && (
+          <span className="text-[11px] text-muted-foreground" title={inst.flipped.at ? `Before: ${whenText(inst.flipped.at, null)}` : undefined}>
+            was <span className={biasTone(inst.flipped.from)}>{BIAS_WORD[inst.flipped.from] ?? inst.flipped.from}</span>
+          </span>
+        )}
+        {inst.others.with + inst.others.against > 0 && (
+          <span className="text-[11px] text-muted-foreground" title="Other Main coaches on the same symbol">
+            {inst.others.with > 0 && `= ${inst.others.with}`}
+            {inst.others.with > 0 && inst.others.against > 0 && " · "}
+            {inst.others.against > 0 && `≠ ${inst.others.against}`} Main
+          </span>
+        )}
+        {isNew && <NewDot />}
+        <span className="ml-auto text-[11px] text-muted-foreground">{inst.date ? `${old ? "from " : ""}${whenText(inst.at, inst.date)}` : "no post lately"}</span>
+      </div>
+      {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
+      {(parts.plan.length > 0 || ideas.length > 0) && (
+        <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-secondary/30 px-3 py-2">
+          {parts.plan.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-4 text-[13px] leading-snug">
+              {parts.plan.map((p, i) => (
+                <li key={i}>{p}</li>
+              ))}
+            </ul>
+          )}
+          {ideas.length > 0 && (
+            <ul className="space-y-0.5 text-[13px] leading-snug">
+              {ideas.map((l, i) => (
+                <li key={i} className="flex gap-2">
+                  <b className="shrink-0 tabular-nums">{fmtCallPrice(l.price, k)}</b>
+                  <span>{String(l.idea)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
-      {cards.length ? (
-        <div className={`grid items-start gap-4 ${only ? "" : "lg:grid-cols-2"}`}>
-          {cards.map((c) => (
-            <CoachCard key={c.id} ctx={ctx} id={c.id} call={c.call} trades={c.trades} day={day} fresh={fresh} go={go} alone={!!only} />
-          ))}
+      {cd ? (
+        <div className="flex min-w-0 flex-col gap-2">
+          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={380} slot={`coach-${k}`} note={`${coachName(ctx, id)}'s levels only.`} testId={`call-chart-coach-${k}`} />
+          {priced.length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{priced.length} levels as a list</summary>
+              <LevelLadder ctx={ctx} k={k} levels={priced} last={last} tag />
+            </details>
+          )}
         </div>
       ) : (
-        <div className="py-16 text-center">
-          <h2 className="text-base font-medium">Nothing from the coaches around {fmtCallDate(day)}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Calls and trades show up here after the next check.</p>
-        </div>
+        priced.length > 0 && <p className="text-[11px] text-muted-foreground">No price feed for {k}: {priced.length} levels, no chart.</p>
       )}
-      {quiet.length > 0 && (
-        <Card className="p-4" data-testid="card-coaches-quiet">
-          <h2 className="text-sm font-semibold">Quiet lately</h2>
-          <p className="mb-2 text-xs text-muted-foreground">No call in the last {CARRY_DAYS} days and no trade.</p>
-          <div className="space-y-2">
-            {quiet.map((id) => (
-              <div key={id} className="flex flex-wrap items-center justify-between gap-2">
-                <CoachTag ctx={ctx} id={id} className="text-sm" />
-                <TierPicker ctx={ctx} id={id} />
-              </div>
-            ))}
+      {(parts.context.length > 0 || parts.intro) && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Context</summary>
+          <div className="mt-1 flex flex-col gap-1 text-muted-foreground">
+            {parts.intro && <p className="leading-relaxed">{parts.intro}</p>}
+            {parts.context.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-4 leading-relaxed">
+                {parts.context.map((p, i) => (
+                  <li key={i}>{p}</li>
+                ))}
+              </ul>
+            )}
           </div>
-        </Card>
+        </details>
       )}
-      {!only && muted.length > 0 && (
-        <Card className="p-4" data-testid="card-coaches-muted">
-          <h2 className="text-sm font-semibold">Muted</h2>
-          <p className="mb-2 text-xs text-muted-foreground">Left out of every list here, of the notifications and of the chart. Their record is kept.</p>
-          <div className="space-y-2">
-            {muted.map((id) => (
-              <div key={id} className="flex flex-wrap items-center justify-between gap-2">
-                <CoachTag ctx={ctx} id={id} className="text-sm" />
-                <TierPicker ctx={ctx} id={id} />
-              </div>
-            ))}
+    </section>
+  );
+}
+
+/** The coach's raw posts, one line each, newest first. */
+function Timeline({ list }: { list: CoachUpdate[] }) {
+  if (!list.length) return null;
+  return (
+    <section className="flex flex-col gap-1" aria-label="Updates" data-testid="coach-timeline">
+      <span className={LABEL}>Updates, last {CARRY_DAYS} days</span>
+      {list.map((u) => {
+        const link = safeLink(u.link);
+        return (
+          <div key={u.id} className="flex items-center gap-3 border-t border-border py-1.5 text-xs first:border-t-0">
+            <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{whenText(u.at, u.date)}</span>
+            <span className="w-10 shrink-0 text-[11px] text-muted-foreground">{u.format}</span>
+            <span className="min-w-0 flex-1 truncate" title={u.headline || undefined}>
+              {u.headline || u.instruments.join(" ")}
+            </span>
+            <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">{u.instruments.join(" ")}</span>
+            <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-muted-foreground">{u.levels ? `${u.levels} lv` : ""}</span>
+            {link ? (
+              <a href={link} target="_blank" rel="noreferrer" className="shrink-0 text-primary hover:underline" aria-label="Open the post">
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            ) : (
+              <span className="w-3.5 shrink-0" />
+            )}
           </div>
-        </Card>
-      )}
+        );
+      })}
+    </section>
+  );
+}
+
+/** Coach by coach: everything one coach said lately in one screen, one coach after another. */
+export default function CoachesSection({ sheet, arg, go, day: chosen, page }: SectionProps) {
+  const ctx = sheet.ctx;
+  const day = chosen || new Date(ctx.now).toISOString().slice(0, 10);
+  const news = useMemo(() => (page ? newsItems(page.feed, ctx, page.seenAt, page.dismissed) : null), [page?.feed, ctx, page?.seenAt, page?.dismissed]);
+  const fresh = useMemo(() => [...(news?.main ?? []), ...(news?.rest ?? [])], [news]);
+  const rail = useMemo(() => coachRail(ctx, day, unseenCounts(fresh)), [ctx, day, fresh]);
+  const known = arg && (rail.rows.some((r) => r.id === arg) || rail.quiet.includes(arg) || tierOf(ctx, arg) === "muted" || ctx.sources[arg]);
+  const cur = known ? arg : (rail.rows.find((r) => r.unseen > 0) ?? rail.rows[0])?.id ?? null;
+  const view = useMemo(() => (cur ? coachView(ctx, cur, day) : null), [ctx, cur, day]);
+  // What was new from this coach when it was opened stays marked while it is open; opening it marks it seen.
+  const marks = useRef<{ id: string | null; instruments: Set<string>; trades: Set<string> }>({ id: null, instruments: new Set(), trades: new Set() });
+  if (marks.current.id !== cur) {
+    const mine = fresh.filter((i) => i.source === cur);
+    marks.current = { id: cur, ...unseenMarks(mine) };
+  }
+  const dismiss = useRef(page?.dismiss);
+  dismiss.current = page?.dismiss;
+  useEffect(() => {
+    if (!cur) return;
+    const keys = fresh.filter((i) => i.source === cur).map((i) => feedKey(i));
+    if (keys.length) dismiss.current?.(keys);
+    // Only when another coach is opened: what arrives while it is open is marked on the next visit.
+  }, [cur]);
+  // j or the right arrow: the next coach with something new; k or the left arrow: the one before.
+  const railRef = useRef(rail.rows);
+  railRef.current = rail.rows;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable))) return;
+      const dir = e.key === "j" || e.key === "ArrowRight" ? 1 : e.key === "k" || e.key === "ArrowLeft" ? -1 : 0;
+      if (!dir) return;
+      const next = nextCoach(railRef.current, cur, dir as 1 | -1);
+      if (next) {
+        e.preventDefault();
+        go("coaches", next);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cur, go]);
+  const next = nextCoach(rail.rows, cur, 1);
+  const muted = Object.keys(ctx.tiers).filter((id) => ctx.tiers[id] === "muted");
+
+  if (!cur || !view)
+    return (
+      <div className="py-16 text-center">
+        <h2 className="text-base font-medium">Nothing from the coaches around {fmtDay(day)}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Calls and trades show up here after the next check.</p>
+      </div>
+    );
+  const trades = [...view.trades.open, ...view.trades.planned, ...view.trades.closed];
+  return (
+    <div className="grid items-start gap-4 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <CoachRail ctx={ctx} rows={rail.rows} quiet={rail.quiet} cur={cur} go={go} />
+      <div className="flex min-w-0 flex-col gap-4" data-testid={`coach-view-${cur}`}>
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h2 className="text-lg font-semibold">
+            <CoachTag ctx={ctx} id={cur} className="text-lg" />
+          </h2>
+          {view.lastAt && <span className="text-xs text-muted-foreground">{whenText(view.lastAt, view.lastAt.slice(0, 10))}</span>}
+          <TierPicker ctx={ctx} id={cur} />
+          <span className="ml-auto flex items-center gap-2">
+            <button type="button" className={MINI} onClick={() => go("traders", cur)}>
+              Full record →
+            </button>
+            {next && (
+              <button type="button" className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90" onClick={() => go("coaches", next)} data-testid="button-next-coach" title="The next coach with something new (j)">
+                {coachName(ctx, next)} → <kbd className="ml-1 hidden font-normal opacity-70 sm:inline">j</kbd>
+              </button>
+            )}
+          </span>
+        </header>
+        {trades.length > 0 && (
+          <section className="rounded-lg border border-border bg-card p-2" aria-label="Trades" data-testid="coach-trades">
+            {trades.map((t) => (
+              <TradeRow key={t.id} ctx={ctx} t={t} isNew={marks.current.trades.has(t.id)} go={go} />
+            ))}
+          </section>
+        )}
+        {view.instruments.map((inst) => (
+          <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={cur} day={day} isNew={marks.current.instruments.has(inst.instrument)} go={go} />
+        ))}
+        {!view.instruments.length && !trades.length && <p className="text-sm text-muted-foreground">No call or trade in the last {CARRY_DAYS} days.</p>}
+        <Timeline list={view.timeline} />
+        {muted.length > 0 && (
+          <details className="text-[11px] text-muted-foreground" data-testid="card-coaches-muted">
+            <summary className="cursor-pointer hover:text-foreground">Muted ({muted.length})</summary>
+            <div className="mt-2 space-y-2">
+              {muted.map((id) => (
+                <div key={id} className="flex flex-wrap items-center justify-between gap-2">
+                  <CoachTag ctx={ctx} id={id} className="text-sm" />
+                  <TierPicker ctx={ctx} id={id} />
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
     </div>
   );
 }

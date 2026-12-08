@@ -473,3 +473,26 @@ export function isInferred(t: CoachTrade, which: "entry" | "stop" | "target"): b
   const word = "(?:inferred|implied|worked out|approx\\w*|estimated?)";
   return new RegExp(`\\b${w}\\b${gap}\\b${word}\\b|\\b(?:inferred|implied|approximate|estimated)\\s+${w}\\b`, "i").test(note);
 }
+
+export interface LadderRung {
+  price: number;
+  /** 1 for the first ladder. */
+  n: number;
+  filled: boolean;
+}
+/**
+ * A layered entry's rungs, as the coach gave them (`ladders`), each marked filled when `filled` names it.
+ * Empty for a trade with one entry. The entry line itself is the average of the filled rungs.
+ */
+export function tradeLadders(t: CoachTrade): LadderRung[] {
+  const nums = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : []);
+  const rungs = nums(t.ladders);
+  if (rungs.length < 2) return [];
+  const filled = nums(t.filled);
+  return rungs.map((price, i) => ({ price, n: i + 1, filled: filled.some((f) => Math.abs(f - price) <= Math.abs(price) * 1e-6) }));
+}
+/** Targets after the first (`targets`), for a trade that takes profit in steps. */
+export function laterTargets(t: CoachTrade): number[] {
+  const all = Array.isArray(t.targets) ? t.targets.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : [];
+  return all.filter((x) => x !== t.target);
+}
