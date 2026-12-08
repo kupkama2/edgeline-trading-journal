@@ -252,12 +252,49 @@ export default function TodayPage() {
     });
   }, [b, trades, accountSettings, pressure.debt, now, sigilDay.data, admin, moves.data, freshMoves, day, notes]);
 
-  /* One row is always selected, and the pane at the foot of the page is its chart: J and K move, Enter opens the trade. */
+  /*
+   * A click on a trade opens its chart right under it, and a second click closes it. J and K move the
+   * selection (an open chart follows it), Escape closes it, Enter opens the trade's page.
+   */
   const [, navigate] = useLocation();
-  const rows = useMemo(() => (b ? [...b.open.map((t) => t.id), ...b.lastClosed.map((t) => t.id)] : []), [b]);
+  const waitingIds = useMemo(
+    () =>
+      (trades ?? [])
+        .filter((t) => t.status === "pending")
+        .map((t) => ({ id: t.id, away: waitingStanding(t, marks?.[t.id]?.price).away }))
+        .sort((a, x) => (a.away ?? Infinity) - (x.away ?? Infinity))
+        .map((x) => x.id),
+    [trades, marks],
+  );
+  const rows = useMemo(() => (b ? [...b.open.map((t) => t.id), ...waitingIds, ...b.lastClosed.map((t) => t.id)] : []), [b, waitingIds]);
   const [picked, setPicked] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const selected = picked != null && rows.includes(picked) ? picked : (rows[0] ?? null);
-  const selectedTrade = selected == null ? null : ((trades ?? []).find((t) => t.id === selected) ?? null);
+  const shown = expanded ? selected : null;
+  const toggle = (id: number) => {
+    if (id === shown) setExpanded(false);
+    else {
+      setPicked(id);
+      setExpanded(true);
+    }
+  };
+  const chartFor = (id: number) => {
+    if (id !== shown) return null;
+    const t = (trades ?? []).find((x) => x.id === id);
+    if (!t) return null;
+    return (
+      <div className="mt-1.5 space-y-1.5 rounded-md border border-border/60 p-2" data-testid={`today-expanded-${id}`}>
+        <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
+          <TradeChart key={t.id} trade={t} />
+        </Suspense>
+        <div className="text-right">
+          <Link href={`/trade/${t.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">
+            Open the trade →
+          </Link>
+        </div>
+      </div>
+    );
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -267,6 +304,7 @@ export default function TodayPage() {
       const at = selected == null ? -1 : rows.indexOf(selected);
       if (k === "j") setPicked(rows[Math.min(rows.length - 1, at + 1)]);
       else if (k === "k") setPicked(rows[Math.max(0, at - 1)]);
+      else if (e.key === "Escape") setExpanded(false);
       else if (e.key === "Enter" && selected != null && el?.tagName !== "BUTTON" && el?.tagName !== "A") navigate(`/trade/${selected}`);
     };
     window.addEventListener("keydown", onKey);
@@ -306,7 +344,8 @@ export default function TodayPage() {
         {b && b.open.length > 0 && (
           <div className="space-y-1.5">
             {b.open.map((t) => (
-              <button key={t.id} type="button" onClick={() => setPicked(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} className={rowCls(t.id)} data-testid={`today-open-${t.id}`}>
+              <div key={t.id}>
+              <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id)} data-testid={`today-open-${t.id}`}>
                 <span className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_4.5rem] items-center gap-3 px-3 py-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5rem_6.5rem]">
                   <span className="min-w-0">
                     <span className="block truncate text-sm">
@@ -328,10 +367,12 @@ export default function TodayPage() {
                   </span>
                 </span>
               </button>
+              {chartFor(t.id)}
+              </div>
             ))}
           </div>
         )}
-        {/* Limits resting on the venue: what would be on if they all filled. One line each; the trade opens on a click. */}
+        {/* Limits resting on the venue: what would be on if they all filled. One line each; a click opens its chart below. */}
         {b && b.waiting.trades > 0 && (
           <div className="space-y-1 pt-1" data-testid="today-waiting">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -341,13 +382,13 @@ export default function TodayPage() {
                 {b.waiting.unpriced > 0 && <span className="text-amber-500"> · {b.waiting.unpriced} with no stop</span>}
               </span>
             </div>
-            {(trades ?? [])
-              .filter((t) => t.status === "pending")
+            {waitingIds
+              .map((id) => (trades ?? []).find((x) => x.id === id)!)
+              .filter(Boolean)
               .map((t) => ({ t, w: waitingStanding(t, marks?.[t.id]?.price), r: t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * (t.size ?? 0) * (t.pointValue ?? 1) : null }))
-              // Nearest to filling first.
-              .sort((a, x) => (a.w.away ?? Infinity) - (x.w.away ?? Infinity))
               .map(({ t, w, r }) => (
-                <button key={t.id} type="button" onClick={() => navigate(`/trade/${t.id}`)} className="block w-full rounded-md border border-border text-left hover:bg-secondary/50" data-testid={`today-waiting-${t.id}`}>
+                <div key={t.id}>
+                <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>
                   <span className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_4.5rem] items-center gap-3 px-3 py-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5rem_6.5rem]">
                     <span className="min-w-0">
                       <span className="block truncate text-sm">
@@ -366,6 +407,8 @@ export default function TodayPage() {
                     </span>
                   </span>
                 </button>
+                {chartFor(t.id)}
+                </div>
               ))}
           </div>
         )}
@@ -481,36 +524,20 @@ export default function TodayPage() {
           <ul className="mt-1.5">
             {b.lastClosed.map((c) => (
               <li key={c.id} className="py-0.5">
-                <button type="button" onClick={() => setPicked(c.id)} onDoubleClick={() => navigate(`/trade/${c.id}`)} aria-pressed={c.id === selected} className={`${rowCls(c.id)} flex items-baseline gap-3 px-3 py-2 text-sm`} data-testid={`today-closed-${c.id}`}>
+                <button type="button" onClick={() => toggle(c.id)} onDoubleClick={() => navigate(`/trade/${c.id}`)} aria-pressed={c.id === selected} aria-expanded={c.id === shown} className={`${rowCls(c.id)} flex items-baseline gap-3 px-3 py-2 text-sm`} data-testid={`today-closed-${c.id}`}>
                   <span className="w-14 shrink-0 font-mono text-[11px] text-muted-foreground">{closedOn(c.exitTime, now)}</span>
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-semibold">{c.symbol}</span> <span className="text-muted-foreground">{c.direction}{c.entryType ? ` · ${c.entryType}` : ""}</span>
                   </span>
                   <span className={`font-mono font-semibold ${tone(c.r)}`}>{c.r == null ? "—" : fmtR(c.r, 1)}</span>
                 </button>
+                {chartFor(c.id)}
               </li>
             ))}
           </ul>
         </Card>
       )}
 
-      {/* ------------------------- the selected row's chart ------------------------ */}
-      {selectedTrade && (
-        <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-chart">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-base font-bold">
-              {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
-              <span className="text-[11px] font-normal text-muted-foreground">the selected row · J and K move, Enter opens it</span>
-            </h2>
-            <Link href={`/trade/${selectedTrade.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">
-              Open the trade
-            </Link>
-          </div>
-          <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
-            <TradeChart key={selectedTrade.id} trade={selectedTrade} />
-          </Suspense>
-        </Card>
-      )}
     </div>
   );
 }
