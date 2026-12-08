@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
+import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
@@ -115,8 +116,9 @@ export function WalkBar({ sheet, page, go }: { sheet: CallSheet; page: CallPage;
   }, [page.feed, ctx, page.seenAt, page.dismissed, page.skipped]);
   const show = (i: FeedItem | null) => {
     page.setWalk(i);
-    const trade = i && isTradeLine(i) ? feedContext(ctx, i).trade : null;
-    if (trade) go("traders", `trade:${trade.id}`);
+    const trade = i && !i.source && isTradeLine(i) ? feedContext(ctx, i).trade : null;
+    if (i?.source) go("coaches", i.source);
+    else if (trade) go("traders", `trade:${trade.id}`);
     else go("desk");
   };
   const move = (done: boolean) => {
@@ -124,7 +126,8 @@ export function WalkBar({ sheet, page, go }: { sheet: CallSheet; page: CallPage;
     const key = feedKey(cur);
     if (done) page.dismiss([key]);
     else page.skip(key);
-    show(left.find((i) => feedKey(i) !== key) ?? null);
+    // Opening a coach marks all of theirs seen: the next one is another coach's.
+    show(left.find((i) => feedKey(i) !== key && (!cur.source || i.source !== cur.source)) ?? left.find((i) => feedKey(i) !== key) ?? null);
   };
   const moveRef = useRef(move);
   moveRef.current = move;
@@ -143,7 +146,7 @@ export function WalkBar({ sheet, page, go }: { sheet: CallSheet; page: CallPage;
     return () => window.removeEventListener("keydown", onKey, true);
   }, [cur]);
   if (!cur) return null;
-  const others = left.filter((i) => feedKey(i) !== feedKey(cur)).length;
+  const others = new Set(left.filter((i) => feedKey(i) !== feedKey(cur) && (!cur.source || i.source !== cur.source)).map((i) => i.source ?? feedKey(i))).size;
   return (
     <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-3" data-testid="calls-walk">
       <div className="flex max-w-full items-center gap-3 rounded-full border border-border bg-card px-4 py-2 shadow-lg">
@@ -152,7 +155,7 @@ export function WalkBar({ sheet, page, go }: { sheet: CallSheet; page: CallPage;
           {cur.instrument && <b>{cur.instrument}</b>}
           <span className="text-muted-foreground">{FEED_KIND[cur.kind ?? ""] ?? "Update"}</span>
         </span>
-        <span className="text-xs tabular-nums text-muted-foreground">{others} left</span>
+        <span className="text-xs tabular-nums text-muted-foreground">{others} {others === 1 ? "coach" : "coaches"} left</span>
         <button type="button" onClick={() => move(false)} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-secondary" data-testid="button-walk-skip">
           Skip →
         </button>
@@ -293,7 +296,7 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
  * A coach's notes on a symbol pulled apart for reading top down: the line that says which way he leans, the plan
  * (what he will do where), and the context (market read, options, flows, remarks) for after the chart.
  */
-function splitPlan(plan: unknown, context: unknown): { bias: string | null; plan: string[]; context: string[]; intro: string | null } {
+export function splitPlan(plan: unknown, context: unknown): { bias: string | null; plan: string[]; context: string[]; intro: string | null } {
   const steps = Array.isArray(plan) ? plan.map(String).filter((x) => x.trim()) : [];
   let bias: string | null = null;
   const out: string[] = [];
@@ -308,167 +311,49 @@ function splitPlan(plan: unknown, context: unknown): { bias: string | null; plan
   return { bias, plan: out, context: ctxLines, intro: typeof context === "string" && context.trim() ? context : null };
 }
 
-function FeedDetail({ sheet, item, go }: { sheet: CallSheet; item: FeedItem; go: Go }) {
-  const { ctx } = sheet;
-  const { call, it, trade, levels, at, day } = feedContext(ctx, item);
-  const k = item.instrument ?? "";
-  const cd = k ? ctx.candles[k] : null;
-  const last = k ? lastPrice(ctx.candles, k) : null;
-  const priced = levels.filter((l) => typeof l.price === "number");
-  const noPrice = levels.filter((l) => typeof l.price !== "number");
-  const drawn = useMemo(() => chartLevels(ctx, k, priced, { single: true, callAt: at }), [ctx, k, levels, at]);
-  const video = item.kind === "video" ? (sheet.data?.videos ?? []).filter((v) => v.source === item.source && Math.abs(feedMs(v.at) - feedMs(item.at)) <= 36 * 36e5)[0] : null;
-  const stale = call && call.date < day ? <span className="text-[11px] text-muted-foreground">From {fmtDay(call.date)}</span> : null;
-  const nothing = !it && !call?.headline && !trade && !video;
-  // Top down: which way he leans, the trades he is looking for, the chart, and only then the context behind it.
-  const parts = splitPlan(it?.plan, it?.context);
-  const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim());
-  return (
-    <div className="mt-2 flex flex-col gap-3 border-t border-border pt-3">
-      {(it || call?.headline) && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {item.source && <CoachTag ctx={ctx} id={item.source} />}
-          {it && <span className="text-base font-bold"><BiasBadge bias={it.bias} /></span>}
-          {k && (
-            <button type="button" className="text-sm font-semibold hover:underline" onClick={() => go("symbols", k)}>
-              {INST_NAME[k] ?? k}
-            </button>
-          )}
-          {stale}
-        </div>
-      )}
-      {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
-      {!it && call?.headline && <p className="text-sm">{call.headline}</p>}
-      {(parts.plan.length > 0 || ideas.length > 0 || trade) && (
-        <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-secondary/30 px-3 py-2">
-          <span className={LABEL}>The trades he is looking for</span>
-          {parts.plan.length > 0 && (
-            <ul className="list-disc space-y-0.5 pl-4 text-[13px] leading-snug">
-              {parts.plan.map((p, i) => (
-                <li key={i}>{p}</li>
-              ))}
-            </ul>
-          )}
-          {ideas.length > 0 && (
-            <ul className="space-y-0.5 text-[13px] leading-snug">
-              {ideas.map((l, i) => (
-                <li key={i} className="flex gap-2">
-                  <b className="shrink-0 tabular-nums">{fmtCallPrice(l.price, k)}</b>
-                  <span>{String(l.idea)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {trade && <TradeBrief ctx={ctx} t={trade} go={go} />}
-        </div>
-      )}
-      {cd ? (
-        <div className="flex min-w-0 flex-col gap-2">
-          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={460} slot="feed" note={`${item.source ? coachName(ctx, item.source) : "This coach"}'s levels only.`} testId={`call-chart-feed-${k}`} />
-          {/* The levels are on the chart, each labelled; the list stays folded for what price did at each. */}
-          {priced.length > 0 && (
-            <details className="text-xs">
-              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{priced.length} levels as a list</summary>
-              <LevelLadder ctx={ctx} k={k} levels={priced} last={last} />
-            </details>
-          )}
-          {noPrice.length > 0 && <p className="text-[11px] text-muted-foreground">Without a price: {noPrice.map((l) => l.label).join("; ")}</p>}
-        </div>
-      ) : (
-        k && levels.length > 0 && <p className="text-[11px] text-muted-foreground">No price feed for {k}, so there is no chart and its levels are not listed.</p>
-      )}
-      {(parts.context.length > 0 || parts.intro) && (
-        <div className="flex flex-col gap-1">
-          <span className={LABEL}>Context</span>
-          {parts.intro && <p className="text-xs leading-relaxed text-muted-foreground">{parts.intro}</p>}
-          {parts.context.length > 0 && (
-            <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed text-muted-foreground">
-              {parts.context.map((p, i) => (
-                <li key={i}>{p}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {video && (
-        <button type="button" className="self-start text-left text-xs font-medium hover:underline" onClick={() => go("videos")}>
-          {String(video.title ?? "Open in Videos")} →
-        </button>
-      )}
-      {typeof call?.missing === "string" && call.missing && <p className="text-xs text-amber-500">{call.missing}</p>}
-      {nothing && <p className="text-xs text-muted-foreground">Nothing more is stored for this update than the line above.</p>}
-      <div className="flex flex-wrap items-center gap-2">
-        {k && (it || cd) && (
-          <button type="button" className={CHIP} onClick={() => go("symbols", k)}>
-            Open the full {k} page →
-          </button>
-        )}
-        <CallLink link={call?.link} format={call?.format} />
-        {item.source && (
-          <button type="button" className={MINI} onClick={() => go("traders", item.source)}>
-            {coachName(ctx, item.source)}'s record →
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-const RESULT: Record<string, string> = { win: "Win", loss: "Loss", be: "Breakeven" };
-
-/** Feed lines since the reader last looked. One line each; a click opens what is behind it. */
+/** What is new since the reader last looked: one line per coach, which opens that coach's view. */
 export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
   const { ctx } = sheet;
-  const [open, setOpen] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
   const [other, setOther] = useState(false);
   const news = useMemo(() => newsItems(page.feed, ctx, page.seenAt, page.dismissed), [page.feed, ctx, page.seenAt, page.dismissed]);
+  const main = useMemo(() => newsByCoach(news.main), [news]);
+  const rest = useMemo(() => newsByCoach(news.rest), [news]);
   const checked = page.feed?.lastRunAt ? `Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
-  if (!news.main.length && !news.rest.length)
+  if (!main.length && !rest.length)
     return (
       <section className={`${CARD} flex flex-wrap items-baseline gap-x-3`} aria-label="New" data-testid="calls-news">
         <h2 className="text-sm font-semibold">Nothing new</h2>
         <span className="text-xs text-muted-foreground">{checked}</span>
       </section>
     );
-  const row = (i: FeedItem) => {
-    const key = feedKey(i);
-    const walking = !!page.walk && feedKey(page.walk) === key;
-    const isOpen = open === key || walking;
-    // A line about a trade goes straight to the trade's page; any other line opens in place.
-    const trade = isTradeLine(i) ? (feedContext(ctx, i).trade ?? undefined) : undefined;
+  const row = (g: CoachNews) => {
+    const trades = g.items.filter(isTradeLine).length;
+    const open = () => {
+      page.setWalk(g.items[0]);
+      if (g.source) go("coaches", g.source);
+    };
     return (
-      <div key={key} ref={walking ? (el) => el?.scrollIntoView({ block: "nearest" }) : undefined} className={`rounded-md border px-2 py-1.5 ${isTradeLine(i) ? "border-primary/40" : "border-border"} ${isOpen ? "bg-secondary/40" : ""}`}>
-        <div className="flex items-center gap-2">
-          <button type="button" className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-left" aria-expanded={trade ? undefined : isOpen} onClick={() => (page.setWalk(isOpen && !trade ? null : i), trade ? go("traders", `trade:${trade.id}`) : setOpen(isOpen ? null : key))} data-testid="button-feed-open" title={trade ? "Open the trade" : undefined}>
-            <span className={LABEL}>{FEED_KIND[i.kind ?? ""] ?? "Update"}</span>
-            {i.source && <CoachTag ctx={ctx} id={i.source} />}
-            {i.kind === "trade_close" && i.result ? <StatusBadge status={RESULT[i.result] ? i.result : "closed"} /> : i.kind === "trade_open" ? <StatusBadge status="open" /> : null}
-            <span className={`min-w-0 flex-1 basis-48 text-xs ${isOpen ? "" : "truncate"}`}>
-              {i.instrument && <b>{i.instrument}</b>}
-              {/* The coach's words as the check wrote them; opening the line puts the chart beside them. */}
-              {i.text ? `${i.instrument ? " · " : ""}${i.text}` : ""}
-            </span>
-            <span className="text-[11px] text-muted-foreground">{fmtWhen(feedMs(i.at))}</span>
-            <span className="text-[11px] text-muted-foreground">{trade ? "→" : isOpen ? "▴" : "▾"}</span>
-          </button>
-          <button type="button" className={MINI} aria-label="Dismiss" title="Dismiss" onClick={() => page.dismiss([key])}>
-            ✕
-          </button>
-        </div>
-        {isOpen && !trade && <FeedDetail sheet={sheet} item={i} go={go} />}
+      <div key={g.source || "none"} className="flex items-center gap-2 rounded-md border border-border px-2 py-1.5">
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-x-3 text-left" onClick={open} disabled={!g.source} data-testid={`button-news-coach-${g.source}`} title={g.source ? "Open everything from this coach" : undefined}>
+          <span className="w-36 shrink-0 truncate">{g.source ? <CoachTag ctx={ctx} id={g.source} /> : <span className={LABEL}>Update</span>}</span>
+          <span className="w-20 shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            {g.items.length} {g.items.length === 1 ? "update" : "updates"}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold">{g.instruments.join(" ")}</span>
+          {trades > 0 && <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-400">{trades === 1 ? "trade" : `${trades} trades`}</span>}
+          <span className="shrink-0 text-[11px] text-muted-foreground">{fmtWhen(feedMs(g.newestAt))}</span>
+        </button>
+        <button type="button" className={MINI} aria-label="Dismiss" title="Dismiss" onClick={() => page.dismiss(g.keys)}>
+          ✕
+        </button>
       </div>
     );
   };
-  const N = 6;
-  const walkKey = page.walk ? feedKey(page.walk) : null;
-  const inRest = !!walkKey && news.rest.some((i) => feedKey(i) === walkKey);
-  const shown = all || (walkKey && news.main.findIndex((i) => feedKey(i) === walkKey) >= N) ? news.main : news.main.slice(0, N);
   return (
     <section className={`${CARD} flex flex-col gap-2`} aria-label="New" data-testid="calls-news">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold">
-          {news.main.length ? (
+          {main.length ? (
             <>
               New{news.t1 ? " from T1" : ""} <span className="ml-1 tabular-nums text-primary">{news.main.length}</span>
             </>
@@ -481,18 +366,13 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
           Clear all
         </button>
       </div>
-      {shown.map(row)}
-      {news.main.length > N && (
-        <button type="button" className={`${MINI} self-start`} onClick={() => setAll(!all)}>
-          {all ? "Show fewer" : `Show ${news.main.length - N} more`}
-        </button>
-      )}
-      {news.rest.length > 0 && (
+      {main.map(row)}
+      {rest.length > 0 && (
         <>
           <button type="button" className={`${MINI} self-start`} aria-expanded={other} onClick={() => setOther(!other)}>
-            {other ? "▴ Hide" : "▾ Show"} other coaches ({news.rest.length})
+            {other ? "▴ Hide" : "▾ Show"} other coaches ({rest.length})
           </button>
-          {(other || inRest) && news.rest.map(row)}
+          {other && rest.map(row)}
         </>
       )}
     </section>

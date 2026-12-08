@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import { coachRail, coachView, newsByCoach, nextCoach, unseenMarks } from "../shared/call-sheet-coach";
+import type { CallCtx, CallDoc, CoachTrade } from "../shared/call-sheet-view";
+
+const base = (calls: CallDoc[], trades: CoachTrade[] = [], extra: Partial<CallCtx> = {}): CallCtx => ({
+  calls,
+  trades,
+  candles: {},
+  sources: { "c-one": { name: "Coach One" }, "c-two": { name: "Coach Two" }, "c-three": { name: "Coach Three" } },
+  hidden: new Set(),
+  tiers: {},
+  untracked: { trades: new Set(), coaches: new Set() },
+  now: Date.parse("2026-03-10T15:00:00Z"),
+  ...extra,
+});
+const DAY = "2026-03-10";
+
+describe("a coach's merged view", () => {
+  it("shows Monday's ES and Tuesday's BTC together, newest bias and when", () => {
+    const v = coachView(
+      base([
+        { id: "a", date: "2026-03-09", source: "c-one", at: "2026-03-09T08:00:00Z", items: [{ instrument: "ES", bias: "bearish", levels: [{ label: "Box high", price: 6000 }] }] },
+        { id: "b", date: "2026-03-10", source: "c-one", at: "2026-03-10T09:00:00Z", items: [{ instrument: "BTC", bias: "bullish" }] },
+      ]),
+      "c-one",
+      DAY,
+    );
+    expect(v.instruments.map((i) => i.instrument)).toEqual(["BTC", "ES"]);
+    const es = v.instruments.find((i) => i.instrument === "ES")!;
+    expect(es.bias).toBe("bearish");
+    expect(es.date).toBe("2026-03-09");
+    expect(es.levels[0].from).toBe("2026-03-09");
+    expect(v.lastAt).toBe("2026-03-10T09:00:00Z");
+    expect(v.timeline.map((u) => u.id)).toEqual(["b", "a"]);
+  });
+
+  it("lets a newer level with the same label or price replace the older one, and keeps the rest", () => {
+    const v = coachView(
+      base([
+        { id: "a", date: "2026-03-09", source: "c-one", items: [{ instrument: "ES", levels: [{ label: "Weekly VAH", price: 6010 }, { label: "Resistance", price: 6100 }, { label: "Old low", price: 5900 }] }] },
+        { id: "b", date: "2026-03-10", source: "c-one", items: [{ instrument: "ES", levels: [{ label: "weekly vah", price: 6020 }, { label: "Shelf", price: 6100.5 }] }] },
+      ]),
+      "c-one",
+      DAY,
+    );
+    const es = v.instruments[0];
+    expect(es.levels.map((l) => [l.label, l.price])).toEqual([
+      ["weekly vah", 6020],
+      ["Shelf", 6100.5],
+      ["Old low", 5900],
+    ]);
+  });
+
+  it("never merges two levels of one post: a box and the levels inside it all stay", () => {
+    const v = coachView(
+      base([{ id: "a", date: DAY, source: "c-one", items: [{ instrument: "NQ", levels: [{ label: "Box", price: 21000, priceHigh: 21040 }, { label: "Box", price: 21000 }, { label: "Inside 1", price: 21010 }, { label: "Inside 2", price: 21010.5 }] }] }]),
+      "c-one",
+      DAY,
+    );
+    expect(v.instruments[0].levels).toHaveLength(4);
+  });
+
+  it("keeps a swing level past the carry window and drops a plain one", () => {
+    const v = coachView(
+      base([
+        { id: "a", date: "2026-03-02", source: "c-one", items: [{ instrument: "BTC", levels: [{ label: "Yearly open", price: 90000, horizon: "swing" }, { label: "Intraday", price: 95000 }] }] },
+        { id: "b", date: DAY, source: "c-one", items: [{ instrument: "BTC", bias: "bullish", levels: [{ label: "Today", price: 97000, confidence: "check" }] }] },
+      ]),
+      "c-one",
+      DAY,
+    );
+    const labels = v.instruments[0].levels.map((l) => l.label);
+    expect(labels).toEqual(["Today", "Yearly open"]);
+    expect(v.instruments[0].levels[0].confidence).toBe("check");
+  });
+
+  it("tells when the bias flipped since the post before", () => {
+    const v = coachView(
+      base([
+        { id: "a", date: "2026-03-09", source: "c-one", items: [{ instrument: "ES", bias: "bearish", at: "2026-03-09T08:00:00Z" }] },
+        { id: "b", date: DAY, source: "c-one", items: [{ instrument: "ES", bias: "none" }, { instrument: "NQ", bias: "bullish" }] },
+        { id: "c", date: DAY, source: "c-one", at: "2026-03-10T14:00:00Z", items: [{ instrument: "ES", bias: "bullish", at: "2026-03-10T14:00:00Z" }] },
+      ]),
+      "c-one",
+      DAY,
+    );
+    const es = v.instruments.find((i) => i.instrument === "ES")!;
+    expect(es.flipped).toEqual({ from: "bearish", at: "2026-03-09T08:00:00Z" });
+    expect(v.instruments.find((i) => i.instrument === "NQ")!.flipped).toBeNull();
+  });
+
+  it("lists trades open, then waiting for a fill, then closed in the last two days, and puts traded symbols first", () => {
+    const v = coachView(
+      base(
+        [{ id: "a", date: DAY, source: "c-one", items: [{ instrument: "BTC" }, { instrument: "ES" }] }],
+        [
+          { id: "t1", source: "c-one", instrument: "AAA", status: "win", closedAt: "2026-03-09T10:00:00Z" },
+          { id: "t2", source: "c-one", instrument: "ES", status: "planned", date: DAY },
+          { id: "t3", source: "c-one", instrument: "ES", status: "open", openedAt: "2026-03-10T08:00:00Z" },
+          { id: "t4", source: "c-one", instrument: "AAA", status: "loss", closedAt: "2026-03-01T10:00:00Z" },
+          { id: "t5", source: "c-two", instrument: "ES", status: "open" },
+        ],
+      ),
+      "c-one",
+      DAY,
+    );
+    expect([...v.trades.open, ...v.trades.planned, ...v.trades.closed].map((t) => t.id)).toEqual(["t3", "t2", "t1"]);
+    expect(v.instruments[0].instrument).toBe("ES");
+  });
+
+  it("marks whether other Main coaches lean the same way", () => {
+    const v = coachView(
+      base(
+        [
+          { id: "a", date: DAY, source: "c-one", items: [{ instrument: "ES", bias: "bullish" }] },
+          { id: "b", date: DAY, source: "c-two", items: [{ instrument: "ES", bias: "bearish" }] },
+          { id: "c", date: DAY, source: "c-three", items: [{ instrument: "ES", bias: "bullish" }] },
+        ],
+        [],
+        { tiers: { "c-one": "t1", "c-two": "t1", "c-three": "other" } },
+      ),
+      "c-one",
+      DAY,
+    );
+    expect(v.instruments[0].others).toEqual({ with: 0, against: 1 });
+  });
+});
+
+describe("the coach rail", () => {
+  const ctx = base(
+    [
+      { id: "a", date: DAY, source: "c-one", at: "2026-03-10T08:00:00Z", items: [{ instrument: "ES" }] },
+      { id: "b", date: DAY, source: "c-two", at: "2026-03-10T12:00:00Z", items: [{ instrument: "ES" }] },
+      { id: "c", date: DAY, source: "c-three", at: "2026-03-10T13:00:00Z", items: [{ instrument: "ES" }] },
+    ],
+    [],
+    { tiers: { "c-one": "t1", "c-two": "other", "c-three": "muted" } },
+  );
+  it("puts Main first, leaves the muted out and the silent apart", () => {
+    const quietCtx = { ...ctx, sources: { ...ctx.sources, "c-four": { name: "Coach Four" } } };
+    const r = coachRail(quietCtx, DAY, { "c-two": 2 });
+    expect(r.rows.map((x) => x.id)).toEqual(["c-one", "c-two"]);
+    expect(r.rows[1].unseen).toBe(2);
+    expect(r.quiet).toEqual(["c-four"]);
+  });
+  it("goes to the next coach with something new, else the next one", () => {
+    const rows = coachRail(ctx, DAY, { "c-two": 1 }).rows;
+    expect(nextCoach(rows, "c-one")).toBe("c-two");
+    expect(nextCoach(rows, "c-two")).toBe("c-one");
+    expect(nextCoach(coachRail(ctx, DAY).rows, "c-two", -1)).toBe("c-one");
+  });
+});
+
+describe("what is new, by coach", () => {
+  it("is one group per coach, newest coach first, with the symbols named", () => {
+    const g = newsByCoach([
+      { at: "2026-03-10T09:00:00Z", kind: "call", source: "c-one", instrument: "ES" },
+      { at: "2026-03-10T10:00:00Z", kind: "call", source: "c-two", instrument: "BTC" },
+      { at: "2026-03-10T11:00:00Z", kind: "level", source: "c-one", instrument: "NQ" },
+      { at: "2026-03-10T08:00:00Z", kind: "trade_open", source: "c-one", instrument: "NQ", tradeId: "t9" },
+    ]);
+    expect(g.map((x) => [x.source, x.items.length, x.instruments.join(" ")])).toEqual([
+      ["c-one", 3, "ES NQ"],
+      ["c-two", 1, "BTC"],
+    ]);
+    expect(unseenMarks(g[0].items)).toEqual({ instruments: new Set(["ES", "NQ"]), trades: new Set(["t9"]) });
+  });
+});
