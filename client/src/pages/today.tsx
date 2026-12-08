@@ -16,7 +16,7 @@ import type { CalendarEvent } from "@shared/calendar";
 import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
 import { fmtAmount, fmtR } from "@shared/metrics";
-import { needsYou, standingBar, todayBoard, type OpenLine, type Tally } from "@shared/today";
+import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
 
 // The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
 const TodayCalls = lazy(() => import("@/components/call-sheet/today-calls"));
@@ -73,6 +73,31 @@ function StandingBar({ t }: { t: OpenLine }) {
       <span className="relative mt-1 block h-4 text-[11px] text-muted-foreground">
         <span className="absolute left-0">stop</span>
         {bar.entry != null && bar.entry > 0.12 && bar.entry < 0.85 && (
+          <span className="absolute -translate-x-1/2" style={{ left: pct(bar.entry) }}>
+            entry
+          </span>
+        )}
+        <span className="absolute right-0">target</span>
+      </span>
+    </span>
+  );
+}
+
+/** A waiting order on the same stop-to-target bar: the entry marked, and where price is now. */
+function WaitingBar({ bar }: { bar: ReturnType<typeof waitingStanding>["bar"] }) {
+  if (!bar) return <span className="block text-[11px] text-muted-foreground">no stop or target set</span>;
+  const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+  return (
+    <span className="block" aria-hidden>
+      <span className="relative block h-2 rounded-full bg-secondary">
+        <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />
+        <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />
+        {bar.price != null && <span className="absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm bg-foreground/80" style={{ left: pct(bar.price) }} />}
+        <span className="absolute -top-1 right-0 h-4 w-0.5 bg-gain" />
+      </span>
+      <span className="relative mt-1 block h-4 text-[11px] text-muted-foreground">
+        <span className="absolute left-0">stop</span>
+        {bar.entry > 0.12 && bar.entry < 0.85 && (
           <span className="absolute -translate-x-1/2" style={{ left: pct(bar.entry) }}>
             entry
           </span>
@@ -167,7 +192,7 @@ function Round({ day }: { day: string }) {
 export default function TodayPage() {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const { data: trades, isLoading, isError } = useTrades();
-  const anyOpen = (trades ?? []).some((t) => t.status === "open" && !t.contract?.trim());
+  const anyOpen = (trades ?? []).some((t) => (t.status === "open" || t.status === "pending") && !t.contract?.trim());
   const { data: marks } = useMarks(anyOpen);
   const { data: tags } = useMistakeTags();
   const rails = useGuardRails();
@@ -318,19 +343,30 @@ export default function TodayPage() {
             </div>
             {(trades ?? [])
               .filter((t) => t.status === "pending")
-              .sort((a, x) => String(x.entryTime).localeCompare(String(a.entryTime)))
-              .map((t) => {
-                const r = t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * (t.size ?? 0) * (t.pointValue ?? 1) : null;
-                return (
-                  <button key={t.id} type="button" onClick={() => navigate(`/trade/${t.id}`)} className="flex w-full items-center gap-3 rounded-md border border-border px-3 py-1.5 text-left text-sm hover:bg-secondary/50" data-testid={`today-waiting-${t.id}`}>
-                    <span className={`h-4 w-0.5 shrink-0 rounded ${t.direction === "short" ? "bg-loss" : "bg-gain"}`} aria-hidden />
-                    <span className="w-24 truncate font-semibold">{t.symbol}</span>
-                    <span className="w-12 text-[11px] text-muted-foreground">{t.direction}</span>
-                    <span className="font-mono text-xs tabular-nums">{t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}</span>
-                    <span className={`ml-auto font-mono text-xs tabular-nums ${r ? "" : "text-amber-500"}`}>{r ? usd(r) : "no stop"}</span>
-                  </button>
-                );
-              })}
+              .map((t) => ({ t, w: waitingStanding(t, marks?.[t.id]?.price), r: t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * (t.size ?? 0) * (t.pointValue ?? 1) : null }))
+              // Nearest to filling first.
+              .sort((a, x) => (a.w.away ?? Infinity) - (x.w.away ?? Infinity))
+              .map(({ t, w, r }) => (
+                <button key={t.id} type="button" onClick={() => navigate(`/trade/${t.id}`)} className="block w-full rounded-md border border-border text-left hover:bg-secondary/50" data-testid={`today-waiting-${t.id}`}>
+                  <span className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_4.5rem] items-center gap-3 px-3 py-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5rem_6.5rem]">
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm">
+                        <span className="font-semibold">{t.symbol}</span> <span className="text-muted-foreground">{t.direction}</span>
+                      </span>
+                      <span className="block truncate font-mono text-[11px] text-muted-foreground">at {t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}</span>
+                    </span>
+                    <WaitingBar bar={w.bar} />
+                    <span className="text-right">
+                      <span className="block font-mono text-base font-semibold">{w.away == null ? "—" : `${(w.away * 100).toFixed(w.away < 0.01 ? 2 : 1)}%`}</span>
+                      <span className="block text-[11px] text-muted-foreground">{w.away == null ? "no live price" : "to entry"}</span>
+                    </span>
+                    <span className="hidden text-right sm:block">
+                      <span className={`block font-mono text-xs ${r ? "" : "text-amber-500"}`}>{r ? usd(r) : "no stop"}</span>
+                      <span className="block text-[11px] text-muted-foreground">{r ? "at risk if filled" : "risk unknown"}</span>
+                    </span>
+                  </span>
+                </button>
+              ))}
           </div>
         )}
       </Card>

@@ -1949,6 +1949,8 @@ export interface IStorage {
 
   listTrades(): Promise<TradeWithTags[]>;
   listOpenTrades(): Promise<TradeWithTags[]>;
+  /** Open and waiting for a fill: what a live price is wanted for. */
+  listOnOrWaiting(): Promise<TradeWithTags[]>;
   listLiveTrades(since: string): Promise<TradeWithTags[]>;
   getTrade(id: number): Promise<TradeWithTags | undefined>;
   createTrade(t: InsertTrade, tagIds?: number[]): Promise<TradeWithTags>;
@@ -2215,6 +2217,10 @@ export class DatabaseStorage implements IStorage {
   /** The trades on now. What the marks, the open-position checks and the tracker need, without the whole journal behind them. */
   async listOpenTrades(): Promise<TradeWithTags[]> {
     return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), eq(trades.status, "open")));
+  }
+
+  async listOnOrWaiting(): Promise<TradeWithTags[]> {
+    return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), inArray(trades.status, ["open", "pending"])));
   }
 
   /** The trades a chart is wanted for: on or pending, or closed since `since`. */

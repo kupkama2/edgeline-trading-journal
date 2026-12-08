@@ -200,3 +200,24 @@ export function needsYou(v: {
   if (!v.planWritten) out.push({ id: "plan", n: 1, what: "No plan written for today", why: "Bias, what would change it, and your limits", act: "Write", href: "/" });
   return out;
 }
+
+/**
+ * A trade waiting for a fill against the live price: how far price is from the entry (a share of price),
+ * and where entry and price sit between the stop and the target (0 at the stop, 1 at the target), as the
+ * open trades' bar draws them. Price beyond either end is pinned to it.
+ */
+export function waitingStanding(
+  t: { direction?: string | null; entryPrice: number; initialStop?: number | null; initialTarget?: number | null },
+  price: number | null | undefined,
+): { away: number | null; bar: { entry: number; price: number | null } | null } {
+  const live = typeof price === "number" && price > 0 ? price : null;
+  const away = live != null && t.entryPrice > 0 ? Math.abs(live - t.entryPrice) / live : null;
+  const stop = t.initialStop;
+  const target = t.initialTarget;
+  if (stop == null || target == null || stop === target) return { away, bar: null };
+  const long = t.direction !== "short";
+  const span = long ? target - stop : stop - target;
+  if (!(span > 0)) return { away, bar: null };
+  const at = (x: number) => Math.max(0, Math.min(1, (long ? x - stop : stop - x) / span));
+  return { away, bar: { entry: at(t.entryPrice), price: live != null ? at(live) : null } };
+}
