@@ -15,7 +15,7 @@ import type { SessionResponse } from "@/components/login-gate";
 import type { CalendarEvent } from "@shared/calendar";
 import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
-import { fmtAmount, fmtR } from "@shared/metrics";
+import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
 
 // The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
@@ -55,7 +55,7 @@ function Tile({ label, value, sub, cls = "" }: { label: string; value: string; s
     </Card>
   );
 }
-const tally = (t: Tally) => ({ value: t.trades ? fmtR(t.r, 1) : "0R", sub: `${t.trades} ${t.trades === 1 ? "trade" : "trades"}`, cls: t.trades ? tone(t.r) : "text-muted-foreground" });
+const tally = (t: Tally) => ({ value: t.trades ? fmtR(t.r, 1) : "0R", sub: `${t.trades ? `${fmtMoney(t.usd)} · ` : ""}${t.trades} ${t.trades === 1 ? "trade" : "trades"}`, cls: t.trades ? tone(t.r) : "text-muted-foreground" });
 
 /** Price between the stop and the target: the stop's side shaded, a tick at the entry, a marker where price is. */
 function StandingBar({ t }: { t: OpenLine }) {
@@ -325,7 +325,9 @@ export default function TodayPage() {
           <H2>Open trades and risk</H2>
           {b && b.open.length > 0 && (
             <span className="font-mono text-xs">
-              open <span className={tone(b.openR)}>{b.openR == null ? "no live price" : fmtR(b.openR, 1)}</span> · booked <span className={tone(b.bookedR)}>{fmtR(b.bookedR, 1)}</span> · at risk <span className="text-amber-500">{risk(b.atRiskR)}</span>
+              open <span className={tone(b.openR)}>{b.openR == null ? "no live price" : fmtR(b.openR, 1)}</span>
+              {b.openUsd != null && <span className={tone(b.openUsd)}> {fmtMoney(b.openUsd)}</span>} · booked <span className={tone(b.bookedR)}>{fmtR(b.bookedR, 1)}</span>
+              {b.bookedUsd !== 0 && <span className={tone(b.bookedUsd)}> {fmtMoney(b.bookedUsd)}</span>} · at risk <span className="text-amber-500">{risk(b.atRiskR)}</span>
               {b.atRiskDollars > 0 && <span className="text-muted-foreground"> ({usd(b.atRiskDollars)})</span>}
               {b.unpriced > 0 && <span className="text-amber-500"> · {b.unpriced} with no stop</span>}
             </span>
@@ -359,11 +361,12 @@ export default function TodayPage() {
                   <StandingBar t={t} />
                   <span className="text-right">
                     <span className={`block font-mono text-base font-semibold ${tone(t.openR)}`}>{t.openR == null ? "—" : fmtR(t.openR, 1)}</span>
+                    {t.openUsd != null && <span className={`block font-mono text-[11px] ${tone(t.openUsd)}`}>{fmtMoney(t.openUsd)}</span>}
                     <span className="block text-[11px] text-muted-foreground">{t.toStopR == null ? "open" : `${fmtR(t.toStopR, 1).replace("+", "")} to stop`}</span>
                   </span>
                   <span className="hidden text-right sm:block">
                     <span className="block font-mono text-xs">{Math.round(t.leftPct)}% on</span>
-                    <span className={`block text-[11px] ${t.bookedR ? tone(t.bookedR) : "text-muted-foreground"}`}>{t.bookedR == null ? "booked, risk unknown" : t.bookedR === 0 ? "nothing booked" : `booked ${fmtR(t.bookedR, 1)}`}</span>
+                    <span className={`block text-[11px] ${t.bookedR ? tone(t.bookedR) : "text-muted-foreground"}`}>{t.bookedR == null ? "booked, risk unknown" : t.bookedR === 0 ? "nothing booked" : `booked ${fmtR(t.bookedR, 1)} ${t.bookedUsd ? fmtMoney(t.bookedUsd) : ""}`}</span>
                   </span>
                 </span>
               </button>
