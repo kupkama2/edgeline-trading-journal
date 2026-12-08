@@ -31,4 +31,5 @@ The owner's standing rules for every screen:
   orange, value-area levels sky, higher-timeframe levels yellow, the rest
   grey) and fade the farther they are from price; the faintest lose their
   label. A box the coach drew on his chart (`chartBox` with two prices) is
-  filled magenta, as on the owner's TradingView. A price that was inferred, not given by the coach, is dashed.
+  filled magenta, as on the owner's TradingView. A price that was inferred,
+  not given by the coach, is dashed.

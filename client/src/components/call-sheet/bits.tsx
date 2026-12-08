@@ -167,7 +167,7 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
     const near = (side: "bull-above" | "bear-below") =>
       levels
         .map((l, i) => ({ l, i }))
-        .filter(({ l }) => typeof l.price === "number" && levelLean(l) === side)
+        .filter(({ l }) => typeof l.price === "number" && !isChartBox(l) && levelLean(l) === side)
         .sort((a, b) => Math.abs((a.l.price as number) - last) - Math.abs((b.l.price as number) - last))[0];
     const up = near("bull-above");
     const dn = near("bear-below");
@@ -187,6 +187,7 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
       color: box ? CHART_BOX : opts.single ? SORT_COLOR[levelSort(l)] : coachColor(ctx, l.src),
       // A drawn box stays visible however far it is: it is where he trades from.
       fade: box ? Math.max(fades[i], 0.7) : fades[i],
+      fillAlpha: box ? 0.3 : undefined,
       fill: box ? "zone" : lean.get(i) ?? (opts.single && typeof l.priceHigh === "number" && l.priceHigh !== l.price && l.horizon !== "scalp" ? "zone" : undefined),
       dotted: scalp,
       dashed: l.lvStale,
