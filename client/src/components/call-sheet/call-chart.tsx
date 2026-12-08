@@ -35,6 +35,11 @@ export interface ChartLevel {
   strong?: boolean;
   /** How strongly it is drawn, 0 to 1: levels far from the price fade, and the faintest lose their label. */
   fade?: number;
+  /**
+   * Shading behind the candles: a zone filled between its two prices, or the side of the level the coach leans to
+   * (bullish above it, bearish below it) washed in green or red.
+   */
+  fill?: "zone" | "above" | "below";
   /** Always kept in view, however far from the candles: a trade's entry. */
   keep?: boolean;
   /** Read when the pointer is on the line: who, what, the note, and what price did there. */
@@ -192,6 +197,43 @@ function CallChartNow({
   const linesRef = useRef<IPriceLine[]>([]);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const dataRef = useRef<CandleDoc | null>(null);
+  /* Shading behind the candles, drawn on a layer over the chart from the prices the scale gives: redrawn when the view moves. */
+  const bandsRef = useRef<HTMLDivElement | null>(null);
+  const paintRef = useRef<() => void>(() => {});
+  paintRef.current = () => {
+    const layer = bandsRef.current;
+    const series = seriesRef.current;
+    const chart = chartRef.current;
+    if (!layer || !series || !chart) return;
+    const H = layer.clientHeight;
+    const W = chart.timeScale().width();
+    const y = (p: number) => series.priceToCoordinate(p);
+    let html = "";
+    for (const l of JSON.parse(levelsKey) as ChartLevel[]) {
+      if (!l.fill) continue;
+      const a = y(l.price);
+      if (a == null) continue;
+      let top: number;
+      let bottom: number;
+      let bg: string;
+      if (l.fill === "zone") {
+        const b = typeof l.priceHigh === "number" ? y(l.priceHigh) : null;
+        if (b == null || b === a) continue;
+        top = Math.min(a, b);
+        bottom = Math.max(a, b);
+        bg = faded(l.color, 0.18 * (l.fade ?? 1));
+      } else {
+        top = l.fill === "above" ? 0 : a;
+        bottom = l.fill === "above" ? a : H;
+        bg = l.fill === "above" ? "linear-gradient(to top, rgba(38,166,154,0.2), rgba(38,166,154,0))" : "linear-gradient(to bottom, rgba(239,83,80,0.2), rgba(239,83,80,0))";
+      }
+      top = Math.max(0, top);
+      bottom = Math.min(H, bottom);
+      if (bottom - top < 1) continue;
+      html += `<div style="position:absolute;left:0;width:${W}px;top:${top}px;height:${bottom - top}px;background:${bg}"></div>`;
+    }
+    if (layer.innerHTML !== html) layer.innerHTML = html;
+  };
   const toBars = (d: CandleDoc, line: boolean) => {
     const T = (t: number) => (t + offRef.current) as UTCTimestamp;
     return line ? d.t.map((t, i) => ({ time: T(t), value: d.c[i] })) : d.t.map((t, i) => ({ time: T(t), open: (d.o as number[])[i], high: (d.h as number[])[i], low: (d.l as number[])[i], close: d.c[i] }));
@@ -243,7 +285,11 @@ function CallChartNow({
       },
     });
 
+    // The shading follows the view: panned, zoomed or resized.
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => paintRef.current());
+    chart.timeScale().subscribeSizeChange(() => paintRef.current());
     chart.subscribeCrosshairMove((prm) => {
+      paintRef.current();
       const prices = pricesRef.current;
       if (!prices.some((x) => x.level.tip)) return;
       if (!prm.point) return setTip(null);
@@ -314,6 +360,7 @@ function CallChartNow({
       if (doc.t.length > prev.t.length && bars.length >= 2) (series as any).update(bars[bars.length - 2]);
       (series as any).update(bars[bars.length - 1]);
     } else (series as any).setData(bars);
+    requestAnimationFrame(() => paintRef.current());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc]);
 
@@ -349,6 +396,8 @@ function CallChartNow({
       });
     });
     pricesRef.current = prices;
+    // After the scale has taken the new levels in.
+    requestAnimationFrame(() => paintRef.current());
     /* Marks sit on the bar they fell in, one a bar and word. */
     const m = markersRef.current;
     if (m) {
@@ -512,6 +561,7 @@ function CallChartNow({
       {doc?.t?.length ? (
         <div className="relative">
           <div ref={hostRef} style={{ height }} className="w-full overflow-hidden rounded-md border border-border" />
+          <div ref={bandsRef} aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-[2] overflow-hidden rounded-md" style={{ height }} />
           {tip?.level.tip && (
             <div className="pointer-events-none absolute z-10 flex max-w-[260px] flex-col gap-0.5 rounded-md border border-border bg-popover px-2 py-1.5 text-[11px] shadow-md" style={{ left: tip.x, top: tip.y }}>
               {tip.level.tip.who && (

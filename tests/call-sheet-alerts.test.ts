@@ -174,3 +174,13 @@ describe("a followed position's share of the portfolio", () => {
     expect(p.weightTo).toBeCloseTo(0.3, 5);
   });
 });
+
+describe("which side of a level a coach leans to", () => {
+  it("reads it from the label and the idea", async () => {
+    const { levelLean } = await import("@shared/call-sheet-desk");
+    expect(levelLean({ price: 48300, label: "Above = recovery to 49,950" })).toBe("bull-above");
+    expect(levelLean({ price: 45800, label: "Anchored VWAP", idea: "lose it and the HTF bearish bias kicks in, new low" })).toBe("bear-below");
+    expect(levelLean({ price: 49950, label: "Short area just below 50K" })).toBeNull();
+    expect(levelLean({ price: 48750, label: "pdHigh" })).toBeNull();
+  });
+});

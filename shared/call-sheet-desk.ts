@@ -355,6 +355,23 @@ export function levelFades(levels: CallLevel[], last: number | null): number[] {
   return out;
 }
 
+/**
+ * Which side of a level a coach leans to, read from its words: "above 48,300 = recovery" is bullish above it,
+ * "lose 45,800 and it opens 42,700" is bearish below. Null when the words say neither.
+ */
+export function levelLean(l: CallLevel): "bull-above" | "bear-below" | null {
+  const t = `${l.label ?? ""} ${l.idea ?? ""}`.toLowerCase();
+  const above = /\b(above|over|reclaim\w*|hold\w* above|break\w* (?:above|out))\b/.test(t);
+  const below = /\b(below|under|lose|loses|lost|losing|break\w* (?:below|down))\b/.test(t);
+  const bull = /\b(bull\w*|recover\w*|long\w*|upside|higher|squeeze|reclaim\w*)\b/.test(t);
+  const bear = /\b(bear\w*|short\w*|downside|lower|new low|dump|fail\w*)\b/.test(t);
+  // An area to sell or buy from ("short area just below 50K") is a place to fade, not a side to lean to.
+  if (/\b(area|zone|resistance|supply|support|demand)\b/.test(t) && !/\b(bullish above|bearish below)\b/.test(t)) return null;
+  if (above && bull && !(below && bear)) return "bull-above";
+  if (below && bear && !(above && bull)) return "bear-below";
+  return null;
+}
+
 export const isKeyLevel = (l: CallLevel): boolean => l.horizon !== "scalp" && (l.tradable === true || (l.tradable == null && (isNum(l.priceHigh) || /box|entry|key/i.test(l.label ?? ""))));
 
 export interface DailyPick {
