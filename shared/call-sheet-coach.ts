@@ -114,7 +114,11 @@ export function coachTrades(ctx: CallCtx, id: string): CoachTrades {
 }
 
 /** Everything one coach said in the last few days, one reading per instrument. */
-export function coachView(ctx: CallCtx, id: string, day: string): CoachView {
+/**
+ * `older`: also the levels from earlier days the coach did not post again (the last CARRY_DAYS days, and
+ * swing levels from the whole lookback), each marked with its day. Off by default: the newest day is the map.
+ */
+export function coachView(ctx: CallCtx, id: string, day: string, opts: { older?: boolean } = {}): CoachView {
   const docs = docsOf(ctx, id, day, LOOKBACK_DAYS);
   const trades = coachTrades(ctx, id);
   const live = [...trades.open, ...trades.planned];
@@ -141,7 +145,8 @@ export function coachView(ctx: CallCtx, id: string, day: string): CoachView {
       const here: CoachLevel[] = [];
       for (const l of p.it.levels ?? []) {
         if (!l) continue;
-        if (levelDay == null || p.c.date < levelDay) continue;
+        const stale = levelDay == null || p.c.date < levelDay;
+        if (stale && !(opts.older && (dayDiff(day, p.c.date) <= CARRY_DAYS || l.horizon === "swing"))) continue;
         const lk = labelKey(l);
         if ((lk && takenLabels.has(lk)) || takenPrices.some((x) => samePrice(x, l.price))) continue;
         here.push({ ...l, src: id, lvStale: p.c.date < day, lvDate: p.c.date, lvAt: String(p.it.at ?? p.c.at ?? "") || undefined, from: p.c.date < day ? p.c.date : null });
