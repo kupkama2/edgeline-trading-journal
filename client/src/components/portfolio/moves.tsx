@@ -84,6 +84,9 @@ function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves;
   const priceNow = p.state === "closed" ? null : (now?.price ?? null);
   const since = avgEntry != null && priceNow != null && avgEntry > 0 ? (priceNow / avgEntry - 1) * 100 : null;
   const exitVs = avgEntry != null && p.avgExit != null && avgEntry > 0 ? (p.avgExit / avgEntry - 1) * 100 : null;
+  // Against their latest buy as well: an add near the top shows here first.
+  const lastBuy = [...p.steps].reverse().find((s) => (s.kind === "open" || s.kind === "add") && s.price != null && s.price > 0);
+  const sinceLast = lastBuy && priceNow != null && p.steps.filter((s) => s.kind === "open" || s.kind === "add").length > 1 ? (priceNow / (lastBuy.price as number) - 1) * 100 : null;
   const badge = p.state === "closed" ? "closed" : up ? (p.fresh ? "new" : "adding") : "trimming";
   const headline =
     p.state === "closed" ? "Out" : p.runPct == null ? (p.valueUsd != null ? fmtAmount(p.valueUsd, 0) : "New") : up ? pct(p.runPct) : `${Math.round(p.runPct)}% sold`;
@@ -116,16 +119,21 @@ function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves;
               </span>
             )}
             {/* No price on the card: a level without its chart is a number to misread. The card says how far price is from their average, and the chart it opens has the prices. */}
-            {(since != null || exitVs != null) && (
+            {(since != null || sinceLast != null || exitVs != null) && (
               <span className="block font-mono text-[12px] text-muted-foreground" data-testid={`${testId}-${p.symbol}-entry`}>
                 {since != null && (
-                  <span title="Against the price in the portfolio's latest update, which may be days old. The chart has today's.">
-                    <span className={`font-semibold ${tone(since)}`}>{pct(since)}</span> since their {whole ? "average entry" : "average add"}
+                  <span title={`Since their ${whole ? "average entry" : "average add"}, at the price in the portfolio's latest update (it may be days old; the chart has today's)`}>
+                    <span className={`font-semibold ${tone(since)}`}>{pct(since)}</span>
+                  </span>
+                )}
+                {sinceLast != null && (
+                  <span title={`Since their latest buy, ${day(lastBuy!.date)}`}>
+                    {" · "}last buy <span className={`font-semibold ${tone(sinceLast)}`}>{pct(sinceLast)}</span>
                   </span>
                 )}
                 {!up && exitVs != null && (
-                  <span>
-                    {since != null ? " · " : ""}sold <span className={`font-semibold ${tone(exitVs)}`}>{pct(exitVs)}</span> from it
+                  <span title="Their average sale against their average entry">
+                    {since != null || sinceLast != null ? " · " : ""}sold <span className={`font-semibold ${tone(exitVs)}`}>{pct(exitVs)}</span>
                   </span>
                 )}
               </span>
