@@ -161,3 +161,34 @@ export function openRisk(trades: (Trade & { fills?: TradeFill[] })[]): OpenRisk 
     oneWay: { side, dollars: worse.dollars, r: worse.r },
   };
 }
+
+export interface RestingRisk {
+  /** Orders waiting for a fill. */
+  trades: number;
+  /** What they would put at risk if every one filled, at its own stop. */
+  dollars: number;
+  /** The same in R: each priced order is one planned R. */
+  r: number;
+  /** Waiting with no stop given. */
+  unpriced: number;
+}
+/**
+ * The risk queued up: kept apart from `openRisk`, which a resting order does not add to, and shown beside it
+ * as what would be on if everything filled.
+ */
+export function restingRisk(trades: Trade[]): RestingRisk {
+  const out: RestingRisk = { trades: 0, dollars: 0, r: 0, unpriced: 0 };
+  for (const t of trades) {
+    if (t.status !== "pending") continue;
+    out.trades++;
+    const perPoint = (t.size ?? 0) * (t.pointValue ?? 1);
+    const d = t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * perPoint : 0;
+    if (!(d > 0)) {
+      out.unpriced++;
+      continue;
+    }
+    out.dollars += d;
+    out.r += 1;
+  }
+  return out;
+}

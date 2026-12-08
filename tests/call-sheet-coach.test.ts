@@ -34,21 +34,33 @@ describe("a coach's merged view", () => {
     expect(v.timeline.map((u) => u.id)).toEqual(["b", "a"]);
   });
 
-  it("lets a newer level with the same label or price replace the older one, and keeps the rest", () => {
+  it("within the day, lets a later post's level with the same label or price replace the earlier one, and keeps the rest", () => {
     const v = coachView(
       base([
-        { id: "a", date: "2026-03-09", source: "c-one", items: [{ instrument: "ES", levels: [{ label: "Weekly VAH", price: 6010 }, { label: "Resistance", price: 6100 }, { label: "Old low", price: 5900 }] }] },
-        { id: "b", date: "2026-03-10", source: "c-one", items: [{ instrument: "ES", levels: [{ label: "weekly vah", price: 6020 }, { label: "Shelf", price: 6100.5 }] }] },
+        { id: "a", date: DAY, source: "c-one", at: "2026-03-10T08:00:00Z", items: [{ instrument: "ES", at: "2026-03-10T08:00:00Z", levels: [{ label: "Weekly VAH", price: 6010 }, { label: "Resistance", price: 6100 }, { label: "Low", price: 5900 }] }] },
+        { id: "b", date: DAY, source: "c-one", at: "2026-03-10T14:00:00Z", items: [{ instrument: "ES", at: "2026-03-10T14:00:00Z", levels: [{ label: "weekly vah", price: 6020 }, { label: "Shelf", price: 6100.5 }] }] },
       ]),
       "c-one",
       DAY,
     );
-    const es = v.instruments[0];
-    expect(es.levels.map((l) => [l.label, l.price])).toEqual([
+    expect(v.instruments[0].levels.map((l) => [l.label, l.price])).toEqual([
       ["weekly vah", 6020],
       ["Shelf", 6100.5],
-      ["Old low", 5900],
+      ["Low", 5900],
     ]);
+  });
+
+  it("drops yesterday's levels not posted again today, but carries them while today gave none", () => {
+    const v = coachView(
+      base([
+        { id: "a", date: "2026-03-09", source: "c-one", items: [{ instrument: "ES", levels: [{ label: "Old low", price: 5900 }, { label: "Swing low", price: 5800, horizon: "swing" }] }, { instrument: "NQ", levels: [{ label: "NQ shelf", price: 21000 }] }] },
+        { id: "b", date: DAY, source: "c-one", items: [{ instrument: "ES", levels: [{ label: "Today", price: 6000 }] }, { instrument: "NQ", bias: "bullish" }] },
+      ]),
+      "c-one",
+      DAY,
+    );
+    expect(v.instruments.find((i) => i.instrument === "ES")!.levels.map((l) => l.label)).toEqual(["Today", "Swing low"]);
+    expect(v.instruments.find((i) => i.instrument === "NQ")!.levels.map((l) => l.label)).toEqual(["NQ shelf"]);
   });
 
   it("never merges two levels of one post: a box and the levels inside it all stay", () => {

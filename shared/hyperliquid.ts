@@ -774,6 +774,8 @@ export interface HlOpenOrder {
   reduceOnly: boolean;
   isPositionTpsl: boolean;
   timestamp: number;
+  /** The stop and take-profit placed with an entry order, resting with it until it fills. */
+  children?: HlOpenOrder[];
 }
 
 export function parseFrontendOpenOrders(json: unknown): HlOpenOrder[] {
@@ -797,7 +799,51 @@ export function parseFrontendOpenOrders(json: unknown): HlOpenOrder[] {
       reduceOnly: o.reduceOnly === true,
       isPositionTpsl: o.isPositionTpsl === true,
       timestamp: ts,
+      ...(Array.isArray(o.children) && o.children.length ? { children: parseFrontendOpenOrders(o.children) } : {}),
     });
   }
   return out.sort((a, b) => a.timestamp - b.timestamp);
 }
+
+
+/** An entry order resting on the book: a limit (or a stop entry) that opens a position, not one that closes it. */
+export interface HlPendingEntry {
+  coin: string;
+  oid: number;
+  side: "long" | "short";
+  price: number;
+  size: number;
+  stop: number | null;
+  targets: number[];
+  placedAt: number;
+  /** "limit", or "stop" for an entry that triggers. */
+  kind: "limit" | "stop";
+}
+/**
+ * The resting orders that would open a trade: not reduce-only, not a stop or target on a position,
+ * and on a coin where nothing is held (an order beside a position adds to it or closes it, and that
+ * position's trade already follows it). The stop and targets are those placed with the order.
+ */
+export function hlPendingEntries(orders: HlOpenOrder[], held: Pick<HlPosition, "coin" | "szi">[]): HlPendingEntry[] {
+  const out: HlPendingEntry[] = [];
+  for (const o of orders) {
+    if (o.reduceOnly || o.isPositionTpsl) continue;
+    if (held.some((p) => p.coin === o.coin && p.szi !== 0)) continue;
+    const type = o.orderType.toLowerCase();
+    if (type.includes("take profit")) continue;
+    const price = o.isTrigger ? (o.triggerPx ?? o.limitPx) : o.limitPx;
+    if (price == null || !(price > 0) || !(o.sz > 0)) continue;
+    const kids = o.children ?? [];
+    const stop = kids.find((c) => c.isTrigger && c.orderType.toLowerCase().includes("stop"))?.triggerPx ?? null;
+    const long = o.side === "B";
+    const targets = kids
+      .filter((c) => c.orderType.toLowerCase().includes("take profit") || (!c.isTrigger && c.reduceOnly))
+      .map((c) => (c.isTrigger ? c.triggerPx : c.limitPx))
+      .filter((x): x is number => x != null && x > 0)
+      .sort((a, b) => (long ? a - b : b - a));
+    out.push({ coin: o.coin, oid: o.oid, side: long ? "long" : "short", price, size: o.sz, stop, targets, placedAt: o.timestamp, kind: o.isTrigger ? "stop" : "limit" });
+  }
+  return out;
+}
+/** What a pending trade is remembered by: the account and the venue's order id. */
+export const hlPendingKey = (account: string, oid: number): string => `hl-order:${account}:${oid}`;

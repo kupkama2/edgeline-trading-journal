@@ -22,7 +22,7 @@
  */
 import { entryTypeOf, type EntryType } from "@shared/entry-type";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
-import { splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPosition, type HlTrade } from "@shared/hyperliquid";
+import { hlPendingEntries, hlPendingKey, splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPendingEntry, type HlPosition, type HlTrade } from "@shared/hyperliquid";
 import { formatPricePair } from "@shared/price-pair";
 import { addNote, cutAtVenueFlat, formatTerminalRef, parseTerminalRef, partialNote, stopIsRisk, type Brackets, type TerminalMove, type TerminalRef, type VenueSnapshot } from "@shared/terminal";
 import { USD_COMMISSION, type BinanceUserTrade } from "@shared/binance-account";
@@ -816,6 +816,10 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
   const orders = [...mainOrders, ...perBook.flatMap((b) => b.o)];
   const mids: Record<string, number> = Object.assign({}, mainMids, ...perBook.map((b) => b.m));
 
+  // Entry orders resting on the book, written as trades waiting for a fill (see `syncPending` below).
+  const waiting = await s.listPendingByExternal(`hl-order:${acct.name}:`);
+  const converted = new Set<number>();
+
   for (const p of held) {
     const long = p.szi > 0;
     const side: "LONG" | "SHORT" = long ? "LONG" : "SHORT";
@@ -836,10 +840,18 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
       brackets,
       paper: false,
     };
-    const made = await trackPosition(s, opening, Math.abs(p.szi));
+    // A limit that was waiting here filled: that trade turns open, rather than a second one being written.
+    const filled = waiting.find(
+      (w) => !converted.has(w.id) && (opening.entryOrderId != null ? w.externalId === hlPendingKey(acct.name, opening.entryOrderId) : w.symbol === opening.journalSymbol && w.direction === (long ? "long" : "short") && (w.pricePair ?? null) === (opening.pricePair ?? null)),
+    );
+    const made = filled ? await fillPending(s, filled, opening) : await trackPosition(s, opening, Math.abs(p.szi));
+    if (filled) converted.add(filled.id);
     out.opened.push(made.id);
     tracked.push({ t: made, ref: refOf(made) });
   }
+
+  // A book that could not be read says nothing about its orders: the waiting trades are left as they are this pass.
+  if (!unread.size) await syncPending(s, acct.name, hlPendingEntries(orders, held), waiting.filter((w) => !converted.has(w.id)), fills);
 
   /*
    * Where each tracked trade sits on its coin's timeline, as read this pass:
@@ -961,4 +973,72 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
     await setTrackedThrough(acct.id, new Date(now).toISOString());
   }
   return out;
+}
+
+
+/* ----------------------------- resting entries ----------------------------- */
+
+/**
+ * A limit placed on the venue is a trade waiting for a fill from the moment it rests: it counts towards the
+ * risk on the table and the number of trades on. Written once per order (by its id), kept in step when the
+ * order is moved, cancelled when it leaves the book unfilled. A fill turns it open (`fillPending`).
+ */
+async function syncPending(s: DatabaseStorage, account: string, entries: HlPendingEntry[], waiting: TradeWithTags[], fills: HlFill[]): Promise<void> {
+  const resting = new Set<string>();
+  for (const e of entries) {
+    const key = hlPendingKey(account, e.oid);
+    resting.add(key);
+    const { journalSymbol, pricePair } = hlNames(e.coin);
+    const levels = {
+      size: e.size,
+      entryPrice: e.price,
+      initialStop: e.stop,
+      initialTarget: e.targets[0] ?? null,
+      extraTargets: e.targets.length > 1 ? JSON.stringify(e.targets.slice(1)) : null,
+      riskAmount: e.stop != null ? Math.abs(e.price - e.stop) * e.size : null,
+    };
+    const have = waiting.find((w) => w.externalId === key);
+    if (!have) {
+      await s.createTrade({
+        symbol: journalSymbol,
+        pricePair,
+        direction: e.side,
+        sizeUnit: "base",
+        pointValue: 1,
+        ...levels,
+        entryTime: new Date(e.placedAt).toISOString(),
+        status: "pending",
+        account,
+        externalId: key,
+        entryType: e.kind === "limit" ? "limit" : null,
+        paper: false,
+      } as any);
+      continue;
+    }
+    const moved = (Object.keys(levels) as (keyof typeof levels)[]).some((k) => (have as any)[k] !== levels[k]);
+    if (moved) await s.updateTrade(have.id, levels as any);
+  }
+  for (const w of waiting) {
+    if (resting.has(w.externalId ?? "")) continue;
+    const oid = Number((w.externalId ?? "").split(":").pop());
+    // Filled and closed between two passes: the round trip is written from the fills, so this one goes.
+    if (fills.some((f) => f.oid === oid)) await s.deleteTrade(w.id);
+    else await s.updateTrade(w.id, { status: "cancelled" } as any);
+  }
+}
+
+/** A waiting trade whose order filled: open from the fill, then followed like any tracked position. */
+async function fillPending(s: DatabaseStorage, w: TradeWithTags, o: Opening): Promise<TradeWithTags> {
+  const stop = w.initialStop ?? null;
+  const opened =
+    (await s.updateTrade(w.id, {
+      status: "open",
+      entryPrice: o.entryPrice,
+      size: o.size,
+      entryTime: new Date(o.entryTime).toISOString(),
+      externalId: o.externalId,
+      ...(o.entryType ? { entryType: o.entryType } : {}),
+      riskAmount: stop != null ? Math.abs(o.entryPrice - stop) * o.size : w.riskAmount,
+    } as any)) ?? w;
+  return adoptExisting(s, opened, o);
 }
