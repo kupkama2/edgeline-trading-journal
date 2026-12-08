@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { CARRY_DAYS, INST_NAME, allLevels, board, consensus, dayDiff, fmtCallPrice, isUntracked, lastPrice, levelOutcome, sortInstruments, type BoardRow, type CallCtx, type Consensus } from "@shared/call-sheet-view";
+import { CARRY_DAYS, INST_NAME, coachName, allLevels, board, consensus, dayDiff, fmtCallPrice, isUntracked, lastPrice, levelOutcome, sortInstruments, type BoardRow, type CallCtx, type Consensus } from "@shared/call-sheet-view";
 import { SYMBOL_GROUPS, consensusShort, defaultCoach, rowsFor, symbolGroup, symbolLadder } from "@shared/call-sheet-desk";
 import type { CallSheet, CallVideo } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
-import { BiasBadge, CARD, CHIP, CallLink, CoachTag, LABEL, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
 import { OlderToggle, TradeBrief, type CallPage } from "./chrome";
 
 export interface SectionProps {
@@ -201,6 +201,9 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h2 className="text-base font-semibold">{INST_NAME[k] ?? k}</h2>
           <span className={`text-xs font-medium ${CONS_TONE(cons)}`}>{cons.txt}</span>
+          <span className="ml-auto">
+            <CopyForTv ctx={ctx} symbol={k} levels={ladder.levels} trades={trades.filter((t) => !pick || t.source === pick)} title={pick ? coachName(ctx, pick) : "all coaches"} />
+          </span>
         </div>
         {ladder.sources.length > 1 && (
           <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Show levels from">

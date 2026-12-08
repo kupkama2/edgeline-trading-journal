@@ -4,6 +4,7 @@ import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
 import { livePnl } from "@shared/call-sheet-trades";
+import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import type { ChartLevel, ChartMark } from "./call-chart";
 
@@ -21,6 +22,46 @@ export const CARD = "rounded-lg border border-[#2a2e39] bg-[#131722] p-3 sm:p-4"
 export const MINI = "rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground";
 export const CHIP = "rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary aria-pressed:border-primary aria-pressed:bg-secondary aria-pressed:text-foreground";
 export const LABEL = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
+
+/** The old copy path, for a page opened on a LAN address where the async clipboard is not offered. */
+function copyText(text: string): Promise<boolean> {
+  const old = (): boolean => {
+    try {
+      const el = document.createElement("textarea");
+      el.value = text;
+      el.style.position = "fixed";
+      el.style.opacity = "0";
+      document.body.appendChild(el);
+      el.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(el);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+  return navigator.clipboard?.writeText ? navigator.clipboard.writeText(text).then(() => true, old) : Promise.resolve(old());
+}
+
+/**
+ * Copies the levels on this chart (and the coaches' open and waiting trades) in the paste format of the
+ * "Edgeline levels" TradingView indicator: paste it into the indicator's text box and it draws them.
+ */
+export function CopyForTv({ ctx, symbol, levels, trades, title }: { ctx: CallCtx; symbol: string; levels: BoardLevel[]; trades?: CoachTrade[]; title?: string }) {
+  const [said, setSaid] = useState<string | null>(null);
+  const p = tvPaste({ symbol, levels, trades, title, tagOf: (s) => coachShort(ctx, s) });
+  if (!p.levels && !p.trades) return null;
+  const copy = () =>
+    copyText(p.text).then((ok) => {
+      setSaid(!ok ? "Copy failed" : p.text.length > TV_SOFT_LIMIT ? `Copied ${p.levels} · long, pick one coach` : `Copied ${p.levels + p.trades}`);
+      window.setTimeout(() => setSaid(null), 2500);
+    });
+  return (
+    <button type="button" className={MINI} onClick={copy} title="Paste into the Edgeline levels indicator on TradingView" data-testid={`button-copy-tv-${symbol}`}>
+      {said ?? "Copy for TradingView"}
+    </button>
+  );
+}
 
 export function CoachTag({ ctx, id, short }: { ctx: CallCtx; id: string; short?: boolean }) {
   return (

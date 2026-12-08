@@ -7,7 +7,7 @@ import { livePnl } from "@shared/call-sheet-trades";
 import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
-import { BiasBadge, LABEL, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 
@@ -143,7 +143,7 @@ function TradeRow({ ctx, t, isNew, go }: { ctx: CallCtx; t: CoachTrade; isNew: b
 }
 
 /** Everything the coach said on one symbol: bias, the trades he is looking for, his levels on the chart, then the context. */
-function InstrumentCard({ ctx, inst, id, day, isNew, go }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; go: SectionProps["go"] }) {
+function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; trades: CoachTrade[]; go: SectionProps["go"] }) {
   const k = inst.instrument;
   const cd = ctx.candles[k];
   const last = lastPrice(ctx.candles, k);
@@ -187,6 +187,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, go }: { ctx: CallCtx; inst:
         )}
         {isNew && <NewDot />}
         <span className="ml-auto text-[11px] text-muted-foreground">{inst.date ? `${old ? "from " : ""}${whenText(inst.at, inst.date)}` : "no post lately"}</span>
+        <CopyForTv ctx={ctx} symbol={k} levels={priced} trades={trades} title={coachName(ctx, id)} />
       </div>
       {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
       {(parts.plan.length > 0 || ideas.length > 0) && (
@@ -355,7 +356,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
           </section>
         )}
         {view.instruments.map((inst) => (
-          <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={cur} day={day} isNew={marks.current.instruments.has(inst.instrument)} go={go} />
+          <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={cur} day={day} isNew={marks.current.instruments.has(inst.instrument)} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} />
         ))}
         {!view.instruments.length && !trades.length && <p className="text-sm text-muted-foreground">No call or trade in the last {CARRY_DAYS} days.</p>}
         <Timeline list={view.timeline} />
