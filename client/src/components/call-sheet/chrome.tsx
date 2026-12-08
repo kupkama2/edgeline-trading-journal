@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, Eye, EyeOff } from "lucide-react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
@@ -405,11 +406,29 @@ export function NearBar({ sheet, go }: { sheet: CallSheet; go: Go }) {
 /** Every running coach trade and how it stands, folded away until wanted. */
 /** Up to this many running trades are shown with their charts. */
 const CHART_MAX = 5;
+const MARKETS = ["crypto", "index", "stock", "commodity", "fx"] as const;
+const MARKET_GROUP: Record<(typeof MARKETS)[number], string> = { crypto: "Crypto", index: "Indexes", stock: "Stocks", commodity: "Commodities", fx: "FX" };
+// Folded groups, kept per device; "hidden" is folded until opened once.
+const FOLD_KEY = "edgeline.calls.running-folded";
+const readFolded = (): ReadonlySet<string> => {
+  try {
+    const raw = localStorage.getItem(FOLD_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : ["hidden"]);
+  } catch {
+    return new Set(["hidden"]);
+  }
+};
+const writeFolded = (f: ReadonlySet<string>) => {
+  try {
+    localStorage.setItem(FOLD_KEY, JSON.stringify(Array.from(f)));
+  } catch {
+    /* not kept */
+  }
+};
 
 export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
   const { ctx } = sheet;
   const run = useMemo(() => runningTrades(ctx), [ctx]);
-  const [all, setAll] = useState(false);
   const open = (t: CoachTrade) => go("traders", `trade:${t.id}`);
   // One line a trade: who, what, which way, and where it stands in R. Everything else is on the trade's page.
   // Same coach side by side, in the order the list already ranks them.
@@ -421,8 +440,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   }, [run]);
   // A few trades get their chart each; many become a grid of small tiles.
   const charts = live.length <= CHART_MAX;
-  const CAP = 18;
-  const shown = charts || all ? live : live.slice(0, CAP);
+  const shown = live;
   const figure = (t: CoachTrade) => {
     const p = livePnl(t, ctx.candles);
     if (!p) return { txt: "–", cls: "text-muted-foreground" };
@@ -475,14 +493,65 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       </span>
     );
   };
-  // Trades, swings and long-term holdings apart: they are read differently.
-  const groups = HORIZONS.map((h) => [h, shown.filter((t) => tradeHorizon(t) === h)] as const).filter(([, l]) => l.length);
-  const tile = (t: CoachTrade) => (
-    <button key={t.id} type="button" onClick={() => open(t)} className="flex min-w-0 flex-col gap-2.5 rounded-md border border-border/60 px-3 pb-3 pt-2 text-left hover:border-border hover:bg-secondary/50" data-testid={`row-running-${t.id}`}>
-      {head(t)}
-      {bar(t)}
+  // Grouped by market, each group folding on its own (remembered on this device); a holding reads in percent.
+  const marketOfT = (t: CoachTrade) => marketOf(t.instrument, ctx.candles[t.instrument]?.src);
+  const groups = MARKETS.map((m) => [m, shown.filter((t) => marketOfT(t) === m)] as const).filter(([, l]) => l.length);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(readFolded);
+  const fold = (key: string) =>
+    setFolded((f) => {
+      const next = new Set(f);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      writeFolded(next);
+      return next;
+    });
+  const netOf = (list: CoachTrade[]) => {
+    const rs = list.map((t) => (tradeHorizon(t) === "hold" ? null : livePnl(t, ctx.candles)?.R)).filter((r): r is number => typeof r === "number");
+    return rs.length ? rs.reduce((a, r) => a + r, 0) : null;
+  };
+  const groupHead = (key: string, title: string, count: number, net: number | null) => (
+    <button type="button" onClick={() => fold(key)} aria-expanded={!folded.has(key)} className={`${LABEL} mt-3 flex w-full items-center gap-1.5 text-left hover:text-foreground`} data-testid={`running-fold-${key}`}>
+      <ChevronRight className={`h-3 w-3 transition-transform ${folded.has(key) ? "" : "rotate-90"}`} />
+      {title} <span className="font-normal tabular-nums">{count}</span>
+      {net != null && <span className={`font-normal tabular-nums ${net >= 0 ? "text-gain" : "text-loss"}`}>{fmtR(net)}</span>}
     </button>
   );
+  /** One line: side, symbol, whose, a slim bar, the figure. Hovering shows the control to hide it from this list. */
+  const row = (t: CoachTrade, hidden = false) => {
+    const f = figure(t);
+    const h = tradeHorizon(t);
+    const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
+    return (
+      <div key={t.id} className={`group relative flex min-w-0 items-center rounded-md hover:bg-secondary/50 ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
+        <button type="button" onClick={() => open(t)} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
+          <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
+            {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}
+          </span>
+          <span className="flex min-w-0 items-center gap-1">
+            {page.newTrades.has(t.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="New" />}
+            <b className="truncate text-sm tracking-tight">{t.instrument}</b>
+            {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
+          </span>
+          <span className="truncate text-[11px] text-muted-foreground">
+            {coachName(ctx, t.source)}
+            {h !== "trade" && <span className="ml-1 opacity-70">{h === "swing" ? "swing" : "hold"}</span>}
+          </span>
+          <span className="min-w-0">{bar(t)}</span>
+          <span className={`text-right text-sm font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void setUntracked(ctx, "trades", t.id, !hidden).catch(() => undefined)}
+          className="absolute right-0 top-1/2 hidden -translate-y-1/2 translate-x-full rounded p-1 text-muted-foreground hover:text-foreground group-hover:block"
+          title={hidden ? "Show it in the list again" : "Hide it from this list (it is still tracked on its page)"}
+          aria-label={hidden ? "Unhide" : "Hide"}
+          data-testid={`button-running-hide-${t.id}`}
+        >
+          {hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+    );
+  };
   const card = (t: CoachTrade) => {
     const k = t.instrument || "";
     const lines = (
@@ -520,20 +589,18 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       </div>
       {live.length + run.thin.length ? (
         <>
-          {groups.map(([h, list]) => (
-            <div key={h} className="mt-2" data-testid={`running-${h}`}>
-              {groups.length > 1 && (
-                <p className={`${LABEL} mb-1.5 mt-3 flex items-baseline gap-2`}>
-                  {HORIZON_WORD[h]} <span className="font-normal tabular-nums text-muted-foreground">{list.length}</span>
-                </p>
-              )}
-              <div className={`grid gap-2 ${charts ? "gap-3 lg:grid-cols-2 2xl:grid-cols-3" : "sm:grid-cols-2 xl:grid-cols-3"}`}>{list.map(charts ? card : tile)}</div>
+          {groups.map(([m, list]) => (
+            <div key={m} data-testid={`running-${m}`}>
+              {groupHead(m, MARKET_GROUP[m], list.length, netOf(list))}
+              {!folded.has(m) && (charts ? <div className="mt-1.5 grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.map(card)}</div> : <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2">{list.map((t) => row(t))}</div>)}
             </div>
           ))}
-          {!charts && live.length > CAP && (
-            <button type="button" className={`${MINI} mt-2`} onClick={() => setAll(!all)}>
-              {all ? "Fewer" : `${live.length - CAP} more`}
-            </button>
+          {run.hidden.length > 0 && (
+            <div data-testid="running-hidden">
+              {/* Folded until opened: hidden trades are out of the way, not gone. */}
+              {groupHead("hidden", "Hidden", run.hidden.length, null)}
+              {!folded.has("hidden") && <div className="mt-1 grid gap-x-8 pr-5 lg:grid-cols-2">{run.hidden.map((t) => row(t, true))}</div>}
+            </div>
           )}
           {run.thin.length > 0 && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pt-2 text-xs text-muted-foreground">
