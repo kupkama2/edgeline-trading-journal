@@ -49,7 +49,7 @@ import { noteFields } from "@shared/notes";
 import { collapseToInstrument } from "@shared/binance";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or } from "drizzle-orm";
+import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or, like } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { notify } from "./events";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -1984,6 +1984,7 @@ export interface IStorage {
   deleteChapter(id: number): Promise<void>;
   /** The trade a venue wrote, by the id the venue gave it. */
   tradeByExternalId(externalId: string): Promise<TradeWithTags | undefined>;
+  listPendingByExternal(prefix: string): Promise<TradeWithTags[]>;
 
   listTradeImages(tradeId: number): Promise<TradeImage[]>;
   /** A trade's screenshots without their bytes: what the gallery lists before it loads each one. */
@@ -2639,6 +2640,11 @@ export class DatabaseStorage implements IStorage {
       .where(this.owns(terminalLog))
       .orderBy(desc(terminalLog.id))
       .limit(limit);
+  }
+
+  /** Trades waiting for a fill whose venue id starts with `prefix`: the resting orders an account's tracker wrote. */
+  async listPendingByExternal(prefix: string): Promise<TradeWithTags[]> {
+    return this.tradesWhere(and(this.owns(trades), eq(trades.status, "pending"), like(trades.externalId, `${prefix.replace(/[%_\\]/g, "\\$&")}%`)));
   }
 
   async tradeByExternalId(externalId: string): Promise<TradeWithTags | undefined> {

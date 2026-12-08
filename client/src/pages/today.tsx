@@ -15,7 +15,7 @@ import type { SessionResponse } from "@/components/login-gate";
 import type { CalendarEvent } from "@shared/calendar";
 import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
-import { fmtR } from "@shared/metrics";
+import { fmtAmount, fmtR } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, type OpenLine, type Tally } from "@shared/today";
 
 // The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
@@ -37,6 +37,7 @@ const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-di
 const tone = (r: number | null | undefined) => (r == null || r === 0 ? "text-muted-foreground" : r > 0 ? "text-gain" : "text-loss");
 /** A size of risk, not a result: no sign. */
 const risk = (r: number) => `${r.toFixed(1)}R`;
+const usd = (n: number) => fmtAmount(n, 0);
 /** A closed trade's day: today, a weekday within the week, a date before that. */
 const closedOn = (iso: string, now: number) => {
   const at = new Date(iso).getTime();
@@ -262,6 +263,7 @@ export default function TodayPage() {
           {b && b.open.length > 0 && (
             <span className="font-mono text-xs">
               open <span className={tone(b.openR)}>{b.openR == null ? "no live price" : fmtR(b.openR, 1)}</span> · booked <span className={tone(b.bookedR)}>{fmtR(b.bookedR, 1)}</span> · at risk <span className="text-amber-500">{risk(b.atRiskR)}</span>
+              {b.atRiskDollars > 0 && <span className="text-muted-foreground"> ({usd(b.atRiskDollars)})</span>}
               {b.unpriced > 0 && <span className="text-amber-500"> · {b.unpriced} with no stop</span>}
             </span>
           )}
@@ -270,7 +272,7 @@ export default function TodayPage() {
         {isError && !trades && <p className="py-3 text-xs text-amber-500">The journal could not be read just now.</p>}
         {b && b.open.length === 0 && (
           <p className="py-3 text-sm text-muted-foreground">
-            Nothing open{b.pending ? `, ${b.pending} ${b.pending === 1 ? "order" : "orders"} waiting for a fill` : ""}.{" "}
+            Nothing open.{" "}
             <Link href="/trade/new" className="text-sky-400 underline-offset-2 hover:underline">
               Log a trade
             </Link>
@@ -304,10 +306,32 @@ export default function TodayPage() {
             ))}
           </div>
         )}
-        {b && b.open.length > 0 && b.pending > 0 && (
-          <p className="text-[12px] text-muted-foreground">
-            {b.pending} {b.pending === 1 ? "order" : "orders"} waiting for a fill.
-          </p>
+        {/* Limits resting on the venue: what would be on if they all filled. One line each; the trade opens on a click. */}
+        {b && b.waiting.trades > 0 && (
+          <div className="space-y-1 pt-1" data-testid="today-waiting">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Waiting for a fill · {b.waiting.trades}</span>
+              <span className="font-mono text-xs">
+                +<span className="text-amber-500">{risk(b.waiting.r)}</span> {b.waiting.dollars > 0 && <span className="text-muted-foreground">({usd(b.waiting.dollars)})</span>} if all fill
+                {b.waiting.unpriced > 0 && <span className="text-amber-500"> · {b.waiting.unpriced} with no stop</span>}
+              </span>
+            </div>
+            {(trades ?? [])
+              .filter((t) => t.status === "pending")
+              .sort((a, x) => String(x.entryTime).localeCompare(String(a.entryTime)))
+              .map((t) => {
+                const r = t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * (t.size ?? 0) * (t.pointValue ?? 1) : null;
+                return (
+                  <button key={t.id} type="button" onClick={() => navigate(`/trade/${t.id}`)} className="flex w-full items-center gap-3 rounded-md border border-border px-3 py-1.5 text-left text-sm hover:bg-secondary/50" data-testid={`today-waiting-${t.id}`}>
+                    <span className={`h-4 w-0.5 shrink-0 rounded ${t.direction === "short" ? "bg-loss" : "bg-gain"}`} aria-hidden />
+                    <span className="w-24 truncate font-semibold">{t.symbol}</span>
+                    <span className="w-12 text-[11px] text-muted-foreground">{t.direction}</span>
+                    <span className="font-mono text-xs tabular-nums">{t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}</span>
+                    <span className={`ml-auto font-mono text-xs tabular-nums ${r ? "" : "text-amber-500"}`}>{r ? usd(r) : "no stop"}</span>
+                  </button>
+                );
+              })}
+          </div>
         )}
       </Card>
 

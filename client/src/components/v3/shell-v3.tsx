@@ -112,6 +112,12 @@ export function StripFigures() {
       <span>
         <span className="text-muted-foreground">risk on</span> {b.open.length ? `${b.atRiskR.toFixed(1)}R` : "none"}
         {b.unpriced > 0 && <span className="text-amber-500"> +{b.unpriced} no stop</span>}
+        {b.waiting.trades > 0 && (
+          <span className="text-muted-foreground" title={`${b.waiting.trades} waiting for a fill: ${b.waiting.r.toFixed(1)}R more if all fill`}>
+            {" "}
+            +{b.waiting.r.toFixed(1)}R waiting
+          </span>
+        )}
       </span>
       <span>
         <span className="text-muted-foreground">today</span> <span className={b.today.trades === 0 ? "text-muted-foreground" : b.today.r >= 0 ? "text-gain" : "text-loss"}>{b.today.trades === 0 ? "no trades" : fmtR(b.today.r, 1)}</span>

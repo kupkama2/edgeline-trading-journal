@@ -8,7 +8,7 @@
 import type { Trade, TradeFill } from "./schema";
 import { computeMetrics, isSettled } from "./metrics";
 import { bookedSoFar } from "./fills";
-import { initialRiskOnTrade, openRisk } from "./exposure";
+import { initialRiskOnTrade, openRisk, restingRisk, type RestingRisk } from "./exposure";
 import { standingOf } from "./marks";
 
 type T = Trade & { fills?: TradeFill[] };
@@ -39,7 +39,11 @@ export interface TodayBoard {
   bookedR: number;
   /** What every working stop hit at once would cost, in R, and how many open trades have no stop. */
   atRiskR: number;
+  /** The same in dollars. */
+  atRiskDollars: number;
   unpriced: number;
+  /** Orders waiting for a fill, and what they would add if all filled. */
+  waiting: RestingRisk;
   today: Tally;
   week: Tally;
   month: Tally;
@@ -112,7 +116,9 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number }>
     openR: open.some((t) => t.openR != null) ? openR : null,
     bookedR,
     atRiskR: risk.r,
+    atRiskDollars: risk.dollars,
     unpriced: risk.unpriced,
+    waiting: restingRisk(trades),
     today: tally(startOfDay(now)),
     week: tally(startOfWeek(now)),
     month: tally(startOfMonth(now)),
