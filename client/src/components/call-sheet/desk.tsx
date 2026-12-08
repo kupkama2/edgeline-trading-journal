@@ -5,7 +5,7 @@ import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSym
 import { signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel } from "./call-chart";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { NearBar, NewsCard, RunningTrades, type CallPage } from "./chrome";
 import { sortedVideos, videoStatus, type VideoDoc } from "@shared/call-sheet-stats";
 
@@ -192,6 +192,7 @@ function Daily({ ctx, day, ids, go }: { ctx: CallCtx; day: string; ids: string[]
                     All coaches on {k} →
                   </button>
                   <TradingViewLink k={k} src={ctx.candles[k]?.src} />
+                  <CopyForTv ctx={ctx} symbol={k} levels={p.levels} title={coachName(ctx, p.src)} />
                   <CallLink link={p.call.link} format={p.call.format} />
                 </div>
               </div>
