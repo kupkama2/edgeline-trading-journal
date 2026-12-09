@@ -46,6 +46,9 @@ export interface Mark {
   perp?: string;
   /** Priced by the browser from the perp's own book rather than by the server. */
   fromBrowser?: boolean;
+  /** An open trade's highest and lowest price since its entry, from the venue's candles: how far it went each way. */
+  hi?: number;
+  lo?: number;
 }
 
 /**

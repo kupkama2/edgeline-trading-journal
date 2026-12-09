@@ -66,6 +66,10 @@ function StandingBar({ t }: { t: OpenLine }) {
     <span className="block" aria-hidden>
       <span className="relative block h-2 rounded-full bg-secondary">
         {bar.entry != null && <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
+        {/* How far it went since the entry: a faint band from the worst to the best, a thin tick at each end. */}
+        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
+        {bar.worst != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-loss" style={{ left: pct(bar.worst) }} title={t.worstR != null ? `Worst ${fmtR(t.worstR, 1)}` : undefined} data-testid={`today-worst-${t.id}`} />}
+        {bar.best != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-gain" style={{ left: pct(bar.best) }} title={t.bestR != null ? `Best ${fmtR(t.bestR, 1)}` : undefined} data-testid={`today-best-${t.id}`} />}
         {bar.entry != null && <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />}
         <span className={`absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm ${(t.openR ?? 0) >= 0 ? "bg-gain" : "bg-loss"}`} style={{ left: pct(bar.price) }} />
         <span className="absolute -top-1 right-0 h-4 w-0.5 bg-gain" />
