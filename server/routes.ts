@@ -205,6 +205,14 @@ function costly(req: { userId?: number }, res: any): boolean {
  */
 const STALE_MARK_WINDOW_MS = 5 * 24 * 60 * 60 * 1000;
 const MAX_STALE_MARKS = 8;
+/** Open trades whose high and low since entry are read per call (cached per bar). */
+const MAX_EXCURSION_READS = 12;
+/**
+ * Each trade's high and low since entry, held for a few minutes — a failed read too — because the journal asks for
+ * marks every minute and a window of candles per trade is far dearer than one quote for everything.
+ */
+const EXCURSION_TTL_MS = 5 * 60 * 1000;
+const excursionHeld = new Map<string, { at: number; hi: number | null; lo: number | null }>();
 
 /**
  * The last close each stranded pair could be read at, held for a few minutes.
@@ -1193,6 +1201,8 @@ export async function registerRoutes(
         book: "perp" | "spot";
         stale?: boolean;
         perp?: string;
+        hi?: number;
+        lo?: number;
       }
     > = {};
 
@@ -1338,6 +1348,40 @@ export async function registerRoutes(
       if (m && (m.book !== "perp" || m.stale)) m.perp = sym;
     }
 
+    /*
+     * How far each open trade has gone either way since its entry: the high and low of the venue's candles from
+     * the entry to now, with the live price in. Bars as fine as the trade's age allows; the reads are cached.
+     */
+    await Promise.all(
+      wanted
+        // A trade priced from an old close is on a venue that would not quote it: not one to ask for history.
+        .filter((w) => w.pair && w.t.status === "open" && w.t.entryTime && out[w.t.id] && !out[w.t.id].stale)
+        .slice(0, MAX_EXCURSION_READS)
+        .map(async ({ t, pair }) => {
+          const from = new Date(t.entryTime as unknown as string).getTime();
+          if (!Number.isFinite(from) || from >= at) return;
+          const key = `${t.id}:${from}:${pair!.venue}:${pair!.symbol}`;
+          let held = excursionHeld.get(key);
+          if (!held || at - held.at >= EXCURSION_TTL_MS) {
+            const age = at - from;
+            const interval = age <= 2 * 86_400_000 ? "15m" : age <= 30 * 86_400_000 ? "1h" : "4h";
+            held = { at, hi: null, lo: null };
+            try {
+              const read = await readCandlesAt(pair!, interval, from, at, 1500, true);
+              const bars = read.candles.filter((c) => c.t + BAR_MS[interval] > from);
+              if (bars.length) held = { at, hi: Math.max(...bars.map((c) => c.h)), lo: Math.min(...bars.map((c) => c.l)) };
+            } catch {
+              // No history to read: the bar shows where price is, not where it went.
+            }
+            if (excursionHeld.size > 500) excursionHeld.clear();
+            excursionHeld.set(key, held);
+          }
+          const m = out[t.id];
+          if (held.hi != null) m.hi = Math.max(m.price, held.hi);
+          if (held.lo != null) m.lo = Math.min(m.price, held.lo);
+        }),
+    );
+
     res.json(out);
   });
 
@@ -1355,6 +1399,7 @@ export async function registerRoutes(
     // prices looked wrong hands back the same held prices.
     forgetRefusals();
     lastReadable.clear();
+    excursionHeld.clear();
     const [cat, hl] = await Promise.all([
       ensureCatalogue(true).catch(() => []),
       ensureHyperliquid(true).catch(() => []),
@@ -1598,6 +1643,7 @@ export async function registerRoutes(
       forgetRefusals();
       forgetCandles();
       lastReadable.clear();
+      excursionHeld.clear();
     }
     const cat = await ensureCatalogue(force).catch(() => []);
     const hl = await ensureHyperliquid(force).catch(() => []);

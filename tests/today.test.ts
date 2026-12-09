@@ -86,6 +86,20 @@ describe("where price stands between the stop and the target", () => {
     expect(bar?.price).toBeCloseTo(1.5 / 4);
     expect(bar?.entry).toBeCloseTo(1 / 4);
   });
+  it("marks how far it went each way since the entry, on the same scale", () => {
+    // Entry 100, stop 90, target 130, price 105; it went to 112 and down to 96.
+    const b = todayBoard([live({ id: 1 })], { 1: { price: 105, hi: 112, lo: 96 } }, NOW);
+    expect(b.open[0].bestR).toBeCloseTo(1.2);
+    expect(b.open[0].worstR).toBeCloseTo(-0.4);
+    const bar = standingBar(b.open[0]);
+    expect(bar?.best).toBeCloseTo(22 / 40);
+    expect(bar?.worst).toBeCloseTo(6 / 40);
+    // A short reads them the other way round; without a high and low there is nothing to mark.
+    const s = todayBoard([live({ id: 2, direction: "short", initialStop: 110, initialTarget: 70 })], { 2: { price: 95, hi: 104, lo: 88 } }, NOW);
+    expect(s.open[0].bestR).toBeCloseTo(1.2);
+    expect(s.open[0].worstR).toBeCloseTo(-0.4);
+    expect(standingBar(todayBoard([live({ id: 3 })], { 3: { price: 105 } }, NOW).open[0])?.best).toBeNull();
+  });
   it("is absent without a stop or a target, and stays on the bar when price is through either", () => {
     expect(standingBar({ openR: 0.5, toStopR: null, toTargetR: 2 })).toBeNull();
     expect(standingBar({ openR: -1.2, toStopR: -0.2, toTargetR: 4.2 })?.price).toBe(0);
