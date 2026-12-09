@@ -1349,13 +1349,15 @@ export async function registerRoutes(
     }
 
     /*
-     * How far each open trade has gone either way since its entry: the high and low of the venue's candles from
-     * the entry to now, with the live price in. Bars as fine as the trade's age allows; the reads are cached.
+     * How far each open trade has gone either way since its entry (and each waiting order since it was placed):
+     * the high and low of the venue's candles to now, with the live price in. Bars as fine as the age allows;
+     * the reads are cached.
      */
     await Promise.all(
       wanted
         // A trade priced from an old close is on a venue that would not quote it: not one to ask for history.
-        .filter((w) => w.pair && w.t.status === "open" && w.t.entryTime && out[w.t.id] && !out[w.t.id].stale)
+        // Waiting orders too, from when they were placed: how near price came to the entry, and how far it ran off.
+        .filter((w) => w.pair && (w.t.status === "open" || w.t.status === "pending") && w.t.entryTime && out[w.t.id] && !out[w.t.id].stale)
         .slice(0, MAX_EXCURSION_READS)
         .map(async ({ t, pair }) => {
           const from = new Date(t.entryTime as unknown as string).getTime();
