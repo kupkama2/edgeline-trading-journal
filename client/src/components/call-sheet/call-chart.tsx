@@ -74,8 +74,9 @@ export interface EditLine {
   bare?: boolean;
 }
 /**
- * A trade drawn as a box, from the bar it opened in to now (or its close): green from the entry to the target,
- * red from the entry to the stop.
+ * A trade drawn as a box, from the bar it opened in to where it ended (its target or stop hit, its close, or now),
+ * in the candle colours darkened: white from the entry to the target, blue from the entry to the stop. A fainter box
+ * behind it reaches the furthest price went its way: the most the trade could have made.
  */
 export interface ChartPosition {
   /** Seconds. */
@@ -85,6 +86,8 @@ export interface ChartPosition {
   entry: number;
   stop?: number | null;
   target?: number | null;
+  /** The furthest price went the trade's way, and when (seconds). */
+  best?: { price: number; at: number } | null;
 }
 export interface ChartEdit {
   lines: EditLine[];
@@ -267,7 +270,9 @@ function CallChartNow({
       let last = n - 1;
       if (pos.to != null) while (last > 0 && t[last] > pos.to) last--;
       const ts = chart.timeScale();
-      const xa = first < 0 ? null : ts.logicalToCoordinate(first as never);
+      const xf = first < 0 ? null : ts.logicalToCoordinate(first as never);
+      // From the left edge of the opening bar to the right edge of the last, so a trade over in one bar still shows.
+      const xa = xf == null ? null : xf - ts.options().barSpacing / 2;
       const xl = ts.logicalToCoordinate(last as never);
       const xb = xl == null ? null : xl + ts.options().barSpacing / 2;
       const ey = y(pos.entry);
@@ -276,15 +281,26 @@ function CallChartNow({
         const width = Math.min(W, xb) - left;
         const drag = dragRef.current;
         const at = (id: "stop" | "target") => (drag?.id === id ? drag.price : pos[id]);
-        const box = (price: number | null | undefined, rgb: string) => {
+        const box = (price: number | null | undefined, rgb: string, x0: number, w: number, fill: number, edge: string) => {
           const py = typeof price === "number" ? y(price) : null;
           if (py == null) return;
           const top = Math.max(0, Math.min(ey, py));
           const bottom = Math.min(H, Math.max(ey, py));
-          if (bottom - top >= 1 && width > 1) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${top}px;height:${bottom - top}px;background:rgba(${rgb},0.16);box-shadow:inset 0 0 0 1px rgba(${rgb},0.35)"></div>`;
+          if (bottom - top >= 1 && w > 1) html += `<div style="position:absolute;left:${x0}px;width:${w}px;top:${top}px;height:${bottom - top}px;background:rgba(${rgb},${fill});${edge}"></div>`;
         };
-        box(at("target"), "34,197,94");
-        box(at("stop"), "239,68,68");
+        // What it could have made: entry to the furthest price its way, out to when it got there.
+        if (pos.best) {
+          let bi = last;
+          while (bi < n - 1 && t[bi] < pos.best.at) bi++;
+          while (bi > 0 && t[bi] > pos.best.at) bi--;
+          const xg = ts.logicalToCoordinate(bi as never);
+          if (xg != null) {
+            const right = Math.min(W, Math.max(xb, xg + ts.options().barSpacing / 2));
+            box(pos.best.price, "178,181,190", left, right - left, 0.05, "border:1px dashed rgba(178,181,190,0.35)");
+          }
+        }
+        box(at("target"), "178,181,190", left, width, 0.14, "box-shadow:inset 0 0 0 1px rgba(178,181,190,0.4)");
+        box(at("stop"), "41,98,255", left, width, 0.2, "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)");
         if (width > 1 && ey >= 0 && ey <= H) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${ey - 0.5}px;height:1px;background:rgba(178,181,190,0.9)"></div>`;
       }
     }

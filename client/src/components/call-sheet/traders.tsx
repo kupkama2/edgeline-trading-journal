@@ -547,11 +547,20 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     return out;
     // The prices and the coach are all the lines depend on.
   }, [boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
-  // The trade as a box from where it opened to now or its close: its entry, stop and target need no lines across.
-  const position = useMemo(
-    () => (num(t.entry) && t.status !== "planned" && dir ? { from: Math.floor(t0 / 1000), to: open ? null : Math.floor(t1 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null } : null),
-    [t.entry, t.stop, t.target, t.status, dir, t0, t1, open],
-  );
+  // The trade as a box from where it opened to where it ended: the first of its target or stop being hit, its close, or now.
+  // Its entry, stop and target need no lines across. Behind it, how far price went its way: the most it could have made.
+  const position = useMemo(() => {
+    if (!num(t.entry) || t.status === "planned" || !dir) return null;
+    const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
+    return {
+      from: Math.floor(t0 / 1000),
+      to: ends.length ? Math.min(...ends) : null,
+      entry: t.entry,
+      stop: num(t.stop) ? t.stop : null,
+      target: num(t.target) ? t.target : null,
+      best: ex && ex.fav > 0 && ex.favAt ? { price: t.entry + dir * ex.fav, at: ex.favAt } : null,
+    };
+  }, [t.entry, t.stop, t.target, t.status, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt]);
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(
