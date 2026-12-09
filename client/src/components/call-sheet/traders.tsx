@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -487,8 +487,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   // Partials on the chart, at the candle they were taken in.
   const partialMarks = useMemo(() => partials.map((x, i) => ({ time: Math.floor(Date.parse(x.at) / 1000), color: upColor(), text: `${x.label || `TP${i + 1}`} ${x.pct}%`, from: "above" as const })), [partials]);
   // A dot at the minute the post went up, to see what price did after it.
-  const posted = postedAtSec(t);
-  const basicMarks = useMemo(() => [...(posted != null ? [{ time: posted, color: "#b2b5be", text: "posted" }] : []), ...partialMarks], [posted, partialMarks]);
+  const posted = postedMark(t);
+  const basicMarks = useMemo(() => [...(posted ? [posted] : []), ...partialMarks], [posted?.time, posted?.text, partialMarks]);
   const setOwn = (which: string, price: number | null) => {
     setSaveErr(null);
     saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."));

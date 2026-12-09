@@ -4,12 +4,12 @@ import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmt
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
-import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
-import CallChart from "./call-chart";
+import CallChart, { type ChartMark } from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
 
@@ -662,7 +662,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
           {head(t)}
         </button>
-        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
         {bar(t)}
       </article>
     );

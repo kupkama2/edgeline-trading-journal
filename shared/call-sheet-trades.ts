@@ -17,6 +17,16 @@ export function postedAtSec(t: CoachTrade): number | null {
   const ms = at ? Date.parse(at) : NaN;
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
+/**
+ * Where a trade's "posted" mark goes on its chart: the minute it was posted or opened, or, when neither is known
+ * (a trade read from a chart or a note), its day, said as a guess.
+ */
+export function postedMark(t: CoachTrade): { time: number; color: string; text: string } | null {
+  const at = postedAtSec(t);
+  if (at != null) return { time: at, color: "#b2b5be", text: "posted" };
+  const day = typeof t.date === "string" ? Date.parse(`${t.date}T12:00:00Z`) : NaN;
+  return Number.isFinite(day) ? { time: Math.floor(day / 1000), color: "#b2b5be", text: "posted?" } : null;
+}
 export function fmtDuration(ms: number): string {
   if (!(ms > 0)) return "–";
   const m = Math.round(ms / 6e4);

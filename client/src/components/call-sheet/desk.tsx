@@ -2,9 +2,9 @@ import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, fmtCallPrice, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSymbol, type AheadBlock } from "@shared/call-sheet-desk";
-import { signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { postedMark, signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { setUntracked, type CallSheet } from "@/lib/call-sheet";
-import CallChart, { type ChartLevel } from "./call-chart";
+import CallChart, { type ChartLevel, type ChartMark } from "./call-chart";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { NearBar, NewsCard, RunningTrades, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
@@ -64,7 +64,7 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         <SideBadge side={t.side} />
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
       </button>
-      <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+      <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
       <div className="grid grid-cols-4 gap-2 text-center text-xs">
         {(
           [
@@ -176,7 +176,7 @@ function Daily({ ctx, day, ids, go }: { ctx: CallCtx; day: string; ids: string[]
         .filter((p) => p.it.instrument === k)
         .map((p) => {
           const at = p.it.at ?? p.call.at;
-          const drawn = chartLevels(ctx, k, p.levels, { single: true, callAt: at });
+          const drawn = chartLevels(ctx, k, p.levels, { single: true, callAt: at, callDate: p.call.date });
           return (
             <div key={p.src} className={`${CARD} flex flex-col gap-3`}>
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

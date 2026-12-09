@@ -100,6 +100,17 @@ describe("a feed line reported twice", () => {
   });
 });
 
+describe("a trade's posted mark", () => {
+  it("sits at the post, else the open, else its day as a guess", async () => {
+    const { postedMark } = await import("@shared/call-sheet-trades");
+    const base = { id: "t1", source: "c-one", instrument: "AAA", status: "open", date: "2026-12-04" } as unknown as CoachTrade;
+    expect(postedMark({ ...base, postedAt: "2026-12-04T15:38:00Z" } as CoachTrade)).toMatchObject({ time: Date.parse("2026-12-04T15:38:00Z") / 1000, text: "posted" });
+    expect(postedMark({ ...base, openedAt: "2026-12-04T16:00:00Z" } as CoachTrade)).toMatchObject({ text: "posted" });
+    expect(postedMark(base)).toMatchObject({ time: Date.parse("2026-12-04T12:00:00Z") / 1000, text: "posted?" });
+    expect(postedMark({ ...base, date: undefined } as unknown as CoachTrade)).toBeNull();
+  });
+});
+
 describe("today's log", () => {
   it("keeps dismissed and seen lines, newest first, one line per thing, since the start of the day", async () => {
     const { feedKey, newsItems, todayLog } = await import("@shared/call-sheet-desk");

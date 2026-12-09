@@ -1,13 +1,13 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { ArrowUpRight, Menu, Search } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, GripVertical, Menu, Pencil, Pin, PinOff, Search, X } from "lucide-react";
 import { Logo } from "@/components/shell";
 import type { SessionResponse } from "@/components/login-gate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMarks, useTrades } from "@/lib/data";
 import { fmtMoney, fmtR } from "@shared/metrics";
 import { todayBoard } from "@shared/today";
-import { activeHref, mainPlaces, placesFor, type Place, type PlaceGroup } from "@/components/v3/nav";
+import { activeHref, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor, readNavPrefs, writeNavPrefs, type NavPrefs, type Place, type PlaceGroup } from "@/components/v3/nav";
 
 /**
  * The V3 layout: the three places the day is spent in across the top, one
@@ -128,8 +128,42 @@ export function StripFigures() {
 
 export function ShellV3({ session, strip, foot, children }: { session: SessionResponse | undefined; strip: React.ReactNode; foot: React.ReactNode; children: React.ReactNode }) {
   const [location, navigate] = useLocation();
-  const groups = useMemo(() => placesFor(session), [session]);
-  const main = useMemo(() => mainPlaces(session), [session]);
+  // How the reader arranged the two bars, kept on this device; edit mode is where they change it.
+  const [prefs, setPrefs] = useState<NavPrefs>(readNavPrefs);
+  const [editing, setEditing] = useState(false);
+  const save = (p: NavPrefs) => {
+    setPrefs(p);
+    writeNavPrefs(p);
+  };
+  const groups = useMemo(() => orderedGroups(placesFor(session), prefs), [session, prefs]);
+  const main = useMemo(() => mainPlaces(session, prefs), [session, prefs]);
+  const topHrefs = main.map((p) => p.href);
+  const setTop = (top: string[]) => save({ ...prefs, top });
+  const flatOrder = groups.flatMap((g) => g.places.map((p) => p.href));
+  /** A sidebar place moved within its group, by a step or onto another place's spot. */
+  const moveSide = (href: string, to: (i: number, n: number) => number) => {
+    const g = groups.find((x) => x.places.some((p) => p.href === href));
+    if (!g) return;
+    const i = g.places.findIndex((p) => p.href === href);
+    const next = moveItem(g.places.map((p) => p.href), i, to(i, g.places.length));
+    save({ ...prefs, order: groups.flatMap((x) => (x === g ? next : x.places.map((p) => p.href))) });
+  };
+  const drag = useRef<{ from: "top" | "side"; href: string } | null>(null);
+  const dropOnTop = (at: number) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d) return;
+    if (d.from === "top") setTop(moveItem(topHrefs, topHrefs.indexOf(d.href), at > topHrefs.indexOf(d.href) ? at - 1 : at));
+    else setTop(pinPlace(topHrefs, d.href, true, at));
+  };
+  const dropOnSide = (target: string) => {
+    const d = drag.current;
+    drag.current = null;
+    if (!d || d.from !== "side" || d.href === target) return;
+    const g = groups.find((x) => x.places.some((p) => p.href === target));
+    if (!g?.places.some((p) => p.href === d.href)) return;
+    moveSide(d.href, () => g.places.findIndex((p) => p.href === target));
+  };
   const active = activeHref(groups, location.startsWith("/trade/") ? "/journal" : location);
   const [jump, setJump] = useState(false);
   const [help, setHelp] = useState(false);
@@ -140,7 +174,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
    */
   const [hover, setHover] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const shown = hover || pinned;
+  const shown = hover || pinned || editing;
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const enter = () => {
     if (leave.current) clearTimeout(leave.current);
@@ -180,8 +214,37 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
           <Link href="/" className="mr-1 flex shrink-0 items-center px-1" data-testid="link-home" aria-label="Edgeline">
             <Logo className="h-6 w-6 text-primary" />
           </Link>
-          <nav aria-label="Main" className="flex min-w-0 items-center gap-0.5">
-            {main.map((p) => {
+          <nav aria-label="Main" className={`flex min-w-0 items-center gap-0.5 ${editing ? "flex-wrap rounded-md outline-dashed outline-1 outline-border" : ""}`} onDragOver={editing ? (e) => e.preventDefault() : undefined} onDrop={editing ? () => dropOnTop(topHrefs.length) : undefined} data-testid="v3-main">
+            {editing &&
+              main.map((p, i) => (
+                <span
+                  key={p.href}
+                  draggable
+                  onDragStart={() => (drag.current = { from: "top", href: p.href })}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.stopPropagation();
+                    dropOnTop(i);
+                  }}
+                  className="flex h-9 cursor-grab items-center gap-1 rounded-md bg-secondary/60 px-1.5 text-[13px]"
+                  data-testid={`v3-edit-top-${p.href}`}
+                >
+                  <GripVertical className="h-3.5 w-3.5 text-muted-foreground" />
+                  <p.icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{p.label}</span>
+                  <button type="button" disabled={i === 0} onClick={() => setTop(moveItem(topHrefs, i, i - 1))} className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label={`Move ${p.label} left`}>
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button type="button" disabled={i === main.length - 1} onClick={() => setTop(moveItem(topHrefs, i, i + 1))} className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label={`Move ${p.label} right`}>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                  <button type="button" onClick={() => setTop(pinPlace(topHrefs, p.href, false))} className="rounded p-0.5 text-muted-foreground hover:text-foreground" aria-label={`Take ${p.label} off the top bar`} data-testid={`v3-unpin-${p.href}`}>
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ))}
+            {editing && !main.length && <span className="px-2 text-xs text-muted-foreground">Pin pages here from the side menu</span>}
+            {!editing && main.map((p) => {
               const on = p.href === active || (p.href !== "/" && (active ?? "").startsWith(`${p.href}/`));
               return (
                 <Link
@@ -198,6 +261,11 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
               );
             })}
           </nav>
+          {editing && (
+            <button type="button" onClick={() => setEditing(false)} className="ml-2 shrink-0 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground" data-testid="v3-edit-done">
+              Done
+            </button>
+          )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5" data-testid="v3-strip-foot">
             <button type="button" onClick={() => setJump(true)} className="hidden h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/50 hover:text-foreground sm:flex" title="Jump to a page · Ctrl K" aria-label="Jump to a page" data-testid="v3-jump">
               <Search className="h-4 w-4" />
@@ -218,7 +286,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         onMouseEnter={enter}
         onMouseLeave={out}
         aria-hidden={!shown}
-        className={`fixed left-2 top-2 z-50 flex max-h-[calc(100vh-1rem)] w-[212px] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-popover/95 p-2 shadow-2xl shadow-black/40 backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${shown ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={`fixed left-2 ${editing ? "top-24 max-h-[calc(100vh-6.5rem)]" : "top-2 max-h-[calc(100vh-1rem)]"} z-50 flex w-[212px] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-popover/95 p-2 shadow-2xl shadow-black/40 backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${shown ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
         data-testid="v3-sidebar"
         data-open={shown ? "1" : "0"}
       >
@@ -229,12 +297,60 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         <nav aria-label="All pages" className="flex flex-col">
           {groups.map((g, gi) => (
             <div key={g.name} className={`flex flex-col gap-px ${gi ? "mt-1.5 border-t border-border/60 pt-1.5" : ""}`}>
-              {g.places.map((p) => (
-                <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} wide hidden={!shown} />
-              ))}
+              {g.places.map((p, i) =>
+                editing ? (
+                  <div
+                    key={p.href}
+                    draggable
+                    onDragStart={() => (drag.current = { from: "side", href: p.href })}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => dropOnSide(p.href)}
+                    className="flex h-8 cursor-grab items-center gap-1.5 rounded-md px-1.5 text-[13px] hover:bg-secondary/50"
+                    data-testid={`v3-edit-side-${p.href}`}
+                  >
+                    <GripVertical className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    <p.icon className="h-4 w-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{p.label}</span>
+                    <button type="button" disabled={i === 0} onClick={() => moveSide(p.href, (x) => x - 1)} className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label={`Move ${p.label} up`}>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    </button>
+                    <button type="button" disabled={i === g.places.length - 1} onClick={() => moveSide(p.href, (x) => x + 1)} className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30" aria-label={`Move ${p.label} down`}>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTop(pinPlace(topHrefs, p.href, !topHrefs.includes(p.href)))}
+                      aria-pressed={topHrefs.includes(p.href)}
+                      className={`rounded p-0.5 hover:text-foreground ${topHrefs.includes(p.href) ? "text-primary" : "text-muted-foreground"}`}
+                      title={topHrefs.includes(p.href) ? "On the top bar: click to take it off" : "Pin to the top bar"}
+                      data-testid={`v3-pin-${p.href}`}
+                    >
+                      {topHrefs.includes(p.href) ? <Pin className="h-3.5 w-3.5" /> : <PinOff className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                ) : (
+                  <PlaceLink key={p.href} p={p} active={!p.external && p.href === active} wide hidden={!shown} />
+                ),
+              )}
             </div>
           ))}
         </nav>
+        <div className="mt-auto flex items-center gap-1 border-t border-border/60 px-1 pt-1.5">
+          {editing ? (
+            <>
+              <button type="button" onClick={() => setEditing(false)} className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground" tabIndex={shown ? 0 : -1}>
+                Done
+              </button>
+              <button type="button" onClick={() => save({})} className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary/50 hover:text-foreground" tabIndex={shown ? 0 : -1} data-testid="v3-edit-reset">
+                Reset
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary/50 hover:text-foreground" tabIndex={shown ? 0 : -1} data-testid="v3-edit">
+              <Pencil className="h-3 w-3" /> Edit bars
+            </button>
+          )}
+        </div>
       </aside>
 
       <main className="mx-auto max-w-5xl px-3 py-5 md:px-6 md:py-6">{children}</main>
