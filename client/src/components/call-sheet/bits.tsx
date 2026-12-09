@@ -138,7 +138,7 @@ const isChartBox = (l: BoardLevel): boolean => l.chartBox === true && typeof l.p
  * several coaches each line takes its coach's colour and short name, and the
  * marks are left out: a dozen arrows on the same candles read as noise.
  */
-export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit?: boolean })[], opts: { single?: boolean; callAt?: string | null } = {}): { levels: ChartLevel[]; marks: ChartMark[] } {
+export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit?: boolean })[], opts: { single?: boolean; callAt?: string | null; callDate?: string | null } = {}): { levels: ChartLevel[]; marks: ChartMark[] } {
   const out: ChartLevel[] = [];
   const marks: ChartMark[] = [];
   const last = lastPrice(ctx.candles, k);
@@ -180,7 +180,9 @@ export function chartLevels(ctx: CallCtx, k: string, levels: (BoardLevel & { hit
     const o = levelOutcome(l, k, l.lvAt, ctx.candles);
     if (o?.touchedAt && (o.status === "held" || o.status === "broke")) marks.push({ time: o.touchedAt, color: outColor(o.status), text: o.status === "held" ? "held" : o.status === "broke" ? "broke" : "touch", from: o.side === "below" ? "above" : "below" });
   });
-  if (opts.callAt) marks.push({ time: Date.parse(opts.callAt) / 1000, color: "#b2b5be", text: "call" });
+  // When the call was posted; with only its day known, the day, said as a guess.
+  if (opts.callAt && Number.isFinite(Date.parse(opts.callAt))) marks.push({ time: Date.parse(opts.callAt) / 1000, color: "#b2b5be", text: "call" });
+  else if (opts.callDate && Number.isFinite(Date.parse(`${opts.callDate}T12:00:00Z`))) marks.push({ time: Date.parse(`${opts.callDate}T12:00:00Z`) / 1000, color: "#b2b5be", text: "call?" });
   return { levels: out, marks };
 }
 

@@ -158,7 +158,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
         ctx,
         k,
         priced.map((l) => ({ ...l, label: l.from ? `${shortLabel(l.label).slice(0, 17)} · ${weekday(l.from)}` : l.label, lvStale: l.confidence === "check" || l.inferred === true })),
-        { single: true, callAt: inst.at },
+        { single: true, callAt: inst.at, callDate: inst.date },
       ),
     [ctx, k, inst],
   );
