@@ -95,6 +95,10 @@ function WaitingBar({ bar }: { bar: ReturnType<typeof waitingStanding>["bar"] })
     <span className="block" aria-hidden>
       <span className="relative block h-2 rounded-full bg-secondary">
         <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />
+        {/* How far price went since the order was placed: a faint band, a thin tick each way. */}
+        {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
+        {bar.worst != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-loss" style={{ left: pct(bar.worst) }} />}
+        {bar.best != null && <span className="absolute -top-0.5 h-3 w-px -translate-x-1/2 bg-gain" style={{ left: pct(bar.best) }} />}
         <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />
         {bar.price != null && <span className="absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm bg-foreground/80" style={{ left: pct(bar.price) }} />}
         <span className="absolute -top-1 right-0 h-4 w-0.5 bg-gain" />
@@ -392,7 +396,7 @@ export default function TodayPage() {
             {waitingIds
               .map((id) => (trades ?? []).find((x) => x.id === id)!)
               .filter(Boolean)
-              .map((t) => ({ t, w: waitingStanding(t, marks?.[t.id]?.price), r: t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * (t.size ?? 0) * (t.pointValue ?? 1) : null }))
+              .map((t) => ({ t, w: waitingStanding(t, marks?.[t.id]?.price, marks?.[t.id]), r: t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * (t.size ?? 0) * (t.pointValue ?? 1) : null }))
               .map(({ t, w, r }) => (
                 <div key={t.id}>
                 <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>

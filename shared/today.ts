@@ -250,7 +250,8 @@ export function needsYou(v: {
 export function waitingStanding(
   t: { direction?: string | null; entryPrice: number; initialStop?: number | null; initialTarget?: number | null },
   price: number | null | undefined,
-): { away: number | null; bar: { entry: number; price: number | null } | null } {
+  range?: { hi?: number; lo?: number },
+): { away: number | null; bar: { entry: number; price: number | null; best: number | null; worst: number | null } | null } {
   const live = typeof price === "number" && price > 0 ? price : null;
   const away = live != null && t.entryPrice > 0 ? Math.abs(live - t.entryPrice) / live : null;
   const stop = t.initialStop;
@@ -260,5 +261,9 @@ export function waitingStanding(
   const span = long ? target - stop : stop - target;
   if (!(span > 0)) return { away, bar: null };
   const at = (x: number) => Math.max(0, Math.min(1, (long ? x - stop : stop - x) / span));
-  return { away, bar: { entry: at(t.entryPrice), price: live != null ? at(live) : null } };
+  // How far price went since the order was placed: toward the target (best) and toward the stop (worst).
+  const px = (x: number | undefined) => (typeof x === "number" && x > 0 ? at(x) : null);
+  const best = px(long ? range?.hi : range?.lo);
+  const worst = px(long ? range?.lo : range?.hi);
+  return { away, bar: { entry: at(t.entryPrice), price: live != null ? at(live) : null, best, worst } };
 }
