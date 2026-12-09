@@ -3,7 +3,7 @@ import { coachName, fmtCallDist, fmtCallPrice, type CallCtx, type CoachTrade } f
 import { livePnl, needsReview, ownLevelsPatch, ownOf, reviewPatch, reviewReasons, suggestStops } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, setUntracked } from "@/lib/call-sheet";
-import { CARD, CHIP, CoachTag, LABEL, MINI, NoteFold, SideBadge, fmtDay } from "./bits";
+import { CARD, CHIP, CoachTag, LABEL, LeadLine, MINI, NoteFold, SideBadge, fmtDay } from "./bits";
 
 const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const open = (t: CoachTrade) => t.status === "open" || t.status === "planned";
@@ -105,6 +105,7 @@ export default function ReviewQueue({ ctx, onOpen }: { ctx: CallCtx; onOpen: (id
               </span>
             ))}
           </div>
+          <LeadLine t={t} className="text-[13px] font-medium" />
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
             <span>
               <span className={LABEL}>Entry </span>

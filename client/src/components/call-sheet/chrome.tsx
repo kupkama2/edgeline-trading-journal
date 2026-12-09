@@ -4,7 +4,8 @@ import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmt
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
-import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { readCall } from "@shared/call-sheet-read";
+import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeLead, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
@@ -13,7 +14,7 @@ import { useUnfold } from "./unfold";
 const CoachCalls = lazy(() => import("./coaches").then((m) => ({ default: m.CoachCalls })));
 import CallChart, { type ChartMark } from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
 export type Go = (tab: TabId, arg?: string | null) => void;
@@ -291,6 +292,9 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
         Trade details {open ? "▴" : "▾"}
       </button>
       <span className="basis-full">
+        <LeadLine t={t} className="block text-[13px] font-medium" />
+      </span>
+      <span className="basis-full">
         <NoteFold text={t.note} />
       </span>
       {open && (
@@ -303,24 +307,8 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
 }
 
 /** What sits behind one feed line: the coach's notes, the trade, and a chart with only that coach's levels. */
-/**
- * A coach's notes on a symbol pulled apart for reading top down: the line that says which way he leans, the plan
- * (what he will do where), and the context (market read, options, flows, remarks) for after the chart.
- */
-export function splitPlan(plan: unknown, context: unknown): { bias: string | null; plan: string[]; context: string[]; intro: string | null } {
-  const steps = Array.isArray(plan) ? plan.map(String).filter((x) => x.trim()) : [];
-  let bias: string | null = null;
-  const out: string[] = [];
-  const ctxLines: string[] = [];
-  for (const raw of steps) {
-    const m = /^\s*([A-Za-z ]{3,24}):\s*(.+)$/.exec(raw);
-    const head = m?.[1].trim().toLowerCase() ?? "";
-    if (/^bias\b/.test(head) && !bias) bias = m![2];
-    else if (/^(context|options?|remarks?|notes?|flows?|funding|oi|open interest|sentiment|macro|news|background)\b/.test(head)) ctxLines.push(raw);
-    else out.push(raw);
-  }
-  return { bias, plan: out, context: ctxLines, intro: typeof context === "string" && context.trim() ? context : null };
-}
+/** A coach's notes on a symbol pulled apart for reading top down (see readCall). */
+export const splitPlan = readCall;
 
 /** What is new since the reader last looked: one line per coach, which opens that coach's view. */
 export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
@@ -626,7 +614,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
       <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${u.id === t.id ? "bg-secondary/60" : ""} ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
-        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
+        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} title={tradeLead(t).text} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
             {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}
           </span>

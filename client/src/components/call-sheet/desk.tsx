@@ -5,7 +5,7 @@ import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSym
 import { postedMark, signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel, type ChartMark } from "./call-chart";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen, triggerLevel } from "./bits";
 import { NearBar, NewsCard, RunningTrades, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
@@ -52,8 +52,10 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         ] as [string, unknown, string, boolean][]
       )
         .filter((x): x is [string, number, string, boolean] => isNum(x[1]))
-        .map(([title, price, color, dashed]) => ({ title, price, color, dashed, strong: !dashed })),
-    [t.entry, t.stop, t.target],
+        .map(([title, price, color, dashed]): ChartLevel => ({ title, price, color, dashed, strong: !dashed }))
+        .concat(triggerLevel(t) ?? []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [t.entry, t.stop, t.target, t.triggerPrice, t.triggerDir, t.targets],
   );
   return (
     <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
@@ -64,6 +66,7 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         <SideBadge side={t.side} />
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
       </button>
+      <LeadLine t={t} className="text-[13px] font-medium" />
       <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
       <div className="grid grid-cols-4 gap-2 text-center text-xs">
         {(
@@ -185,15 +188,11 @@ function Daily({ ctx, day, ids, go }: { ctx: CallCtx; day: string; ids: string[]
                 {p.call.date < day && <span className="text-[11px] text-muted-foreground">From {fmtDay(p.call.date)}</span>}
                 {at && <span className="text-[11px] text-muted-foreground">{fmtWhen(Date.parse(at))}</span>}
               </div>
+              <div className="flex flex-col gap-1.5">
+                <Plan context={p.it.context} plan={p.it.plan} lead={p.it.lead} />
+              </div>
               <CallChart symbol={k} candles={ctx.candles[k]} levels={drawn.levels} marks={drawn.marks} height={420} slot="daily" note={`${coachName(ctx, p.src)}'s levels only.`} testId={`call-chart-daily-${k}`} />
               <div className="flex flex-col gap-2">
-                <Plan context={p.it.context} />
-                {Array.isArray(p.it.plan) && p.it.plan.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <span className={LABEL}>Plan</span>
-                    <Plan plan={p.it.plan} />
-                  </div>
-                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" className={CHIP} onClick={() => go("symbols", k)}>
                     All coaches on {k} →
@@ -265,7 +264,7 @@ function AheadCard({ ctx, block, go }: { ctx: CallCtx; block: AheadBlock; go: Se
             {coachName(ctx, s.src)} · {biasText(s.it.bias)} · plan from {fmtDay(s.call.date)}
           </summary>
           <div className="mt-1 flex flex-col gap-1">
-            <Plan context={s.it.context} plan={s.it.plan} />
+            <Plan context={s.it.context} plan={s.it.plan} lead={s.it.lead} />
           </div>
         </details>
       ))}

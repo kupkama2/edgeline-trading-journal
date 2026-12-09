@@ -135,17 +135,7 @@ function CoachBrief({ ctx, row, videos, levels }: { ctx: CallSheet["ctx"]; row: 
         </span>
       </div>
       {typeof call.headline === "string" && call.headline && <p className="text-sm font-medium leading-snug">{call.headline}</p>}
-      {typeof it.context === "string" && it.context && <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">{it.context}</p>}
-      {plan.length > 0 && (
-        <div className="flex flex-col gap-0.5">
-          <span className={LABEL}>Plan</span>
-          <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
-            {plan.map((p, i) => (
-              <li key={i}>{p}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <Plan context={it.context} plan={plan} lead={it.lead} />
       {tldr && (
         <p className="text-xs leading-relaxed">
           <span className={`${LABEL} mr-1`}>Video</span>
@@ -275,15 +265,7 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
                     <BiasBadge bias={r.it.bias} />
                     {r.stale && <span className="text-[11px] text-muted-foreground">{fmtDay(r.call.date)}</span>}
                   </div>
-                  {ctxText && <p className="line-clamp-3 text-xs leading-relaxed">{ctxText}</p>}
-                  {(long || ctxText.length > 150) && (
-                    <details className="text-xs">
-                      <summary className="cursor-pointer text-muted-foreground">Full notes{long ? " and plan" : ""}</summary>
-                      <div className="mt-1 flex flex-col gap-1">
-                        <Plan context={r.it.context} plan={r.it.plan} />
-                      </div>
-                    </details>
-                  )}
+                  {(long || ctxText) && <Plan context={r.it.context} plan={r.it.plan} lead={r.it.lead} />}
                   <CallLink link={r.call.link} format={r.call.format} />
                 </div>
               );

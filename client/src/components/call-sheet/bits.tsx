@@ -3,8 +3,9 @@ import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
-import { livePnl } from "@shared/call-sheet-trades";
+import { livePnl, tradeLead } from "@shared/call-sheet-trades";
 import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
+import { readCall } from "@shared/call-sheet-read";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import { copyText } from "@/lib/copy-text";
 import type { ChartLevel, ChartMark } from "./call-chart";
@@ -119,6 +120,41 @@ export function NoteFold({ text, max = 110 }: { text?: unknown; max?: number }) 
       <p className="mt-1 whitespace-pre-wrap">{s}</p>
     </details>
   );
+}
+
+/* ------------------------------ a trade's one line ------------------------ */
+
+/** A trade's one line in a list: its conclusion ("Waiting for a sweep of 47.2k to go long", "Long BTC above 48,300 → 49,950"). */
+export function LeadLine({ t, className = "" }: { t: CoachTrade; className?: string }) {
+  const text = tradeLead(t).text;
+  return (
+    <span className={`min-w-0 truncate text-xs text-foreground/90 ${className}`} title={text} data-testid={`text-trade-lead-${t.id}`}>
+      {text}
+    </span>
+  );
+}
+
+/**
+ * A trade read top down, first thing on its page: the one conditional line in large type, then the stop (and what
+ * else ends the idea), the target and the reward to risk. The coach's long context comes after the chart, folded.
+ */
+export function TradeLeadCard({ t }: { t: CoachTrade }) {
+  const l = tradeLead(t);
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="trade-lead">
+      <p className={`text-base font-semibold leading-snug ${t.side === "long" ? "text-bull" : t.side === "short" ? "text-bear" : ""}`} data-testid="text-trade-lead">
+        {l.text}
+      </p>
+      {/* The stop, target and R:R are on the chart; only what a price cannot say is written here. */}
+      {l.invalidation && <p className="text-xs text-muted-foreground">Off if {l.invalidation}</p>}
+    </div>
+  );
+}
+
+/** The trigger as a line on a trade's chart, labelled with its side and target ("above → 49,950"); null when there is none. */
+export function triggerLevel(t: CoachTrade): ChartLevel | null {
+  const tr = tradeLead(t).trigger;
+  return tr ? { price: tr.price, title: tr.label, color: "#f59e0b", strong: true, keep: true } : null;
 }
 
 /* ------------------------------ levels on a chart ------------------------- */
@@ -279,17 +315,51 @@ export function LevelLadder({ ctx, k, levels, last, tag, all }: { ctx: CallCtx; 
 }
 
 /** A coach's notes on a symbol: the context, and the plan as a list. */
-export function Plan({ context, plan }: { context?: unknown; plan?: unknown }) {
-  const steps = Array.isArray(plan) ? plan.map(String) : [];
+/** A call's conclusion, the first thing to read: the scan's line, then any "this, then that" sentences from the notes. */
+export function WatchLines({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <ul className="flex flex-col gap-0.5" data-testid="call-watch">
+      {lines.map((w, i) => (
+        <li key={i} className="text-[13px] font-semibold leading-snug">
+          {w}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * A coach's notes on a symbol, top down: the thing to watch ("Above 48,300 → 49,950"), which way he leans, the
+ * plan, and the context (market read, options, stream notes) folded at the end.
+ */
+export function Plan({ context, plan, lead, showBias = true }: { context?: unknown; plan?: unknown; lead?: unknown; showBias?: boolean }) {
+  const r = readCall(plan, context, lead);
   return (
     <>
-      {typeof context === "string" && context && <p className="whitespace-pre-wrap text-xs leading-relaxed">{context}</p>}
-      {steps.length > 0 && (
+      <WatchLines lines={r.watch} />
+      {showBias && r.bias && <p className="text-xs font-medium leading-snug">{r.bias}</p>}
+      {r.plan.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
-          {steps.map((p, i) => (
+          {r.plan.map((p, i) => (
             <li key={i}>{p}</li>
           ))}
         </ul>
+      )}
+      {(r.intro || r.context.length > 0) && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer hover:text-foreground">Context</summary>
+          <div className="mt-1 flex flex-col gap-1">
+            {r.intro && <p className="whitespace-pre-wrap leading-relaxed">{r.intro}</p>}
+            {r.context.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-4 leading-relaxed">
+                {r.context.map((p, i) => (
+                  <li key={i}>{p}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </details>
       )}
     </>
   );
