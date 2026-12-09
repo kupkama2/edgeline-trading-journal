@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, isUntracked, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { closeDefault, closePatch, livePnl, winNeeds } from "@shared/call-sheet-trades";
+import { closeDefault, closePatch, livePnl, tradeLead, winNeeds } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD } from "@shared/call-sheet-stats";
 import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
 
 /**
- * The small pieces the coach, video and record views share. None of them
- * writes a price: an entry, a stop or a level is only ever shown on the
- * trade's own page, beside its chart.
+ * The small pieces the coach, video and record views share. The only price
+ * they write is in a trade's one line, its conclusion ("Long BTC above 48,300 → 49,950");
+ * every other entry, stop or level is shown on the trade's own page.
  */
 
 export const fmtCallDate = (d?: string): string => (d ? new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "");
@@ -183,7 +183,13 @@ export function TradeLine({ ctx, t, isNew, onOpen, showCoach, compact }: { ctx: 
         {typeof t.r === "number" && t.status !== "open" && <b className={`text-sm tabular-nums ${tone(t.r)}`}>{rText(t.r)}</b>}
         <span className="text-[11px] text-muted-foreground">{fmtCallDate(t.date)}</span>
       </div>
-      {note && <p className="text-xs leading-relaxed text-muted-foreground">{note}</p>}
+      <p className="text-[13px] font-medium leading-snug" data-testid={`text-trade-lead-${t.id}`}>{tradeLead(t).text}</p>
+      {note && (
+        <details className="text-xs leading-relaxed text-muted-foreground">
+          <summary className="cursor-pointer">{note.length > 120 ? `${note.slice(0, 120)}…` : note}</summary>
+          {note.length > 120 && <p className="mt-1 whitespace-pre-wrap">{note}</p>}
+        </details>
+      )}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <LiveLine ctx={ctx} t={t} />
         <CloseControl t={t} />

@@ -1,3 +1,4 @@
+import { readCall } from "@shared/call-sheet-read";
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -136,23 +137,10 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
           <p className="text-sm leading-relaxed">{tldr}</p>
         </div>
       )}
-      {posted && (
+      {v.verdict && (
         <div>
-          <Label>
-            The channel's summary
-            {postedLink && (
-              <>
-                {" · "}
-                <Ext href={postedLink}>Discord post</Ext>
-              </>
-            )}
-          </Label>
-          <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{posted.length > 600 && !full ? `${posted.slice(0, 600).replace(/\s+\S*$/, "")}…` : posted}</p>
-          {posted.length > 600 && (
-            <button type="button" className={`${miniButton} mt-1`} onClick={() => setFull((x) => !x)}>
-              {full ? "Show less" : "Read the full summary"}
-            </button>
-          )}
+          <Label>Worth watching?</Label>
+          <p className="text-sm leading-relaxed">{v.verdict}</p>
         </div>
       )}
       {signals.length > 0 && (
@@ -171,7 +159,9 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
         <div>
           <Label>{signals.length ? "Stored call" : "What was called"}</Label>
           {items.map((i, n) => {
-            const context = String(i.context ?? "");
+            // The thing to watch first; the coach's read only when there is no condition to show.
+            const r = readCall(i.plan, i.context, i.lead);
+            const context = r.watch.length ? r.watch.join(" · ") : r.bias || String(i.context ?? "");
             const priced = (i.levels ?? []).filter((l) => typeof l.price === "number").length;
             return (
               <div key={n} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-0.5 text-xs">
@@ -192,10 +182,23 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
           })}
         </div>
       )}
-      {v.verdict && (
+      {posted && (
         <div>
-          <Label>Worth watching?</Label>
-          <p className="text-sm leading-relaxed">{v.verdict}</p>
+          <Label>
+            The channel's summary
+            {postedLink && (
+              <>
+                {" · "}
+                <Ext href={postedLink}>Discord post</Ext>
+              </>
+            )}
+          </Label>
+          <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">{posted.length > 600 && !full ? `${posted.slice(0, 600).replace(/\s+\S*$/, "")}…` : posted}</p>
+          {posted.length > 600 && (
+            <button type="button" className={`${miniButton} mt-1`} onClick={() => setFull((x) => !x)}>
+              {full ? "Show less" : "Read the full summary"}
+            </button>
+          )}
         </div>
       )}
     </div>

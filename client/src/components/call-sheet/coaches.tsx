@@ -7,7 +7,7 @@ import { livePnl } from "@shared/call-sheet-trades";
 import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
-import { BiasBadge, CopyForTv, LABEL, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, LeadLine, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
@@ -138,7 +138,7 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
       <span className="w-12 shrink-0 text-[11px] text-muted-foreground">{word}</span>
       <span className="text-sm font-semibold">{t.instrument}</span>
       {side && side !== "unknown" && <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-bull" : "text-bear"}`}>{side}</span>}
-      {typeof t.entry === "number" && <span className="text-[11px] tabular-nums text-muted-foreground">{fmtCallPrice(t.entry, t.instrument)}</span>}
+      <LeadLine t={t} />
       {isNew && <NewDot />}
       <span className={`ml-auto text-sm font-semibold tabular-nums ${figure?.tone ?? ""}`}>{figure?.text ?? ""}</span>
     </button>
@@ -162,7 +162,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
       ),
     [ctx, k, inst],
   );
-  const parts = splitPlan(inst.item?.plan, inst.item?.context);
+  const parts = splitPlan(inst.item?.plan, inst.item?.context, inst.item?.lead);
   const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim() && !l.from);
   const old = inst.date && inst.date < day;
   return (
@@ -192,6 +192,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
         <span className="ml-auto text-[11px] text-muted-foreground">{inst.date ? `${old ? "from " : ""}${whenText(inst.at, inst.date)}` : "no post lately"}</span>
         <CopyForTv ctx={ctx} symbol={k} levels={priced} trades={trades} title={coachName(ctx, id)} />
       </div>
+      <WatchLines lines={parts.watch} />
       {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
       {(parts.plan.length > 0 || ideas.length > 0) && (
         <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-secondary/30 px-3 py-2">

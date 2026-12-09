@@ -117,7 +117,8 @@ export function registerCallSheetIntake(app: Express): void {
 const PARSE_SYSTEM = `You read one post from a trading coach's channel and record what it says, as JSON in the given schema.
 - kind: "call" for a market view (bias, levels, a plan); "trade" for a position they entered, closed or plan with an entry; "video" for a link to a video or stream; "video-summary" for a written summary of a stream or video (several points about what was covered, often titled like "Daily Update 02-12 - Summary"); "noise" for anything else (chat, memes, admin, schedules).
 - summary (only for "video-summary"): show = the stream's name as the post gives it, videoUrl = the stream's link if the post has one, text = the summary in English, kept in its structure (one line per point, "- " bullets), every price exactly as written. Levels and bias it gives still go in items.
-- items: one per instrument with its bias, a short context in their words, and each level with a price as a number. Leave out levels with no number.
+- items: one per instrument with its bias, lead, a short context in their words, and each level with a price as a number. Leave out levels with no number.
+- lead (on each item) and headline (on each trade): the conclusion in one short line, the first thing a reader needs: what the coach expects or waits for, in the words that fit ("Waiting for a sweep of 47.2k to go long", "Above 48,300 targets 49,950", "Bearish while under 6,900"). Not a fixed "if, then" form; prices exactly as written; empty when the post gives no view.
 - trades: side, status, and entry / stop / target only when given as numbers, else null. r only when the post states the result in R. A post that closes or updates one of the open trades listed below is that trade: same instrument and side, with the new status.
 - coach: the presenter's name when the post says who is speaking, else null.
 - confidence: how sure you are that the record is right, 0 to 1.
@@ -136,11 +137,12 @@ const RECORD_SCHEMA = obj({
     items: obj({
       instrument: { type: "string" },
       bias: { type: "string", enum: ["bullish", "bearish", "two-sided", "none"] },
+      lead: { type: "string" },
       context: { type: "string" },
       levels: { type: "array", items: obj({ kind: { type: "string", enum: ["support", "resistance", "target", "pivot", "zone"] }, label: { type: "string" }, price: { type: "number" }, priceHigh: num }) },
     }),
   },
-  trades: { type: "array", items: obj({ instrument: { type: "string" }, side: { type: "string", enum: ["long", "short"] }, status: { type: "string", enum: ["planned", "open", "win", "loss", "be", "closed"] }, entry: num, stop: num, target: num, r: num, note: { type: "string" } }) },
+  trades: { type: "array", items: obj({ instrument: { type: "string" }, side: { type: "string", enum: ["long", "short"] }, status: { type: "string", enum: ["planned", "open", "win", "loss", "be", "closed"] }, entry: num, stop: num, target: num, r: num, headline: { type: "string" }, note: { type: "string" } }) },
   video: { anyOf: [obj({ title: { type: "string" }, url: { type: "string" } }), { type: "null" }] },
   summary: { anyOf: [obj({ show: { type: "string" }, videoUrl: { type: ["string", "null"] }, text: { type: "string" } }), { type: "null" }] },
 });

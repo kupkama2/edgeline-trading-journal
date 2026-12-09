@@ -476,6 +476,8 @@ export function closePatch(t: CoachTrade, status: "win" | "loss" | "be" | "close
  */
 export function isInferred(t: CoachTrade, which: "entry" | "stop" | "target"): boolean {
   if (t[`${which}Implied`] === true) return true;
+  // The scan's own list of what it worked out (`inferred: ["stop", "target"]`).
+  if (Array.isArray(t.inferred) && t.inferred.includes(which)) return true;
   const note = typeof t.note === "string" ? t.note : "";
   const w = which === "target" ? "(?:target|tp)" : which;
   // Between the word and "inferred": numbers (with their decimal points) and words, but no other level and no clause break.
@@ -505,4 +507,50 @@ export function tradeLadders(t: CoachTrade): LadderRung[] {
 export function laterTargets(t: CoachTrade): number[] {
   const all = Array.isArray(t.targets) ? t.targets.filter((x): x is number => typeof x === "number" && Number.isFinite(x)) : [];
   return all.filter((x) => x !== t.target);
+}
+
+/** What a trade is, in the one line it is read by, before any chart or context. */
+export interface TradeLead {
+  /** The conclusion in one line: the scan's own words ("Waiting for a sweep of 47.2k to go long"), else built from the prices. */
+  text: string;
+  /** True when the scan wrote the line (`headline`); false when it is built here from the prices. */
+  given: boolean;
+  /** The price that sets the trade off and which side of it, for a line on the chart: "above → 49,950". */
+  trigger: { price: number; dir: "above" | "below"; label: string } | null;
+  stop: number | null;
+  stopInferred: boolean;
+  /** What else ends the idea, in words ("H4 close back under the band"), when the coach gave more than a price. */
+  invalidation: string | null;
+  target: number | null;
+  /** Reward to risk from the entry (or the trigger) to the first stop and the target. */
+  rr: number | null;
+}
+
+/**
+ * A trade read top down, the conclusion first: the scan's own line in whatever words fit, else one built from the prices.
+ * The scan writes `headline`, `triggerPrice` and `triggerDir`; trades from before that get a line built from their prices.
+ */
+export function tradeLead(t: CoachTrade): TradeLead {
+  const k = t.instrument || "";
+  const P = (n: number) => fmtCallPrice(n, k);
+  const targets = Array.isArray(t.targets) ? t.targets.filter(isNum) : [];
+  const target = isNum(t.target) ? t.target : (targets[0] ?? null);
+  const stop = isNum(t.stop) ? t.stop : null;
+  const side = t.side === "long" || t.side === "short" ? t.side : null;
+  const tp = isNum(t.triggerPrice) ? t.triggerPrice : null;
+  const dir: "above" | "below" | null = t.triggerDir === "above" || t.triggerDir === "below" ? t.triggerDir : tp != null && side ? (side === "long" ? "above" : "below") : null;
+  const to = target != null ? ` → ${P(target)}` : "";
+  const trigger = tp != null && dir ? { price: tp, dir, label: `${dir}${to}` } : null;
+  const given = typeof t.headline === "string" && t.headline.trim() !== "";
+  const Side = side ? side[0].toUpperCase() + side.slice(1) : "";
+  let text: string;
+  if (given) text = (t.headline as string).trim();
+  else if (trigger) text = `${[Side, k].filter(Boolean).join(" ")} ${trigger.dir} ${P(trigger.price)}${to}`;
+  else if (isNum(t.entry)) text = `${[Side, k].filter(Boolean).join(" ")} ${t.status === "planned" ? "at" : "from"} ${P(t.entry)}${to}`;
+  else text = [Side, k].filter(Boolean).join(" ") + to || "Trade";
+  const from = isNum(t.entry) ? t.entry : tp;
+  const s0 = initialStop(t);
+  const rr = from != null && s0 != null && target != null && from !== s0 ? Math.abs(target - from) / Math.abs(from - s0) : null;
+  const inv = typeof t.invalidation === "string" && t.invalidation.trim() ? t.invalidation.trim() : null;
+  return { text, given, trigger, stop, stopInferred: isInferred(t, "stop"), invalidation: inv, target, rr };
 }
