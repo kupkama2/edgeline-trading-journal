@@ -6,6 +6,7 @@ import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelS
 import { livePnl } from "@shared/call-sheet-trades";
 import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
+import { copyText } from "@/lib/copy-text";
 import type { ChartLevel, ChartMark } from "./call-chart";
 
 /* Small pieces the desk, the symbols and the page's own strips all draw. */
@@ -23,25 +24,6 @@ export const MINI = "rounded border border-border px-1.5 py-0.5 text-[11px] font
 export const CHIP = "rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary aria-pressed:border-primary aria-pressed:bg-secondary aria-pressed:text-foreground";
 export const LABEL = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
 
-/** The old copy path, for a page opened on a LAN address where the async clipboard is not offered. */
-function copyText(text: string): Promise<boolean> {
-  const old = (): boolean => {
-    try {
-      const el = document.createElement("textarea");
-      el.value = text;
-      el.style.position = "fixed";
-      el.style.opacity = "0";
-      document.body.appendChild(el);
-      el.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(el);
-      return ok;
-    } catch {
-      return false;
-    }
-  };
-  return navigator.clipboard?.writeText ? navigator.clipboard.writeText(text).then(() => true, old) : Promise.resolve(old());
-}
 
 /**
  * Copies the levels on this chart (and the coaches' open and waiting trades) in the paste format of the
@@ -58,7 +40,7 @@ export function CopyForTv({ ctx, symbol, levels, trades, title }: { ctx: CallCtx
     });
   return (
     <button type="button" className={MINI} onClick={copy} title="Paste into the Edgeline levels indicator on TradingView" data-testid={`button-copy-tv-${symbol}`}>
-      {said ?? "Copy for TradingView"}
+      {said ?? "Copy for TV"}
     </button>
   );
 }

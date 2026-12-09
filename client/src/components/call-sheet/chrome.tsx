@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Eye, EyeOff } from "lucide-react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
-import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, resolveSearch, runningTrades, shortLabel, type Feed, type FeedItem } from "@shared/call-sheet-desk";
+import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
@@ -11,7 +11,7 @@ import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
 import CallChart from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
 export type Go = (tab: TabId, arg?: string | null) => void;
@@ -330,9 +330,12 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   const checked = page.feed?.lastRunAt ? `Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
   if (!main.length && !rest.length)
     return (
-      <section className={`${CARD} flex flex-wrap items-baseline gap-x-3`} aria-label="New" data-testid="calls-news">
-        <h2 className="text-sm font-semibold">Nothing new</h2>
-        <span className="text-xs text-muted-foreground">{checked}</span>
+      <section className={`${CARD} flex flex-col gap-2`} aria-label="New" data-testid="calls-news">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <h2 className="text-sm font-semibold">Nothing new</h2>
+          <span className="text-xs text-muted-foreground">{checked}</span>
+        </div>
+        <TodayLog sheet={sheet} page={page} go={go} />
       </section>
     );
   const row = (g: CoachNews) => {
@@ -384,7 +387,83 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
           {other && rest.map(row)}
         </>
       )}
+      <TodayLog sheet={sheet} page={page} go={go} />
     </section>
+  );
+}
+
+const LOG_KEY = "edgeline.calls.today-log";
+
+/**
+ * Everything posted today, dismissed or not, newest first: one line each (time, coach, what, symbol), folded until
+ * opened. A line unfolds the post in place, with the way on to the coach.
+ */
+function TodayLog({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
+  const { ctx } = sheet;
+  const [shown, setShown] = useState(() => {
+    try {
+      return localStorage.getItem(LOG_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const u = useUnfold();
+  const since = new Date(new Date().setHours(0, 0, 0, 0)).getTime();
+  const log = useMemo(() => todayLog(page.feed, ctx, since), [page.feed, ctx, since]);
+  if (!log.length) return null;
+  const toggle = () => {
+    setShown(!shown);
+    try {
+      localStorage.setItem(LOG_KEY, shown ? "0" : "1");
+    } catch {
+      /* private window */
+    }
+  };
+  const hm = (at: string) => new Date(feedMs(at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return (
+    <div data-testid="calls-today-log">
+      <button type="button" onClick={toggle} aria-expanded={shown} className={`${LABEL} flex items-center gap-1.5 hover:text-foreground`} data-testid="button-today-log">
+        <ChevronRight className={`h-3 w-3 transition-transform ${shown ? "rotate-90" : ""}`} />
+        Today <span className="font-normal tabular-nums">{log.length}</span>
+      </button>
+      {shown && (
+        <div className="mt-1 rounded-md bg-secondary/20 px-1">
+          {log.map((i) => {
+            const k = feedKey(i);
+            const open = u.id === k;
+            const gone = isDismissed(page.dismissed, i);
+            return (
+              <div key={k} className="border-b border-border/40 last:border-b-0">
+                <button type="button" onClick={() => u.toggle(k)} aria-expanded={open} className={`flex w-full min-w-0 items-center gap-3 px-2 py-1.5 text-left text-xs hover:bg-secondary/60 ${open ? "bg-secondary/60" : ""} ${gone ? "opacity-70" : ""}`} data-testid={`row-today-${k}`}>
+                  <span className="w-10 shrink-0 tabular-nums text-muted-foreground">{hm(i.at)}</span>
+                  <span className="w-28 shrink-0 truncate">{i.source ? <CoachTag ctx={ctx} id={i.source} /> : <span className={LABEL}>Update</span>}</span>
+                  <span className="w-12 shrink-0 text-[11px] text-muted-foreground">{FEED_KIND[i.kind ?? ""] ?? "Post"}</span>
+                  <b className="w-14 shrink-0 truncate">{i.instrument ?? ""}</b>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{typeof i.text === "string" ? i.text : ""}</span>
+                </button>
+                {open && (
+                  <div className="flex flex-col gap-2 px-2 pb-2 pt-1 text-xs">
+                    {typeof i.text === "string" && i.text && <p className="whitespace-pre-line leading-relaxed">{i.text}</p>}
+                    {i.source && (
+                      <button
+                        type="button"
+                        className={`${MINI} self-start`}
+                        onClick={() => {
+                          page.setWalk(i);
+                          go("coaches", i.source);
+                        }}
+                      >
+                        Open {coachName(ctx, i.source)} →
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -583,7 +662,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
           {head(t)}
         </button>
-        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} />
+        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
         {bar(t)}
       </article>
     );

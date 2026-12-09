@@ -64,7 +64,7 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         <SideBadge side={t.side} />
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
       </button>
-      <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} />
+      <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
       <div className="grid grid-cols-4 gap-2 text-center text-xs">
         {(
           [
@@ -241,7 +241,7 @@ function AheadCard({ ctx, block, go }: { ctx: CallCtx; block: AheadBlock; go: Se
           {block.levels.length > N && !open ? `, nearest ${N} shown` : ""}
         </span>
       </div>
-      <CallChart symbol={k} candles={ctx.candles[k]} levels={drawn.levels} marks={[]} height={260} slot="ahead" testId={`call-chart-ahead-${k}`} />
+      <CallChart symbol={k} candles={ctx.candles[k]} levels={drawn.levels} marks={[]} height={260} slot="ahead" testId={`call-chart-ahead-${k}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={lv} title="setups ahead" />} />
       {has ? (
         <LevelLadder ctx={ctx} k={k} levels={lv} last={last} tag quietOutcome />
       ) : (

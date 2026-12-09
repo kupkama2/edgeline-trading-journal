@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, createChart, createSeriesMarkers, type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type SeriesMarker, type SeriesType, type UTCTimestamp } from "lightweight-charts";
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
 import { invalidateCallSheet, useCallCandles } from "@/lib/call-sheet";
 import { useTheme } from "@/components/shell";
+import { copyText } from "@/lib/copy-text";
 
 /** The clock the times are drawn in: this device's own, named, so a chart opened elsewhere says so. */
 const ZONE = (() => {
@@ -132,6 +133,7 @@ function CallChartNow({
   edit,
   pick,
   position,
+  extra,
 }: {
   symbol: string;
   candles: CandleDoc | null | undefined;
@@ -150,6 +152,8 @@ function CallChartNow({
   /** While active, a click on the chart gives back its time (seconds) and price: a partial profit being placed. */
   pick?: { active: boolean; onPick: (time: number, price: number) => void };
   position?: ChartPosition | null;
+  /** Put at the start of the chart's own row: the copy for TradingView. */
+  extra?: ReactNode;
 }) {
   const { theme } = useTheme();
   const [tf, setTfState] = useState<Tf>(() => {
@@ -207,6 +211,8 @@ function CallChartNow({
   keepRef.current = (edit?.lines ?? []).map((l) => l.price).filter((p): p is number => typeof p === "number");
   const [tip, setTip] = useState<{ x: number; y: number; level: ChartLevel } | null>(null);
   const [recenter, setRecenter] = useState(0);
+  // A right-click copies the price under the pointer; a word at the pointer says so.
+  const [copied, setCopied] = useState<{ x: number; y: number; text: string } | null>(null);
   const levelsKey = useMemo(() => JSON.stringify(levels), [levels]);
   const marksKey = useMemo(() => JSON.stringify(marks ?? []), [marks]);
   const posRef = useRef(position);
@@ -504,6 +510,32 @@ function CallChartNow({
     }
   }, [levelsKey, marksKey, built, doc]);
 
+  /* A right-click on the chart copies the price under the pointer, as many decimals as the chart shows. */
+  useEffect(() => {
+    const host = hostRef.current;
+    const series = seriesRef.current;
+    if (!host || !series) return;
+    let timer = 0;
+    const onMenu = (e: MouseEvent) => {
+      const r = host.getBoundingClientRect();
+      const y = e.clientY - r.top;
+      const p = series.coordinateToPrice(y);
+      if (p == null) return;
+      e.preventDefault();
+      const text = (p as number).toFixed(digitsRef.current);
+      void copyText(text).then((ok) => {
+        setCopied({ x: e.clientX - r.left, y, text: ok ? `Copied ${text}` : "Copy failed" });
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setCopied(null), 1500);
+      });
+    };
+    host.addEventListener("contextmenu", onMenu);
+    return () => {
+      host.removeEventListener("contextmenu", onMenu);
+      window.clearTimeout(timer);
+    };
+  }, [built]);
+
   /* The reader's own lines: drawn on the chart as it stands, so moving one never rebuilds the chart or loses the view. */
   useEffect(() => {
     const series = seriesRef.current;
@@ -630,6 +662,7 @@ function CallChartNow({
             ))}
           </span>
         )}
+        {extra && <span className={edit ? "mr-1" : "mr-auto"}>{extra}</span>}
         {TFS.map((x) => (
           <button key={x} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
             {x === "1d" ? "1D" : x}
@@ -643,6 +676,11 @@ function CallChartNow({
         <div className="relative">
           <div ref={hostRef} style={{ height }} className="w-full overflow-hidden rounded-md border border-border" />
           <div ref={bandsRef} aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-[2] overflow-hidden rounded-md" style={{ height }} />
+          {copied && (
+            <div className="pointer-events-none absolute z-10 rounded bg-primary px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-primary-foreground" style={{ left: copied.x + 8, top: Math.max(0, copied.y - 24) }} data-testid="chart-copied">
+              {copied.text}
+            </div>
+          )}
           {tip?.level.tip && (
             <div className="pointer-events-none absolute z-10 flex max-w-[260px] flex-col gap-0.5 rounded-md border border-border bg-popover px-2 py-1.5 text-[11px] shadow-md" style={{ left: tip.x, top: tip.y }}>
               {tip.level.tip.who && (
