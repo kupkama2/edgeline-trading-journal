@@ -70,7 +70,7 @@ export function crossingAlerts(ctx: CallCtx): CallAlert[] {
 export function openedAlerts(ctx: CallCtx): CallAlert[] {
   const t1 = hasT1(ctx);
   return ctx.trades
-    .filter((t) => (t.status === "open" || t.status === "planned") && ctx.now - tradeTime(t) <= FRESH_MS)
+    .filter((t) => (t.status === "open" || (t.status === "planned" && !isInferred(t, "entry"))) && ctx.now - tradeTime(t) <= FRESH_MS)
     .filter((t) => !isHidden(ctx, t.source) && !isUntracked(ctx, t) && !(t1 && !isT1(ctx, t.source)))
     .map((t) => ({
       key: `feed|${["trade", "trade_open", t.id].join("|")}`,

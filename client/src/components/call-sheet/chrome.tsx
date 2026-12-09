@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Eye, EyeOff } from "lucide-react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
@@ -9,6 +9,8 @@ import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
+// The coach's cards, loaded where a New line unfolds (a lazy import, as the coach page imports this file).
+const CoachCalls = lazy(() => import("./coaches").then((m) => ({ default: m.CoachCalls })));
 import CallChart, { type ChartMark } from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
@@ -324,6 +326,8 @@ export function splitPlan(plan: unknown, context: unknown): { bias: string | nul
 export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
   const { ctx } = sheet;
   const [other, setOther] = useState(false);
+  // A coach's line unfolds their new calls under it; the whole page is one click further.
+  const u = useUnfold();
   const news = useMemo(() => newsItems(page.feed, ctx, page.seenAt, page.dismissed), [page.feed, ctx, page.seenAt, page.dismissed]);
   const main = useMemo(() => newsByCoach(news.main), [news]);
   const rest = useMemo(() => newsByCoach(news.rest), [news]);
@@ -340,13 +344,12 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
     );
   const row = (g: CoachNews) => {
     const trades = g.items.filter(isTradeLine).length;
-    const open = () => {
-      page.setWalk(g.items[0]);
-      if (g.source) go("coaches", g.source);
-    };
+    const k = g.source || "none";
+    const isOpen = u.id === k;
     return (
-      <div key={g.source || "none"} className="flex items-center gap-2 rounded-md border border-border px-2 py-1.5">
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-x-3 text-left" onClick={open} disabled={!g.source} data-testid={`button-news-coach-${g.source}`} title={g.source ? "Open everything from this coach" : undefined}>
+      <div key={k} className={`rounded-md border px-2 py-1.5 ${isOpen ? "border-primary/50" : "border-border"}`}>
+      <div className="flex items-center gap-2">
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-x-3 text-left" onClick={() => u.toggle(k)} disabled={!g.source} aria-expanded={isOpen} data-testid={`button-news-coach-${g.source}`}>
           <span className="w-36 shrink-0 truncate">{g.source ? <CoachTag ctx={ctx} id={g.source} /> : <span className={LABEL}>Update</span>}</span>
           <span className="w-20 shrink-0 text-[11px] tabular-nums text-muted-foreground">
             {g.items.length} {g.items.length === 1 ? "update" : "updates"}
@@ -358,6 +361,12 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
         <button type="button" className={MINI} aria-label="Dismiss" title="Dismiss" onClick={() => page.dismiss(g.keys)}>
           ✕
         </button>
+      </div>
+      {isOpen && g.source && (
+        <Suspense fallback={<p className="py-2 text-xs text-muted-foreground">Loading…</p>}>
+          <CoachCalls ctx={ctx} id={g.source} instruments={g.instruments} tradeIds={g.items.map((i) => i.tradeId).filter((x): x is string => typeof x === "string")} go={go} />
+        </Suspense>
+      )}
       </div>
     );
   };

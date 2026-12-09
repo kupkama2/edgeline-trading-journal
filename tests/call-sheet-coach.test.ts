@@ -118,7 +118,7 @@ describe("a coach's merged view", () => {
     expect(v.instruments.find((i) => i.instrument === "NQ")!.flipped).toBeNull();
   });
 
-  it("lists trades open, then waiting for a fill, then closed in the last two days, and puts traded symbols first", () => {
+  it("lists trades open, then waiting for a fill, then closed in the last two days", () => {
     const v = coachView(
       base(
         [{ id: "a", date: DAY, source: "c-one", items: [{ instrument: "BTC" }, { instrument: "ES" }] }],
@@ -134,7 +134,21 @@ describe("a coach's merged view", () => {
       DAY,
     );
     expect([...v.trades.open, ...v.trades.planned, ...v.trades.closed].map((t) => t.id)).toEqual(["t3", "t2", "t1"]);
-    expect(v.instruments[0].instrument).toBe("ES");
+  });
+
+  it("lists the tickers newest call first", () => {
+    const v = coachView(
+      base(
+        [
+          { id: "a", date: DAY, at: "2026-03-10T07:00:00Z", source: "c-one", items: [{ instrument: "ES" }, { instrument: "NQ", at: "2026-03-10T09:30:00Z" }] },
+          { id: "b", date: DAY, at: "2026-03-10T08:15:00Z", source: "c-one", items: [{ instrument: "BTC" }] },
+        ],
+        [],
+      ),
+      "c-one",
+      DAY,
+    );
+    expect(v.instruments.map((i) => i.instrument)).toEqual(["NQ", "BTC", "ES"]);
   });
 
   it("marks whether other Main coaches lean the same way", () => {

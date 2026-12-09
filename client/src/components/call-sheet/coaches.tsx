@@ -277,6 +277,31 @@ function Timeline({ list }: { list: CoachUpdate[] }) {
   );
 }
 
+/**
+ * A coach's new calls unfolded where they were clicked (the Desk's New card): each ticker's card as on the coach's
+ * page, a trade with no call of its own as its trade, and the way on to the whole page.
+ */
+export function CoachCalls({ ctx, id, instruments, tradeIds, go }: { ctx: CallCtx; id: string; instruments: string[]; tradeIds: string[]; go: SectionProps["go"] }) {
+  const day = new Date(ctx.now).toISOString().slice(0, 10);
+  const view = useMemo(() => coachView(ctx, id, day), [ctx, id, day]);
+  const cards = view.instruments.filter((i) => instruments.includes(i.instrument));
+  const shown = new Set(cards.map((c) => c.instrument));
+  const loose = tradeIds.map((t) => ctx.trades.find((x) => x.id === t)).filter((t): t is CoachTrade => !!t && !shown.has(t.instrument ?? ""));
+  return (
+    <div className="flex flex-col gap-3 pt-2" data-testid={`news-unfold-${id}`}>
+      {cards.map((inst) => (
+        <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={id} day={day} isNew={false} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} />
+      ))}
+      {loose.map((t) => (
+        <TradeUnfold key={t.id} ctx={ctx} t={t} go={go} />
+      ))}
+      <button type="button" className={`${MINI} self-start`} onClick={() => go("coaches", id)}>
+        Open {coachName(ctx, id)} →
+      </button>
+    </div>
+  );
+}
+
 /** Coach by coach: everything one coach said lately in one screen, one coach after another. */
 export default function CoachesSection({ sheet, arg, go, day: chosen, page }: SectionProps) {
   const u = useUnfold();
