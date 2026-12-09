@@ -64,13 +64,66 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
 }
 
 /**
- * The places kept across the top of the page: the three the day is spent in. The owner's are Today, the Call
- * sheet and the money; anyone else's are Today, the journal and the stats. Every other place is in the sidebar.
+ * The places kept across the top of the page: the ones the day is spent in. The owner's are Today, the Call
+ * sheet, the money and the screener; anyone else's are Today, the journal and the stats. Every place is in the
+ * sidebar too. The reader can pin, unpin and reorder them (`prefs.top`), kept on this device.
  */
-export function mainPlaces(session: SessionResponse | undefined): Place[] {
+export function mainPlaces(session: SessionResponse | undefined, prefs: NavPrefs = {}): Place[] {
   const all = placesFor(session).flatMap((g) => g.places);
-  const want = session?.admin ? ["/", "/calls", "/portfolio"] : ["/", "/journal", "/stats"];
+  const want = prefs.top ?? (session?.admin ? ["/", "/calls", "/portfolio", "/screener"] : ["/", "/journal", "/stats"]);
   return want.map((href) => all.find((p) => p.href === href)).filter((p): p is Place => !!p);
+}
+
+/** How the reader arranged the bars: the places pinned across the top in their order, and the sidebar's order. */
+export interface NavPrefs {
+  top?: string[];
+  order?: string[];
+}
+
+/** The sidebar's groups with the places in the reader's order; a place they never moved keeps its own spot. */
+export function orderedGroups(groups: PlaceGroup[], prefs: NavPrefs = {}): PlaceGroup[] {
+  const order = prefs.order;
+  if (!order?.length) return groups;
+  const rank = (href: string, i: number) => {
+    const at = order.indexOf(href);
+    return at < 0 ? order.length + i : at;
+  };
+  return groups.map((g) => ({ ...g, places: g.places.map((p, i) => ({ p, r: rank(p.href, i) })).sort((a, b) => a.r - b.r).map((x) => x.p) }));
+}
+
+/** A list with one item moved from one spot to another. */
+export function moveItem<T>(list: readonly T[], from: number, to: number): T[] {
+  const out = list.slice();
+  if (from < 0 || from >= out.length) return out;
+  const [x] = out.splice(from, 1);
+  out.splice(Math.max(0, Math.min(out.length, to)), 0, x);
+  return out;
+}
+
+/** The top row with a place pinned (added at the end, or at a spot) or unpinned. */
+export function pinPlace(top: readonly string[], href: string, on: boolean, at?: number): string[] {
+  const rest = top.filter((h) => h !== href);
+  if (!on) return rest;
+  const out = rest.slice();
+  out.splice(at == null ? out.length : Math.max(0, Math.min(out.length, at)), 0, href);
+  return out;
+}
+
+const NAV_KEY = "edgeline.nav";
+export function readNavPrefs(): NavPrefs {
+  try {
+    const v = JSON.parse(localStorage.getItem(NAV_KEY) ?? "{}");
+    return { top: Array.isArray(v.top) ? v.top.filter((x: unknown) => typeof x === "string") : undefined, order: Array.isArray(v.order) ? v.order.filter((x: unknown) => typeof x === "string") : undefined };
+  } catch {
+    return {};
+  }
+}
+export function writeNavPrefs(p: NavPrefs): void {
+  try {
+    localStorage.setItem(NAV_KEY, JSON.stringify(p));
+  } catch {
+    /* a private window: the arrangement lasts this visit */
+  }
 }
 
 /** Which place a location belongs to: the longest address that starts it. */

@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { mainPlaces, moveItem, orderedGroups, pinPlace, placesFor } from "../client/src/components/v3/nav";
+
+const owner = { admin: true } as never;
+
+describe("the top bar", () => {
+  it("has the screener for the owner by default, and follows what the reader pinned", () => {
+    expect(mainPlaces(owner).map((p) => p.href)).toEqual(["/", "/calls", "/portfolio", "/screener"]);
+    expect(mainPlaces(owner, { top: ["/screener", "/"] }).map((p) => p.href)).toEqual(["/screener", "/"]);
+    // A place the reader can no longer open drops out.
+    expect(mainPlaces({} as never, { top: ["/portfolio", "/"] }).map((p) => p.href)).toEqual(["/"]);
+  });
+  it("pins, unpins and moves", () => {
+    expect(pinPlace(["/", "/calls"], "/stats", true)).toEqual(["/", "/calls", "/stats"]);
+    expect(pinPlace(["/", "/calls"], "/stats", true, 0)).toEqual(["/stats", "/", "/calls"]);
+    expect(pinPlace(["/", "/calls"], "/calls", false)).toEqual(["/"]);
+    expect(moveItem(["a", "b", "c"], 0, 2)).toEqual(["b", "c", "a"]);
+    expect(moveItem(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]);
+  });
+});
+
+describe("the sidebar order", () => {
+  it("puts places in the reader's order inside their groups; unmoved ones keep their spot", () => {
+    const groups = placesFor(owner);
+    const review = orderedGroups(groups, { order: ["/settings", "/stats"] }).find((g) => g.name === "Review");
+    expect(review?.places.map((p) => p.href)).toEqual(["/settings", "/stats", "/review"]);
+    expect(orderedGroups(groups, {})).toBe(groups);
+  });
+});
