@@ -226,11 +226,11 @@ export const parsedPostSchema = z.object({
   coach: z.string().max(64).nullable().optional(),
   headline: z.string().max(300).optional(),
   items: z
-    .array(z.object({ instrument: z.string().min(1).max(16), bias: z.enum(["bullish", "bearish", "two-sided", "none"]).default("none"), context: z.string().max(1_200).default(""), levels: z.array(levelOut).max(30).default([]) }))
+    .array(z.object({ instrument: z.string().min(1).max(16), bias: z.enum(["bullish", "bearish", "two-sided", "none"]).default("none"), lead: z.string().max(200).optional(), context: z.string().max(1_200).default(""), levels: z.array(levelOut).max(30).default([]) }))
     .max(12)
     .default([]),
   trades: z
-    .array(z.object({ instrument: z.string().min(1).max(16), side: z.enum(["long", "short"]), status: z.enum(["planned", "open", "win", "loss", "be", "closed"]).default("open"), entry: num.optional(), stop: num.optional(), target: num.optional(), r: num.optional(), note: z.string().max(600).default("") }))
+    .array(z.object({ instrument: z.string().min(1).max(16), side: z.enum(["long", "short"]), status: z.enum(["planned", "open", "win", "loss", "be", "closed"]).default("open"), entry: num.optional(), stop: num.optional(), target: num.optional(), r: num.optional(), headline: z.string().max(200).optional(), note: z.string().max(600).default("") }))
     .max(8)
     .default([]),
   video: z.object({ title: z.string().max(300), url: z.string().max(2_000).optional() }).optional(),
@@ -295,14 +295,14 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const match = openTrades.find((o) => o.instrument === instrument && o.side === t.side && !used.has(o.id));
     if (match && (CLOSED.has(t.status) || t.status === "open")) {
       used.add(match.id);
-      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...nums, ...(CLOSED.has(t.status) ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), lastPostId: postDocId(post) } });
+      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...nums, ...(CLOSED.has(t.status) ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: postDocId(post) } });
       return;
     }
     out.push({
       op: "set",
       collection: "trades",
       id: `${day}-${slug(coach)}-${slug(post.messageId)}-${i + 1}`,
-      data: { source: coach, instrument, side: t.side, status: t.status, ...nums, date: day, openedAt: post.postedAt, note: t.note, postId: postDocId(post) },
+      data: { source: coach, instrument, side: t.side, status: t.status, ...nums, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: postDocId(post) },
     });
   });
   if (parsed.video) {

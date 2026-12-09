@@ -189,7 +189,7 @@ function Daily({ ctx, day, ids, go }: { ctx: CallCtx; day: string; ids: string[]
                 {at && <span className="text-[11px] text-muted-foreground">{fmtWhen(Date.parse(at))}</span>}
               </div>
               <div className="flex flex-col gap-1.5">
-                <Plan context={p.it.context} plan={p.it.plan} />
+                <Plan context={p.it.context} plan={p.it.plan} lead={p.it.lead} />
               </div>
               <CallChart symbol={k} candles={ctx.candles[k]} levels={drawn.levels} marks={drawn.marks} height={420} slot="daily" note={`${coachName(ctx, p.src)}'s levels only.`} testId={`call-chart-daily-${k}`} />
               <div className="flex flex-col gap-2">
@@ -264,7 +264,7 @@ function AheadCard({ ctx, block, go }: { ctx: CallCtx; block: AheadBlock; go: Se
             {coachName(ctx, s.src)} · {biasText(s.it.bias)} · plan from {fmtDay(s.call.date)}
           </summary>
           <div className="mt-1 flex flex-col gap-1">
-            <Plan context={s.it.context} plan={s.it.plan} />
+            <Plan context={s.it.context} plan={s.it.plan} lead={s.it.lead} />
           </div>
         </details>
       ))}

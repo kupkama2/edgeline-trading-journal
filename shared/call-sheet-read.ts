@@ -1,11 +1,13 @@
 /**
- * A coach's notes on a symbol pulled apart for reading top down: first the thing to watch ("Above 48,300 → recovery
- * to 49,950"), then which way he leans, then the plan, and the context (market read, options, flows, stream notes)
- * last, folded. Pure text work: the stored call is never changed.
+ * A coach's notes on a symbol pulled apart for reading top down, the conclusion first: the one line the scan wrote
+ * ("Waiting for a sweep of 47.2k to go long"), or else the sentences that say what price has to do and where it
+ * leads ("Above 48,300 → recovery to 49,950"); then which way he leans, the plan, and the context (market read,
+ * options, flows, stream notes) last, folded. The conclusion is in whatever words fit, not a fixed "if, then".
+ * Pure text work: the stored call is never changed.
  */
 
 export interface CallRead {
-  /** The conditional lines, "if this, then that": "Above $48,300 → recovery towards $49,950". */
+  /** The conclusion, first thing read: the scan's line, then any "this, then that" sentences pulled from the notes. */
   watch: string[];
   bias: string | null;
   plan: string[];
@@ -35,9 +37,9 @@ export function asWatch(s: string): string | null {
   return m ? `${m[1].trim()} → ${m[2].trim()}` : t;
 }
 
-export function readCall(plan: unknown, context: unknown): CallRead {
+export function readCall(plan: unknown, context: unknown, lead?: unknown): CallRead {
   const steps = Array.isArray(plan) ? plan.map(String).filter((x) => x.trim()) : [];
-  const watch: string[] = [];
+  const watch: string[] = typeof lead === "string" && lead.trim() ? [lead.trim()] : [];
   let bias: string | null = null;
   const out: string[] = [];
   const ctxLines: string[] = [];

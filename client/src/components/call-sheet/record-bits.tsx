@@ -7,7 +7,7 @@ import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
 
 /**
  * The small pieces the coach, video and record views share. The only price
- * they write is in a trade's one line ("If BTC holds above 48,300 → 49,950");
+ * they write is in a trade's one line, its conclusion ("Long BTC above 48,300 → 49,950");
  * every other entry, stop or level is shown on the trade's own page.
  */
 

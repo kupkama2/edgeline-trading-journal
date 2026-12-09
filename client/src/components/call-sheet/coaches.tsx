@@ -162,7 +162,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
       ),
     [ctx, k, inst],
   );
-  const parts = splitPlan(inst.item?.plan, inst.item?.context);
+  const parts = splitPlan(inst.item?.plan, inst.item?.context, inst.item?.lead);
   const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim() && !l.from);
   const old = inst.date && inst.date < day;
   return (

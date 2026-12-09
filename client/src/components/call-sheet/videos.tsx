@@ -160,7 +160,7 @@ function VideoDetail({ v, call, go }: { v: VideoDoc; call: CallDoc | null; go: S
           <Label>{signals.length ? "Stored call" : "What was called"}</Label>
           {items.map((i, n) => {
             // The thing to watch first; the coach's read only when there is no condition to show.
-            const r = readCall(i.plan, i.context);
+            const r = readCall(i.plan, i.context, i.lead);
             const context = r.watch.length ? r.watch.join(" · ") : r.bias || String(i.context ?? "");
             const priced = (i.levels ?? []).filter((l) => typeof l.price === "number").length;
             return (

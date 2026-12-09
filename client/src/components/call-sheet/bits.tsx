@@ -124,7 +124,7 @@ export function NoteFold({ text, max = 110 }: { text?: unknown; max?: number }) 
 
 /* ------------------------------ a trade's one line ------------------------ */
 
-/** A trade's one line in a list: the condition and where it goes ("If BTC holds above 48,300 → 49,950"). */
+/** A trade's one line in a list: its conclusion ("Waiting for a sweep of 47.2k to go long", "Long BTC above 48,300 → 49,950"). */
 export function LeadLine({ t, className = "" }: { t: CoachTrade; className?: string }) {
   const text = tradeLead(t).text;
   return (
@@ -140,28 +140,13 @@ export function LeadLine({ t, className = "" }: { t: CoachTrade; className?: str
  */
 export function TradeLeadCard({ t }: { t: CoachTrade }) {
   const l = tradeLead(t);
-  const k = t.instrument || "";
-  const P = (n: number | null) => (n == null ? "none" : fmtCallPrice(n, k));
   return (
-    <div className="flex flex-col gap-1 rounded-md border border-border/70 bg-secondary/30 px-3 py-2" data-testid="trade-lead">
+    <div className="flex flex-col gap-0.5" data-testid="trade-lead">
       <p className={`text-base font-semibold leading-snug ${t.side === "long" ? "text-bull" : t.side === "short" ? "text-bear" : ""}`} data-testid="text-trade-lead">
         {l.text}
       </p>
-      <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
-        <span>
-          Stop <b className="tabular-nums text-foreground">{P(l.stop)}</b>
-          {l.stop != null && l.stopInferred && " (inferred)"}
-          {l.invalidation && ` · ${l.invalidation}`}
-        </span>
-        <span>
-          Target <b className="tabular-nums text-foreground">{P(l.target)}</b>
-        </span>
-        {l.rr != null && (
-          <span>
-            R:R <b className="tabular-nums text-foreground">{l.rr.toFixed(1)}</b>
-          </span>
-        )}
-      </p>
+      {/* The stop, target and R:R are on the chart; only what a price cannot say is written here. */}
+      {l.invalidation && <p className="text-xs text-muted-foreground">Off if {l.invalidation}</p>}
     </div>
   );
 }
@@ -330,7 +315,7 @@ export function LevelLadder({ ctx, k, levels, last, tag, all }: { ctx: CallCtx; 
 }
 
 /** A coach's notes on a symbol: the context, and the plan as a list. */
-/** The "if this, then that" lines of a call, the first thing to read. */
+/** A call's conclusion, the first thing to read: the scan's line, then any "this, then that" sentences from the notes. */
 export function WatchLines({ lines }: { lines: string[] }) {
   if (!lines.length) return null;
   return (
@@ -348,8 +333,8 @@ export function WatchLines({ lines }: { lines: string[] }) {
  * A coach's notes on a symbol, top down: the thing to watch ("Above 48,300 → 49,950"), which way he leans, the
  * plan, and the context (market read, options, stream notes) folded at the end.
  */
-export function Plan({ context, plan, showBias = true }: { context?: unknown; plan?: unknown; showBias?: boolean }) {
-  const r = readCall(plan, context);
+export function Plan({ context, plan, lead, showBias = true }: { context?: unknown; plan?: unknown; lead?: unknown; showBias?: boolean }) {
+  const r = readCall(plan, context, lead);
   return (
     <>
       <WatchLines lines={r.watch} />

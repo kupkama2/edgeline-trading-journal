@@ -511,7 +511,7 @@ export function laterTargets(t: CoachTrade): number[] {
 
 /** What a trade is, in the one line it is read by, before any chart or context. */
 export interface TradeLead {
-  /** "If BTC holds above 48,300 → 49,950". */
+  /** The conclusion in one line: the scan's own words ("Waiting for a sweep of 47.2k to go long"), else built from the prices. */
   text: string;
   /** True when the scan wrote the line (`headline`); false when it is built here from the prices. */
   given: boolean;
@@ -527,7 +527,7 @@ export interface TradeLead {
 }
 
 /**
- * A trade read top down: first the condition and where it goes ("If BTC holds above 48,300 → 49,950"), then the stop.
+ * A trade read top down, the conclusion first: the scan's own line in whatever words fit, else one built from the prices.
  * The scan writes `headline`, `triggerPrice` and `triggerDir`; trades from before that get a line built from their prices.
  */
 export function tradeLead(t: CoachTrade): TradeLead {
@@ -545,7 +545,7 @@ export function tradeLead(t: CoachTrade): TradeLead {
   const Side = side ? side[0].toUpperCase() + side.slice(1) : "";
   let text: string;
   if (given) text = (t.headline as string).trim();
-  else if (trigger) text = `If ${k} ${trigger.dir === "above" ? "holds above" : "breaks below"} ${P(trigger.price)}${to}`;
+  else if (trigger) text = `${[Side, k].filter(Boolean).join(" ")} ${trigger.dir} ${P(trigger.price)}${to}`;
   else if (isNum(t.entry)) text = `${[Side, k].filter(Boolean).join(" ")} ${t.status === "planned" ? "at" : "from"} ${P(t.entry)}${to}`;
   else text = [Side, k].filter(Boolean).join(" ") + to || "Trade";
   const from = isNum(t.entry) ? t.entry : tp;

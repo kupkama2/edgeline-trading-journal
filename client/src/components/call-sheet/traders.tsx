@@ -541,7 +541,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     zone(t.stop, t.stopHigh, "stop", downColor());
     zone(t.target, t.targetHigh, "target", upColor());
     // The condition the trade waits on, labelled with its side and target ("above → 49,950"). On the entry, it names the entry line.
-    const trig = triggerLevel(t);
+    // Only while it waits: once filled, the position box says where it went.
+    const trig = boxed ? null : triggerLevel(t);
     if (trig) {
       const onEntry = out.find((x) => x.title.startsWith("entry") && Math.abs(x.price - trig.price) <= Math.abs(trig.price) * 1e-6);
       if (onEntry && !onEntry.bare) onEntry.title = trig.title;
@@ -649,7 +650,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
           </span>
         </div>
-        {/* Read top down: the one line (if this, then that), the stop and target; the coach's context after the chart. */}
+        {/* Read top down: the conclusion first; the prices are on the chart, the coach's context after it. */}
         <TradeLeadCard t={t} />
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
         <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">
@@ -815,7 +816,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           </div>
           {found.call.headline && <p className="text-sm font-medium leading-relaxed">{found.call.headline}</p>}
           <BiasBadge bias={found.item.bias} />
-          <Plan context={found.item.context} plan={plan} />
+          <Plan context={found.item.context} plan={plan} lead={found.item.lead} />
           {callLevels > 0 && (
             <button type="button" onClick={() => go("symbols", k)} className="text-xs font-medium text-primary hover:underline">
               {callLevels} {callLevels === 1 ? "level" : "levels"} from this call on the {k} chart →

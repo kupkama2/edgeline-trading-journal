@@ -12,7 +12,7 @@ describe("a call read top down", () => {
         "Remarks: inside day.",
         "Live stream 8 Dec (transcript to 00:15:00): same plan.",
       ],
-      "BTC DAILY TRADING PLAN, boxes stored the Severin way.",
+      "BTC DAILY TRADING PLAN, boxes stored as drawn.",
     );
     expect(r.watch).toEqual(["Above $48,300 → recovery towards $49,950", "Below $45,800 → opens $42,700, then a new low"]);
     expect(r.bias).toBe("RISK-OFF / BEARISH HTF.");
@@ -25,6 +25,11 @@ describe("a call read top down", () => {
     const r = readCall(["Long the 6,850 retest, stop 6,830.", "If ES reclaims 6,900 then 6,950 is next."], null);
     expect(r.watch).toEqual(["If ES reclaims 6,900 then 6,950 is next"]);
     expect(r.plan).toEqual(["Long the 6,850 retest, stop 6,830."]);
+  });
+
+  it("leads with the scan's own conclusion, whatever its form, before any condition pulled from the notes", () => {
+    const r = readCall(["Bias: bullish. Above $48,300: recovery towards $49,950."], null, "Waiting for a sweep of 47,200 to go long");
+    expect(r.watch).toEqual(["Waiting for a sweep of 47,200 to go long", "Above $48,300 → recovery towards $49,950"]);
   });
 
   it("needs a price and a destination to call a sentence a condition", () => {

@@ -6,9 +6,9 @@ import type { CoachTrade } from "../shared/call-sheet-view";
 const plan: CoachTrade = { id: "2026-03-10-zz-btc-p1", source: "zz-alba", instrument: "BTC", status: "planned", side: "long", entry: 48300, stop: 47950, target: 49950, inferred: ["stop"] };
 
 describe("a trade's one line", () => {
-  it("uses the line the scan wrote, and labels the trigger on the chart with its side and target", () => {
-    const l = tradeLead({ ...plan, headline: "If BTC holds above 48,300 → 49,950", triggerPrice: 48300, triggerDir: "above" });
-    expect(l.text).toBe("If BTC holds above 48,300 → 49,950");
+  it("uses the line the scan wrote, in whatever words, and labels the trigger on the chart with its side and target", () => {
+    const l = tradeLead({ ...plan, headline: "Waiting for a sweep of 48,000 to go long", triggerPrice: 48300, triggerDir: "above" });
+    expect(l.text).toBe("Waiting for a sweep of 48,000 to go long");
     expect(l.given).toBe(true);
     expect(l.trigger).toEqual({ price: 48300, dir: "above", label: "above → 49,950" });
     expect(l.stop).toBe(47950);
@@ -16,9 +16,9 @@ describe("a trade's one line", () => {
     expect(l.rr).toBeCloseTo(1650 / 350);
   });
 
-  it("builds the condition from a trigger price when there is no line, the side giving the direction", () => {
+  it("builds the line from a trigger price when there is none, the side giving the direction", () => {
     const l = tradeLead({ ...plan, side: "short", entry: 50000, stop: 50400, target: 48000, triggerPrice: 50000 });
-    expect(l.text).toBe("If BTC breaks below 50,000 → 48,000");
+    expect(l.text).toBe("Short BTC below 50,000 → 48,000");
     expect(l.trigger?.label).toBe("below → 48,000");
   });
 

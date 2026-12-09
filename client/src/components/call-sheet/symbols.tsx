@@ -135,7 +135,7 @@ function CoachBrief({ ctx, row, videos, levels }: { ctx: CallSheet["ctx"]; row: 
         </span>
       </div>
       {typeof call.headline === "string" && call.headline && <p className="text-sm font-medium leading-snug">{call.headline}</p>}
-      <Plan context={it.context} plan={plan} />
+      <Plan context={it.context} plan={plan} lead={it.lead} />
       {tldr && (
         <p className="text-xs leading-relaxed">
           <span className={`${LABEL} mr-1`}>Video</span>
@@ -265,7 +265,7 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
                     <BiasBadge bias={r.it.bias} />
                     {r.stale && <span className="text-[11px] text-muted-foreground">{fmtDay(r.call.date)}</span>}
                   </div>
-                  {(long || ctxText) && <Plan context={r.it.context} plan={r.it.plan} />}
+                  {(long || ctxText) && <Plan context={r.it.context} plan={r.it.plan} lead={r.it.lead} />}
                   <CallLink link={r.call.link} format={r.call.format} />
                 </div>
               );
