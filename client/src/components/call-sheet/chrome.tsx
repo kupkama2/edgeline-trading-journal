@@ -11,7 +11,7 @@ import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
 import CallChart from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
 export type Go = (tab: TabId, arg?: string | null) => void;
@@ -662,7 +662,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
         <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
           {head(t)}
         </button>
-        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} />
+        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedAtSec(t) != null ? [{ time: postedAtSec(t) as number, color: "#b2b5be", text: "posted" }] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
         {bar(t)}
       </article>
     );

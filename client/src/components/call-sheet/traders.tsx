@@ -11,6 +11,7 @@ import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBa
 
 // The charting library is fetched when a trade is opened, not with the tables.
 import ReviewQueue from "./review-queue";
+import { CopyForTv } from "./bits";
 import { useUnfold } from "./unfold";
 const CallChart = lazy(() => import("./call-chart"));
 
@@ -581,6 +582,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const callLink = safeLink(found?.call.link);
   const plan = Array.isArray(found?.item.plan) ? (found?.item.plan as unknown[]).map(String) : [];
   const callLevels = (found?.item.levels ?? []).filter((l) => typeof l.price === "number").length;
+  // The call's levels on this symbol and the trade itself, ready to paste into the TradingView indicator.
+  const tvLevels = (found?.item.levels ?? []).map((l) => ({ ...l, src: t.source, lvStale: false, lvDate: found?.call.date ?? "" }));
 
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
@@ -684,6 +687,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
               edit={edit}
               pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
               position={position}
+              extra={<CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />}
             />
           </Suspense>
         )}
