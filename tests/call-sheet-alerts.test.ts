@@ -100,6 +100,22 @@ describe("a feed line reported twice", () => {
   });
 });
 
+describe("today's log", () => {
+  it("keeps dismissed and seen lines, newest first, one line per thing, since the start of the day", async () => {
+    const { feedKey, newsItems, todayLog } = await import("@shared/call-sheet-desk");
+    const call = { at: new Date(NOW - 3600_000).toISOString(), kind: "call", source: "c-one", instrument: "AAA", text: "One 06:15 UTC: range low held" };
+    const again = { ...call, at: new Date(NOW - 600_000).toISOString() };
+    const trade = { at: new Date(NOW - 1800_000).toISOString(), kind: "trade_open", source: "c-one", instrument: "BBB", tradeId: "t9", text: "BBB long" };
+    const old = { at: new Date(NOW - 2 * 86400_000).toISOString(), kind: "call", source: "c-one", instrument: "CCC", text: "old" };
+    const feed = { items: [call, again, trade, old] };
+    const ctx = ctxOf([], {});
+    const dismissed = new Set([feedKey(call)]);
+    // Gone from the New card, still in the log.
+    expect(newsItems(feed, ctx, NOW - 86400_000, dismissed).main.map((i) => i.instrument)).toEqual(["BBB"]);
+    expect(todayLog(feed, ctx, NOW - 86400_000).map((i) => i.instrument)).toEqual(["AAA", "BBB"]);
+  });
+});
+
 describe("a price the coach did not give", () => {
   it("is known by its flag or by its note, and a symbol by its market", async () => {
     const { isInferred } = await import("@shared/call-sheet-trades");

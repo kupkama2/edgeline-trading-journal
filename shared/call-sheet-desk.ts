@@ -118,6 +118,18 @@ export function newsItems(feed: Feed | null | undefined, ctx: CallCtx, seenAt: n
   return { main: t1 ? items.filter((i) => !i.source || isT1(ctx, i.source)) : items, rest: t1 ? items.filter((i) => !!i.source && !isT1(ctx, i.source)) : [], t1 };
 }
 
+/**
+ * Everything posted since a moment (the start of the reader's day), newest first, dismissed or not: the log behind
+ * the "New" card, so a line cleared there can still be opened. Hidden coaches stay out; the same thing reported by
+ * two checks is one line.
+ */
+export function todayLog(feed: Feed | null | undefined, ctx: CallCtx, since: number): FeedItem[] {
+  return (feed?.items ?? [])
+    .filter((i) => i && i.at && feedMs(i.at) >= since && !(i.source && isHidden(ctx, i.source)))
+    .sort((a, b) => b.at.localeCompare(a.at) || feedRank(a) - feedRank(b))
+    .filter((i, n, all) => all.findIndex((x) => feedKey(x) === feedKey(i)) === n);
+}
+
 export interface FeedContext {
   call: CallDoc | null;
   it: CallItem | null;
