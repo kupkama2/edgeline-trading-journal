@@ -4,7 +4,7 @@ import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmt
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
-import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeLead, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
@@ -13,7 +13,7 @@ import { useUnfold } from "./unfold";
 const CoachCalls = lazy(() => import("./coaches").then((m) => ({ default: m.CoachCalls })));
 import CallChart, { type ChartMark } from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
 export type Go = (tab: TabId, arg?: string | null) => void;
@@ -290,6 +290,9 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
       <button type="button" className={MINI} aria-expanded={open} onClick={() => setOpen(!open)}>
         Trade details {open ? "▴" : "▾"}
       </button>
+      <span className="basis-full">
+        <LeadLine t={t} className="block text-[13px] font-medium" />
+      </span>
       <span className="basis-full">
         <NoteFold text={t.note} />
       </span>
@@ -626,7 +629,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
       <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${u.id === t.id ? "bg-secondary/60" : ""} ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
-        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
+        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} title={tradeLead(t).text} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
             {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}
           </span>

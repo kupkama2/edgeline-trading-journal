@@ -11,9 +11,10 @@ import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBa
 
 // The charting library is fetched when a trade is opened, not with the tables.
 import ReviewQueue from "./review-queue";
-import { CopyForTv } from "./bits";
+import { CopyForTv, NoteFold, TradeLeadCard, triggerLevel } from "./bits";
 import { useUnfold } from "./unfold";
 const CallChart = lazy(() => import("./call-chart"));
+const LABEL_SM = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
 
 export interface SectionProps {
   sheet: CallSheet;
@@ -539,6 +540,13 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     zone(t.entry, t.entryHigh, "entry", coachColor(ctx, t.source));
     zone(t.stop, t.stopHigh, "stop", downColor());
     zone(t.target, t.targetHigh, "target", upColor());
+    // The condition the trade waits on, labelled with its side and target ("above → 49,950"). On the entry, it names the entry line.
+    const trig = triggerLevel(t);
+    if (trig) {
+      const onEntry = out.find((x) => x.title.startsWith("entry") && Math.abs(x.price - trig.price) <= Math.abs(trig.price) * 1e-6);
+      if (onEntry && !onEntry.bare) onEntry.title = trig.title;
+      else out.push(trig);
+    }
     // A finished trade has no lines to drag: its stop, target and exit are drawn as they ended.
     if (!open && t.status !== "planned") {
       if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true, keep: true, bare: boxed });
@@ -547,7 +555,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  }, [boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, t.inferred, t.triggerPrice, t.triggerDir, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
   // The trade as a box from where it opened to where it ended: the first of its target or stop being hit, its close, or now.
   // Its entry, stop and target need no lines across. Behind it, how far price went its way: the most it could have made.
   const position = useMemo(() => {
@@ -641,6 +649,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
             {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
           </span>
         </div>
+        {/* Read top down: the one line (if this, then that), the stop and target; the coach's context after the chart. */}
+        <TradeLeadCard t={t} />
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
         <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">
           <Stat
@@ -692,9 +702,10 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           </Suspense>
         )}
         {note && (
-          <p className="border-l-2 border-border pl-3 text-sm leading-relaxed" data-testid="text-trade-note">
-            {note}
-          </p>
+          <div className="border-l-2 border-border pl-3" data-testid="text-trade-note">
+            <span className={`${LABEL_SM} mr-1`}>Context</span>
+            <NoteFold text={note} max={160} />
+          </div>
         )}
         {saveErr && <p className="text-xs text-loss">{saveErr}</p>}
         {own.reviewedAt && (

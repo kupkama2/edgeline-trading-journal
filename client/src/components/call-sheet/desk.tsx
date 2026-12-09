@@ -5,7 +5,7 @@ import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSym
 import { postedMark, signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { setUntracked, type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel, type ChartMark } from "./call-chart";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen, triggerLevel } from "./bits";
 import { NearBar, NewsCard, RunningTrades, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
@@ -52,8 +52,10 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         ] as [string, unknown, string, boolean][]
       )
         .filter((x): x is [string, number, string, boolean] => isNum(x[1]))
-        .map(([title, price, color, dashed]) => ({ title, price, color, dashed, strong: !dashed })),
-    [t.entry, t.stop, t.target],
+        .map(([title, price, color, dashed]): ChartLevel => ({ title, price, color, dashed, strong: !dashed }))
+        .concat(triggerLevel(t) ?? []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [t.entry, t.stop, t.target, t.triggerPrice, t.triggerDir, t.targets],
   );
   return (
     <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
@@ -64,6 +66,7 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         <SideBadge side={t.side} />
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
       </button>
+      <LeadLine t={t} className="text-[13px] font-medium" />
       <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
       <div className="grid grid-cols-4 gap-2 text-center text-xs">
         {(

@@ -3,7 +3,7 @@ import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
-import { livePnl } from "@shared/call-sheet-trades";
+import { livePnl, tradeLead } from "@shared/call-sheet-trades";
 import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import { copyText } from "@/lib/copy-text";
@@ -119,6 +119,56 @@ export function NoteFold({ text, max = 110 }: { text?: unknown; max?: number }) 
       <p className="mt-1 whitespace-pre-wrap">{s}</p>
     </details>
   );
+}
+
+/* ------------------------------ a trade's one line ------------------------ */
+
+/** A trade's one line in a list: the condition and where it goes ("If BTC holds above 48,300 → 49,950"). */
+export function LeadLine({ t, className = "" }: { t: CoachTrade; className?: string }) {
+  const text = tradeLead(t).text;
+  return (
+    <span className={`min-w-0 truncate text-xs text-foreground/90 ${className}`} title={text} data-testid={`text-trade-lead-${t.id}`}>
+      {text}
+    </span>
+  );
+}
+
+/**
+ * A trade read top down, first thing on its page: the one conditional line in large type, then the stop (and what
+ * else ends the idea), the target and the reward to risk. The coach's long context comes after the chart, folded.
+ */
+export function TradeLeadCard({ t }: { t: CoachTrade }) {
+  const l = tradeLead(t);
+  const k = t.instrument || "";
+  const P = (n: number | null) => (n == null ? "none" : fmtCallPrice(n, k));
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-border/70 bg-secondary/30 px-3 py-2" data-testid="trade-lead">
+      <p className={`text-base font-semibold leading-snug ${t.side === "long" ? "text-bull" : t.side === "short" ? "text-bear" : ""}`} data-testid="text-trade-lead">
+        {l.text}
+      </p>
+      <p className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+        <span>
+          Stop <b className="tabular-nums text-foreground">{P(l.stop)}</b>
+          {l.stop != null && l.stopInferred && " (inferred)"}
+          {l.invalidation && ` · ${l.invalidation}`}
+        </span>
+        <span>
+          Target <b className="tabular-nums text-foreground">{P(l.target)}</b>
+        </span>
+        {l.rr != null && (
+          <span>
+            R:R <b className="tabular-nums text-foreground">{l.rr.toFixed(1)}</b>
+          </span>
+        )}
+      </p>
+    </div>
+  );
+}
+
+/** The trigger as a line on a trade's chart, labelled with its side and target ("above → 49,950"); null when there is none. */
+export function triggerLevel(t: CoachTrade): ChartLevel | null {
+  const tr = tradeLead(t).trigger;
+  return tr ? { price: tr.price, title: tr.label, color: "#f59e0b", strong: true, keep: true } : null;
 }
 
 /* ------------------------------ levels on a chart ------------------------- */
