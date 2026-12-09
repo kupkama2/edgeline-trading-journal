@@ -32,7 +32,7 @@ import {
   type CoachTrade,
   type Consensus,
 } from "./call-sheet-view";
-import { livePnl, tradeTime } from "./call-sheet-trades";
+import { isInferred, livePnl, tradeTime } from "./call-sheet-trades";
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
@@ -324,7 +324,8 @@ export interface DeskSignals {
   closed: CoachTrade[];
 }
 export function deskSignals(ctx: CallCtx): DeskSignals {
-  const ok = (t: CoachTrade) => !isHidden(ctx, t.source) && !isUntracked(ctx, t);
+  // A limit whose entry was worked out, not posted, is not an order anyone placed: it does not wait for a fill.
+  const ok = (t: CoachTrade) => !isHidden(ctx, t.source) && !isUntracked(ctx, t) && !(t.status === "planned" && isInferred(t, "entry"));
   const byT = (a: CoachTrade, b: CoachTrade) => Number(isT1(ctx, b.source)) - Number(isT1(ctx, a.source)) || tradeTime(b) - tradeTime(a);
   const open = ctx.trades.filter((t) => live(t) && ok(t));
   const cards = open.filter((t) => isNum(t.entry) && ctx.now - tradeTime(t) <= WEEK).sort(byT);

@@ -26,7 +26,7 @@ import {
   type Tier,
 } from "./call-sheet-view";
 import { feedKey, feedMs, isTradeLine, type FeedItem } from "./call-sheet-desk";
-import { tradeTime } from "./call-sheet-trades";
+import { isInferred, tradeTime } from "./call-sheet-trades";
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
@@ -108,7 +108,8 @@ export function coachTrades(ctx: CallCtx, id: string): CoachTrades {
   const newest = (a: CoachTrade, b: CoachTrade) => tradeTime(b) - tradeTime(a);
   return {
     open: mine.filter((t) => t.status === "open").sort(newest),
-    planned: mine.filter((t) => t.status === "planned").sort(newest),
+    // Waiting for a fill only with an entry the coach gave: a worked-out one is no order.
+    planned: mine.filter((t) => t.status === "planned" && !isInferred(t, "entry")).sort(newest),
     closed: mine.filter((t) => t.status !== "open" && t.status !== "planned" && ctx.now - tradeTime(t) <= CLOSED_MS).sort(newest),
   };
 }
@@ -184,8 +185,10 @@ export function coachView(ctx: CallCtx, id: string, day: string, opts: { older?:
       trades: open,
     });
   });
+  // Newest call first: the ticker the coach posted on last leads; one without a post (only a trade) goes after.
   const order = sortInstruments(out.map((x) => x.instrument));
-  out.sort((a, b) => Number(b.trades > 0) - Number(a.trades > 0) || Number(b.date === day) - Number(a.date === day) || order.indexOf(a.instrument) - order.indexOf(b.instrument));
+  const when = (x: CoachInstrument) => x.at ?? (x.date ? `${x.date}T00:00:00Z` : "");
+  out.sort((a, b) => when(b).localeCompare(when(a)) || order.indexOf(a.instrument) - order.indexOf(b.instrument));
   const timeline: CoachUpdate[] = docsOf(ctx, id, day, CARRY_DAYS).map((c) => ({
     id: c.id,
     date: c.date,

@@ -111,6 +111,18 @@ describe("a trade's posted mark", () => {
   });
 });
 
+describe("waiting for a fill", () => {
+  it("leaves out a limit whose entry was worked out, not posted", async () => {
+    const { deskSignals } = await import("@shared/call-sheet-desk");
+    const day = new Date(NOW).toISOString().slice(0, 10);
+    const given = { id: "w1", source: "c-one", instrument: "AAA", side: "long", status: "planned", entry: 10, stop: 9, date: day } as unknown as CoachTrade;
+    const guessed = { ...given, id: "w2", entryImplied: true } as unknown as CoachTrade;
+    const noted = { ...given, id: "w3", note: "entry 10 inferred from the chart" } as unknown as CoachTrade;
+    const s = deskSignals(ctxOf([given, guessed, noted], { AAA: 11 }));
+    expect([...s.cards, ...s.thin].map((t) => t.id)).toEqual(["w1"]);
+  });
+});
+
 describe("today's log", () => {
   it("keeps dismissed and seen lines, newest first, one line per thing, since the start of the day", async () => {
     const { feedKey, newsItems, todayLog } = await import("@shared/call-sheet-desk");
