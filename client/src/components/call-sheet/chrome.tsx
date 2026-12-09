@@ -4,6 +4,7 @@ import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmt
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
+import { readCall } from "@shared/call-sheet-read";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeLead, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
@@ -306,24 +307,8 @@ export function TradeBrief({ ctx, t, go, isNew }: { ctx: CallCtx; t: CoachTrade;
 }
 
 /** What sits behind one feed line: the coach's notes, the trade, and a chart with only that coach's levels. */
-/**
- * A coach's notes on a symbol pulled apart for reading top down: the line that says which way he leans, the plan
- * (what he will do where), and the context (market read, options, flows, remarks) for after the chart.
- */
-export function splitPlan(plan: unknown, context: unknown): { bias: string | null; plan: string[]; context: string[]; intro: string | null } {
-  const steps = Array.isArray(plan) ? plan.map(String).filter((x) => x.trim()) : [];
-  let bias: string | null = null;
-  const out: string[] = [];
-  const ctxLines: string[] = [];
-  for (const raw of steps) {
-    const m = /^\s*([A-Za-z ]{3,24}):\s*(.+)$/.exec(raw);
-    const head = m?.[1].trim().toLowerCase() ?? "";
-    if (/^bias\b/.test(head) && !bias) bias = m![2];
-    else if (/^(context|options?|remarks?|notes?|flows?|funding|oi|open interest|sentiment|macro|news|background)\b/.test(head)) ctxLines.push(raw);
-    else out.push(raw);
-  }
-  return { bias, plan: out, context: ctxLines, intro: typeof context === "string" && context.trim() ? context : null };
-}
+/** A coach's notes on a symbol pulled apart for reading top down (see readCall). */
+export const splitPlan = readCall;
 
 /** What is new since the reader last looked: one line per coach, which opens that coach's view. */
 export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {

@@ -11,7 +11,7 @@ import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBa
 
 // The charting library is fetched when a trade is opened, not with the tables.
 import ReviewQueue from "./review-queue";
-import { CopyForTv, NoteFold, TradeLeadCard, triggerLevel } from "./bits";
+import { CopyForTv, NoteFold, Plan, TradeLeadCard, triggerLevel } from "./bits";
 import { useUnfold } from "./unfold";
 const CallChart = lazy(() => import("./call-chart"));
 const LABEL_SM = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
@@ -815,14 +815,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           </div>
           {found.call.headline && <p className="text-sm font-medium leading-relaxed">{found.call.headline}</p>}
           <BiasBadge bias={found.item.bias} />
-          {found.item.context && <p className="text-xs leading-relaxed text-muted-foreground">{found.item.context}</p>}
-          {plan.length > 0 && (
-            <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
-              {plan.map((x, i) => (
-                <li key={i}>{x}</li>
-              ))}
-            </ul>
-          )}
+          <Plan context={found.item.context} plan={plan} />
           {callLevels > 0 && (
             <button type="button" onClick={() => go("symbols", k)} className="text-xs font-medium text-primary hover:underline">
               {callLevels} {callLevels === 1 ? "level" : "levels"} from this call on the {k} chart →

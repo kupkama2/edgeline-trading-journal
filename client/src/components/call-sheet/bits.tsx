@@ -5,6 +5,7 @@ import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, 
 import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
 import { livePnl, tradeLead } from "@shared/call-sheet-trades";
 import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
+import { readCall } from "@shared/call-sheet-read";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import { copyText } from "@/lib/copy-text";
 import type { ChartLevel, ChartMark } from "./call-chart";
@@ -329,17 +330,51 @@ export function LevelLadder({ ctx, k, levels, last, tag, all }: { ctx: CallCtx; 
 }
 
 /** A coach's notes on a symbol: the context, and the plan as a list. */
-export function Plan({ context, plan }: { context?: unknown; plan?: unknown }) {
-  const steps = Array.isArray(plan) ? plan.map(String) : [];
+/** The "if this, then that" lines of a call, the first thing to read. */
+export function WatchLines({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <ul className="flex flex-col gap-0.5" data-testid="call-watch">
+      {lines.map((w, i) => (
+        <li key={i} className="text-[13px] font-semibold leading-snug">
+          {w}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * A coach's notes on a symbol, top down: the thing to watch ("Above 48,300 → 49,950"), which way he leans, the
+ * plan, and the context (market read, options, stream notes) folded at the end.
+ */
+export function Plan({ context, plan, showBias = true }: { context?: unknown; plan?: unknown; showBias?: boolean }) {
+  const r = readCall(plan, context);
   return (
     <>
-      {typeof context === "string" && context && <p className="whitespace-pre-wrap text-xs leading-relaxed">{context}</p>}
-      {steps.length > 0 && (
+      <WatchLines lines={r.watch} />
+      {showBias && r.bias && <p className="text-xs font-medium leading-snug">{r.bias}</p>}
+      {r.plan.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
-          {steps.map((p, i) => (
+          {r.plan.map((p, i) => (
             <li key={i}>{p}</li>
           ))}
         </ul>
+      )}
+      {(r.intro || r.context.length > 0) && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer hover:text-foreground">Context</summary>
+          <div className="mt-1 flex flex-col gap-1">
+            {r.intro && <p className="whitespace-pre-wrap leading-relaxed">{r.intro}</p>}
+            {r.context.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-4 leading-relaxed">
+                {r.context.map((p, i) => (
+                  <li key={i}>{p}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </details>
       )}
     </>
   );

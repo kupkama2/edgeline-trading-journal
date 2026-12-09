@@ -7,7 +7,7 @@ import { livePnl } from "@shared/call-sheet-trades";
 import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
-import { BiasBadge, CopyForTv, LABEL, LeadLine, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, LeadLine, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
@@ -192,6 +192,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
         <span className="ml-auto text-[11px] text-muted-foreground">{inst.date ? `${old ? "from " : ""}${whenText(inst.at, inst.date)}` : "no post lately"}</span>
         <CopyForTv ctx={ctx} symbol={k} levels={priced} trades={trades} title={coachName(ctx, id)} />
       </div>
+      <WatchLines lines={parts.watch} />
       {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
       {(parts.plan.length > 0 || ideas.length > 0) && (
         <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-secondary/30 px-3 py-2">

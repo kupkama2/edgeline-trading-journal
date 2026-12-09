@@ -188,15 +188,11 @@ function Daily({ ctx, day, ids, go }: { ctx: CallCtx; day: string; ids: string[]
                 {p.call.date < day && <span className="text-[11px] text-muted-foreground">From {fmtDay(p.call.date)}</span>}
                 {at && <span className="text-[11px] text-muted-foreground">{fmtWhen(Date.parse(at))}</span>}
               </div>
+              <div className="flex flex-col gap-1.5">
+                <Plan context={p.it.context} plan={p.it.plan} />
+              </div>
               <CallChart symbol={k} candles={ctx.candles[k]} levels={drawn.levels} marks={drawn.marks} height={420} slot="daily" note={`${coachName(ctx, p.src)}'s levels only.`} testId={`call-chart-daily-${k}`} />
               <div className="flex flex-col gap-2">
-                <Plan context={p.it.context} />
-                {Array.isArray(p.it.plan) && p.it.plan.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <span className={LABEL}>Plan</span>
-                    <Plan plan={p.it.plan} />
-                  </div>
-                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <button type="button" className={CHIP} onClick={() => go("symbols", k)}>
                     All coaches on {k} →
