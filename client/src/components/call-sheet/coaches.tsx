@@ -7,7 +7,7 @@ import { livePnl } from "@shared/call-sheet-trades";
 import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
-import { BiasBadge, CopyForTv, LABEL, LeadLine, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
@@ -199,7 +199,9 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
           {parts.plan.length > 0 && (
             <ul className="list-disc space-y-0.5 pl-4 text-[13px] leading-snug">
               {parts.plan.map((p, i) => (
-                <li key={i}>{p}</li>
+                <li key={i}>
+                  <LinkText text={p} />
+                </li>
               ))}
             </ul>
           )}
@@ -232,11 +234,17 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
         <details className="text-xs">
           <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Context</summary>
           <div className="mt-1 flex flex-col gap-1 text-muted-foreground">
-            {parts.intro && <p className="leading-relaxed">{parts.intro}</p>}
+            {parts.intro && (
+              <p className="leading-relaxed">
+                <LinkText text={parts.intro} />
+              </p>
+            )}
             {parts.context.length > 0 && (
               <ul className="list-disc space-y-0.5 pl-4 leading-relaxed">
                 {parts.context.map((p, i) => (
-                  <li key={i}>{p}</li>
+                  <li key={i}>
+                    <LinkText text={p} />
+                  </li>
                 ))}
               </ul>
             )}
