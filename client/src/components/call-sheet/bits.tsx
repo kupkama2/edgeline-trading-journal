@@ -315,6 +315,37 @@ export function LevelLadder({ ctx, k, levels, last, tag, all }: { ctx: CallCtx; 
 }
 
 /** A coach's notes on a symbol: the context, and the plan as a list. */
+/**
+ * Text with its links as short names: a TradingView chart address becomes "TradingView chart ↗", any other
+ * address its site's name, so a raw URL never fills a line.
+ */
+export function LinkText({ text }: { text: string }) {
+  const re = /((?:https?:\/\/)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\/[^\s)]+)/gi;
+  const parts = text.split(re);
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (i % 2 === 0) return p;
+        const url = /^https?:/i.test(p) ? p : `https://${p}`;
+        const host = (() => {
+          try {
+            return new URL(url).hostname.replace(/^www\./, "");
+          } catch {
+            return "";
+          }
+        })();
+        if (!host) return p;
+        const name = /tradingview\.com$/.test(host) ? "TradingView chart" : host;
+        return (
+          <a key={i} href={url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+            {name} ↗
+          </a>
+        );
+      })}
+    </>
+  );
+}
+
 /** A call's conclusion, the first thing to read: the scan's line, then any "this, then that" sentences from the notes. */
 export function WatchLines({ lines }: { lines: string[] }) {
   if (!lines.length) return null;
@@ -342,7 +373,9 @@ export function Plan({ context, plan, lead, showBias = true }: { context?: unkno
       {r.plan.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
           {r.plan.map((p, i) => (
-            <li key={i}>{p}</li>
+            <li key={i}>
+              <LinkText text={p} />
+            </li>
           ))}
         </ul>
       )}
@@ -350,11 +383,17 @@ export function Plan({ context, plan, lead, showBias = true }: { context?: unkno
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer hover:text-foreground">Context</summary>
           <div className="mt-1 flex flex-col gap-1">
-            {r.intro && <p className="whitespace-pre-wrap leading-relaxed">{r.intro}</p>}
+            {r.intro && (
+              <p className="whitespace-pre-wrap leading-relaxed">
+                <LinkText text={r.intro} />
+              </p>
+            )}
             {r.context.length > 0 && (
               <ul className="list-disc space-y-0.5 pl-4 leading-relaxed">
                 {r.context.map((p, i) => (
-                  <li key={i}>{p}</li>
+                  <li key={i}>
+                    <LinkText text={p} />
+                  </li>
                 ))}
               </ul>
             )}

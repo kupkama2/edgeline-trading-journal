@@ -19,7 +19,10 @@ describe("where a Call Sheet symbol's price comes from", () => {
   });
   it("tries an unknown symbol as a coin and then as a ticker, and never asks for one with no feed", () => {
     expect(priceSources("ELF", HL).map(sourceName)).toEqual(["binance-perp", "binance", "yahoo"]);
-    expect(priceSources("DXY", HL)).toEqual([]);
+    // The cash indices and the dollar index: Hyperliquid's perp of them first, Yahoo behind it; only a symbol with no market has no feed.
+    expect(priceSources("SPX", HL)).toEqual([{ venue: "hyperliquid", coin: "xyz:SP500" }, { venue: "yahoo", ticker: "^GSPC" }]);
+    expect(priceSources("DXY", HL)).toEqual([{ venue: "hyperliquid", coin: "xyz:DXY" }, { venue: "yahoo", ticker: "DX-Y.NYB" }]);
+    expect(priceSources("SPACEX", HL)).toEqual([]);
     expect(priceSources("ZZZ", HL, { nofeed: ["ZZZ"] })).toEqual([]);
     expect(priceSources("not a symbol", HL)).toEqual([]);
   });

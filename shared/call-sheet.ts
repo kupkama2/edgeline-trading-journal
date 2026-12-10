@@ -66,7 +66,18 @@ export const HL_TRADFI: Record<string, string> = {
   EURUSD: "xyz:EUR",
   USDJPY: "xyz:JPY",
   GBPUSD: "xyz:GBP",
+  // The cash indices and the dollar index: Hyperliquid's perps follow the cash price, which is what SPX is (ES is
+  // the future, a basis away, so it stays on Yahoo). Live, where Yahoo is a quarter hour late.
+  SPX: "xyz:SP500",
+  US500: "xyz:SP500",
+  SP500: "xyz:SP500",
+  US100: "xyz:XYZ100",
+  NDX: "xyz:XYZ100",
+  DXY: "xyz:DXY",
 };
+
+/** Where Hyperliquid's book has no bars (a new listing, an outage), Yahoo's cash index, a quarter hour late. */
+const YAHOO_BACKUP: Record<string, string> = { SPX: "^GSPC", US500: "^GSPC", SP500: "^GSPC", US100: "^NDX", NDX: "^NDX", DXY: "DX-Y.NYB" };
 
 /**
  * Index futures are not on any crypto venue as futures: the venue's index
@@ -90,7 +101,7 @@ const YAHOO: Record<string, string> = {
 };
 
 /** No feed anywhere: never asked for. */
-const NO_FEED = new Set(["DXY", "SPACEX", "SPX", "US500", "US100"]);
+const NO_FEED = new Set(["SPACEX"]);
 
 export interface SymbolRegistry {
   crypto?: string[];
@@ -110,7 +121,7 @@ const SYMBOL = /^[A-Z0-9]{1,12}$/;
 export function priceSources(symbol: string, hlCoins: ReadonlySet<string>, registry: SymbolRegistry = {}): PriceSource[] {
   const k = symbol.toUpperCase();
   if (!SYMBOL.test(k) || NO_FEED.has(k) || (registry.nofeed ?? []).includes(k)) return [];
-  const yahoo = YAHOO[k] ?? registry.yahoo?.[k];
+  const yahoo = YAHOO[k] ?? YAHOO_BACKUP[k] ?? registry.yahoo?.[k];
   const out: PriceSource[] = [];
   if (YAHOO[k]) return [{ venue: "yahoo", ticker: YAHOO[k] }];
   if (k.length === 1) return [{ venue: "yahoo", ticker: k }];
