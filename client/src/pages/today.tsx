@@ -17,6 +17,7 @@ import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
+import { planTickers } from "@shared/plan-tickers";
 
 // The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
 const TodayCalls = lazy(() => import("@/components/call-sheet/today-calls"));
@@ -126,6 +127,10 @@ function Plan({ day }: { day: string }) {
   useEffect(() => setText(null), [day]);
   const shown = text ?? saved;
   const dirty = text != null && text !== saved;
+  // The tickers the plan names, with what to do with each, read as it is typed: the markets the journal has traded count as known.
+  const { data: trades } = useTrades();
+  const known = useMemo(() => new Set((trades ?? []).map((t) => t.symbol.toUpperCase().replace(/[-/]?(USDT|USDC|USD|PERP)$/, ""))), [trades]);
+  const tickers = useMemo(() => planTickers(shown, known), [shown, known]);
   return (
     <div className="space-y-1.5">
       <Textarea
@@ -137,6 +142,18 @@ function Plan({ day }: { day: string }) {
         aria-label="Today's plan"
         data-testid="today-plan"
       />
+      {tickers.length > 0 && (
+        <div className="flex flex-wrap gap-1.5" data-testid="today-plan-tickers">
+          {tickers.map((t) => (
+            <span key={t.symbol} className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/40 px-2 py-0.5 text-xs font-semibold" title={t.intent === "watch" ? "Watching" : `Looking to go ${t.intent}`}>
+              <span className={t.intent === "long" ? "text-gain" : t.intent === "short" ? "text-loss" : "text-muted-foreground"} aria-label={t.intent}>
+                {t.intent === "long" ? "▲" : t.intent === "short" ? "▼" : "◦"}
+              </span>
+              {t.symbol}
+            </span>
+          ))}
+        </div>
+      )}
       <p className="text-[12px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved yet: click away to save." : saved ? "Saved in today's note." : notes ? "Nothing written for today yet." : ""}</p>
       {/* The plan's levels live on a chart, never in the text: a price on its own is a number to misread. */}
       <Suspense fallback={<p className="py-6 text-center text-[12px] text-muted-foreground">Loading the plan's chart…</p>}>
