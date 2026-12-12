@@ -567,6 +567,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     loadPage={(before) => fetchTerminalPage(symbol, interval, before)}
                     height={500}
                     entryActions={entryActions}
+                    drawingsKey={symbol}
                   />
                 </Suspense>
               )}
