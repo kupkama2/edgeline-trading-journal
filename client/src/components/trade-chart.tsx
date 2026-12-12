@@ -1591,6 +1591,8 @@ export function Candles({
       rightPriceScale: { borderColor: colors.grid, scaleMargins: { top: 0.12, bottom: 0.12 } },
       timeScale: { borderColor: colors.grid, timeVisible: true, secondsVisible: false },
       crosshair: { mode: CrosshairMode.Normal },
+      // A drag let go keeps gliding a little and slows down, as on TradingView.
+      kineticScroll: { mouse: true, touch: true },
     });
     const series = chart.addSeries(CandlestickSeries, {
       upColor: colors.up,
@@ -3040,7 +3042,7 @@ export function Candles({
   );
   if (!drawingsKey) return body;
   return (
-    <div className="flex">
+    <div className="relative flex">
       <DrawingBar dm={drawings} />
       {body}
     </div>

@@ -20,6 +20,7 @@ type DrawingLib = typeof import("lightweight-charts-drawing");
 import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Star, Trash2, TrendingUp } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 import { setToolHost, useFavourites } from "@/lib/favorites";
+import { deleteTemplate, saveTemplate, useTemplates, type Template } from "@/lib/drawing-templates";
 
 /**
  * His fib, as his TradingView "Bull Fib Area" / "Bear Fib Area" templates:
@@ -159,6 +160,46 @@ export const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] =
   { kind: "anchored-vwap", label: "Anchored VWAP", Icon: Anchor },
 ];
 
+/* What the selected drawing's panel needs from the layer: a drawing's real style, and a way to set it. */
+type Extras = { styleOf: (id: string) => any; setStyle: (id: string, style: any) => void; defaultStyle: (kind: string) => any };
+const extras = new WeakMap<object, Extras>();
+export const drawingExtras = (dm: DrawingManager | null): Extras | null => (dm ? extras.get(dm) ?? null : null);
+
+/** A fib's level price: 1 where it was drawn from, 0 where it was drawn to, as on TradingView. */
+const fibPrice = (d: { points: { price: number }[] }, coeff: number) => d.points[1].price + (d.points[0].price - d.points[1].price) * coeff;
+/** A colour's alpha times k ("rgba(…,a)" or "#rrggbb"). */
+const alphaTimes = (c: string, k: number): string => {
+  const m = /^rgba\(([^)]*),\s*([\d.]+)\)$/.exec(c.replace(/\s+/g, ""));
+  if (m) return `rgba(${m[1]},${(Number(m[2]) * k).toFixed(3)})`;
+  const h = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+  return h ? `rgba(${parseInt(h[1], 16)},${parseInt(h[2], 16)},${parseInt(h[3], 16)},${k.toFixed(3)})` : c;
+};
+/** Under the mouse or selected: where it was drawn from and to, 0 and 1 lit, and the line between them. */
+function fibLit(base: any): any {
+  const levels = (base.levels ?? []).map((l: Lvl) => (l.coeff === 0 || l.coeff === 1 ? { ...l, visible: true, color: "rgba(242,243,245,0.9)", width: 1 } : l));
+  return { ...base, levels, fibTrendLine: { ...(base.fibTrendLine ?? {}), visible: true, color: "rgba(242,243,245,0.6)", width: 1, style: "dashed" } };
+}
+/**
+ * Away from the mouse: each level as strong as it is near price, full within 15% of the pane's height, gone past
+ * half of it, so a fib drawn far back does not cover the chart. The fade moves in tenths, so price ticks redraw
+ * it only when a level's step changes.
+ */
+function fibFaded(base: any, d: any, chart: { chart: IChartApi; series: ISeriesApi<"Candlestick"> }, bars?: () => { c: number }[]): any {
+  const last = bars?.().at(-1)?.c;
+  const h = chart.chart.panes()[0]?.getHeight() ?? 0;
+  const yNow = last != null ? chart.series.priceToCoordinate(last) : null;
+  if (yNow == null || !h) return base;
+  const levels = (base.levels ?? []).map((l: Lvl) => {
+    const y = chart.series.priceToCoordinate(fibPrice(d, l.coeff));
+    if (y == null) return l;
+    const f = Math.abs(y - yNow) / h;
+    const k = Math.round(Math.max(0, Math.min(1, 1 - (f - 0.15) / 0.35)) * 10) / 10;
+    if (k >= 1) return l;
+    return k <= 0 ? { ...l, visible: false } : { ...l, color: alphaTimes(l.color, k) };
+  });
+  return { ...base, levels };
+}
+
 /**
  * Attach the drawing layer to a chart while `symbol` is set. Returns the
  * manager (null while detached), for the bar below.
@@ -191,17 +232,58 @@ export function useChartDrawings(
           ? { bars: () => (barsRef.current?.() ?? []).map((k) => ({ time: (k.t / 1000) as any, open: k.o, high: k.h, low: k.l, close: k.c, volume: k.v })) }
           : {}),
       });
-      /* Orange when drawn up, blue when drawn down, as his two templates; it
-         follows when an anchor is dragged past the other. Only fibs that still
-         carry his shading are recoloured, so a restyled one is left alone. */
+      /*
+       * What a fib looks like now is not always what it is: away from the mouse its far levels fade, and under the
+       * mouse its 0 and 1 and the line it was drawn along light up. `canon` holds the real style of each drawing
+       * dressed that way; only the real style is ever saved.
+       */
+      const canon = new Map<string, any>();
+      let quiet = false;
+      const baseOf = (d: any) => canon.get(d.id) ?? d.style;
+      const save = () => {
+        try {
+          if (!m.drawings().length) return localStorage.removeItem(storeKey(symbol));
+          const list = JSON.parse(m.exportJSON()).map((d: any) => (canon.has(d.id) ? { ...d, style: canon.get(d.id) } : d));
+          localStorage.setItem(storeKey(symbol), JSON.stringify(list));
+        } catch {
+          /* Storage full or blocked: the drawings stay on screen for this visit. */
+        }
+      };
+      const dressOne = (d: any) => {
+        if (d.kind !== "fib-retracement" || d.points.length < 2) return;
+        const base = baseOf(d);
+        const lit = m.hoveredId() === d.id || m.selection().includes(d.id);
+        let want = base;
+        if (lit) want = fibLit(base);
+        else if (base.edgelineFade !== false) want = fibFaded(base, d, chart, barsRef.current);
+        if (JSON.stringify(want) === JSON.stringify(d.style)) return;
+        if (!canon.has(d.id)) canon.set(d.id, base);
+        quiet = true;
+        m.update({ ...d, style: want });
+        quiet = false;
+      };
+      let raf = 0;
+      const dress = () => {
+        if (raf) return;
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          for (const d of m.drawings()) dressOne(d);
+        });
+      };
+      /* Orange when drawn up, blue when drawn down, as his two templates; it follows when an anchor is dragged
+         past the other. Only fibs that still carry his shading and no template picked by hand are recoloured. */
       const recolour = (d: any) => {
-        if (d.kind !== "fib-retracement" || (d.style.levels?.length ?? 0) < 15) return;
+        if (quiet || d.kind !== "fib-retracement") return;
+        const base = baseOf(d);
+        if (base.edgelineTemplate || (base.levels?.length ?? 0) < 15) return;
         const want = isBear(d) ? BLUE : ORANGE;
-        if (String(d.style.levels.find((l: Lvl) => l.coeff === 0.618)?.color ?? "").includes(want)) return;
-        m.update({ ...d, style: { ...d.style, levels: fibLevels(want) } });
+        if (String(base.levels.find((l: Lvl) => l.coeff === 0.618)?.color ?? "").includes(want)) return;
+        canon.set(d.id, { ...base, levels: fibLevels(want) });
+        m.update({ ...d, style: canon.get(d.id) });
       };
       const offAdd = m.on("add", recolour);
       const offUpd = m.on("update", recolour);
+      const offRemove = m.on("remove", (d: any) => canon.delete(d?.id ?? d));
       try {
         // Drawings kept before markets shared one key are under the symbol as it was written.
         const saved = localStorage.getItem(storeKey(symbol)) ?? localStorage.getItem(rawKey(symbol));
@@ -210,19 +292,46 @@ export function useChartDrawings(
         /* A broken entry is dropped rather than blocking the chart. */
       }
       const off = m.on("change", () => {
-        try {
-          const json = m.exportJSON();
-          if (m.drawings().length) localStorage.setItem(storeKey(symbol), json);
-          else localStorage.removeItem(storeKey(symbol));
-        } catch {
-          /* Storage full or blocked: the drawings stay on screen for this visit. */
-        }
+        if (quiet) return;
+        save();
+        dress();
+      });
+      const offSel = m.on("selection", dress);
+      // Hover, pan, zoom and new prices all change how a fib is dressed.
+      const onMove = () => dress();
+      chart.chart.subscribeCrosshairMove(onMove);
+      chart.chart.timeScale().subscribeVisibleLogicalRangeChange(onMove);
+      const tick = setInterval(dress, 2000);
+      dress();
+      extras.set(m, {
+        styleOf: (id) => {
+          const d = m.drawings().find((x: any) => x.id === id) as any;
+          return d ? baseOf(d) : null;
+        },
+        setStyle: (id, style) => {
+          const d = m.drawings().find((x: any) => x.id === id) as any;
+          if (!d) return;
+          canon.set(id, style);
+          m.update({ ...d, style });
+          dress();
+        },
+        defaultStyle: (kind) => lib.defaultStyleFor(kind as DrawingKind) as any,
       });
       setDm(m);
       cleanup = () => {
         off();
         offAdd();
         offUpd();
+        offRemove();
+        offSel();
+        clearInterval(tick);
+        if (raf) cancelAnimationFrame(raf);
+        try {
+          chart.chart.unsubscribeCrosshairMove(onMove);
+          chart.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onMove);
+        } catch {
+          /* the chart is already gone */
+        }
         m.destroy();
       };
     });
@@ -277,11 +386,39 @@ export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /* Hold Ctrl (Cmd on a Mac) to snap to the nearest candle, as on TradingView. The library turns the magnet on
+     with Ctrl only while it is off, so the magnet steps aside while the key is down. */
+  const magnetRef = useRef(magnet);
+  magnetRef.current = magnet;
+  useEffect(() => {
+    let held = false;
+    const down = (e: KeyboardEvent) => {
+      if ((e.key === "Control" || e.key === "Meta") && !held) {
+        held = true;
+        dmRef.current?.setMagnet("off");
+      }
+    };
+    const up = (e: KeyboardEvent | FocusEvent) => {
+      if (!held || (e instanceof KeyboardEvent && e.key !== "Control" && e.key !== "Meta")) return;
+      held = false;
+      dmRef.current?.setMagnet(magnetRef.current ? "weak" : "off");
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", up);
+    };
+  }, []);
+
   const btn = (on: boolean) =>
     `flex h-7 w-7 items-center justify-center rounded transition-colors ${on ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-secondary hover:text-foreground"} disabled:opacity-40`;
 
   return (
     <div className="flex w-8 flex-col items-center gap-0.5 py-1" data-testid="drawing-bar">
+      <DrawingSettings dm={dm} />
       <button type="button" title="Cursor" className={btn(tool == null)} onClick={() => dm?.setTool(null)} data-testid="draw-cursor">
         <MousePointer2 className="h-4 w-4" />
       </button>
@@ -328,6 +465,92 @@ export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
       >
         <Trash2 className="h-4 w-4" />
       </button>
+    </div>
+  );
+}
+
+const KIND_NAME: Record<string, string> = { "fib-retracement": "Fib", "trend-line": "Trend line", "horizontal-line": "Horizontal line", rectangle: "Box", "long-position": "Long", "short-position": "Short", "fixed-range-volume-profile": "Volume profile", "anchored-vwap": "Anchored VWAP" };
+
+/**
+ * The selected drawing's panel, as TradingView's: its template (his Bull and Bear fibs, "auto" by the way it was
+ * drawn, and any saved), save the drawing's style as a template, and for a fib whether its far levels fade.
+ */
+function DrawingSettings({ dm }: { dm: DrawingManager | null }) {
+  const [id, setId] = useState<string | null>(null);
+  const [, bump] = useState(0);
+  const templates = useTemplates();
+  useEffect(() => {
+    if (!dm) return;
+    const offs = [dm.on("selection", (ids) => setId(ids.length === 1 ? ids[0] : null)), dm.on("change", () => bump((x) => x + 1))];
+    return () => offs.forEach((f) => f());
+  }, [dm]);
+  const ex = drawingExtras(dm);
+  const d = id && dm ? (dm.drawings().find((x) => x.id === id) as any) : null;
+  if (!d || !ex) return null;
+  const base = ex.styleOf(d.id) ?? d.style;
+  const kind: string = d.kind;
+  const fib = kind === "fib-retracement";
+  const keep = { edgelineFade: base.edgelineFade };
+  const builtIns: Template[] = fib
+    ? [
+        { name: "Bull fib", style: { ...base, levels: fibLevels(ORANGE) } },
+        { name: "Bear fib", style: { ...base, levels: fibLevels(BLUE) } },
+      ]
+    : [{ name: "Default", style: ex.defaultStyle(kind) }];
+  const own = templates[kind] ?? [];
+  const current: string = base.edgelineTemplate ?? (fib ? "auto" : "");
+  const apply = (name: string) => {
+    if (name === "auto") {
+      const { edgelineTemplate: _t, ...rest } = base;
+      return ex.setStyle(d.id, { ...rest, levels: fibLevels(isBear(d) ? BLUE : ORANGE) });
+    }
+    const t = [...builtIns, ...own].find((x) => x.name === name);
+    if (t) ex.setStyle(d.id, { ...t.style, ...keep, edgelineTemplate: name });
+  };
+  const isOwn = own.some((t) => t.name === current);
+  const field = "h-6 rounded border border-border bg-background px-1 text-[11px]";
+  return (
+    <div className="absolute left-10 top-5 z-30 flex items-center gap-1.5 rounded-md border border-border bg-popover/95 px-2 py-1 text-[11px] shadow-md backdrop-blur" onPointerDown={(e) => e.stopPropagation()} data-testid="drawing-settings">
+      <span className="font-medium">{KIND_NAME[kind] ?? kind}</span>
+      <select value={current} onChange={(e) => apply(e.target.value)} className={field} aria-label="Template" data-testid="drawing-template">
+        {fib && <option value="auto">Auto (by direction)</option>}
+        {!fib && current === "" && <option value="">Template…</option>}
+        {builtIns.map((t) => (
+          <option key={t.name} value={t.name}>
+            {t.name}
+          </option>
+        ))}
+        {own.map((t) => (
+          <option key={`own-${t.name}`} value={t.name}>
+            {t.name}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className="text-sky-400 hover:underline"
+        onClick={() => {
+          const name = window.prompt("Save this style as a template named:", "")?.trim();
+          if (!name) return;
+          const { edgelineTemplate: _t, edgelineFade: _f, ...style } = base;
+          saveTemplate(kind, name, style);
+          ex.setStyle(d.id, { ...base, edgelineTemplate: name });
+        }}
+        data-testid="drawing-template-save"
+      >
+        Save as…
+      </button>
+      {isOwn && (
+        <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => deleteTemplate(kind, current)} title={`Delete the template ${current}`} data-testid="drawing-template-delete">
+          <Trash2 className="h-3 w-3" />
+        </button>
+      )}
+      {fib && (
+        <label className="flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground" title="Levels far from price fade away; the whole fib shows while it is selected or under the mouse">
+          <input type="checkbox" checked={base.edgelineFade !== false} onChange={(e) => ex.setStyle(d.id, { ...base, edgelineFade: e.target.checked })} data-testid="drawing-fib-fade" />
+          fade far levels
+        </label>
+      )}
     </div>
   );
 }
