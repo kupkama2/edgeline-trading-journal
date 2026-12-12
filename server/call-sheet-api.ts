@@ -247,7 +247,12 @@ async function candlesJson(): Promise<{ gen: number; json: string }> {
   const gen = callSheetGen.candles;
   if (candlesBuilt?.gen === gen) return candlesBuilt;
   const out: Record<string, unknown> = {};
-  (await callSheetStore.list("candles")).filter((d) => !d.id.includes("@")).forEach((d) => (out[d.id] = parse(d.body)));
+  // Only the names are listed; each document comes from what the store keeps (the price run has just written it).
+  for (const { id } of await callSheetStore.ids("candles")) {
+    if (id.includes("@")) continue;
+    const d = await callSheetStore.get("candles", id);
+    if (d) out[id] = parse(d.body);
+  }
   const built = { gen, json: JSON.stringify(out) };
   if (callSheetGen.candles === gen) candlesBuilt = built;
   return built;

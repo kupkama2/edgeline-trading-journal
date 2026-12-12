@@ -428,10 +428,13 @@ if (typeof window !== "undefined") window.addEventListener("hashchange", () => h
 /** A trade opens over the page it was clicked on; a click outside it, or Escape, goes back there. */
 function TradeSheet({ onClose, children }: { onClose: () => void; children: ReactNode }) {
   const downOutside = useRef(false);
+  // Read through a ref: a new function from the page does not take the key listener and the scroll lock off and on.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (e.key === "Escape" && !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) onClose();
+      if (e.key === "Escape" && !(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     const was = document.body.style.overflow;
@@ -440,7 +443,7 @@ function TradeSheet({ onClose, children }: { onClose: () => void; children: Reac
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = was;
     };
-  }, [onClose]);
+  }, []);
   return (
     <div
       className="fixed inset-0 z-40 overflow-y-auto bg-black/60 px-2 py-4 backdrop-blur-[2px] sm:px-6 sm:py-8"
@@ -480,7 +483,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const stopMoved = num(s0) && num(t.stop) && s0 !== t.stop;
   const history = own.stops ?? [];
   const [saveErr, setSaveErr] = useState<string | null>(null);
-  const partials = partialsOf(t);
+  const partials = useMemo(() => partialsOf(t), [t]);
   const ideas = useMemo(() => notePartials(t, ctx.candles).filter((x) => !partials.some((y) => Math.abs(Date.parse(y.at) - Date.parse(x.at)) < 5 * 60_000)), [t, ctx.candles, partials]);
   const [picking, setPicking] = useState(false);
   const [draft, setDraft] = useState<{ at: string; price: number; pct: string; label?: string } | null>(null);
@@ -495,7 +498,14 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const basicMarks = useMemo(() => [...(posted ? [posted] : []), ...partialMarks], [posted?.time, posted?.text, partialMarks]);
   const setOwn = (which: string, price: number | null) => {
     setSaveErr(null);
-    saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).catch(() => setSaveErr("Couldn't save that. Try again."));
+    // Answers whether it was kept, so the chart can put a dragged line back where it was.
+    return saveCallDoc("trades", t.id, ownLevelsPatch(t, which as "stop" | "target", price, new Date().toISOString()), true).then(
+      () => true,
+      () => {
+        setSaveErr("Couldn't save that. Try again.");
+        return false;
+      },
+    );
   };
   const rr = risk && num(t.entry) && num(t.target) ? Math.abs(t.target - t.entry) / risk : null;
   const p = livePnl(t, ctx.candles);
@@ -883,19 +893,19 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
 export default function TradersSection({ sheet, arg, go }: SectionProps) {
   const ctx = sheet.ctx;
   // Every level's outcome, read from the candles: only the record pages need it, not an open trade.
-  const onTrade = !!arg?.startsWith("trade:");
+  // A trade that is no longer on the sheet falls through to the record below, which needs the scores.
+  const shown = arg?.startsWith("trade:") ? ctx.trades.find((x) => x.id === arg.slice(6)) : undefined;
+  const onTrade = !!shown;
+  const closeTrade = () => (hashMoves > 0 ? window.history.back() : go("desk"));
   const rows0 = useMemo(() => (onTrade ? [] : scoredLevels(ctx)), [ctx, onTrade]);
   const fresh = useMemo(() => newTradeIds(sheet.data?.meta.feed as CallFeed | undefined, new Set<string>(sheet.data?.meta.dismissed?.keys ?? [])), [sheet.data]);
 
-  if (arg?.startsWith("trade:")) {
-    const t = ctx.trades.find((x) => x.id === arg.slice(6));
-    if (t)
-      return (
-        <TradeSheet onClose={() => (hashMoves > 0 ? window.history.back() : go("desk"))} key={t.id}>
-          <TradeDetail ctx={ctx} t={t} go={go} />
-        </TradeSheet>
-      );
-  }
+  if (shown)
+    return (
+      <TradeSheet onClose={closeTrade} key={shown.id}>
+        <TradeDetail ctx={ctx} t={shown} go={go} />
+      </TradeSheet>
+    );
 
   const tr0 = ctx.trades.filter((t) => !isHidden(ctx, t.source));
   if (!rows0.length && !tr0.length)

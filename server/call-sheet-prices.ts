@@ -8,7 +8,7 @@
  * page and the level scoring already read. Where each symbol comes from is
  * decided in shared/call-sheet.ts.
  */
-import { callSheetStore } from "./storage";
+import { callSheetGen, callSheetStore } from "./storage";
 import { fetchAllMids, hlInfo, readHlCandles } from "./hyperliquid";
 import { readCandlesAt } from "./candles";
 import { notifyAll } from "./events";
@@ -122,6 +122,8 @@ export async function keptCandles(symbol: string, tf: Tf, now = Date.now()): Pro
 }
 
 let running: Promise<{ done: number; failed: string[] }> | null = null;
+/** The symbols worth pricing, worked out again only when a document, the day or the kept candles changed. */
+let wanted: { key: string; symbols: string[] } | null = null;
 let lastRun = 0;
 export let lastPriceRun: { at: string; done: number; failed: string[] } | null = null;
 
@@ -129,10 +131,15 @@ export let lastPriceRun: { at: string; done: number; failed: string[] } | null =
 export function refreshCallSheetPrices(now = Date.now()): Promise<{ done: number; failed: string[] }> {
   if (running) return running;
   running = (async () => {
-    const calls = (await callSheetStore.list("calls")).map((d) => parse<{ date?: string; items?: any[] }>(d.body) ?? {});
-    const trades = (await callSheetStore.list("trades")).map((d) => parse<{ status?: string; instrument?: string }>(d.body) ?? {});
     const kept = (await callSheetStore.ids("candles")).map((d) => d.id);
-    const symbols = wantedSymbols(calls, trades, kept, new Date(now).toISOString().slice(0, 10));
+    const today = new Date(now).toISOString().slice(0, 10);
+    const key = `${callSheetGen.docs}|${today}|${kept.length}`;
+    if (wanted?.key !== key) {
+      const calls = (await callSheetStore.list("calls")).map((d) => parse<{ date?: string; items?: any[] }>(d.body) ?? {});
+      const trades = (await callSheetStore.list("trades")).map((d) => parse<{ status?: string; instrument?: string }>(d.body) ?? {});
+      wanted = { key, symbols: wantedSymbols(calls, trades, kept, today) };
+    }
+    const symbols = wanted.symbols;
     let done = 0;
     const failed: string[] = [];
     for (const k of symbols) {

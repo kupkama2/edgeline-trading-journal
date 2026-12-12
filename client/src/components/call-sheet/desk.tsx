@@ -65,24 +65,10 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         <b className="text-sm">{k || "Trade"}</b>
         <SideBadge side={t.side} />
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
+        {rr ? <b className="text-xs tabular-nums">{rr.toFixed(1)}R</b> : null}
       </button>
       <LeadLine t={t} className="text-[13px] font-medium" />
       <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
-      <div className="grid grid-cols-4 gap-2 text-center text-xs">
-        {(
-          [
-            ["Entry", P(t.entry)],
-            ["Stop", P(t.stop)],
-            ["Target", P(t.target)],
-            ["R:R", rr ? rr.toFixed(1) : "–"],
-          ] as [string, string][]
-        ).map(([label, v]) => (
-          <span key={label} className="flex flex-col">
-            <i className="text-[11px] not-italic text-muted-foreground">{label}</i>
-            <b className="select-all tabular-nums">{v}</b>
-          </span>
-        ))}
-      </div>
     </article>
   );
 }

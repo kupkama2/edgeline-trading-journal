@@ -1591,16 +1591,57 @@ export const planLevelsStore = {
  * still current while it holds the same number, so the server can answer from what it built last time. It starts
  * at the clock, so a restart never matches a number an old page holds.
  */
-export const callSheetGen = { docs: Date.now(), candles: Date.now() };
+export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date.now() };
 const bumpGen = (collection: string) => {
   if (collection === "candles") callSheetGen.candles++;
+  // The posts waiting to be read are not on the page: storing one leaves what the page holds current.
+  else if (collection === "posts") callSheetGen.posts++;
   else callSheetGen.docs++;
+};
+/**
+ * Documents read over and over between writes, kept here: the settings under "meta" (asked for with every live
+ * price) and the candle documents (read back before each one is extended). A write goes through to what is kept.
+ * The settings are read again after a minute in case they were changed straight in the database.
+ */
+type KeptDoc = { body: string; version: number; updatedAt: string } | null;
+const keptDocs = new Map<string, { at: number; doc: KeptDoc }>();
+const KEPT = (collection: string) => collection === "meta" || collection === "candles";
+let keptBytes = 0;
+const dropDoc = (key: string) => {
+  keptBytes -= keptDocs.get(key)?.doc?.body.length ?? 0;
+  keptDocs.delete(key);
+};
+const keepDoc = (collection: string, id: string, doc: KeptDoc) => {
+  const key = `${collection}/${id}`;
+  dropDoc(key);
+  // A ceiling on what is held (about 24 MB of text): past it everything is let go and read again as asked for.
+  if (keptBytes + (doc?.body.length ?? 0) > 24_000_000 || keptDocs.size > 600) {
+    keptDocs.clear();
+    keptBytes = 0;
+  }
+  keptBytes += doc?.body.length ?? 0;
+  keptDocs.set(key, { at: Date.now(), doc });
 };
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
   async get(collection: string, id: string): Promise<{ body: string; version: number; updatedAt: string } | null> {
+    const kept = KEPT(collection) ? keptDocs.get(`${collection}/${id}`) : undefined;
+    if (kept && (collection === "candles" || Date.now() - kept.at < 60_000)) return kept.doc;
     const rows = await sql<{ body: string; version: number; updated_at: string }[]>`SELECT body, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id}`;
-    return rows[0] ? { body: rows[0].body, version: rows[0].version, updatedAt: rows[0].updated_at } : null;
+    const doc = rows[0] ? { body: rows[0].body, version: rows[0].version, updatedAt: rows[0].updated_at } : null;
+    if (KEPT(collection)) keepDoc(collection, id, doc);
+    return doc;
+  },
+  /** The posts still to be read: new, or failed. Chosen in the database, so the read ones never leave it. */
+  async postsWaiting(): Promise<{ id: string; body: string }[]> {
+    return sql<{ id: string; body: string }[]>`SELECT id, body FROM call_sheet_docs WHERE collection = 'posts' AND (body LIKE '%"status":"new"%' OR body LIKE '%"status":"failed"%') ORDER BY id`;
+  },
+  /** How many posts stand at each status, counted in the database. */
+  async postCounts(): Promise<Record<string, number>> {
+    const rows = await sql<{ st: string | null; n: number }[]>`SELECT substring(body from '"status":"([a-z-]+)"') AS st, count(*)::int AS n FROM call_sheet_docs WHERE collection = 'posts' GROUP BY 1`;
+    const out: Record<string, number> = {};
+    rows.forEach((r) => (out[r.st ?? "new"] = (out[r.st ?? "new"] ?? 0) + r.n));
+    return out;
   },
   async list(collection: string, since?: string): Promise<{ id: string; body: string; version: number; updatedAt: string }[]> {
     const rows = since
@@ -1616,11 +1657,13 @@ export const callSheetStore = {
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
       ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
     bumpGen(collection);
+    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0]?.version ?? 1, updatedAt });
     return rows[0]?.version ?? 1;
   },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
     bumpGen(collection);
+    dropDoc(`${collection}/${id}`);
     return rows.length > 0;
   },
   async count(): Promise<Record<string, number>> {
@@ -1631,6 +1674,9 @@ export const callSheetStore = {
   },
   async clear(): Promise<void> {
     await sql`TRUNCATE call_sheet_docs`;
+    keptDocs.clear();
+    keptBytes = 0;
+    bumpGen("posts");
     bumpGen("docs");
     bumpGen("candles");
   },

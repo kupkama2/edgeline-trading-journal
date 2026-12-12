@@ -50,22 +50,10 @@ export const rText = (r: unknown): string => (typeof r === "number" && Number.is
 /** An open trade against the latest price, in R alone: the price itself is on the trade's page, with its chart. */
 export function LiveLine({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
   if (t.status !== "open") return null;
-  if (typeof t.entry !== "number") return <span className="text-[11px] text-muted-foreground">Entry not posted, so no live result</span>;
   const p = livePnl(t, ctx.candles);
-  if (!p) return <span className="text-[11px] text-muted-foreground">No live price for {t.instrument || "this"} yet</span>;
-  return (
-    <span className={`text-[11px] ${tone(p.d)}`}>
-      <b>{p.above ? "Above" : "Below"} entry</b> · {p.d >= 0 ? "in favour" : "against"}
-      {p.R != null ? (
-        <>
-          {" · "}
-          <b className="tabular-nums">{fmtR(p.R)}</b>
-        </>
-      ) : (
-        <span className="text-muted-foreground"> · no stop given, so no R</span>
-      )}
-    </span>
-  );
+  if (!p || typeof t.entry !== "number") return null;
+  // With no stop there is no R: the move from entry, in percent.
+  return <b className={`text-[11px] tabular-nums ${tone(p.d)}`}>{p.R != null ? fmtR(p.R) : `${p.d >= 0 ? "+" : "−"}${((Math.abs(p.d) / t.entry) * 100).toFixed(1)}%`}</b>;
 }
 
 const mini = "rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50";

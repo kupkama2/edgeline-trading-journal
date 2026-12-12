@@ -93,7 +93,18 @@ export function coachIds(ctx: Pick<CallCtx, "calls" | "trades" | "sources">): st
 export const coachName = (ctx: Pick<CallCtx, "sources">, id: string): string => ctx.sources[id]?.name ?? id;
 export const coachShort = (ctx: Pick<CallCtx, "sources">, id: string): string => ctx.sources[id]?.short ?? id.replace(/^[a-z]+-/, "").slice(0, 5).toUpperCase();
 /** One of sixteen series colours, steady for a coach as long as the list's order is. */
-export const coachColorIndex = (ctx: Pick<CallCtx, "calls" | "trades" | "sources">, id: string): number => Math.max(0, coachIds(ctx).indexOf(id)) % 16;
+const colorOrder = new WeakMap<object, Map<string, number>>();
+export const coachColorIndex = (ctx: Pick<CallCtx, "calls" | "trades" | "sources">, id: string): number => {
+  // The order is worked out once for a list of calls, not once for every name drawn.
+  let order = colorOrder.get(ctx.calls);
+  if (!order || (order as any).trades !== ctx.trades || (order as any).sources !== ctx.sources) {
+    order = new Map(coachIds(ctx).map((x, i) => [x, i]));
+    (order as any).trades = ctx.trades;
+    (order as any).sources = ctx.sources;
+    colorOrder.set(ctx.calls, order);
+  }
+  return Math.max(0, order.get(id) ?? 0) % 16;
+};
 
 export const tierOf = (ctx: Pick<CallCtx, "tiers">, id: string): Tier => ctx.tiers[id] ?? "other";
 export const hasT1 = (ctx: Pick<CallCtx, "tiers">): boolean => Object.values(ctx.tiers).includes("t1");
@@ -270,14 +281,34 @@ const r3 = (x: number) => Math.round(x * 1e3) / 1e3;
  * hours after the touch, whether it ran a threshold through (broke) or came
  * a threshold back (held) first.
  */
+/** Scores already worked out, by the candles they were read from: the same level on the same bars is not scored twice. */
+const scored = new WeakMap<CandleDoc, Map<string, LevelOutcome | null>>();
 export function scoreLevel(lv: CallLevel, at: number | null, cd: CandleDoc | null | undefined, inst: string): LevelOutcome | null {
   if (typeof lv.price !== "number" || lv.score === false || !cd || cd.line || !cd.t?.length || !cd.o || !cd.h || !cd.l || !at) return null;
+  let had = scored.get(cd);
+  if (!had) scored.set(cd, (had = new Map()));
+  const key = `${lv.price}|${lv.priceHigh ?? ""}|${lv.horizon ?? ""}|${at}|${inst}`;
+  if (had.has(key)) return had.get(key) as LevelOutcome | null;
+  const out = scoreFresh(lv, at, cd, inst);
+  had.set(key, out);
+  return out;
+}
+function scoreFresh(lv: CallLevel, at: number, cd: CandleDoc, inst: string): LevelOutcome | null {
+  if (typeof lv.price !== "number" || !cd.t?.length) return null;
   const lo = lv.price;
   const hi = lv.priceHigh || lo;
   const T = (LEVEL_THRESH[inst] ?? 0.003) * lo;
   const { t, o, h, l, c, tf } = cd as Required<Pick<CandleDoc, "t" | "o" | "h" | "l" | "c" | "tf">>;
+  // The bars are in order of time: the first one still open at `at` is found by halving, not by walking them all.
+  let a = 0;
+  let b = t.length;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (t[m] + tf > at) b = m;
+    else a = m + 1;
+  }
   const idx: number[] = [];
-  for (let i = 0; i < t.length; i++) if (t[i] + tf > at) idx.push(i);
+  for (let i = a; i < t.length; i++) idx.push(i);
   if (!idx.length) return { status: "waiting" };
   const p0 = o[idx[0]];
   let side = lo <= p0 && p0 <= hi ? "inside" : p0 < lo ? "below" : "above";

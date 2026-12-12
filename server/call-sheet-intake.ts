@@ -204,7 +204,7 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
     if (spent.day !== today) spent = { day: today, n: 0 };
     const room = Math.min(limit, dailyMax() - spent.n);
     if (room <= 0) return 0;
-    const waiting = (await callSheetStore.list("posts"))
+    const waiting = (await callSheetStore.postsWaiting())
       .map((d) => ({ id: d.id, post: parse(d.body) as unknown as StoredPost }))
       .filter((x) => x.post.status === "new" || (x.post.status === "failed" && (x.post.tries ?? 1) < MAX_TRIES && !x.post.permanent && Date.parse(x.post.nextTryAt ?? "") <= now))
       .sort((a, b) => Date.parse(a.post.postedAt) - Date.parse(b.post.postedAt))
@@ -512,11 +512,7 @@ export async function pollYoutube(): Promise<{ channels: number; posts: number }
 
 /** Count the posts by status into meta/intake, written only when a count changed. */
 export async function countPosts(): Promise<void> {
-  const counts: Partial<Record<StoredPost["status"], number>> = {};
-  for (const d of await callSheetStore.list("posts")) {
-    const st = (parse(d.body) as { status?: StoredPost["status"] }).status ?? "new";
-    counts[st] = (counts[st] ?? 0) + 1;
-  }
+  const counts = (await callSheetStore.postCounts()) as Partial<Record<StoredPost["status"], number>>;
   await changeIntakeMeta((m) => (JSON.stringify(m.counts ?? {}) === JSON.stringify(counts) ? m : { ...m, counts }));
 }
 
