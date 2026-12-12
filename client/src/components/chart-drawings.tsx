@@ -17,15 +17,54 @@ import { DrawingManager, factoryStyleFor, setDefaultStyleOverride, type DrawingK
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Trash2, TrendingUp } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 
-/** His levels, strongest at 0.618 and 0.786 (his main ones), as in his "Bull Fib Area" template. */
-export const FIB_LEVELS: { coeff: number; color: string }[] = [
-  { coeff: 0.382, color: "rgba(255,152,0,0.45)" },
-  { coeff: 0.618, color: "rgba(255,152,0,0.9)" },
-  { coeff: 0.66, color: "rgba(255,152,0,0.5)" },
-  { coeff: 0.7275, color: "rgba(255,152,0,0.6)" },
-  { coeff: 0.757, color: "rgba(255,152,0,0.7)" },
-  { coeff: 0.786, color: "rgba(255,152,0,0.95)" },
-];
+/**
+ * His fib, as his TradingView "Bull Fib Area" / "Bear Fib Area" templates:
+ * faint level lines with small coefficient labels, no 0/1 lines and no trend
+ * line, the golden pocket (0.618 to 0.66) shaded strongest at 0.618 and the
+ * deep pocket (0.7275 to 0.786) shaded strongest at 0.786, the gap between
+ * them left clear. Drawn upward it is orange (support), downward blue.
+ *
+ * The library fills the band under each level with that level's colour, so
+ * the shading is made the way his TradingView template makes it: extra levels
+ * that carry only a fill colour (a gradient in steps), and levels a hair
+ * below the real ones with no colour at all, so a real line's colour does not
+ * spill into the band beneath it. Only the six real levels get a label.
+ */
+export const FIB_MAIN = [0.382, 0.618, 0.66, 0.7275, 0.757, 0.786];
+const ORANGE = "255,152,0";
+const BLUE = "76,141,255";
+
+type Lvl = { coeff: number; color: string; visible: boolean; width?: number };
+export function fibLevels(rgb: string): Lvl[] {
+  const c = (a: number) => `rgba(${rgb},${a})`;
+  // A shading step: its colour fills the band under it; its own line is too thin to see.
+  const step = (coeff: number, a: number): Lvl => ({ coeff, color: c(a), visible: true, width: 0.01 });
+  const clear = (coeff: number): Lvl => step(coeff, 0);
+  const out: Lvl[] = [{ coeff: 0, color: "#787B86", visible: false }, { coeff: 1, color: "#787B86", visible: false }];
+  const line = (coeff: number, a: number) => out.push({ coeff, color: c(a), visible: true, width: 1 });
+  line(0.382, 0.4);
+  // Golden pocket: 4 steps fading from 0.618 to 0.66.
+  out.push(clear(0.6179));
+  line(0.618, 0.6);
+  [0.2, 0.15, 0.11, 0.07].forEach((a, i) => out.push(step(0.618 + (0.042 * (i + 1)) / 4 - (i === 3 ? 0.0001 : 0), a)));
+  line(0.66, 0.3);
+  // The gap 0.66 to 0.7275 stays clear.
+  out.push(clear(0.7274));
+  line(0.7275, 0.38);
+  // Deep pocket: 8 steps strengthening toward 0.786, with 0.757 inside it.
+  const deep = [0.05, 0.07, 0.09, 0.11, 0.14, 0.17, 0.2, 0.24];
+  deep.forEach((a, i) => {
+    let coeff = 0.7275 + (0.0585 * (i + 1)) / 8;
+    if (Math.abs(coeff - 0.757) < 0.003) coeff = 0.7569;
+    if (i === 7) coeff = 0.7859;
+    out.push(step(coeff, a));
+  });
+  line(0.757, 0.4);
+  line(0.786, 0.6);
+  return out.sort((a, b) => a.coeff - b.coeff);
+}
+
+const isBear = (d: { points: { price: number }[] }) => d.points.length >= 2 && d.points[1].price < d.points[0].price;
 
 let defaultsSet = false;
 function setDefaults() {
@@ -38,20 +77,20 @@ function setDefaults() {
     return {
       ...base,
       width: 1,
-      // No trend line between the anchors: they show on hover.
       fibTrendLine: { visible: false, color: "#787B86", width: 1, style: "dashed" },
-      fillBackground: false,
+      fillBackground: true,
+      transparency: 0,
       showPrices: false,
-      fontSize: 10,
+      labelFontSize: 10,
       horzLabelsAlign: "right",
-      levels: [
-        { coeff: 0, color: "#787B86", visible: false },
-        ...FIB_LEVELS.map((l) => ({ ...l, visible: true, width: 1 })),
-        { coeff: 1, color: "#787B86", visible: false },
-      ],
+      levels: fibLevels(ORANGE),
     };
   });
 }
+
+/** Labels only on his six levels; the shading steps stay unlabelled. */
+const formatLabel = (l: { id: string; coeff?: number }) =>
+  l.id === "fib-level" && l.coeff != null && !FIB_MAIN.some((m) => Math.abs(m - l.coeff!) < 1e-6) ? "" : undefined;
 
 const storeKey = (symbol: string) => scopedKey(`edgeline.drawings.v1.${symbol}`);
 
@@ -80,7 +119,18 @@ export function useChartDrawings(
     /* keyboard off: the window-wide Delete/Backspace of the library would
        delete a selected drawing while someone types in the order form. The
        bar below handles the keys, and only when no field has focus. */
-    const m = new DrawingManager(chart.chart, chart.series, { magnet: "weak", keyboard: false });
+    const m = new DrawingManager(chart.chart, chart.series, { magnet: "weak", keyboard: false, formatLabel: formatLabel as any });
+    /* Orange when drawn up, blue when drawn down, as his two templates; it
+       follows when an anchor is dragged past the other. Only fibs that still
+       carry his shading are recoloured, so a restyled one is left alone. */
+    const recolour = (d: any) => {
+      if (d.kind !== "fib-retracement" || (d.style.levels?.length ?? 0) < 15) return;
+      const want = isBear(d) ? BLUE : ORANGE;
+      if (String(d.style.levels.find((l: Lvl) => l.coeff === 0.618)?.color ?? "").includes(want)) return;
+      m.update({ ...d, style: { ...d.style, levels: fibLevels(want) } });
+    };
+    const offAdd = m.on("add", recolour);
+    const offUpd = m.on("update", recolour);
     try {
       const saved = localStorage.getItem(storeKey(symbol));
       if (saved) m.importJSON(saved);
@@ -99,6 +149,8 @@ export function useChartDrawings(
     setDm(m);
     return () => {
       off();
+      offAdd();
+      offUpd();
       m.destroy();
       setDm(null);
     };
