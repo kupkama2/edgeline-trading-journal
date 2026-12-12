@@ -100,8 +100,11 @@ function Watcher() {
   const keys = sheet.data?.meta.dismissed?.keys as string[] | undefined;
   useEffect(() => {
     if (!sheet.data) return;
-    // A trade can come with a feed line and on its own: one alert per key.
-    const all = [...feedAlerts(feed, sheet.ctx, new Set(keys ?? [])), ...openedAlerts(sheet.ctx), ...crossingAlerts(sheet.ctx)];
+    // Only what a trade does: one opened (or its limit placed or reached), its stop hit, its target hit.
+    // Calls, levels, bias and videos ring for nothing: they are read on the page. One alert per key.
+    const trade = (k?: string) => k === "trade_open";
+    const dismissed = new Set(keys ?? []);
+    const all = [...feedAlerts(feed ? { ...feed, items: (feed.items ?? []).filter((i) => trade(i.kind)) } : feed, sheet.ctx, dismissed), ...openedAlerts(sheet.ctx), ...crossingAlerts(sheet.ctx)];
     const now = all.filter((a, i) => all.findIndex((b) => b.key === a.key) === i);
     const told = readTold();
     // The first time on this device: what is already there is not news.
