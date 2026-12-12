@@ -2,19 +2,54 @@
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
  * chart without the order form, for reading a Call Sheet post where it was clicked.
  */
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
-import { HL_TRADFI } from "@shared/call-sheet";
 import type { ContextLevel } from "@shared/terminal-levels";
+import type { ChartDrawing } from "@shared/call-sheet-drawings";
+import type { ChartEdit, ChartLevel, ChartMark, ChartPosition } from "@/components/call-sheet/call-chart";
+import type { Level, LevelField } from "@/components/chart-levels";
 import { Plan } from "@/components/call-sheet/bits";
 import { useCoachLevels, type CoachLevels } from "@/lib/coach-levels";
-import { fetchTerminalPage, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
+import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
-/** The index futures the coaches quote: charted from the Call Sheet's delayed source. */
-export const SHEET_FUTURES = ["ES", "NQ", "YM"];
+export { SHEET_FUTURES };
 const TFS = ["5m", "15m", "1h", "4h", "1d"] as const;
+type Tf = (typeof TFS)[number];
+
+/**
+ * One market's bars for a Call Sheet chart, from the Terminal's own feeds and cache: the index futures from the
+ * sheet's delayed source, what Hyperliquid lists from there, the rest from Binance, and what Binance does not
+ * have (a stock, a currency pair) from the sheet's source again. Every chart of a market reads the same bars.
+ */
+function useSheetBars(sym: string, tf: Tf) {
+  const names = useHlSymbols(true);
+  const at = sheetFeed(sym, names.data, names.isLoading);
+  const first: Feed = at?.feed ?? "binance";
+  const asked = at?.symbol ?? null;
+  const q1 = useTerminalCandles(asked, tf, first);
+  const none = first === "binance" && (q1.isError || (q1.isSuccess && !q1.data?.candles?.length));
+  const q2 = useTerminalCandles(none ? sym : null, tf, "sheet");
+  const feed: Feed = none ? "sheet" : first;
+  const charted = none ? sym : asked;
+  const q = none ? q2 : q1;
+  const { candles } = useLiveKlines(charted, tf, q.data?.candles ?? [], feed);
+  return { charted, feed, candles, loading: q.isLoading || !charted };
+}
+
+const TfBar = ({ tf, setTf, children }: { tf: Tf; setTf: (x: Tf) => void; children?: ReactNode }) => (
+  <div className="flex items-center gap-0.5 px-1.5 pt-1">
+    {children}
+    <span className="ml-auto flex items-center gap-0.5">
+      {TFS.map((x) => (
+        <button key={x} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+          {x === "1d" ? "1D" : x}
+        </button>
+      ))}
+    </span>
+  </div>
+);
 
 const when = (at: string | null, date: string) =>
   at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
@@ -106,40 +141,192 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo }: { coach: Co
  * One market on the Terminal's chart with one coach's levels: each from where it was posted, dated, his boxes
  * shaded, his trade drawn. A level is clicked for his words on it.
  */
-export default function CoachChart({ instrument, coach, height = 420 }: { instrument: string; coach: string; height?: number }) {
+export default function CoachChart({ instrument, coach, height = 420 }: { instrument: string; /** One coach alone, or null for every coach switched on. */ coach: string | null; height?: number }) {
   const sym = instrument.toUpperCase();
-  const names = useHlSymbols(true);
-  const hl = HL_TRADFI[sym] ?? (names.data ?? []).find((n) => n.toUpperCase() === sym) ?? null;
-  const feed: Feed = SHEET_FUTURES.includes(sym) ? "sheet" : hl ? "hyperliquid" : "binance";
-  // Until Hyperliquid's list is in, a coin is not asked of Binance by mistake.
-  const charted = feed === "sheet" ? sym : hl ?? (names.isLoading ? null : `${sym}USDT`);
-  const [tf, setTf] = useState<(typeof TFS)[number]>("15m");
-  const q = useTerminalCandles(charted, tf, feed);
-  const { candles } = useLiveKlines(charted, tf, q.data?.candles ?? [], feed);
+  const [tf, setTf] = useState<Tf>("15m");
+  const { charted, feed, candles, loading } = useSheetBars(sym, tf);
   const last = candles.length ? candles[candles.length - 1].c : null;
   const levels = useCoachLevels(charted, last, feed, coach);
   const [picked, setPicked] = useState<ContextLevel | null>(null);
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={`coach-chart-${sym}`}>
-      <div className="flex items-center justify-end gap-0.5 px-1.5 pt-1">
-        {TFS.map((x) => (
-          <button key={x} type="button" onClick={() => setTf(x)} aria-pressed={tf === x} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tf === x ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
-            {x === "1d" ? "1D" : x}
-          </button>
-        ))}
-      </div>
+      <TfBar tf={tf} setTf={setTf} />
       <div className="p-1.5">
         {candles.length === 0 ? (
           <p className="text-center text-[12px] text-muted-foreground" style={{ lineHeight: `${height}px` }}>
-            {q.isLoading || !charted ? "Loading the chart…" : `No price feed for ${sym}.`}
+            {loading ? "Loading the chart…" : `No price feed for ${sym}.`}
           </p>
         ) : (
           <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
-            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height} context={levels.levels} contextMarks={levels.marks} onContextPick={setPicked} band={false} />
+            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height} context={levels.levels} contextMarks={levels.marks} onContextPick={setPicked} band={false} coachDrawings={levels.drawings} />
           </Suspense>
         )}
       </div>
-      {picked && <CoachPanel coach={{ ...levels, said: levels.said.filter((c) => c.src === coach) }} picked={picked} onClose={() => setPicked(null)} />}
+      {picked && <CoachPanel coach={{ ...levels, said: levels.said.filter((c) => c.src === (coach ?? picked.src)) }} picked={picked} onClose={() => setPicked(null)} />}
+    </div>
+  );
+}
+
+/** The timeframe a trade opens on: the finest whose first page of bars still reaches back to where it began. */
+const tfFor = (fromMs: number | null): Tf => {
+  if (fromMs == null) return "15m";
+  const days = (Date.now() - fromMs) / 86_400_000;
+  return days < 5 ? "15m" : days < 20 ? "1h" : days < 80 ? "4h" : "1d";
+};
+const FIELD: Record<string, LevelField> = { stop: "initialStop", target: "initialTarget" };
+const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTarget: "target" };
+
+/**
+ * A coach's trade on the Terminal's chart: its box from where it opened to where it ended, the stop and target
+ * dragged on the chart, his management tagged and his drawings drawn. Takes what the sheet's own chart takes;
+ * `fallback` is shown when no feed has the market.
+ */
+export function TradeTerminalChart({
+  symbol,
+  levels,
+  marks,
+  height = 560,
+  from,
+  edit,
+  pick,
+  position,
+  drawings,
+  extra,
+  fallback,
+  testId,
+}: {
+  symbol: string;
+  levels: ChartLevel[];
+  marks?: ChartMark[];
+  height?: number;
+  /** Seconds: where the trade began. */
+  from?: number | null;
+  edit?: ChartEdit;
+  pick?: { active: boolean; onPick: (time: number, price: number) => void };
+  position?: ChartPosition | null;
+  drawings?: ChartDrawing[];
+  extra?: ReactNode;
+  fallback?: ReactNode;
+  testId?: string;
+}) {
+  const sym = symbol.toUpperCase();
+  const fromMs = from != null ? from * 1000 : null;
+  const [tf, setTf] = useState<Tf>(() => tfFor(fromMs));
+  const { charted, feed, candles, loading } = useSheetBars(sym, tf);
+  // A line being dragged: the box follows it before it is saved.
+  const [drag, setDrag] = useState<{ id: string; price: number } | null>(null);
+  const at = (id: string, saved: number | null | undefined) => (drag?.id === id ? drag.price : saved);
+  // The trade's own lines: the ones always kept in view, and the reader's stop and target with a handle.
+  const lines = useMemo<Level[]>(
+    () => [
+      ...levels.filter((l) => l.keep).map((l) => ({ price: l.price, label: l.title, color: l.color, dashed: !!l.dashed })),
+      ...(edit?.lines ?? []).flatMap((l) => {
+        const price = at(l.id, l.price);
+        return typeof price === "number" ? [{ price, label: l.title, color: l.color, dashed: true, field: FIELD[l.id] }] : [];
+      }),
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [levels, edit?.lines, drag],
+  );
+  // The rest (his ladder, later targets) behind the candles, from where the trade began.
+  const behind = useMemo<ContextLevel[]>(
+    () =>
+      levels
+        .filter((l) => !l.keep)
+        .map((l) => ({
+          price: l.price,
+          priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null,
+          title: l.title,
+          color: l.color,
+          fade: l.fade ?? 1,
+          dashed: !!l.dashed,
+          dotted: !!l.dotted,
+          zone: l.fill === "zone",
+          box: false,
+          src: "trade",
+          about: { label: l.title, note: "", idea: "", date: "", at: fromMs != null ? new Date(fromMs).toISOString() : null, instrument: sym },
+        })),
+    [levels, fromMs, sym],
+  );
+  // A mark sits on its bar: under the low pointing up, or over the high.
+  const arrows = useMemo(
+    () =>
+      (marks ?? []).flatMap((m) => {
+        const ms = m.time * 1000;
+        let bar = null as (typeof candles)[number] | null;
+        for (const k of candles) {
+          if (k.t > ms) break;
+          bar = k;
+        }
+        return bar ? [{ at: ms, price: m.from === "below" ? bar.l : bar.h, long: m.from === "below", text: m.text ?? "", color: m.color }] : [];
+      }),
+    [marks, candles],
+  );
+  const box = position ? { ...position, stop: at("stop", position.stop), target: at("target", position.target), stops: drag?.id === "stop" ? undefined : position.stops } : null;
+  const entry = position?.entry ?? null;
+  const line = (id: string) => edit?.lines.find((l) => l.id === id);
+  // A stop or target not there yet is put a little off the entry, on its own side, and dragged from there.
+  const place = (id: "stop" | "target") => {
+    if (entry == null || !edit) return;
+    const other = line(id === "stop" ? "target" : "stop")?.price;
+    const gap = typeof other === "number" ? Math.abs(other - entry) : Math.abs(entry) * 0.01;
+    const last = candles.length ? candles[candles.length - 1].c : entry;
+    const long = typeof other === "number" ? (id === "stop" ? other > entry : other < entry) : last >= entry;
+    const price = id === "stop" ? (long ? entry - gap : entry + gap) : long ? entry + gap : entry - gap;
+    edit.onSet(id, Number(price.toPrecision(6)));
+  };
+  if (!loading && candles.length === 0 && fallback) return <>{fallback}</>;
+  return (
+    <div className="min-w-0 rounded-md border border-border" data-testid={testId}>
+      <TfBar tf={tf} setTf={setTf}>
+        {extra}
+        {(edit?.lines ?? [])
+          .filter((l) => l.removable && typeof l.price === "number")
+          .map((l) => (
+            <button key={l.id} type="button" onClick={() => edit?.onSet(l.id, null)} className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground" title={`Back to the coach's ${l.id}`} data-testid={`button-own-${l.id}-off`}>
+              my {l.id} ×
+            </button>
+          ))}
+        {pick?.active && <span className="px-1.5 text-[11px] text-primary">Click the chart where it was taken</span>}
+      </TfBar>
+      <div className="p-1.5">
+        {candles.length === 0 ? (
+          <p className="text-center text-[12px] text-muted-foreground" style={{ lineHeight: `${height}px` }}>
+            {loading ? "Loading the chart…" : `No price feed for ${sym}.`}
+          </p>
+        ) : (
+          <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
+            <Candles
+              seriesKey={`trade:${charted ?? sym}`}
+              interval={tf}
+              candles={candles}
+              levels={lines}
+              onLevel={
+                edit
+                  ? (field, price, done) => {
+                      const id = ID[field];
+                      if (!id) return;
+                      if (done) {
+                        setDrag(null);
+                        edit.onSet(id, price);
+                      } else setDrag({ id, price });
+                    }
+                  : undefined
+              }
+              entryActions={edit && entry != null ? { price: entry, hasTp: typeof line("target")?.price === "number" || !line("target"), hasSl: typeof line("stop")?.price === "number" || !line("stop"), onTp: () => place("target"), onSl: () => place("stop") } : null}
+              loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)}
+              height={height}
+              context={behind}
+              contextMarks={arrows}
+              band={false}
+              coachDrawings={drawings}
+              position={box}
+              onPick={pick?.active ? pick.onPick : null}
+              startAt={fromMs}
+            />
+          </Suspense>
+        )}
+      </div>
     </div>
   );
 }

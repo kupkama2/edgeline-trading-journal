@@ -4,6 +4,7 @@ import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, cre
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
 import { invalidateCallSheet, useCallCandles } from "@/lib/call-sheet";
+import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import { useTheme } from "@/components/shell";
 import { copyText } from "@/lib/copy-text";
 
@@ -89,6 +90,10 @@ export interface ChartPosition {
   target?: number | null;
   /** The furthest price went the trade's way, and when (seconds). */
   best?: { price: number; at: number } | null;
+  /** The stop over time, when it was moved: each price from its time (seconds). The stop zone steps with it. */
+  stops?: { from: number; price: number }[];
+  /** What the coach did along the way, at its time and price: "stop → entry", "TP1 50%". */
+  tags?: { at: number; price: number; text: string; color: string }[];
 }
 export interface ChartEdit {
   lines: EditLine[];
@@ -133,6 +138,7 @@ function CallChartNow({
   edit,
   pick,
   position,
+  drawings,
   extra,
 }: {
   symbol: string;
@@ -152,6 +158,8 @@ function CallChartNow({
   /** While active, a click on the chart gives back its time (seconds) and price: a partial profit being placed. */
   pick?: { active: boolean; onPick: (time: number, price: number) => void };
   position?: ChartPosition | null;
+  /** What the coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
+  drawings?: ChartDrawing[];
   /** Put at the start of the chart's own row: the copy for TradingView. */
   extra?: ReactNode;
 }) {
@@ -217,6 +225,8 @@ function CallChartNow({
   const marksKey = useMemo(() => JSON.stringify(marks ?? []), [marks]);
   const posRef = useRef(position);
   posRef.current = position;
+  const drawRef = useRef(drawings);
+  drawRef.current = drawings;
   // While a stop or target is dragged, the box follows the line, not the saved price.
   const dragRef = useRef<{ id: string; price: number } | null>(null);
 
@@ -306,9 +316,109 @@ function CallChartNow({
           }
         }
         box(at("target"), "178,181,190", left, width, 0.14, "box-shadow:inset 0 0 0 1px rgba(178,181,190,0.4)");
-        box(at("stop"), "41,98,255", left, width, 0.2, "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)");
+        // The bar a time falls in, as an x on the chart.
+        const xAt = (sec: number): number | null => {
+          let i = first < 0 ? 0 : first;
+          while (i < n - 1 && t[i + 1] <= sec) i++;
+          const x = ts.logicalToCoordinate(i as never);
+          return x == null ? null : x - ts.options().barSpacing / 2;
+        };
+        const steps = pos.stops && pos.stops.length > 1 && drag?.id !== "stop" ? pos.stops : null;
+        if (steps) {
+          // A moved stop: each stop drawn from its time to the next move, so the zone steps up (or down) where it was moved.
+          steps.forEach((s, i) => {
+            const xs = i === 0 ? left : xAt(s.from);
+            const xe = i + 1 < steps.length ? xAt(steps[i + 1].from) : left + width;
+            if (xs == null || xe == null) return;
+            const a = Math.max(left, xs);
+            const b = Math.min(left + width, xe);
+            const last = i === steps.length - 1;
+            box(s.price, "41,98,255", a, b - a, last ? 0.2 : 0.1, last ? "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)" : "border-bottom:1px dashed rgba(41,98,255,0.5);border-top:1px dashed rgba(41,98,255,0.5)");
+          });
+        } else box(at("stop"), "41,98,255", left, width, 0.2, "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)");
+        // The coach's management, tagged at its time and price.
+        for (const g of pos.tags ?? []) {
+          const gx = xAt(g.at);
+          const gy = y(g.price);
+          if (gx == null || gy == null || gx < 0 || gx > W || gy < 0 || gy > H) continue;
+          const cx = gx + ts.options().barSpacing / 2;
+          const esc = g.text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
+          html += `<div style="position:absolute;left:${cx - 3}px;top:${gy - 3}px;width:6px;height:6px;border-radius:9999px;background:${g.color}"></div>`;
+          html += `<div style="position:absolute;left:${cx + 6}px;top:${gy - 18}px;padding:0 4px;border-radius:3px;font-size:10px;line-height:14px;white-space:nowrap;color:#fff;background:${g.color}">${esc}</div>`;
+        }
         if (width > 1 && ey >= 0 && ey <= H) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${ey - 0.5}px;height:1px;background:rgba(178,181,190,0.9)"></div>`;
       }
+    }
+    // The coach's own drawings, at their times and prices. A time between bars falls between them; one past the
+    // last bar is carried on at the bar spacing, so a projected path reaches into the space ahead.
+    const dr = drawRef.current;
+    if (dr?.length && d?.t?.length) {
+      const t = d.t;
+      const n = t.length;
+      const ts = chart.timeScale();
+      const sp = ts.options().barSpacing;
+      const tf = d.tf || (n > 1 ? t[1] - t[0] : 900);
+      const xOf = (sec: number): number | null => {
+        let i: number;
+        let frac: number;
+        if (sec >= t[n - 1]) {
+          i = n - 1;
+          frac = (sec - t[n - 1]) / tf;
+        } else if (sec <= t[0]) {
+          i = 0;
+          frac = (sec - t[0]) / tf;
+        } else {
+          let lo = 0;
+          let hi = n - 1;
+          while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (t[mid] <= sec) lo = mid;
+            else hi = mid - 1;
+          }
+          i = lo;
+          frac = (sec - t[lo]) / Math.max(1, t[lo + 1] - t[lo]);
+        }
+        const x = ts.logicalToCoordinate(i as never);
+        return x == null ? null : x + frac * sp;
+      };
+      const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
+      let svg = "";
+      let labels = "";
+      for (const g of dr) {
+        const pts = g.points.map((q) => ({ x: xOf(q.time), y: y(q.price) }));
+        if (pts.some((q) => q.x == null || q.y == null)) continue;
+        const P = pts as { x: number; y: number }[];
+        const dash = g.dashed ? ' stroke-dasharray="5 4"' : "";
+        if (g.kind === "box") {
+          const x0 = Math.min(P[0].x, P[1].x);
+          const y0 = Math.min(P[0].y, P[1].y);
+          svg += `<rect x="${x0}" y="${y0}" width="${Math.abs(P[1].x - P[0].x)}" height="${Math.abs(P[1].y - P[0].y)}" fill="${g.color}" fill-opacity="0.12" stroke="${g.color}" stroke-opacity="0.7"${dash}/>`;
+        } else if (g.kind === "text") {
+          svg += `<circle cx="${P[0].x}" cy="${P[0].y}" r="2.5" fill="${g.color}"/>`;
+        } else {
+          let line = P;
+          if (g.kind === "ray" && P[1].x !== P[0].x) {
+            // Carried on past its second point to the right edge.
+            const k = (P[1].y - P[0].y) / (P[1].x - P[0].x);
+            line = [P[0], { x: W, y: P[0].y + k * (W - P[0].x) }];
+          }
+          svg += `<polyline points="${line.map((q) => `${q.x},${q.y}`).join(" ")}" fill="none" stroke="${g.color}" stroke-width="1.5"${dash}/>`;
+          if (g.kind === "arrow" || g.kind === "path") {
+            const a = line[line.length - 2];
+            const b = line[line.length - 1];
+            const ang = Math.atan2(b.y - a.y, b.x - a.x);
+            const hd = (s: number) => `${b.x - 8 * Math.cos(ang + s)},${b.y - 8 * Math.sin(ang + s)}`;
+            svg += `<polygon points="${b.x},${b.y} ${hd(0.45)} ${hd(-0.45)}" fill="${g.color}"/>`;
+          }
+        }
+        if (g.label) {
+          // The label at the drawing's last point (a box's top left), in the drawing's colour.
+          const at = g.kind === "box" ? { x: Math.min(P[0].x, P[1].x), y: Math.min(P[0].y, P[1].y) } : P[P.length - 1];
+          if (at.x >= 0 && at.x <= W && at.y >= 0 && at.y <= H) labels += `<div style="position:absolute;left:${at.x + 4}px;top:${at.y - 16}px;font-size:10px;line-height:14px;white-space:nowrap;color:${g.color};text-shadow:0 0 2px rgba(0,0,0,0.6)">${esc(g.label)}</div>`;
+        }
+      }
+      if (svg) html += `<svg style="position:absolute;left:0;top:0;overflow:visible" width="${W}" height="${H}">${svg}</svg>`;
+      html += labels;
     }
     if (layer.innerHTML !== html) layer.innerHTML = html;
   };
@@ -317,6 +427,10 @@ function CallChartNow({
     dragRef.current = null;
     requestAnimationFrame(() => paintRef.current());
   }, [posKey]);
+  const drawKey = JSON.stringify(drawings ?? null);
+  useEffect(() => {
+    requestAnimationFrame(() => paintRef.current());
+  }, [drawKey]);
   const toBars = (d: CandleDoc, line: boolean) => {
     const T = (t: number) => (t + offRef.current) as UTCTimestamp;
     return line ? d.t.map((t, i) => ({ time: T(t), value: d.c[i] })) : d.t.map((t, i) => ({ time: T(t), open: (d.o as number[])[i], high: (d.h as number[])[i], low: (d.l as number[])[i], close: d.c[i] }));

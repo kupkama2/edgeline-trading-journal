@@ -61,7 +61,7 @@ import {
 } from "@/lib/terminal";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
-import { dailyAtrLevels } from "@shared/indicators";
+import { dailyAtrLevels, dailyLevels, h4Structure } from "@shared/indicators";
 import { MarketRead, READ_ROWS, resetReadPlace, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
@@ -72,7 +72,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean };
+type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean };
 /** How the indicators are drawn, kept in this browser per account. */
 type IndicatorLook = { markSize: number; readHidden: ReadRow[] };
 const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
@@ -88,9 +88,9 @@ const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false };
   } catch {
-    return { band: true, atr: true, read: true, squeeze: false };
+    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -282,7 +282,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       return next;
     });
   // How far price normally travels today, from the day bars: only below the daily chart, where "today" is a stretch of bars.
-  const dayQ = useTerminalCandles(ind.atr && interval !== "1d" ? charted : null, "1d", feed);
+  // Daily levels: opens and yesterday's value area, on UTC days, so not for the futures (their session is not a UTC day).
+  const lvlOn = ind.lvl && interval !== "1d" && feed !== "sheet";
+  const dayQ = useTerminalCandles((ind.atr || lvlOn) && interval !== "1d" ? charted : null, "1d", feed, 60_000);
   const days = dayQ.data?.candles;
   // Today's bar from the day feed can be a quarter minute old: the tape's last price widens it.
   const atr = useMemo(() => {
@@ -307,12 +309,28 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const [readHome, setReadHome] = useState(0);
   // What a Market Read row rests on, drawn while the mouse is on that row.
   const [track, setTrack] = useState<ContextLevel[]>([]);
+  const quarterQ = useTerminalCandles(lvlOn ? charted : null, "15m", feed, 300_000);
+  const daily = useMemo(() => {
+    if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
+    // Only the opens and yesterday's value area, as his template has them; yesterday's high, low and middle stay off.
+    return dailyLevels(days, quarterQ.data.candles).filter((l) => l.kind !== "pdx");
+  }, [lvlOn, days, quarterQ.data]);
+  const dailySig = daily.map((l) => `${l.name}${l.price}`).join("|");
+  // Structure MAs' 4h 200, from the 4h chart's own bars, below the 4h chart only.
+  const h4On = ind.ma && ["1m", "3m", "5m", "15m", "30m", "1h", "2h"].includes(interval);
+  const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
+  const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
   const behind = useMemo<ContextLevel[]>(() => {
-    if (!atr) return [...coach.levels, ...track];
+    const out = [...coach.levels];
     const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
-    return [...coach.levels, line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo), ...track];
+    if (atr) out.push(line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo));
+    // His Daily levels colours: opens and the POC the key grey, the value area's edges a step fainter; opens dashed.
+    for (const l of daily)
+      out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
+    out.push(...track);
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, track]);
+  }, [coach.levels, atrSig, dailySig, track]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -684,6 +702,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ["atr", "ATR", "How far price normally travels today"],
                     ["read", "Read", "Market Read: direction and strength per timeframe"],
                     ["squeeze", "Comp", "Haven compression: the 100, 200 and 300 averages together and flat"],
+                    ["vol", "Vol", "Volume under the candles"],
+                    ["ma", "MA", "Structure MAs: 100, 200, 300 and the 4h 200"],
+                    ["vp", "VP", "Volume profile of what is on screen"],
+                    ["lvl", "Daily", "Daily levels: opens and yesterday's value area"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button
@@ -805,6 +827,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     squeeze={ind.squeeze}
+                    volume={ind.vol}
+                    structure={structure}
+                    profile={ind.vp}
+                    coachDrawings={coach.drawings}
                   />
                 </Suspense>
               )}
