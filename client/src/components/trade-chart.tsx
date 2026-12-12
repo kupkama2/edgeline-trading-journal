@@ -32,6 +32,7 @@ import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { trendBand } from "@shared/indicators";
+import { structureMAs, stepOnto, volumeProfile, type Profile } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
 const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
@@ -138,6 +139,80 @@ class ZoneShade {
                 context.fillStyle = z.color;
                 context.fillRect(0, Math.round(a * verticalPixelRatio), bitmapSize.width, Math.max(1, Math.round((b - a) * verticalPixelRatio)));
               }
+            }),
+        }),
+      },
+    ];
+  }
+}
+
+/** Structure MAs' colours on the owner's TradingView. */
+const STRUCT = { ma100: "#C5C8D0", ma200: "#A3A6AF", ma300: "#82858F", h4: "#E8EAED" };
+
+const BAR_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "6h": 21_600_000, "12h": 43_200_000, "1d": 86_400_000, "1w": 604_800_000 };
+const barMsOf = (interval: string) => BAR_MS[interval] ?? 3_600_000;
+
+/**
+ * The visible range's volume profile, as the owner set his VRVP: total
+ * volume in faint grey, the value area a little stronger, the POC orange and
+ * VAH / VAL dashed grey. Rows sit on the right quarter of the pane.
+ */
+class VolumeProfileShade {
+  private p: Profile | null = null;
+  private series: ISeriesApi<"Candlestick"> | null = null;
+  private redraw: (() => void) | null = null;
+  attached(x: { series: unknown; requestUpdate: () => void }) {
+    this.series = x.series as ISeriesApi<"Candlestick">;
+    this.redraw = x.requestUpdate;
+  }
+  detached() {
+    this.series = null;
+    this.redraw = null;
+  }
+  set(p: Profile | null) {
+    this.p = p;
+    this.redraw?.();
+  }
+  paneViews() {
+    return [
+      {
+        zOrder: () => "bottom" as const,
+        renderer: () => ({
+          draw: (target: any) =>
+            target.useBitmapCoordinateSpace(({ context, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number; height: number }; horizontalPixelRatio: number; verticalPixelRatio: number }) => {
+              const s = this.series;
+              const p = this.p;
+              if (!s || !p) return;
+              const max = Math.max(...p.rows);
+              if (!(max > 0)) return;
+              const width = bitmapSize.width * 0.25;
+              const right = bitmapSize.width;
+              p.rows.forEach((v, r) => {
+                const top = s.priceToCoordinate(p.lo + (r + 1) * p.step);
+                const bot = s.priceToCoordinate(p.lo + r * p.step);
+                if (top == null || bot == null) return;
+                const y = Math.round(top * vr);
+                const h = Math.max(1, Math.round((bot - top) * vr) - 1);
+                const w = Math.round((v / max) * width);
+                context.fillStyle = r >= p.vaFrom && r <= p.vaTo ? "rgba(160,164,176,0.25)" : "rgba(140,144,156,0.12)";
+                context.fillRect(right - w, y, w, h);
+              });
+              const line = (price: number, color: string, dash: number[]) => {
+                const y = s.priceToCoordinate(price);
+                if (y == null) return;
+                context.save();
+                context.strokeStyle = color;
+                context.lineWidth = Math.max(1, Math.round(hr));
+                context.setLineDash(dash.map((d) => d * hr));
+                context.beginPath();
+                context.moveTo(right - width, Math.round(y * vr) + 0.5);
+                context.lineTo(right, Math.round(y * vr) + 0.5);
+                context.stroke();
+                context.restore();
+              };
+              line(p.poc, "rgba(255,152,0,0.8)", []);
+              line(p.vah, "rgba(160,164,176,0.6)", [4, 3]);
+              line(p.val, "rgba(160,164,176,0.6)", [4, 3]);
             }),
         }),
       },
@@ -696,6 +771,8 @@ export function Candles({
   context,
   band,
   volume,
+  structure,
+  profile,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -733,6 +810,13 @@ export function Candles({
   band?: boolean;
   /** Volume under the candles, coloured by the candle, where the feed gives it. */
   volume?: boolean;
+  /**
+   * Structure MAs: the 100, 200 (SMMA 99) and 300, and the 4h 200 from the
+   * 4h chart's own points (left out at 4h and above). Omitted, none drawn.
+   */
+  structure?: { h4: { t: number; v: number }[] | null } | null;
+  /** The volume profile of the bars on screen, on the right: grey rows, the value area stronger, an orange POC. */
+  profile?: boolean;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -895,6 +979,7 @@ export function Candles({
       a.series.setData(bars().map(toBar));
       drawBand();
       drawVolume();
+      drawStructure();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
     } catch {
       // A failed page is a page you can ask for again by scrolling; there is
@@ -1028,6 +1113,106 @@ export function Candles({
   useEffect(() => {
     drawVolume();
   }, [volume, candles, visibleUntil, epoch]);
+
+  /*
+   * Structure MAs, as on the owner's TradingView ("Always" mode): the 100
+   * solid, the 200 dashed, the 300 dotted, the 4h 200 brighter and thicker,
+   * all at a little over half strength. The ↗ ↘ marks (a close through one
+   * level into room before the next) are kept to the latest 120 bars.
+   */
+  const structRef = useRef(structure);
+  structRef.current = structure;
+  const structSeries = useRef<{ lines: ISeriesApi<"Line">[]; marks: ISeriesMarkersPluginApi<Time> } | null>(null);
+  const drawStructure = () => {
+    const s = structSeries.current;
+    if (!s) return;
+    const want = structRef.current;
+    const drawn = want ? bars() : [];
+    const barMs = barMsOf(interval);
+    const h4 = want?.h4 && barMs < 4 * 3600_000 ? stepOnto(drawn, barMs, want.h4) : null;
+    const { points, runs } = want ? structureMAs(drawn, h4) : { points: [], runs: [] };
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    const keys = ["ma100", "ma200", "ma300", "h4"] as const;
+    keys.forEach((k, i) => s.lines[i].setData(points.filter((p) => Number.isFinite(p[k])).map((p) => ({ time: time(p.t), value: p[k] }))));
+    const recent = drawn.length > 120 ? drawn[drawn.length - 120].t : -Infinity;
+    s.marks.setMarkers(
+      runs
+        .filter((r) => r.t >= recent)
+        .map((r) => ({ time: time(r.t), position: r.dir === 1 ? "belowBar" : "aboveBar", shape: r.dir === 1 ? "arrowUp" : "arrowDown", size: 0.6, color: faded(STRUCT.h4, 0.7) }) as SeriesMarker<Time>),
+    );
+  };
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null } as const;
+    const lines = [
+      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, color: faded(STRUCT.ma100, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dashed, color: faded(STRUCT.ma200, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted, color: faded(STRUCT.ma300, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, color: faded(STRUCT.h4, 0.55) }),
+    ];
+    structSeries.current = { lines, marks: createSeriesMarkers(a.series, []) };
+    drawStructure();
+    return () => {
+      structSeries.current = null;
+      for (const l of lines)
+        try {
+          a.chart.removeSeries(l);
+        } catch {
+          /* the chart itself is already gone */
+        }
+    };
+  }, [epoch]);
+  useEffect(() => {
+    drawStructure();
+  }, [structure, candles, visibleUntil, epoch, interval]);
+
+  /*
+   * The visible range's volume profile, worked out again whenever the view
+   * moves (at most once a frame), drawn on the right quarter of the pane.
+   */
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+  const vp = useRef<VolumeProfileShade | null>(null);
+  const drawProfile = () => {
+    const a = api.current;
+    const shade = vp.current;
+    if (!a || !shade) return;
+    if (!profileRef.current) return shade.set(null);
+    const range = a.chart.timeScale().getVisibleLogicalRange();
+    const all = bars();
+    if (!range || !all.length) return shade.set(null);
+    const from = Math.max(0, Math.ceil(range.from));
+    const to = Math.min(all.length - 1, Math.floor(range.to));
+    shade.set(to > from ? volumeProfile(all.slice(from, to + 1), 60, 0.7) : null);
+  };
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const shade = new VolumeProfileShade();
+    a.series.attachPrimitive(shade as any);
+    vp.current = shade;
+    let raf = 0;
+    const onRange = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(drawProfile);
+    };
+    a.chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    drawProfile();
+    return () => {
+      cancelAnimationFrame(raf);
+      vp.current = null;
+      try {
+        a.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+        a.series.detachPrimitive(shade as any);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+  }, [epoch]);
+  useEffect(() => {
+    drawProfile();
+  }, [profile, candles, visibleUntil, epoch]);
 
   /*
    * Levels on their own clock, apart from the bars.
