@@ -227,7 +227,7 @@ describe.skipIf(!DB)("the relay", () => {
     await waitFor(async () => (await import("../server/relay")).publicRelayFor(userId), (r) => r.account === ACCOUNT);
     const start = now - 10 * MIN;
     const bars = await relayFuturesCandles(userId, "ETHUSDT", "1m", start, now);
-    expect(bars).toEqual([0, 1, 2].map((i) => ({ t: start + i * 60_000, o: 3000, h: 3010 + i, l: 2990, c: 3005 + i })));
+    expect(bars).toEqual([0, 1, 2].map((i) => ({ t: start + i * 60_000, o: 3000, h: 3010 + i, l: 2990, c: 3005 + i, v: 12 })));
     const asked = raw.filter((m) => m.path === "/fapi/v1/klines").at(-1);
     expect(asked).toMatchObject({ public: true, params: { symbol: "ETHUSDT", interval: "1m", startTime: start, limit: 1000 } });
     relay!.send(JSON.stringify({ t: "hello", env: "live", canTrade: false, keyHint: "relaykey" }));
