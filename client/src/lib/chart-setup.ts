@@ -8,21 +8,34 @@ import { scopedKey } from "@/lib/scoped-storage";
 
 export type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean; liqest: boolean };
 export const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
+/**
+ * The default setup, the owner's crypto chart: the band, volume, structure MAs, volume profile, daily levels, VWAP,
+ * ATR and the Market Read. Compression, the flow pane (OI, CVD) and the liquidation heat are added from the list.
+ */
+export const DEFAULT_INDICATORS: Indicators = { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: false, cvd: false, liqmap: false, liqest: false };
+/** Saved choices carry this; one saved before the defaults changed keeps its own picks but takes the new defaults for the rest. */
+export const SETUP_VERSION = 2;
 export const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, oi: v.oi !== false, cvd: v.cvd !== false, liqmap: v.liqmap !== false, liqest: v.liqest !== false };
+    const out = { ...DEFAULT_INDICATORS };
+    if (v.v !== SETUP_VERSION) for (const k of ["band", "atr", "read", "squeeze", "vol", "ma", "vp", "lvl", "vwap"] as const) if (typeof v[k] === "boolean") out[k] = v[k];
+    if (v.v === SETUP_VERSION) for (const k of Object.keys(out) as (keyof Indicators)[]) if (typeof v[k] === "boolean") out[k] = v[k];
+    return out;
   } catch {
-    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: true, cvd: true, liqmap: true, liqest: true };
+    return { ...DEFAULT_INDICATORS };
   }
 };
+/** The band's flip and pullback marks: off by default (the slider in the indicator list brings them back). */
+export const DEFAULT_MARK_SIZE = 0;
+export const markSizeOf = (v: { markSize?: unknown; v?: unknown }): number => (v.v === SETUP_VERSION && typeof v.markSize === "number" && v.markSize >= 0 && v.markSize <= 2 ? v.markSize : DEFAULT_MARK_SIZE);
 export const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
 /** The part of the look every chart shares: the band marks' size and whether every line is labelled. */
 export const readChartLook = (): { markSize: number; labelAll: boolean } => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
-    return { markSize: v.markSize >= 0 && v.markSize <= 2 ? v.markSize : 1, labelAll: v.labelAll === true };
+    return { markSize: markSizeOf(v), labelAll: v.labelAll === true };
   } catch {
-    return { markSize: 1, labelAll: false };
+    return { markSize: DEFAULT_MARK_SIZE, labelAll: false };
   }
 };

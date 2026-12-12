@@ -2433,6 +2433,9 @@ export function Candles({
     const slid = !!was && was.step === step && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
     if (shape !== a.shape || !slid) {
       a.shape = shape;
+      // Another market or timeframe: the price scale goes back to automatic, or the new bars could sit off screen.
+      a.series.priceScale().setAutoScale(true);
+      setFreeScale(null);
       a.chart.timeScale().fitContent();
       // A trade's chart opens on the trade: from a few bars before it began to now.
       const from = startAtRef.current;
@@ -2587,7 +2590,10 @@ export function Candles({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epoch]);
-  useEffect(() => setFreeScale(null), [seriesKey, tradeId, interval, epoch]);
+  useEffect(() => {
+    api.current?.series.priceScale().setAutoScale(true);
+    setFreeScale(null);
+  }, [seriesKey, tradeId, interval, epoch]);
   /** Called on every pointer move: true while the move is a vertical pan of the chart. */
   const panMove = (e: { clientY: number; buttons: number }): boolean => {
     const pan = panRef.current;

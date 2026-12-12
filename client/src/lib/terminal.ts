@@ -110,8 +110,11 @@ export function sheetFeed(sym: string, hlNames: string[] | undefined, hlPending:
 /** The key a chart's bars are cached under: every chart of a market and timeframe reads the same entry. */
 export const candlesKey = (symbol: string | null, interval: string, feed: Feed) => [`/api/terminal/candles?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}${feedQ(feed)}`];
 
-/** `every`: how often the bars are read again. The chart's own bars keep the default; bars behind an indicator can wait longer. */
-export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 15_000) {
+/**
+ * `every`: how often the bars are read again. Once a minute by default: the forming bar comes from the venue's
+ * stream in between, and the delayed futures source moves only every quarter hour.
+ */
+export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 60_000) {
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
     queryKey: candlesKey(symbol, interval, feed),
     enabled: !!symbol,
