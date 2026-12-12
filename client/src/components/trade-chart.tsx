@@ -31,6 +31,7 @@ import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
+import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import { trendBand } from "@shared/indicators";
 import { structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
@@ -218,6 +219,128 @@ class ZoneShade {
                 context.fill();
                 context.fillText(m.text, x + h + 3 * hr, y + (m.up ? h * 2.4 : -h * 1.2));
               }
+            }),
+        }),
+      },
+    ];
+  }
+}
+
+/**
+ * What a coach drew on his own chart, at its times and prices: lines, rays, arrows, projected paths, timed boxes
+ * and his labels. A time between bars falls between them; one past the last bar is carried on at the bar
+ * spacing, so a projected path reaches into the space ahead.
+ */
+class DrawingShade {
+  private list: ChartDrawing[] = [];
+  /** The bars' times in seconds, oldest first, and one bar's length. */
+  private times: number[] = [];
+  private step = 900;
+  private series: ISeriesApi<"Candlestick"> | null = null;
+  private chart: IChartApi | null = null;
+  private redraw: (() => void) | null = null;
+  attached(p: { series: unknown; chart: unknown; requestUpdate: () => void }) {
+    this.series = p.series as ISeriesApi<"Candlestick">;
+    this.chart = p.chart as IChartApi;
+    this.redraw = p.requestUpdate;
+  }
+  detached() {
+    this.series = null;
+    this.chart = null;
+    this.redraw = null;
+  }
+  set(list: ChartDrawing[], times: number[], step: number) {
+    this.list = list;
+    this.times = times;
+    this.step = step;
+    this.redraw?.();
+  }
+  paneViews() {
+    return [
+      {
+        zOrder: () => "top" as const,
+        renderer: () => ({
+          draw: (target: any) =>
+            target.useBitmapCoordinateSpace(({ context: c, bitmapSize, verticalPixelRatio: vr, horizontalPixelRatio: hr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number }; verticalPixelRatio: number; horizontalPixelRatio: number }) => {
+              const s = this.series;
+              const ts = this.chart?.timeScale();
+              const t = this.times;
+              const n = t.length;
+              if (!s || !ts || !n || !this.list.length) return;
+              const W = bitmapSize.width;
+              const xOf = (sec: number): number | null => {
+                let at: number;
+                if (sec >= t[n - 1]) at = n - 1 + (sec - t[n - 1]) / this.step;
+                else if (sec <= t[0]) at = (sec - t[0]) / this.step;
+                else {
+                  let lo = 0;
+                  let hi = n - 1;
+                  while (lo < hi) {
+                    const mid = (lo + hi + 1) >> 1;
+                    if (t[mid] <= sec) lo = mid;
+                    else hi = mid - 1;
+                  }
+                  at = lo + (sec - t[lo]) / Math.max(1, t[lo + 1] - t[lo]);
+                }
+                const x = ts.logicalToCoordinate(at as never);
+                return x == null ? null : x * hr;
+              };
+              const yOf = (price: number): number | null => {
+                const y = s.priceToCoordinate(price);
+                return y == null ? null : y * vr;
+              };
+              c.save();
+              c.lineWidth = Math.max(1, Math.round(1.5 * vr));
+              c.font = `${Math.round(10 * vr)}px sans-serif`;
+              for (const g of this.list) {
+                const raw = g.points.map((q) => ({ x: xOf(q.time), y: yOf(q.price) }));
+                if (raw.some((q) => q.x == null || q.y == null)) continue;
+                const P = raw as { x: number; y: number }[];
+                c.strokeStyle = g.color;
+                c.fillStyle = g.color;
+                c.setLineDash(g.dashed ? [5 * hr, 4 * hr] : []);
+                if (g.kind === "box") {
+                  const x0 = Math.min(P[0].x, P[1].x);
+                  const y0 = Math.min(P[0].y, P[1].y);
+                  const w = Math.abs(P[1].x - P[0].x);
+                  const h = Math.abs(P[1].y - P[0].y);
+                  c.globalAlpha = 0.12;
+                  c.fillRect(x0, y0, w, h);
+                  c.globalAlpha = 0.7;
+                  c.strokeRect(x0, y0, w, h);
+                  c.globalAlpha = 1;
+                } else if (g.kind === "text") {
+                  c.beginPath();
+                  c.arc(P[0].x, P[0].y, 2.5 * hr, 0, Math.PI * 2);
+                  c.fill();
+                } else {
+                  let line = P;
+                  // A ray carries on past its second point to the right edge.
+                  if (g.kind === "ray" && P[1].x !== P[0].x) line = [P[0], { x: W, y: P[0].y + ((P[1].y - P[0].y) / (P[1].x - P[0].x)) * (W - P[0].x) }];
+                  c.beginPath();
+                  line.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y)));
+                  c.stroke();
+                  if (g.kind === "arrow" || g.kind === "path") {
+                    const a = line[line.length - 2];
+                    const b = line[line.length - 1];
+                    const ang = Math.atan2(b.y - a.y, b.x - a.x);
+                    const head = 8 * hr;
+                    c.setLineDash([]);
+                    c.beginPath();
+                    c.moveTo(b.x, b.y);
+                    c.lineTo(b.x - head * Math.cos(ang + 0.45), b.y - head * Math.sin(ang + 0.45));
+                    c.lineTo(b.x - head * Math.cos(ang - 0.45), b.y - head * Math.sin(ang - 0.45));
+                    c.closePath();
+                    c.fill();
+                  }
+                }
+                if (g.label) {
+                  // The label at the drawing's last point (a box's top left), in the drawing's colour.
+                  const at = g.kind === "box" ? { x: Math.min(P[0].x, P[1].x), y: Math.min(P[0].y, P[1].y) } : P[P.length - 1];
+                  c.fillText(g.label, at.x + 4 * hr, at.y - 5 * vr);
+                }
+              }
+              c.restore();
             }),
         }),
       },
@@ -857,6 +980,7 @@ export function Candles({
   volume,
   structure,
   profile,
+  coachDrawings,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -905,6 +1029,8 @@ export function Candles({
   structure?: { h4: { t: number; v: number }[] | null } | null;
   /** The volume profile of the bars on screen, on the right: grey rows, the value area stronger, an orange POC. */
   profile?: boolean;
+  /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
+  coachDrawings?: ChartDrawing[];
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1173,6 +1299,8 @@ export function Candles({
    * delayed futures source keeps none) draw nothing.
    */
   const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const volSig = useRef("");
+  const volOf = useRef<unknown>(null);
   const volumeRef = useRef(volume);
   volumeRef.current = volume;
   const drawVolume = () => {
@@ -1180,7 +1308,13 @@ export function Candles({
     const a = api.current;
     if (!s || !a) return;
     const rows = volumeRef.current ? bars().filter((k) => k.v != null && Number.isFinite(k.v)) : [];
-    s.setData(rows.map((k) => ({ time: (k.t / 1000) as UTCTimestamp, value: k.v!, color: faded(k.c >= k.o ? a.colors.up : a.colors.down, 0.35) })));
+    const point = (k: Candle) => ({ time: (k.t / 1000) as UTCTimestamp, value: k.v!, color: faded(k.c >= k.o ? a.colors.up : a.colors.down, 0.35) });
+    // A tick changes the last bar alone: only that bar is redrawn, the rest stay as they are.
+    const sig = `${rows.length}|${rows[0]?.t}|${rows[rows.length - 1]?.t}`;
+    if (rows.length && sig === volSig.current && volOf.current === s) return s.update(point(rows[rows.length - 1]));
+    volSig.current = sig;
+    volOf.current = s;
+    s.setData(rows.map(point));
   };
   useEffect(() => {
     const a = api.current;
@@ -1211,6 +1345,8 @@ export function Candles({
   structRef.current = structure;
   const structSeries = useRef<{ lines: ISeriesApi<"Line">[] } | null>(null);
   const structPoints = useRef<Map<number, StructurePoint>>(new Map());
+  const structSig = useRef("");
+  const structOf = useRef<unknown>(null);
   const drawStructure = () => {
     const s = structSeries.current;
     if (!s) return;
@@ -1218,10 +1354,19 @@ export function Candles({
     const drawn = want ? bars() : [];
     const barMs = barMsOf(interval);
     const h4 = want?.h4 && barMs < 4 * 3600_000 ? stepOnto(drawn, barMs, want.h4) : null;
-    const points = want ? structureMAs(drawn, h4).points : [];
+    const points = want ? structureMAs(drawn, h4) : [];
     structPoints.current = new Map(points.map((p) => [p.t / 1000, p]));
     const time = (t: number) => (t / 1000) as UTCTimestamp;
     const keys = ["ma100", "ma200", "ma300", "h4"] as const;
+    // A tick moves the last point alone; the lines are set whole only when the bars or the 4h values change.
+    const lastP = points[points.length - 1];
+    const sig = `${points.length}|${points[0]?.t}|${lastP?.t}|${barMs}|${h4 ? h4[h4.length - 1] : ""}|${h4 ? h4[0] : ""}`;
+    if (lastP && sig === structSig.current && structOf.current === s) {
+      keys.forEach((k, i) => Number.isFinite(lastP[k]) && s.lines[i].update({ time: time(lastP.t), value: lastP[k] }));
+      return;
+    }
+    structSig.current = sig;
+    structOf.current = s;
     keys.forEach((k, i) => s.lines[i].setData(points.filter((p) => Number.isFinite(p[k])).map((p) => ({ time: time(p.t), value: p[k] }))));
   };
   useEffect(() => {
@@ -1296,6 +1441,24 @@ export function Candles({
   useEffect(() => {
     drawProfile();
   }, [profile, candles, visibleUntil, epoch]);
+
+  /* The coaches' own drawings, over the candles. Redrawn when they change or a bar is added, not on every tick. */
+  const coachDrawKey = JSON.stringify(coachDrawings ?? null);
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const shade = new DrawingShade();
+    a.series.attachPrimitive(shade as any);
+    shade.set(coachDrawings ?? [], bars().map((k) => Math.floor(k.t / 1000)), barMsOf(interval) / 1000);
+    return () => {
+      try {
+        a.series.detachPrimitive(shade as any);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coachDrawKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
 
   /*
    * Hover a line for what it is: the nearest indicator line or level within a

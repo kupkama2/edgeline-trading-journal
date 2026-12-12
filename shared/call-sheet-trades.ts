@@ -200,6 +200,9 @@ export function stopPath(t: CoachTrade): StopStep[] {
   const coachNow = coachStopOf(t);
   if (!moves.length && coachNow != null && coachNow !== s0 && typeof t.stopMovedAt === "string" && Number.isFinite(Date.parse(t.stopMovedAt))) {
     moves.push({ at: Math.floor(Date.parse(t.stopMovedAt) / 1000), price: coachNow });
+  } else if (!moves.length && coachNow != null && coachNow !== s0) {
+    // Moved, and nobody saved when: the stop he has now counts from the open, as it did before moves were dated.
+    moves.push({ at: start, price: coachNow });
   }
   for (const s of ownOf(t).stops ?? []) if (s.by === "you" && Number.isFinite(Date.parse(s.at))) moves.push({ at: Math.floor(Date.parse(s.at) / 1000), price: s.price });
   moves.sort((a, b) => a.at - b.at);

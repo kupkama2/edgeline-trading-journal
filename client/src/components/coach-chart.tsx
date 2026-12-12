@@ -106,7 +106,7 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo }: { coach: Co
  * One market on the Terminal's chart with one coach's levels: each from where it was posted, dated, his boxes
  * shaded, his trade drawn. A level is clicked for his words on it.
  */
-export default function CoachChart({ instrument, coach, height = 420 }: { instrument: string; coach: string; height?: number }) {
+export default function CoachChart({ instrument, coach, height = 420 }: { instrument: string; /** One coach alone, or null for every coach switched on. */ coach: string | null; height?: number }) {
   const sym = instrument.toUpperCase();
   const names = useHlSymbols(true);
   const hl = HL_TRADFI[sym] ?? (names.data ?? []).find((n) => n.toUpperCase() === sym) ?? null;
@@ -135,11 +135,11 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
           </p>
         ) : (
           <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
-            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height} context={levels.levels} contextMarks={levels.marks} onContextPick={setPicked} band={false} />
+            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height} context={levels.levels} contextMarks={levels.marks} onContextPick={setPicked} band={false} coachDrawings={levels.drawings} />
           </Suspense>
         )}
       </div>
-      {picked && <CoachPanel coach={{ ...levels, said: levels.said.filter((c) => c.src === coach) }} picked={picked} onClose={() => setPicked(null)} />}
+      {picked && <CoachPanel coach={{ ...levels, said: levels.said.filter((c) => c.src === (coach ?? picked.src)) }} picked={picked} onClose={() => setPicked(null)} />}
     </div>
   );
 }

@@ -30,6 +30,10 @@ describe("the coach's management on a trade", () => {
     expect(path.map((s) => s.price)).toEqual([90, 100]);
   });
 
+  it("takes a moved stop with no time as the stop from the open", () => {
+    expect(stopPath(base)).toEqual([{ from: at("2026-03-10T12:00:00Z"), price: 100 }]);
+  });
+
   it("does not count a dip under the new stop from before it was moved as a stop hit", () => {
     const cd = { t: [at("2026-03-10T12:00:00Z"), at("2026-03-10T13:00:00Z"), at("2026-03-10T14:00:00Z"), at("2026-03-10T15:00:00Z")], o: [100, 99, 104, 110], h: [101, 105, 112, 121], l: [99, 95, 103, 108], c: [100, 104, 110, 120], tf: 3600 } as unknown as CandleDoc;
     const ex = tradeExcursion(moved, { BTC: cd }, at("2026-03-10T16:00:00Z") * 1000)!;

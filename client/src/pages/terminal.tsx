@@ -270,7 +270,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // How far price normally travels today, from the day bars: only below the daily chart, where "today" is a stretch of bars.
   // Daily levels: opens and yesterday's value area, on UTC days, so not for the futures (their session is not a UTC day).
   const lvlOn = ind.lvl && interval !== "1d" && feed !== "sheet";
-  const dayQ = useTerminalCandles((ind.atr || lvlOn) && interval !== "1d" ? charted : null, "1d", feed);
+  const dayQ = useTerminalCandles((ind.atr || lvlOn) && interval !== "1d" ? charted : null, "1d", feed, 60_000);
   const days = dayQ.data?.candles;
   // Today's bar from the day feed can be a quarter minute old: the tape's last price widens it.
   const atr = useMemo(() => {
@@ -280,7 +280,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   }, [days, ind.atr, interval, last]);
   // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
   const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
-  const quarterQ = useTerminalCandles(lvlOn ? charted : null, "15m", feed);
+  const quarterQ = useTerminalCandles(lvlOn ? charted : null, "15m", feed, 300_000);
   const daily = useMemo(() => {
     if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
     // Only the opens and yesterday's value area, as his template has them; yesterday's high, low and middle stay off.
@@ -289,7 +289,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const dailySig = daily.map((l) => `${l.name}${l.price}`).join("|");
   // Structure MAs' 4h 200, from the 4h chart's own bars, below the 4h chart only.
   const h4On = ind.ma && ["1m", "3m", "5m", "15m", "30m", "1h", "2h"].includes(interval);
-  const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed);
+  const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
@@ -743,6 +743,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     volume={ind.vol}
                     structure={structure}
                     profile={ind.vp}
+                    coachDrawings={coach.drawings}
                   />
                 </Suspense>
               )}

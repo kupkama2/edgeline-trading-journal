@@ -122,15 +122,6 @@ export interface StructurePoint {
   h4: number;
 }
 
-export interface StructureRun {
-  t: number;
-  dir: 1 | -1;
-  /** The level just closed through. */
-  from: number;
-  /** The next level the way it went. */
-  to: number;
-}
-
 /**
  * The 4h 200 stepped onto the chart's bars: each bar takes the value of the
  * last 4h bar that had closed by the end of it, as `request.security` without
@@ -156,38 +147,13 @@ export function h4Structure(h4bars: Bar[]): { t: number; v: number }[] {
   return h4bars.map((k, i) => ({ t: k.t, v: s[i] })).filter((p) => Number.isFinite(p.v));
 }
 
-/**
- * Structure MAs: the 100 and 300 plain averages, the "200" (SMMA 99) and the
- * 4h 200, plus Pierre's "entered the space between two levels" marks: a close
- * through one level with at least `minRun` ATR to the next level beyond it.
- */
-export function structureMAs(bars: Bar[], h4: number[] | null, minRun = 1): { points: StructurePoint[]; runs: StructureRun[] } {
+/** Structure MAs: the 100 and 300 plain averages, the "200" (SMMA 99) and the 4h 200. Lines only. */
+export function structureMAs(bars: Bar[], h4: number[] | null): StructurePoint[] {
   const close = bars.map((k) => k.c);
   const a = sma(close, 100);
   const b = smma(close, 99);
   const c = sma(close, 300);
-  const tr = bars.map((k, i) => (i === 0 ? k.h - k.l : Math.max(k.h - k.l, Math.abs(k.h - bars[i - 1].c), Math.abs(k.l - bars[i - 1].c))));
-  const atr = smma(tr, 14);
-  const points: StructurePoint[] = [];
-  const runs: StructureRun[] = [];
-  for (let i = 0; i < bars.length; i++) {
-    const h = h4 ? h4[i] : NaN;
-    points.push({ t: bars[i].t, ma100: a[i], ma200: b[i], ma300: c[i], h4: h });
-    if (i === 0 || !(atr[i] > 0)) continue;
-    const lv = [a[i], b[i], c[i], h].filter((v) => Number.isFinite(v));
-    const cl = close[i];
-    const up = Math.min(...lv.filter((v) => v > cl));
-    const dn = Math.max(...lv.filter((v) => v <= cl));
-    let runUp: number | null = null;
-    let runDn: number | null = null;
-    for (const v of lv) {
-      if (cl > v && close[i - 1] <= v && Number.isFinite(up) && up - v >= minRun * atr[i]) runUp = v;
-      if (cl < v && close[i - 1] >= v && Number.isFinite(dn) && v - dn >= minRun * atr[i]) runDn = v;
-    }
-    if (runUp != null && runDn == null) runs.push({ t: bars[i].t, dir: 1, from: runUp, to: up });
-    if (runDn != null && runUp == null) runs.push({ t: bars[i].t, dir: -1, from: runDn, to: dn });
-  }
-  return { points, runs };
+  return bars.map((k, i) => ({ t: k.t, ma100: a[i], ma200: b[i], ma300: c[i], h4: h4 ? h4[i] : NaN }));
 }
 
 /* ───────────────────────── Volume profile ───────────────────────── */
