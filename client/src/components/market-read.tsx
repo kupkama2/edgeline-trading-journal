@@ -177,6 +177,9 @@ export function MarketRead({
       return next;
     });
   const [place, setPlace] = useState<Place>(readPlace);
+  // Where they put it and how big: the place drawn is this, pulled inside the chart as it is now, so a chart that
+  // was narrow for a moment does not leave the table small or in a corner for good.
+  const want = useRef<Place>(place);
   const box = useRef<HTMLDivElement>(null);
   // A drag moved it: the click that ends the drag must not also switch the timeframe.
   const dragged = useRef(false);
@@ -200,7 +203,8 @@ export function MarketRead({
       } else {
         next = fitPlace({ ...from, right: from.right - dx, top: from.top + dy }, from.w, from.h, frame.clientWidth, frame.clientHeight);
       }
-      setPlace({ right: next.right, top: next.top, zoom: next.zoom });
+      want.current = { right: next.right, top: next.top, zoom: next.zoom };
+      setPlace(want.current);
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
@@ -215,29 +219,38 @@ export function MarketRead({
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  // Read once a minute, the slow ones less: the scores move with closed bars, and the chart's own timeframe
-  // keeps its faster feed, which these share.
+  const fit = (p: Place): Place => {
+    const el = box.current;
+    const frame = el?.offsetParent as HTMLElement | null;
+    // A chart that is not laid out (hidden, or not yet measured) says nothing about where the table fits.
+    if (!el || !frame || !frame.clientWidth || !frame.clientHeight) return p;
+    return fitPlace(p, el.offsetWidth, el.offsetHeight, frame.clientWidth, frame.clientHeight);
+  };
   // Back to the corner at the normal size: a double click on the table.
   const home = () => {
     resetReadPlace();
-    setPlace(HOME);
+    want.current = HOME;
+    setPlace(fit(HOME));
   };
   // Kept inside the chart whatever was saved, and when the chart or the table changes size.
   useEffect(() => {
     const el = box.current;
     const frame = el?.offsetParent as HTMLElement | null;
     if (!el || !frame || typeof ResizeObserver === "undefined") return;
-    const fit = () =>
+    const refit = () =>
       setPlace((was) => {
-        const p = fitPlace(was, el.offsetWidth, el.offsetHeight, frame.clientWidth, frame.clientHeight);
+        const p = fit(want.current);
         return p.right === was.right && p.top === was.top && p.zoom === was.zoom ? was : p;
       });
-    fit();
-    const ro = new ResizeObserver(fit);
+    refit();
+    const ro = new ResizeObserver(refit);
     ro.observe(frame);
     ro.observe(el);
     return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol]);
+  // Read once a minute, the slow ones less: the scores move with closed bars, and the chart's own timeframe
+  // keeps its faster feed, which these share.
   const m5 = useTerminalCandles(symbol, "5m", feed, 60_000).data?.candles;
   const m15 = useTerminalCandles(symbol, "15m", feed, 60_000).data?.candles;
   const h1 = useTerminalCandles(symbol, "1h", feed, 60_000).data?.candles;
@@ -328,7 +341,7 @@ export function MarketRead({
   return (
     <div
       ref={box}
-      className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none overflow-hidden rounded border border-[#363A45] font-mono text-[11px] leading-[18px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
+      className="pointer-events-auto absolute z-30 w-max cursor-grab touch-none select-none overflow-hidden rounded border border-[#363A45] font-mono text-[11px] leading-[18px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
       style={{ background: mix(PANEL, 1), right: place.right, top: place.top, transform: `scale(${place.zoom})`, transformOrigin: "top right" }}
       onPointerDown={(e) => grab(e, "move")}
       onDoubleClick={home}

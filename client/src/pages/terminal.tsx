@@ -62,6 +62,9 @@ import {
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { dailyAtrLevels, dailyLevels, h4Structure } from "@shared/indicators";
+import { ownOnChart, ownTradeId, type OwnTrade } from "@shared/terminal-own-trades";
+import { useAllTrades } from "@/lib/data";
+import { levelInstruments } from "@shared/terminal-levels";
 import { MarketRead, MarketScan, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
@@ -72,7 +75,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean };
+type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; mine: boolean };
 /** How the indicators are drawn, kept in this browser per account. */
 type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean };
 const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
@@ -88,9 +91,9 @@ const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, mine: v.mine !== false };
   } catch {
-    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true };
+    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, mine: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -333,6 +336,15 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const h4On = ind.ma && ["1m", "3m", "5m", "15m", "30m", "1h", "2h"].includes(interval);
   const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
+  // His own trades of this market, from the journal: running and waiting ones as lines, finished ones as marks.
+  const journal = useAllTrades().data;
+  const firstBar = candles[0]?.t ?? 0;
+  const own = useMemo(
+    () => (ind.mine && charted && journal ? ownOnChart(journal as OwnTrade[], levelInstruments(feed, charted), last, firstBar) : { levels: [], marks: [] }),
+    [ind.mine, charted, journal, feed, last, firstBar],
+  );
+  const ownSig = own.levels.map((l) => `${l.src}|${l.title}|${l.price}`).join(",") + "#" + own.marks.map((m) => `${m.at}|${m.price}|${m.text}`).join(",");
+  const [, go] = useLocation();
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
     const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
@@ -341,9 +353,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     for (const l of daily)
       out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
     out.push(...track.lines);
+    out.push(...own.levels);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig, track.lines]);
+  }, [coach.levels, atrSig, dailySig, track.lines, ownSig]);
+  const marks = useMemo(() => [...coach.marks, ...own.marks], [coach.marks, ownSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -731,6 +745,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ["vp", "VP", "Volume profile of what is on screen"],
                     ["lvl", "Daily", "Daily levels: opens and yesterday's value area"],
                     ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
+                    ["mine", "Mine", "Your own trades of this market, from the journal: double click a line to open the trade"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button
@@ -862,7 +877,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               )}
             </div>
             <div className="relative min-w-0 overflow-hidden p-1.5">
-              {ind.read && candles.length > 0 && (
+              {ind.read && charted && (
                 <MarketRead
                   key={readHome}
                   symbol={charted}
@@ -892,8 +907,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
-                    contextMarks={coach.marks}
-                    onContextPick={(l) => l.src !== "atr" && setPicked(l)}
+                    contextMarks={marks}
+                    onContextPick={(l) => l.src !== "atr" && ownTradeId(l.src) == null && setPicked(l)}
+                    onContextOpen={(l) => {
+                      const id = ownTradeId(l.src);
+                      if (id != null) go(`/trade/${id}`);
+                    }}
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     overBand={track.band}

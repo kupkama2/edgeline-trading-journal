@@ -608,6 +608,9 @@ function fallbackCopy(text: string): boolean {
 }
 
 const HEIGHT = 300;
+/** How the chart answers the mouse: named in full so a level's drag can switch them off and put exactly these back. */
+const SCROLL = { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: true } as const;
+const SCALE = { mouseWheel: true, pinch: true, axisPressedMouseMove: { time: true, price: true }, axisDoubleClickReset: { time: true, price: true } } as const;
 
 /** A day, the way the chips say it: "2 Sep". */
 const dayOf = (ms: number) =>
@@ -1117,6 +1120,7 @@ export function Candles({
   context,
   contextMarks,
   onContextPick,
+  onContextOpen,
   band,
   bandMarkSize = 1,
   overBand,
@@ -1167,6 +1171,8 @@ export function Candles({
   contextMarks?: { at: number; price: number; long: boolean; text: string; color: string }[];
   /** A click on one of the context levels (or inside one of its zones). */
   onContextPick?: (l: ContextLevel) => void;
+  /** A double click on one of those lines. */
+  onContextOpen?: (l: ContextLevel) => void;
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
   band?: boolean;
   /** How big the band's flip and pullback marks are drawn: 1 is normal, 0 leaves them out. */
@@ -1273,6 +1279,10 @@ export function Candles({
   /* Bumped when the engine is rebuilt, so the drawing pass below knows to run
      again against the new chart rather than against a removed one. */
   const [epoch, setEpoch] = useState(0);
+  // Set once the view was stretched or scrolled away by hand: where the "Auto" button sits, clear of both axes.
+  const [moved, setMoved] = useState<{ right: number; bottom: number } | null>(null);
+  const candlesRef = useRef(candles);
+  candlesRef.current = candles;
   const drawings = useChartDrawings(api.current, epoch, drawingsKey, () => bars());
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
@@ -1451,10 +1461,44 @@ export function Candles({
         fontSize: 10,
       },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
-      rightPriceScale: { borderColor: colors.grid, scaleMargins: { top: 0.12, bottom: 0.12 } },
+      rightPriceScale: { visible: true, borderColor: colors.grid, scaleMargins: { top: 0.12, bottom: 0.12 } },
       timeScale: { borderColor: colors.grid, timeVisible: true, secondsVisible: false },
       crosshair: { mode: CrosshairMode.Normal },
+      // As on TradingView: drag the chart any way, drag an axis to stretch it, wheel or pinch to zoom, double click an axis to let it fit again.
+      handleScroll: SCROLL,
+      handleScale: SCALE,
     });
+    /*
+     * The wheel over the price axis stretches the prices around the one under the pointer; the engine's own wheel
+     * only zooms time. Whatever moved the view, the "Auto" button is told, so there is a visible way back.
+     */
+    const viewMoved = () =>
+      requestAnimationFrame(() => {
+        if (!api.current) return;
+        const manual = !chart.priceScale("right").options().autoScale;
+        const back = chart.timeScale().scrollPosition() < -3;
+        setMoved(manual || back ? { right: chart.priceScale("right").width() + 6, bottom: chart.timeScale().height() + 6 } : null);
+      });
+    const onWheel = (e: WheelEvent) => {
+      const box = host.getBoundingClientRect();
+      const scale = chart.priceScale("right");
+      const overAxis = e.clientX > box.right - scale.width() && e.clientY < box.bottom - chart.timeScale().height();
+      if (overAxis) {
+        const range = scale.getVisibleRange();
+        const at = series.coordinateToPrice(e.clientY - box.top);
+        if (range && at != null && Number.isFinite(at as number)) {
+          e.preventDefault();
+          e.stopPropagation();
+          const k = Math.exp(Math.max(-1, Math.min(1, e.deltaY / 400)));
+          scale.setAutoScale(false);
+          scale.setVisibleRange({ from: (at as number) - ((at as number) - range.from) * k, to: (at as number) + (range.to - (at as number)) * k });
+        }
+      }
+      viewMoved();
+    };
+    host.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    host.addEventListener("pointerup", viewMoved);
+    host.addEventListener("dblclick", viewMoved);
     const series = chart.addSeries(CandlestickSeries, {
       upColor: colors.up,
       downColor: colors.down,
@@ -1541,6 +1585,9 @@ export function Candles({
     armedRef.current = false;
     setEpoch((n) => n + 1);
     return () => {
+      host.removeEventListener("wheel", onWheel, { capture: true });
+      host.removeEventListener("pointerup", viewMoved);
+      host.removeEventListener("dblclick", viewMoved);
       chart.remove();
       api.current = null;
     };
@@ -2072,13 +2119,7 @@ export function Candles({
     const shape = `${seriesKey ?? tradeId}:${interval}:${candles[0].t}`;
     if (shape !== a.shape) {
       a.shape = shape;
-      a.chart.timeScale().fitContent();
-      // A trade's chart opens on the trade: from a few bars before it began to now.
-      const from = startAtRef.current;
-      if (from != null) {
-        const i = candles.findIndex((k) => k.t >= from);
-        if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 });
-      }
+      firstView();
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills]);
 
@@ -2172,7 +2213,45 @@ export function Candles({
     if (on === armedRef.current) return;
     armedRef.current = on;
     host.style.cursor = on ? "ns-resize" : "";
-    a.chart.applyOptions({ handleScroll: !on, handleScale: !on });
+    a.chart.applyOptions({ handleScroll: on ? false : SCROLL, handleScale: on ? false : SCALE });
+  }
+
+  /** The line behind the candles under the pointer: the nearest within a few pixels, else the zone the pointer is inside. */
+  function contextAt(y: number | null): ContextLevel | null {
+    const a = api.current;
+    const list = contextRef.current;
+    if (!a || !list?.length || y == null || grabAt(y) != null) return null;
+    let best: ContextLevel | null = null;
+    let bd = 7;
+    for (const l of list) {
+      for (const p of l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]) {
+        const c = a.series.priceToCoordinate(p);
+        if (c != null && Math.abs(c - y) < bd) {
+          bd = Math.abs(c - y);
+          best = l;
+        }
+      }
+    }
+    if (!best) {
+      const price = a.series.coordinateToPrice(y);
+      if (price != null) best = list.find((l) => l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)) ?? null;
+    }
+    return best;
+  }
+
+  /** The view a chart opens on: every bar, prices fitted; a trade's chart from a few bars before it began to now. */
+  function firstView() {
+    const a = api.current;
+    if (!a) return;
+    a.chart.priceScale("right").setAutoScale(true);
+    a.chart.timeScale().fitContent();
+    const from = startAtRef.current;
+    const bars = candlesRef.current;
+    if (from != null) {
+      const i = bars.findIndex((k) => k.t >= from);
+      if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: bars.length + 3 });
+    }
+    setMoved(null);
   }
 
   const body = (
@@ -2266,26 +2345,15 @@ export function Candles({
             if (typeof at === "number" && price != null) picking(at, price);
             return;
           }
-          const list = contextRef.current;
-          if (!onContextPick || !a || !list?.length || drawingsRef.current?.tool()) return;
-          const y = yOf(e);
-          if (y == null || grabAt(y) != null) return;
-          let best: ContextLevel | null = null;
-          let bd = 7;
-          for (const l of list) {
-            for (const p of l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]) {
-              const c = a.series.priceToCoordinate(p);
-              if (c != null && Math.abs(c - y) < bd) {
-                bd = Math.abs(c - y);
-                best = l;
-              }
-            }
-          }
-          if (!best) {
-            const price = a.series.coordinateToPrice(y);
-            if (price != null) best = list.find((l) => l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)) ?? null;
-          }
+          if (!onContextPick || drawingsRef.current?.tool()) return;
+          const best = contextAt(yOf(e));
           if (best) onContextPick(best);
+        }}
+        onDoubleClick={(e) => {
+          // A double click on a line opens what it belongs to (the reader's own trade).
+          if (!onContextOpen || drawingsRef.current?.tool()) return;
+          const best = contextAt(yOf(e));
+          if (best) onContextOpen(best);
         }}
         onContextMenu={(e) => {
           const a = api.current;
@@ -2304,6 +2372,18 @@ export function Candles({
         style={{ display: "none" }}
         data-testid="chart-hover-tag"
       />
+      {moved && (
+        <button
+          type="button"
+          onClick={firstView}
+          className="absolute z-10 rounded border border-border bg-background/90 px-1.5 py-0.5 font-mono text-[11px] text-sky-400 shadow-sm hover:bg-secondary"
+          style={{ right: moved.right, bottom: moved.bottom }}
+          title="Fit the prices and show every bar again"
+          data-testid="button-chart-reset-view"
+        >
+          Auto
+        </button>
+      )}
       <span
         ref={readoutRef}
         className="pointer-events-none absolute left-1 top-1 z-10 font-mono text-[11px] text-muted-foreground"
