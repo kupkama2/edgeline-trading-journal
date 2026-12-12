@@ -7,7 +7,7 @@ const ctx: CallCtx = {
     {
       id: "a",
       date: "2026-03-10",
-      source: "grp-sev",
+      source: "grp-one",
       items: [
         {
           instrument: "BTC",
@@ -20,25 +20,25 @@ const ctx: CallCtx = {
         },
       ],
     },
-    { id: "b", date: "2026-03-10", source: "grp-igor", items: [{ instrument: "BTC", levels: [{ label: "Range high", price: 46100 }] }, { instrument: "ES", levels: [{ label: "Key", price: 7200 }] }] },
+    { id: "b", date: "2026-03-10", source: "grp-two", items: [{ instrument: "BTC", levels: [{ label: "Range high", price: 46100 }] }, { instrument: "ES", levels: [{ label: "Key", price: 7200 }] }] },
   ],
   trades: [],
   candles: {},
-  sources: { "grp-sev": { name: "Severin", short: "SEV" }, "grp-igor": { name: "Igor", short: "IGO" } },
+  sources: { "grp-one": { name: "Coach One", short: "ONE" }, "grp-two": { name: "Coach Two", short: "TWO" } },
   hidden: new Set(),
   tiers: {},
   untracked: { trades: new Set(), coaches: new Set() },
   now: Date.parse("2026-03-10T12:00:00Z"),
 };
-const colorOf = (src: string) => (src === "grp-sev" ? "#111111" : "#222222");
+const colorOf = (src: string) => (src === "grp-one" ? "#111111" : "#222222");
 
 describe("the coaches' levels on the terminal's chart", () => {
   it("keeps every priced level as its own line, same price or not, and names whose it is", () => {
     const r = terminalLevels(ctx, "BTC", new Set(), 46500, colorOf);
-    expect(r.sources).toEqual(["grp-sev", "grp-igor"]);
+    expect(r.sources).toEqual(["grp-one", "grp-two"]);
     expect(r.levels.map((l) => l.price)).toEqual([46000, 46100, 47000, 46100]);
-    expect(r.levels[1].title).toBe("SEV · pwPOC");
-    expect(r.levels[3].title).toBe("IGO · Range high");
+    expect(r.levels[1].title).toBe("ONE · pwPOC");
+    expect(r.levels[3].title).toBe("TWO · Range high");
     expect(r.levels[3].color).toBe("#222222");
   });
   it("draws a box as shading without a label", () => {
@@ -46,8 +46,8 @@ describe("the coaches' levels on the terminal's chart", () => {
     expect(box).toMatchObject({ title: "", box: true, zone: true, priceHigh: 46200, color: CHART_BOX_COLOR });
   });
   it("colours one coach's levels by kind and drops the name", () => {
-    const r = terminalLevels(ctx, "BTC", new Set(["grp-igor"]), 46500, colorOf);
-    expect(r.sources).toEqual(["grp-sev", "grp-igor"]);
+    const r = terminalLevels(ctx, "BTC", new Set(["grp-two"]), 46500, colorOf);
+    expect(r.sources).toEqual(["grp-one", "grp-two"]);
     expect(r.levels).toHaveLength(3);
     expect(r.levels[1]).toMatchObject({ title: "pwPOC", color: LEVEL_KIND_COLOR.profile });
     expect(r.levels[2]).toMatchObject({ title: "Weekly open", color: LEVEL_KIND_COLOR.big });
