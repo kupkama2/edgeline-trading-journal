@@ -445,7 +445,6 @@ export function MarketRead({
               onClick={() => iv && !dragged.current && onInterval(iv)}
               onKeyDown={(e) => iv && e.key === "Enter" && onInterval(iv)}
               onMouseEnter={() => setHover(tf)}
-              title={read ? `ADX ${Math.round(read.adx)} · RSI ${Math.round(read.rsi)} · band ${read.width.toFixed(1)} ATR${ranging ? ` · ${Math.round(read.rpos * 100)}% of the range` : ""}` : "Not enough candles yet"}
               className={`${iv ? "cursor-pointer" : ""} outline-offset-[-1px] hover:brightness-125 ${on ? "outline outline-1 outline-[#F2F3F5]/70" : ""}`}
               data-testid={`market-read-${tf}`}
             >
@@ -474,7 +473,7 @@ export function MarketRead({
         })}
       </div>
       {hz && !off("horizons") && (
-        <div title={`Each is two timeframes, the higher one 60%.`} data-testid="market-read-horizons">
+        <div data-testid="market-read-horizons">
           <div className="mt-px grid grid-cols-3 gap-px bg-[#0E1118] font-semibold">
             {(
               [
@@ -489,7 +488,6 @@ export function MarketRead({
                 tabIndex={0}
                 className={`${cell} cursor-pointer hover:brightness-125`}
                 style={{ background: fill(s) }}
-                title={`${signed(s)} · ${["15m + 1h", "1h + 4h", "4h + 1D"][i]} · click for the ${HORIZON_IV[i]} chart`}
                 onMouseEnter={() => setHover(name)}
                 onClick={() => !dragged.current && onInterval(HORIZON_IV[i])}
                 data-testid={`market-read-horizon-${name.toLowerCase()}`}
@@ -559,6 +557,7 @@ export function MarketRead({
           {volD.squeeze || volC?.squeeze ? ` · squeeze${volD.squeeze && interval !== "1d" ? " 1D" : ""}` : ""}
         </div>
       )}
+      <ReadDetail hover={hover} named={named} hz={hz} />
       <div className="relative flex border-t border-[#0E1118]">
       <button
         type="button"
@@ -584,6 +583,70 @@ export function MarketRead({
       </div>
       <div className="absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize" onPointerDown={(e) => (e.stopPropagation(), grab(e, "size"))} title="Drag to resize · double click the table to reset" data-testid="market-read-resize">
         <span className="absolute bottom-[2px] left-[2px] h-1.5 w-1.5 border-b border-l border-[#8A8F9C]" />
+      </div>
+    </div>
+  );
+}
+
+/** The parts behind a reading, as numbers: what the tile or horizon under the mouse is made of. */
+function ReadDetail({ hover, named, hz }: { hover: string | null; named: Record<string, TfRead | null>; hz: ReturnType<typeof horizons> }) {
+  const H = { Scalp: ["15m", "1h", "15m"], Intraday: ["1h", "4h", "1h"], Swing: ["4h", "1D", "4h"] } as const;
+  const chip = (k: string, v: string, tone?: number) => (
+    <div key={k} className="flex justify-between gap-1 px-1">
+      <span className="text-[#8A8F9C]">{k}</span>
+      <span style={{ color: tone == null || tone === 0 ? undefined : tone > 0 ? UP : DOWN }}>{v}</span>
+    </div>
+  );
+  // A part's pull on the horizon: a bar from the middle, its length the weighted score.
+  const part = (tf: string, w: number, r: TfRead | null) => (
+    <div key={tf} className="flex items-center gap-1 px-1">
+      <span className="w-7 text-[#8A8F9C]">{tf}</span>
+      <span className="relative h-1.5 flex-1 bg-[#0E1118]">
+        <span className="absolute top-0 h-full w-px bg-[#363A45]" style={{ left: "50%" }} />
+        {r && (
+          <span
+            className="absolute top-0 h-full"
+            style={{ background: r.score >= 0 ? UP : DOWN, left: r.score >= 0 ? "50%" : `${50 + (r.score * w) / 2}%`, width: `${Math.abs(r.score * w) / 2}%` }}
+          />
+        )}
+      </span>
+      <span className="w-14 text-right">{r ? `${signed(r.score)} ×${w}` : "·"}</span>
+    </div>
+  );
+  if (hover && hover in H && hz) {
+    const [lo, hi, iv] = H[hover as keyof typeof H];
+    const v = hover === "Scalp" ? hz.scalp : hover === "Intraday" ? hz.intraday : hz.swing;
+    return (
+      <div className="border-t border-[#0E1118] py-0.5" data-testid="market-read-detail">
+        <div className="flex justify-between px-1 font-semibold">
+          <span>{hover}</span>
+          <span style={{ color: v > 0 ? UP : v < 0 ? DOWN : undefined }}>{signed(v)}</span>
+        </div>
+        {part(lo, 0.4, named[lo] ?? null)}
+        {part(hi, 0.6, named[hi] ?? null)}
+        <div className="px-1 text-[#8A8F9C]">click → {iv} chart</div>
+      </div>
+    );
+  }
+  const r = hover ? named[hover] : null;
+  if (!hover || !(hover in named)) return null;
+  if (!r) return <div className="border-t border-[#0E1118] px-1 text-[#8A8F9C]" data-testid="market-read-detail">{hover} · not enough candles</div>;
+  const reg = r.reg === 1 ? "trend" : r.reg === -1 ? "range" : "weak";
+  return (
+    <div className="border-t border-[#0E1118] py-0.5" data-testid="market-read-detail">
+      <div className="flex justify-between px-1 font-semibold">
+        <span>{hover} · {reg}</span>
+        <span style={{ color: r.score > 0 ? UP : r.score < 0 ? DOWN : undefined }}>{signed(r.score)}</span>
+      </div>
+      <div className="grid grid-cols-3">
+        {chip("ADX", String(Math.round(r.adx)))}
+        {chip("RSI", String(Math.round(r.rsi)), r.rsi >= 70 ? 1 : r.rsi <= 30 ? -1 : 0)}
+        {chip("Δ10", signed(r.dScore), r.dScore)}
+        {chip("agree", `${Math.abs(r.agree)}/5`, r.agree)}
+        {chip("struct", r.st === 1 ? "HH" : r.st === -1 ? "LL" : "–", r.st)}
+        {chip("div", r.dv === 1 ? "bull" : r.dv === -1 ? "bear" : "–", r.dv)}
+        {chip("band", `${r.width.toFixed(1)}`)}
+        {chip("range", `${Math.round(r.rpos * 100)}%`)}
       </div>
     </div>
   );

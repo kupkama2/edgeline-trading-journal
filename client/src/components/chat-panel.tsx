@@ -164,19 +164,23 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
   const bubbles = useMemo(() => (threadId != null ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
   const answering = !!live && !live.error;
 
+  /* Follow the answer down only while the reader is at the bottom: scrolled up to read, the list stays put. */
+  const stick = useRef(true);
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
+    if (stick.current) end.current?.scrollIntoView({ block: "end" });
   }, [bubbles.length, live?.text, live?.tools.length, live?.error]);
   useEffect(() => () => stop.current?.abort(), []);
   // The button in the corner shows when an answer is being written behind a folded window.
   useEffect(() => onBusy?.(answering), [answering, onBusy]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, chart = false) => {
     const question = text.trim();
     if (!question || answering || !chosen) return;
     // The chart on screen, when there is one and it is switched on: what it shows, and a picture of it.
-    const seen = hasChart && withChart ? readChartScreen() : null;
+    // Rating a setup always sends the chart: the setup is what is on it.
+    const seen = hasChart && (withChart || chart) ? readChartScreen() : null;
     setDraft("");
+    stick.current = true;
     setLive({ question, text: "", thinking: "", tools: [], charts: [], error: null });
     const ctl = new AbortController();
     stop.current = ctl;
@@ -290,7 +294,14 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
       )}
 
       <div className="flex min-h-0 flex-1 flex-col">
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3" data-testid="chat-messages">
+        <div
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+          }}
+          data-testid="chat-messages"
+        >
           {empty && (
             <div className="space-y-2 py-6">
               <p className="text-sm text-muted-foreground">Ask about the screener, your positions or your trading. For example:</p>
@@ -372,7 +383,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
                     />
                     chart
                   </label>
-                  <button type="button" disabled={answering || home.data?.enabled === false} onClick={() => void send("Rate this setup.")} className="text-xs font-medium text-primary hover:underline disabled:opacity-50" data-testid="chat-rate-setup">
+                  <button type="button" disabled={answering || home.data?.enabled === false} onClick={() => void send("Rate the setup on my Terminal chart right now: the position or order I have on it, against the levels and timeframes it shows.", true)} className="text-xs font-medium text-primary hover:underline disabled:opacity-50" data-testid="chat-rate-setup">
                     Rate this setup
                   </button>
                 </>

@@ -1,0 +1,117 @@
+import type { IChartApi } from "lightweight-charts";
+
+/**
+ * The chart's own glide runs on for about a third of a second and the owner found it too much, and its wheel
+ * zoom jumps a step per notch. This replaces both: a drag let go keeps sliding and stops within a short distance,
+ * and the wheel zooms smoothly around the cursor. The chart is created with `kineticScroll` off and
+ * `handleScale.mouseWheel` off so the two do not run twice.
+ */
+export const GLIDE_SCALE = { mouseWheel: false, pinch: true, axisPressedMouseMove: true, axisDoubleClickReset: true } as const;
+
+/** How fast a glide dies away, in ms: the distance it travels is the release speed times this. */
+const TAU = 110;
+/** Slower than this (bars per ms) at release is a stop, not a throw. */
+const MIN_SPEED = 0.004;
+
+export function attachGlide(chart: IChartApi, host: HTMLElement): () => void {
+  const ts = chart.timeScale();
+  let samples: { t: number; x: number }[] = [];
+  let pressed = false;
+  let raf = 0;
+  const stop = () => {
+    cancelAnimationFrame(raf);
+    raf = 0;
+  };
+  const shift = (bars: number) => {
+    const r = ts.getVisibleLogicalRange();
+    if (r) ts.setVisibleLogicalRange({ from: r.from + bars, to: r.to + bars });
+  };
+
+  const down = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    stop();
+    pressed = true;
+    const r = ts.getVisibleLogicalRange();
+    samples = r ? [{ t: e.timeStamp, x: r.from }] : [];
+  };
+  const move = (e: PointerEvent) => {
+    if (!pressed) return;
+    const r = ts.getVisibleLogicalRange();
+    if (!r) return;
+    samples.push({ t: e.timeStamp, x: r.from });
+    while (samples.length > 2 && e.timeStamp - samples[0].t > 80) samples.shift();
+  };
+  const up = (e: PointerEvent) => {
+    if (!pressed) return;
+    pressed = false;
+    const r = ts.getVisibleLogicalRange();
+    if (!r || samples.length < 2) return;
+    const first = samples[0];
+    const dt = e.timeStamp - first.t;
+    // Held still before letting go: no throw.
+    if (dt <= 0 || e.timeStamp - samples[samples.length - 1].t > 60) return;
+    let v = (r.from - first.x) / dt;
+    if (!Number.isFinite(v) || Math.abs(v) < MIN_SPEED) return;
+    const span = r.to - r.from;
+    // However hard the throw, it travels at most half a screen.
+    v = Math.sign(v) * Math.min(Math.abs(v), (span * 0.5) / TAU);
+    let last = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(50, now - last);
+      last = now;
+      const k = Math.exp(-t / TAU);
+      shift(v * TAU * (1 - k));
+      v *= k;
+      raf = Math.abs(v) > MIN_SPEED / 4 ? requestAnimationFrame(step) : 0;
+    };
+    raf = requestAnimationFrame(step);
+  };
+
+  /* Wheel zoom: each notch adds to what is still to zoom, and every frame takes a quarter of what is left. */
+  let pending = 0;
+  let anchorX = 0;
+  let zoomRaf = 0;
+  const zoomStep = () => {
+    const part = pending * 0.28;
+    pending -= part;
+    const r = ts.getVisibleLogicalRange();
+    const at = ts.coordinateToLogical(anchorX);
+    if (r && at != null) {
+      const f = Math.exp(part);
+      const from = at - (at - r.from) * f;
+      const to = at + (r.to - at) * f;
+      // Not narrower than a few bars, not wider than the chart can show sensibly.
+      if (to - from > 4 && to - from < 20000) ts.setVisibleLogicalRange({ from, to });
+      else pending = 0;
+    }
+    zoomRaf = Math.abs(pending) > 0.0005 ? requestAnimationFrame(zoomStep) : 0;
+  };
+  const wheel = (e: WheelEvent) => {
+    // Sideways scroll stays the chart's own (it pans).
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || !e.deltaY) return;
+    e.preventDefault();
+    stop();
+    const box = host.getBoundingClientRect();
+    anchorX = Math.min(e.clientX - box.left, ts.width());
+    const lines = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+    // A pinch on a trackpad arrives as a wheel with Ctrl and small steps.
+    pending += e.deltaY * lines * (e.ctrlKey ? 0.01 : 0.0014);
+    pending = Math.max(-1.5, Math.min(1.5, pending));
+    if (!zoomRaf) zoomRaf = requestAnimationFrame(zoomStep);
+  };
+
+  host.addEventListener("pointerdown", down);
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+  host.addEventListener("wheel", wheel, { passive: false });
+  return () => {
+    stop();
+    cancelAnimationFrame(zoomRaf);
+    host.removeEventListener("pointerdown", down);
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    window.removeEventListener("pointercancel", up);
+    host.removeEventListener("wheel", wheel);
+  };
+}

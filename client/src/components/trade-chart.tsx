@@ -1,3 +1,4 @@
+import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
@@ -30,7 +31,7 @@ import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/com
 import { eventsInBar, levelsAt, replayEvents, type ReplayEvent } from "@shared/replay";
 import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
-import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
+import { DrawingBar, drawingExtras, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
@@ -610,7 +611,8 @@ class VolumeProfileShade {
                 const bot = s.priceToCoordinate(p.lo + r * p.step);
                 if (top == null || bot == null) return;
                 const y = Math.round(top * vr);
-                const h = Math.max(1, Math.round((bot - top) * vr) - 1);
+                const tall = Math.round((bot - top) * vr);
+                const h = Math.max(1, tall > 3 ? tall - 1 : tall);
                 const w = Math.round((v / max) * width);
                 context.fillStyle = "rgba(150,154,166,0.18)";
                 context.fillRect(right - w, y, w, h);
@@ -1587,13 +1589,16 @@ export function Candles({
         textColor: colors.text,
         fontSize: 10,
       },
-      grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
+      // A plain background: the levels are the lines that matter.
+      grid: { vertLines: { visible: false }, horzLines: { visible: false } },
       rightPriceScale: { borderColor: colors.grid, scaleMargins: { top: 0.12, bottom: 0.12 } },
       timeScale: { borderColor: colors.grid, timeVisible: true, secondsVisible: false },
       crosshair: { mode: CrosshairMode.Normal },
-      // A drag let go keeps gliding a little and slows down, as on TradingView.
-      kineticScroll: { mouse: true, touch: true },
+      // The glide and the wheel zoom are our own (chart-glide), shorter and smoother than the chart's.
+      kineticScroll: { mouse: false, touch: false },
+      handleScale: GLIDE_SCALE,
     });
+    const offGlide = attachGlide(chart, host);
     const series = chart.addSeries(CandlestickSeries, {
       upColor: colors.up,
       downColor: colors.down,
@@ -1681,6 +1686,7 @@ export function Candles({
     armedRef.current = false;
     setEpoch((n) => n + 1);
     return () => {
+      offGlide();
       chart.remove();
       api.current = null;
     };
@@ -1806,7 +1812,7 @@ export function Candles({
     if (!range || !all.length) return shade.set(null);
     const from = Math.max(0, Math.ceil(range.from));
     const to = Math.min(all.length - 1, Math.floor(range.to));
-    shade.set(to > from ? volumeProfile(all.slice(from, to + 1), 60, 0.7) : null);
+    shade.set(to > from ? volumeProfile(all.slice(from, to + 1), 160, 0.7) : null);
   };
   useEffect(() => {
     const a = api.current;
@@ -2668,6 +2674,40 @@ export function Candles({
     if (n > 0) a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 200), to: n + 5 });
     askThin();
   };
+  /* Keys while the chart is the last thing clicked: R resets the view, F a fib, L and S a long or short position,
+     Ctrl+Z (Cmd+Z) takes back the last drawing change. Typing in a field never reaches them. */
+  const resetRef = useRef(resetView);
+  resetRef.current = resetView;
+  useEffect(() => {
+    let active = false;
+    const press = (e: PointerEvent) => {
+      const host = hostRef.current;
+      active = !!host && e.target instanceof Node && (host.parentElement?.parentElement ?? host).contains(e.target);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (!active) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      const dm = drawingsRef.current;
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "z") {
+        if (drawingExtras(dm)?.undo()) e.preventDefault();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const tool = k === "f" ? "fib-retracement" : k === "l" ? "long-position" : k === "s" ? "short-position" : null;
+      if (k === "r") resetRef.current();
+      else if (tool && dm) dm.setTool(dm.tool() === tool ? null : (tool as any));
+      else return;
+      e.preventDefault();
+    };
+    document.addEventListener("pointerdown", press, true);
+    window.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
   const autoScale = () => {
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
@@ -2782,7 +2822,7 @@ export function Candles({
     if (on === armedRef.current) return;
     armedRef.current = on;
     host.style.cursor = on ? "ns-resize" : "";
-    a.chart.applyOptions({ handleScroll: !on, handleScale: !on });
+    a.chart.applyOptions({ handleScroll: !on, handleScale: on ? false : GLIDE_SCALE });
   }
 
   const body = (
