@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CallCtx } from "../shared/call-sheet-view";
-import { CHART_BOX_COLOR, LEVEL_KIND_COLOR, terminalLevels } from "../shared/terminal-levels";
+import { CHART_BOX_COLOR, LEVEL_KIND_COLOR, levelInstruments, terminalLevels } from "../shared/terminal-levels";
 
 const ctx: CallCtx = {
   calls: [
@@ -54,5 +54,24 @@ describe("the coaches' levels on the terminal's chart", () => {
   });
   it("has nothing for a symbol no coach spoke about", () => {
     expect(terminalLevels(ctx, "SOL", new Set(), 100, colorOf)).toEqual({ sources: [], levels: [] });
+  });
+});
+
+describe("which instruments a charted market answers to", () => {
+  it("is the coin for a Binance pair and for a Hyperliquid perp", () => {
+    expect(levelInstruments("binance", "BTCUSDT")).toEqual(["BTC"]);
+    expect(levelInstruments("hyperliquid", "HYPE")).toEqual(["HYPE"]);
+  });
+  it("is gold for the builder book's gold, the cash index for its index perp, and never the index future", () => {
+    expect(levelInstruments("hyperliquid", "xyz:GOLD")).toEqual(["XAU"]);
+    expect(levelInstruments("hyperliquid", "xyz:SP500")).toEqual(["SPX", "US500", "SP500"]);
+    expect(levelInstruments("hyperliquid", "xyz:SP500")).not.toContain("ES");
+    expect(levelInstruments("hyperliquid", "xyz:COIN")).toEqual(["COIN"]);
+  });
+  it("is nothing for a thousand-coin market, whose prices are not the coin's", () => {
+    expect(levelInstruments("hyperliquid", "kPEPE")).toEqual([]);
+  });
+  it("reads one market's several names together", () => {
+    expect(terminalLevels(ctx, ["SOL", "ES"], new Set(), 7000, colorOf).levels.map((l) => l.price)).toEqual([7200]);
   });
 });
