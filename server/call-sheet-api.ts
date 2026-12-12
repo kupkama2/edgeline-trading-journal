@@ -22,7 +22,7 @@ import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
 import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, livePrices } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
-import { PineError, pineIndicator } from "./call-sheet-pine";
+import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
 export const parse = (raw: string): Record<string, unknown> => {
@@ -150,7 +150,40 @@ export function registerCallSheetPush(app: Express): void {
   });
 
   /** The built "Levels" indicator, for the hourly task: the same file the page's button copies. */
-  app.get("/api/call-sheet/indicator", tokenOnly, async (_req: Request, res: Response) => sendPine(res));
+  app.get("/api/call-sheet/indicator", tokenOnly, async (req: Request, res: Response) => {
+    // `?check=1`: only what the hourly push compares, without the 60 KB of code.
+    if (req.query.check) {
+      res.setHeader("Cache-Control", "private, no-store");
+      try {
+        const b = await pineIndicator();
+        return void res.json({ hash: b.hash, bytes: b.bytes, build: b.build, levels: b.levels, trades: b.trades, patched: b.patched, notes: b.notes, generatedAt: b.generatedAt });
+      } catch (err) {
+        return void res.status(err instanceof PineError ? 503 : 500).json({ message: String((err as Error)?.message ?? err).slice(0, 300) });
+      }
+    }
+    // `?raw=1`: the code alone, as text, to save straight to a file.
+    if (req.query.raw) {
+      try {
+        const b = await pineIndicator();
+        res.setHeader("Cache-Control", "private, no-store");
+        res.setHeader("X-Levels-Hash", b.hash);
+        return void res.type("text/plain").send(b.code);
+      } catch (err) {
+        return void res.status(err instanceof PineError ? 503 : 500).json({ message: String((err as Error)?.message ?? err).slice(0, 300) });
+      }
+    }
+    return sendPine(res);
+  });
+
+  /** The "Call Sheet" TradingView watchlist as it should be now: {symbols, unknown}. */
+  app.get("/api/call-sheet/watchlist", tokenOnly, async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    try {
+      res.json(await callSheetWatchlist());
+    } catch (err) {
+      res.status(err instanceof PineError ? 503 : 500).json({ message: String((err as Error)?.message ?? err).slice(0, 300) });
+    }
+  });
 
   /** One document, a whole collection, or what changed in it since a time. `ids=1` lists ids and versions only. */
   app.get("/api/call-sheet/pull", tokenOnly, async (req: Request, res: Response) => {
