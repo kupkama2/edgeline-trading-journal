@@ -497,6 +497,16 @@ CREATE TABLE IF NOT EXISTS screener_flag_log (
   kind TEXT NOT NULL,
   PRIMARY KEY (at, coin, kind)
 );
+-- Where Hyperliquid's largest accounts would be liquidated, per run and coin
+-- (shared/liq-heatmap.ts liqFineOf, gzipped): the Terminal's real heatmap.
+CREATE TABLE IF NOT EXISTS liq_history (
+  at TEXT NOT NULL,
+  coin TEXT NOT NULL,
+  mark DOUBLE PRECISION NOT NULL,
+  accounts INTEGER NOT NULL,
+  body_gz BYTEA NOT NULL,
+  PRIMARY KEY (coin, at)
+);
 ALTER TABLE screener_series ADD COLUMN IF NOT EXISTS body_gz BYTEA;
 ALTER TABLE screener_runs ADD COLUMN IF NOT EXISTS body_gz BYTEA;
 ALTER TABLE candle_cache ADD COLUMN IF NOT EXISTS body_gz BYTEA;
@@ -1402,6 +1412,22 @@ export const screenerStore = {
     await sql`DELETE FROM screener_snapshots`;
     await sql`DELETE FROM screener_runs`;
     await sql`DELETE FROM screener_series`;
+  },
+  /** One run's fine liquidation map, every coin that had positions in it. */
+  async saveLiqHistory(at: string, accounts: number, rows: { coin: string; mark: number; cells: unknown }[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += 200) {
+      const chunk = rows.slice(i, i + 200).map((r) => ({ at, coin: r.coin, mark: r.mark, accounts, body_gz: pack(JSON.stringify(r.cells)) }));
+      await sql`INSERT INTO liq_history ${sql(chunk)} ON CONFLICT (coin, at) DO NOTHING`;
+    }
+  },
+  /** A coin's fine liquidation maps after `since`, oldest first. */
+  async liqHistory(coin: string, since: string): Promise<{ at: string; mark: number; accounts: number; body: string }[]> {
+    const rows = await sql<{ at: string; mark: number; accounts: number; body_gz: Buffer }[]>`
+      SELECT at, mark, accounts, body_gz FROM liq_history WHERE coin = ${coin} AND at > ${since} ORDER BY at`;
+    return rows.map((r) => ({ at: r.at, mark: r.mark, accounts: r.accounts, body: unpack(r.body_gz, null) ?? "[]" }));
+  },
+  async pruneLiqHistory(before: string): Promise<void> {
+    await sql`DELETE FROM liq_history WHERE at < ${before}`;
   },
   /** Snapshots and runs older than their windows, gone. Series are one row per coin and replace themselves. */
   async prune(before: string, runsBefore = before): Promise<void> {

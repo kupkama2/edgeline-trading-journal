@@ -48,6 +48,10 @@ export interface FlowData {
   /** Where Hyperliquid's largest accounts would be liquidated, from the last screener run; empty when none. */
   liqLevels: LiqLevel[];
   liqAt: string | null;
+  /** Hyperliquid's hourly reads of the largest accounts' liquidation prices, the last two weeks: the real heatmap. */
+  liqHistory?: { at: number; cells: [number, number][] }[];
+  /** How many accounts the latest of those reads covered. */
+  liqAccounts?: number;
   /** Why a series is missing, in a few words, when one is. */
   notes: string[];
 }
