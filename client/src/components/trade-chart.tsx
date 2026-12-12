@@ -27,6 +27,7 @@ import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/com
 import { eventsInBar, levelsAt, replayEvents, type ReplayEvent } from "@shared/replay";
 import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
+import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 
 export type { LevelDraft, LevelField } from "@/components/chart-levels";
 
@@ -575,6 +576,7 @@ export function Candles({
   visibleUntil,
   events,
   fills,
+  drawingsKey,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -604,6 +606,8 @@ export function Candles({
   events?: ReplayEvent[];
   /** Adds and takes, marked on their bars outside the replay; several on one bar are one mark with a count. */
   fills?: { kind: "add" | "partial"; time: number; size: number; pct?: number | null }[];
+  /** Turns on the drawing tools, with the drawings kept under this key (the symbol). */
+  drawingsKey?: string;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -666,6 +670,9 @@ export function Candles({
   /* Bumped when the engine is rebuilt, so the drawing pass below knows to run
      again against the new chart rather than against a removed one. */
   const [epoch, setEpoch] = useState(0);
+  const drawings = useChartDrawings(api.current, epoch, drawingsKey);
+  const drawingsRef = useRef(drawings);
+  drawingsRef.current = drawings;
   /*
    * Where the entry line is, in pixels, for the buttons that sit on it. The
    * engine has no event for "the price scale moved", so this is polled —
@@ -1061,7 +1068,8 @@ export function Candles({
     const a = api.current;
     const host = hostRef.current;
     if (!a || !host) return;
-    const on = y != null && grabAt(y) != null;
+    // While a drawing tool is armed the press belongs to the drawing, not to a level.
+    const on = y != null && !drawingsRef.current?.tool() && grabAt(y) != null;
     // Every pointer move comes through here, including on a chart with no
     // handles at all. Reconfiguring the engine sixty times a second to tell it
     // the same thing it already knows is the kind of cost that only shows up
@@ -1072,8 +1080,8 @@ export function Candles({
     a.chart.applyOptions({ handleScroll: !on, handleScale: !on });
   }
 
-  return (
-    <div className="relative">
+  const body = (
+    <div className="relative min-w-0 flex-1">
       <div
         ref={hostRef}
         style={{ height }}
@@ -1088,7 +1096,7 @@ export function Candles({
          * a price to four decimals is worst.
          */
         onPointerDown={(e) => {
-          if (!onLevelRef.current || e.button !== 0) return;
+          if (!onLevelRef.current || e.button !== 0 || drawingsRef.current?.tool()) return;
           const y = yOf(e);
           const hit = y == null ? null : grabAt(y);
           if (!hit || y == null) return;
@@ -1195,6 +1203,13 @@ export function Candles({
           )}
         </div>
       )}
+    </div>
+  );
+  if (!drawingsKey) return body;
+  return (
+    <div className="flex">
+      <DrawingBar dm={drawings} />
+      {body}
     </div>
   );
 }
