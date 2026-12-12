@@ -51,6 +51,64 @@ export function trendBand(bars: Bar[]): BandPoint[] {
   return out;
 }
 
+export interface BandSignal {
+  t: number;
+  /** A flip of the trend, a pullback to the 13 that held, or a touch of the 13 that closed on the wrong side. */
+  kind: "flip" | "held" | "touch";
+  /** The trend it belongs to. */
+  dir: 1 | -1;
+}
+
+/**
+ * The Trend Indicator's marks on the band: ▲▼ where the trend flips, ● where a
+ * pullback to the 13 held, ○ where price touched the 13 and closed beyond it.
+ *
+ * The trend carries through choppy stretches until the averages stack the
+ * other way. One dot per pullback: the next is allowed only after price has
+ * made a new high (or low) past the run's extreme at the last dot.
+ */
+export function bandSignals(bars: Bar[]): BandSignal[] {
+  const band = trendBand(bars);
+  const out: BandSignal[] = [];
+  let tr: 1 | -1 | 0 = 0;
+  let runExt = NaN;
+  let dotExt = NaN;
+  let armed = true;
+  let inPb = false;
+  for (let j = 0; j < band.length; j++) {
+    const p = band[j];
+    const k = bars[j + 31];
+    const was = tr;
+    if (p.dir !== 0) tr = p.dir;
+    if (tr === 0) continue;
+    const flipped = was !== 0 && tr !== was;
+    if (flipped || was === 0) {
+      runExt = tr === 1 ? k.h : k.l;
+      dotExt = NaN;
+      armed = true;
+      inPb = false;
+      if (flipped) out.push({ t: p.t, kind: "flip", dir: tr });
+    } else {
+      runExt = tr === 1 ? Math.max(runExt, k.h) : Math.min(runExt, k.l);
+    }
+    if (!armed && !Number.isNaN(dotExt) && (tr === 1 ? k.h > dotExt : k.l < dotExt)) armed = true;
+    const touch = p.dir !== 0 && armed && !flipped && (p.dir === 1 ? k.l <= p.e13 : k.h >= p.e13);
+    const held = p.dir !== 0 && armed && !flipped && (p.dir === 1 ? k.c > p.e13 : k.c < p.e13) && (touch || inPb);
+    if (touch && !held && !inPb) {
+      inPb = true;
+      out.push({ t: p.t, kind: "touch", dir: p.dir as 1 | -1 });
+    }
+    if (p.dir === 0) inPb = false;
+    if (held) {
+      armed = false;
+      inPb = false;
+      dotExt = runExt;
+      out.push({ t: p.t, kind: "held", dir: p.dir as 1 | -1 });
+    }
+  }
+  return out;
+}
+
 export interface AtrLevels {
   /** The average daily range over the finished days. */
   atr: number;
@@ -237,7 +295,7 @@ const utcMonth = (t: number) => {
  * The Daily levels indicator's own part, worked out from candles rather than
  * read from the CC sheet: the day, week and month opens (UTC, as crypto
  * charts keep them) from day bars, and yesterday's value area (VAH, POC,
- * VAL) plus its high, low and middle from intraday bars.
+ * VAL) plus its high, low and middle from intraday bars (5-minute ones on the Terminal).
  */
 export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], now = Date.now()): DailyLevel[] {
   const out: DailyLevel[] = [];
@@ -252,13 +310,42 @@ export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], no
   const yday = intraday.filter((k) => k.t >= dayT - DAY && k.t < dayT);
   // A day with most of its bars missing gives a value area that means nothing.
   if (yday.length >= 12) {
-    const p = volumeProfile(yday, 100, 0.7);
+    // 200 rows: fine enough that the POC sits where the volume was, not on a coarse row centre.
+    const p = volumeProfile(yday, 200, 0.7);
     if (p) {
       out.push({ price: p.vah, name: "pdVAH", kind: "pdva" }, { price: p.poc, name: "pdPOC", kind: "pdva" }, { price: p.val, name: "pdVAL", kind: "pdva" });
       const h = Math.max(...yday.map((k) => k.h));
       const l = Math.min(...yday.map((k) => k.l));
       out.push({ price: h, name: "pdHigh", kind: "pdx" }, { price: l, name: "pdLow", kind: "pdx" }, { price: (h + l) / 2, name: "pdEQ", kind: "pdx" });
     }
+  }
+  return out;
+}
+
+/* ───────────────────────── VWAP ───────────────────────── */
+
+/**
+ * The session VWAP, as his TradingView VWAP (anchor "Session", source hlc3):
+ * volume-weighted typical price from the first bar of each UTC day. Bars
+ * without volume (the delayed futures) weigh one each.
+ */
+export function sessionVwap(bars: (Bar & { v?: number })[]): number[] {
+  const out = new Array<number>(bars.length).fill(NaN);
+  let day = -1;
+  let pv = 0;
+  let vol = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const k = bars[i];
+    const d = Math.floor(k.t / 86_400_000);
+    if (d !== day) {
+      day = d;
+      pv = 0;
+      vol = 0;
+    }
+    const w = k.v != null && Number.isFinite(k.v) && k.v > 0 ? k.v : k.v === 0 ? 0 : 1;
+    pv += ((k.h + k.l + k.c) / 3) * w;
+    vol += w;
+    out[i] = vol > 0 ? pv / vol : (k.h + k.l + k.c) / 3;
   }
   return out;
 }

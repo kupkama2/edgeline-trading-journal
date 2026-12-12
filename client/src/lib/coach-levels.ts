@@ -8,7 +8,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isInferred, withOwn } from "@shared/call-sheet-trades";
-import { coachName, coachShort, isUntracked, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
+import { coachName, coachShort, isHidden, isUntracked, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
 import { levelInstruments, sheetTickers, terminalDrawings, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
 import { toChartDrawings, type ChartDrawing } from "@shared/call-sheet-drawings";
 import { downColor, upColor } from "@/lib/chart-theme";
@@ -25,6 +25,24 @@ const readOff = (): Set<string> => {
   }
 };
 
+const ORDER_KEY = () => scopedKey("edgeline.terminal.coach-order.v1");
+const readOrder = (): string[] => {
+  try {
+    const list = JSON.parse(localStorage.getItem(ORDER_KEY()) ?? "[]");
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+};
+/** Ids in the owner's order first, the rest after in the order they came. */
+export const inOrder = <T extends { id: string }>(list: T[], order: string[]): T[] => {
+  const at = (id: string) => {
+    const i = order.indexOf(id);
+    return i < 0 ? order.length : i;
+  };
+  return list.map((c, i) => ({ c, i })).sort((a, b) => at(a.c.id) - at(b.c.id) || a.i - b.i).map((x) => x.c);
+};
+
 export interface CoachSwitch {
   id: string;
   short: string;
@@ -34,6 +52,10 @@ export interface CoachSwitch {
 }
 export interface CoachLevels {
   coaches: CoachSwitch[];
+  /** Every coach the Call Sheet follows (muted ones left out), in the owner's order: `here` when he has levels on this market. */
+  all: (CoachSwitch & { group: string; here: boolean })[];
+  /** Move a coach one place up (-1) or down (1) in that order. */
+  move: (id: string, by: -1 | 1) => void;
   levels: ContextLevel[];
   /** What each coach said on this market, for the panel under the chart. */
   said: (CoachContext & { name: string; short: string; color: string })[];
@@ -65,6 +87,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
       return next;
     });
   }, []);
+  const [order, setOrder] = useState<string[]>(readOrder);
   const ctx = useMemo<CallCtx | null>(() => {
     const d = sheet.data;
     if (!d?.calls?.length) return null;
@@ -81,9 +104,27 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     };
   }, [sheet.data]);
   const near = coarse(last);
+  // Every coach, for the picker: the owner's order, then the sheet's.
+  const everyone = useMemo(() => (ctx ? inOrder(Object.keys(ctx.sources).filter((id) => !isHidden(ctx, id)).map((id) => ({ id })), order).map((c) => c.id) : []), [ctx, order]);
+  const move = useCallback(
+    (id: string, by: -1 | 1) => {
+      const i = everyone.indexOf(id);
+      const j = i + by;
+      if (i < 0 || j < 0 || j >= everyone.length) return;
+      const next = [...everyone];
+      [next[i], next[j]] = [next[j], next[i]];
+      setOrder(next);
+      try {
+        localStorage.setItem(ORDER_KEY(), JSON.stringify(next));
+      } catch {
+        /* not kept */
+      }
+    },
+    [everyone],
+  );
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], levels: [], said: [], marks: [], tickers, drawings: [], toggle };
+    if (!ctx || !symbol) return { coaches: [], all: [], move, levels: [], said: [], marks: [], tickers, drawings: [], toggle };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -91,12 +132,14 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     const read0 = only ? terminalLevels(ctx, levelInstruments(feed, symbol), hide, near, (src) => coachColor(ctx, src)) : terminalLevels(ctx, levelInstruments(feed, symbol), off, near, (src) => coachColor(ctx, src));
     const dayOf = (d?: string) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
     const read = only ? { ...read0, levels: read0.levels.map((l) => (l.title && l.about?.date ? { ...l, title: `${l.title} · ${dayOf(l.about.date)}` } : l)) } : read0;
-    const coaches = read.sources.map((id) => ({ id, short: coachShort(ctx, id), name: coachName(ctx, id), color: coachColor(ctx, id), on: !hide.has(id) }));
-    const said = read.coaches.map((c) => ({ ...c, name: coachName(ctx, c.src), short: coachShort(ctx, c.src), color: coachColor(ctx, c.src) }));
+    const sw = (id: string) => ({ id, short: coachShort(ctx, id), name: coachName(ctx, id), color: coachColor(ctx, id), on: !hide.has(id) });
+    const coaches = inOrder(read.sources.map(sw), everyone);
+    const everyCoach = everyone.map((id) => ({ ...sw(id), group: String(ctx.sources[id]?.group ?? ""), here: read.sources.includes(id) }));
+    const said = inOrder(read.coaches.map((c) => ({ ...c, id: c.src, name: coachName(ctx, c.src), short: coachShort(ctx, c.src), color: coachColor(ctx, c.src) })), everyone);
     const insts = levelInstruments(feed, symbol);
     // A coach's running trade on this market: where he got in. "since" when he posted it after it was already on.
     const marks = ctx.trades
-      .filter((t) => t.status === "open" && insts.includes(String(t.instrument ?? "").toUpperCase()) && typeof t.entry === "number" && (t.side === "long" || t.side === "short") && !hide.has(t.source) && !isUntracked(ctx, t))
+      .filter((t) => t.status === "open" && insts.includes(String(t.instrument ?? "").toUpperCase()) && typeof t.entry === "number" && (t.side === "long" || t.side === "short") && !hide.has(t.source) && !isHidden(ctx, t.source) && !isUntracked(ctx, t))
       .map((t) => {
         const opened = Date.parse(String(t.openedAt ?? `${t.date}T12:00:00Z`));
         const posted = typeof t.postedAt === "string" ? Date.parse(t.postedAt) : NaN;
@@ -108,7 +151,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     const tradeLines: ContextLevel[] = !only
       ? []
       : ctx.trades
-          .filter((t) => t.source === only && (t.status === "open" || t.status === "planned") && insts.includes(String(t.instrument ?? "").toUpperCase()) && !isUntracked(ctx, t))
+          .filter((t) => t.source === only && (t.status === "open" || t.status === "planned") && insts.includes(String(t.instrument ?? "").toUpperCase()) && !isHidden(ctx, t.source) && !isUntracked(ctx, t))
           .flatMap((t) => {
             const at = String(t.postedAt ?? t.openedAt ?? "") || null;
             const about = (label: string) => ({ label: `${t.side ?? ""} ${label}`.trim(), note: typeof t.note === "string" ? t.note : "", idea: typeof t.headline === "string" ? t.headline : "", date: String(t.date ?? ""), at, instrument: String(t.instrument ?? "") });
@@ -118,6 +161,6 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             return [...line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")), ...line(t.stop, "stop", "#ef4444", true), ...line(t.target, "target", "#22c55e", true)];
           });
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
-    return { coaches, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle };
-  }, [ctx, symbol, feed, off, near, toggle, solo]);
+    return { coaches, all: everyCoach, move, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle };
+  }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move]);
 }
