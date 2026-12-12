@@ -39,7 +39,7 @@ export interface CoachLevels {
 /** The price in steps of a fifth of a percent: the fading follows the price without redrawing on every tick. */
 const coarse = (last: number | null): number | null => (last != null && last > 0 ? Math.exp(Math.round(Math.log(last) * 500) / 500) : null);
 
-export function useCoachLevels(symbol: string | null, last: number | null, feed: "binance" | "hyperliquid" = "binance"): CoachLevels {
+export function useCoachLevels(symbol: string | null, last: number | null, feed: "binance" | "hyperliquid" | "sheet" = "binance"): CoachLevels {
   const sheet = useQuery<CallSheetData>({ queryKey: ["/api/call-sheet"], staleTime: 60_000 });
   const [off, setOff] = useState<Set<string>>(readOff);
   const toggle = useCallback((id: string) => {

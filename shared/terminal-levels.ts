@@ -50,8 +50,10 @@ const isBox = (l: BoardLevel): boolean => isZone(l) && (l.chartBox === true || /
  * moving basis under the contract the coaches quote, and a futures level
  * drawn unshifted on the perp would sit at the wrong price.
  */
-export function levelInstruments(feed: "binance" | "hyperliquid", symbol: string): string[] {
+export function levelInstruments(feed: "binance" | "hyperliquid" | "sheet", symbol: string): string[] {
   if (feed === "binance") return [planCoin(symbol)];
+  // The Call Sheet's own source: the symbol is the instrument, at the prices the coaches quote.
+  if (feed === "sheet") return [symbol.toUpperCase()];
   const named = Object.keys(HL_TRADFI).filter((k) => HL_TRADFI[k] === symbol);
   if (named.length) return named;
   if (symbol.includes(":")) return [symbol.slice(symbol.indexOf(":") + 1).toUpperCase()];

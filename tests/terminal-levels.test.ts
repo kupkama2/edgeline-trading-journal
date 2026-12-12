@@ -68,6 +68,9 @@ describe("which instruments a charted market answers to", () => {
     expect(levelInstruments("hyperliquid", "xyz:SP500")).not.toContain("ES");
     expect(levelInstruments("hyperliquid", "xyz:COIN")).toEqual(["COIN"]);
   });
+  it("is the future itself on the Call Sheet's delayed source, at the prices the coaches quote", () => {
+    expect(levelInstruments("sheet", "ES")).toEqual(["ES"]);
+  });
   it("is nothing for a thousand-coin market, whose prices are not the coin's", () => {
     expect(levelInstruments("hyperliquid", "kPEPE")).toEqual([]);
   });

@@ -85,8 +85,8 @@ export function useTerminalBook(account: string | null) {
 }
 
 /** Where a chart's bars come from: Binance's futures, which the terminal trades, or Hyperliquid's, chart only. */
-export type Feed = "binance" | "hyperliquid";
-const feedQ = (feed: Feed) => (feed === "hyperliquid" ? "&venue=hyperliquid" : "");
+export type Feed = "binance" | "hyperliquid" | "sheet";
+const feedQ = (feed: Feed) => (feed === "binance" ? "" : `&venue=${feed}`);
 
 /** Hyperliquid's markets by the venue's names ("BTC", "kPEPE", "xyz:GOLD"). */
 export function useHlSymbols(enabled: boolean) {
@@ -255,7 +255,8 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
   useEffect(() => {
     setTail(new Map());
     setLive(false);
-    if (!symbol) return;
+    // The Call Sheet's delayed source has no stream: its bars arrive with the history's own refetch.
+    if (!symbol || feed === "sheet") return;
     let socket: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
     let gone = false;
