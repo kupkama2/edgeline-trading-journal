@@ -89,6 +89,8 @@ export interface MaContext {
   /** Price at or above this week's and this month's open. */
   weekOpen: boolean | null;
   monthOpen: boolean | null;
+  /** The prices behind the row, so they can be drawn; null where the history is too short. */
+  at: { h4200: number | null; d21: number | null; d50: number | null; d200: number | null; w20: number | null; w21: number | null; w200: number | null; weekOpen: number | null; monthOpen: number | null };
 }
 
 /** Price against the averages many traders watch. `daily` may reach back years: the weekly 200 needs about four. */
@@ -144,6 +146,7 @@ export function maContext(h4: Bar[], daily: Bar[]): MaContext | null {
     mayer: d200 == null || d200 === 0 ? null : close / d200,
     weekOpen: weeks.length ? close >= weeks[weeks.length - 1].o : null,
     monthOpen: first ? close >= first.o : null,
+    at: { h4200: h4E, d21, d50, d200, w20, w21, w200, weekOpen: weeks.length ? weeks[weeks.length - 1].o : null, monthOpen: first ? first.o : null },
   };
 }
 

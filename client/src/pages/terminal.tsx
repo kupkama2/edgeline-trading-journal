@@ -62,7 +62,7 @@ import {
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { dailyAtrLevels, dailyLevels, h4Structure } from "@shared/indicators";
-import { MarketRead, READ_ROWS, resetReadPlace, type ReadRow } from "@/components/market-read";
+import { MarketRead, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { PINNED_TICKERS, type ContextLevel } from "@shared/terminal-levels";
@@ -74,14 +74,14 @@ const FUTURES = ["ES", "NQ", "YM"];
 /** The chart's indicators, on or off, kept in this browser per account. */
 type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean };
 /** How the indicators are drawn, kept in this browser per account. */
-type IndicatorLook = { markSize: number; readHidden: ReadRow[] };
+type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean };
 const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
 const readLook = (): IndicatorLook => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
-    return { markSize: v.markSize >= 0 && v.markSize <= 2 ? v.markSize : 1, readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [] };
+    return { markSize: v.markSize >= 0 && v.markSize <= 2 ? v.markSize : 1, readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true };
   } catch {
-    return { markSize: 1, readHidden: [] };
+    return { markSize: 1, readHidden: [], readAlerts: false };
   }
 };
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
@@ -308,7 +308,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // Bumped to put the Market Read table back in its corner.
   const [readHome, setReadHome] = useState(0);
   // What a Market Read row rests on, drawn while the mouse is on that row.
-  const [track, setTrack] = useState<ContextLevel[]>([]);
+  const [track, setTrack] = useState<ReadOverlay>(NO_OVERLAY);
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "15m", feed, 300_000);
   const daily = useMemo(() => {
     if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
@@ -327,10 +327,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     // His Daily levels colours: opens and the POC the key grey, the value area's edges a step fainter; opens dashed.
     for (const l of daily)
       out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
-    out.push(...track);
+    out.push(...track.lines);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig, track]);
+  }, [coach.levels, atrSig, dailySig, track.lines]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -747,6 +747,18 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                           {label}
                         </label>
                       ))}
+                      <label className="mt-1.5 flex cursor-pointer items-center gap-2 border-t border-border/60 pt-1.5 text-muted-foreground hover:text-foreground" title="A desktop alert when the 1h, 4h or 1D tile goes into or out of a range, and when Scalp, Intraday and Swing line up or turn. Only while this page is open.">
+                        <input
+                          type="checkbox"
+                          checked={look.readAlerts}
+                          onChange={(e) => {
+                            setLook({ readAlerts: e.target.checked });
+                            if (e.target.checked && typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+                          }}
+                          data-testid="check-read-alerts"
+                        />
+                        Alerts on trend / range changes
+                      </label>
                       <button
                         type="button"
                         className="mt-1.5 text-sky-400 hover:underline"
@@ -802,6 +814,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   onInterval={setInterval_}
                   onTrack={setTrack}
                   hidden={look.readHidden}
+                  alerts={look.readAlerts}
                   crypto={feed === "binance" || (feed === "hyperliquid" && !(charted ?? "").includes(":"))}
                 />
               )}
@@ -826,6 +839,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     onContextPick={(l) => l.src !== "atr" && setPicked(l)}
                     band={ind.band}
                     bandMarkSize={look.markSize}
+                    overBand={track.band}
                     squeeze={ind.squeeze}
                     volume={ind.vol}
                     structure={structure}

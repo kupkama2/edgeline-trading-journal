@@ -25,6 +25,8 @@ describe("readTimeframe", () => {
     expect(r.agree).toBeGreaterThanOrEqual(4);
     // What it rests on can be drawn: averages stacked up under price, swings inside the 50-bar range.
     expect(r.track.e13).toBeGreaterThan(r.track.e32);
+    expect(r.history).toHaveLength(100);
+    expect(r.history[99]).toBe(r.score);
     expect(r.track.swingHigh!).toBeLessThanOrEqual(r.track.rangeHigh);
     expect(r.track.swingLow!).toBeLessThan(r.track.swingHigh!);
   });

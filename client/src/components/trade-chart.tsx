@@ -31,7 +31,7 @@ import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
-import { bandSignals, trendBand } from "@shared/indicators";
+import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
@@ -1119,6 +1119,7 @@ export function Candles({
   onContextPick,
   band,
   bandMarkSize = 1,
+  overBand,
   squeeze,
   volume,
   structure,
@@ -1168,6 +1169,8 @@ export function Candles({
   band?: boolean;
   /** How big the band's flip and pullback marks are drawn: 1 is normal, 0 leaves them out. */
   bandMarkSize?: number;
+  /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
+  overBand?: { ms: number; points: BandPoint[] } | null;
   /** Tint the stretches where the 100, 200 and 300 averages have come together (Haven compression) and mark the way out. */
   squeeze?: boolean;
   /** Volume under the candles, coloured by the candle, where the feed gives it. */
@@ -1252,6 +1255,8 @@ export function Candles({
     zones: ZoneShade;
     bandLines: ISeriesApi<"Line">[];
     bandFill: BandFill;
+    overLines: ISeriesApi<"Line">[];
+    overFill: BandFill;
     bandMarks: ISeriesMarkersPluginApi<Time>;
     squeezeTint: ISeriesApi<"Histogram">;
     squeezeMarks: ISeriesMarkersPluginApi<Time>;
@@ -1336,6 +1341,29 @@ export function Candles({
     );
   };
 
+  /** Another timeframe's band over this chart: each bar takes that timeframe's last finished bar, the forming one for the newest bars. */
+  const overRef = useRef(overBand);
+  overRef.current = overBand;
+  const drawOver = () => {
+    const a = api.current;
+    if (!a) return;
+    const want = overRef.current;
+    const drawn = want?.points.length ? bars() : [];
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    const step = (pick: (p: BandPoint) => number) => (want ? stepOnto(drawn, barMsOf(interval), want.points.map((p) => ({ t: p.t, v: pick(p) })), want.ms) : []);
+    const e13 = step((p) => p.e13);
+    const e25 = step((p) => p.e25);
+    const e32 = step((p) => p.e32);
+    const pts = drawn
+      .map((k, i) => ({ t: k.t, e13: e13[i], e25: e25[i], e32: e32[i] }))
+      .filter((p) => Number.isFinite(p.e13))
+      .map((p) => ({ ...p, dir: (p.e13 > p.e25 && p.e25 > p.e32 ? 1 : p.e13 < p.e25 && p.e25 < p.e32 ? -1 : 0) as 1 | -1 | 0 }));
+    a.overLines[0].setData(pts.map((p) => ({ time: time(p.t), value: p.e13, color: bandColor(p.dir) })));
+    a.overLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), 0.6) })));
+    a.overLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), 0.6) })));
+    a.overFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.2 : 0.08) })));
+  };
+
   /** The compression tint and its marks: an arrow on the way out, a faint dot where a break came straight back. */
   const squeezeRef = useRef(squeeze);
   squeezeRef.current = squeeze;
@@ -1390,6 +1418,7 @@ export function Candles({
       a.series.setData(bars().map(toBar));
       drawBand();
       drawSqueeze();
+      drawOver();
       drawVolume();
       drawStructure();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
@@ -1473,6 +1502,13 @@ export function Candles({
       chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted }),
       chart.addSeries(LineSeries, { ...quiet, lineWidth: 1 }),
     ];
+    const overFill = new BandFill();
+    series.attachPrimitive(overFill as any);
+    const overLines = [
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 }),
+    ];
     // Compression is a tint over the full height of its bars: a histogram on a scale of its own, never read as a price.
     const squeezeTint = chart.addSeries(HistogramSeries, { priceScaleId: "squeeze", priceLineVisible: false, lastValueVisible: false, color: faded(SQUEEZE, 0.07), priceFormat: { type: "volume" } });
     chart.priceScale("squeeze").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
@@ -1485,6 +1521,8 @@ export function Candles({
       zones,
       bandLines,
       bandFill,
+      overLines,
+      overFill,
       bandMarks: createSeriesMarkers(series, []),
       squeezeTint,
       squeezeMarks: createSeriesMarkers(series, []),
@@ -1867,6 +1905,9 @@ export function Candles({
   useEffect(() => {
     drawSqueeze();
   }, [squeeze, epoch]);
+  useEffect(() => {
+    drawOver();
+  }, [overBand, epoch]);
 
   useEffect(() => {
     const a = api.current;
@@ -1880,6 +1921,7 @@ export function Candles({
     series.setData(bars().map(toBar));
     drawBand();
     drawSqueeze();
+    drawOver();
 
     /* And the two instants, because a level line says at what price and these
        say when — the difference between "the stop was there" and "the stop was

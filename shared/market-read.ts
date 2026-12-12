@@ -57,6 +57,8 @@ export interface TfRead {
   agree: number;
   /** The small marks under a tile, as on TradingView. */
   marks: string;
+  /** The score over the last bars, oldest first, the newest last: up to 100 of them. */
+  history: number[];
   /** The prices the reading rests on, so they can be drawn: the three averages, the last swing high and low, the 50-bar range. */
   track: { e13: number; e25: number; e32: number; swingHigh: number | null; swingLow: number | null; rangeHigh: number; rangeLow: number };
 }
@@ -198,7 +200,7 @@ export function readTimeframe(bars: Bar[]): TfRead | null {
     (width > 1.5 ? "✕" : width < 0.35 ? "◇" : "") +
     (dv === 1 ? "⤴" : dv === -1 ? "⤵" : "") +
     (reg === -1 && rpos > 0.8 ? "⊤" : reg === -1 && rpos < 0.2 ? "⊥" : "");
-  return { score: score[i], reg, adx: adx[i], rsi: rsi[i], st, width, rpos, dv, dScore, agree: nUp >= nDn ? nUp : -nDn, marks, track: { e13: e13[i], e25: e25[i], e32: e32[i], swingHigh: Number.isNaN(lastH) ? null : lastH, swingLow: Number.isNaN(lastL) ? null : lastL, rangeHigh: hi, rangeLow: lo } };
+  return { score: score[i], reg, adx: adx[i], rsi: rsi[i], st, width, rpos, dv, dScore, agree: nUp >= nDn ? nUp : -nDn, marks, history: score.slice(-100).filter((v) => !Number.isNaN(v)), track: { e13: e13[i], e25: e25[i], e32: e32[i], swingHigh: Number.isNaN(lastH) ? null : lastH, swingLow: Number.isNaN(lastL) ? null : lastL, rangeHigh: hi, rangeLow: lo } };
 }
 
 /** The arrow for a score, as on the TradingView tiles. */

@@ -10,7 +10,7 @@ const days = (closes: number[], wick = 1): Bar[] =>
     const o = i ? closes[i - 1] : c;
     return { t: START + i * DAY, o, h: Math.max(o, c) + wick, l: Math.min(o, c) - wick, c };
   });
-const read = (over: Partial<TfRead>): TfRead => ({ score: 0, reg: 0, adx: 20, rsi: 50, st: 0, width: 1, rpos: 0.5, dv: 0, dScore: 0, agree: 0, marks: "", track: { e13: 0, e25: 0, e32: 0, swingHigh: null, swingLow: null, rangeHigh: 0, rangeLow: 0 }, ...over });
+const read = (over: Partial<TfRead>): TfRead => ({ score: 0, reg: 0, adx: 20, rsi: 50, st: 0, width: 1, rpos: 0.5, dv: 0, dScore: 0, agree: 0, marks: "", history: [], track: { e13: 0, e25: 0, e32: 0, swingHigh: null, swingLow: null, rangeHigh: 0, rangeLow: 0 }, ...over });
 
 describe("advice", () => {
   it("says the TradingView lines outside a range", () => {
@@ -43,6 +43,10 @@ describe("maContext", () => {
     expect(m.cross).toEqual({ golden: true, days: null });
     expect(m.weekOpen).toBe(true);
     expect(m.monthOpen).toBe(true);
+    // The prices behind the row are there to be drawn.
+    expect(m.at.d200).toBeCloseTo(1599 - 99.5, 6);
+    expect(m.at.w200).not.toBeNull();
+    expect(m.at.monthOpen).toBeLessThan(1599);
   });
   it("dates a death cross and leaves out what the history cannot give", () => {
     const d = days([...Array.from({ length: 400 }, (_, i) => 500 + i), ...Array.from({ length: 150 }, (_, i) => 899 - i * 4)]);
