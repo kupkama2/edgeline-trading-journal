@@ -9,7 +9,9 @@ import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isInferred, withOwn } from "@shared/call-sheet-trades";
 import { coachName, coachShort, isUntracked, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
-import { levelInstruments, sheetTickers, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
+import { levelInstruments, sheetTickers, terminalDrawings, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
+import { toChartDrawings, type ChartDrawing } from "@shared/call-sheet-drawings";
+import { downColor, upColor } from "@/lib/chart-theme";
 import { coachColor, type CallSheetData } from "@/lib/call-sheet";
 import { scopedKey } from "@/lib/scoped-storage";
 
@@ -39,6 +41,8 @@ export interface CoachLevels {
   marks: { at: number; price: number; long: boolean; text: string; color: string }[];
   /** The Call Sheet's markets to walk through: BTC, ES, NQ first, then the latest posted on. */
   tickers: { instrument: string; at: string | null }[];
+  /** What the coaches on the chart drew on their own charts of this market. */
+  drawings: ChartDrawing[];
   toggle: (id: string) => void;
 }
 
@@ -79,7 +83,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   const near = coarse(last);
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], levels: [], said: [], marks: [], tickers, toggle };
+    if (!ctx || !symbol) return { coaches: [], levels: [], said: [], marks: [], tickers, drawings: [], toggle };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -113,6 +117,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             const wait = t.status === "planned";
             return [...line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")), ...line(t.stop, "stop", "#ef4444", true), ...line(t.target, "target", "#22c55e", true)];
           });
-    return { coaches, levels: [...read.levels, ...tradeLines], said, marks, tickers, toggle };
+    const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
+    return { coaches, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle };
   }, [ctx, symbol, feed, off, near, toggle, solo]);
 }

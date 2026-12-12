@@ -105,3 +105,27 @@ describe("the Call Sheet's markets to walk through", () => {
     expect(sheetTickers(c)[1]).toEqual({ instrument: "ES", at: null });
   });
 });
+
+import { terminalDrawings } from "../shared/terminal-levels";
+describe("the coaches' drawings on the terminal's chart", () => {
+  it("gathers each switched-on coach's drawings from his call and his running trade on the market", () => {
+    const line = { kind: "line", points: [{ t: "2026-03-10T08:00:00Z", p: 46000 }, { t: "2026-03-10T10:00:00Z", p: 46500 }] };
+    const c = {
+      ...ctx,
+      calls: [
+        { id: "p", date: "2026-03-10", source: "grp-one", items: [{ instrument: "BTC", drawings: [line, { kind: "spiral" }] }] },
+        { id: "q", date: "2026-03-10", source: "grp-two", items: [{ instrument: "BTC", drawings: [line] }] },
+      ],
+      trades: [
+        { id: "t1", source: "grp-one", instrument: "BTC", status: "open", side: "long", entry: 46000, date: "2026-03-10", drawings: [{ ...line, kind: "arrow" }] },
+        { id: "t2", source: "grp-one", instrument: "BTC", status: "closed", side: "long", entry: 46000, date: "2026-03-09", drawings: [line] },
+      ],
+    } as unknown as CallCtx;
+    const d = terminalDrawings(c, "BTC", new Set(["grp-two"]));
+    expect(d.map((x) => [x.src, x.drawings.map((g) => g.kind)])).toEqual([
+      ["grp-one", ["line"]],
+      ["grp-one", ["arrow"]],
+    ]);
+    expect(terminalDrawings(c, "ES", new Set())).toEqual([]);
+  });
+});

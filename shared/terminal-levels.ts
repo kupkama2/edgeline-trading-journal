@@ -7,6 +7,7 @@
  * for levels hold here too: every level is its own line at its exact price,
  * nothing is merged, and a box is shading only, without a label.
  */
+import { parseDrawings, type CoachDrawing } from "./call-sheet-drawings";
 import { allLevels, board, callDates, coachShort, type BoardLevel, type CallCtx } from "./call-sheet-view";
 import { levelFades, levelSort, shortLabel, type LevelSort } from "./call-sheet-desk";
 import { HL_TRADFI } from "./call-sheet";
@@ -164,4 +165,27 @@ export function terminalLevels(ctx: CallCtx, inst: string | string[], off: Reado
     }),
   );
   return { sources, levels, coaches };
+}
+
+/**
+ * What the coaches drew on their own charts of this market: from each one's latest call on it and from his
+ * running or waiting trades. Coaches switched off are left out.
+ */
+export function terminalDrawings(ctx: CallCtx, inst: string | string[], off: ReadonlySet<string>): { src: string; drawings: CoachDrawing[] }[] {
+  const day = callDates(ctx.calls)[0];
+  if (!day) return [];
+  const names = Array.isArray(inst) ? inst : [inst];
+  const by = board(ctx, day).by;
+  const out: { src: string; drawings: CoachDrawing[] }[] = [];
+  for (const r of names.flatMap((k) => by[k] ?? [])) {
+    if (off.has(r.src)) continue;
+    const d = parseDrawings((r.it as { drawings?: unknown }).drawings);
+    if (d.length) out.push({ src: r.src, drawings: d });
+  }
+  for (const t of ctx.trades) {
+    if (off.has(t.source) || (t.status !== "open" && t.status !== "planned") || !names.includes(String(t.instrument ?? "").toUpperCase())) continue;
+    const d = parseDrawings(t.drawings);
+    if (d.length) out.push({ src: t.source, drawings: d });
+  }
+  return out;
 }

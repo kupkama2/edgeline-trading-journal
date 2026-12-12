@@ -70,12 +70,11 @@ describe("Structure MAs", () => {
     expect(out[3]).toBe(10);
     expect(out[4]).toBe(10);
   });
-  it("marks a close through a level into room before the next", () => {
+  it("gives each bar its three averages and the stepped 4h value", () => {
     const bars = Array.from({ length: 320 }, (_, i) => ({ t: i, o: 100, h: 100.5, l: 99.5, c: 100 }));
-    bars[319] = { t: 319, o: 100, h: 110, l: 100, c: 109 };
-    const { points, runs } = structureMAs(bars, bars.map(() => 130));
-    expect(Number.isFinite(points[319].ma300)).toBe(true);
-    expect(runs.at(-1)).toMatchObject({ t: 319, dir: 1, to: 130 });
+    const points = structureMAs(bars, bars.map(() => 130));
+    expect(points[319]).toMatchObject({ t: 319, ma100: 100, ma300: 100, h4: 130 });
+    expect(Number.isNaN(points[98].ma100)).toBe(true);
   });
 });
 

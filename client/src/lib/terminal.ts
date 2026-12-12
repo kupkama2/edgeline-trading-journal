@@ -93,11 +93,12 @@ export function useHlSymbols(enabled: boolean) {
   return useQuery<string[]>({ queryKey: ["/api/terminal/hl-symbols"], enabled, staleTime: 60 * 60 * 1000, retry: false });
 }
 
-export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance") {
+/** `every`: how often the bars are read again. The chart's own bars keep the default; bars behind an indicator can wait longer. */
+export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 15_000) {
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
     queryKey: [`/api/terminal/candles?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}${feedQ(feed)}`],
     enabled: !!symbol,
-    refetchInterval: 15_000,
+    refetchInterval: every,
     placeholderData: (prev: unknown) => prev as any,
   });
 }
