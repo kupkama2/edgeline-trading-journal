@@ -14,10 +14,13 @@
  * one line saying so, and the API behind it answers 404.
  */
 import { said } from "@/lib/format";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bell, BellOff, Crosshair, ExternalLink, Loader2, X } from "lucide-react";
-import { useLocation } from "wouter";
+import { useLocation, useRoute } from "wouter";
+import { Plan } from "@/components/call-sheet/bits";
+import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
+import type { CoachLevels } from "@/lib/coach-levels";
 import { usePrefs } from "@/lib/prefs";
 import { GateQuestions, gatePassFor, rememberGatePass } from "@/components/gate";
 import { Button } from "@/components/ui/button";
@@ -218,6 +221,77 @@ function HedgeModeBar({ account }: { account: string }) {
 
 /* ------------------------------ the desk ------------------------------ */
 
+const when = (at: string | null, date: string) =>
+  at && Number.isFinite(Date.parse(at)) ? new Date(at).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const BIAS_TONE: Record<string, string> = { bullish: "text-bull", bearish: "text-bear", "two-sided": "text-two", mixed: "text-two" };
+
+/**
+ * Under the chart: what each coach said on this market, one line each, and the level that was clicked on the
+ * chart with the coach's words on it. A line unfolds the coach's plan and context; the Call Sheet is one click on.
+ */
+function CoachPanel({ coach, picked, onClose }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void }) {
+  const [, navigate] = useLocation();
+  const [open, setOpen] = useState<string | null>(null);
+  // A clicked level opens its coach.
+  useEffect(() => {
+    if (picked) setOpen(picked.src);
+  }, [picked]);
+  if (!coach.said.length) return null;
+  const about = picked?.about;
+  const who = picked ? coach.said.find((c) => c.src === picked.src) : null;
+  return (
+    <div className="border-t border-border/60 p-2 text-xs" data-testid="terminal-coach-panel">
+      {picked && about && (
+        <div className="mb-2 rounded-md border border-primary/40 bg-secondary/30 p-2" data-testid="terminal-level-picked">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="inline-block h-2 w-2 rounded-full" style={{ background: who?.color ?? picked.color }} />
+            <b>{who?.name ?? picked.src}</b>
+            <b className="text-sm">{about.label || "Level"}</b>
+            <span className="font-mono tabular-nums">
+              {fmtCallPrice(picked.price, about.instrument)}
+              {picked.priceHigh != null ? ` – ${fmtCallPrice(picked.priceHigh, about.instrument)}` : ""}
+            </span>
+            <span className="text-muted-foreground">posted {when(about.at, about.date)}</span>
+            <button type="button" onClick={onClose} className="ml-auto text-muted-foreground hover:text-foreground" aria-label="Close">
+              ×
+            </button>
+          </div>
+          {about.idea && <p className="mt-1 font-medium leading-snug">{about.idea}</p>}
+          {about.note && <p className="mt-1 leading-relaxed text-muted-foreground">{about.note}</p>}
+          {!about.idea && !about.note && <p className="mt-1 text-muted-foreground">No comment on this level itself: the coach's plan is below.</p>}
+        </div>
+      )}
+      {coach.said.map((c) => {
+        const on = open === c.src;
+        return (
+          <div key={`${c.src}-${c.instrument}`} className="border-b border-border/40 last:border-b-0">
+            <button type="button" onClick={() => setOpen(on ? null : c.src)} aria-expanded={on} className={`flex w-full min-w-0 items-center gap-3 px-1 py-1.5 text-left hover:bg-secondary/50 ${on ? "bg-secondary/50" : ""}`} data-testid={`terminal-coach-said-${c.src}`}>
+              <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: c.color }} />
+              <b className="w-24 shrink-0 truncate">{c.name}</b>
+              <span className={`w-16 shrink-0 font-semibold ${BIAS_TONE[c.bias] ?? "text-muted-foreground"}`}>{biasText(c.bias)}</span>
+              <span className="min-w-0 flex-1 truncate">{c.lead || c.headline}</span>
+              <span className="shrink-0 text-muted-foreground">{when(c.at, c.date)}</span>
+            </button>
+            {on && (
+              <div className="flex flex-col gap-1.5 px-1 pb-2 pt-1">
+                <Plan context={c.context} plan={c.plan} lead={c.lead} />
+                <span className="flex flex-wrap gap-3">
+                  <button type="button" className="font-medium text-primary hover:underline" onClick={() => navigate(`/calls/coaches/${encodeURIComponent(c.src)}`)}>
+                    Open {c.name} in the Call Sheet →
+                  </button>
+                  <button type="button" className="font-medium text-primary hover:underline" onClick={() => navigate(`/calls/symbols/${encodeURIComponent(c.instrument)}`)}>
+                    All coaches on {c.instrument} →
+                  </button>
+                </span>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Desk({ account, env, hedge, free, quote }: { account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
   const { toast } = useToast();
   const { data: rules = [] } = useTerminalSymbols(account);
@@ -225,6 +299,18 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const chartOnly = !account;
   const [symbol, setSymbol] = useState(chartOnly ? "BTC" : "BTCUSDT");
   const [interval, setInterval_] = useState<Interval>("15m");
+  // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
+  const [, routed] = useRoute("/terminal/:symbol");
+  const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
+  const took = useRef<string | null>(null);
+  useEffect(() => {
+    if (!asked || took.current === `${asked}|${rules.length}`) return;
+    took.current = `${asked}|${rules.length}`;
+    setSymbol(!chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
+  }, [asked, rules, chartOnly]);
+  // The level clicked on the chart: what it is and what its coach said, under the chart.
+  const [picked, setPicked] = useState<ContextLevel | null>(null);
+  useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
   const { data: hlNames = [] } = useHlSymbols(true);
@@ -698,6 +784,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
+                    contextMarks={coach.marks}
+                    onContextPick={(l) => l.src !== "atr" && setPicked(l)}
                     band={ind.band}
                     volume={ind.vol}
                     structure={structure}
@@ -708,6 +796,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </div>
           </div>
 
+          <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} />
           {!chartOnly && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 

@@ -112,6 +112,8 @@ function AppRouter() {
         {/* Only exists for the emails the server lists; everyone else gets
             the page's own "not enabled" line, and no API behind it. */}
         <Route path="/terminal" component={Terminal} />
+        {/* Opened on a market from the Call Sheet: /terminal/BTC. */}
+        <Route path="/terminal/:symbol" component={Terminal} />
         <Route path="/screener" component={Screener} />
         <Route path="/portfolio" component={Portfolio} />
         <Route path="/portfolio/following" component={Portfolio} />

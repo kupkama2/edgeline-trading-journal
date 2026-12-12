@@ -7,7 +7,7 @@ import { livePnl } from "@shared/call-sheet-trades";
 import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
-import { BiasBadge, CopyForTv, LABEL, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
@@ -191,6 +191,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
         {isNew && <NewDot />}
         <span className="ml-auto text-[11px] text-muted-foreground">{inst.date ? `${old ? "from " : ""}${whenText(inst.at, inst.date)}` : "no post lately"}</span>
         <CopyForTv ctx={ctx} symbol={k} levels={priced} trades={trades} title={coachName(ctx, id)} />
+        <TerminalLink symbol={k} />
       </div>
       <WatchLines lines={parts.watch} />
       {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}

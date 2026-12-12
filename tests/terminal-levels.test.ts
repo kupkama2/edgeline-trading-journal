@@ -53,7 +53,7 @@ describe("the coaches' levels on the terminal's chart", () => {
     expect(r.levels[2]).toMatchObject({ title: "Weekly open", color: LEVEL_KIND_COLOR.big });
   });
   it("has nothing for a symbol no coach spoke about", () => {
-    expect(terminalLevels(ctx, "SOL", new Set(), 100, colorOf)).toEqual({ sources: [], levels: [] });
+    expect(terminalLevels(ctx, "SOL", new Set(), 100, colorOf)).toEqual({ sources: [], levels: [], coaches: [] });
   });
 });
 
@@ -76,5 +76,17 @@ describe("which instruments a charted market answers to", () => {
   });
   it("reads one market's several names together", () => {
     expect(terminalLevels(ctx, ["SOL", "ES"], new Set(), 7000, colorOf).levels.map((l) => l.price)).toEqual([7200]);
+  });
+});
+
+describe("what a clicked level and its coach carry", () => {
+  it("keeps the level's own words and when it was given, and each coach's context on the market", () => {
+    const c: CallCtx = {
+      ...ctx,
+      calls: [{ id: "z", date: "2026-03-10", at: "2026-03-10T08:00:00Z", source: "grp-one", headline: "Range day", link: "https://example.com/p", items: [{ instrument: "BTC", bias: "bullish", lead: "Waiting for a sweep to go long", context: "Range low held.", plan: ["Long the sweep"], levels: [{ label: "Range low", price: 45000, note: "Swept twice", idea: "Long on a reclaim" }] }] }],
+    };
+    const r = terminalLevels(c, "BTC", new Set(), 46000, colorOf);
+    expect(r.levels[0].about).toMatchObject({ label: "Range low", note: "Swept twice", idea: "Long on a reclaim", date: "2026-03-10", instrument: "BTC" });
+    expect(r.coaches).toEqual([{ src: "grp-one", instrument: "BTC", bias: "bullish", lead: "Waiting for a sweep to go long", headline: "Range day", context: "Range low held.", plan: ["Long the sweep"], date: "2026-03-10", at: "2026-03-10T08:00:00Z", link: "https://example.com/p", levels: 1 }]);
   });
 });
