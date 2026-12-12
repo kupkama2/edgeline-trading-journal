@@ -62,7 +62,7 @@ export interface Book {
   balance: { asset: string; balance: number; available: number }[];
 }
 
-export type Candle = { t: number; o: number; h: number; l: number; c: number };
+export type Candle = { t: number; o: number; h: number; l: number; c: number; v?: number };
 
 export function useTerminalStatus(enabled: boolean) {
   return useQuery<TerminalStatus>({ queryKey: ["/api/terminal/status"], enabled, refetchInterval: 30_000 });
@@ -279,7 +279,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
           // Hyperliquid: { channel: "candle", data: { t, o, h, l, c, s, i } }, for this coin and interval only.
           const k = feed === "hyperliquid" ? (msg.channel === "candle" && msg.data?.s === symbol && msg.data?.i === interval ? msg.data : null) : msg.k;
           if (!k) return;
-          const bar: Candle = { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c) };
+          const bar: Candle = { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c), v: Number(k.v) };
           setTail((was) => {
             const next = new Map(was);
             next.set(bar.t, bar);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyAtrLevels, ema, trendBand, type Bar } from "../shared/indicators";
+import { dailyAtrLevels, dailyLevels, ema, sma, smma, stepOnto, structureMAs, trendBand, volumeProfile, type Bar } from "../shared/indicators";
 
 const bar = (t: number, c: number, h = c + 1, l = c - 1): Bar => ({ t, o: c, h, l, c });
 
@@ -50,5 +50,61 @@ describe("the day's ATR levels", () => {
   });
   it("has nothing without enough days", () => {
     expect(dailyAtrLevels(Array.from({ length: 10 }, (_, i) => bar(i, 100)))).toBeNull();
+  });
+});
+
+describe("Structure MAs", () => {
+  it("sma and smma match their definitions", () => {
+    const v = [1, 2, 3, 4, 5, 6];
+    expect(sma(v, 3).slice(2)).toEqual([2, 3, 4, 5]);
+    const s = smma(v, 3);
+    expect(s[2]).toBe(2);
+    expect(s[3]).toBeCloseTo((2 * 2 + 4) / 3);
+    expect(Number.isNaN(s[1])).toBe(true);
+  });
+  it("steps the 4h value onto bars only once the 4h bar has closed", () => {
+    const H = 3600_000;
+    const bars = [0, 1, 2, 3, 4, 5].map((i) => ({ t: i * H, o: 1, h: 1, l: 1, c: 1 }));
+    const out = stepOnto(bars, H, [{ t: 0, v: 10 }, { t: 4 * H, v: 20 }]);
+    expect(out.slice(0, 3).every(Number.isNaN)).toBe(true);
+    expect(out[3]).toBe(10);
+    expect(out[4]).toBe(10);
+  });
+  it("marks a close through a level into room before the next", () => {
+    const bars = Array.from({ length: 320 }, (_, i) => ({ t: i, o: 100, h: 100.5, l: 99.5, c: 100 }));
+    bars[319] = { t: 319, o: 100, h: 110, l: 100, c: 109 };
+    const { points, runs } = structureMAs(bars, bars.map(() => 130));
+    expect(Number.isFinite(points[319].ma300)).toBe(true);
+    expect(runs.at(-1)).toMatchObject({ t: 319, dir: 1, to: 130 });
+  });
+});
+
+describe("volume profile", () => {
+  it("finds the POC and a value area holding 70%", () => {
+    const bars = [
+      { t: 0, o: 0, h: 1, l: 0, c: 1, v: 10 },
+      { t: 1, o: 5, h: 6, l: 5, c: 6, v: 100 },
+      { t: 2, o: 9, h: 10, l: 9, c: 10, v: 10 },
+    ];
+    const p = volumeProfile(bars, 10)!;
+    expect(p.poc).toBeGreaterThanOrEqual(5);
+    expect(p.poc).toBeLessThanOrEqual(6);
+    const inVa = p.rows.slice(p.vaFrom, p.vaTo + 1).reduce((a, b) => a + b, 0);
+    expect(inVa / p.rows.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(0.7);
+  });
+  it("gives the opens and yesterday's value area", () => {
+    const D = 86_400_000;
+    const now = Date.UTC(2026, 11, 12, 15); // a Saturday
+    const daily = [Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 7), Date.UTC(2026, 11, 12)].map((t, i) => ({ t, o: 100 + i, h: 0, l: 0, c: 0 }));
+    const intraday = Array.from({ length: 96 }, (_, i) => ({ t: Date.UTC(2026, 11, 11) + i * 900_000, o: 50, h: 51, l: 49, c: 50, v: 1 }));
+    const lv = dailyLevels(daily, intraday, now);
+    const by = Object.fromEntries(lv.map((l) => [l.name, l.price]));
+    expect(by.mOpen).toBe(100);
+    expect(by.wOpen).toBe(101);
+    expect(by.dOpen).toBe(102);
+    expect(by.pdHigh).toBe(51);
+    expect(by.pdVAL).toBeLessThan(by.pdPOC);
+    expect(by.pdVAH).toBeGreaterThan(by.pdPOC);
+    expect(D).toBeGreaterThan(0);
   });
 });
