@@ -69,14 +69,14 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean };
+type Indicators = { band: boolean; atr: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean };
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false };
+    return { band: v.band !== false, atr: v.atr !== false, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false };
   } catch {
-    return { band: true, atr: true, vol: true, ma: true, vp: true, lvl: true };
+    return { band: true, atr: true, vol: true, ma: true, vp: true, lvl: true, vwap: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -280,7 +280,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   }, [days, ind.atr, interval, last]);
   // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
   const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
-  const quarterQ = useTerminalCandles(lvlOn ? charted : null, "15m", feed, 300_000);
+  // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
+  const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   const daily = useMemo(() => {
     if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
     // Only the opens and yesterday's value area, as his template has them; yesterday's high, low and middle stay off.
@@ -674,6 +675,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ["ma", "MA", "Structure MAs: 100, 200, 300 and the 4h 200"],
                     ["vp", "VP", "Volume profile of what is on screen"],
                     ["lvl", "Daily", "Daily levels: opens and yesterday's value area"],
+                    ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button
@@ -744,6 +746,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     structure={structure}
                     profile={ind.vp}
                     coachDrawings={coach.drawings}
+                    vwap={ind.vwap}
                   />
                 </Suspense>
               )}

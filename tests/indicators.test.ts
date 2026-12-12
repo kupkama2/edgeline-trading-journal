@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyAtrLevels, dailyLevels, ema, sma, smma, stepOnto, structureMAs, trendBand, volumeProfile, type Bar } from "../shared/indicators";
+import { dailyAtrLevels, dailyLevels, ema, sma, smma, stepOnto, structureMAs, trendBand, volumeProfile, sessionVwap, type Bar } from "../shared/indicators";
 
 const bar = (t: number, c: number, h = c + 1, l = c - 1): Bar => ({ t, o: c, h, l, c });
 
@@ -105,5 +105,18 @@ describe("volume profile", () => {
     expect(by.pdVAL).toBeLessThan(by.pdPOC);
     expect(by.pdVAH).toBeGreaterThan(by.pdPOC);
     expect(D).toBeGreaterThan(0);
+  });
+});
+
+describe("session VWAP", () => {
+  it("weights the typical price by volume and starts again each UTC day", () => {
+    const D = 86_400_000;
+    const v = sessionVwap([
+      { t: 0, o: 0, h: 3, l: 3, c: 3, v: 1 },
+      { t: 3600_000, o: 0, h: 6, l: 6, c: 6, v: 2 },
+      { t: D, o: 0, h: 9, l: 9, c: 9, v: 5 },
+    ]);
+    expect(v[1]).toBe(5);
+    expect(v[2]).toBe(9);
   });
 });

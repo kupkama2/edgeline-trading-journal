@@ -17,7 +17,7 @@ import type { IChartApi, ISeriesApi } from "lightweight-charts";
 // journal's other trade charts, which share this file, never download it.
 import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
 type DrawingLib = typeof import("lightweight-charts-drawing");
-import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Trash2, TrendingUp } from "lucide-react";
+import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Trash2, TrendingUp } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 
 /**
@@ -70,10 +70,52 @@ export function fibLevels(rgb: string): Lvl[] {
 const isBear = (d: { points: { price: number }[] }) => d.points.length >= 2 && d.points[1].price < d.points[0].price;
 
 let defaultsSet = false;
-function setDefaults({ setDefaultStyleOverride, factoryStyleFor }: DrawingLib) {
+function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDefaults }: DrawingLib) {
   if (defaultsSet) return;
   defaultsSet = true;
   setDefaultStyleOverride((kind) => {
+    if (kind === "fixed-range-volume-profile") {
+      // His "Grey VP" drawing template on TradingView: total volume in faint grey, the value area (65%) a step
+      // stronger, an orange POC and blue VAH / VAL, 500 rows, the histogram 10% of the box wide from the left.
+      const base = factoryStyleFor(kind);
+      return {
+        ...base,
+        vp: {
+          ...volumeProfileDefaults(kind),
+          rowsLayout: "rows",
+          rows: 500,
+          volume: "total",
+          vaVolume: 65,
+          percentWidth: 10,
+          placement: "left",
+          upColor: "rgba(140, 144, 156, 0.14)",
+          downColor: "rgba(140, 144, 156, 0.14)",
+          vaUpColor: "rgba(160, 164, 176, 0.28)",
+          vaDownColor: "rgba(160, 164, 176, 0.28)",
+          poc: { visible: true, color: "rgba(255, 152, 0, 0.8)", width: 2, style: "solid" },
+          vah: { visible: true, color: "rgba(91, 156, 246, 0.6)", width: 2, style: "solid" },
+          val: { visible: true, color: "rgba(91, 156, 246, 0.6)", width: 2, style: "solid" },
+          boxColor: "rgba(160, 164, 176, 0)",
+        },
+      };
+    }
+    if (kind === "anchored-vwap") {
+      // His VWAP: blue #2962FF, dotted, 2 px, typical price, no bands.
+      const base = factoryStyleFor(kind);
+      const off = [1, 2, 3].map(() => ({ visible: false, color: "#2962FF", width: 1, style: "solid" as const }));
+      return { ...base, color: "#2962FF", width: 2, lineStyle: "dotted", vwapSource: "hlc3", fillBackground: false, vwapUpper: off, vwapLower: off, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, visible: false })) };
+    }
+    if (kind === "long-position" || kind === "short-position") {
+      // His position tool on TradingView: zones by which way price goes, as his candles: up grey, down blue,
+      // at transparency 80; grey line, white text. A long's target is up (grey), a short's is down (blue).
+      // No price-axis tags: the library paints those green and red whatever the zones are; the tool's own
+      // labels still give the prices.
+      const base = factoryStyleFor(kind);
+      const grey = "#636363";
+      const blue = "#0C3299";
+      const long = kind === "long-position";
+      return { ...base, color: "#787B86", textColor: "#ffffff", targetColor: long ? grey : blue, stopColor: long ? blue : grey, targetTransparency: 80, stopTransparency: 80, showPriceLabels: false };
+    }
     if (kind !== "fib-retracement") return undefined;
     // factoryStyleFor, not defaultStyleFor: the latter reads this override and would recurse.
     const base = factoryStyleFor("fib-retracement");
@@ -104,6 +146,8 @@ const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] = [
   { kind: "rectangle", label: "Box", Icon: Square },
   { kind: "long-position", label: "Long position", Icon: ArrowUpRight },
   { kind: "short-position", label: "Short position", Icon: ArrowDownRight },
+  { kind: "fixed-range-volume-profile", label: "Fixed range volume profile", Icon: ChartBarBig },
+  { kind: "anchored-vwap", label: "Anchored VWAP", Icon: Anchor },
 ];
 
 /**
@@ -114,7 +158,11 @@ export function useChartDrawings(
   chart: { chart: IChartApi; series: ISeriesApi<"Candlestick"> } | null,
   epoch: number,
   symbol: string | undefined,
+  /** The chart's bars with their volume, for the volume profile and VWAP tools (the series itself keeps no volume). */
+  bars?: () => { t: number; o: number; h: number; l: number; c: number; v?: number }[],
 ): DrawingManager | null {
+  const barsRef = useRef(bars);
+  barsRef.current = bars;
   const [dm, setDm] = useState<DrawingManager | null>(null);
   useEffect(() => {
     if (!chart || !symbol) return;
@@ -126,7 +174,14 @@ export function useChartDrawings(
       /* keyboard off: the window-wide Delete/Backspace of the library would
          delete a selected drawing while someone types in the order form. The
          bar below handles the keys, and only when no field has focus. */
-      const m = new lib.DrawingManager(chart.chart, chart.series, { magnet: "weak", keyboard: false, formatLabel: formatLabel as any });
+      const m = new lib.DrawingManager(chart.chart, chart.series, {
+        magnet: "weak",
+        keyboard: false,
+        formatLabel: formatLabel as any,
+        ...(barsRef.current
+          ? { bars: () => (barsRef.current?.() ?? []).map((k) => ({ time: (k.t / 1000) as any, open: k.o, high: k.h, low: k.l, close: k.c, volume: k.v })) }
+          : {}),
+      });
       /* Orange when drawn up, blue when drawn down, as his two templates; it
          follows when an anchor is dragged past the other. Only fibs that still
          carry his shading are recoloured, so a restyled one is left alone. */
