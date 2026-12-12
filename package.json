@@ -63,7 +63,7 @@
     "framer-motion": "^11.13.1",
     "input-otp": "^1.4.2",
     "lightweight-charts": "^5.2.1",
-    "lightweight-charts-drawing": "^0.11.2",
+    "lightweight-charts-drawing": "0.11.2",
     "lucide-react": "^0.453.0",
     "next-themes": "^0.4.6",
     "passport": "^0.7.0",

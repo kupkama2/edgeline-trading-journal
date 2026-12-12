@@ -13,7 +13,10 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
-import { DrawingManager, factoryStyleFor, setDefaultStyleOverride, type DrawingKind } from "lightweight-charts-drawing";
+// Types only here: the library itself (about 230 KB) is fetched when a chart with drawings opens, so the
+// journal's other trade charts, which share this file, never download it.
+import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
+type DrawingLib = typeof import("lightweight-charts-drawing");
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Trash2, TrendingUp } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 
@@ -28,7 +31,7 @@ export const FIB_LEVELS: { coeff: number; color: string }[] = [
 ];
 
 let defaultsSet = false;
-function setDefaults() {
+function setDefaults({ setDefaultStyleOverride, factoryStyleFor }: DrawingLib) {
   if (defaultsSet) return;
   defaultsSet = true;
   setDefaultStyleOverride((kind) => {
@@ -76,30 +79,39 @@ export function useChartDrawings(
   const [dm, setDm] = useState<DrawingManager | null>(null);
   useEffect(() => {
     if (!chart || !symbol) return;
-    setDefaults();
-    /* keyboard off: the window-wide Delete/Backspace of the library would
-       delete a selected drawing while someone types in the order form. The
-       bar below handles the keys, and only when no field has focus. */
-    const m = new DrawingManager(chart.chart, chart.series, { magnet: "weak", keyboard: false });
-    try {
-      const saved = localStorage.getItem(storeKey(symbol));
-      if (saved) m.importJSON(saved);
-    } catch {
-      /* A broken entry is dropped rather than blocking the chart. */
-    }
-    const off = m.on("change", () => {
+    let gone = false;
+    let cleanup = () => {};
+    void import("lightweight-charts-drawing").then((lib) => {
+      if (gone) return;
+      setDefaults(lib);
+      /* keyboard off: the window-wide Delete/Backspace of the library would
+         delete a selected drawing while someone types in the order form. The
+         bar below handles the keys, and only when no field has focus. */
+      const m = new lib.DrawingManager(chart.chart, chart.series, { magnet: "weak", keyboard: false });
       try {
-        const json = m.exportJSON();
-        if (m.drawings().length) localStorage.setItem(storeKey(symbol), json);
-        else localStorage.removeItem(storeKey(symbol));
+        const saved = localStorage.getItem(storeKey(symbol));
+        if (saved) m.importJSON(saved);
       } catch {
-        /* Storage full or blocked: the drawings stay on screen for this visit. */
+        /* A broken entry is dropped rather than blocking the chart. */
       }
+      const off = m.on("change", () => {
+        try {
+          const json = m.exportJSON();
+          if (m.drawings().length) localStorage.setItem(storeKey(symbol), json);
+          else localStorage.removeItem(storeKey(symbol));
+        } catch {
+          /* Storage full or blocked: the drawings stay on screen for this visit. */
+        }
+      });
+      setDm(m);
+      cleanup = () => {
+        off();
+        m.destroy();
+      };
     });
-    setDm(m);
     return () => {
-      off();
-      m.destroy();
+      gone = true;
+      cleanup();
       setDm(null);
     };
   }, [chart, epoch, symbol]);
