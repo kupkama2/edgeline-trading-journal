@@ -16,7 +16,7 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, Maximize2, Minimize2, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
@@ -260,7 +260,35 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     setSymbol(!chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
   }, [asked, rules, chartOnly]);
   // The level clicked on the chart: what it is and what its coach said, under the chart.
-  const [picked, setPicked] = useState<ContextLevel | null>(null);
+  const [picked, setPickedLevel] = useState<ContextLevel | null>(null);
+  // Where the level was clicked, inside the chart's box: the card opens beside it.
+  const [pickAt, setPickAt] = useState<{ x: number; y: number } | null>(null);
+  const chartBox = useRef<HTMLDivElement | null>(null);
+  const setPicked = (l: ContextLevel | null, at?: { x: number; y: number }) => {
+    setPickedLevel(l);
+    const r = chartBox.current?.getBoundingClientRect();
+    setPickAt(l && at && r ? { x: at.x - r.left, y: at.y - r.top } : null);
+  };
+  // The chart over the whole window, for drawing: Esc or the button again brings the page back.
+  const [full, setFull] = useState(false);
+  const [viewH, setViewH] = useState(() => window.innerHeight);
+  useEffect(() => {
+    if (!full) return;
+    const size = () => setViewH(window.innerHeight);
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key === "Escape" && !(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) setFull(false);
+    };
+    size();
+    window.addEventListener("resize", size);
+    window.addEventListener("keydown", key);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("resize", size);
+      window.removeEventListener("keydown", key);
+      document.body.style.overflow = "";
+    };
+  }, [full]);
   useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
@@ -690,7 +718,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
       <div className={`grid gap-px ${chartOnly ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
-        <div className="grid min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden">
+        {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
+        <div className={full ? "fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background" : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
           {coach.tickers.length > 0 && (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Call Sheet markets" data-testid="terminal-sheet-tickers">
@@ -938,6 +967,16 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   </PopoverContent>
                 </Popover>
               )}
+              <button
+                type="button"
+                onClick={() => setFull((f) => !f)}
+                className="order-last ml-auto flex shrink-0 items-center rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+                title={full ? "Leave full screen (Esc)" : "Full screen"}
+                aria-pressed={full}
+                data-testid="terminal-fullscreen"
+              >
+                {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
               {live && (
                 <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">
                   Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}
@@ -950,8 +989,22 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </p>
               )}
             </div>
-            <div className="relative min-w-0 overflow-hidden p-1.5">
-              {picked && <LevelCard coach={coach} picked={picked} onClose={() => setPicked(null)} className="absolute bottom-10 left-12 z-20 max-w-[420px]" />}
+            <div ref={chartBox} className="relative min-w-0 overflow-hidden p-1.5">
+              {picked && (
+                <LevelCard
+                  coach={coach}
+                  picked={picked}
+                  onClose={() => setPicked(null)}
+                  className="absolute z-20 w-[360px] max-w-[calc(100%-60px)]"
+                  style={(() => {
+                    // Beside the click, on whichever side has room; the bottom-left corner when the click is not known.
+                    const box = chartBox.current?.getBoundingClientRect();
+                    if (!pickAt || !box) return { left: 48, bottom: 40 };
+                    const left = pickAt.x + 380 > box.width ? Math.max(8, pickAt.x - 372) : pickAt.x + 12;
+                    return pickAt.y > box.height / 2 ? { left, bottom: Math.max(8, box.height - pickAt.y + 12) } : { left, top: pickAt.y + 12 };
+                  })()}
+                />
+              )}
               {ind.read && candles.length > 0 && (
                 <MarketRead
                   key={readHome}
@@ -978,12 +1031,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     levels={levels}
                     onLevel={onLevel}
                     loadPage={(before) => fetchTerminalPage(charted ?? symbol, interval, before, feed)}
-                    height={500 + 110 * flowPanes}
+                    height={full ? Math.max(320, viewH - 150) : 500 + 110 * flowPanes}
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
                     contextMarks={coach.marks}
-                    onContextPick={(l) => l.src !== "atr" && setPicked(l)}
+                    onContextPick={(l, at) => l.src !== "atr" && setPicked(l, at)}
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     overBand={track.band}
@@ -1003,8 +1056,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </div>
           </div>
 
-          <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
-          {!chartOnly && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
+          {!full && <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />}
+          {!chartOnly && !full && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
