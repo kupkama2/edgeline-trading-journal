@@ -118,3 +118,16 @@ describe("weeklyBars", () => {
     expect(w[1]).toEqual({ t: mon, o: 12, h: 28, l: 7, c: 19 });
   });
 });
+
+describe("the table's place on the chart", () => {
+  it("is pulled back inside the chart and never left bigger than it", async () => {
+    const { fitPlace } = await import("../client/src/components/market-read");
+    // Dragged far off the bottom left: back against the edges.
+    expect(fitPlace({ right: 5000, top: 5000, zoom: 1 }, 400, 200, 900, 500)).toEqual({ right: 500, top: 300, zoom: 1 });
+    // Sized past the chart: no wider than the chart.
+    expect(fitPlace({ right: 0, top: 0, zoom: 9 }, 700, 200, 900, 500).zoom).toBeCloseTo(900 / 700);
+    // A broken saved value: the default, not a table nobody can see.
+    const p = fitPlace({ right: NaN, top: NaN, zoom: NaN }, 400, 200, 900, 500);
+    expect(Number.isFinite(p.right) && Number.isFinite(p.top) && p.zoom > 0).toBe(true);
+  });
+});

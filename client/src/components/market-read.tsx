@@ -70,12 +70,21 @@ interface Place {
   top: number;
   zoom: number;
 }
-const HOME: Place = { right: 84, top: 12, zoom: 1 };
-const PLACE_KEY = () => scopedKey("edgeline.terminal.market-read.place.v1");
+const HOME: Place = { right: 84, top: 12, zoom: 0.7 };
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 1.6;
+const PLACE_KEY = () => scopedKey("edgeline.terminal.market-read.place.v2");
+/** The place pulled back inside the chart: never bigger than it, never off its edge. `w` and `h` are the table's own size at zoom 1. */
+export const fitPlace = (p: Place, w: number, h: number, frameW: number, frameH: number): Place => {
+  const ok = (v: number, d: number) => (Number.isFinite(v) ? v : d);
+  let zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, ok(p.zoom, HOME.zoom)));
+  if (w > 0 && h > 0 && frameW > 0 && frameH > 0) zoom = Math.max(0.3, Math.min(zoom, frameW / w, frameH / h));
+  return { zoom, right: Math.max(0, Math.min(Math.max(0, frameW - w * zoom), ok(p.right, HOME.right))), top: Math.max(0, Math.min(Math.max(0, frameH - h * zoom), ok(p.top, HOME.top))) };
+};
 const readPlace = (): Place => {
   try {
     const v = JSON.parse(localStorage.getItem(PLACE_KEY()) ?? "{}");
-    return { right: Number.isFinite(v.right) ? v.right : HOME.right, top: Number.isFinite(v.top) ? v.top : HOME.top, zoom: v.zoom >= 0.7 && v.zoom <= 2 ? v.zoom : 1 };
+    return { right: Number.isFinite(v.right) ? v.right : HOME.right, top: Number.isFinite(v.top) ? v.top : HOME.top, zoom: v.zoom >= ZOOM_MIN && v.zoom <= ZOOM_MAX ? v.zoom : HOME.zoom };
   } catch {
     return HOME;
   }
@@ -184,13 +193,12 @@ export function MarketRead({
       const dy = m.clientY - from.y;
       if (!dragged.current && Math.abs(dx) + Math.abs(dy) < 4) return;
       dragged.current = true;
+      // The table is scaled from its top right corner, so its own width and height (from.w, from.h) stay as at zoom 1.
       if (how === "size") {
         // Pulled out from the bottom left corner: wider is bigger.
-        next = { ...from, zoom: Math.max(0.7, Math.min(2, from.zoom * ((from.w * from.zoom - dx) / (from.w * from.zoom)))) };
+        next = fitPlace({ ...from, zoom: (from.w * from.zoom - dx) / from.w }, from.w, from.h, frame.clientWidth, frame.clientHeight);
       } else {
-        const w = from.w * from.zoom;
-        const h = from.h * from.zoom;
-        next = { ...from, right: Math.max(0, Math.min(frame.clientWidth - w, from.right - dx)), top: Math.max(0, Math.min(Math.max(0, frame.clientHeight - h), from.top + dy)) };
+        next = fitPlace({ ...from, right: from.right - dx, top: from.top + dy }, from.w, from.h, frame.clientWidth, frame.clientHeight);
       }
       setPlace({ right: next.right, top: next.top, zoom: next.zoom });
     };
@@ -209,6 +217,27 @@ export function MarketRead({
   };
   // Read once a minute, the slow ones less: the scores move with closed bars, and the chart's own timeframe
   // keeps its faster feed, which these share.
+  // Back to the corner at the normal size: a double click on the table.
+  const home = () => {
+    resetReadPlace();
+    setPlace(HOME);
+  };
+  // Kept inside the chart whatever was saved, and when the chart or the table changes size.
+  useEffect(() => {
+    const el = box.current;
+    const frame = el?.offsetParent as HTMLElement | null;
+    if (!el || !frame || typeof ResizeObserver === "undefined") return;
+    const fit = () =>
+      setPlace((was) => {
+        const p = fitPlace(was, el.offsetWidth, el.offsetHeight, frame.clientWidth, frame.clientHeight);
+        return p.right === was.right && p.top === was.top && p.zoom === was.zoom ? was : p;
+      });
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(frame);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [symbol]);
   const m5 = useTerminalCandles(symbol, "5m", feed, 60_000).data?.candles;
   const m15 = useTerminalCandles(symbol, "15m", feed, 60_000).data?.candles;
   const h1 = useTerminalCandles(symbol, "1h", feed, 60_000).data?.candles;
@@ -300,9 +329,9 @@ export function MarketRead({
     <div
       ref={box}
       className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none overflow-hidden rounded border border-[#363A45] font-mono text-[11px] leading-[18px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
-      // Zoom scales the offsets too: they are kept in chart pixels and divided back here.
-      style={{ background: mix(PANEL, 1), right: place.right / place.zoom, top: place.top / place.zoom, zoom: place.zoom }}
+      style={{ background: mix(PANEL, 1), right: place.right, top: place.top, transform: `scale(${place.zoom})`, transformOrigin: "top right" }}
       onPointerDown={(e) => grab(e, "move")}
+      onDoubleClick={home}
       onMouseLeave={() => setHover(null)}
       data-testid="market-read"
     >
@@ -428,7 +457,7 @@ export function MarketRead({
           {volD.squeeze || volC?.squeeze ? ` · squeeze${volD.squeeze && interval !== "1d" ? " 1D" : ""}` : ""}
         </div>
       )}
-      <div className="absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize" onPointerDown={(e) => (e.stopPropagation(), grab(e, "size"))} title="Drag to resize" data-testid="market-read-resize">
+      <div className="absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize" onPointerDown={(e) => (e.stopPropagation(), grab(e, "size"))} title="Drag to resize · double click the table to reset" data-testid="market-read-resize">
         <span className="absolute bottom-[2px] left-[2px] h-1.5 w-1.5 border-b border-l border-[#8A8F9C]" />
       </div>
     </div>
