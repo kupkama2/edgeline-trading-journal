@@ -31,13 +31,16 @@ import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
+import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
+import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
-import { trendBand } from "@shared/indicators";
 import { structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
 const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
+/** Haven compression, as on the owner's TradingView. */
+const SQUEEZE = "#FFC107";
 const bandColor = (dir: 1 | -1 | 0) => (dir === 1 ? BAND.up : dir === -1 ? BAND.down : BAND.chop);
 
 /** A #rrggbb colour at an opacity; anything else is left as it is. */
@@ -1115,6 +1118,10 @@ export function Candles({
   contextMarks,
   onContextPick,
   band,
+  bandMarkSize = 1,
+  overBand,
+  labelAll,
+  squeeze,
   volume,
   structure,
   profile,
@@ -1161,6 +1168,14 @@ export function Candles({
   onContextPick?: (l: ContextLevel) => void;
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
   band?: boolean;
+  /** How big the band's flip and pullback marks are drawn: 1 is normal, 0 leaves them out. */
+  bandMarkSize?: number;
+  /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
+  overBand?: { ms: number; points: BandPoint[] } | null;
+  /** Name every level at the right edge, the far and faint ones too. */
+  labelAll?: boolean;
+  /** Tint the stretches where the 100, 200 and 300 averages have come together (Haven compression) and mark the way out. */
+  squeeze?: boolean;
   /** Volume under the candles, coloured by the candle, where the feed gives it. */
   volume?: boolean;
   /**
@@ -1243,6 +1258,11 @@ export function Candles({
     zones: ZoneShade;
     bandLines: ISeriesApi<"Line">[];
     bandFill: BandFill;
+    overLines: ISeriesApi<"Line">[];
+    overFill: BandFill;
+    bandMarks: ISeriesMarkersPluginApi<Time>;
+    squeezeTint: ISeriesApi<"Histogram">;
+    squeezeMarks: ISeriesMarkersPluginApi<Time>;
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
@@ -1301,6 +1321,8 @@ export function Candles({
   /** The trend band over everything drawn, or nothing when it is switched off. */
   const bandRef = useRef(band);
   bandRef.current = band;
+  const markSizeRef = useRef(bandMarkSize);
+  markSizeRef.current = bandMarkSize;
   const drawBand = () => {
     const a = api.current;
     if (!a) return;
@@ -1310,6 +1332,61 @@ export function Candles({
     a.bandLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), p.dir ? 0.45 : 0.25) })));
     a.bandLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.35 : 0.2) })));
     a.bandFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.12 : 0.04) })));
+    // Its marks: an arrow where the trend flips, a dot where a pullback to the 13 held, a faint dot where it only touched.
+    a.bandMarks.setMarkers(
+      (bandRef.current && markSizeRef.current > 0 ? bandSignals(bars()) : []).map((m) => ({
+        time: time(m.t),
+        position: m.dir === 1 ? "belowBar" : "aboveBar",
+        shape: m.kind === "flip" ? (m.dir === 1 ? "arrowUp" : "arrowDown") : "circle",
+        color: faded(bandColor(m.dir), m.kind === "touch" ? 0.35 : 1),
+        size: (m.kind === "flip" ? 1 : 0.5) * markSizeRef.current,
+      })),
+    );
+  };
+
+  /** Another timeframe's band over this chart: each bar takes that timeframe's last finished bar, the forming one for the newest bars. */
+  const labelAllRef = useRef(labelAll);
+  labelAllRef.current = labelAll;
+  const overRef = useRef(overBand);
+  overRef.current = overBand;
+  const drawOver = () => {
+    const a = api.current;
+    if (!a) return;
+    const want = overRef.current;
+    const drawn = want?.points.length ? bars() : [];
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    const step = (pick: (p: BandPoint) => number) => (want ? stepOnto(drawn, barMsOf(interval), want.points.map((p) => ({ t: p.t, v: pick(p) })), want.ms) : []);
+    const e13 = step((p) => p.e13);
+    const e25 = step((p) => p.e25);
+    const e32 = step((p) => p.e32);
+    const pts = drawn
+      .map((k, i) => ({ t: k.t, e13: e13[i], e25: e25[i], e32: e32[i] }))
+      .filter((p) => Number.isFinite(p.e13))
+      .map((p) => ({ ...p, dir: (p.e13 > p.e25 && p.e25 > p.e32 ? 1 : p.e13 < p.e25 && p.e25 < p.e32 ? -1 : 0) as 1 | -1 | 0 }));
+    a.overLines[0].setData(pts.map((p) => ({ time: time(p.t), value: p.e13, color: bandColor(p.dir) })));
+    a.overLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), 0.6) })));
+    a.overLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), 0.6) })));
+    a.overFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.2 : 0.08) })));
+  };
+
+  /** The compression tint and its marks: an arrow on the way out, a faint dot where a break came straight back. */
+  const squeezeRef = useRef(squeeze);
+  squeezeRef.current = squeeze;
+  const drawSqueeze = () => {
+    const a = api.current;
+    if (!a) return;
+    const c = squeezeRef.current ? compression(bars()) : { times: [], marks: [] };
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    a.squeezeTint.setData(c.times.map((t) => ({ time: time(t), value: 1 })));
+    a.squeezeMarks.setMarkers(
+      c.marks.map((m) => ({
+        time: time(m.t),
+        position: m.dir === 1 ? "belowBar" : "aboveBar",
+        shape: m.kind === "exit" ? (m.dir === 1 ? "arrowUp" : "arrowDown") : "circle",
+        color: faded(SQUEEZE, m.kind === "exit" ? 1 : 0.5),
+        size: m.kind === "exit" ? 1 : 0.5,
+      })),
+    );
   };
 
   /**
@@ -1345,6 +1422,8 @@ export function Candles({
       const was = ts.getVisibleLogicalRange();
       a.series.setData(bars().map(toBar));
       drawBand();
+      drawSqueeze();
+      drawOver();
       drawVolume();
       drawStructure();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
@@ -1428,6 +1507,16 @@ export function Candles({
       chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted }),
       chart.addSeries(LineSeries, { ...quiet, lineWidth: 1 }),
     ];
+    const overFill = new BandFill();
+    series.attachPrimitive(overFill as any);
+    const overLines = [
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 }),
+    ];
+    // Compression is a tint over the full height of its bars: a histogram on a scale of its own, never read as a price.
+    const squeezeTint = chart.addSeries(HistogramSeries, { priceScaleId: "squeeze", priceLineVisible: false, lastValueVisible: false, color: faded(SQUEEZE, 0.07), priceFormat: { type: "volume" } });
+    chart.priceScale("squeeze").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
     api.current = {
       chart,
       series,
@@ -1437,6 +1526,11 @@ export function Candles({
       zones,
       bandLines,
       bandFill,
+      overLines,
+      overFill,
+      bandMarks: createSeriesMarkers(series, []),
+      squeezeTint,
+      squeezeMarks: createSeriesMarkers(series, []),
       colors,
       shape: "",
     };
@@ -1529,10 +1623,11 @@ export function Candles({
     if (!a) return;
     const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null } as const;
     const lines = [
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, color: faded(STRUCT.ma100, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dashed, color: faded(STRUCT.ma200, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted, color: faded(STRUCT.ma300, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, color: faded(STRUCT.h4, 0.55) }),
+      // Each says which it is at the right edge, on the price scale, as on TradingView.
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA100", lineWidth: 1, color: faded(STRUCT.ma100, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA200", lineWidth: 1, lineStyle: LineStyle.Dashed, color: faded(STRUCT.ma200, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA300", lineWidth: 1, lineStyle: LineStyle.Dotted, color: faded(STRUCT.ma300, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "4h 200", lineWidth: 2, color: faded(STRUCT.h4, 0.55) }),
     ];
     structSeries.current = { lines };
     drawStructure();
@@ -1747,13 +1842,13 @@ export function Candles({
             lineStyle: style,
             // The line itself is drawn from where the level was posted (below); this keeps its label on the scale.
             lineVisible: false,
-            axisLabelVisible: !l.box && l.fade >= 0.45,
-            title: i || l.fade < 0.65 ? "" : l.title,
+            axisLabelVisible: !l.box && (labelAllRef.current || l.fade >= 0.45),
+            title: i || (!labelAllRef.current && l.fade < 0.65) ? "" : l.title,
           }),
         ),
       );
     }
-  }, [context, epoch]);
+  }, [context, labelAll, epoch]);
 
   /*
    * The levels as lines that start at the bar they were posted in, so a new level reads as new and an old one as
@@ -1812,7 +1907,13 @@ export function Candles({
   // Switched on or off between ticks: drawn at once, not at the next bar.
   useEffect(() => {
     drawBand();
-  }, [band, epoch]);
+  }, [band, bandMarkSize, epoch]);
+  useEffect(() => {
+    drawSqueeze();
+  }, [squeeze, epoch]);
+  useEffect(() => {
+    drawOver();
+  }, [overBand, epoch]);
 
   useEffect(() => {
     const a = api.current;
@@ -1825,6 +1926,8 @@ export function Candles({
     });
     series.setData(bars().map(toBar));
     drawBand();
+    drawSqueeze();
+    drawOver();
 
     /* And the two instants, because a level line says at what price and these
        say when — the difference between "the stop was there" and "the stop was
