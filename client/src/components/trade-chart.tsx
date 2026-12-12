@@ -35,7 +35,7 @@ import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
-import { structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
+import { sessionVwap, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
 const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
@@ -1129,6 +1129,7 @@ export function Candles({
   position,
   onPick,
   startAt,
+  vwap,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -1193,6 +1194,8 @@ export function Candles({
   onPick?: ((time: number, price: number) => void) | null;
   /** Ms: a new set of bars opens with this instant at the left, not fitted whole. */
   startAt?: number | null;
+  /** The session VWAP (UTC day), dotted blue as on his TradingView; below the daily chart only. */
+  vwap?: boolean;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1270,7 +1273,7 @@ export function Candles({
   /* Bumped when the engine is rebuilt, so the drawing pass below knows to run
      again against the new chart rather than against a removed one. */
   const [epoch, setEpoch] = useState(0);
-  const drawings = useChartDrawings(api.current, epoch, drawingsKey);
+  const drawings = useChartDrawings(api.current, epoch, drawingsKey, () => bars());
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
   /*
@@ -1426,6 +1429,7 @@ export function Candles({
       drawOver();
       drawVolume();
       drawStructure();
+      drawVwap();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
     } catch {
       // A failed page is a page you can ask for again by scrolling; there is
@@ -1728,6 +1732,38 @@ export function Candles({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positionKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
 
+  /* The session VWAP: one dotted blue line, starting again at each UTC day. */
+  const vwapOn = useRef(vwap);
+  vwapOn.current = vwap;
+  const vwapSeries = useRef<ISeriesApi<"Line"> | null>(null);
+  const vwapPoints = useRef<Map<number, number>>(new Map());
+  const drawVwap = () => {
+    const s = vwapSeries.current;
+    if (!s) return;
+    const drawn = vwapOn.current && barMsOf(interval) < 86_400_000 ? bars() : [];
+    const v = sessionVwap(drawn);
+    vwapPoints.current = new Map(drawn.map((k, i) => [k.t / 1000, v[i]]));
+    s.setData(drawn.map((k, i) => ({ time: (k.t / 1000) as UTCTimestamp, value: v[i] })));
+  };
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const s = a.chart.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null, lineWidth: 2, lineStyle: LineStyle.Dotted, color: "#2962FF" });
+    vwapSeries.current = s;
+    drawVwap();
+    return () => {
+      vwapSeries.current = null;
+      try {
+        a.chart.removeSeries(s);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+  }, [epoch]);
+  useEffect(() => {
+    drawVwap();
+  }, [vwap, candles, visibleUntil, epoch, interval]);
+
   /*
    * Hover a line for what it is: the nearest indicator line or level within a
    * few pixels of the cursor gets a small tag beside it with its name, price
@@ -1751,6 +1787,8 @@ export function Candles({
       if (sp && structRef.current) {
         cands.push({ name: "MA 100", price: sp.ma100 }, { name: "200", price: sp.ma200 }, { name: "MA 300", price: sp.ma300 }, { name: "4h 200", price: sp.h4 });
       }
+      const vw = param.time != null && vwapOn.current ? vwapPoints.current.get(param.time as number) : undefined;
+      if (vw != null) cands.push({ name: "VWAP", price: vw });
       const prof = profileRef.current ? vp.current?.get() : null;
       if (prof) cands.push({ name: "POC", price: prof.poc }, { name: "VAH", price: prof.vah }, { name: "VAL", price: prof.val });
       for (const l of contextRef.current ?? []) if (l.title) cands.push({ name: l.title, price: l.price });

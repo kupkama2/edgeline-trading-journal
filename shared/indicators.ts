@@ -295,7 +295,7 @@ const utcMonth = (t: number) => {
  * The Daily levels indicator's own part, worked out from candles rather than
  * read from the CC sheet: the day, week and month opens (UTC, as crypto
  * charts keep them) from day bars, and yesterday's value area (VAH, POC,
- * VAL) plus its high, low and middle from intraday bars.
+ * VAL) plus its high, low and middle from intraday bars (5-minute ones on the Terminal).
  */
 export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], now = Date.now()): DailyLevel[] {
   const out: DailyLevel[] = [];
@@ -310,13 +310,42 @@ export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], no
   const yday = intraday.filter((k) => k.t >= dayT - DAY && k.t < dayT);
   // A day with most of its bars missing gives a value area that means nothing.
   if (yday.length >= 12) {
-    const p = volumeProfile(yday, 100, 0.7);
+    // 200 rows: fine enough that the POC sits where the volume was, not on a coarse row centre.
+    const p = volumeProfile(yday, 200, 0.7);
     if (p) {
       out.push({ price: p.vah, name: "pdVAH", kind: "pdva" }, { price: p.poc, name: "pdPOC", kind: "pdva" }, { price: p.val, name: "pdVAL", kind: "pdva" });
       const h = Math.max(...yday.map((k) => k.h));
       const l = Math.min(...yday.map((k) => k.l));
       out.push({ price: h, name: "pdHigh", kind: "pdx" }, { price: l, name: "pdLow", kind: "pdx" }, { price: (h + l) / 2, name: "pdEQ", kind: "pdx" });
     }
+  }
+  return out;
+}
+
+/* ───────────────────────── VWAP ───────────────────────── */
+
+/**
+ * The session VWAP, as his TradingView VWAP (anchor "Session", source hlc3):
+ * volume-weighted typical price from the first bar of each UTC day. Bars
+ * without volume (the delayed futures) weigh one each.
+ */
+export function sessionVwap(bars: (Bar & { v?: number })[]): number[] {
+  const out = new Array<number>(bars.length).fill(NaN);
+  let day = -1;
+  let pv = 0;
+  let vol = 0;
+  for (let i = 0; i < bars.length; i++) {
+    const k = bars[i];
+    const d = Math.floor(k.t / 86_400_000);
+    if (d !== day) {
+      day = d;
+      pv = 0;
+      vol = 0;
+    }
+    const w = k.v != null && Number.isFinite(k.v) && k.v > 0 ? k.v : k.v === 0 ? 0 : 1;
+    pv += ((k.h + k.l + k.c) / 3) * w;
+    vol += w;
+    out[i] = vol > 0 ? pv / vol : (k.h + k.l + k.c) / 3;
   }
   return out;
 }
