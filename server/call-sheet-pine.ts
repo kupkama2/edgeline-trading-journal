@@ -9,6 +9,7 @@
  *
  * Needs python3 on the server; says so plainly when it is missing.
  */
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -22,6 +23,10 @@ export interface PineBuild {
   levels: number | null;
   trades: number | null;
   build: "compact" | "lite";
+  /** The code's fingerprint without its "Generated from the Call Sheet on" stamp: unchanged levels, same hash. */
+  hash: string;
+  /** False when the last patch failed and the code is built without it. */
+  patched: boolean;
   /** What ran and what was skipped, one line each: shown under the button only when something was. */
   notes: string[];
   versions: { pinegen: number | null; pinepost: number | null; pinepatch: number | null };
@@ -89,6 +94,47 @@ export function pineIndicator(now = Date.now()): Promise<PineBuild> {
 }
 
 export class PineError extends Error {}
+
+/** As the hourly task hashed it: every line but the generated-on stamp, newline-terminated, sha256. */
+export function pineHash(code: string): string {
+  const lines = code.split("\n").filter((l) => !l.startsWith("// Generated from the Call Sheet on"));
+  return createHash("sha256").update(lines.join("\n")).digest("hex");
+}
+
+/**
+ * The "Call Sheet" TradingView watchlist, built here as the task built it: tools/watchlist.py (meta/tools) over the
+ * open and waiting coach trades and the last few days of calls. Returns its JSON line {symbols, unknown}.
+ */
+export async function callSheetWatchlist(now = Date.now()): Promise<{ symbols: string[]; unknown: string[] }> {
+  const [tools, untracked, prefs, symbols] = await Promise.all(["tools", "untracked", "coachPrefs", "symbols"].map((id) => callSheetStore.get("meta", id)));
+  const script = parse(tools?.body).files?.["tools/watchlist.py"];
+  if (typeof script !== "string" || !script) throw new PineError("The watchlist builder (meta/tools) is not in Edgeline yet.");
+  const from = pragueDaysAgo(5, now);
+  const [calls, trades] = await Promise.all([callSheetStore.list("calls"), callSheetStore.list("trades")]);
+  const dir = await mkdtemp(join(tmpdir(), "watch-"));
+  try {
+    for (const sub of ["calls", "trades", "meta"]) await mkdir(join(dir, sub));
+    const file = (d: { id: string; version: number; updatedAt: string }, data: unknown) => JSON.stringify({ id: d.id, version: d.version, updatedAt: d.updatedAt, data });
+    for (const c of calls) {
+      const data = parse(c.body);
+      if (String(data.date ?? "") >= from) await writeFile(join(dir, "calls", `${c.id}.json`), file(c, data));
+    }
+    for (const t of trades) {
+      const data = parse(t.body);
+      if (data.status === "open" || data.status === "planned") await writeFile(join(dir, "trades", `${t.id}.json`), file(t, data));
+    }
+    for (const [id, d] of [["untracked", untracked], ["coachPrefs", prefs], ["symbols", symbols]] as const)
+      if (d) await writeFile(join(dir, "meta", `${id}.json`), file({ id, ...d }, parse(d.body)));
+    await writeFile(join(dir, "watchlist.py"), script);
+    const run = await python(["watchlist.py", "./calls", "./trades", "./meta", pragueDaysAgo(0, now)], dir);
+    if (run.code !== 0) throw new PineError(`The watchlist builder failed: ${run.err.trim().slice(-300)}`);
+    const line = run.out.trim().split("\n").pop() ?? "{}";
+    const j = JSON.parse(line) as { symbols?: unknown; unknown?: unknown };
+    return { symbols: Array.isArray(j.symbols) ? j.symbols.map(String) : [], unknown: Array.isArray(j.unknown) ? j.unknown.map(String) : [] };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
 
 async function buildPine(now: number): Promise<PineBuild> {
   const [gen, post, patch, untracked, prefs] = await Promise.all(["pinegen", "pinepost", "pinepatch", "untracked", "coachPrefs"].map((id) => callSheetStore.get("meta", id)));
@@ -160,6 +206,8 @@ async function buildPine(now: number): Promise<PineBuild> {
     const m = /(\d+) levels, (\d+) trades/.exec(stats);
     return {
       code,
+      hash: pineHash(code),
+      patched: !notes.some((n) => n.startsWith("levels_patch failed") || n.startsWith("No levels_patch")),
       generatedAt: new Date(now).toISOString(),
       bytes: Buffer.byteLength(code),
       levels: m ? Number(m[1]) : null,

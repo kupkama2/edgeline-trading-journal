@@ -163,7 +163,7 @@ export function MovesTable({
   }, [listed, selected, testId]);
 
   const chip = (on: boolean) => `rounded-md border px-2 py-1 text-[12px] transition-colors ${on ? "border-primary/60 bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`;
-  const cols = "grid grid-cols-[4.75rem_minmax(0,1fr)_4.5rem] items-center gap-x-3 md:grid-cols-[5rem_minmax(0,9rem)_minmax(0,1fr)_6rem_5.5rem_4.5rem]";
+  const cols = "grid grid-cols-[4.75rem_minmax(0,1fr)_4.5rem] items-center gap-x-3 md:grid-cols-[5rem_minmax(0,9rem)_minmax(0,1fr)_6rem_5.5rem_5rem_4.5rem]";
 
   const sinceOf = (p: PositionMoves) => {
     const now = nowFor?.(p);
@@ -173,6 +173,9 @@ export function MovesTable({
     const against = priceNow ?? exit;
     return { avg, whole: now?.avgEntry != null || p.entryWhole, since: avg != null && against != null && avg > 0 ? (against / avg - 1) * 100 : null, sold: priceNow == null && exit != null };
   };
+  // The position's share of the whole portfolio: now, or for a closed one, what it was before the close.
+  const weightNow = (p: PositionMoves): number | null => (p.state === "closed" ? p.weightFrom : p.weightTo);
+  const share = (w: number) => `${w >= 10 ? Math.round(w) : w.toFixed(1)}%`;
   const headlineOf = (p: PositionMoves) =>
     p.state === "closed" ? "out" : p.runPct == null ? (p.valueUsd != null ? fmtAmount(p.valueUsd, 0) : "new") : p.state === "building" ? pct(p.runPct) : `${Math.round(p.runPct)}% sold`;
 
@@ -215,6 +218,7 @@ export function MovesTable({
             <span className="hidden md:block">What they did</span>
             <span className="hidden md:block">Held, step by step</span>
             <span className="hidden text-right md:block">Change</span>
+            <span className="hidden text-right md:block" title="The position's share of the whole portfolio now (for a closed one, before it was closed), and before this run">Of portfolio</span>
             <span className="text-right">Since</span>
           </div>
           <ul data-testid={`${testId}-rows`}>
@@ -257,6 +261,16 @@ export function MovesTable({
                       <StepBars p={p} />
                     </span>
                     <span className={`hidden text-right font-mono text-[12px] md:block ${p.state === "closed" ? "text-muted-foreground" : m.cls}`}>{headlineOf(p)}</span>
+                    <span className="hidden text-right font-mono text-[12px] md:block" data-testid={`${testId}-row-${p.symbol}-weight`}>
+                      {weightNow(p) == null ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (
+                        <>
+                          <span className={p.state === "closed" ? "text-muted-foreground line-through" : "font-semibold"}>{share(weightNow(p) as number)}</span>
+                          {p.weightFrom != null && p.state !== "closed" && <span className="block text-[11px] text-muted-foreground">from {share(p.weightFrom)}</span>}
+                        </>
+                      )}
+                    </span>
                     <span className="text-right font-mono text-[12px] font-semibold" title={s.since == null ? undefined : s.sold ? "Where they sold, against their average buy." : "The price in the portfolio's latest update, against their average buy."}>
                       {s.since == null ? <span className="font-normal text-muted-foreground">—</span> : <span className={tone(s.since)}>{pct(s.since)}</span>}
                       <span className="block text-[11px] font-normal text-muted-foreground md:hidden">{headlineOf(p)}</span>

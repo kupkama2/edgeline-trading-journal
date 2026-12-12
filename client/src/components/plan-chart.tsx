@@ -59,7 +59,15 @@ function palette(host: HTMLElement) {
   return { bg: tok("--card", undefined, "transparent"), text: tok("--muted-foreground"), grid: tok("--border", 0.45), up: CANDLE_UP, down: CANDLE_DOWN };
 }
 
-export default function PlanChart({ day }: { day: string }) {
+/** A symbol opened from the plan's reading, with the prices the plan gives for it (drawn dotted, not saved). */
+export interface PlanFocus {
+  symbol: string;
+  levels: { price: number; title: string }[];
+  /** Bumped on every click, so the same symbol can be opened again. */
+  n: number;
+}
+
+export default function PlanChart({ day, focus }: { day: string; focus?: PlanFocus | null }) {
   const { theme } = useTheme();
   const { data: trades } = useTrades();
   const plansKey = useMemo(() => ["/api/plan-levels", day], [day]);
@@ -223,7 +231,26 @@ export default function PlanChart({ day }: { day: string }) {
     linesRef.current = next;
   }, [levels, picked, candles, theme]);
 
+  // The prices the plan's words give for this symbol: dotted lines named from the plan, never saved as levels.
+  const noteRef = useRef<IPriceLine[]>([]);
+  const noteLevels = focus && focus.symbol === symbol ? focus.levels : [];
+  const noteKey = JSON.stringify(noteLevels);
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series) return;
+    noteRef.current.forEach((l) => series.removePriceLine(l));
+    noteRef.current = noteLevels.map((l) => series.createPriceLine({ price: l.price, color: "#b2b5be", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: l.title }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteKey, candles, theme]);
+
   const others = (plans.data?.plans ?? []).filter((p) => p.symbol !== symbol);
+  // A symbol clicked in the plan's reading opens here.
+  useEffect(() => {
+    if (focus?.symbol) {
+      setChosen(focus.symbol);
+      setPicked(null);
+    }
+  }, [focus?.n]);
   const go = (raw: string) => {
     const s = planCoin(raw);
     if (!s || !/^[A-Z0-9._/-]{1,20}$/.test(s)) return;

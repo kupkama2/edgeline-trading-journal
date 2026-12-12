@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { pragueDaysAgo, renameToLevels } from "../server/call-sheet-pine";
 
 /**
@@ -88,5 +89,17 @@ describe.skipIf(!DB || !hasPython)("building the indicator on the server", () =>
     expect(c.notes.join(" ")).toMatch(/levels_patch failed.*anchor missing/);
 
     for (const [col, id] of [["meta", "pinegen"], ["meta", "pinepost"], ["meta", "pinepatch"], ["calls", `${today}__pine-recent`], ["calls", "2000-01-01__pine-old"], ["trades", "pine-open"], ["trades", "pine-closed"]]) await callSheetStore.remove(col, id);
+  });
+});
+
+import { pineHash } from "../server/call-sheet-pine";
+describe("the indicator's hash", () => {
+  it("leaves out the generated-on stamp, as the hourly push compares it", () => {
+    const a = '//@version=6\n// Generated from the Call Sheet on 2026-12-12 10:00\nindicator("Levels")\n';
+    const b = a.replace("10:00", "11:00");
+    expect(pineHash(a)).toBe(pineHash(b));
+    expect(pineHash(a)).not.toBe(pineHash(a.replace("Levels", "Other")));
+    // The same as `grep -v '^// Generated from the Call Sheet on' file | sha256sum`.
+    expect(pineHash(a)).toBe(createHash("sha256").update('//@version=6\nindicator("Levels")\n').digest("hex"));
   });
 });

@@ -638,6 +638,7 @@ ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS user_id INTEGER;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'live';
 ALTER TABLE weekly_reviews ADD COLUMN IF NOT EXISTS user_id INTEGER;
 ALTER TABLE daily_notes ADD COLUMN IF NOT EXISTS user_id INTEGER;
+ALTER TABLE daily_notes ADD COLUMN IF NOT EXISTS parsed TEXT;
 
 -- The two global uniques have to become per-account, or the second person to
 -- write a note on a day the first already used collides with a row they can
@@ -2848,6 +2849,14 @@ export class DatabaseStorage implements IStorage {
       .onConflictDoUpdate({ target: [dailyNotes.userId, dailyNotes.day], set: { body, updatedAt } })
       .returning();
     return row;
+  }
+
+  /** The plan's reading, kept with the note. Only on the note as it was read: a newer text keeps its own. */
+  async setDailyNoteParsed(day: string, body: string, parsed: string): Promise<void> {
+    await db
+      .update(dailyNotes)
+      .set({ parsed })
+      .where(and(this.owns(dailyNotes), eq(dailyNotes.day, day), eq(dailyNotes.body, body)));
   }
 }
 
