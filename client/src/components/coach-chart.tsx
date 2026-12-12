@@ -11,6 +11,9 @@ import type { ChartEdit, ChartLevel, ChartMark, ChartPosition } from "@/componen
 import type { Level, LevelField } from "@/components/chart-levels";
 import { Plan } from "@/components/call-sheet/bits";
 import { useCoachLevels, type CoachLevels } from "@/lib/coach-levels";
+import { readChartLook, readIndicators } from "@/lib/chart-setup";
+import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
+import { h4Structure } from "@shared/indicators";
 import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
@@ -36,6 +39,26 @@ function useSheetBars(sym: string, tf: Tf) {
   const q = none ? q2 : q1;
   const { candles } = useLiveKlines(charted, tf, q.data?.candles ?? [], feed);
   return { charted, feed, candles, loading: q.isLoading || !charted };
+}
+
+/**
+ * The owner's indicators as set in the Terminal, for a chart of this market: the band, volume, structure MAs,
+ * volume profile, VWAP and the flow panes. `tall` is the height the flow panes add.
+ */
+function useChartSetup(charted: string | null, tf: Tf, feed: Feed) {
+  const ind = useMemo(readIndicators, []);
+  const look = useMemo(readChartLook, []);
+  const h4On = ind.ma && ["5m", "15m", "1h"].includes(tf);
+  const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
+  const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
+  const flowOn = (ind.oi || ind.cvd || ind.liqmap) && feed !== "sheet";
+  const flowQ = useTerminalFlow(flowOn ? charted : null, tf, feed);
+  const liqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
+  const flow = useMemo(() => (flowOn ? { data: flowQ.data ?? null, liqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap } : null), [flowOn, flowQ.data, liqs, ind, feed]);
+  return {
+    tall: 110 * ((flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0)),
+    props: { band: ind.band, bandMarkSize: look.markSize, labelAll: look.labelAll, squeeze: ind.squeeze, volume: ind.vol, structure, profile: ind.vp, vwap: ind.vwap, flow },
+  };
 }
 
 const TfBar = ({ tf, setTf, children }: { tf: Tf; setTf: (x: Tf) => void; children?: ReactNode }) => (
@@ -148,6 +171,7 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
   const last = candles.length ? candles[candles.length - 1].c : null;
   const levels = useCoachLevels(charted, last, feed, coach);
   const [picked, setPicked] = useState<ContextLevel | null>(null);
+  const setup = useChartSetup(charted, tf, feed);
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={`coach-chart-${sym}`}>
       <TfBar tf={tf} setTf={setTf} />
@@ -158,7 +182,7 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
           </p>
         ) : (
           <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
-            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height} context={levels.levels} contextMarks={levels.marks} onContextPick={setPicked} band={false} coachDrawings={levels.drawings} />
+            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={levels.levels} contextMarks={levels.marks} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} />
           </Suspense>
         )}
       </div>
@@ -213,6 +237,7 @@ export function TradeTerminalChart({
   const fromMs = from != null ? from * 1000 : null;
   const [tf, setTf] = useState<Tf>(() => tfFor(fromMs));
   const { charted, feed, candles, loading } = useSheetBars(sym, tf);
+  const setup = useChartSetup(charted, tf, feed);
   // A line being dragged: the box follows it before it is saved.
   const [drag, setDrag] = useState<{ id: string; price: number } | null>(null);
   const at = (id: string, saved: number | null | undefined) => (drag?.id === id ? drag.price : saved);
@@ -315,10 +340,11 @@ export function TradeTerminalChart({
               }
               entryActions={edit && entry != null ? { price: entry, hasTp: typeof line("target")?.price === "number" || !line("target"), hasSl: typeof line("stop")?.price === "number" || !line("stop"), onTp: () => place("target"), onSl: () => place("stop") } : null}
               loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)}
-              height={height}
+              height={height + setup.tall}
+              drawingsKey={sym}
               context={behind}
               contextMarks={arrows}
-              band={false}
+              {...setup.props}
               coachDrawings={drawings}
               position={box}
               onPick={pick?.active ? pick.onPick : null}
