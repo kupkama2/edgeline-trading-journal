@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Eye, EyeOff } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
@@ -7,7 +7,7 @@ import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { readCall } from "@shared/call-sheet-read";
 import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeLead, tradeStart, tradeTime } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
-import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, setUntracked, type CallSheet } from "@/lib/call-sheet";
+import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
 // The coach's cards, loaded where a New line unfolds (a lazy import, as the coach page imports this file).
@@ -607,7 +607,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       {net != null && <span className={`font-normal tabular-nums ${net >= 0 ? "text-gain" : "text-loss"}`}>{fmtR(net)}</span>}
     </button>
   );
-  /** One line: side, symbol, whose, a slim bar, the figure. Hovering shows the control to hide it from this list. */
+  /** One line: side, symbol, whose, a slim bar, the figure. Hiding it from this list is on its own page. */
   const row = (t: CoachTrade, hidden = false) => {
     const f = figure(t);
     const h = tradeHorizon(t);
@@ -629,16 +629,6 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           </span>
           <span className="min-w-0">{bar(t)}</span>
           <span className={`text-right text-sm font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => void setUntracked(ctx, "trades", t.id, !hidden).catch(() => undefined)}
-          className="absolute right-0 top-1/2 hidden -translate-y-1/2 translate-x-full rounded p-1 text-muted-foreground hover:text-foreground group-hover:block"
-          title={hidden ? "Show it in the list again" : "Hide it from this list (it is still tracked on its page)"}
-          aria-label={hidden ? "Unhide" : "Hide"}
-          data-testid={`button-running-hide-${t.id}`}
-        >
-          {hidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
         </button>
       </div>
     );

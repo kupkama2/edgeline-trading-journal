@@ -116,6 +116,8 @@ export function useTerminalCandles(symbol: string | null, interval: string, feed
     queryKey: candlesKey(symbol, interval, feed),
     enabled: !!symbol,
     refetchInterval: every,
+    // The bars shown before stay up until the new ones are in (no blank chart between two timeframes); the live
+    // bars of the new market are not laid on them (see useLiveKlines' `held`).
     placeholderData: (prev: unknown) => prev as any,
   });
 }
@@ -135,7 +137,8 @@ const afterWrite = () => {
 
 /** The terminal's own trades, paper ones included: the journal's list leaves those out. */
 export function useTerminalTrades(enabled = true) {
-  return useQuery<TradeWithTags[]>({ queryKey: ["/api/terminal/trades"], enabled, refetchInterval: 5_000 });
+  // Only what is on or waiting: the desk shows nothing else, and the closed ones would be sent again every few seconds.
+  return useQuery<TradeWithTags[]>({ queryKey: ["/api/terminal/trades"], queryFn: async () => (await apiRequest("GET", "/api/terminal/trades?open=1")).json(), enabled, refetchInterval: 5_000 });
 }
 
 export function useAdoptPosition() {
@@ -267,7 +270,8 @@ const KLINE_WS = (import.meta as any).env?.VITE_BINANCE_FUTURES_WS ?? "wss://fst
 
 const HL_WS = (import.meta as any).env?.VITE_HYPERLIQUID_WS ?? "wss://api.hyperliquid.xyz/ws";
 
-export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance"): { candles: Candle[]; live: boolean } {
+/** `held`: the history is still the market shown before, so the new market's live bars are kept off it. */
+export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false): { candles: Candle[]; live: boolean } {
   const [tail, setTail] = useState<Map<number, Candle>>(new Map());
   const [live, setLive] = useState(false);
   useEffect(() => {
@@ -292,6 +296,8 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
         setLive(true);
       };
       socket.onmessage = (ev) => {
+        // A socket of the market left behind says nothing here any more.
+        if (gone) return;
         try {
           const msg = JSON.parse(ev.data);
           // Hyperliquid: { channel: "candle", data: { t, o, h, l, c, s, i } }, for this coin and interval only.
@@ -310,8 +316,10 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
         }
       };
       socket.onclose = () => {
+        // Closed because the market changed: the new market's socket says whether it is live.
+        if (gone || ws !== socket) return;
         setLive(false);
-        if (!gone) retry = setTimeout(open, 5_000);
+        retry = setTimeout(open, 5_000);
       };
       socket.onerror = () => socket?.close();
     };
@@ -324,12 +332,16 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
   }, [symbol, interval, feed]);
 
   const candles = useMemo(() => {
-    if (tail.size === 0) return history;
-    const byT = new Map(history.map((k) => [k.t, k]));
-    const lastHistory = history.length ? history[history.length - 1].t : 0;
-    for (const [t, bar] of Array.from(tail.entries())) if (t >= lastHistory) byT.set(t, bar);
-    return Array.from(byT.values()).sort((a, b) => a.t - b.t);
-  }, [history, tail]);
+    if (tail.size === 0 || held) return history;
+    // The history is in order and the live bars sit at its end: the last one is replaced, later ones are added.
+    const out = history.slice();
+    for (const t of Array.from(tail.keys()).sort((a, b) => a - b)) {
+      const end = out.length ? out[out.length - 1].t : 0;
+      if (t === end) out[out.length - 1] = tail.get(t) as Candle;
+      else if (t > end) out.push(tail.get(t) as Candle);
+    }
+    return out;
+  }, [history, tail, held]);
   return { candles, live };
 }
 

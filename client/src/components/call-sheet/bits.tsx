@@ -100,22 +100,10 @@ export function ResultR({ t }: { t: CoachTrade }) {
 /** An open trade against the latest price, in words and R. No price is named: the trade's chart does that. */
 export function LiveLine({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
   if (t.status !== "open") return null;
-  if (typeof t.entry !== "number") return <span className="text-[11px] text-muted-foreground">Entry not posted, so no live reading</span>;
   const p = livePnl(t, ctx.candles);
-  if (!p) return <span className="text-[11px] text-muted-foreground">No live price for {t.instrument || "this"} yet</span>;
-  return (
-    <span className={`text-[11px] ${p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "text-muted-foreground"}`}>
-      <b>{p.above ? "Above" : "Below"} entry</b> · {p.d >= 0 ? "in favour" : "against"}
-      {p.R != null ? (
-        <>
-          {" · "}
-          <b className="tabular-nums">{fmtR(p.R)}</b>
-        </>
-      ) : (
-        " · no stop given, so no R"
-      )}
-    </span>
-  );
+  if (!p || typeof t.entry !== "number") return null;
+  // With no stop there is no R: the move from entry, in percent.
+  return <b className={`text-[11px] tabular-nums ${p.d > 0 ? "text-gain" : p.d < 0 ? "text-loss" : "text-muted-foreground"}`}>{p.R != null ? fmtR(p.R) : `${p.d >= 0 ? "+" : "−"}${((Math.abs(p.d) / t.entry) * 100).toFixed(1)}%`}</b>;
 }
 
 export { CloseControl } from "./record-bits";

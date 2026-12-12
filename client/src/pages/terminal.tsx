@@ -68,30 +68,19 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Slider } from "@/components/ui/slider";
 import { PINNED_TICKERS, type ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
+import { IND_KEY, LOOK_KEY, readIndicators, type Indicators } from "@/lib/chart-setup";
 
 /** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
 const FUTURES = ["ES", "NQ", "YM"];
 
-/** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean; liqest: boolean };
 /** How the indicators are drawn, kept in this browser per account. */
 type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean };
-const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
 const readLook = (): IndicatorLook => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
     return { markSize: v.markSize >= 0 && v.markSize <= 2 ? v.markSize : 1, readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true };
   } catch {
     return { markSize: 1, readHidden: [], readAlerts: false, labelAll: false };
-  }
-};
-const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
-const readIndicators = (): Indicators => {
-  try {
-    const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, oi: v.oi !== false, cvd: v.cvd !== false, liqmap: v.liqmap !== false, liqest: v.liqest !== false };
-  } catch {
-    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: true, cvd: true, liqmap: true, liqest: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -262,7 +251,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
   const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
   const candlesQ = useTerminalCandles(charted, interval, feed);
-  const { candles, live: tapeLive } = useLiveKlines(charted, interval, candlesQ.data?.candles ?? [], feed);
+  const { candles, live: tapeLive } = useLiveKlines(charted, interval, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
   const last = candles.length ? candles[candles.length - 1].c : null;
   // The coaches' levels on this symbol, behind the order lines.
   // One coach alone on the chart: picked from the list under it.
@@ -361,10 +350,13 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // reads a fill back within the second; this is the net under it, and the
   // refresh of what the page shows.
   const reconcile = useReconcile();
+  const reconcileRef = useRef(reconcile);
+  reconcileRef.current = reconcile;
   useEffect(() => {
     if (chartOnly) return;
     const tick = () => {
-      if (!reconcile.isPending) reconcile.mutate();
+      // Read as it is now, not as it was when the timer was set: one check at a time.
+      if (!reconcileRef.current.isPending) reconcileRef.current.mutate();
     };
     tick();
     const id = window.setInterval(tick, 15_000);

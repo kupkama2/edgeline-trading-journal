@@ -227,7 +227,10 @@ export const useCallCandles = (symbol: string | null, tf: "5m" | "15m" | "1h" | 
     queryKey: ["/api/call-sheet/candles", symbol, tf],
     queryFn: async () => (await apiRequest("GET", `/api/call-sheet/candles?symbol=${encodeURIComponent(symbol as string)}&tf=${tf}`)).json(),
     enabled: !!symbol && !!tf,
-    staleTime: 5 * 60_000,
+    staleTime: tf === "5m" ? 55_000 : 5 * 60_000,
+    // An open chart keeps moving: read again about once a bar on the short ones, every few minutes on the long.
+    refetchInterval: tf === "5m" ? 60_000 : tf === "1d" ? 15 * 60_000 : 5 * 60_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 

@@ -70,10 +70,10 @@ interface Place {
   top: number;
   zoom: number;
 }
-const HOME: Place = { right: 84, top: 12, zoom: 0.7 };
-const ZOOM_MIN = 0.5;
+const HOME: Place = { right: 84, top: 12, zoom: 1 };
+const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 1.6;
-const PLACE_KEY = () => scopedKey("edgeline.terminal.market-read.place.v2");
+const PLACE_KEY = () => scopedKey("edgeline.terminal.market-read.place.v3");
 /** The place pulled back inside the chart: never bigger than it, never off its edge. `w` and `h` are the table's own size at zoom 1. */
 export const fitPlace = (p: Place, w: number, h: number, frameW: number, frameH: number): Place => {
   const ok = (v: number, d: number) => (Number.isFinite(v) ? v : d);
@@ -324,11 +324,13 @@ export function MarketRead({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, alerts, r1?.reg, r4?.reg, rD?.reg, hz?.turn]);
   if (!symbol) return null;
-  const cell = "px-2 text-center whitespace-nowrap";
+  // The tiles keep to one line; the context rows under them wrap inside the table's fixed width.
+  const cell = "px-0.5 text-center whitespace-nowrap";
+  const row = "px-1.5 text-center";
   return (
     <div
       ref={box}
-      className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none overflow-hidden rounded border border-[#363A45] font-mono text-[11px] leading-[18px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
+      className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none overflow-hidden w-[336px] rounded border border-[#363A45] font-mono text-[10px] leading-[16px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
       style={{ background: mix(PANEL, 1), right: place.right, top: place.top, transform: `scale(${place.zoom})`, transformOrigin: "top right" }}
       onPointerDown={(e) => grab(e, "move")}
       onDoubleClick={home}
@@ -336,7 +338,7 @@ export function MarketRead({
       data-testid="market-read"
     >
       {say && !off("advice") && (
-        <div className={`${cell} border-b border-[#0E1118] text-[#C5C8D0]`} data-testid="market-read-advice">
+        <div className={`${row} border-b border-[#0E1118] text-[#C5C8D0]`} data-testid="market-read-advice">
           {say}
         </div>
       )}
@@ -361,7 +363,7 @@ export function MarketRead({
             >
               <div className={`${cell} pt-0.5 font-semibold`} style={{ background: !read || ranging ? mix(NEUTRAL, 0.9) : fill(read.score) }}>
                 <div>{tf}</div>
-                <div className="text-[12px]">{read ? `${ranging ? "↔" : readArrow(read.score)} ${signed(read.score)}` : "·"}</div>
+                <div className="text-[11px]">{read ? `${ranging ? "↔" : readArrow(read.score)} ${signed(read.score)}` : "·"}</div>
                 {!off("spark") ? <Spark values={read?.history ?? []} /> : <div className="h-0.5" />}
               </div>
               {!off("kinds") && (
@@ -375,7 +377,7 @@ export function MarketRead({
                   title={pinned === tf ? "Pinned: this timeframe's band stays on the chart. Click to let go." : "Click to keep this timeframe's band on the chart"}
                   data-testid={`market-read-pin-${tf}`}
                 >
-                  {pinned === tf ? "● " : ""}
+                  {pinned === tf ? "●" : ""}
                   {read ? `${kind(read)}${read.marks ? ` ${read.marks}` : ""}` : " "}
                 </div>
               )}
@@ -419,7 +421,7 @@ export function MarketRead({
       )}
       {ma && !off("mas") && (
         <div
-          className={`${cell} border-t border-[#0E1118] text-[#C5C8D0]`}
+          className={`${row} border-t border-[#0E1118] text-[#C5C8D0]`}
           style={{ background: ma.nKnown === 5 && ma.nUp === 5 ? mix(rgb(UP), 0.22) : ma.nKnown === 5 && ma.nDown === 5 ? mix(rgb(DOWN), 0.22) : undefined }}
           title="Price against the 4h EMA 200, the daily 21 EMA, 50 SMA and 200 SMA, and the weekly band. Context, not in the score."
           onMouseEnter={() => setHover("mas")}
@@ -430,7 +432,7 @@ export function MarketRead({
         </div>
       )}
       {ma && !off("weekly") && (
-        <div className={`${cell} border-t border-[#0E1118] text-[#C5C8D0]`} title="Weekly 20 SMA / 21 EMA band, the weekly 200, the daily 50 / 200 cross and the days since, price over the daily 200 (M), and this week's and month's open." onMouseEnter={() => setHover("weekly")} data-testid="market-read-weekly">
+        <div className={`${row} border-t border-[#0E1118] text-[#C5C8D0]`} title="Weekly 20 SMA / 21 EMA band, the weekly 200, the daily 50 / 200 cross and the days since, price over the daily 200 (M), and this week's and month's open." onMouseEnter={() => setHover("weekly")} data-testid="market-read-weekly">
           W band {ma.band == null ? "·" : ma.band === "up" ? "▲" : ma.band === "down" ? "▼" : "in"}
           {crypto && ma.p200w != null ? ` 200W ${pct(ma.p200w)}` : ""} {ma.cross ? `${ma.cross.golden ? "golden" : "death"} ${ma.cross.days == null ? "(old)" : `${ma.cross.days}d`}` : "cross n/a"}
           {crypto && ma.mayer != null ? ` M ${ma.mayer.toFixed(2)}` : ""}
@@ -439,14 +441,14 @@ export function MarketRead({
         </div>
       )}
       {used != null && !off("atr") && (
-        <div className={`${cell} border-t border-[#0E1118] ${used >= 100 ? "text-[#E8EAED]" : "text-[#8A8F9C]"}`} title="How much of a normal day's range today has used" onMouseEnter={() => setHover("atr")} data-testid="market-read-atr">
+        <div className={`${row} border-t border-[#0E1118] ${used >= 100 ? "text-[#E8EAED]" : "text-[#8A8F9C]"}`} title="How much of a normal day's range today has used" onMouseEnter={() => setHover("atr")} data-testid="market-read-atr">
           ATR {"▰".repeat(Math.round(Math.min(used, 100) / 10))}
           {"▱".repeat(10 - Math.round(Math.min(used, 100) / 10))} {Math.round(used)}%
         </div>
       )}
       {volD && !off("vol") && (
         <div
-          className={`${cell} border-t border-[#0E1118] ${volD.word === "wild" || volC?.word === "wild" ? "text-[#E8EAED]" : volD.word === "quiet" && (!volC || volC.word === "quiet") ? "text-[#8A8F9C]" : "text-[#C5C8D0]"}`}
+          className={`${row} border-t border-[#0E1118] ${volD.word === "wild" || volC?.word === "wild" ? "text-[#E8EAED]" : volD.word === "quiet" && (!volC || volC.word === "quiet") ? "text-[#8A8F9C]" : "text-[#C5C8D0]"}`}
           title="How big the candles are against this market's own last 200, on the day and on this chart; RV is the last 30 days' realized volatility in yearly terms. Nothing about direction."
           data-testid="market-read-vol"
         >

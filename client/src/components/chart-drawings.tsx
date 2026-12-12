@@ -137,7 +137,10 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
 const formatLabel = (l: { id: string; coeff?: number }) =>
   l.id === "fib-level" && l.coeff != null && !FIB_MAIN.some((m) => Math.abs(m - l.coeff!) < 1e-6) ? "" : undefined;
 
-const storeKey = (symbol: string) => scopedKey(`edgeline.drawings.v1.${symbol}`);
+/** A market, whatever feed draws it: BTCUSDT, BTC and a venue's own prefix are one market, so its drawings are on every chart of it. */
+export const drawingsMarket = (symbol: string) => symbol.toUpperCase().replace(/^.*:/, "").replace(/(USDT|USDC)$/, "") || symbol.toUpperCase();
+const rawKey = (symbol: string) => scopedKey(`edgeline.drawings.v1.${symbol}`);
+const storeKey = (symbol: string) => rawKey(drawingsMarket(symbol));
 
 const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] = [
   { kind: "trend-line", label: "Trend line", Icon: TrendingUp },
@@ -194,7 +197,8 @@ export function useChartDrawings(
       const offAdd = m.on("add", recolour);
       const offUpd = m.on("update", recolour);
       try {
-        const saved = localStorage.getItem(storeKey(symbol));
+        // Drawings kept before markets shared one key are under the symbol as it was written.
+        const saved = localStorage.getItem(storeKey(symbol)) ?? localStorage.getItem(rawKey(symbol));
         if (saved) m.importJSON(saved);
       } catch {
         /* A broken entry is dropped rather than blocking the chart. */

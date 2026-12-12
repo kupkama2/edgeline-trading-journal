@@ -98,7 +98,8 @@ export interface ChartPosition {
 export interface ChartEdit {
   lines: EditLine[];
   /** A line was placed or let go after a drag; null when taken away. */
-  onSet: (id: string, price: number | null) => void;
+  /** May answer whether the price was kept (false: it was not, and a dragged line goes back). */
+  onSet: (id: string, price: number | null) => void | Promise<boolean | void>;
 }
 type Tf = "5m" | "15m" | "1h" | "4h" | "1d";
 const TFS: Tf[] = ["5m", "15m", "1h", "4h", "1d"];
@@ -222,6 +223,13 @@ function CallChartNow({
   // A right-click copies the price under the pointer; a word at the pointer says so.
   const [copied, setCopied] = useState<{ x: number; y: number; text: string } | null>(null);
   const levelsKey = useMemo(() => JSON.stringify(levels), [levels]);
+  // The levels as last given, read by the shading each time it is drawn.
+  const levelsRef = useRef(levels);
+  levelsRef.current = levels;
+  // The pointer moving asks for one redraw a frame, however many moves arrive in it.
+  const frameRef = useRef(0);
+  const partialRef = useRef(false);
+  const homeRef = useRef<() => void>(() => {});
   const marksKey = useMemo(() => JSON.stringify(marks ?? []), [marks]);
   const posRef = useRef(position);
   posRef.current = position;
@@ -253,7 +261,7 @@ function CallChartNow({
     const W = chart.timeScale().width();
     const y = (p: number) => series.priceToCoordinate(p);
     let html = "";
-    for (const l of JSON.parse(levelsKey) as ChartLevel[]) {
+    for (const l of levelsRef.current) {
       if (!l.fill) continue;
       const a = y(l.price);
       if (a == null) continue;
@@ -422,12 +430,12 @@ function CallChartNow({
     }
     if (layer.innerHTML !== html) layer.innerHTML = html;
   };
-  const posKey = JSON.stringify(position ?? null);
+  const posKey = useMemo(() => JSON.stringify(position ?? null), [position]);
   useEffect(() => {
     dragRef.current = null;
     requestAnimationFrame(() => paintRef.current());
   }, [posKey]);
-  const drawKey = JSON.stringify(drawings ?? null);
+  const drawKey = useMemo(() => JSON.stringify(drawings ?? null), [drawings]);
   useEffect(() => {
     requestAnimationFrame(() => paintRef.current());
   }, [drawKey]);
@@ -486,10 +494,14 @@ function CallChartNow({
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => paintRef.current());
     chart.timeScale().subscribeSizeChange(() => paintRef.current());
     chart.subscribeCrosshairMove((prm) => {
-      paintRef.current();
+      if (!frameRef.current)
+        frameRef.current = requestAnimationFrame(() => {
+          frameRef.current = 0;
+          paintRef.current();
+        });
       const prices = pricesRef.current;
       if (!prices.some((x) => x.level.tip)) return;
-      if (!prm.point) return setTip(null);
+      if (!prm.point) return setTip((was) => (was ? null : was));
       let best: { p: number; level: ChartLevel } | null = null;
       let bd = 7;
       prices.forEach((x) => {
@@ -501,19 +513,26 @@ function CallChartNow({
           best = x;
         }
       });
-      if (!best) return setTip(null);
+      if (!best) return setTip((was) => (was ? null : was));
       const W = host.clientWidth;
       const tw = Math.min(260, W - 16);
       const x = prm.point.x + 14 + tw > W - 60 ? prm.point.x - 14 - tw : prm.point.x + 14;
       setTip({ x: Math.max(4, x), y: Math.max(4, Math.min(prm.point.y - 10, host.clientHeight - 110)), level: (best as { level: ChartLevel }).level });
     });
 
-    const n = doc.t.length;
-    if (from && from < doc.t[n - 1] && from > doc.t[0]) {
-      const i = Math.max(0, doc.t.findIndex((t) => t >= from) - Math.round(TF_VIEW[tf] / 8));
-      chart.timeScale().setVisibleLogicalRange({ from: i, to: n + 3 });
-    } else if (n > TF_VIEW[tf]) chart.timeScale().setVisibleLogicalRange({ from: n - TF_VIEW[tf], to: n + 3 });
-    else chart.timeScale().fitContent();
+    // Where the chart opens: from the trade's start when there is one, else the last stretch of bars.
+    homeRef.current = () => {
+      const d = docRef.current;
+      if (!d?.t?.length) return;
+      const n = d.t.length;
+      if (from && from < d.t[n - 1] && from > d.t[0]) {
+        const i = Math.max(0, d.t.findIndex((t) => t >= from) - Math.round(TF_VIEW[tf] / 8));
+        chart.timeScale().setVisibleLogicalRange({ from: i, to: n + 3 });
+      } else if (n > TF_VIEW[tf]) chart.timeScale().setVisibleLogicalRange({ from: n - TF_VIEW[tf], to: n + 3 });
+      else chart.timeScale().fitContent();
+    };
+    homeRef.current();
+    partialRef.current = partial;
     // A click places the line being placed, at the price under the pointer.
     chart.subscribeClick((prm) => {
       if (pickRef.current?.active && prm.point && prm.time != null) {
@@ -556,7 +575,12 @@ function CallChartNow({
       // A bar was added: the one before it may have closed differently from what was drawn.
       if (doc.t.length > prev.t.length && bars.length >= 2) (series as any).update(bars[bars.length - 2]);
       (series as any).update(bars[bars.length - 1]);
-    } else (series as any).setData(bars);
+    } else {
+      (series as any).setData(bars);
+      // The folded quarter hours gave way to the real bars, many more of them: the view opens on them afresh.
+      if (partialRef.current && !partial) homeRef.current();
+    }
+    partialRef.current = partial;
     requestAnimationFrame(() => paintRef.current());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc]);
@@ -716,8 +740,21 @@ function CallChartNow({
       drag = null;
       chart.applyOptions({ handleScroll: true, handleScale: true });
       // The box keeps the dragged price until the saved one comes back.
-      if (d.price !== d.l.price) editRef.current?.onSet(d.l.id, d.price);
-      else dragRef.current = null;
+      if (d.price !== d.l.price) {
+        const kept = editRef.current?.onSet(d.l.id, d.price);
+        // Not kept: the line and the box go back to the saved price.
+        if (kept && typeof (kept as Promise<unknown>).then === "function")
+          void (kept as Promise<boolean | void>).then((ok) => {
+            if (ok !== false || gone()) return;
+            dragRef.current = null;
+            try {
+              if (d.l.price != null) d.pl.applyOptions({ price: d.l.price });
+            } catch {
+              /* the line was already redrawn */
+            }
+            paintRef.current();
+          });
+      } else dragRef.current = null;
     };
     host.addEventListener("pointerdown", down, true);
     host.addEventListener("pointermove", move, true);

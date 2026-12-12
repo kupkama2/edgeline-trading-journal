@@ -598,7 +598,8 @@ class VolumeProfileShade {
               if (!s || !p) return;
               const max = Math.max(...p.rows);
               if (!(max > 0)) return;
-              const width = bitmapSize.width * 0.25;
+              // A thin strip at the right edge: the rows and the POC, nothing else.
+              const width = bitmapSize.width * 0.12;
               const right = bitmapSize.width;
               p.rows.forEach((v, r) => {
                 const top = s.priceToCoordinate(p.lo + (r + 1) * p.step);
@@ -607,7 +608,7 @@ class VolumeProfileShade {
                 const y = Math.round(top * vr);
                 const h = Math.max(1, Math.round((bot - top) * vr) - 1);
                 const w = Math.round((v / max) * width);
-                context.fillStyle = r >= p.vaFrom && r <= p.vaTo ? "rgba(160,164,176,0.25)" : "rgba(140,144,156,0.12)";
+                context.fillStyle = "rgba(150,154,166,0.18)";
                 context.fillRect(right - w, y, w, h);
               });
               const line = (price: number, color: string, dash: number[]) => {
@@ -624,8 +625,6 @@ class VolumeProfileShade {
                 context.restore();
               };
               line(p.poc, "rgba(255,152,0,0.8)", []);
-              line(p.vah, "rgba(160,164,176,0.6)", [4, 3]);
-              line(p.val, "rgba(160,164,176,0.6)", [4, 3]);
             }),
         }),
       },
@@ -1343,7 +1342,14 @@ export function Candles({
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
+    /** The bars last drawn: where they began and ended, how many, and what else the marks were drawn from. */
+    drawn?: { first: number; last: number; n: number; step: number; before: string; rest: unknown[] };
+    /** When the indicators over the bars were last redrawn. */
+    indAt?: number;
   } | null>(null);
+  const indTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const redrawInd = useRef<() => void>(() => {});
+  useEffect(() => () => void (indTimer.current && clearTimeout(indTimer.current)), []);
   /* Bumped when the engine is rebuilt, so the drawing pass below knows to run
      again against the new chart rather than against a removed one. */
   const [epoch, setEpoch] = useState(0);
@@ -1853,6 +1859,8 @@ export function Candles({
   const cvdOn = !!flow?.cvd;
   const flowSeries = useRef<{ oiLine?: ISeriesApi<"Line">; oiDelta?: ISeriesApi<"Histogram">; fund?: ISeriesApi<"Line">; cvdLine?: ISeriesApi<"Line">; liqL?: ISeriesApi<"Histogram">; liqS?: ISeriesApi<"Histogram"> } | null>(null);
   const liqShade = useRef<ZoneShade | null>(null);
+  /** Who moved open interest in each bar, for the tag under the mouse. */
+  const oiStates = useRef<Map<number, OiState>>(new Map());
   const heatShades = useRef<{ est: HeatShade; real: HeatShade } | null>(null);
   const heatDrawn = useRef<{ key: string; data: unknown }>({ key: "", data: null });
   const flowDrawn = useRef<{ series: unknown; shape: string; data: unknown; liqs: unknown; cvdBefore: number }>({ series: null, shape: "", data: null, liqs: null, cvdBefore: NaN });
@@ -1910,6 +1918,7 @@ export function Candles({
     if (s.oiLine && s.oiDelta && !(sameSeries && was.shape === shape && was.data === f.data)) {
       const ob = f.data ? oiOnBars(drawn, barMs, f.data.oi) : [];
       const col = (st: OiState) => (st === "longs-open" ? a.colors.up : st === "shorts-open" ? a.colors.down : st === "shorts-close" ? faded(a.colors.up, 0.35) : st === "longs-close" ? faded(a.colors.down, 0.35) : "rgba(0,0,0,0)");
+      oiStates.current = new Map(ob.map((b) => [b.t / 1000, b.state]));
       s.oiLine.setData(ob.map((b) => ({ time: time(b.t), value: b.usd })));
       s.oiDelta.setData(ob.map((b) => ({ time: time(b.t), value: b.change, color: col(b.state) })));
       // Funding, yearly, on the same bars: grey while ordinary, the side's colour once it is crowded.
@@ -2031,7 +2040,7 @@ export function Candles({
   useEffect(() => {
     const a = api.current;
     if (!a) return;
-    const onMove = (param: { point?: { x: number; y: number }; time?: Time }) => {
+    const onMove = (param: { point?: { x: number; y: number }; time?: Time; paneIndex?: number; seriesData?: Map<unknown, unknown> }) => {
       const el = hoverRef.current;
       if (!el) return;
       const hide = () => {
@@ -2039,23 +2048,72 @@ export function Candles({
       };
       if (!param.point || drawingsRef.current?.tool()) return hide();
       const y = param.point.y;
-      const cands: { name: string; price: number }[] = [];
-      const sp = param.time != null ? structPoints.current.get(param.time as number) : undefined;
-      if (sp && structRef.current) {
-        cands.push({ name: "MA 100", price: sp.ma100 }, { name: "200", price: sp.ma200 }, { name: "MA 300", price: sp.ma300 }, { name: "4h 200", price: sp.h4 });
+      const pane = param.paneIndex ?? 0;
+      // Every line drawn as a series, by name: the one under the mouse is read from the chart at that bar.
+      const big = (x: number) => {
+        const v = Math.abs(x);
+        return `${x < 0 ? "-" : ""}${v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : v.toFixed(2)}`;
+      };
+      const tfOf = (ms: number) => (ms >= 604_800_000 ? "1W" : ms >= 86_400_000 ? "1D" : ms >= 3_600_000 ? `${ms / 3_600_000}h` : `${ms / 60_000}m`);
+      type Named = { s: ISeriesApi<any>; name: string; bar?: boolean; flow?: boolean };
+      const named: Named[] = [];
+      if (bandRef.current) ["EMA 13", "EMA 25", "EMA 32"].forEach((name, i) => named.push({ s: a.bandLines[i], name }));
+      if (overRef.current) ["EMA 13", "EMA 25", "EMA 32"].forEach((name, i) => named.push({ s: a.overLines[i], name: `${tfOf(overRef.current!.ms)} ${name}` }));
+      const fs = flowSeries.current;
+      if (fs?.oiLine) named.push({ s: fs.oiLine, name: "Open interest", flow: true });
+      if (fs?.cvdLine) named.push({ s: fs.cvdLine, name: "CVD", flow: true });
+      if (fs?.oiDelta) named.push({ s: fs.oiDelta, name: "OI change", bar: true, flow: true });
+      if (fs?.liqL) named.push({ s: fs.liqL, name: "Longs liquidated", bar: true, flow: true });
+      if (fs?.liqS) named.push({ s: fs.liqS, name: "Shorts liquidated", bar: true, flow: true });
+      const cands: { name: string; price: number; cy: number | null; text?: string; d?: number }[] = [];
+      for (const n of named) {
+        let at = 0;
+        try {
+          at = n.s.getPane().paneIndex();
+        } catch {
+          continue;
+        }
+        if (at !== pane) continue;
+        const v = (param.seriesData?.get(n.s) as { value?: number } | undefined)?.value;
+        if (v == null || !Number.isFinite(v)) continue;
+        const cy = n.s.priceToCoordinate(v);
+        if (cy == null) continue;
+        let name = n.name;
+        if (n.s === fs?.oiDelta) {
+          const st = param.time != null ? oiStates.current.get(param.time as number) : undefined;
+          if (st && st !== "flat") name = st === "longs-open" ? "Longs opening" : st === "shorts-open" ? "Shorts opening" : st === "longs-close" ? "Longs closing" : "Shorts closing";
+        }
+        const text = n.flow ? `${name}  ${big(n.s === fs?.liqL ? -v : v)}` : undefined;
+        if (n.bar) {
+          // A bar is under the mouse anywhere between its base and its tip.
+          const base = n.s.priceToCoordinate(0);
+          if (base == null) continue;
+          const inside = y >= Math.min(base, cy) - 2 && y <= Math.max(base, cy) + 2;
+          if (inside) cands.push({ name, price: v, cy, text, d: 5 });
+        } else cands.push({ name, price: v, cy, text });
       }
-      const vw = param.time != null && vwapOn.current ? vwapPoints.current.get(param.time as number) : undefined;
-      if (vw != null) cands.push({ name: "VWAP", price: vw });
-      const prof = profileRef.current ? vp.current?.get() : null;
-      if (prof) cands.push({ name: "POC", price: prof.poc }, { name: "VAH", price: prof.vah }, { name: "VAL", price: prof.val });
-      for (const l of contextRef.current ?? []) if (l.title) cands.push({ name: l.title, price: l.price });
-      let best: { name: string; price: number } | null = null;
+      if (pane === 0) {
+        const own = (name: string, price: number) => cands.push({ name, price, cy: Number.isFinite(price) ? a.series.priceToCoordinate(price) : null });
+        const sp = param.time != null ? structPoints.current.get(param.time as number) : undefined;
+        if (sp && structRef.current) {
+          own("MA 100", sp.ma100);
+          own("200", sp.ma200);
+          own("MA 300", sp.ma300);
+          own("4h 200", sp.h4);
+        }
+        const vw = param.time != null && vwapOn.current ? vwapPoints.current.get(param.time as number) : undefined;
+        if (vw != null) own("VWAP", vw);
+        const prof = profileRef.current ? vp.current?.get() : null;
+        if (prof) own("POC", prof.poc);
+        for (const l of contextRef.current ?? []) if (l.title) own(l.title, l.price);
+      }
+      let best: (typeof cands)[number] | null = null;
       let bd = 6;
       for (const c of cands) {
-        if (!Number.isFinite(c.price)) continue;
-        const cy = a.series.priceToCoordinate(c.price);
-        if (cy != null && Math.abs(cy - y) < bd) {
-          bd = Math.abs(cy - y);
+        if (c.cy == null) continue;
+        const d = c.d ?? Math.abs(c.cy - y);
+        if (d < bd) {
+          bd = d;
           best = c;
         }
       }
@@ -2063,10 +2121,18 @@ export function Candles({
       const all = bars();
       const last = all.length ? all[all.length - 1].c : null;
       const pct = last ? ((best.price / last - 1) * 100).toFixed(2) : null;
-      el.textContent = `${best.name}  ${num(best.price)}${pct != null ? `  ${Number(pct) >= 0 ? "+" : ""}${pct}%` : ""}`;
+      el.textContent = best.text ?? `${best.name}  ${num(best.price)}${pct != null ? `  ${Number(pct) >= 0 ? "+" : ""}${pct}%` : ""}`;
+      // The pane's own top, for the panes under the price.
+      let top = 0;
+      try {
+        const ps = a.chart.panes();
+        for (let i = 0; i < pane && i < ps.length; i++) top += ps[i].getHeight() + 1;
+      } catch {
+        /* one pane */
+      }
       el.style.display = "block";
       el.style.left = `${param.point.x + 12}px`;
-      el.style.top = `${(a.series.priceToCoordinate(best.price) ?? y) - 22}px`;
+      el.style.top = `${top + (best.d != null ? y : (best.cy ?? y)) - 22}px`;
     };
     a.chart.subscribeCrosshairMove(onMove as any);
     return () => {
@@ -2216,13 +2282,40 @@ export function Candles({
     const { series, colors } = a;
 
     const digits = digitsFor(candles[candles.length - 1].c);
+    /*
+     * A tick: the same bars with only the last one moved. That one bar is
+     * updated in place, and the indicators over it are redrawn at most every
+     * second and a half; the marks and the view are left as they are.
+     */
+    const lastK = candles[candles.length - 1];
+    const prevK = candles[candles.length - 2];
+    const before = prevK ? `${prevK.t}|${prevK.o}|${prevK.h}|${prevK.l}|${prevK.c}` : "";
+    const rest: unknown[] = [a, direction, entryMs, exitMs, epoch, events, fills, seriesKey ?? tradeId, interval, digits];
+    const was = a.drawn;
+    const step = candles.length > 1 ? candles[1].t - candles[0].t : 0;
+    a.drawn = { first: candles[0].t, last: lastK.t, n: candles.length, step, before, rest };
+    redrawInd.current = () => {
+      if (api.current !== a) return;
+      a.indAt = Date.now();
+      drawBand();
+      drawSqueeze();
+      drawOver();
+    };
+    if (visibleUntil == null && was && was.n === candles.length && was.first === candles[0].t && was.last === lastK.t && was.before === before && was.rest.every((x, i) => x === rest[i])) {
+      series.update(toBar(lastK));
+      if (Date.now() - (a.indAt ?? 0) > 1500) redrawInd.current();
+      else if (!indTimer.current)
+        indTimer.current = setTimeout(() => {
+          indTimer.current = null;
+          redrawInd.current();
+        }, 1500);
+      return;
+    }
     series.applyOptions({
       priceFormat: { type: "price", precision: digits, minMove: 10 ** -digits },
     });
     series.setData(bars().map(toBar));
-    drawBand();
-    drawSqueeze();
-    drawOver();
+    redrawInd.current();
 
     /* And the two instants, because a level line says at what price and these
        say when — the difference between "the stop was there" and "the stop was
@@ -2326,8 +2419,11 @@ export function Candles({
      */
     // Keyed on where the window begins, not how many bars it holds: a live
     // bar appended every minute must not yank the view back to the default.
-    const shape = `${seriesKey ?? tradeId}:${interval}:${candles[0].t}`;
-    if (shape !== a.shape) {
+    // The server's window slides forward a bar at a time: bars that overlap the ones drawn before are the same
+    // window, and only a market, a timeframe or a stretch of time not seen before fits the view again.
+    const shape = `${seriesKey ?? tradeId}:${interval}`;
+    const slid = !!was && was.step === step && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
+    if (shape !== a.shape || !slid) {
       a.shape = shape;
       a.chart.timeScale().fitContent();
       // A trade's chart opens on the trade: from a few bars before it began to now.
@@ -2339,6 +2435,8 @@ export function Candles({
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills]);
 
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
   useEffect(() => {
     const a = api.current;
     if (!a) return;
@@ -2347,11 +2445,12 @@ export function Candles({
        before you reach the end of the data, not so much that a small nudge
        fetches history nobody wanted. */
     const onRange = (range: { from: number; to: number } | null) => {
-      if (range && range.from < 12) void loadOlder();
+      if (range && range.from < 12) void loadOlderRef.current();
     };
     ts.subscribeVisibleLogicalRangeChange(onRange);
     return () => ts.unsubscribeVisibleLogicalRangeChange(onRange);
-  }, [epoch, tradeId, seriesKey, interval, candles]);
+    // Listened to once for a chart: the loader reads the bars as they stand through its ref.
+  }, [epoch, tradeId, seriesKey, interval]);
 
   /** How close the pointer has to be to a line to mean it. */
   const GRAB_PX = 7;
