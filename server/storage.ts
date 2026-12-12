@@ -470,6 +470,15 @@ CREATE TABLE IF NOT EXISTS plan_levels (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (user_id, day, symbol)
 );
+-- Everything on the account's charts (drawings, indicators, styles, timeframes, favourites), a row a setting, so
+-- another device opens to the same charts. An empty body is a setting taken away, kept so the removal syncs too.
+CREATE TABLE IF NOT EXISTS chart_state (
+  user_id INTEGER NOT NULL,
+  key TEXT NOT NULL,
+  body TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
 -- The Call Sheet: the documents the hourly reading of the coaches' channels writes, and the candles its levels are drawn on.
 CREATE TABLE IF NOT EXISTS call_sheet_docs (
   collection TEXT NOT NULL,
@@ -1608,6 +1617,24 @@ export const planLevelsStore = {
   },
   async remove(userId: number, day: string, symbol: string): Promise<void> {
     await sql`DELETE FROM plan_levels WHERE user_id = ${userId} AND day = ${day} AND symbol = ${symbol}`;
+  },
+};
+
+/** The account's chart state: each setting's latest value, newest first; `since` for the ones changed after it. */
+export const chartStateStore = {
+  async list(userId: number, since?: string): Promise<{ key: string; body: string; updatedAt: string }[]> {
+    const rows = since
+      ? await sql<{ key: string; body: string; updated_at: string }[]>`SELECT key, body, updated_at FROM chart_state WHERE user_id = ${userId} AND updated_at > ${since} ORDER BY updated_at`
+      : await sql<{ key: string; body: string; updated_at: string }[]>`SELECT key, body, updated_at FROM chart_state WHERE user_id = ${userId} ORDER BY updated_at`;
+    return rows.map((r) => ({ key: r.key, body: r.body, updatedAt: r.updated_at }));
+  },
+  async count(userId: number): Promise<number> {
+    const [r] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM chart_state WHERE user_id = ${userId}`;
+    return r?.n ?? 0;
+  },
+  async put(userId: number, key: string, body: string, updatedAt: string): Promise<void> {
+    await sql`INSERT INTO chart_state (user_id, key, body, updated_at) VALUES (${userId}, ${key}, ${body}, ${updatedAt})
+      ON CONFLICT (user_id, key) DO UPDATE SET body = EXCLUDED.body, updated_at = EXCLUDED.updated_at`;
   },
 };
 

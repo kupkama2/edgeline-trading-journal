@@ -54,6 +54,8 @@ export interface CoachLevels {
   coaches: CoachSwitch[];
   /** Every coach the Call Sheet follows (muted ones left out), in the owner's order: `here` when he has levels on this market. */
   all: (CoachSwitch & { group: string; here: boolean; tier: Tier })[];
+  /** The Call Sheet's section order for the picker (coachPrefs.groupOrder); the other groups go under "Others". */
+  groupOrder: string[];
   /** Swap two coaches in the owner's order. */
   swap: (a: string, b: string) => void;
   /** Move a coach one place up (-1) or down (1) in that order. */
@@ -118,6 +120,10 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
       now: Date.now(),
     };
   }, [sheet.data]);
+  const groupOrder = useMemo<string[]>(() => {
+    const v = (sheet.data?.meta as { coachPrefs?: { groupOrder?: unknown } } | undefined)?.coachPrefs?.groupOrder;
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  }, [sheet.data]);
   const near = coarse(last);
   // Every coach, for the picker: the owner's order, then the sheet's.
   const everyone = useMemo(() => (ctx ? inOrder(Object.keys(ctx.sources).filter((id) => !isHidden(ctx, id)).map((id) => ({ id })), order).map((c) => c.id) : []), [ctx, order]);
@@ -156,7 +162,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   );
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], all: [], move, swap, levels: [], said: [], marks: [], tickers, drawings: [], toggle, only: showOnly };
+    if (!ctx || !symbol) return { coaches: [], all: [], groupOrder, move, swap, levels: [], said: [], marks: [], tickers, drawings: [], toggle, only: showOnly };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -217,6 +223,6 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             return [...line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")), ...line(t.stop, "stop", "#ef4444", true), ...line(t.target, "target", "#22c55e", true)];
           });
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
-    return { coaches, all: everyCoach, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
-  }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, swap, showOnly]);
+    return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
+  }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, swap, showOnly, groupOrder]);
 }

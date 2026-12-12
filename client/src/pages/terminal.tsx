@@ -22,6 +22,7 @@ import { CoachPanel, LevelCard } from "@/components/coach-chart";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
 import { FloatingBar } from "@/components/floating-bar";
 import { CoachPicker } from "@/components/coach-picker";
+import { CHART_STATE_EVENT } from "@/lib/chart-sync";
 import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { useFavourites } from "@/lib/favorites";
@@ -120,7 +121,21 @@ const numOrNull = (s: string): number | null => {
   return s.trim() !== "" && Number.isFinite(v) ? v : null;
 };
 
+/**
+ * The terminal, drawn again from what is saved when its charts changed on another device (drawings, indicators,
+ * styles): every setting below is read when it mounts.
+ */
 export default function TerminalPage() {
+  const [gen, setGen] = useState(0);
+  useEffect(() => {
+    const on = () => setGen((g) => g + 1);
+    window.addEventListener(CHART_STATE_EVENT, on);
+    return () => window.removeEventListener(CHART_STATE_EVENT, on);
+  }, []);
+  return <TerminalScreen key={gen} />;
+}
+
+function TerminalScreen() {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const allowed = session.data?.terminal === true;
   const status = useTerminalStatus(allowed);
@@ -1078,7 +1093,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     </button>
                   </PopoverTrigger>
                   <PopoverContent align="start" className="max-h-[70vh] w-72 overflow-y-auto p-1.5 text-[12px]" data-testid="terminal-coaches">
-                    <CoachPicker all={coach.all} toggle={coach.toggle} only={coach.only} swap={coach.swap} />
+                    <CoachPicker all={coach.all} toggle={coach.toggle} only={coach.only} swap={coach.swap} named={coach.groupOrder} />
                   </PopoverContent>
                 </Popover>
               )}

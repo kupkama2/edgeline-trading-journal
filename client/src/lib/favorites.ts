@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { scopedKey } from "@/lib/scoped-storage";
+import { CHART_STATE_EVENT } from "@/lib/chart-sync";
 
 const KEY = () => scopedKey("edgeline.terminal.favourites.v1");
 const listeners = new Set<() => void>();
@@ -24,6 +25,12 @@ const subscribe = (l: () => void) => {
   listeners.add(l);
   return () => listeners.delete(l);
 };
+// Changed on another device: read again.
+if (typeof window !== "undefined")
+  window.addEventListener(CHART_STATE_EVENT, () => {
+    cache = null;
+    listeners.forEach((l) => l());
+  });
 
 /** "ind:vwap", "tool:rectangle", "tf:2h": in the order they were starred. */
 export function useFavourites(): { list: string[]; has: (id: string) => boolean; toggle: (id: string) => void } {

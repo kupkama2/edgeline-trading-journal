@@ -64,6 +64,7 @@ import { registerFollowedRoutes } from "./followed";
 import { registerVaultStatsRoutes } from "./vault-stats";
 import { registerPlacementRoutes } from "./placement";
 import { registerPlanLevelRoutes } from "./plan-levels";
+import { registerChartStateRoutes } from "./chart-state";
 import { registerCallSheetRoutes } from "./call-sheet-api";
 import { registerLuloRoutes } from "./lulo";
 import { registerNetWorthRoutes } from "./networth";
@@ -662,6 +663,7 @@ export async function registerRoutes(
   registerVaultStatsRoutes(app);
   registerPlacementRoutes(app);
   registerPlanLevelRoutes(app);
+  registerChartStateRoutes(app);
   registerCallSheetRoutes(app);
   // The owner's Lulo deposit, and positions whose value they type in.
   registerLuloRoutes(app);
