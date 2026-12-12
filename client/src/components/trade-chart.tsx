@@ -1120,6 +1120,7 @@ export function Candles({
   band,
   bandMarkSize = 1,
   overBand,
+  labelAll,
   squeeze,
   volume,
   structure,
@@ -1171,6 +1172,8 @@ export function Candles({
   bandMarkSize?: number;
   /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
   overBand?: { ms: number; points: BandPoint[] } | null;
+  /** Name every level at the right edge, the far and faint ones too. */
+  labelAll?: boolean;
   /** Tint the stretches where the 100, 200 and 300 averages have come together (Haven compression) and mark the way out. */
   squeeze?: boolean;
   /** Volume under the candles, coloured by the candle, where the feed gives it. */
@@ -1342,6 +1345,8 @@ export function Candles({
   };
 
   /** Another timeframe's band over this chart: each bar takes that timeframe's last finished bar, the forming one for the newest bars. */
+  const labelAllRef = useRef(labelAll);
+  labelAllRef.current = labelAll;
   const overRef = useRef(overBand);
   overRef.current = overBand;
   const drawOver = () => {
@@ -1618,10 +1623,11 @@ export function Candles({
     if (!a) return;
     const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null } as const;
     const lines = [
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, color: faded(STRUCT.ma100, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dashed, color: faded(STRUCT.ma200, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted, color: faded(STRUCT.ma300, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, color: faded(STRUCT.h4, 0.55) }),
+      // Each says which it is at the right edge, on the price scale, as on TradingView.
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA100", lineWidth: 1, color: faded(STRUCT.ma100, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA200", lineWidth: 1, lineStyle: LineStyle.Dashed, color: faded(STRUCT.ma200, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA300", lineWidth: 1, lineStyle: LineStyle.Dotted, color: faded(STRUCT.ma300, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "4h 200", lineWidth: 2, color: faded(STRUCT.h4, 0.55) }),
     ];
     structSeries.current = { lines };
     drawStructure();
@@ -1836,13 +1842,13 @@ export function Candles({
             lineStyle: style,
             // The line itself is drawn from where the level was posted (below); this keeps its label on the scale.
             lineVisible: false,
-            axisLabelVisible: !l.box && l.fade >= 0.45,
-            title: i || l.fade < 0.65 ? "" : l.title,
+            axisLabelVisible: !l.box && (labelAllRef.current || l.fade >= 0.45),
+            title: i || (!labelAllRef.current && l.fade < 0.65) ? "" : l.title,
           }),
         ),
       );
     }
-  }, [context, epoch]);
+  }, [context, labelAll, epoch]);
 
   /*
    * The levels as lines that start at the bar they were posted in, so a new level reads as new and an old one as

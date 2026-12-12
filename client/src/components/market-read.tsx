@@ -432,3 +432,55 @@ export function MarketRead({
     </div>
   );
 }
+
+/** One market in the scan: its four readings and the three horizons, read every five minutes. */
+function ScanRow({ name, symbol, feed, on, onOpen }: { name: string; symbol: string; feed: Feed; on: boolean; onOpen: () => void }) {
+  const every = 300_000;
+  const m15 = useTerminalCandles(symbol, "15m", feed, every).data?.candles;
+  const h1 = useTerminalCandles(symbol, "1h", feed, every).data?.candles;
+  const h4 = useTerminalCandles(symbol, "4h", feed, every).data?.candles;
+  const d1 = useTerminalCandles(symbol, "1d", feed, every).data?.candles;
+  const reads = useMemo(() => [m15, h1, h4, d1].map((b) => (b ? readTimeframe(b) : null)), [m15, h1, h4, d1]);
+  const hz = horizons(reads[0], reads[1], reads[2], reads[3]);
+  return (
+    <tr onClick={onOpen} className={`cursor-pointer hover:brightness-125 ${on ? "outline outline-1 outline-offset-[-1px] outline-[#F2F3F5]/60" : ""}`} data-testid={`market-scan-${name}`}>
+      <td className="px-2 text-left font-semibold">{name}</td>
+      {reads.map((r, i) => {
+        const ranging = r?.reg === -1;
+        return (
+          <td key={i} className="px-2 text-center" style={{ background: !r || ranging ? mix(NEUTRAL, 0.9) : fill(r.score) }} title={r ? `${kind(r)}${r.marks ? ` ${r.marks}` : ""}` : "Not enough candles yet"}>
+            {r ? `${ranging ? "↔" : readArrow(r.score)} ${signed(r.score)}` : "·"}
+          </td>
+        );
+      })}
+      {[hz?.scalp, hz?.intraday, hz?.swing].map((s, i) => (
+        <td key={`h${i}`} className="px-2 text-center" style={{ background: s == null ? undefined : fill(s) }} title={s == null ? undefined : signed(s)}>
+          {s == null ? "·" : side(s)}
+        </td>
+      ))}
+      <td className="px-2 text-left text-[#C5C8D0]">{hz && hz.turn !== "mixed" ? hz.turn : ""}</td>
+    </tr>
+  );
+}
+
+/** Market Read across the Call Sheet's markets, one line each: where the timeframes agree. A click opens that chart. */
+export function MarketScan({ markets, current, onOpen }: { markets: { name: string; symbol: string; feed: Feed }[]; current: string | null; onOpen: (name: string) => void }) {
+  return (
+    <table className="border-separate border-spacing-px font-mono text-[11px] leading-[20px] text-[#F2F3F5]" style={{ background: "#0E1118" }} data-testid="market-scan">
+      <thead>
+        <tr className="text-[#8A8F9C]" style={{ background: mix(PANEL, 1) }}>
+          {["", "15m", "1h", "4h", "1D", "Scalp", "Intra", "Swing", ""].map((h, i) => (
+            <th key={i} className="px-2 font-normal">
+              {h}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody style={{ background: mix(PANEL, 1) }}>
+        {markets.map((m) => (
+          <ScanRow key={m.name} {...m} on={m.symbol === current} onOpen={() => onOpen(m.name)} />
+        ))}
+      </tbody>
+    </table>
+  );
+}
