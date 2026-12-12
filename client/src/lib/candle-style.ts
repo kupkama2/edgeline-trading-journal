@@ -1,19 +1,19 @@
 /**
  * How the candles are drawn: as they are, Heikin Ashi (each bar averaged with the one before, for trends), or
- * rainbow (the real bars, each coloured by its 14-bar RSI from red when oversold to violet when overbought).
+ * Renko (fixed-size bricks from the closes, time left out; built before the chart so indicators use the bricks).
  */
 import type { UTCTimestamp } from "lightweight-charts";
 
-export type CandleStyle = "normal" | "heikin" | "rainbow";
+export type CandleStyle = "normal" | "heikin" | "renko";
 export const CANDLE_STYLES: readonly [CandleStyle, string][] = [
   ["normal", "Candles"],
   ["heikin", "Heikin Ashi"],
-  ["rainbow", "Rainbow"],
+  ["renko", "Renko"],
 ];
-export const candleStyleOf = (v: unknown): CandleStyle => (v === "heikin" || v === "rainbow" ? v : "normal");
+export const candleStyleOf = (v: unknown): CandleStyle => (v === "heikin" || v === "renko" ? v : "normal");
 
 type K = { t: number; o: number; h: number; l: number; c: number };
-type Bar = { time: UTCTimestamp; open: number; high: number; low: number; close: number; color?: string; wickColor?: string; borderColor?: string };
+type Bar = { time: UTCTimestamp; open: number; high: number; low: number; close: number };
 
 export function heikinAshi<T extends K>(bars: readonly T[]): K[] {
   const out: K[] = [];
@@ -26,45 +26,79 @@ export function heikinAshi<T extends K>(bars: readonly T[]): K[] {
   return out;
 }
 
-/** Wilder's RSI over `n` bars; NaN until there are enough. */
-export function rsi(closes: readonly number[], n = 14): number[] {
-  const out = closes.map(() => NaN);
-  let up = 0;
-  let dn = 0;
-  for (let i = 1; i < closes.length; i++) {
-    const d = closes[i] - closes[i - 1];
-    const u = Math.max(d, 0);
-    const w = Math.max(-d, 0);
-    if (i <= n) {
-      up += u / n;
-      dn += w / n;
-    } else {
-      up = (up * (n - 1) + u) / n;
-      dn = (dn * (n - 1) + w) / n;
+/** Average true range over the last `n` bars. */
+export function atrOf<T extends K>(bars: readonly T[], n = 14): number {
+  const from = Math.max(1, bars.length - n);
+  let sum = 0;
+  let m = 0;
+  for (let i = from; i < bars.length; i++) {
+    const k = bars[i];
+    const pc = bars[i - 1].c;
+    sum += Math.max(k.h - k.l, Math.abs(k.h - pc), Math.abs(k.l - pc));
+    m++;
+  }
+  return m ? sum / m : 0;
+}
+
+/** Rounded to two significant figures, so the brick size reads as a plain number. */
+const nice = (x: number) => {
+  if (!(x > 0)) return 0;
+  const p = 10 ** (Math.floor(Math.log10(x)) - 1);
+  return Math.round(x / p) * p;
+};
+
+/**
+ * Renko bricks from closes: a new brick each time price closes a full brick beyond the last one, two bricks back
+ * to turn. Brick size is the 14-bar ATR unless given. Each brick takes the time of the bar that finished it; when
+ * one bar finishes several, they are a second apart so the chart can draw them side by side.
+ */
+export function renko<T extends K & { v?: number }>(bars: readonly T[], size?: number): (K & { v: number })[] {
+  if (bars.length < 2) return [];
+  const box = size ?? nice(atrOf(bars));
+  if (!(box > 0)) return [];
+  const out: (K & { v: number })[] = [];
+  let top = Math.floor(bars[0].c / box) * box;
+  let bottom = top;
+  let dir = 0;
+  let vol = 0;
+  let lastT = -Infinity;
+  const push = (t: number, o: number, c: number) => {
+    const at = Math.max(t, lastT + 1000);
+    lastT = at;
+    out.push({ t: at, o, h: Math.max(o, c), l: Math.min(o, c), c, v: vol });
+    vol = 0;
+  };
+  for (const k of bars.slice(1)) {
+    vol += k.v ?? 0;
+    for (let guard = 0; guard < 500; guard++) {
+      if (k.c >= top + box && dir >= 0) {
+        push(k.t, top, top + box);
+        bottom = top;
+        top += box;
+        dir = 1;
+      } else if (k.c <= bottom - box && dir <= 0) {
+        push(k.t, bottom, bottom - box);
+        top = bottom;
+        bottom -= box;
+        dir = -1;
+      } else if (dir > 0 && k.c <= bottom - box) {
+        push(k.t, bottom, bottom - box);
+        top = bottom;
+        bottom -= box;
+        dir = -1;
+      } else if (dir < 0 && k.c >= top + box) {
+        push(k.t, top, top + box);
+        bottom = top;
+        top += box;
+        dir = 1;
+      } else break;
     }
-    if (i >= n) out[i] = dn === 0 ? 100 : 100 - 100 / (1 + up / dn);
   }
   return out;
 }
 
-/** RSI 30 or less red, through orange, yellow, green and blue, to violet at 70 or more. */
-export const rainbowColor = (r: number): string => {
-  if (!Number.isFinite(r)) return "#787B86";
-  const f = Math.max(0, Math.min(1, (r - 30) / 40));
-  return `hsl(${Math.round(f * 280)} 85% 55%)`;
-};
-
+/** The bars as the chart draws them; renko bars are already bricks, so they pass through. */
 export function styleCandles<T extends K>(bars: readonly T[], style: CandleStyle): Bar[] {
   const ks = style === "heikin" ? heikinAshi(bars) : bars;
-  const r = style === "rainbow" ? rsi(bars.map((k) => k.c)) : null;
-  return ks.map((k, i) => {
-    const b: Bar = { time: (k.t / 1000) as UTCTimestamp, open: k.o, high: k.h, low: k.l, close: k.c };
-    if (r) {
-      const col = rainbowColor(r[i]);
-      b.color = col;
-      b.wickColor = col;
-      b.borderColor = col;
-    }
-    return b;
-  });
+  return ks.map((k) => ({ time: (k.t / 1000) as UTCTimestamp, open: k.o, high: k.h, low: k.l, close: k.c }));
 }

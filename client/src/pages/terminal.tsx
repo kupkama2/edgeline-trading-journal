@@ -21,7 +21,7 @@ import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
 import { FloatingBar } from "@/components/floating-bar";
-import { CANDLE_STYLES, candleStyleOf, type CandleStyle } from "@/lib/candle-style";
+import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { useFavourites } from "@/lib/favorites";
 import { baseOf, DEFAULT_TFS, foldBars, normTf, readTimeframes, saveTimeframes, sortTfs, tfMs } from "@/lib/timeframes";
 import { readTimeframe } from "@shared/market-read";
@@ -362,6 +362,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
   const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
   const [look, setLookState] = useState<IndicatorLook>(readLook);
+  /* Renko bricks replace the bars on the chart only; the read, ATR and levels stay on the real bars. */
+  const renkoOn = look.candleStyle === "renko";
+  const chartCandles = useMemo(() => (renkoOn ? renko(candles) : candles), [candles, renkoOn]);
   const setLook = (change: Partial<IndicatorLook>) =>
     setLookState((was) => {
       const next = { ...was, ...change };
@@ -959,7 +962,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                             type="button"
                             onClick={() => setLook({ candleStyle: k })}
                             aria-pressed={look.candleStyle === k}
-                            title={k === "rainbow" ? "Coloured by the 14-bar RSI: red oversold, violet overbought" : undefined}
+                            title={k === "renko" ? "Bricks of one 14-bar ATR; indicators follow the bricks" : undefined}
                             className={`rounded px-1.5 py-0.5 text-[11px] ${look.candleStyle === k ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
                             data-testid={`candle-style-${k}`}
                           >
@@ -1150,10 +1153,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   <Candles
                     seriesKey={charted ?? symbol}
                     interval={interval}
-                    candles={candles}
+                    candles={chartCandles}
                     levels={levels}
                     onLevel={onLevel}
-                    loadPage={(before) => fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
+                    loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
                     height={full ? Math.max(320, viewH - 150) : 500 + 110 * flowPanes}
                     entryActions={entryActions}
                     drawingsKey={symbol}

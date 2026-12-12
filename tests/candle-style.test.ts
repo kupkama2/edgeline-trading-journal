@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { heikinAshi, rainbowColor, rsi, styleCandles } from "../client/src/lib/candle-style";
+import { candleStyleOf, heikinAshi, renko, styleCandles } from "../client/src/lib/candle-style";
 import { foldBars, tfMs, baseOf } from "../client/src/lib/timeframes";
 
 const bars = [
@@ -16,15 +16,20 @@ describe("candle style", () => {
     expect(ha[1].h).toBe(14);
     expect(ha[1].l).toBe(10);
   });
-  it("colours rainbow bars by RSI and keeps the prices", () => {
-    const up = Array.from({ length: 20 }, (_, i) => i + 1);
-    expect(rsi(up).at(-1)).toBe(100);
-    expect(rainbowColor(10)).toBe("hsl(0 85% 55%)");
-    expect(rainbowColor(90)).toBe("hsl(280 85% 55%)");
-    const s = styleCandles(bars, "rainbow");
-    expect(s[1].close).toBe(13);
-    expect(s[1].color).toBe("#787B86");
-    expect(styleCandles(bars, "normal")[0].color).toBeUndefined();
+  it("builds renko bricks and needs two bricks to turn", () => {
+    const closes = [100, 111, 125, 118, 104, 95];
+    const ks = closes.map((c, i) => ({ t: i * 60_000, o: c, h: c, l: c, c, v: 1 }));
+    const b = renko(ks, 10);
+    // 110 to 120 up; 125 makes no new brick; down needs 100 (two below 120): 104 no, 95 yes.
+    expect(b.map((k) => [k.o, k.c])).toEqual([
+      [100, 110],
+      [110, 120],
+      [110, 100],
+    ]);
+    expect(b[0].t).toBe(60_000);
+    expect(new Set(b.map((k) => k.t)).size).toBe(b.length);
+    expect(candleStyleOf("rainbow")).toBe("normal");
+    expect(styleCandles(b, "renko")[2].close).toBe(100);
   });
 });
 
