@@ -18,3 +18,14 @@ describe("the tickers in the day's plan", () => {
     expect(planTickers("no trades today, limits 2R")).toEqual([]);
   });
 });
+
+import { parsePlanRead } from "../shared/plan-read";
+describe("the plan's stored reading", () => {
+  it("is used only for the text it was read from", () => {
+    const r = JSON.stringify({ from: "long hype above 31", enter: [{ symbol: "HYPE", side: "long", note: "above 31", levels: [31] }], exit: [], watch: [], general: [] });
+    expect(parsePlanRead(r, "long hype above 31")?.enter[0].levels).toEqual([31]);
+    expect(parsePlanRead(r, "long hype and vvv")).toBeNull();
+    expect(parsePlanRead("not json", "x")).toBeNull();
+    expect(parsePlanRead(null, "x")).toBeNull();
+  });
+});

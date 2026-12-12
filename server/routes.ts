@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import { readPlan } from "./plan-read";
 import { loggableError } from "./errors";
 import type { Server } from "node:http";
 import { accounts, storageFor } from "./storage";
@@ -2075,6 +2076,22 @@ export async function registerRoutes(
     if (!parsed.success)
       return res.status(400).json({ message: "Invalid note", issues: parsed.error.issues });
     res.json(await store(req).upsertDailyNote(day, parsed.data.body));
+  });
+
+  /** The day's plan read into positions to get into, out of, to watch, and general points; kept with the note. */
+  app.post("/api/daily-notes/:day/read", async (req, res) => {
+    const day = req.params.day;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return res.status(400).json({ message: "Day must be yyyy-MM-dd" });
+    if (costly(req, res)) return;
+    const note = (await store(req).listDailyNotes()).find((n) => n.day === day);
+    if (!note) return res.status(404).json({ message: "No note for that day." });
+    try {
+      const read = await readPlan(note.body);
+      await store(req).setDailyNoteParsed(day, note.body, JSON.stringify(read));
+      res.json(read);
+    } catch (err: any) {
+      res.status(502).json({ message: `The plan could not be read: ${String(err?.message ?? err).slice(0, 160)}` });
+    }
   });
 
   /* ------------------------ AI screenshot parsing ----------------------- */

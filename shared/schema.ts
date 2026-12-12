@@ -1035,6 +1035,8 @@ export const dailyNotes = pgTable("daily_notes", {
   day: text("day").notNull().unique(), // yyyy-MM-dd, local trading day
   body: text("body").notNull().default(""),
   updatedAt: text("updated_at").notNull(),
+  /** The plan read into positions to get into, out of, to watch, and general points (JSON of PlanRead). */
+  parsed: text("parsed"),
 });
 
 export const upsertDailyNoteSchema = z.object({

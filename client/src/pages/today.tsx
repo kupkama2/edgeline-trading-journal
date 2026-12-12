@@ -18,6 +18,9 @@ import { edgeScore } from "@shared/edge-score";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
 import { planTickers } from "@shared/plan-tickers";
+import { parsePlanRead, type PlanItem, type PlanRead } from "@shared/plan-read";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import type { PlanFocus } from "@/components/plan-chart";
 
 // The chart library is the heaviest thing on the page: fetched once the page is up, not before it.
 const TodayCalls = lazy(() => import("@/components/call-sheet/today-calls"));
@@ -131,12 +134,48 @@ function Plan({ day }: { day: string }) {
   const { data: trades } = useTrades();
   const known = useMemo(() => new Set((trades ?? []).map((t) => t.symbol.toUpperCase().replace(/[-/]?(USDT|USDC|USD|PERP)$/, ""))), [trades]);
   const tickers = useMemo(() => planTickers(shown, known), [shown, known]);
+  // The plan read by the model into what to get into, out of, watch, and the rest: made when it is saved, kept with the note.
+  const note = notes?.find((n) => n.day === day);
+  const read = parsePlanRead((note as { parsed?: string | null } | undefined)?.parsed, saved);
+  const [reading, setReading] = useState<"idle" | "busy" | "failed">("idle");
+  const [editing, setEditing] = useState(false);
+  const [focus, setFocus] = useState<PlanFocus | null>(null);
+  const readNow = () => {
+    setReading("busy");
+    apiRequest("POST", `/api/daily-notes/${day}/read`)
+      .then(() => queryClient.invalidateQueries({ queryKey: ["/api/daily-notes"] }))
+      .then(() => setReading("idle"))
+      .catch(() => setReading("failed"));
+  };
+  // A plan saved before its reading existed is read once when it is shown.
+  useEffect(() => {
+    if (saved.trim() && !read && reading === "idle" && !dirty && note) readNow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saved, Boolean(read), note?.updatedAt]);
+  // A symbol clicked in the reading opens on the chart below, with the prices the plan gives for it.
+  const open = (x: PlanItem, what: string) => setFocus((f) => ({ symbol: x.symbol, levels: x.levels.map((p) => ({ price: p, title: what })), n: (f?.n ?? 0) + 1 }));
+  const chart = (
+    <Suspense fallback={<p className="py-6 text-center text-[12px] text-muted-foreground">Loading the plan's chart…</p>}>
+      <PlanChart day={day} focus={focus} />
+    </Suspense>
+  );
+  if (read && !editing && !dirty)
+    return (
+      <div className="space-y-1.5">
+        <PlanView read={read} onOpen={open} />
+        <button type="button" onClick={() => setEditing(true)} className="text-[12px] text-muted-foreground hover:text-foreground" data-testid="today-plan-edit">
+          Edit the plan
+        </button>
+        {chart}
+      </div>
+    );
   return (
     <div className="space-y-1.5">
       <Textarea
         value={shown}
         onChange={(e) => setText(e.target.value)}
-        onBlur={() => dirty && save.mutate({ day, body: shown }, { onSuccess: () => setText(null) })}
+        onBlur={() => (dirty ? save.mutate({ day, body: shown }, { onSuccess: () => (setText(null), setEditing(false), readNow()) }) : setEditing(false))}
+        autoFocus={editing}
         placeholder="Bias for the day, what would change it, and your limits. Saved when you click away."
         className="min-h-[7.5rem] resize-y text-sm"
         aria-label="Today's plan"
@@ -154,11 +193,48 @@ function Plan({ day }: { day: string }) {
           ))}
         </div>
       )}
-      <p className="text-[12px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved yet: click away to save." : saved ? "Saved in today's note." : notes ? "Nothing written for today yet." : ""}</p>
+      <p className="text-[12px] text-muted-foreground">{reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : save.isPending ? "Saving…" : dirty ? "Not saved yet: click away to save." : saved ? "Saved in today's note." : notes ? "Nothing written for today yet." : ""}</p>
       {/* The plan's levels live on a chart, never in the text: a price on its own is a number to misread. */}
-      <Suspense fallback={<p className="py-6 text-center text-[12px] text-muted-foreground">Loading the plan's chart…</p>}>
-        <PlanChart day={day} />
-      </Suspense>
+      {chart}
+    </div>
+  );
+}
+
+/** The plan as read: what to get into and out of, what to watch, one line each, then the general points. A symbol opens its chart. */
+function PlanView({ read, onOpen }: { read: PlanRead; onOpen: (x: PlanItem, what: string) => void }) {
+  const row = (key: string, mark: React.ReactNode, x: PlanItem, note: string, what: string) => (
+    <li key={key} className="flex min-w-0 items-baseline gap-2 text-sm">
+      <span className="w-3 shrink-0 text-center text-xs">{mark}</span>
+      <button type="button" onClick={() => onOpen(x, what)} className="w-16 shrink-0 truncate text-left font-semibold text-primary hover:underline" title={`Open ${x.symbol} on the chart`} data-testid={`plan-open-${x.symbol}`}>
+        {x.symbol}
+      </button>
+      <span className="min-w-0 truncate text-muted-foreground">{note}</span>
+    </li>
+  );
+  const group = (title: string, items: React.ReactNode[]) =>
+    items.length > 0 && (
+      <div>
+        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
+        <ul className="mt-0.5 space-y-0.5">{items}</ul>
+      </div>
+    );
+  const empty = !read.enter.length && !read.exit.length && !read.watch.length && !read.general.length;
+  return (
+    <div className="space-y-2.5 rounded-md border border-border bg-secondary/20 p-3" data-testid="today-plan-read">
+      {group(
+        "Get into",
+        read.enter.map((x, i) => row(`e${i}`, <span className={x.side === "long" ? "text-gain" : "text-loss"}>{x.side === "long" ? "▲" : "▼"}</span>, x, [x.side, x.note].filter(Boolean).join(" · "), x.side)),
+      )}
+      {group("Get out of", read.exit.map((x, i) => row(`x${i}`, <span className="text-muted-foreground">✕</span>, x, x.note, "exit")))}
+      {group("Watch", read.watch.map((x, i) => row(`w${i}`, <span className="text-muted-foreground">◦</span>, x, x.note, "watch")))}
+      {read.general.length > 0 && (
+        <ul className="list-disc space-y-0.5 pl-4 text-sm">
+          {read.general.map((g, i) => (
+            <li key={i}>{g}</li>
+          ))}
+        </ul>
+      )}
+      {empty && <p className="text-sm text-muted-foreground">Nothing to sort in this plan.</p>}
     </div>
   );
 }
