@@ -40,6 +40,18 @@ async function binanceGet(userId: number | undefined, path: string, params: Reco
   }
 }
 
+/** Binance's answers kept for a short while: every open chart asks once a minute, and the server's address has been banned before. */
+const kept = new Map<string, { at: number; body: unknown }>();
+async function binanceKept(userId: number | undefined, path: string, params: Record<string, string | number>, ttlMs: number): Promise<unknown> {
+  const key = `${path}|${JSON.stringify(params)}`;
+  const hit = kept.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.body;
+  const body = await binanceGet(userId, path, params);
+  if (kept.size > 500) kept.clear();
+  kept.set(key, { at: Date.now(), body });
+  return body;
+}
+
 /** The screener's name for a market: Hyperliquid's coin, or a Binance pair's base ("1000PEPEUSDT" → "kPEPE"). */
 function coinFor(venue: "binance" | "hyperliquid", symbol: string): string[] {
   if (venue === "hyperliquid") return [symbol];
@@ -74,11 +86,11 @@ export function registerTerminalFlowRoutes(app: Express): void {
         const period = oiPeriodFor(interval);
         out.oiStepMs = PERIOD_MS[period];
         const [oi, fund] = await Promise.all([
-          binanceGet(req.userId, "/futures/data/openInterestHist", { symbol, period, limit: 500 }).catch((e) => {
+          binanceKept(req.userId, "/futures/data/openInterestHist", { symbol, period, limit: 500 }, 50_000).catch((e) => {
             out.notes.push(`OI: ${String(e?.message ?? e)}`);
             return [];
           }),
-          binanceGet(req.userId, "/fapi/v1/fundingRate", { symbol, limit: 200 }).catch((e) => {
+          binanceKept(req.userId, "/fapi/v1/fundingRate", { symbol, limit: 200 }, 900_000).catch((e) => {
             out.notes.push(`Funding: ${String(e?.message ?? e)}`);
             return [];
           }),

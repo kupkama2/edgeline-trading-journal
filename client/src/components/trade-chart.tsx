@@ -35,7 +35,7 @@ import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
-import { cvd, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
+import { barDelta, cvd, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
 import { sessionVwap, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
@@ -1787,6 +1787,7 @@ export function Candles({
   const cvdOn = !!flow?.cvd;
   const flowSeries = useRef<{ oiLine?: ISeriesApi<"Line">; oiDelta?: ISeriesApi<"Histogram">; cvdLine?: ISeriesApi<"Line">; liqL?: ISeriesApi<"Histogram">; liqS?: ISeriesApi<"Histogram"> } | null>(null);
   const liqShade = useRef<ZoneShade | null>(null);
+  const flowDrawn = useRef<{ series: unknown; shape: string; data: unknown; liqs: unknown; cvdBefore: number }>({ series: null, shape: "", data: null, liqs: null, cvdBefore: NaN });
   const drawFlow = () => {
     const a = api.current;
     const f = flowRef.current;
@@ -1800,21 +1801,42 @@ export function Candles({
     if (!a || !s || !f) return;
     const drawn = bars();
     const barMs = barMsOf(interval);
-    if (s.oiLine && s.oiDelta) {
+    // The live tape changes the last bar several times a second: the same bars are not worked out and set again,
+    // only the forming bar's CVD moves; open interest and liquidations are redrawn when they themselves change.
+    const shape = `${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
+    const was = flowDrawn.current;
+    const sameSeries = was.series === s;
+    if (s.oiLine && s.oiDelta && !(sameSeries && was.shape === shape && was.data === f.data)) {
       const ob = f.data ? oiOnBars(drawn, barMs, f.data.oi) : [];
       const col = (st: OiState) => (st === "longs-open" ? a.colors.up : st === "shorts-open" ? a.colors.down : st === "shorts-close" ? faded(a.colors.up, 0.35) : st === "longs-close" ? faded(a.colors.down, 0.35) : "rgba(0,0,0,0)");
       s.oiLine.setData(ob.map((b) => ({ time: time(b.t), value: b.usd })));
       s.oiDelta.setData(ob.map((b) => ({ time: time(b.t), value: b.change, color: col(b.state) })));
     }
     if (s.cvdLine) {
-      const c = cvd(drawn);
-      s.cvdLine.setData(drawn.map((k, i) => ({ time: time(k.t), value: c[i] })).filter((p) => Number.isFinite(p.value)));
+      const last = drawn[drawn.length - 1];
+      if (sameSeries && was.shape === shape && last && Number.isFinite(was.cvdBefore)) {
+        const own = barDelta([last])[0];
+        const d = Number.isFinite(own) ? own : 0;
+        s.cvdLine.update({ time: time(last.t), value: was.cvdBefore + d });
+      } else {
+        const c = cvd(drawn);
+        s.cvdLine.setData(drawn.map((k, i) => ({ time: time(k.t), value: c[i] })).filter((p) => Number.isFinite(p.value)));
+        // The sum before the forming bar, so a tick only adds that bar's own delta.
+        was.cvdBefore = drawn.length >= 2 ? c[drawn.length - 2] : NaN;
+        if (drawn.length >= 2 && !Number.isFinite(was.cvdBefore) && Number.isFinite(c[drawn.length - 1])) was.cvdBefore = 0;
+      }
     }
-    if (s.liqL && s.liqS) {
-      const lb = liqOnBars(drawn, barMs, f.liqs);
+    if (s.liqL && s.liqS && !(sameSeries && was.shape === shape && was.liqs === f.liqs)) {
+      // Only bars the chart has: a liquidation in a bar not drawn yet waits for that bar.
+      const have = new Set(drawn.map((k) => k.t));
+      const lb = liqOnBars(drawn, barMs, f.liqs).filter((b) => have.has(b.t));
       s.liqL.setData(lb.filter((b) => b.longs > 0).map((b) => ({ time: time(b.t), value: -b.longs, color: faded(a.colors.down, 0.85) })));
       s.liqS.setData(lb.filter((b) => b.shorts > 0).map((b) => ({ time: time(b.t), value: b.shorts, color: faded(a.colors.up, 0.85) })));
     }
+    was.series = s;
+    was.shape = shape;
+    was.data = f.data;
+    was.liqs = f.liqs;
   };
   useEffect(() => {
     const a = api.current;
