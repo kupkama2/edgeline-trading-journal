@@ -1202,6 +1202,7 @@ export function Candles({
   vwap,
   vwapFrom = "day",
   candleStyle = "normal",
+  indicatorsMenu,
   snapRef,
   flow,
 }: {
@@ -1275,6 +1276,8 @@ export function Candles({
   vwapFrom?: VwapFrom;
   /** Candles as they are, Heikin Ashi, or coloured by RSI. */
   candleStyle?: CandleStyle;
+  /** The right-click menu's "Hide indicators": whether they are hidden, and the switch. */
+  indicatorsMenu?: { hidden: boolean; toggle: () => void };
   /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
   snapRef?: { current: null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null }) };
   /**
@@ -1291,7 +1294,7 @@ export function Candles({
   const copyPrice = (price: number) => {
     const text = price.toFixed(digitsFor(price));
     const said = () =>
-      toast({ title: `Copied ${text}`, description: "Right-click the chart at any level." });
+      toast({ title: `Copied ${text}`, });
     /*
      * The async clipboard needs a secure context, which a LAN address is not.
      * The old execCommand path still works there, and silently copying
@@ -2634,6 +2637,35 @@ export function Candles({
     const y = a.chart.panes()[0]?.getHeight() ?? 0;
     setFreeScale((was) => (was && was.x === x && was.y === y ? was : { x, y }));
   };
+  /* The right-click menu, and what it switches. */
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", key);
+    };
+  }, [menu]);
+  const [drawingsShown, setDrawingsShown] = useState(true);
+  useEffect(() => {
+    if (!drawings) return;
+    setDrawingsShown(drawings.drawingsVisible());
+    return drawings.on("visibility", (v: boolean) => setDrawingsShown(v));
+  }, [drawings]);
+  /** Back to the opening view: the price scale automatic, the last 200 bars with a little room on the right. */
+  const resetView = () => {
+    const a = api.current;
+    if (!a) return;
+    a.series.priceScale().setAutoScale(true);
+    setFreeScale(null);
+    const n = bars().length;
+    if (n > 0) a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 200), to: n + 5 });
+    askThin();
+  };
   const autoScale = () => {
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
@@ -2913,13 +2945,42 @@ export function Candles({
           const a = api.current;
           const host = hostRef.current;
           if (!a || !host) return;
-          const y = e.clientY - host.getBoundingClientRect().top;
-          const price = a.series.coordinateToPrice(y);
-          if (price == null || !isFinite(price as number)) return;
+          const r = host.getBoundingClientRect();
+          const price = a.series.coordinateToPrice(e.clientY - r.top);
           e.preventDefault();
-          copyPrice(Number(price));
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null });
         }}
       />
+      {menu && (
+        <div
+          className="absolute z-30 min-w-[170px] rounded-md border border-border bg-popover py-1 text-[12px] shadow-lg"
+          style={{ left: Math.min(menu.x, (hostRef.current?.clientWidth ?? 9999) - 180), top: Math.min(menu.y, (hostRef.current?.clientHeight ?? 9999) - 130) }}
+          onPointerDown={(e) => e.stopPropagation()}
+          data-testid="chart-menu"
+        >
+          {(
+            [
+              menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
+              drawings && ["drawings", drawingsShown ? "Hide drawings" : "Show drawings", () => drawings.setDrawingsVisible(!drawingsShown)],
+              indicatorsMenu && ["indicators", indicatorsMenu.hidden ? "Show indicators" : "Hide indicators", indicatorsMenu.toggle],
+              ["reset", "Reset view", resetView],
+            ].filter(Boolean) as [string, string, () => void][]
+          ).map(([k, label, run]) => (
+            <button
+              key={k}
+              type="button"
+              className="block w-full px-3 py-1 text-left hover:bg-secondary"
+              onClick={() => {
+                run();
+                setMenu(null);
+              }}
+              data-testid={`chart-menu-${k}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {freeScale && (
         <button
           type="button"

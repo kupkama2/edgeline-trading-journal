@@ -340,6 +340,17 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const [ind, setInd] = useState<Indicators>(readIndicators);
   const onCount = (Object.keys(ind) as (keyof Indicators)[]).filter((k) => ind[k]).length;
   const isDefault = (Object.keys(DEFAULT_INDICATORS) as (keyof Indicators)[]).every((k) => ind[k] === DEFAULT_INDICATORS[k]);
+  // "Hide indicators" from the chart's right-click menu: everything off for now, as it was when shown again. Not saved.
+  const [indStash, setIndStash] = useState<Indicators | null>(null);
+  const toggleIndicators = () => {
+    if (indStash) {
+      setInd(indStash);
+      setIndStash(null);
+    } else {
+      setIndStash(ind);
+      setInd(Object.fromEntries(Object.keys(ind).map((k) => [k, false])) as unknown as Indicators);
+    }
+  };
   const flip = (k: keyof Indicators) =>
     setInd((was) => {
       const next = { ...was, [k]: !was[k] };
@@ -1162,6 +1173,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     vwap={ind.vwap}
                     vwapFrom={look.vwapFrom}
                     candleStyle={look.candleStyle}
+                    indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
                     snapRef={snapRef}
                     flow={flow}
                   />
