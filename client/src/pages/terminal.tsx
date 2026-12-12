@@ -16,7 +16,7 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, Crosshair, ExternalLink, Loader2, Settings2, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel } from "@/components/coach-chart";
 import { usePrefs } from "@/lib/prefs";
@@ -68,19 +68,36 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Slider } from "@/components/ui/slider";
 import { PINNED_TICKERS, type ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
-import { IND_KEY, LOOK_KEY, readIndicators, type Indicators } from "@/lib/chart-setup";
+import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, SETUP_VERSION, markSizeOf, readIndicators, type Indicators } from "@/lib/chart-setup";
 
 /** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
 const FUTURES = ["ES", "NQ", "YM"];
+
+/** Every indicator in the list, with what it shows. */
+const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
+  ["band", "Band", "Trend band: EMA 13, 25, 32"],
+  ["vol", "Volume", "Volume under the candles"],
+  ["ma", "Structure MAs", "100, 200, 300 and the 4h 200"],
+  ["vp", "Volume profile", "Volume profile of what is on screen"],
+  ["lvl", "Daily levels", "Opens and yesterday's value area"],
+  ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
+  ["atr", "ATR", "How far price normally travels today"],
+  ["read", "Market Read", "Direction and strength per timeframe"],
+  ["squeeze", "Compression", "The 100, 200 and 300 averages together and flat"],
+  ["oi", "Open interest", "In a pane under the chart; its bars say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way"],
+  ["cvd", "CVD", "In a pane under the chart: cumulative volume delta (Binance only) with liquidations as they happen"],
+  ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
+  ["liqest", "Liquidation estimate", "Where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
+];
 
 /** How the indicators are drawn, kept in this browser per account. */
 type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean };
 const readLook = (): IndicatorLook => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
-    return { markSize: v.markSize >= 0 && v.markSize <= 2 ? v.markSize : 1, readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true };
+    return { markSize: markSizeOf(v), readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true };
   } catch {
-    return { markSize: 1, readHidden: [], readAlerts: false, labelAll: false };
+    return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -273,11 +290,13 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     [coach.tickers, chartOnly, rules, hlNames],
   );
   const [ind, setInd] = useState<Indicators>(readIndicators);
+  const onCount = (Object.keys(ind) as (keyof Indicators)[]).filter((k) => ind[k]).length;
+  const isDefault = (Object.keys(DEFAULT_INDICATORS) as (keyof Indicators)[]).every((k) => ind[k] === DEFAULT_INDICATORS[k]);
   const flip = (k: keyof Indicators) =>
     setInd((was) => {
       const next = { ...was, [k]: !was[k] };
       try {
-        localStorage.setItem(IND_KEY(), JSON.stringify(next));
+        localStorage.setItem(IND_KEY(), JSON.stringify({ ...next, v: SETUP_VERSION }));
       } catch {
         /* not kept */
       }
@@ -301,12 +320,22 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     setLookState((was) => {
       const next = { ...was, ...change };
       try {
-        localStorage.setItem(LOOK_KEY(), JSON.stringify(next));
+        localStorage.setItem(LOOK_KEY(), JSON.stringify({ ...next, v: SETUP_VERSION }));
       } catch {
         /* not kept */
       }
       return next;
     });
+  /** Back to the default setup: the default indicators, the band's marks off. */
+  const toDefault = () => {
+    setInd({ ...DEFAULT_INDICATORS });
+    try {
+      localStorage.setItem(IND_KEY(), JSON.stringify({ ...DEFAULT_INDICATORS, v: SETUP_VERSION }));
+    } catch {
+      /* not kept */
+    }
+    setLook({ markSize: DEFAULT_MARK_SIZE });
+  };
   // Bumped to put the Market Read table back in its corner.
   const [readHome, setReadHome] = useState(0);
   // What a Market Read row rests on, drawn while the mouse is on that row.
@@ -722,42 +751,34 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 ))}
               </div>
               <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Indicators" data-testid="terminal-indicators">
-                {(
-                  [
-                    ["band", "Band", "Trend band: EMA 13, 25, 32"],
-                    ["atr", "ATR", "How far price normally travels today"],
-                    ["read", "Read", "Market Read: direction and strength per timeframe"],
-                    ["squeeze", "Comp", "Haven compression: the 100, 200 and 300 averages together and flat"],
-                    ["vol", "Vol", "Volume under the candles"],
-                    ["ma", "MA", "Structure MAs: 100, 200, 300 and the 4h 200"],
-                    ["vp", "VP", "Volume profile of what is on screen"],
-                    ["lvl", "Daily", "Daily levels: opens and yesterday's value area"],
-                    ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
-                    ["oi", "OI", "Open interest; the bars under it say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way (crowded)"],
-                    ["cvd", "CVD", "Cumulative volume delta (Binance only) with liquidations as they happen, from when the chart opened"],
-                    ["liqmap", "Liq map", "Real: where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
-                    ["liqest", "Liq est.", "Estimate: where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
-                  ] as const
-                ).map(([k, label, title]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => flip(k)}
-                    aria-pressed={ind[k]}
-                    title={title}
-                    className={`rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${ind[k] ? "bg-secondary text-foreground" : "text-muted-foreground/60 hover:text-foreground"}`}
-                    data-testid={`terminal-indicator-${k}`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  onClick={toDefault}
+                  aria-pressed={isDefault}
+                  title="The default setup: band, volume, MAs, volume profile, daily levels, VWAP, ATR and the Market Read"
+                  className={`rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${isDefault ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                  data-testid="terminal-indicators-default"
+                >
+                  Default
+                </button>
                 <Popover>
                   <PopoverTrigger asChild>
-                    <button type="button" title="Indicator settings" aria-label="Indicator settings" className="rounded px-1 py-1 text-muted-foreground/60 transition-colors hover:text-foreground" data-testid="terminal-indicator-settings">
-                      <Settings2 className="h-3.5 w-3.5" />
+                    <button type="button" className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="Every indicator, and how they are drawn" data-testid="terminal-indicator-settings">
+                      Indicators <span className="tabular-nums text-muted-foreground/70">{onCount}</span>
+                      <ChevronDown className="h-3 w-3" />
                     </button>
                   </PopoverTrigger>
-                  <PopoverContent align="start" className="w-64 space-y-3 p-3 text-[12px]">
+                  <PopoverContent align="start" className="max-h-[70vh] w-72 space-y-3 overflow-y-auto p-3 text-[12px]">
+                    <div>
+                      {INDICATORS.map(([k, label, title]) => (
+                        <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground" title={title}>
+                          <input type="checkbox" checked={ind[k]} onChange={() => flip(k)} data-testid={`terminal-indicator-${k}`} />
+                          <span className={ind[k] ? "text-foreground" : ""}>{label}</span>
+                          {DEFAULT_INDICATORS[k] && <span className="ml-auto text-[11px] text-muted-foreground/60">default</span>}
+                        </label>
+                      ))}
+                    </div>
+                    <div className="space-y-3 border-t border-border/60 pt-3">
                     <div>
                       <div className="mb-1.5 flex justify-between">
                         <span className="font-medium">Band marks</span>
@@ -806,54 +827,59 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                         Table back to its corner
                       </button>
                     </div>
+                    </div>
                   </PopoverContent>
                 </Popover>
               </div>
               {coach.all.length > 0 && (
-                <div className="ml-2 flex min-w-0 items-center gap-0.5" role="group" aria-label="Coach levels" data-testid="terminal-coaches">
-                  <div className="flex max-w-[360px] items-center gap-0.5 overflow-x-auto">
-                    {coach.coaches.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => coach.toggle(c.id)}
-                        aria-pressed={c.on}
-                        title={c.name}
-                        className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${c.on ? "bg-secondary text-foreground" : "text-muted-foreground/60 hover:text-foreground"}`}
-                        data-testid={`terminal-coach-${c.id}`}
-                      >
-                        <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color, opacity: c.on ? 1 : 0.35 }} />
-                        {c.short}
-                      </button>
-                    ))}
-                  </div>
-                  {/* Every coach, on or off and in what order: the row beside it shows only those with levels on this market. */}
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <button type="button" className="shrink-0 rounded px-1.5 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="All coaches: which show, and in what order" data-testid="terminal-coach-picker">
-                        Coaches {coach.all.filter((c) => c.on).length}/{coach.all.length}
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent align="start" className="max-h-[420px] w-72 overflow-y-auto p-1.5 text-[12px]">
-                      {coach.all.map((c, i) => (
-                        <div key={c.id} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-secondary/60" data-testid={`coach-row-${c.id}`}>
-                          <input type="checkbox" checked={c.on} onChange={() => coach.toggle(c.id)} aria-label={`Show ${c.name}`} data-testid={`check-coach-${c.id}`} />
-                          <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: c.color }} />
-                          <span className={`min-w-0 flex-1 truncate ${c.here ? "text-foreground" : "text-muted-foreground"}`} title={c.here ? `${c.name} · ${c.group}` : `${c.name} · ${c.group} · nothing on this market`}>
-                            {c.name}
-                          </span>
-                          <span className="shrink-0 text-[11px] text-muted-foreground/70">{c.group}</span>
-                          <button type="button" disabled={i === 0} onClick={() => coach.move(c.id, -1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} up`} data-testid={`coach-up-${c.id}`}>
-                            ▲
-                          </button>
-                          <button type="button" disabled={i === coach.all.length - 1} onClick={() => coach.move(c.id, 1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} down`} data-testid={`coach-down-${c.id}`}>
-                            ▼
-                          </button>
-                        </div>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" className="ml-2 flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="Whose levels are on the chart" data-testid="terminal-coach-picker">
+                      <span className="flex items-center gap-0.5">
+                        {coach.all
+                          .filter((c) => c.on && c.here)
+                          .slice(0, 6)
+                          .map((c) => (
+                            <span key={c.id} className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color }} />
+                          ))}
+                      </span>
+                      Coaches <span className="tabular-nums text-muted-foreground/70">{coach.all.filter((c) => c.on).length}/{coach.all.length}</span>
+                      <ChevronDown className="h-3 w-3" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="max-h-[70vh] w-72 overflow-y-auto p-1.5 text-[12px]" data-testid="terminal-coaches">
+                    <div className="flex flex-wrap gap-1 border-b border-border/60 px-1 pb-1.5">
+                      {(
+                        [
+                          ["All", coach.all.map((c) => c.id)],
+                          ["On this market", coach.all.filter((c) => c.here).map((c) => c.id)],
+                          ...Array.from(new Set(coach.all.map((c) => c.group).filter(Boolean))).map((g) => [g, coach.all.filter((c) => c.group === g).map((c) => c.id)] as [string, string[]]),
+                          ["None", []],
+                        ] as [string, string[]][]
+                      ).map(([label, ids]) => (
+                        <button key={label} type="button" onClick={() => coach.only(ids)} className="rounded border border-border px-1.5 py-0.5 text-[11px] text-sky-400 hover:bg-secondary" data-testid={`coach-set-${label.toLowerCase().replace(/\s+/g, "-")}`}>
+                          {label}
+                        </button>
                       ))}
-                    </PopoverContent>
-                  </Popover>
-                </div>
+                    </div>
+                    {coach.all.map((c, i) => (
+                      <div key={c.id} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-secondary/60" data-testid={`coach-row-${c.id}`}>
+                        <input type="checkbox" checked={c.on} onChange={() => coach.toggle(c.id)} aria-label={`Show ${c.name}`} data-testid={`check-coach-${c.id}`} />
+                        <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: c.color }} />
+                        <span className={`min-w-0 flex-1 truncate ${c.here ? "text-foreground" : "text-muted-foreground"}`} title={c.here ? `${c.name} · ${c.group}` : `${c.name} · ${c.group} · nothing on this market`}>
+                          {c.name}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-muted-foreground/70">{c.group}</span>
+                        <button type="button" disabled={i === 0} onClick={() => coach.move(c.id, -1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} up`} data-testid={`coach-up-${c.id}`}>
+                          ▲
+                        </button>
+                        <button type="button" disabled={i === coach.all.length - 1} onClick={() => coach.move(c.id, 1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} down`} data-testid={`coach-down-${c.id}`}>
+                          ▼
+                        </button>
+                      </div>
+                    ))}
+                  </PopoverContent>
+                </Popover>
               )}
               {live && (
                 <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">

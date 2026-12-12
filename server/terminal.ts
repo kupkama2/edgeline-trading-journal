@@ -129,6 +129,47 @@ const store = (req: Request) => {
 };
 
 const INTERVALS: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
+
+/*
+ * The latest bars of a market, kept for every chart that asks. The Terminal,
+ * its Market Read, the Call Sheet's charts and a second tab all ask for the
+ * same windows; each used to be a fresh read of 600 bars from the venue, and
+ * together they queued behind each other in the venue's rate limit. Now one
+ * read is shared while it is fresh, a read already on its way is joined, and
+ * a stale window is brought up to date with only the bars since its last.
+ */
+type Bar = { t: number; o: number; h: number; l: number; c: number; v?: number; [k: string]: unknown };
+const FRESH_MS: Record<Interval, number> = { "1m": 4_000, "5m": 8_000, "15m": 10_000, "1h": 30_000, "4h": 60_000, "1d": 120_000 };
+const latest = new Map<string, { at: number; bars: Bar[]; pending?: Promise<Bar[]> }>();
+export async function latestBars(key: string, interval: Interval, read: (from: number, to: number) => Promise<Bar[]>, step: number): Promise<Bar[]> {
+  const had = latest.get(key);
+  const now = Date.now();
+  if (had?.pending) return had.pending;
+  if (had && now - had.at < FRESH_MS[interval]) return had.bars;
+  const pending = (async () => {
+    // Up to date from the last kept bar (it may still have been forming), else the whole window.
+    const tail = had?.bars.length ? had.bars[had.bars.length - 1].t : null;
+    const fresh = tail != null && now - tail < step * 500 ? await read(tail, now) : null;
+    let bars: Bar[];
+    if (fresh && had) {
+      const byT = new Map(had.bars.map((k) => [k.t, k]));
+      for (const k of fresh) byT.set(k.t, k);
+      bars = Array.from(byT.values()).sort((a, b) => a.t - b.t).slice(-600);
+    } else bars = await read(now - step * 600, now);
+    if (latest.size > 300) latest.clear();
+    latest.set(key, { at: Date.now(), bars });
+    return bars;
+  })();
+  latest.set(key, { at: had?.at ?? 0, bars: had?.bars ?? [], pending });
+  try {
+    return await pending;
+  } catch (err) {
+    // A failed read leaves what was kept, to be tried again by the next ask.
+    if (had) latest.set(key, had);
+    else latest.delete(key);
+    throw err;
+  }
+}
 const BAR_MS: Record<Interval, number> = {
   "1m": 60_000,
   "5m": 5 * 60_000,
@@ -1099,13 +1140,11 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
       const before = Number(req.query.before);
       const to = Number.isFinite(before) && before > 0 ? before : Date.now();
       const from = to - BAR_MS[interval] * 600;
-      if (hl) {
-        // Chart only: the perps, and the builder books' stocks, indices and metals, as the venue prices them.
-        if (!/^[A-Za-z0-9:_-]{1,40}$/.test(symbol)) throw httpError(400, "Which symbol?");
-        const read = await readHlCandles(symbol, interval, from, to, 1200);
-        return res.json({ pair: symbol, interval, candles: read.candles });
-      }
-      const candles = await fetchCandles({ symbol, market: "futures" }, interval, from, to, 1200);
+      if (hl && !/^[A-Za-z0-9:_-]{1,40}$/.test(symbol)) throw httpError(400, "Which symbol?");
+      // Chart only on Hyperliquid: the perps, and the builder books' stocks, indices and metals, as the venue prices them.
+      const read = async (a: number, b: number): Promise<Bar[]> => (hl ? (await readHlCandles(symbol, interval, a, b, 1200)).candles : await fetchCandles({ symbol, market: "futures" }, interval, a, b, 1200)) as Bar[];
+      // An older page is read as asked; the latest window is shared (above).
+      const candles = Number.isFinite(before) && before > 0 ? await read(from, to) : await latestBars(`${hl ? "hl" : "bn"}|${symbol}|${interval}`, interval, read, BAR_MS[interval]);
       res.json({ pair: symbol, interval, candles });
     }),
   );

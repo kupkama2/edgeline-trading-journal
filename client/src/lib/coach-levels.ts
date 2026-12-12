@@ -5,7 +5,7 @@
  * its weight): the terminal has its own tape. An account without the Call
  * Sheet gets no levels and no switches, and nothing else changes for it.
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isInferred, withOwn } from "@shared/call-sheet-trades";
 import { coachName, coachShort, isHidden, isUntracked, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
@@ -66,6 +66,8 @@ export interface CoachLevels {
   /** What the coaches on the chart drew on their own charts of this market. */
   drawings: ChartDrawing[];
   toggle: (id: string) => void;
+  /** Exactly these coaches on, every other off. */
+  only: (ids: string[]) => void;
 }
 
 /** The price in steps of a fifth of a percent: the fading follows the price without redrawing on every tick. */
@@ -88,6 +90,17 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     });
   }, []);
   const [order, setOrder] = useState<string[]>(readOrder);
+  const everyoneRef = useRef<string[]>([]);
+  const showOnly = useCallback((ids: string[]) => {
+    const keep = new Set(ids);
+    const next = new Set(everyoneRef.current.filter((id) => !keep.has(id)));
+    setOff(next);
+    try {
+      localStorage.setItem(OFF_KEY(), JSON.stringify(Array.from(next)));
+    } catch {
+      /* not kept */
+    }
+  }, []);
   const ctx = useMemo<CallCtx | null>(() => {
     const d = sheet.data;
     if (!d?.calls?.length) return null;
@@ -106,6 +119,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   const near = coarse(last);
   // Every coach, for the picker: the owner's order, then the sheet's.
   const everyone = useMemo(() => (ctx ? inOrder(Object.keys(ctx.sources).filter((id) => !isHidden(ctx, id)).map((id) => ({ id })), order).map((c) => c.id) : []), [ctx, order]);
+  everyoneRef.current = everyone;
   const move = useCallback(
     (id: string, by: -1 | 1) => {
       const i = everyone.indexOf(id);
@@ -124,7 +138,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   );
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], all: [], move, levels: [], said: [], marks: [], tickers, drawings: [], toggle };
+    if (!ctx || !symbol) return { coaches: [], all: [], move, levels: [], said: [], marks: [], tickers, drawings: [], toggle, only: showOnly };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -161,6 +175,6 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             return [...line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")), ...line(t.stop, "stop", "#ef4444", true), ...line(t.target, "target", "#22c55e", true)];
           });
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
-    return { coaches, all: everyCoach, move, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle };
-  }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move]);
+    return { coaches, all: everyCoach, move, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
+  }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, showOnly]);
 }

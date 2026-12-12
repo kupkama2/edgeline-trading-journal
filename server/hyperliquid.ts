@@ -110,7 +110,8 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  */
 export type Lane = "now" | "background";
 const LIMIT = Number(process.env.HL_WEIGHT_PER_MIN ?? "1100");
-const BACKGROUND_SHARE = 0.7;
+// Half the minute at most: a chart someone has open never queues behind a scan.
+const BACKGROUND_SHARE = Number(process.env.HL_BACKGROUND_SHARE ?? "0.5");
 const BACKOFF_MS = Number(process.env.HL_BACKOFF_MS ?? "30000");
 const RETRY_WAITS = (process.env.HL_RETRY_WAITS ?? "2000,6000").split(",").map(Number);
 const LIGHT = new Set(["clearinghouseState", "spotClearinghouseState", "allMids", "l2Book", "orderStatus", "exchangeStatus"]);
