@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
+import { CHART_BOX_COLOR, LEVEL_KIND_COLOR } from "@shared/terminal-levels";
 import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelSort } from "@shared/call-sheet-desk";
 import { livePnl, tradeLead } from "@shared/call-sheet-trades";
 import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
@@ -162,9 +163,9 @@ export function triggerLevel(t: CoachTrade): ChartLevel | null {
 const outColor = (status?: string): string => (status === "held" ? biasColor("bull") : status === "broke" ? biasColor("bear") : "#f59e0b");
 
 /** A coach's levels by kind: the boxes they trade from in the level orange, value-area levels, higher-timeframe levels, and the rest quiet. */
-const SORT_COLOR: Record<LevelSort, string> = { box: LEVEL, profile: "#38bdf8", big: "#eab308", other: "#94a3b8" };
+const SORT_COLOR: Record<LevelSort, string> = LEVEL_KIND_COLOR;
 /** A box the coach drew on his chart (`chartBox`, two prices): filled magenta as on the owner's TradingView. */
-const CHART_BOX = "#e040fb";
+const CHART_BOX = CHART_BOX_COLOR;
 const isChartBox = (l: BoardLevel): boolean => l.chartBox === true && typeof l.priceHigh === "number" && l.priceHigh !== l.price;
 
 /**

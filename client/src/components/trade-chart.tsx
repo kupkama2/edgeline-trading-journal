@@ -28,6 +28,57 @@ import { eventsInBar, levelsAt, replayEvents, type ReplayEvent } from "@shared/r
 import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
+import type { ContextLevel } from "@shared/terminal-levels";
+
+/** A #rrggbb colour at an opacity; anything else is left as it is. */
+const faded = (color: string, a: number): string => {
+  const m = a < 1 ? /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color) : null;
+  return m ? `rgba(${parseInt(m[1], 16)}, ${parseInt(m[2], 16)}, ${parseInt(m[3], 16)}, ${a})` : color;
+};
+
+/**
+ * Zones shaded behind the candles, edge to edge: a coach's box or range.
+ * A series primitive rather than an element laid over the chart, so the
+ * shading moves with the price scale in the same frame as the bars.
+ */
+class ZoneShade {
+  private zones: { lo: number; hi: number; color: string }[] = [];
+  private series: ISeriesApi<"Candlestick"> | null = null;
+  private redraw: (() => void) | null = null;
+  attached(p: { series: unknown; requestUpdate: () => void }) {
+    this.series = p.series as ISeriesApi<"Candlestick">;
+    this.redraw = p.requestUpdate;
+  }
+  detached() {
+    this.series = null;
+    this.redraw = null;
+  }
+  set(zones: { lo: number; hi: number; color: string }[]) {
+    this.zones = zones;
+    this.redraw?.();
+  }
+  paneViews() {
+    return [
+      {
+        zOrder: () => "bottom" as const,
+        renderer: () => ({
+          draw: (target: any) =>
+            target.useBitmapCoordinateSpace(({ context, bitmapSize, verticalPixelRatio }: { context: CanvasRenderingContext2D; bitmapSize: { width: number }; verticalPixelRatio: number }) => {
+              const s = this.series;
+              if (!s) return;
+              for (const z of this.zones) {
+                const a = s.priceToCoordinate(z.hi);
+                const b = s.priceToCoordinate(z.lo);
+                if (a == null || b == null) continue;
+                context.fillStyle = z.color;
+                context.fillRect(0, Math.round(a * verticalPixelRatio), bitmapSize.width, Math.max(1, Math.round((b - a) * verticalPixelRatio)));
+              }
+            }),
+        }),
+      },
+    ];
+  }
+}
 
 export type { LevelDraft, LevelField } from "@/components/chart-levels";
 
@@ -577,6 +628,7 @@ export function Candles({
   events,
   fills,
   drawingsKey,
+  context,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -608,6 +660,8 @@ export function Candles({
   fills?: { kind: "add" | "partial"; time: number; size: number; pct?: number | null }[];
   /** Turns on the drawing tools, with the drawings kept under this key (the symbol). */
   drawingsKey?: string;
+  /** Lines and zones behind the trade's own: the coaches' levels. Never dragged, and never part of the vertical range. */
+  context?: ContextLevel[];
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -663,6 +717,8 @@ export function Candles({
     series: ISeriesApi<"Candlestick">;
     markers: ISeriesMarkersPluginApi<Time>;
     lines: IPriceLine[];
+    contextLines: IPriceLine[];
+    zones: ZoneShade;
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
@@ -818,11 +874,15 @@ export function Candles({
         : "";
     });
 
+    const zones = new ZoneShade();
+    series.attachPrimitive(zones as any);
     api.current = {
       chart,
       series,
       markers: createSeriesMarkers(series, []),
       lines: [],
+      contextLines: [],
+      zones,
       colors,
       shape: "",
     };
@@ -866,6 +926,40 @@ export function Candles({
       }),
     );
   }, [levels, epoch]);
+
+  /*
+   * The coaches' levels, under the trade's own lines. Each is its own line
+   * at its exact price; the far ones fade and the faintest lose their label,
+   * so a crowded day stays readable around the price. A zone is shaded
+   * between its two prices, and both of its edges are drawn.
+   */
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const { series } = a;
+    for (const line of a.contextLines) series.removePriceLine(line);
+    a.contextLines = [];
+    const shade: { lo: number; hi: number; color: string }[] = [];
+    for (const l of context ?? []) {
+      const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
+      const edges = l.priceHigh != null ? [l.price, l.priceHigh] : [l.price];
+      edges.forEach((price, i) =>
+        a.contextLines.push(
+          series.createPriceLine({
+            price,
+            color: faded(l.color, l.fade * (l.box ? 0.5 : 0.85)),
+            lineWidth: 1,
+            lineStyle: style,
+            lineVisible: true,
+            axisLabelVisible: !l.box && l.fade >= 0.45,
+            title: i || l.fade < 0.65 ? "" : l.title,
+          }),
+        ),
+      );
+      if (l.zone && l.priceHigh != null) shade.push({ lo: Math.min(l.price, l.priceHigh), hi: Math.max(l.price, l.priceHigh), color: faded(l.color, (l.box ? 0.22 : 0.1) * l.fade) });
+    }
+    a.zones.set(shade);
+  }, [context, epoch]);
 
   useEffect(() => {
     const a = api.current;

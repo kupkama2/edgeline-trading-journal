@@ -57,6 +57,7 @@ import {
   type VenueOrder,
 } from "@/lib/terminal";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
+import { useCoachLevels } from "@/lib/coach-levels";
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 
@@ -205,6 +206,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const candlesQ = useTerminalCandles(rule ? symbol : null, interval);
   const { candles, live: tapeLive } = useLiveKlines(rule ? symbol : null, interval, candlesQ.data?.candles ?? []);
   const last = candles.length ? candles[candles.length - 1].c : null;
+  // The coaches' levels on this symbol, behind the order lines.
+  const coach = useCoachLevels(rule ? symbol : null, last);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -539,6 +542,24 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   </button>
                 ))}
               </div>
+              {coach.coaches.length > 0 && (
+                <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Coach levels" data-testid="terminal-coaches">
+                  {coach.coaches.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => coach.toggle(c.id)}
+                      aria-pressed={c.on}
+                      title={c.name}
+                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${c.on ? "bg-secondary text-foreground" : "text-muted-foreground/60 hover:text-foreground"}`}
+                      data-testid={`terminal-coach-${c.id}`}
+                    >
+                      <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color, opacity: c.on ? 1 : 0.35 }} />
+                      {c.short}
+                    </button>
+                  ))}
+                </div>
+              )}
               {live && (
                 <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">
                   Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}
@@ -568,6 +589,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     height={500}
                     entryActions={entryActions}
                     drawingsKey={symbol}
+                    context={coach.levels}
                   />
                 </Suspense>
               )}
