@@ -61,6 +61,7 @@ import {
 } from "@/lib/terminal";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
+import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { dailyAtrLevels, dailyLevels, h4Structure } from "@shared/indicators";
 import { MarketRead, MarketScan, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -72,7 +73,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean };
+type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean };
 /** How the indicators are drawn, kept in this browser per account. */
 type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean };
 const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
@@ -88,9 +89,9 @@ const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, oi: v.oi !== false, cvd: v.cvd !== false, liqmap: v.liqmap !== false };
   } catch {
-    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true };
+    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: true, cvd: true, liqmap: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -323,6 +324,15 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const [track, setTrack] = useState<ReadOverlay>(NO_OVERLAY);
   // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
+  // Market flow: OI, funding and the liquidation map from the server; Binance's liquidations live from its stream.
+  const flowOn = (ind.oi || ind.cvd || ind.liqmap) && feed !== "sheet";
+  const flowQ = useTerminalFlow(flowOn ? charted : null, interval, feed);
+  const liveLiqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
+  const flow = useMemo(
+    () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap } : null),
+    [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, feed],
+  );
+  const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0);
   const daily = useMemo(() => {
     if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
     // Only the opens and yesterday's value area, as his template has them; yesterday's high, low and middle stay off.
@@ -731,6 +741,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ["vp", "VP", "Volume profile of what is on screen"],
                     ["lvl", "Daily", "Daily levels: opens and yesterday's value area"],
                     ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
+                    ["oi", "OI", "Open interest; the bars under it say who opened or closed (inferred from the aggressive side)"],
+                    ["cvd", "CVD", "Cumulative volume delta (Binance only) with liquidations as they happen, from when the chart opened"],
+                    ["liqmap", "Liq map", "Where Hyperliquid's largest accounts would be liquidated (hourly)"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button
@@ -888,7 +901,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     levels={levels}
                     onLevel={onLevel}
                     loadPage={(before) => fetchTerminalPage(charted ?? symbol, interval, before, feed)}
-                    height={500}
+                    height={500 + 110 * flowPanes}
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
@@ -904,6 +917,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     profile={ind.vp}
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
+                    flow={flow}
                   />
                 </Suspense>
               )}

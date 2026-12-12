@@ -1,0 +1,115 @@
+/**
+ * GET /api/terminal/flow: open interest, funding and the liquidation map for
+ * the market on the Terminal's chart. What each source does and does not
+ * give is set out in shared/terminal-flow.ts.
+ *
+ * Binance's public reads go through the owner's relay when one is connected
+ * (Binance has banned the server's shared IP before) and otherwise through
+ * the server's egress, as the ticker strip does. Hyperliquid's OI is the
+ * screener's hourly snapshots; its funding is the venue's own history.
+ */
+import type { Express, Request, Response } from "express";
+import { fetch as undiciFetch } from "undici";
+import { egressFor } from "./egress";
+import { publicRelayFor, relayPublic } from "./relay";
+import { fetchHlFunding } from "./hyperliquid";
+import { screenerStore } from "./storage";
+import { latestScreenerRun } from "./screener";
+import { oiPeriodFor, type FlowData, type LiqLevel } from "@shared/terminal-flow";
+
+const FAPI = "https://fapi.binance.com";
+const HOUR = 3_600_000;
+const PERIOD_MS: Record<string, number> = { "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": HOUR, "2h": 2 * HOUR, "4h": 4 * HOUR, "6h": 6 * HOUR, "12h": 12 * HOUR, "1d": 24 * HOUR };
+
+async function binanceGet(userId: number | undefined, path: string, params: Record<string, string | number>): Promise<unknown> {
+  const relay = userId != null ? publicRelayFor(userId) : { account: null };
+  if (userId != null && relay.account) {
+    const r = await relayPublic(userId, relay.account, path, params);
+    if (r.status !== 200) throw new Error(`Binance ${path} → HTTP ${r.status}`);
+    return JSON.parse(r.body);
+  }
+  const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 10_000);
+  try {
+    const res = await undiciFetch(`${FAPI}${path}?${qs}`, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(FAPI) } as any);
+    if (!res.ok) throw new Error(`Binance ${path} → HTTP ${res.status}`);
+    return res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The screener's name for a market: Hyperliquid's coin, or a Binance pair's base ("1000PEPEUSDT" → "kPEPE"). */
+function coinFor(venue: "binance" | "hyperliquid", symbol: string): string[] {
+  if (venue === "hyperliquid") return [symbol];
+  const base = symbol.toUpperCase().replace(/USDT$|USDC$/, "");
+  return base.startsWith("1000") ? [`k${base.slice(4)}`, base.slice(4), base] : [base];
+}
+
+async function liqLevelsFor(coins: string[]): Promise<{ levels: LiqLevel[]; at: string | null }> {
+  const run = await latestScreenerRun().catch(() => null);
+  const row = run?.rows.find((r) => coins.includes(r.coin));
+  const liq = row?.liq;
+  if (!liq?.bands?.length) return { levels: [], at: null };
+  return {
+    levels: liq.bands.filter((b) => b.usd > 0).map((b) => ({ price: b.price, usd: b.usd, side: b.price < liq.mark ? "long" : "short" })),
+    at: (run as { at?: string } | null)?.at ?? null,
+  };
+}
+
+export function registerTerminalFlowRoutes(app: Express): void {
+  app.get("/api/terminal/flow", async (req: Request, res: Response) => {
+    try {
+      const venue = req.query.venue === "hyperliquid" ? "hyperliquid" : "binance";
+      const raw = String(req.query.symbol ?? "").trim();
+      if (!/^[A-Za-z0-9:_-]{1,40}$/.test(raw)) return res.status(400).json({ message: "Which symbol?" });
+      const interval = String(req.query.interval ?? "1h");
+      const now = Date.now();
+      const out: FlowData = { venue, oi: [], oiStepMs: HOUR, funding: [], fundingEveryMs: venue === "hyperliquid" ? HOUR : 8 * HOUR, liqLevels: [], liqAt: null, notes: [] };
+      const coins = coinFor(venue, raw);
+
+      if (venue === "binance") {
+        const symbol = raw.toUpperCase();
+        const period = oiPeriodFor(interval);
+        out.oiStepMs = PERIOD_MS[period];
+        const [oi, fund] = await Promise.all([
+          binanceGet(req.userId, "/futures/data/openInterestHist", { symbol, period, limit: 500 }).catch((e) => {
+            out.notes.push(`OI: ${String(e?.message ?? e)}`);
+            return [];
+          }),
+          binanceGet(req.userId, "/fapi/v1/fundingRate", { symbol, limit: 200 }).catch((e) => {
+            out.notes.push(`Funding: ${String(e?.message ?? e)}`);
+            return [];
+          }),
+        ]);
+        out.oi = (Array.isArray(oi) ? oi : [])
+          .map((r: any) => ({ t: Number(r.timestamp), usd: Number(r.sumOpenInterestValue) }))
+          .filter((p) => Number.isFinite(p.t) && p.usd > 0);
+        out.funding = (Array.isArray(fund) ? fund : []).map((r: any) => ({ t: Number(r.fundingTime), rate: Number(r.fundingRate) })).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.rate));
+        if (out.funding.length >= 2) out.fundingEveryMs = Math.max(HOUR, Math.round((out.funding[out.funding.length - 1].t - out.funding[0].t) / (out.funding.length - 1) / HOUR) * HOUR);
+      } else {
+        const since = new Date(now - 30 * 24 * HOUR).toISOString();
+        const [snaps, fund] = await Promise.all([
+          screenerStore.snapshotsFor(raw, since).catch(() => []),
+          fetchHlFunding(raw, now - 21 * 24 * HOUR, now).catch((e) => {
+            out.notes.push(`Funding: ${String(e?.message ?? e)}`);
+            return [];
+          }),
+        ]);
+        // Hyperliquid states OI in coins; the snapshot's mark makes it dollars.
+        out.oi = snaps
+          .map((s) => ({ t: Date.parse(s.at), usd: (s.openInterest ?? NaN) * (s.mark ?? NaN) }))
+          .filter((p) => Number.isFinite(p.t) && p.usd > 0);
+        if (!out.oi.length) out.notes.push("OI: no hourly snapshots for this market yet");
+        out.funding = fund.map((f) => ({ t: f.time, rate: f.rate }));
+      }
+      const liq = await liqLevelsFor(coins);
+      out.liqLevels = liq.levels;
+      out.liqAt = liq.at;
+      res.json(out);
+    } catch (err: any) {
+      res.status(502).json({ message: String(err?.message ?? err) });
+    }
+  });
+}
