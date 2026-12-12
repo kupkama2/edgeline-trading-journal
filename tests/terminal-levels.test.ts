@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { CallCtx } from "../shared/call-sheet-view";
+import { CHART_BOX_COLOR, LEVEL_KIND_COLOR, levelInstruments, terminalLevels } from "../shared/terminal-levels";
+
+const ctx: CallCtx = {
+  calls: [
+    {
+      id: "a",
+      date: "2026-03-10",
+      source: "grp-one",
+      items: [
+        {
+          instrument: "BTC",
+          levels: [
+            { label: "Box", price: 46000, priceHigh: 46200, chartBox: true },
+            { label: "pwPOC (in box)", price: 46100 },
+            { label: "Weekly open", price: 47000 },
+            { label: "No price", price: null },
+          ],
+        },
+      ],
+    },
+    { id: "b", date: "2026-03-10", source: "grp-two", items: [{ instrument: "BTC", levels: [{ label: "Range high", price: 46100 }] }, { instrument: "ES", levels: [{ label: "Key", price: 7200 }] }] },
+  ],
+  trades: [],
+  candles: {},
+  sources: { "grp-one": { name: "Coach One", short: "ONE" }, "grp-two": { name: "Coach Two", short: "TWO" } },
+  hidden: new Set(),
+  tiers: {},
+  untracked: { trades: new Set(), coaches: new Set() },
+  now: Date.parse("2026-03-10T12:00:00Z"),
+};
+const colorOf = (src: string) => (src === "grp-one" ? "#111111" : "#222222");
+
+describe("the coaches' levels on the terminal's chart", () => {
+  it("keeps every priced level as its own line, same price or not, and names whose it is", () => {
+    const r = terminalLevels(ctx, "BTC", new Set(), 46500, colorOf);
+    expect(r.sources).toEqual(["grp-one", "grp-two"]);
+    expect(r.levels.map((l) => l.price)).toEqual([46000, 46100, 47000, 46100]);
+    expect(r.levels[1].title).toBe("ONE · pwPOC");
+    expect(r.levels[3].title).toBe("TWO · Range high");
+    expect(r.levels[3].color).toBe("#222222");
+  });
+  it("draws a box as shading without a label", () => {
+    const box = terminalLevels(ctx, "BTC", new Set(), 46500, colorOf).levels[0];
+    expect(box).toMatchObject({ title: "", box: true, zone: true, priceHigh: 46200, color: CHART_BOX_COLOR });
+  });
+  it("colours one coach's levels by kind and drops the name", () => {
+    const r = terminalLevels(ctx, "BTC", new Set(["grp-two"]), 46500, colorOf);
+    expect(r.sources).toEqual(["grp-one", "grp-two"]);
+    expect(r.levels).toHaveLength(3);
+    expect(r.levels[1]).toMatchObject({ title: "pwPOC", color: LEVEL_KIND_COLOR.profile });
+    expect(r.levels[2]).toMatchObject({ title: "Weekly open", color: LEVEL_KIND_COLOR.big });
+  });
+  it("has nothing for a symbol no coach spoke about", () => {
+    expect(terminalLevels(ctx, "SOL", new Set(), 100, colorOf)).toEqual({ sources: [], levels: [] });
+  });
+});
+
+describe("which instruments a charted market answers to", () => {
+  it("is the coin for a Binance pair and for a Hyperliquid perp", () => {
+    expect(levelInstruments("binance", "BTCUSDT")).toEqual(["BTC"]);
+    expect(levelInstruments("hyperliquid", "HYPE")).toEqual(["HYPE"]);
+  });
+  it("is gold for the builder book's gold, the cash index for its index perp, and never the index future", () => {
+    expect(levelInstruments("hyperliquid", "xyz:GOLD")).toEqual(["XAU"]);
+    expect(levelInstruments("hyperliquid", "xyz:SP500")).toEqual(["SPX", "US500", "SP500"]);
+    expect(levelInstruments("hyperliquid", "xyz:SP500")).not.toContain("ES");
+    expect(levelInstruments("hyperliquid", "xyz:COIN")).toEqual(["COIN"]);
+  });
+  it("is the future itself on the Call Sheet's delayed source, at the prices the coaches quote", () => {
+    expect(levelInstruments("sheet", "ES")).toEqual(["ES"]);
+  });
+  it("is nothing for a thousand-coin market, whose prices are not the coin's", () => {
+    expect(levelInstruments("hyperliquid", "kPEPE")).toEqual([]);
+  });
+  it("reads one market's several names together", () => {
+    expect(terminalLevels(ctx, ["SOL", "ES"], new Set(), 7000, colorOf).levels.map((l) => l.price)).toEqual([7200]);
+  });
+});

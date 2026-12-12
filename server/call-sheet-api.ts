@@ -20,7 +20,7 @@ import { adminOnly } from "./admin";
 import { callSheetGen, callSheetStore } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
-import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, livePrices } from "./call-sheet-prices";
+import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
 
@@ -288,14 +288,8 @@ export function registerCallSheetRoutes(app: Express): void {
     const tf = String(req.query.tf ?? "15m");
     if (symbol) {
       if (!/^[A-Z0-9]{1,12}$/.test(symbol) || !["5m", "15m", "1h", "1d"].includes(tf)) return res.status(400).json({ message: "Which symbol, at 5m, 15m, 1h or 1d?" });
-      const id = tf === "15m" ? symbol : `${symbol}@${tf}`;
-      const have = await callSheetStore.get("candles", id);
-      const doc = have ? (parse(have.body) as { fetchedAt?: number }) : null;
-      // Fresh enough: a few minutes for the short bars, an hour for the daily.
-      const maxAge = tf === "1d" ? 3600 : tf === "1h" ? 900 : 300;
-      if (doc && Date.now() / 1000 - (doc.fetchedAt ?? 0) < maxAge) return res.json({ symbol, tf, candles: doc, error: null });
-      const r = await refreshSymbol(symbol, tf as "5m" | "15m" | "1h" | "1d").catch((err) => ({ doc: null, error: String(err?.message ?? err).slice(0, 200) }));
-      return res.json({ symbol, tf, candles: r.doc ?? doc, error: r.doc ? null : r.error });
+      const r = await keptCandles(symbol, tf as "5m" | "15m" | "1h" | "1d");
+      return res.json({ symbol, tf, candles: r.doc, error: r.error });
     }
     const tagOf = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
     res.setHeader("Cache-Control", "private, no-cache");
