@@ -3,6 +3,9 @@ import { CARRY_DAYS, INST_NAME, coachName, allLevels, board, consensus, dayDiff,
 import { SYMBOL_GROUPS, consensusShort, defaultCoach, rowsFor, symbolGroup, symbolLadder } from "@shared/call-sheet-desk";
 import type { CallSheet, CallVideo } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
+import { coachColor } from "@/lib/call-sheet";
+import { downColor, upColor } from "@/lib/chart-theme";
+import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
 import { OlderToggle, TradeBrief, type CallPage } from "./chrome";
 
@@ -168,6 +171,8 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
   const pick = only === "all" ? null : defaultCoach(rows, sources, only);
   const ladder = useMemo(() => symbolLadder(rows, k, pick), [rows, k, pick]);
   const drawn = useMemo(() => chartLevels(ctx, k, ladder.levels, { single: !!pick }), [ctx, k, ladder, pick]);
+  // What the coaches drew on their own charts of this symbol: the picked one's, or everyone's on their latest call.
+  const drawings = useMemo(() => rows.filter((r) => !pick || r.src === pick).flatMap((r) => toChartDrawings(parseDrawings(r.it.drawings), coachColor(ctx, r.src), upColor(), downColor())), [rows, pick, ctx.sources]);
   const pickRow = pick ? rows.find((r) => r.src === pick) : undefined;
   const perCoach = useMemo(() => {
     const n: Record<string, number> = {};
@@ -213,7 +218,7 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
         {pickRow && <CoachBrief ctx={ctx} row={pickRow} videos={sheet.data?.videos ?? []} levels={ladder.levels.length} />}
         {!pick && ladder.sources.length > 1 && <p className="text-[11px] text-muted-foreground">Every coach's levels, each in their own colour. Pick a coach to see their read and plan beside their levels.</p>}
         <div className="grid gap-4 2xl:grid-cols-[3fr_2fr]">
-          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={460} slot="symbol" />
+          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={460} drawings={drawings} slot="symbol" />
           <div className="flex min-w-0 flex-col gap-2">
             {!ladder.levels.length ? (
               <p className="text-xs text-muted-foreground">No prices given for this symbol.</p>
