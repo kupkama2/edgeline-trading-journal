@@ -38,6 +38,8 @@ import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
 import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
+import { tfMs } from "@/lib/timeframes";
+import { styleCandles, type CandleStyle } from "@/lib/candle-style";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
@@ -561,7 +563,7 @@ class PositionShade {
 const STRUCT = { ma100: "#C5C8D0", ma200: "#A3A6AF", ma300: "#82858F", h4: "#E8EAED" };
 
 const BAR_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "6h": 21_600_000, "12h": 43_200_000, "1d": 86_400_000, "1w": 604_800_000 };
-const barMsOf = (interval: string) => BAR_MS[interval] ?? 3_600_000;
+const barMsOf = (interval: string) => BAR_MS[interval] ?? tfMs(interval) ?? 3_600_000;
 
 /**
  * The visible range's volume profile, as the owner set his VRVP: total
@@ -1198,6 +1200,7 @@ export function Candles({
   startAt,
   vwap,
   vwapFrom = "day",
+  candleStyle = "normal",
   snapRef,
   flow,
 }: {
@@ -1269,6 +1272,8 @@ export function Candles({
   vwap?: boolean;
   /** Where the VWAP starts again: each UTC day (the default), each week from Monday, or each month. */
   vwapFrom?: VwapFrom;
+  /** Candles as they are, Heikin Ashi, or coloured by RSI. */
+  candleStyle?: CandleStyle;
   /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
   snapRef?: { current: null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null }) };
   /**
@@ -1387,6 +1392,17 @@ export function Candles({
    * cheaply, a few times a second, and only while there are buttons to place.
    */
   const [actionY, setActionY] = useState<number | null>(null);
+  // +TP and +SL show only while the pointer is near the entry line: the rest of the time they would sit on the chart for nothing.
+  const [nearEntry, setNearEntry] = useState(false);
+  const nearEntryRef = useRef(false);
+  const actionYRef = useRef<number | null>(null);
+  actionYRef.current = actionY;
+  const markNear = (y: number | null) => {
+    const on = y != null && actionYRef.current != null && Math.abs(y - actionYRef.current) < 28;
+    if (on === nearEntryRef.current) return;
+    nearEntryRef.current = on;
+    setNearEntry(on);
+  };
   const actionPrice = entryActions?.price ?? null;
   useEffect(() => {
     if (actionPrice == null) {
@@ -1528,7 +1544,7 @@ export function Candles({
       olderRef.current = [...older, ...olderRef.current];
       const ts = a.chart.timeScale();
       const was = ts.getVisibleLogicalRange();
-      a.series.setData(bars().map(toBar));
+      a.series.setData(styleCandles(bars(), candleStyle));
       drawBand();
       drawSqueeze();
       drawOver();
@@ -2322,7 +2338,7 @@ export function Candles({
     const lastK = candles[candles.length - 1];
     const prevK = candles[candles.length - 2];
     const before = prevK ? `${prevK.t}|${prevK.o}|${prevK.h}|${prevK.l}|${prevK.c}` : "";
-    const rest: unknown[] = [a, direction, entryMs, exitMs, epoch, events, fills, seriesKey ?? tradeId, interval, digits];
+    const rest: unknown[] = [a, direction, entryMs, exitMs, epoch, events, fills, seriesKey ?? tradeId, interval, digits, candleStyle];
     const was = a.drawn;
     const step = candles.length > 1 ? candles[1].t - candles[0].t : 0;
     a.drawn = { first: candles[0].t, last: lastK.t, n: candles.length, step, before, rest };
@@ -2334,7 +2350,8 @@ export function Candles({
       drawOver();
     };
     if (visibleUntil == null && was && was.n === candles.length && was.first === candles[0].t && was.last === lastK.t && was.before === before && was.rest.every((x, i) => x === rest[i])) {
-      series.update(toBar(lastK));
+      if (candleStyle === "normal") series.update(toBar(lastK));
+      else series.update(styleCandles(bars(), candleStyle).at(-1)!);
       if (Date.now() - (a.indAt ?? 0) > 1500) redrawInd.current();
       else if (!indTimer.current)
         indTimer.current = setTimeout(() => {
@@ -2346,7 +2363,7 @@ export function Candles({
     series.applyOptions({
       priceFormat: { type: "price", precision: digits, minMove: 10 ** -digits },
     });
-    series.setData(bars().map(toBar));
+    series.setData(styleCandles(bars(), candleStyle));
     redrawInd.current();
 
     /* And the two instants, because a level line says at what price and these
@@ -2468,7 +2485,7 @@ export function Candles({
         if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 });
       }
     }
-  }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills]);
+  }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills, candleStyle]);
 
   const loadOlderRef = useRef(loadOlder);
   loadOlderRef.current = loadOlder;
@@ -2760,6 +2777,7 @@ export function Candles({
         onPointerMove={(e) => {
           if (panMove(e)) return;
           const y = yOf(e);
+          markNear(y);
           const drag = dragRef.current;
           if (!drag) return armFor(y);
           if (y == null) return;
@@ -2800,6 +2818,7 @@ export function Candles({
           armFor(null);
         }}
         onPointerLeave={() => {
+          markNear(null);
           if (!dragRef.current) armFor(null);
         }}
         /*
@@ -2898,8 +2917,12 @@ export function Candles({
         className="pointer-events-none absolute left-1 top-1 z-10 font-mono text-[11px] text-muted-foreground"
         data-testid="chart-ohlc"
       />
-      {entryActions && actionY != null && actionY > 8 && actionY < height - 8 && (!entryActions.hasTp || !entryActions.hasSl) && (
+      {entryActions && nearEntry && actionY != null && actionY > 8 && actionY < height - 8 && (!entryActions.hasTp || !entryActions.hasSl) && (
         <div
+          onPointerEnter={() => {
+            nearEntryRef.current = true;
+            setNearEntry(true);
+          }}
           className="absolute left-2 z-10 flex -translate-y-1/2 gap-1"
           style={{ top: actionY }}
           data-testid="chart-entry-actions"
