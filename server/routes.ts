@@ -52,6 +52,7 @@ import { normalizeSetupRead } from "@shared/setup-read";
 import { debriefTrades, normalizeDebrief } from "@shared/debrief";
 import { syncBinance, verifyKey, verifyTradingKey } from "./binance-account";
 import { registerTerminalRoutes } from "./terminal";
+import { registerTerminalFlowRoutes } from "./terminal-flow";
 import { trackUser } from "./tracker";
 import { notify, subscribe } from "./events";
 import { chartsWanted } from "./chart-warm";
@@ -625,6 +626,8 @@ export async function registerRoutes(
 ): Promise<Server> {
   // The terminal's own routes, behind their own allowlist (server/terminal.ts).
   registerTerminalRoutes(app, { llm: (prompt) => callLLM(prompt) });
+  // Open interest, funding and the liquidation map under the Terminal's chart (behind the same allowlist).
+  registerTerminalFlowRoutes(app);
   // The relay's socket: a trader's own machine asking Binance for the server (server/relay.ts).
   attachRelay(httpServer);
 

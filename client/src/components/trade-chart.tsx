@@ -35,6 +35,7 @@ import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
+import { barDelta, cvd, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
 import { sessionVwap, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
@@ -1130,6 +1131,7 @@ export function Candles({
   onPick,
   startAt,
   vwap,
+  flow,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -1196,6 +1198,12 @@ export function Candles({
   startAt?: number | null;
   /** The session VWAP (UTC day), dotted blue as on his TradingView; below the daily chart only. */
   vwap?: boolean;
+  /**
+   * Market flow in panes under the price: open interest with its change by
+   * who opened or closed, and CVD with live liquidations; the liquidation map
+   * as faint bands on the price. Omitted, none drawn.
+   */
+  flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean } | null;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1430,6 +1438,7 @@ export function Candles({
       drawVolume();
       drawStructure();
       drawVwap();
+      drawFlow();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
     } catch {
       // A failed page is a page you can ask for again by scrolling; there is
@@ -1763,6 +1772,132 @@ export function Candles({
   useEffect(() => {
     drawVwap();
   }, [vwap, candles, visibleUntil, epoch, interval]);
+
+  /*
+   * Market flow. Open interest gets a pane of its own: the line, and under it
+   * each bar's change coloured by who moved it (opened: full colour of the
+   * aggressive side, closed: the same faded). CVD and live liquidations share
+   * the next pane, liquidated longs down, shorts up. The liquidation map is
+   * a faint purple heat on the price pane: where the largest Hyperliquid
+   * accounts would be liquidated, darker where more sits.
+   */
+  const flowRef = useRef(flow);
+  flowRef.current = flow;
+  const oiOn = !!flow?.oi;
+  const cvdOn = !!flow?.cvd;
+  const flowSeries = useRef<{ oiLine?: ISeriesApi<"Line">; oiDelta?: ISeriesApi<"Histogram">; cvdLine?: ISeriesApi<"Line">; liqL?: ISeriesApi<"Histogram">; liqS?: ISeriesApi<"Histogram"> } | null>(null);
+  const liqShade = useRef<ZoneShade | null>(null);
+  const flowDrawn = useRef<{ series: unknown; shape: string; data: unknown; liqs: unknown; cvdBefore: number }>({ series: null, shape: "", data: null, liqs: null, cvdBefore: NaN });
+  const drawFlow = () => {
+    const a = api.current;
+    const f = flowRef.current;
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    if (a && liqShade.current) {
+      const lv = f?.map ? f.data?.liqLevels ?? [] : [];
+      const max = Math.max(0, ...lv.map((l) => l.usd));
+      liqShade.current.set(max > 0 ? lv.map((l) => ({ lo: l.price * 0.995, hi: l.price * 1.005, color: `rgba(179,157,219,${(0.02 + 0.13 * (l.usd / max)).toFixed(3)})`, from: null })) : []);
+    }
+    const s = flowSeries.current;
+    if (!a || !s || !f) return;
+    const drawn = bars();
+    const barMs = barMsOf(interval);
+    // The live tape changes the last bar several times a second: the same bars are not worked out and set again,
+    // only the forming bar's CVD moves; open interest and liquidations are redrawn when they themselves change.
+    const shape = `${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
+    const was = flowDrawn.current;
+    const sameSeries = was.series === s;
+    if (s.oiLine && s.oiDelta && !(sameSeries && was.shape === shape && was.data === f.data)) {
+      const ob = f.data ? oiOnBars(drawn, barMs, f.data.oi) : [];
+      const col = (st: OiState) => (st === "longs-open" ? a.colors.up : st === "shorts-open" ? a.colors.down : st === "shorts-close" ? faded(a.colors.up, 0.35) : st === "longs-close" ? faded(a.colors.down, 0.35) : "rgba(0,0,0,0)");
+      s.oiLine.setData(ob.map((b) => ({ time: time(b.t), value: b.usd })));
+      s.oiDelta.setData(ob.map((b) => ({ time: time(b.t), value: b.change, color: col(b.state) })));
+    }
+    if (s.cvdLine) {
+      const last = drawn[drawn.length - 1];
+      if (sameSeries && was.shape === shape && last && Number.isFinite(was.cvdBefore)) {
+        const own = barDelta([last])[0];
+        const d = Number.isFinite(own) ? own : 0;
+        s.cvdLine.update({ time: time(last.t), value: was.cvdBefore + d });
+      } else {
+        const c = cvd(drawn);
+        s.cvdLine.setData(drawn.map((k, i) => ({ time: time(k.t), value: c[i] })).filter((p) => Number.isFinite(p.value)));
+        // The sum before the forming bar, so a tick only adds that bar's own delta.
+        was.cvdBefore = drawn.length >= 2 ? c[drawn.length - 2] : NaN;
+        if (drawn.length >= 2 && !Number.isFinite(was.cvdBefore) && Number.isFinite(c[drawn.length - 1])) was.cvdBefore = 0;
+      }
+    }
+    if (s.liqL && s.liqS && !(sameSeries && was.shape === shape && was.liqs === f.liqs)) {
+      // Only bars the chart has: a liquidation in a bar not drawn yet waits for that bar.
+      const have = new Set(drawn.map((k) => k.t));
+      const lb = liqOnBars(drawn, barMs, f.liqs).filter((b) => have.has(b.t));
+      s.liqL.setData(lb.filter((b) => b.longs > 0).map((b) => ({ time: time(b.t), value: -b.longs, color: faded(a.colors.down, 0.85) })));
+      s.liqS.setData(lb.filter((b) => b.shorts > 0).map((b) => ({ time: time(b.t), value: b.shorts, color: faded(a.colors.up, 0.85) })));
+    }
+    was.series = s;
+    was.shape = shape;
+    was.data = f.data;
+    was.liqs = f.liqs;
+  };
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const shade = new ZoneShade();
+    a.series.attachPrimitive(shade as any);
+    liqShade.current = shade;
+    drawFlow();
+    return () => {
+      liqShade.current = null;
+      try {
+        a.series.detachPrimitive(shade as any);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+  }, [epoch]);
+  useEffect(() => {
+    const a = api.current;
+    if (!a || (!oiOn && !cvdOn)) return;
+    const usd = (x: number) => {
+      const v = Math.abs(x);
+      const t = v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}K` : v.toFixed(0);
+      return `${x < 0 ? "-" : ""}${t}`;
+    };
+    const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false } as const;
+    const fmt = { type: "custom" as const, formatter: usd, minMove: 0.01 };
+    const made: NonNullable<typeof flowSeries.current> = {};
+    let pane = 1;
+    if (oiOn) {
+      made.oiLine = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "OI", color: "#A9ADB8", lineWidth: 1, priceFormat: fmt }, pane);
+      made.oiDelta = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "oid", priceFormat: fmt }, pane);
+      a.chart.priceScale("right", pane).applyOptions({ scaleMargins: { top: 0.08, bottom: 0.45 } });
+      a.chart.priceScale("oid", pane).applyOptions({ scaleMargins: { top: 0.6, bottom: 0 }, visible: false });
+      pane++;
+    }
+    if (cvdOn) {
+      made.cvdLine = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "CVD", color: "#B39DDB", lineWidth: 1, priceFormat: fmt }, pane);
+      made.liqL = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "liq", priceFormat: fmt }, pane);
+      made.liqS = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "liq", priceFormat: fmt }, pane);
+      a.chart.priceScale("right", pane).applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } });
+      a.chart.priceScale("liq", pane).applyOptions({ scaleMargins: { top: 0.55, bottom: 0.05 }, visible: false });
+    }
+    // The price keeps the room it had; each flow pane gets about 110 px of the taller chart.
+    const ps = a.chart.panes();
+    ps.forEach((p, i) => p.setStretchFactor(i === 0 ? 500 : 110));
+    flowSeries.current = made;
+    drawFlow();
+    return () => {
+      flowSeries.current = null;
+      for (const x of Object.values(made))
+        try {
+          a.chart.removeSeries(x as ISeriesApi<"Line">);
+        } catch {
+          /* the chart itself is already gone */
+        }
+    };
+  }, [epoch, oiOn, cvdOn]);
+  useEffect(() => {
+    drawFlow();
+  }, [flow, candles, visibleUntil, epoch, interval]);
 
   /*
    * Hover a line for what it is: the nearest indicator line or level within a
