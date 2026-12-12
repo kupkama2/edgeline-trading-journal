@@ -79,6 +79,27 @@ export function levelInstruments(feed: "binance" | "hyperliquid" | "sheet", symb
   return /^k[A-Z]/.test(symbol) ? [] : [symbol.toUpperCase()];
 }
 
+/**
+ * The Call Sheet's markets for walking through on a chart: BTC, ES and NQ always first, then every other market
+ * a coach posted on in the last ten days, the latest post first.
+ */
+export const PINNED_TICKERS = ["BTC", "ES", "NQ"];
+export function sheetTickers(ctx: CallCtx): { instrument: string; at: string | null }[] {
+  const day = callDates(ctx.calls)[0];
+  if (!day) return PINNED_TICKERS.map((instrument) => ({ instrument, at: null }));
+  const last = new Map<string, string>();
+  for (const [k, rows] of Object.entries(board(ctx, day).by)) {
+    for (const r of rows) {
+      const at = (typeof r.it.at === "string" ? r.it.at : null) ?? (typeof r.call.at === "string" ? r.call.at : null) ?? `${r.call.date}T00:00:00Z`;
+      if (at > (last.get(k) ?? "")) last.set(k, at);
+    }
+  }
+  const rest = Array.from(last.keys())
+    .filter((k) => !PINNED_TICKERS.includes(k))
+    .sort((a, b) => (last.get(b) as string).localeCompare(last.get(a) as string));
+  return [...PINNED_TICKERS, ...rest].map((instrument) => ({ instrument, at: last.get(instrument) ?? null }));
+}
+
 export interface TerminalLevels {
   /** Coaches with a priced level on this instrument, in the sheet's order. */
   sources: string[];

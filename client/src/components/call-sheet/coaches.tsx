@@ -1,4 +1,6 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+const CoachChart = lazy(() => import("@/components/coach-chart"));
 import { ArrowUpRight } from "lucide-react";
 import { setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { CARRY_DAYS, INST_NAME, coachName, fmtCallPrice, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
@@ -146,7 +148,7 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
 }
 
 /** Everything the coach said on one symbol: bias, the trades he is looking for, his levels on the chart, then the context. */
-function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; trades: CoachTrade[]; go: SectionProps["go"] }) {
+function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; trades: CoachTrade[]; go: SectionProps["go"]; /** The Terminal's chart in place of the sheet's own: levels from where they were posted, clickable. */ terminalChart?: boolean }) {
   const k = inst.instrument;
   const cd = ctx.candles[k];
   const last = lastPrice(ctx.candles, k);
@@ -218,7 +220,19 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
           )}
         </div>
       )}
-      {cd ? (
+      {terminalChart ? (
+        <div className="flex min-w-0 flex-col gap-2">
+          <Suspense fallback={<div className="h-[420px] animate-pulse rounded-md bg-secondary/30" />}>
+            <CoachChart instrument={k} coach={id} />
+          </Suspense>
+          {priced.length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{priced.length} levels as a list</summary>
+              <LevelLadder ctx={ctx} k={k} levels={priced} last={last} tag />
+            </details>
+          )}
+        </div>
+      ) : cd ? (
         <div className="flex min-w-0 flex-col gap-2">
           <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={380} slot={`coach-${k}`} note={`${coachName(ctx, id)}'s levels only.`} testId={`call-chart-coach-${k}`} />
           {priced.length > 0 && (
@@ -294,13 +308,15 @@ function Timeline({ list }: { list: CoachUpdate[] }) {
 export function CoachCalls({ ctx, id, instruments, tradeIds, go }: { ctx: CallCtx; id: string; instruments: string[]; tradeIds: string[]; go: SectionProps["go"] }) {
   const day = new Date(ctx.now).toISOString().slice(0, 10);
   const view = useMemo(() => coachView(ctx, id, day), [ctx, id, day]);
+  // Where the Terminal is switched on, a post opens on its chart.
+  const session = useQuery<{ terminal?: boolean }>({ queryKey: ["/api/session"] });
   const cards = view.instruments.filter((i) => instruments.includes(i.instrument));
   const shown = new Set(cards.map((c) => c.instrument));
   const loose = tradeIds.map((t) => ctx.trades.find((x) => x.id === t)).filter((t): t is CoachTrade => !!t && !shown.has(t.instrument ?? ""));
   return (
     <div className="flex flex-col gap-3 pt-2" data-testid={`news-unfold-${id}`}>
       {cards.map((inst) => (
-        <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={id} day={day} isNew={false} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} />
+        <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={id} day={day} isNew={false} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} terminalChart={session.data?.terminal === true} />
       ))}
       {loose.map((t) => (
         <TradeUnfold key={t.id} ctx={ctx} t={t} go={go} />
