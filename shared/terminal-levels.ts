@@ -34,6 +34,24 @@ export interface ContextLevel {
   /** A box the coach drew: shaded stronger. */
   box: boolean;
   src: string;
+  /** What the level is, for the reader who clicks it: its full name, the coach's words on it, and when he gave it. */
+  about?: { label: string; note: string; idea: string; date: string; at: string | null; instrument: string };
+}
+
+/** What one coach said on the charted market: read beside the chart, and opened by a click on one of his levels. */
+export interface CoachContext {
+  src: string;
+  instrument: string;
+  bias: string;
+  /** The conclusion in one line, when the scan wrote one. */
+  lead: string;
+  headline: string;
+  context: string;
+  plan: string[];
+  date: string;
+  at: string | null;
+  link: string | null;
+  levels: number;
 }
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
@@ -65,6 +83,8 @@ export interface TerminalLevels {
   /** Coaches with a priced level on this instrument, in the sheet's order. */
   sources: string[];
   levels: ContextLevel[];
+  /** Every coach with something on this market, levels or not switched on: their words, in the sheet's order. */
+  coaches: CoachContext[];
 }
 
 /**
@@ -73,7 +93,7 @@ export interface TerminalLevels {
  */
 export function terminalLevels(ctx: CallCtx, inst: string | string[], off: ReadonlySet<string>, last: number | null, colorOf: (src: string) => string): TerminalLevels {
   const day = callDates(ctx.calls)[0];
-  if (!day) return { sources: [], levels: [] };
+  if (!day) return { sources: [], levels: [], coaches: [] };
   const by = board(ctx, day).by;
   const rows = (Array.isArray(inst) ? inst : [inst]).flatMap((k) => by[k] ?? []);
   const priced = allLevels(rows).filter((l) => isNum(l.price));
@@ -97,7 +117,30 @@ export function terminalLevels(ctx: CallCtx, inst: string | string[], off: Reado
       zone: isZone(l) && !scalp,
       box,
       src: l.src,
+      about: {
+        label: String(l.label ?? ""),
+        note: typeof l.note === "string" ? l.note : "",
+        idea: typeof l.idea === "string" ? l.idea : "",
+        date: l.lvDate,
+        at: l.lvAt ?? null,
+        instrument: rows.find((r) => r.src === l.src && r.levels.some((x) => x.price === l.price && x.label === l.label))?.it.instrument ?? "",
+      },
     };
   });
-  return { sources, levels };
+  const coaches = rows.map(
+    (r): CoachContext => ({
+      src: r.src,
+      instrument: r.it.instrument,
+      bias: String(r.it.bias ?? "none"),
+      lead: typeof r.it.lead === "string" ? r.it.lead : "",
+      headline: String(r.call.headline ?? ""),
+      context: typeof r.it.context === "string" ? r.it.context : "",
+      plan: Array.isArray(r.it.plan) ? r.it.plan.map(String) : [],
+      date: r.call.date,
+      at: (typeof r.it.at === "string" ? r.it.at : null) ?? (typeof r.call.at === "string" ? r.call.at : null),
+      link: typeof r.call.link === "string" && r.call.link ? r.call.link : null,
+      levels: r.levels.filter((l) => isNum(l.price)).length,
+    }),
+  );
+  return { sources, levels, coaches };
 }
