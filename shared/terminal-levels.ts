@@ -9,6 +9,8 @@
  */
 import { allLevels, board, callDates, coachShort, type BoardLevel, type CallCtx } from "./call-sheet-view";
 import { levelFades, levelSort, shortLabel, type LevelSort } from "./call-sheet-desk";
+import { HL_TRADFI } from "./call-sheet";
+import { planCoin } from "./plan-levels";
 
 /** One coach's levels by kind: the boxes they trade from, value-area levels, higher-timeframe levels, the rest quiet. */
 export const LEVEL_KIND_COLOR: Record<LevelSort, string> = { box: "#ff9800", profile: "#38bdf8", big: "#eab308", other: "#94a3b8" };
@@ -38,6 +40,25 @@ const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFin
 const isZone = (l: BoardLevel): boolean => isNum(l.priceHigh) && l.priceHigh !== l.price;
 const isBox = (l: BoardLevel): boolean => isZone(l) && (l.chartBox === true || /^box\b/i.test(String(l.label ?? "")));
 
+/**
+ * The Call Sheet's instruments a charted market answers to.
+ *
+ * A Binance pair is its coin. A Hyperliquid market is its coin too, or, for
+ * a builder book's market, the instruments that are read from it: gold from
+ * "xyz:GOLD", the cash S&P from "xyz:SP500". The index futures (ES, NQ) are
+ * deliberately not here: the venue's index perps follow the cash index, a
+ * moving basis under the contract the coaches quote, and a futures level
+ * drawn unshifted on the perp would sit at the wrong price.
+ */
+export function levelInstruments(feed: "binance" | "hyperliquid", symbol: string): string[] {
+  if (feed === "binance") return [planCoin(symbol)];
+  const named = Object.keys(HL_TRADFI).filter((k) => HL_TRADFI[k] === symbol);
+  if (named.length) return named;
+  if (symbol.includes(":")) return [symbol.slice(symbol.indexOf(":") + 1).toUpperCase()];
+  // "kPEPE" is a thousand PEPE: its levels would be a thousandth of the chart's prices.
+  return /^k[A-Z]/.test(symbol) ? [] : [symbol.toUpperCase()];
+}
+
 export interface TerminalLevels {
   /** Coaches with a priced level on this instrument, in the sheet's order. */
   sources: string[];
@@ -45,13 +66,14 @@ export interface TerminalLevels {
 }
 
 /**
- * The levels for one instrument. `off` holds the coaches switched off;
+ * The levels for one instrument, or for the several names one market goes by. `off` holds the coaches switched off;
  * `colorOf` gives a coach their colour, used when more than one is on.
  */
-export function terminalLevels(ctx: CallCtx, inst: string, off: ReadonlySet<string>, last: number | null, colorOf: (src: string) => string): TerminalLevels {
+export function terminalLevels(ctx: CallCtx, inst: string | string[], off: ReadonlySet<string>, last: number | null, colorOf: (src: string) => string): TerminalLevels {
   const day = callDates(ctx.calls)[0];
   if (!day) return { sources: [], levels: [] };
-  const rows = board(ctx, day).by[inst] ?? [];
+  const by = board(ctx, day).by;
+  const rows = (Array.isArray(inst) ? inst : [inst]).flatMap((k) => by[k] ?? []);
   const priced = allLevels(rows).filter((l) => isNum(l.price));
   const sources = Array.from(new Set(priced.map((l) => l.src)));
   const shown = priced.filter((l) => !off.has(l.src));

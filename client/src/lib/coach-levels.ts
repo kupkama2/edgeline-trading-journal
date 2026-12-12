@@ -7,10 +7,9 @@
  */
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { planCoin } from "@shared/plan-levels";
 import { withOwn } from "@shared/call-sheet-trades";
 import { coachName, coachShort, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
-import { terminalLevels, type ContextLevel } from "@shared/terminal-levels";
+import { levelInstruments, terminalLevels, type ContextLevel } from "@shared/terminal-levels";
 import { coachColor, type CallSheetData } from "@/lib/call-sheet";
 import { scopedKey } from "@/lib/scoped-storage";
 
@@ -40,7 +39,7 @@ export interface CoachLevels {
 /** The price in steps of a fifth of a percent: the fading follows the price without redrawing on every tick. */
 const coarse = (last: number | null): number | null => (last != null && last > 0 ? Math.exp(Math.round(Math.log(last) * 500) / 500) : null);
 
-export function useCoachLevels(symbol: string | null, last: number | null): CoachLevels {
+export function useCoachLevels(symbol: string | null, last: number | null, feed: "binance" | "hyperliquid" = "binance"): CoachLevels {
   const sheet = useQuery<CallSheetData>({ queryKey: ["/api/call-sheet"], staleTime: 60_000 });
   const [off, setOff] = useState<Set<string>>(readOff);
   const toggle = useCallback((id: string) => {
@@ -74,8 +73,8 @@ export function useCoachLevels(symbol: string | null, last: number | null): Coac
   const near = coarse(last);
   return useMemo(() => {
     if (!ctx || !symbol) return { coaches: [], levels: [], toggle };
-    const read = terminalLevels(ctx, planCoin(symbol), off, near, (src) => coachColor(ctx, src));
+    const read = terminalLevels(ctx, levelInstruments(feed, symbol), off, near, (src) => coachColor(ctx, src));
     const coaches = read.sources.map((id) => ({ id, short: coachShort(ctx, id), name: coachName(ctx, id), color: coachColor(ctx, id), on: !off.has(id) }));
     return { coaches, levels: read.levels, toggle };
-  }, [ctx, symbol, off, near, toggle]);
+  }, [ctx, symbol, feed, off, near, toggle]);
 }

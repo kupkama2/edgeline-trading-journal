@@ -3,6 +3,7 @@ import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
 import {
   CandlestickSeries,
+  LineSeries,
   ColorType,
   CrosshairMode,
   LineStyle,
@@ -29,6 +30,11 @@ import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
+import { trendBand } from "@shared/indicators";
+
+/** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
+const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
+const bandColor = (dir: 1 | -1 | 0) => (dir === 1 ? BAND.up : dir === -1 ? BAND.down : BAND.chop);
 
 /** A #rrggbb colour at an opacity; anything else is left as it is. */
 const faded = (color: string, a: number): string => {
@@ -41,6 +47,64 @@ const faded = (color: string, a: number): string => {
  * A series primitive rather than an element laid over the chart, so the
  * shading moves with the price scale in the same frame as the bars.
  */
+/** The light fill between the band's fast and slow averages, bar to bar, in the colour of the stack. */
+class BandFill {
+  private pts: { time: Time; a: number; b: number; color: string }[] = [];
+  private series: ISeriesApi<"Candlestick"> | null = null;
+  private chart: IChartApi | null = null;
+  private redraw: (() => void) | null = null;
+  attached(p: { series: unknown; chart: unknown; requestUpdate: () => void }) {
+    this.series = p.series as ISeriesApi<"Candlestick">;
+    this.chart = p.chart as IChartApi;
+    this.redraw = p.requestUpdate;
+  }
+  detached() {
+    this.series = null;
+    this.chart = null;
+    this.redraw = null;
+  }
+  set(pts: { time: Time; a: number; b: number; color: string }[]) {
+    this.pts = pts;
+    this.redraw?.();
+  }
+  paneViews() {
+    return [
+      {
+        zOrder: () => "bottom" as const,
+        renderer: () => ({
+          draw: (target: any) =>
+            target.useBitmapCoordinateSpace(({ context, horizontalPixelRatio: hr, verticalPixelRatio: vr }: { context: CanvasRenderingContext2D; horizontalPixelRatio: number; verticalPixelRatio: number }) => {
+              const s = this.series;
+              const ts = this.chart?.timeScale();
+              if (!s || !ts) return;
+              let prev: { x: number; a: number; b: number } | null = null;
+              for (const p of this.pts) {
+                const x = ts.timeToCoordinate(p.time);
+                const a = s.priceToCoordinate(p.a);
+                const b = s.priceToCoordinate(p.b);
+                if (x == null || a == null || b == null) {
+                  prev = null;
+                  continue;
+                }
+                if (prev) {
+                  context.fillStyle = p.color;
+                  context.beginPath();
+                  context.moveTo(prev.x * hr, prev.a * vr);
+                  context.lineTo(x * hr, a * vr);
+                  context.lineTo(x * hr, b * vr);
+                  context.lineTo(prev.x * hr, prev.b * vr);
+                  context.closePath();
+                  context.fill();
+                }
+                prev = { x, a, b };
+              }
+            }),
+        }),
+      },
+    ];
+  }
+}
+
 class ZoneShade {
   private zones: { lo: number; hi: number; color: string }[] = [];
   private series: ISeriesApi<"Candlestick"> | null = null;
@@ -629,6 +693,7 @@ export function Candles({
   fills,
   drawingsKey,
   context,
+  band,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -662,6 +727,8 @@ export function Candles({
   drawingsKey?: string;
   /** Lines and zones behind the trade's own: the coaches' levels. Never dragged, and never part of the vertical range. */
   context?: ContextLevel[];
+  /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
+  band?: boolean;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -719,6 +786,8 @@ export function Candles({
     lines: IPriceLine[];
     contextLines: IPriceLine[];
     zones: ZoneShade;
+    bandLines: ISeriesApi<"Line">[];
+    bandFill: BandFill;
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
@@ -774,6 +843,20 @@ export function Candles({
     return visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
   };
 
+  /** The trend band over everything drawn, or nothing when it is switched off. */
+  const bandRef = useRef(band);
+  bandRef.current = band;
+  const drawBand = () => {
+    const a = api.current;
+    if (!a) return;
+    const pts = bandRef.current ? trendBand(bars()) : [];
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    a.bandLines[0].setData(pts.map((p) => ({ time: time(p.t), value: p.e13, color: faded(bandColor(p.dir), p.dir ? 0.9 : 0.5) })));
+    a.bandLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), p.dir ? 0.45 : 0.25) })));
+    a.bandLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.35 : 0.2) })));
+    a.bandFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.12 : 0.04) })));
+  };
+
   /**
    * Scrolled off the left edge — go and get the bars that were never asked for.
    *
@@ -806,6 +889,7 @@ export function Candles({
       const ts = a.chart.timeScale();
       const was = ts.getVisibleLogicalRange();
       a.series.setData(bars().map(toBar));
+      drawBand();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
     } catch {
       // A failed page is a page you can ask for again by scrolling; there is
@@ -876,6 +960,15 @@ export function Candles({
 
     const zones = new ZoneShade();
     series.attachPrimitive(zones as any);
+    const bandFill = new BandFill();
+    series.attachPrimitive(bandFill as any);
+    // The 13 leads and is drawn plainly, the 25 dotted, the 32 faint: the fill between them is the band.
+    const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null } as const;
+    const bandLines = [
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 1 }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 1 }),
+    ];
     api.current = {
       chart,
       series,
@@ -883,6 +976,8 @@ export function Candles({
       lines: [],
       contextLines: [],
       zones,
+      bandLines,
+      bandFill,
       colors,
       shape: "",
     };
@@ -961,6 +1056,11 @@ export function Candles({
     a.zones.set(shade);
   }, [context, epoch]);
 
+  // Switched on or off between ticks: drawn at once, not at the next bar.
+  useEffect(() => {
+    drawBand();
+  }, [band, epoch]);
+
   useEffect(() => {
     const a = api.current;
     if (!a || candles.length === 0) return;
@@ -971,6 +1071,7 @@ export function Candles({
       priceFormat: { type: "price", precision: digits, minMove: 10 ** -digits },
     });
     series.setData(bars().map(toBar));
+    drawBand();
 
     /* And the two instants, because a level line says at what price and these
        say when — the difference between "the stop was there" and "the stop was
