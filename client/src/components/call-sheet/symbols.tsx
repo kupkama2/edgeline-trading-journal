@@ -3,7 +3,7 @@ import { CARRY_DAYS, INST_NAME, coachName, allLevels, board, consensus, dayDiff,
 import { SYMBOL_GROUPS, consensusShort, defaultCoach, rowsFor, symbolGroup, symbolLadder } from "@shared/call-sheet-desk";
 import type { CallSheet, CallVideo } from "@/lib/call-sheet";
 import CallChart from "./call-chart";
-import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
 import { OlderToggle, TradeBrief, type CallPage } from "./chrome";
 
 export interface SectionProps {
@@ -193,6 +193,7 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
           <span className={`text-xs font-medium ${CONS_TONE(cons)}`}>{cons.txt}</span>
           <span className="ml-auto">
             <CopyForTv ctx={ctx} symbol={k} levels={ladder.levels} trades={trades.filter((t) => !pick || t.source === pick)} title={pick ? coachName(ctx, pick) : "all coaches"} />
+            <TerminalLink symbol={k} />
           </span>
         </div>
         {ladder.sources.length > 1 && (

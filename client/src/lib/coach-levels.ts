@@ -7,9 +7,9 @@
  */
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { withOwn } from "@shared/call-sheet-trades";
-import { coachName, coachShort, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
-import { levelInstruments, terminalLevels, type ContextLevel } from "@shared/terminal-levels";
+import { isInferred, withOwn } from "@shared/call-sheet-trades";
+import { coachName, coachShort, isUntracked, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
+import { levelInstruments, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
 import { coachColor, type CallSheetData } from "@/lib/call-sheet";
 import { scopedKey } from "@/lib/scoped-storage";
 
@@ -33,6 +33,10 @@ export interface CoachSwitch {
 export interface CoachLevels {
   coaches: CoachSwitch[];
   levels: ContextLevel[];
+  /** What each coach said on this market, for the panel under the chart. */
+  said: (CoachContext & { name: string; short: string; color: string })[];
+  /** Their open trades on it: an arrow at the bar each was opened in. */
+  marks: { at: number; price: number; long: boolean; text: string; color: string }[];
   toggle: (id: string) => void;
 }
 
@@ -72,9 +76,21 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   }, [sheet.data]);
   const near = coarse(last);
   return useMemo(() => {
-    if (!ctx || !symbol) return { coaches: [], levels: [], toggle };
+    if (!ctx || !symbol) return { coaches: [], levels: [], said: [], marks: [], toggle };
     const read = terminalLevels(ctx, levelInstruments(feed, symbol), off, near, (src) => coachColor(ctx, src));
     const coaches = read.sources.map((id) => ({ id, short: coachShort(ctx, id), name: coachName(ctx, id), color: coachColor(ctx, id), on: !off.has(id) }));
-    return { coaches, levels: read.levels, toggle };
+    const said = read.coaches.map((c) => ({ ...c, name: coachName(ctx, c.src), short: coachShort(ctx, c.src), color: coachColor(ctx, c.src) }));
+    const insts = levelInstruments(feed, symbol);
+    // A coach's running trade on this market: where he got in. "since" when he posted it after it was already on.
+    const marks = ctx.trades
+      .filter((t) => t.status === "open" && insts.includes(String(t.instrument ?? "").toUpperCase()) && typeof t.entry === "number" && (t.side === "long" || t.side === "short") && !off.has(t.source) && !isUntracked(ctx, t))
+      .map((t) => {
+        const opened = Date.parse(String(t.openedAt ?? `${t.date}T12:00:00Z`));
+        const posted = typeof t.postedAt === "string" ? Date.parse(t.postedAt) : NaN;
+        const late = Number.isFinite(posted) && posted - opened > 30 * 60_000;
+        return { at: opened, price: t.entry as number, long: t.side === "long", color: coachColor(ctx, t.source), text: `${coachShort(ctx, t.source)} ${t.side}${isInferred(t, "entry") ? " (entry inferred)" : late ? " (already open when posted)" : ""}` };
+      })
+      .filter((m) => Number.isFinite(m.at));
+    return { coaches, levels: read.levels, said, marks, toggle };
   }, [ctx, symbol, feed, off, near, toggle]);
 }

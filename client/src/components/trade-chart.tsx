@@ -105,20 +105,44 @@ class BandFill {
   }
 }
 
+/** A level drawn from where it was posted: solid until price first reaches it, fainter after, a dot at that touch. */
+interface Seg {
+  price: number;
+  color: string;
+  /** Where it starts and where price first touched it, as bar times; null = from the left edge, never touched. */
+  from: Time | null;
+  touch: Time | null;
+  dash: number[];
+}
+/** A coach's trade entry: a small arrow at the bar it was opened in, with whose it is. */
+interface Mark {
+  time: Time;
+  price: number;
+  color: string;
+  up: boolean;
+  text: string;
+}
 class ZoneShade {
-  private zones: { lo: number; hi: number; color: string }[] = [];
+  private zones: { lo: number; hi: number; color: string; from: Time | null }[] = [];
+  private segs: Seg[] = [];
+  private marks: Mark[] = [];
   private series: ISeriesApi<"Candlestick"> | null = null;
+  private chart: IChartApi | null = null;
   private redraw: (() => void) | null = null;
-  attached(p: { series: unknown; requestUpdate: () => void }) {
+  attached(p: { series: unknown; chart: unknown; requestUpdate: () => void }) {
     this.series = p.series as ISeriesApi<"Candlestick">;
+    this.chart = p.chart as IChartApi;
     this.redraw = p.requestUpdate;
   }
   detached() {
     this.series = null;
+    this.chart = null;
     this.redraw = null;
   }
-  set(zones: { lo: number; hi: number; color: string }[]) {
+  set(zones: { lo: number; hi: number; color: string; from: Time | null }[], segs: Seg[] = [], marks: Mark[] = []) {
     this.zones = zones;
+    this.segs = segs;
+    this.marks = marks;
     this.redraw?.();
   }
   paneViews() {
@@ -127,15 +151,70 @@ class ZoneShade {
         zOrder: () => "bottom" as const,
         renderer: () => ({
           draw: (target: any) =>
-            target.useBitmapCoordinateSpace(({ context, bitmapSize, verticalPixelRatio }: { context: CanvasRenderingContext2D; bitmapSize: { width: number }; verticalPixelRatio: number }) => {
+            target.useBitmapCoordinateSpace(({ context, bitmapSize, verticalPixelRatio: vr, horizontalPixelRatio: hr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number }; verticalPixelRatio: number; horizontalPixelRatio: number }) => {
               const s = this.series;
-              if (!s) return;
+              const ts = this.chart?.timeScale();
+              if (!s || !ts) return;
+              // A start left of the view (or unknown) is the left edge.
+              const xOf = (t: Time | null) => (t == null ? 0 : Math.max(0, (ts.timeToCoordinate(t) ?? 0) * hr));
+              const W = bitmapSize.width;
               for (const z of this.zones) {
                 const a = s.priceToCoordinate(z.hi);
                 const b = s.priceToCoordinate(z.lo);
                 if (a == null || b == null) continue;
+                const x = xOf(z.from);
                 context.fillStyle = z.color;
-                context.fillRect(0, Math.round(a * verticalPixelRatio), bitmapSize.width, Math.max(1, Math.round((b - a) * verticalPixelRatio)));
+                context.fillRect(x, Math.round(a * vr), W - x, Math.max(1, Math.round((b - a) * vr)));
+              }
+              context.lineWidth = Math.max(1, Math.round(vr));
+              for (const g of this.segs) {
+                const yc = s.priceToCoordinate(g.price);
+                if (yc == null) continue;
+                const y = Math.round(yc * vr) + 0.5;
+                const x0 = xOf(g.from);
+                const xt = g.touch == null ? null : (ts.timeToCoordinate(g.touch) ?? null);
+                const line = (a: number, b: number, alpha: number) => {
+                  if (b <= a) return;
+                  context.globalAlpha = alpha;
+                  context.strokeStyle = g.color;
+                  context.setLineDash(g.dash.map((d) => d * hr));
+                  context.beginPath();
+                  context.moveTo(a, y);
+                  context.lineTo(b, y);
+                  context.stroke();
+                };
+                if (xt == null) line(x0, W, 1);
+                else {
+                  const x1 = Math.max(x0, xt * hr);
+                  line(x0, x1, 1);
+                  // Reached: what is left of it is a tested level, drawn fainter.
+                  line(x1, W, 0.4);
+                  context.globalAlpha = 1;
+                  context.setLineDash([]);
+                  context.fillStyle = g.color;
+                  context.beginPath();
+                  context.arc(x1, y, 2.5 * hr, 0, Math.PI * 2);
+                  context.fill();
+                }
+              }
+              context.globalAlpha = 1;
+              context.setLineDash([]);
+              context.font = `${Math.round(10 * vr)}px sans-serif`;
+              for (const m of this.marks) {
+                const yc = s.priceToCoordinate(m.price);
+                const xc = ts.timeToCoordinate(m.time);
+                if (yc == null || xc == null) continue;
+                const x = xc * hr;
+                const y = yc * vr;
+                const h = 5 * vr;
+                context.fillStyle = m.color;
+                context.beginPath();
+                context.moveTo(x, y);
+                context.lineTo(x - h, y + (m.up ? h * 1.6 : -h * 1.6));
+                context.lineTo(x + h, y + (m.up ? h * 1.6 : -h * 1.6));
+                context.closePath();
+                context.fill();
+                context.fillText(m.text, x + h + 3 * hr, y + (m.up ? h * 2.4 : -h * 1.2));
               }
             }),
         }),
@@ -693,6 +772,8 @@ export function Candles({
   fills,
   drawingsKey,
   context,
+  contextMarks,
+  onContextPick,
   band,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
@@ -727,6 +808,10 @@ export function Candles({
   drawingsKey?: string;
   /** Lines and zones behind the trade's own: the coaches' levels. Never dragged, and never part of the vertical range. */
   context?: ContextLevel[];
+  /** Coach trades on this market: an arrow at the bar each was opened in. */
+  contextMarks?: { at: number; price: number; long: boolean; text: string; color: string }[];
+  /** A click on one of the context levels (or inside one of its zones). */
+  onContextPick?: (l: ContextLevel) => void;
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
   band?: boolean;
 }) {
@@ -1045,16 +1130,69 @@ export function Candles({
             color: faded(l.color, l.fade * (l.box ? 0.5 : 0.85)),
             lineWidth: 1,
             lineStyle: style,
-            lineVisible: true,
+            // The line itself is drawn from where the level was posted (below); this keeps its label on the scale.
+            lineVisible: false,
             axisLabelVisible: !l.box && l.fade >= 0.45,
             title: i || l.fade < 0.65 ? "" : l.title,
           }),
         ),
       );
-      if (l.zone && l.priceHigh != null) shade.push({ lo: Math.min(l.price, l.priceHigh), hi: Math.max(l.price, l.priceHigh), color: faded(l.color, (l.box ? 0.22 : 0.1) * l.fade) });
     }
-    a.zones.set(shade);
   }, [context, epoch]);
+
+  /*
+   * The levels as lines that start at the bar they were posted in, so a new level reads as new and an old one as
+   * old; the first bar to reach one after that marks it tested (a dot, and the line fainter from there). Coach
+   * trades get an arrow at the bar they were opened in.
+   */
+  const contextRef = useRef(context);
+  contextRef.current = context;
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const n = candles.length;
+    const time = (i: number) => (candles[i].t / 1000) as UTCTimestamp;
+    // The first bar at or after a moment; null before the first bar (the left edge), the last bar after the last.
+    const barAt = (ms: number | null): number | null => {
+      if (ms == null || !n || ms <= candles[0].t) return null;
+      let lo = 0;
+      let hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (candles[mid].t >= ms) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
+    };
+    const shade: { lo: number; hi: number; color: string; from: Time | null }[] = [];
+    const segs: Seg[] = [];
+    for (const l of context ?? []) {
+      const posted = l.about?.at ? Date.parse(l.about.at) : l.about?.date ? Date.parse(`${l.about.date}T00:00:00Z`) : NaN;
+      const i0 = barAt(Number.isFinite(posted) ? posted : null);
+      const from = i0 == null ? null : time(i0);
+      const lo = l.priceHigh != null ? Math.min(l.price, l.priceHigh) : l.price;
+      const hi = l.priceHigh != null ? Math.max(l.price, l.priceHigh) : l.price;
+      // The bar it was posted in does not count as reaching it: the coach drew it with that bar on screen.
+      let touch: Time | null = null;
+      for (let i = (i0 ?? -1) + 1; i < n; i++) {
+        if (candles[i].l <= hi && candles[i].h >= lo) {
+          touch = time(i);
+          break;
+        }
+      }
+      const dash = l.dotted ? [2, 3] : l.dashed ? [6, 4] : [];
+      const color = faded(l.color, l.fade * (l.box ? 0.5 : 0.85));
+      (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash }));
+      if (l.zone && l.priceHigh != null) shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.22 : 0.1) * l.fade) });
+    }
+    const marks = (contextMarks ?? []).flatMap((m) => {
+      const i = barAt(m.at);
+      // Opened before the bars on screen: its arrow would sit on the wrong candle.
+      return i == null ? [] : [{ time: time(i) as Time, price: m.price, color: m.color, up: m.long, text: m.text }];
+    });
+    a.zones.set(shade, segs, marks);
+    // The last bar's time and range are all a tick can change here.
+  }, [context, contextMarks, epoch, candles.length, candles[candles.length - 1]?.h, candles[candles.length - 1]?.l]);
 
   // Switched on or off between ticks: drawn at once, not at the next bar.
   useEffect(() => {
@@ -1354,6 +1492,30 @@ export function Candles({
          * it by eye off the axis loses a digit about as often as not. The
          * browser menu is no loss here — there is nothing in it for a canvas.
          */
+        onClick={(e) => {
+          // A click on a coach's level (or inside its zone) says what it is; a level being dragged or a drawing tool keeps the click.
+          const a = api.current;
+          const list = contextRef.current;
+          if (!onContextPick || !a || !list?.length || drawingsRef.current?.tool()) return;
+          const y = yOf(e);
+          if (y == null || grabAt(y) != null) return;
+          let best: ContextLevel | null = null;
+          let bd = 7;
+          for (const l of list) {
+            for (const p of l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]) {
+              const c = a.series.priceToCoordinate(p);
+              if (c != null && Math.abs(c - y) < bd) {
+                bd = Math.abs(c - y);
+                best = l;
+              }
+            }
+          }
+          if (!best) {
+            const price = a.series.coordinateToPrice(y);
+            if (price != null) best = list.find((l) => l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)) ?? null;
+          }
+          if (best) onContextPick(best);
+        }}
         onContextMenu={(e) => {
           const a = api.current;
           const host = hostRef.current;

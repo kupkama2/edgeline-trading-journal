@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { Link } from "wouter";
 import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
@@ -44,6 +45,15 @@ export function CopyForTv({ ctx, symbol, levels, trades, title }: { ctx: CallCtx
     <button type="button" className={MINI} onClick={copy} title="Paste into the Edgeline levels indicator on TradingView" data-testid={`button-copy-tv-${symbol}`}>
       {said ?? "Copy for TV"}
     </button>
+  );
+}
+
+/** The same market on the Terminal's chart, with these levels behind the candles and each one clickable. */
+export function TerminalLink({ symbol }: { symbol: string }) {
+  return (
+    <Link href={`/terminal/${encodeURIComponent(symbol)}`} className={MINI} title={`Open ${symbol} on the Terminal chart, with the coaches' levels`} data-testid={`link-terminal-${symbol}`}>
+      Terminal →
+    </Link>
   );
 }
 
