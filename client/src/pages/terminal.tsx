@@ -144,10 +144,9 @@ export default function TerminalPage() {
       </div>
 
       {accounts.length === 0 && !status.isLoading && (
-        <Card className="border-amber-500/40 bg-card p-4 text-xs" data-testid="text-terminal-no-key">
-          No account holds a trading key. In Settings, save a Binance key on an account and mark it <b>testnet</b> or{" "}
-          <b>trading</b>.
-        </Card>
+        <p className="text-xs text-muted-foreground" data-testid="text-terminal-no-key">
+          Chart only: no account holds a trading key. Save a Binance key in Settings to send orders from here.
+        </p>
       )}
       {acct?.error && (
         <Card className="border-destructive/50 bg-card p-3 text-xs text-destructive" data-testid="text-terminal-error">
@@ -166,6 +165,8 @@ export default function TerminalPage() {
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
       {acct && <Desk account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
+      {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
+      {!acct && accounts.length === 0 && !status.isLoading && <Desk account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }
@@ -217,7 +218,9 @@ function HedgeModeBar({ account }: { account: string }) {
 function Desk({ account, env, hedge, free, quote }: { account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
   const { toast } = useToast();
   const { data: rules = [] } = useTerminalSymbols(account);
-  const [symbol, setSymbol] = useState("BTCUSDT");
+  /** No trading account: the chart alone, on Hyperliquid's markets. */
+  const chartOnly = !account;
+  const [symbol, setSymbol] = useState(chartOnly ? "BTC" : "BTCUSDT");
   const [interval, setInterval_] = useState<Interval>("15m");
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
@@ -266,6 +269,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // refresh of what the page shows.
   const reconcile = useReconcile();
   useEffect(() => {
+    if (chartOnly) return;
     const tick = () => {
       if (!reconcile.isPending) reconcile.mutate();
     };
@@ -538,7 +542,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
-      <div className="grid gap-px xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className={`grid gap-px ${chartOnly ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         <div className="grid min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden">
           {/* ticker strip */}
@@ -575,8 +579,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} tone={tk.fundingRate != null ? (tk.fundingRate >= 0 ? UP : DOWN) : ""} />
               </>
             )}
-            {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">Hyperliquid · chart only</span>}
-            {!rule && !hlSymbol && rules.length > 0 && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
+            {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">{chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
+            {!rule && !hlSymbol && (rules.length > 0 || hlNames.length > 0) && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
           </div>
 
           {/* chart */}
@@ -671,11 +675,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </div>
           </div>
 
-          <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />
+          {!chartOnly && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
-        <div className="grid min-w-0 content-start gap-px overflow-hidden">
+        <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly ? "hidden" : "grid"}`}>
           {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
