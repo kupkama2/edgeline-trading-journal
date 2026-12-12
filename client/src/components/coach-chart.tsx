@@ -57,7 +57,7 @@ function useChartSetup(charted: string | null, tf: Tf, feed: Feed) {
   const flow = useMemo(() => (flowOn ? { data: flowQ.data ?? null, liqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null), [flowOn, flowQ.data, liqs, ind, feed]);
   return {
     tall: 110 * ((flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0)),
-    props: { band: ind.band, bandMarkSize: look.markSize, labelAll: look.labelAll, squeeze: ind.squeeze, volume: ind.vol, structure, profile: ind.vp, vwap: ind.vwap, flow },
+    props: { band: ind.band, bandMarkSize: look.markSize, labelAll: look.labelAll, squeeze: ind.squeeze, volume: ind.vol, structure, profile: ind.vp, vwap: ind.vwap, vwapFrom: look.vwapFrom, flow },
   };
 }
 
@@ -82,7 +82,45 @@ const BIAS_TONE: Record<string, string> = { bullish: "text-bull", bearish: "text
  * Under the chart: what each coach said on this market, one line each, and the level that was clicked on the
  * chart with the coach's words on it. A line unfolds the coach's plan and context; the Call Sheet is one click on.
  */
-export function CoachPanel({ coach, picked, onClose, solo, onSolo }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void; solo?: string | null; onSolo?: (src: string | null) => void }) {
+/**
+ * What a coach said about the level or trade mark that was clicked on the chart: his words, the price, when, and
+ * whether it was written, read off his chart or worked out.
+ */
+export function LevelCard({ coach, picked, onClose, className = "" }: { coach: CoachLevels; picked: ContextLevel; onClose: () => void; className?: string }) {
+  const about = picked.about;
+  if (!about) return null;
+  const who = coach.said.find((c) => c.src === picked.src) ?? coach.all.find((c) => c.id === picked.src);
+  const how = about.inferred ? "inferred" : about.fromChart ? "from his chart" : null;
+  return (
+    <div className={`rounded-md border border-primary/40 bg-card/95 p-2 text-xs shadow-lg backdrop-blur ${className}`} data-testid="terminal-level-picked">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="inline-block h-2 w-2 rounded-full" style={{ background: who?.color ?? picked.color }} />
+        <b>{who?.name ?? picked.src}</b>
+        <b className="text-sm">{about.label || "Level"}</b>
+        <span className="font-mono tabular-nums">
+          {fmtCallPrice(picked.price, about.instrument)}
+          {picked.priceHigh != null ? ` – ${fmtCallPrice(picked.priceHigh, about.instrument)}` : ""}
+        </span>
+        {how && <span className="rounded border border-border px-1 text-[10px] text-muted-foreground">{how}</span>}
+        <span className="text-muted-foreground">{when(about.at, about.date)}</span>
+        <button type="button" onClick={onClose} className="ml-auto text-muted-foreground hover:text-foreground" aria-label="Close" data-testid="button-level-close">
+          ×
+        </button>
+      </div>
+      {about.idea && <p className="mt-1 font-medium leading-snug">{about.idea}</p>}
+      {about.note && <p className="mt-1 leading-relaxed text-muted-foreground">{about.note}</p>}
+      {!about.idea && !about.note && <p className="mt-1 text-muted-foreground">{about.fromChart ? "Drawn on his chart, no words on it." : "No comment on this level itself."}</p>}
+      {about.lead && <p className="mt-1 border-t border-border/40 pt-1 leading-snug text-muted-foreground">{about.lead}</p>}
+      {about.link && (
+        <a href={about.link} target="_blank" rel="noreferrer" className="mt-1 inline-block font-medium text-primary hover:underline">
+          Open the post →
+        </a>
+      )}
+    </div>
+  );
+}
+
+export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = false }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void; solo?: string | null; onSolo?: (src: string | null) => void; /** The card is drawn over the chart, not here. */ floating?: boolean }) {
   const [, navigate] = useLocation();
   const [open, setOpen] = useState<string | null>(null);
   // A clicked level opens its coach.
@@ -93,30 +131,9 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo }: { coach: Co
     if (solo) setOpen(solo);
   }, [solo]);
   if (!coach.said.length) return null;
-  const about = picked?.about;
-  const who = picked ? coach.said.find((c) => c.src === picked.src) : null;
   return (
     <div className="border-t border-border/60 p-2 text-xs" data-testid="terminal-coach-panel">
-      {picked && about && (
-        <div className="mb-2 rounded-md border border-primary/40 bg-secondary/30 p-2" data-testid="terminal-level-picked">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="inline-block h-2 w-2 rounded-full" style={{ background: who?.color ?? picked.color }} />
-            <b>{who?.name ?? picked.src}</b>
-            <b className="text-sm">{about.label || "Level"}</b>
-            <span className="font-mono tabular-nums">
-              {fmtCallPrice(picked.price, about.instrument)}
-              {picked.priceHigh != null ? ` – ${fmtCallPrice(picked.priceHigh, about.instrument)}` : ""}
-            </span>
-            <span className="text-muted-foreground">posted {when(about.at, about.date)}</span>
-            <button type="button" onClick={onClose} className="ml-auto text-muted-foreground hover:text-foreground" aria-label="Close">
-              ×
-            </button>
-          </div>
-          {about.idea && <p className="mt-1 font-medium leading-snug">{about.idea}</p>}
-          {about.note && <p className="mt-1 leading-relaxed text-muted-foreground">{about.note}</p>}
-          {!about.idea && !about.note && <p className="mt-1 text-muted-foreground">No comment on this level itself: the coach's plan is below.</p>}
-        </div>
-      )}
+      {picked && !floating && <LevelCard coach={coach} picked={picked} onClose={onClose} />}
       {coach.said.map((c) => {
         const on = open === c.src;
         return (

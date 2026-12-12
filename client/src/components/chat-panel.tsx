@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { readChartScreen, useHasChartScreen } from "@/lib/chart-screen";
 import { ArrowUp, Check, ChevronDown, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PriceChart } from "@/components/screener/drawer";
@@ -9,6 +10,7 @@ import { queryClient } from "@/lib/queryClient";
 import { chartOf, streamChat, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
 
 const MODEL_KEY = "edgeline.chat.model";
+const CHART_KEY = "edgeline.chat.with-chart";
 const EFFORT_KEY = "edgeline.chat.effort";
 const EFFORT_LABEL: Record<ChatEffort, string> = { low: "Quick", medium: "Balanced", high: "Thorough" };
 
@@ -147,6 +149,8 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
   const thread = useChatThread(threadId);
   const del = useDeleteChatThread();
   const [model, setModel] = useState<string>(() => read(MODEL_KEY) ?? "");
+  const hasChart = useHasChartScreen();
+  const [withChart, setWithChart] = useState(() => read(CHART_KEY) !== "0");
   const [effort, setEffort] = useState<ChatEffort>(() => (["low", "medium", "high"].includes(read(EFFORT_KEY) ?? "") ? (read(EFFORT_KEY) as ChatEffort) : "medium"));
   const [draft, setDraft] = useState("");
   const [live, setLive] = useState<Live | null>(null);
@@ -170,6 +174,8 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
   const send = async (text: string) => {
     const question = text.trim();
     if (!question || answering || !chosen) return;
+    // The chart on screen, when there is one and it is switched on: what it shows, and a picture of it.
+    const seen = hasChart && withChart ? readChartScreen() : null;
     setDraft("");
     setLive({ question, text: "", thinking: "", tools: [], charts: [], error: null });
     const ctl = new AbortController();
@@ -181,7 +187,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
     try {
-      await streamChat({ threadId, model: chosen, effort, message: question }, (e) => {
+      await streamChat({ threadId, model: chosen, effort, message: question, screen: seen ? { text: seen.text, image: seen.image } : null }, (e) => {
         if (e.t === "thread") made = e.id;
         else if (e.t === "text") {
           answer += e.d;
@@ -353,6 +359,24 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
+              {hasChart && (
+                <>
+                  <label className="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground" title="Send what the chart shows with each question: the market, the read, the levels, what you drew, the order ticket and a picture" data-testid="chat-with-chart">
+                    <input
+                      type="checkbox"
+                      checked={withChart}
+                      onChange={(e) => {
+                        setWithChart(e.target.checked);
+                        keep(CHART_KEY, e.target.checked ? "1" : "0");
+                      }}
+                    />
+                    chart
+                  </label>
+                  <button type="button" disabled={answering || home.data?.enabled === false} onClick={() => void send("Rate this setup.")} className="text-xs font-medium text-primary hover:underline disabled:opacity-50" data-testid="chat-rate-setup">
+                    Rate this setup
+                  </button>
+                </>
+              )}
               <select
                 className={select}
                 value={chosen}

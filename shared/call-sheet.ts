@@ -13,7 +13,7 @@
 import * as z from "zod";
 
 /** `posts` holds each raw post the intake received, before and after it was read. */
-export const CALL_COLLECTIONS = ["calls", "days", "trades", "videos", "meta", "candles", "posts"] as const;
+export const CALL_COLLECTIONS = ["calls", "days", "trades", "videos", "meta", "candles", "posts", "brain"] as const;
 export type CallCollection = (typeof CALL_COLLECTIONS)[number];
 
 /** A document id: a date and a coach, a video's id, a symbol, a symbol at a timeframe. */

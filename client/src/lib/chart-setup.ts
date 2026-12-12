@@ -5,6 +5,7 @@
  * levels on the Call Sheet).
  */
 import { scopedKey } from "@/lib/scoped-storage";
+import type { VwapFrom } from "@shared/indicators";
 
 export type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean; liqest: boolean };
 export const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
@@ -31,11 +32,12 @@ export const DEFAULT_MARK_SIZE = 0;
 export const markSizeOf = (v: { markSize?: unknown; v?: unknown }): number => (v.v === SETUP_VERSION && typeof v.markSize === "number" && v.markSize >= 0 && v.markSize <= 2 ? v.markSize : DEFAULT_MARK_SIZE);
 export const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
 /** The part of the look every chart shares: the band marks' size and whether every line is labelled. */
-export const readChartLook = (): { markSize: number; labelAll: boolean } => {
+export const vwapFromOf = (v: { vwapFrom?: unknown }): VwapFrom => (v.vwapFrom === "week" || v.vwapFrom === "month" ? v.vwapFrom : "day");
+export const readChartLook = (): { markSize: number; labelAll: boolean; vwapFrom: VwapFrom } => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
-    return { markSize: markSizeOf(v), labelAll: v.labelAll === true };
+    return { markSize: markSizeOf(v), labelAll: v.labelAll === true, vwapFrom: vwapFromOf(v) };
   } catch {
-    return { markSize: DEFAULT_MARK_SIZE, labelAll: false };
+    return { markSize: DEFAULT_MARK_SIZE, labelAll: false, vwapFrom: "day" };
   }
 };

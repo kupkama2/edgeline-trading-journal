@@ -329,14 +329,28 @@ export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], no
  * volume-weighted typical price from the first bar of each UTC day. Bars
  * without volume (the delayed futures) weigh one each.
  */
-export function sessionVwap(bars: (Bar & { v?: number })[]): number[] {
+export type VwapFrom = "day" | "week" | "month";
+/** The period a bar's VWAP belongs to: the UTC day, the week from Monday, or the calendar month. */
+const vwapPeriod = (t: number, from: VwapFrom): number => {
+  const d = Math.floor(t / 86_400_000);
+  if (from === "week") return Math.floor((d + 3) / 7);
+  if (from === "month") {
+    const x = new Date(t);
+    return x.getUTCFullYear() * 12 + x.getUTCMonth();
+  }
+  return d;
+};
+/** The bar length up to which each VWAP is drawn: shorter than its own period. */
+export const VWAP_MAX_BAR: Record<VwapFrom, number> = { day: 86_400_000 - 1, week: 86_400_000, month: 86_400_000 };
+
+export function sessionVwap(bars: (Bar & { v?: number })[], from: VwapFrom = "day"): number[] {
   const out = new Array<number>(bars.length).fill(NaN);
   let day = -1;
   let pv = 0;
   let vol = 0;
   for (let i = 0; i < bars.length; i++) {
     const k = bars[i];
-    const d = Math.floor(k.t / 86_400_000);
+    const d = vwapPeriod(k.t, from);
     if (d !== day) {
       day = d;
       pv = 0;

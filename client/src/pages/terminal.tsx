@@ -18,7 +18,10 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
-import { CoachPanel } from "@/components/coach-chart";
+import { CoachPanel, LevelCard } from "@/components/coach-chart";
+import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
+import { readTimeframe } from "@shared/market-read";
+import { biasText } from "@shared/call-sheet-view";
 import { usePrefs } from "@/lib/prefs";
 import { GateQuestions, gatePassFor, rememberGatePass } from "@/components/gate";
 import { Button } from "@/components/ui/button";
@@ -62,13 +65,13 @@ import {
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
-import { dailyAtrLevels, dailyLevels, h4Structure } from "@shared/indicators";
-import { MarketRead, MarketScan, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
+import { dailyAtrLevels, dailyLevels, h4Structure, type VwapFrom } from "@shared/indicators";
+import { MarketRead, MarketScan, readLine, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
 import { PINNED_TICKERS, type ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
-import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, SETUP_VERSION, markSizeOf, readIndicators, type Indicators } from "@/lib/chart-setup";
+import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, SETUP_VERSION, markSizeOf, readIndicators, vwapFromOf, type Indicators } from "@/lib/chart-setup";
 
 /** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
 const FUTURES = ["ES", "NQ", "YM"];
@@ -91,13 +94,13 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
 ];
 
 /** How the indicators are drawn, kept in this browser per account. */
-type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean };
+type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean; vwapFrom: VwapFrom };
 const readLook = (): IndicatorLook => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
-    return { markSize: markSizeOf(v), readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true };
+    return { markSize: markSizeOf(v), readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true, vwapFrom: vwapFromOf(v) };
   } catch {
-    return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false };
+    return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false, vwapFrom: "day" };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -570,6 +573,35 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     return drawn;
   }, [live, ticketToo, liveBrackets, entry, stop, targets, entryType, side]);
 
+  /*
+   * The chart as the chat sees it: the market and timeframe, the read, the order lines, the coaches' levels and
+   * trades with their words, what was drawn, and a picture. Asked for only when a question is sent.
+   */
+  const snapRef = useRef<null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null })>(null);
+  const screenRef = useRef<() => ChartScreen | null>(() => null);
+  screenRef.current = () => {
+    if (!charted || !candles.length) return null;
+    const snap = snapRef.current?.() ?? null;
+    const px = (v: number) => (Math.abs(v) >= 1000 ? v.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(+v.toPrecision(6)));
+    const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+    const near = last == null ? behind : [...behind].sort((a, b) => Math.abs(a.price - last) - Math.abs(b.price - last)).slice(0, 40);
+    const said = coach.said.map((c) => `- ${c.name}: ${biasText(c.bias)}${c.lead ? ` · ${c.lead}` : ""}`);
+    const lines = [
+      `${charted} (${feed}) on the ${interval} chart · last ${last != null ? px(last) : "?"}`,
+      snap?.from != null && snap.to != null ? `On screen: ${day(snap.from)} to ${day(snap.to)} UTC` : "",
+      `Read on this timeframe: ${readLine(charted, interval, readTimeframe(candles))}`,
+      atr ? `Daily ATR band: ${px(atr.lo)} – ${px(atr.hi)}${atr.reachedHi ? " (high reached)" : ""}${atr.reachedLo ? " (low reached)" : ""}` : "",
+      levels.length ? `Order lines:\n${levels.map((l) => `- ${l.label} ${px(l.price)}`).join("\n")}` : "No order ticket filled in.",
+      near.length ? `Levels on the chart, nearest first:\n${near.map((l) => `- ${l.title || (l.box ? "box" : "level")} ${px(l.price)}${l.priceHigh != null ? `–${px(l.priceHigh)}` : ""}${l.src && !["atr", "daily", "read"].includes(l.src) ? ` (${coach.all.find((c) => c.id === l.src)?.name ?? l.src}${l.about?.inferred ? ", inferred" : l.about?.fromChart ? ", from his chart" : ""})` : ""}${l.about?.note ? `: ${l.about.note.slice(0, 160)}` : ""}`).join("\n")}` : "",
+      coach.marks.length ? `Coaches' running trades:\n${coach.marks.map((m) => `- ${m.text} from ${px(m.price)}`).join("\n")}` : "",
+      said.length ? `What the coaches say on this market:\n${said.join("\n")}` : "",
+      snap?.drawings.length ? `What I drew:\n${snap.drawings.map((d) => `- ${d.kind}: ${d.points.map((p) => `${px(p.price)} at ${day(p.time)}`).join(" → ")}${d.text ? ` "${d.text}"` : ""}`).join("\n")}` : "I drew nothing.",
+    ].filter(Boolean);
+    const data = snap?.canvas ? canvasJpeg(snap.canvas) : null;
+    return { title: `${charted} ${interval}`, text: lines.join("\n"), image: data ? { media: "image/jpeg", data } : null };
+  };
+  useEffect(() => setChartScreen(() => screenRef.current()), []);
+
   const move = useMoveBracket();
   const moveEntry = useMoveEntry();
   const onLevel = (field: LevelField, price: number, done: boolean) => {
@@ -686,7 +718,14 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   </button>
                 </PopoverTrigger>
                 <PopoverContent align="start" className="w-auto max-w-[90vw] overflow-auto p-1.5">
-                  <MarketScan markets={scanMarkets} current={charted} onOpen={openMarket} />
+                  <MarketScan
+                    markets={scanMarkets}
+                    current={charted}
+                    onOpen={(k, tf) => {
+                      openMarket(k);
+                      if (tf) setInterval_(tf);
+                    }}
+                  />
                 </PopoverContent>
               </Popover>
             </div>
@@ -786,6 +825,24 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                       </div>
                       <Slider min={0} max={2} step={0.25} value={[look.markSize]} onValueChange={([v]) => setLook({ markSize: v })} aria-label="Size of the band's flip and pullback marks" data-testid="slider-band-mark-size" />
                     </div>
+                    <div className="flex items-center gap-2" data-testid="vwap-from">
+                      <span className="font-medium">VWAP from</span>
+                      <span className="ml-auto flex gap-0.5">
+                        {(["day", "week", "month"] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => setLook({ vwapFrom: f })}
+                            aria-pressed={look.vwapFrom === f}
+                            className={`rounded px-1.5 py-0.5 text-[11px] ${look.vwapFrom === f ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                            data-testid={`vwap-from-${f}`}
+                          >
+                            {f}
+                          </button>
+                        ))}
+                      </span>
+                    </div>
+                    <p className="-mt-2 text-[11px] text-muted-foreground">From any bar: the anchor tool in the drawing bar.</p>
                     <label className="flex cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground" title="Name every level on the price scale, the far and faint ones too. Off, the faintest keep only their line.">
                       <input type="checkbox" checked={look.labelAll} onChange={(e) => setLook({ labelAll: e.target.checked })} data-testid="check-label-all" />
                       Label every level at the right edge
@@ -894,6 +951,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               )}
             </div>
             <div className="relative min-w-0 overflow-hidden p-1.5">
+              {picked && <LevelCard coach={coach} picked={picked} onClose={() => setPicked(null)} className="absolute bottom-10 left-12 z-20 max-w-[420px]" />}
               {ind.read && candles.length > 0 && (
                 <MarketRead
                   key={readHome}
@@ -936,6 +994,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     profile={ind.vp}
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
+                    vwapFrom={look.vwapFrom}
+                    snapRef={snapRef}
                     flow={flow}
                   />
                 </Suspense>
@@ -943,7 +1003,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </div>
           </div>
 
-          <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} />
+          <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
           {!chartOnly && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 

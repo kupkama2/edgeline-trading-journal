@@ -45,7 +45,18 @@ export function registerChatRoutes(app: Express): void {
 
   app.post("/api/chat", async (req: Request, res: Response) => {
     const body = z
-      .object({ threadId: z.number().int().positive().nullable().optional(), model: z.string().min(1).max(80), effort: z.enum(CHAT_EFFORTS).optional(), message: z.string().min(1).max(20_000) })
+      .object({
+        threadId: z.number().int().positive().nullable().optional(),
+        model: z.string().min(1).max(80),
+        effort: z.enum(CHAT_EFFORTS).optional(),
+        message: z.string().min(1).max(20_000),
+        // What the Terminal shows: its facts as text and a picture of the chart, about 2 MB at most.
+        screen: z
+          .object({ text: z.string().max(12_000), image: z.object({ media: z.enum(["image/jpeg", "image/png"]), data: z.string().max(2_800_000).regex(/^[A-Za-z0-9+/=]+$/) }).nullable().optional() })
+          .strict()
+          .nullable()
+          .optional(),
+      })
       .strict()
       .safeParse(req.body);
     if (!body.success) return res.status(400).json({ message: "A message and a model are needed." });
@@ -74,7 +85,7 @@ export function registerChatRoutes(app: Express): void {
     });
     try {
       start();
-      await runChat({ userId, threadId: body.data.threadId ?? null, model: body.data.model, effort: body.data.effort ?? "medium", text: body.data.message, emit, signal: stop.signal });
+      await runChat({ userId, threadId: body.data.threadId ?? null, model: body.data.model, effort: body.data.effort ?? "medium", text: body.data.message, screen: body.data.screen ?? null, emit, signal: stop.signal });
     } catch (err: any) {
       emit({ t: "error", message: err instanceof ChatRefused ? err.message : "The chat failed. Try again." });
       if (!(err instanceof ChatRefused)) console.error(`[chat] ${String(err?.message ?? err).slice(0, 300)}`);
