@@ -32,6 +32,8 @@ import type { Level, LevelField } from "@/components/chart-levels";
 import {
   fetchTerminalPage,
   useAddSize,
+  useHlSymbols,
+  type Feed,
   useAdoptPosition,
   useCancelOrder,
   useTakeAt,
@@ -57,6 +59,25 @@ import {
   type VenueOrder,
 } from "@/lib/terminal";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
+import { useCoachLevels } from "@/lib/coach-levels";
+import { dailyAtrLevels } from "@shared/indicators";
+import type { ContextLevel } from "@shared/terminal-levels";
+import { scopedKey } from "@/lib/scoped-storage";
+
+/** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
+const FUTURES = ["ES", "NQ", "YM"];
+
+/** The chart's indicators, on or off, kept in this browser per account. */
+type Indicators = { band: boolean; atr: boolean };
+const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
+const readIndicators = (): Indicators => {
+  try {
+    const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
+    return { band: v.band !== false, atr: v.atr !== false };
+  } catch {
+    return { band: true, atr: true };
+  }
+};
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 
@@ -126,10 +147,9 @@ export default function TerminalPage() {
       </div>
 
       {accounts.length === 0 && !status.isLoading && (
-        <Card className="border-amber-500/40 bg-card p-4 text-xs" data-testid="text-terminal-no-key">
-          No account holds a trading key. In Settings, save a Binance key on an account and mark it <b>testnet</b> or{" "}
-          <b>trading</b>.
-        </Card>
+        <p className="text-xs text-muted-foreground" data-testid="text-terminal-no-key">
+          Chart only: no account holds a trading key. Save a Binance key in Settings to send orders from here.
+        </p>
       )}
       {acct?.error && (
         <Card className="border-destructive/50 bg-card p-3 text-xs text-destructive" data-testid="text-terminal-error">
@@ -148,6 +168,8 @@ export default function TerminalPage() {
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
       {acct && <Desk account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
+      {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
+      {!acct && accounts.length === 0 && !status.isLoading && <Desk account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }
@@ -199,12 +221,51 @@ function HedgeModeBar({ account }: { account: string }) {
 function Desk({ account, env, hedge, free, quote }: { account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
   const { toast } = useToast();
   const { data: rules = [] } = useTerminalSymbols(account);
-  const [symbol, setSymbol] = useState("BTCUSDT");
+  /** No trading account: the chart alone, on Hyperliquid's markets. */
+  const chartOnly = !account;
+  const [symbol, setSymbol] = useState(chartOnly ? "BTC" : "BTCUSDT");
   const [interval, setInterval_] = useState<Interval>("15m");
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
-  const candlesQ = useTerminalCandles(rule ? symbol : null, interval);
-  const { candles, live: tapeLive } = useLiveKlines(rule ? symbol : null, interval, candlesQ.data?.candles ?? []);
+  // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
+  const { data: hlNames = [] } = useHlSymbols(true);
+  const hlSymbol = useMemo(() => (rule ? null : hlNames.find((n) => n.toUpperCase() === symbol) ?? null), [rule, hlNames, symbol]);
+  // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
+  const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
+  const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
+  const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
+  const candlesQ = useTerminalCandles(charted, interval, feed);
+  const { candles, live: tapeLive } = useLiveKlines(charted, interval, candlesQ.data?.candles ?? [], feed);
   const last = candles.length ? candles[candles.length - 1].c : null;
+  // The coaches' levels on this symbol, behind the order lines.
+  const coach = useCoachLevels(charted, last, feed);
+  const [ind, setInd] = useState<Indicators>(readIndicators);
+  const flip = (k: keyof Indicators) =>
+    setInd((was) => {
+      const next = { ...was, [k]: !was[k] };
+      try {
+        localStorage.setItem(IND_KEY(), JSON.stringify(next));
+      } catch {
+        /* not kept */
+      }
+      return next;
+    });
+  // How far price normally travels today, from the day bars: only below the daily chart, where "today" is a stretch of bars.
+  const dayQ = useTerminalCandles(ind.atr && interval !== "1d" ? charted : null, "1d", feed);
+  const days = dayQ.data?.candles;
+  // Today's bar from the day feed can be a quarter minute old: the tape's last price widens it.
+  const atr = useMemo(() => {
+    if (!ind.atr || interval === "1d" || !days?.length || last == null) return null;
+    const today = days[days.length - 1];
+    return dailyAtrLevels([...days.slice(0, -1), { ...today, h: Math.max(today.h, last), l: Math.min(today.l, last) }]);
+  }, [days, ind.atr, interval, last]);
+  // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
+  const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
+  const behind = useMemo<ContextLevel[]>(() => {
+    if (!atr) return coach.levels;
+    const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
+    return [...coach.levels, line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo)];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coach.levels, atrSig]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -213,6 +274,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // refresh of what the page shows.
   const reconcile = useReconcile();
   useEffect(() => {
+    if (chartOnly) return;
     const tick = () => {
       if (!reconcile.isPending) reconcile.mutate();
     };
@@ -485,7 +547,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
-      <div className="grid gap-px xl:grid-cols-[minmax(0,1fr)_360px]">
+      <div className={`grid gap-px ${chartOnly ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         <div className="grid min-w-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden">
           {/* ticker strip */}
@@ -501,6 +563,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             <datalist id="terminal-symbols">
               {rules.slice(0, 400).map((r) => (
                 <option key={r.symbol} value={r.symbol} />
+              ))}
+              {FUTURES.map((n) => (
+                <option key={`fut-${n}`} value={n} label="Futures, 15 min late" />
+              ))}
+              {hlNames.map((n) => (
+                <option key={`hl-${n}`} value={n.toUpperCase()} label="Hyperliquid" />
               ))}
             </datalist>
             {last != null && (
@@ -519,7 +587,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} tone={tk.fundingRate != null ? (tk.fundingRate >= 0 ? UP : DOWN) : ""} />
               </>
             )}
-            {!rule && rules.length > 0 && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
+            {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">{chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
+            {sheetSymbol && <span className="text-[12px] text-amber-500" data-testid="text-terminal-delayed">Futures · 15 min late</span>}
+            {!rule && !charted && (rules.length > 0 || hlNames.length > 0) && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
           </div>
 
           {/* chart */}
@@ -539,6 +609,44 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   </button>
                 ))}
               </div>
+              <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Indicators" data-testid="terminal-indicators">
+                {(
+                  [
+                    ["band", "Band", "Trend band: EMA 13, 25, 32"],
+                    ["atr", "ATR", "How far price normally travels today"],
+                  ] as const
+                ).map(([k, label, title]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => flip(k)}
+                    aria-pressed={ind[k]}
+                    title={title}
+                    className={`rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${ind[k] ? "bg-secondary text-foreground" : "text-muted-foreground/60 hover:text-foreground"}`}
+                    data-testid={`terminal-indicator-${k}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {coach.coaches.length > 0 && (
+                <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Coach levels" data-testid="terminal-coaches">
+                  {coach.coaches.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => coach.toggle(c.id)}
+                      aria-pressed={c.on}
+                      title={c.name}
+                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${c.on ? "bg-secondary text-foreground" : "text-muted-foreground/60 hover:text-foreground"}`}
+                      data-testid={`terminal-coach-${c.id}`}
+                    >
+                      <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color, opacity: c.on ? 1 : 0.35 }} />
+                      {c.short}
+                    </button>
+                  ))}
+                </div>
+              )}
               {live && (
                 <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">
                   Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}
@@ -554,31 +662,33 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             <div className="min-w-0 overflow-hidden p-1.5">
               {candles.length === 0 ? (
                 <p className="py-24 text-center text-[12px] text-muted-foreground" data-testid="text-terminal-no-candles">
-                  {candlesQ.isLoading ? "Loading the tape…" : rule ? "No candles." : "Pick a perpetual."}
+                  {candlesQ.isLoading ? "Loading the tape…" : charted ? "No candles." : "Pick a perpetual."}
                 </p>
               ) : (
                 <Suspense fallback={<div className="h-[500px] animate-pulse rounded-md bg-secondary/30" />}>
                   <Candles
-                    seriesKey={symbol}
+                    seriesKey={charted ?? symbol}
                     interval={interval}
                     candles={candles}
                     levels={levels}
                     onLevel={onLevel}
-                    loadPage={(before) => fetchTerminalPage(symbol, interval, before)}
+                    loadPage={(before) => fetchTerminalPage(charted ?? symbol, interval, before, feed)}
                     height={500}
                     entryActions={entryActions}
                     drawingsKey={symbol}
+                    context={behind}
+                    band={ind.band}
                   />
                 </Suspense>
               )}
             </div>
           </div>
 
-          <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />
+          {!chartOnly && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
-        <div className="grid min-w-0 content-start gap-px overflow-hidden">
+        <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly ? "hidden" : "grid"}`}>
           {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">

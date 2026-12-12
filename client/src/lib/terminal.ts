@@ -84,17 +84,26 @@ export function useTerminalBook(account: string | null) {
   });
 }
 
-export function useTerminalCandles(symbol: string | null, interval: string) {
+/** Where a chart's bars come from: Binance's futures, which the terminal trades, or Hyperliquid's, chart only. */
+export type Feed = "binance" | "hyperliquid" | "sheet";
+const feedQ = (feed: Feed) => (feed === "binance" ? "" : `&venue=${feed}`);
+
+/** Hyperliquid's markets by the venue's names ("BTC", "kPEPE", "xyz:GOLD"). */
+export function useHlSymbols(enabled: boolean) {
+  return useQuery<string[]>({ queryKey: ["/api/terminal/hl-symbols"], enabled, staleTime: 60 * 60 * 1000, retry: false });
+}
+
+export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance") {
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
-    queryKey: [`/api/terminal/candles?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}`],
+    queryKey: [`/api/terminal/candles?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}${feedQ(feed)}`],
     enabled: !!symbol,
     refetchInterval: 15_000,
     placeholderData: (prev: unknown) => prev as any,
   });
 }
 
-export async function fetchTerminalPage(symbol: string, interval: string, before: number): Promise<{ candles: Candle[] }> {
-  const res = await apiRequest("GET", `/api/terminal/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}&before=${before}`);
+export async function fetchTerminalPage(symbol: string, interval: string, before: number, feed: Feed = "binance"): Promise<{ candles: Candle[] }> {
+  const res = await apiRequest("GET", `/api/terminal/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}&before=${before}${feedQ(feed)}`);
   return res.json();
 }
 
@@ -238,27 +247,37 @@ export function useTerminalLog(enabled: boolean) {
  */
 const KLINE_WS = (import.meta as any).env?.VITE_BINANCE_FUTURES_WS ?? "wss://fstream.binance.com";
 
-export function useLiveKlines(symbol: string | null, interval: string, history: Candle[]): { candles: Candle[]; live: boolean } {
+const HL_WS = (import.meta as any).env?.VITE_HYPERLIQUID_WS ?? "wss://api.hyperliquid.xyz/ws";
+
+export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance"): { candles: Candle[]; live: boolean } {
   const [tail, setTail] = useState<Map<number, Candle>>(new Map());
   const [live, setLive] = useState(false);
   useEffect(() => {
     setTail(new Map());
     setLive(false);
-    if (!symbol) return;
+    // The Call Sheet's delayed source has no stream: its bars arrive with the history's own refetch.
+    if (!symbol || feed === "sheet") return;
     let socket: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
     let gone = false;
     const open = () => {
       if (gone) return;
       try {
-        socket = new WebSocket(`${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`);
+        socket = new WebSocket(feed === "hyperliquid" ? HL_WS : `${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`);
       } catch {
         return;
       }
-      socket.onopen = () => setLive(true);
+      const ws = socket;
+      socket.onopen = () => {
+        // Hyperliquid's one socket is told what to send; Binance's address already says it.
+        if (feed === "hyperliquid") ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "candle", coin: symbol, interval } }));
+        setLive(true);
+      };
       socket.onmessage = (ev) => {
         try {
-          const k = JSON.parse(ev.data).k;
+          const msg = JSON.parse(ev.data);
+          // Hyperliquid: { channel: "candle", data: { t, o, h, l, c, s, i } }, for this coin and interval only.
+          const k = feed === "hyperliquid" ? (msg.channel === "candle" && msg.data?.s === symbol && msg.data?.i === interval ? msg.data : null) : msg.k;
           if (!k) return;
           const bar: Candle = { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c) };
           setTail((was) => {
@@ -284,7 +303,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
       if (retry) clearTimeout(retry);
       socket?.close();
     };
-  }, [symbol, interval]);
+  }, [symbol, interval, feed]);
 
   const candles = useMemo(() => {
     if (tail.size === 0) return history;

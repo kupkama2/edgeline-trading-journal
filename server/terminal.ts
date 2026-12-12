@@ -28,6 +28,10 @@ import { egressFor } from "./egress";
 import { open } from "./secrets";
 import { futuresBase, signedCall, type BinanceEnv, type Creds } from "./binance-account";
 import { fetchCandles, type Interval } from "./binance";
+import { hyperliquidAssets, readHlCandles } from "./hyperliquid";
+import { hlAsset } from "@shared/hyperliquid";
+import { keptCandles } from "./call-sheet-prices";
+import { aggregateBars } from "@shared/call-sheet-desk";
 import { fetchCandlesAt, relayFuturesCandles } from "./candles";
 import {
   addToPosition,
@@ -1048,6 +1052,15 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
     }),
   );
 
+  /** Hyperliquid's markets by the venue's own names, for charting: no account is needed to read them. */
+  app.get(
+    "/api/terminal/hl-symbols",
+    wrap(async (_req, res) => {
+      const all = await hyperliquidAssets();
+      res.json(all.filter((a) => !a.delisted).map((a) => hlAsset(a)));
+    }),
+  );
+
   /*
    * Bars for a symbol, from the live market whichever host the key is on:
    * the testnet's own book is thin and its history is noise, and the plan
@@ -1056,13 +1069,42 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
   app.get(
     "/api/terminal/candles",
     wrap(async (req, res) => {
-      const symbol = String(req.query.symbol ?? "").toUpperCase();
+      if (req.query.venue === "sheet") {
+        /*
+         * A market no crypto venue lists as itself: the index futures the coaches quote (ES, NQ), from the Call
+         * Sheet's own source, a quarter of an hour late. For reading levels against, not for execution. The source
+         * has four timeframes: a minute is drawn as five, and four hours are folded from the hourly bars. It keeps
+         * a fixed stretch of history, so there is no older page to scroll into.
+         */
+        const symbol = String(req.query.symbol ?? "").toUpperCase();
+        if (!/^[A-Z0-9]{1,12}$/.test(symbol)) throw httpError(400, "Which symbol?");
+        const asked = String(req.query.interval ?? "15m");
+        if (Number(req.query.before) > 0) return res.json({ pair: symbol, interval: asked, candles: [] });
+        const tf = asked === "1m" || asked === "5m" ? "5m" : asked === "1h" || asked === "4h" ? "1h" : asked === "1d" ? "1d" : "15m";
+        const read = await keptCandles(symbol, tf);
+        if (!read.doc?.t?.length) throw httpError(502, read.error ?? "No candles for that symbol.");
+        const doc = asked === "4h" ? aggregateBars(read.doc, 4 * 3600) : read.doc;
+        const candles = doc.t.map((t, i) => {
+          const c = doc.c[i];
+          return { t: t * 1000, o: doc.o?.[i] ?? c, h: doc.h?.[i] ?? c, l: doc.l?.[i] ?? c, c };
+        });
+        return res.json({ pair: symbol, interval: asked, candles });
+      }
+      const hl = req.query.venue === "hyperliquid";
+      // Hyperliquid's names are their own case ("kPEPE", "xyz:GOLD"); Binance's are upper.
+      const symbol = hl ? String(req.query.symbol ?? "").trim() : String(req.query.symbol ?? "").toUpperCase();
       if (!symbol) throw httpError(400, "Which symbol?");
       const asked = String(req.query.interval ?? "15m");
       const interval = (INTERVALS as string[]).includes(asked) ? (asked as Interval) : "15m";
       const before = Number(req.query.before);
       const to = Number.isFinite(before) && before > 0 ? before : Date.now();
       const from = to - BAR_MS[interval] * 600;
+      if (hl) {
+        // Chart only: the perps, and the builder books' stocks, indices and metals, as the venue prices them.
+        if (!/^[A-Za-z0-9:_-]{1,40}$/.test(symbol)) throw httpError(400, "Which symbol?");
+        const read = await readHlCandles(symbol, interval, from, to, 1200);
+        return res.json({ pair: symbol, interval, candles: read.candles });
+      }
       const candles = await fetchCandles({ symbol, market: "futures" }, interval, from, to, 1200);
       res.json({ pair: symbol, interval, candles });
     }),
