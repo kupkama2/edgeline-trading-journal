@@ -142,6 +142,85 @@ export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: n
 }
 export { coachStopOf, coachTargetOf };
 
+/* --------------------------- the coach's management ----------------------- */
+
+/**
+ * What the coach did with a trade after it opened, each at the minute he said so: a stop moved ("stop to entry",
+ * "trail under the 1h low"), profit taken at a price, or another word about it. Saved by the hourly run as
+ * `events` on the trade, oldest first; drawn on the trade's chart at that time and price.
+ */
+export interface TradeEvent {
+  /** ISO, the coach's post. */
+  at: string;
+  kind: "stop" | "tp" | "close" | "note";
+  price?: number;
+  /** For a "tp": share of the original position taken off, 0 to 100. */
+  pct?: number;
+  /** The coach's words, short: "stop to entry", "TP1". */
+  text?: string;
+  link?: string;
+}
+const KINDS = ["stop", "tp", "close", "note"];
+/** The trade's events, oldest first. Anything without a time or a known kind is dropped rather than guessed at. */
+export function tradeEvents(t: CoachTrade): TradeEvent[] {
+  const raw = Array.isArray(t.events) ? (t.events as unknown[]) : [];
+  const out: TradeEvent[] = [];
+  for (const e of raw) {
+    const x = e as Record<string, unknown> | null;
+    if (!x || typeof x.at !== "string" || !Number.isFinite(Date.parse(x.at)) || !KINDS.includes(x.kind as string)) continue;
+    const ev: TradeEvent = { at: x.at, kind: x.kind as TradeEvent["kind"] };
+    if (isNum(x.price)) ev.price = x.price;
+    if (isNum(x.pct)) ev.pct = x.pct;
+    if (typeof x.text === "string" && x.text.trim()) ev.text = x.text.trim();
+    if (typeof x.link === "string") ev.link = x.link;
+    if (ev.kind === "stop" && ev.price == null) continue;
+    out.push(ev);
+  }
+  return out.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** One step of the stop: in force from `from` (seconds) until the next step. */
+export interface StopStep {
+  from: number;
+  price: number;
+}
+/**
+ * Where the stop stood over the life of the trade: the first stop from the open, then each move the coach posted
+ * (or the reader made on the chart), at its time. Empty when the trade has no stop.
+ * A trade saved before events existed, with a moved stop and only `stopMovedAt`, still gets its step.
+ */
+export function stopPath(t: CoachTrade): StopStep[] {
+  const s0 = initialStop(t);
+  if (s0 == null) return [];
+  const start = Math.floor(tradeStart(t) / 1000);
+  const steps: StopStep[] = [{ from: start, price: s0 }];
+  const moves: { at: number; price: number }[] = tradeEvents(t)
+    .filter((e) => e.kind === "stop")
+    .map((e) => ({ at: Math.floor(Date.parse(e.at) / 1000), price: e.price as number }));
+  const coachNow = coachStopOf(t);
+  if (!moves.length && coachNow != null && coachNow !== s0 && typeof t.stopMovedAt === "string" && Number.isFinite(Date.parse(t.stopMovedAt))) {
+    moves.push({ at: Math.floor(Date.parse(t.stopMovedAt) / 1000), price: coachNow });
+  }
+  for (const s of ownOf(t).stops ?? []) if (s.by === "you" && Number.isFinite(Date.parse(s.at))) moves.push({ at: Math.floor(Date.parse(s.at) / 1000), price: s.price });
+  moves.sort((a, b) => a.at - b.at);
+  for (const m of moves) {
+    const last = steps[steps.length - 1];
+    if (m.price === last.price) continue;
+    if (m.at <= last.from) last.price = m.price;
+    else steps.push({ from: m.at, price: m.price });
+  }
+  return steps;
+}
+/** The stop in force at a time (seconds). */
+export function stopAt(path: StopStep[], sec: number): number | null {
+  let p: number | null = null;
+  for (const s of path) {
+    if (s.from > sec && p != null) break;
+    p = s.price;
+  }
+  return p;
+}
+
 export interface LivePnl {
   px: number;
   /** In price, positive in the trade's favour. */
@@ -189,6 +268,7 @@ export function tradeExcursion(t: CoachTrade, candles: Record<string, CandleDoc>
   let tgtHit: number | null = null;
   // A limit not yet filled has gone nowhere: it is measured from the first bar that traded through its entry, if any did.
   let filled = t.status !== "planned";
+  const path = stopPath(t);
   for (let i = 0; i < cd.t.length; i++) {
     if (cd.t[i] + cd.tf <= from) continue;
     if (cd.t[i] > to) break;
@@ -207,7 +287,9 @@ export function tradeExcursion(t: CoachTrade, candles: Record<string, CandleDoc>
       fav = f;
       favAt = cd.t[i];
     }
-    if (stopHit == null && isNum(t.stop) && (dir > 0 ? cd.l[i] <= t.stop : cd.h[i] >= t.stop)) stopHit = cd.t[i];
+    // The stop in force on that bar: a dip under the first stop counts, under a stop moved up only after the move.
+    const st = path.length ? stopAt(path, cd.t[i]) : isNum(t.stop) ? t.stop : null;
+    if (stopHit == null && st != null && (dir > 0 ? cd.l[i] <= st : cd.h[i] >= st)) stopHit = cd.t[i];
     if (tgtHit == null && isNum(t.target) && (dir > 0 ? cd.h[i] >= t.target : cd.l[i] <= t.target)) tgtHit = cd.t[i];
   }
   return n ? { adv, fav, advAt, favAt, stopHit, tgtHit, tf: cd.tf } : null;
