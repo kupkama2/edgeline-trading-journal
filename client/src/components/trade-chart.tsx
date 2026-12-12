@@ -35,7 +35,7 @@ import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
-import { barDelta, cvd, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
+import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
 import { sessionVwap, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
@@ -1851,7 +1851,7 @@ export function Candles({
   flowRef.current = flow;
   const oiOn = !!flow?.oi;
   const cvdOn = !!flow?.cvd;
-  const flowSeries = useRef<{ oiLine?: ISeriesApi<"Line">; oiDelta?: ISeriesApi<"Histogram">; cvdLine?: ISeriesApi<"Line">; liqL?: ISeriesApi<"Histogram">; liqS?: ISeriesApi<"Histogram"> } | null>(null);
+  const flowSeries = useRef<{ oiLine?: ISeriesApi<"Line">; oiDelta?: ISeriesApi<"Histogram">; fund?: ISeriesApi<"Line">; cvdLine?: ISeriesApi<"Line">; liqL?: ISeriesApi<"Histogram">; liqS?: ISeriesApi<"Histogram"> } | null>(null);
   const liqShade = useRef<ZoneShade | null>(null);
   const heatShades = useRef<{ est: HeatShade; real: HeatShade } | null>(null);
   const heatDrawn = useRef<{ key: string; data: unknown }>({ key: "", data: null });
@@ -1912,6 +1912,11 @@ export function Candles({
       const col = (st: OiState) => (st === "longs-open" ? a.colors.up : st === "shorts-open" ? a.colors.down : st === "shorts-close" ? faded(a.colors.up, 0.35) : st === "longs-close" ? faded(a.colors.down, 0.35) : "rgba(0,0,0,0)");
       s.oiLine.setData(ob.map((b) => ({ time: time(b.t), value: b.usd })));
       s.oiDelta.setData(ob.map((b) => ({ time: time(b.t), value: b.change, color: col(b.state) })));
+      // Funding, yearly, on the same bars: grey while ordinary, the side's colour once it is crowded.
+      if (s.fund) {
+        const fb = f.data ? fundingOnBars(drawn, barMs, f.data.funding, f.data.fundingEveryMs) : [];
+        s.fund.setData(fb.map((b) => ({ time: time(b.t), value: b.yearly * 100, color: b.yearly >= FUNDING_CROWDED ? a.colors.up : b.yearly <= -FUNDING_CROWDED ? a.colors.down : "#4F535E" })));
+      }
     }
     if (s.cvdLine) {
       const last = drawn[drawn.length - 1];
@@ -1981,6 +1986,13 @@ export function Candles({
       made.oiDelta = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "oid", priceFormat: fmt }, pane);
       a.chart.priceScale("right", pane).applyOptions({ scaleMargins: { top: 0.08, bottom: 0.45 } });
       a.chart.priceScale("oid", pane).applyOptions({ scaleMargins: { top: 0.6, bottom: 0 }, visible: false });
+      // Funding as a yearly %, a dotted step line over the OI line on its own hidden scale; its value shows in the axis tag.
+      made.fund = a.chart.addSeries(
+        LineSeries,
+        { ...quiet, lastValueVisible: true, title: "Fund %/y", color: "#4F535E", lineWidth: 1, lineStyle: 1, lineType: 1, priceScaleId: "fund", priceFormat: { type: "custom" as const, formatter: (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}`, minMove: 0.1 } },
+        pane,
+      );
+      a.chart.priceScale("fund", pane).applyOptions({ scaleMargins: { top: 0.08, bottom: 0.45 }, visible: false });
       pane++;
     }
     if (cvdOn) {
