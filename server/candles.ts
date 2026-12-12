@@ -199,7 +199,7 @@ export async function relayFuturesCandles(userId: number, symbol: string, interv
     const page = JSON.parse(r.body) as unknown;
     if (!Array.isArray(page) || page.length === 0) break;
     for (const k of page as unknown[][]) {
-      const c = { t: Number(k[0]), o: Number(k[1]), h: Number(k[2]), l: Number(k[3]), c: Number(k[4]) };
+      const c = { t: Number(k[0]), o: Number(k[1]), h: Number(k[2]), l: Number(k[3]), c: Number(k[4]), v: Number(k[5]) };
       if ([c.t, c.o, c.h, c.l, c.c].every(Number.isFinite)) out.push(c);
     }
     const last = Number((page[page.length - 1] as unknown[])[0]);

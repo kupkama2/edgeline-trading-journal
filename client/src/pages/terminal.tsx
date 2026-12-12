@@ -68,14 +68,14 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean };
+type Indicators = { band: boolean; atr: boolean; vol: boolean };
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false };
+    return { band: v.band !== false, atr: v.atr !== false, vol: v.vol !== false };
   } catch {
-    return { band: true, atr: true };
+    return { band: true, atr: true, vol: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -614,6 +614,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   [
                     ["band", "Band", "Trend band: EMA 13, 25, 32"],
                     ["atr", "ATR", "How far price normally travels today"],
+                    ["vol", "Vol", "Volume under the candles"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button
@@ -678,6 +679,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     drawingsKey={symbol}
                     context={behind}
                     band={ind.band}
+                    volume={ind.vol}
                   />
                 </Suspense>
               )}

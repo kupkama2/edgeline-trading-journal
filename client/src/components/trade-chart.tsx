@@ -3,6 +3,7 @@ import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
 import {
   CandlestickSeries,
+  HistogramSeries,
   LineSeries,
   ColorType,
   CrosshairMode,
@@ -210,7 +211,7 @@ export const pill = (on: boolean) =>
       : "border-border text-muted-foreground hover:border-primary/40 hover:text-foreground"
   }`;
 
-type Candle = { t: number; o: number; h: number; l: number; c: number };
+type Candle = { t: number; o: number; h: number; l: number; c: number; v?: number };
 
 /** A journal candle as the chart engine wants it: seconds, named fields. */
 const toBar = (k: Candle) => ({
@@ -694,6 +695,7 @@ export function Candles({
   drawingsKey,
   context,
   band,
+  volume,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -729,6 +731,8 @@ export function Candles({
   context?: ContextLevel[];
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
   band?: boolean;
+  /** Volume under the candles, coloured by the candle, where the feed gives it. */
+  volume?: boolean;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -890,6 +894,7 @@ export function Candles({
       const was = ts.getVisibleLogicalRange();
       a.series.setData(bars().map(toBar));
       drawBand();
+      drawVolume();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
     } catch {
       // A failed page is a page you can ask for again by scrolling; there is
@@ -988,6 +993,41 @@ export function Candles({
       api.current = null;
     };
   }, [theme]);
+
+  /*
+   * Volume: its own histogram in the bottom fifth of the pane, on a scale of
+   * its own so it never moves the price axis. Bars without a volume (the
+   * delayed futures source keeps none) draw nothing.
+   */
+  const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const drawVolume = () => {
+    const s = volRef.current;
+    const a = api.current;
+    if (!s || !a) return;
+    const rows = volumeRef.current ? bars().filter((k) => k.v != null && Number.isFinite(k.v)) : [];
+    s.setData(rows.map((k) => ({ time: (k.t / 1000) as UTCTimestamp, value: k.v!, color: faded(k.c >= k.o ? a.colors.up : a.colors.down, 0.35) })));
+  };
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const s = a.chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false });
+    a.chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+    volRef.current = s;
+    drawVolume();
+    return () => {
+      volRef.current = null;
+      try {
+        a.chart.removeSeries(s);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+  }, [epoch]);
+  useEffect(() => {
+    drawVolume();
+  }, [volume, candles, visibleUntil, epoch]);
 
   /*
    * Levels on their own clock, apart from the bars.

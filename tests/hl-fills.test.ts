@@ -248,8 +248,8 @@ describe("the rest of the venue's answers", () => {
       { t: 3000, o: "bad" },
     ]);
     expect(bars).toEqual([
-      { t: 1000, o: 9, h: 10.5, l: 8.5, c: 10 },
-      { t: 2000, o: 10, h: 12, l: 9, c: 11 },
+      { t: 1000, o: 9, h: 10.5, l: 8.5, c: 10, v: 1 },
+      { t: 2000, o: 10, h: 12, l: 9, c: 11, v: 1 },
     ]);
   });
 
