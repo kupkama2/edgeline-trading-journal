@@ -251,7 +251,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
   const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
   const candlesQ = useTerminalCandles(charted, interval, feed);
-  const { candles, live: tapeLive } = useLiveKlines(charted, interval, candlesQ.data?.candles ?? [], feed);
+  const { candles, live: tapeLive } = useLiveKlines(charted, interval, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
   const last = candles.length ? candles[candles.length - 1].c : null;
   // The coaches' levels on this symbol, behind the order lines.
   // One coach alone on the chart: picked from the list under it.
@@ -350,10 +350,13 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // reads a fill back within the second; this is the net under it, and the
   // refresh of what the page shows.
   const reconcile = useReconcile();
+  const reconcileRef = useRef(reconcile);
+  reconcileRef.current = reconcile;
   useEffect(() => {
     if (chartOnly) return;
     const tick = () => {
-      if (!reconcile.isPending) reconcile.mutate();
+      // Read as it is now, not as it was when the timer was set: one check at a time.
+      if (!reconcileRef.current.isPending) reconcileRef.current.mutate();
     };
     tick();
     const id = window.setInterval(tick, 15_000);

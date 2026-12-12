@@ -1277,7 +1277,7 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
   app.get(
     "/api/terminal/trades",
     wrap(async (req, res) => {
-      res.json(await store(req).listTerminalTrades());
+      res.json(await store(req).listTerminalTrades(req.query.open === "1"));
     }),
   );
 

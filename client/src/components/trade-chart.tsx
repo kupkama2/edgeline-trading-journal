@@ -1276,7 +1276,14 @@ export function Candles({
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
+    /** The bars last drawn: where they began and ended, how many, and what else the marks were drawn from. */
+    drawn?: { first: number; last: number; n: number; step: number; before: string; rest: unknown[] };
+    /** When the indicators over the bars were last redrawn. */
+    indAt?: number;
   } | null>(null);
+  const indTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const redrawInd = useRef<() => void>(() => {});
+  useEffect(() => () => void (indTimer.current && clearTimeout(indTimer.current)), []);
   /* Bumped when the engine is rebuilt, so the drawing pass below knows to run
      again against the new chart rather than against a removed one. */
   const [epoch, setEpoch] = useState(0);
@@ -2153,13 +2160,40 @@ export function Candles({
     const { series, colors } = a;
 
     const digits = digitsFor(candles[candles.length - 1].c);
+    /*
+     * A tick: the same bars with only the last one moved. That one bar is
+     * updated in place, and the indicators over it are redrawn at most every
+     * second and a half; the marks and the view are left as they are.
+     */
+    const lastK = candles[candles.length - 1];
+    const prevK = candles[candles.length - 2];
+    const before = prevK ? `${prevK.t}|${prevK.o}|${prevK.h}|${prevK.l}|${prevK.c}` : "";
+    const rest: unknown[] = [a, direction, entryMs, exitMs, epoch, events, fills, seriesKey ?? tradeId, interval, digits];
+    const was = a.drawn;
+    const step = candles.length > 1 ? candles[1].t - candles[0].t : 0;
+    a.drawn = { first: candles[0].t, last: lastK.t, n: candles.length, step, before, rest };
+    redrawInd.current = () => {
+      if (api.current !== a) return;
+      a.indAt = Date.now();
+      drawBand();
+      drawSqueeze();
+      drawOver();
+    };
+    if (visibleUntil == null && was && was.n === candles.length && was.first === candles[0].t && was.last === lastK.t && was.before === before && was.rest.every((x, i) => x === rest[i])) {
+      series.update(toBar(lastK));
+      if (Date.now() - (a.indAt ?? 0) > 1500) redrawInd.current();
+      else if (!indTimer.current)
+        indTimer.current = setTimeout(() => {
+          indTimer.current = null;
+          redrawInd.current();
+        }, 1500);
+      return;
+    }
     series.applyOptions({
       priceFormat: { type: "price", precision: digits, minMove: 10 ** -digits },
     });
     series.setData(bars().map(toBar));
-    drawBand();
-    drawSqueeze();
-    drawOver();
+    redrawInd.current();
 
     /* And the two instants, because a level line says at what price and these
        say when — the difference between "the stop was there" and "the stop was
@@ -2263,8 +2297,11 @@ export function Candles({
      */
     // Keyed on where the window begins, not how many bars it holds: a live
     // bar appended every minute must not yank the view back to the default.
-    const shape = `${seriesKey ?? tradeId}:${interval}:${candles[0].t}`;
-    if (shape !== a.shape) {
+    // The server's window slides forward a bar at a time: bars that overlap the ones drawn before are the same
+    // window, and only a market, a timeframe or a stretch of time not seen before fits the view again.
+    const shape = `${seriesKey ?? tradeId}:${interval}`;
+    const slid = !!was && was.step === step && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
+    if (shape !== a.shape || !slid) {
       a.shape = shape;
       a.chart.timeScale().fitContent();
       // A trade's chart opens on the trade: from a few bars before it began to now.
@@ -2276,6 +2313,8 @@ export function Candles({
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills]);
 
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
   useEffect(() => {
     const a = api.current;
     if (!a) return;
@@ -2284,11 +2323,12 @@ export function Candles({
        before you reach the end of the data, not so much that a small nudge
        fetches history nobody wanted. */
     const onRange = (range: { from: number; to: number } | null) => {
-      if (range && range.from < 12) void loadOlder();
+      if (range && range.from < 12) void loadOlderRef.current();
     };
     ts.subscribeVisibleLogicalRangeChange(onRange);
     return () => ts.unsubscribeVisibleLogicalRangeChange(onRange);
-  }, [epoch, tradeId, seriesKey, interval, candles]);
+    // Listened to once for a chart: the loader reads the bars as they stand through its ref.
+  }, [epoch, tradeId, seriesKey, interval]);
 
   /** How close the pointer has to be to a line to mean it. */
   const GRAB_PX = 7;

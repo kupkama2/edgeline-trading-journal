@@ -37,7 +37,7 @@ function useSheetBars(sym: string, tf: Tf) {
   const feed: Feed = none ? "sheet" : first;
   const charted = none ? sym : asked;
   const q = none ? q2 : q1;
-  const { candles } = useLiveKlines(charted, tf, q.data?.candles ?? [], feed);
+  const { candles } = useLiveKlines(charted, tf, q.data?.candles ?? [], feed, q.isPlaceholderData);
   return { charted, feed, candles, loading: q.isLoading || !charted };
 }
 
