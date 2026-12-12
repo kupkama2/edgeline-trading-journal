@@ -48,3 +48,17 @@ describe("custom timeframes", () => {
     expect(two[0]).toMatchObject({ t: 0, o: 0, h: 2, l: -1, c: 1.5, v: 2 });
   });
 });
+
+import { orderGroups } from "../client/src/components/coach-picker";
+describe("coach picker groups", () => {
+  const c = (id: string, group: string, tier: "t1" | "other") => ({ id, name: id, color: "#fff", on: true, here: true, group, tier });
+  it("orders groups by first-tier count, Others last, coaches tier first", () => {
+    const g = orderGroups([c("a", "grp-b", "other"), c("b", "grp-a", "t1"), c("x", "", "t1"), c("c", "grp-b", "t1"), c("d", "grp-b", "t1")], []);
+    expect(g.map((x) => x.name)).toEqual(["grp-b", "grp-a", "Others"]);
+    expect(g[0].coaches.map((x) => x.id)).toEqual(["c", "d", "a"]);
+  });
+  it("keeps the owner's group order", () => {
+    const g = orderGroups([c("a", "grp-a", "t1"), c("b", "grp-b", "other")], ["grp-b"]);
+    expect(g.map((x) => x.name)).toEqual(["grp-b", "grp-a"]);
+  });
+});

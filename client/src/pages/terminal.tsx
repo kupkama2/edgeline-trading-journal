@@ -21,6 +21,8 @@ import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
 import { FloatingBar } from "@/components/floating-bar";
+import { CoachPicker } from "@/components/coach-picker";
+import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { useFavourites } from "@/lib/favorites";
 import { baseOf, DEFAULT_TFS, foldBars, normTf, readTimeframes, saveTimeframes, sortTfs, tfMs } from "@/lib/timeframes";
@@ -406,21 +408,34 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     return dailyLevels(days, quarterQ.data.candles).filter((l) => l.kind !== "pdx");
   }, [lvlOn, days, quarterQ.data]);
   const dailySig = daily.map((l) => `${l.name}${l.price}`).join("|");
+  // Which of yesterday's levels today has reached: redrawn only when that changes.
+  const daySig = useMemo(() => {
+    const today = days?.[days.length - 1];
+    if (!today) return "";
+    const hi = Math.max(today.h, last ?? today.h);
+    const lo = Math.min(today.l, last ?? today.l);
+    return daily.map((l) => (l.price <= hi && l.price >= lo ? 1 : 0)).join("");
+  }, [days, daily, last]);
   // Structure MAs' 4h 200, from the 4h chart's own bars, below the 4h chart only.
   const h4On = ind.ma && (tfMs(interval) ?? 0) < 14_400_000;
   const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
-    const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
+    const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title: reached ? `${title} ✓` : title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
     if (atr) out.push(line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo));
     // His Daily levels colours: opens and the POC the key grey, the value area's edges a step fainter; opens dashed.
+    // Yesterday's value area: ticked once today's range has traded through it.
+    const today = days?.[days.length - 1];
+    const hiToday = today ? Math.max(today.h, last ?? today.h) : null;
+    const loToday = today ? Math.min(today.l, last ?? today.l) : null;
+    const hit = (p: number) => hiToday != null && loToday != null && p <= hiToday && p >= loToday;
     for (const l of daily)
-      out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
+      out.push({ price: l.price, priceHigh: null, title: l.kind === "pdva" && hit(l.price) ? `${l.name} ✓` : l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
     out.push(...track.lines);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig, track.lines]);
+  }, [coach.levels, atrSig, dailySig, daySig, track.lines]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -993,6 +1008,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                       <input type="checkbox" checked={look.labelAll} onChange={(e) => setLook({ labelAll: e.target.checked })} data-testid="check-label-all" />
                       Label every level at the right edge
                     </label>
+                    <LineStyles />
                     <div>
                       <div className="mb-1 font-medium">Market Read rows</div>
                       {READ_ROWS.map(([k, label]) => (
@@ -1051,36 +1067,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     </button>
                   </PopoverTrigger>
                   <PopoverContent align="start" className="max-h-[70vh] w-72 overflow-y-auto p-1.5 text-[12px]" data-testid="terminal-coaches">
-                    <div className="flex flex-wrap gap-1 border-b border-border/60 px-1 pb-1.5">
-                      {(
-                        [
-                          ["All", coach.all.map((c) => c.id)],
-                          ["On this market", coach.all.filter((c) => c.here).map((c) => c.id)],
-                          ...Array.from(new Set(coach.all.map((c) => c.group).filter(Boolean))).map((g) => [g, coach.all.filter((c) => c.group === g).map((c) => c.id)] as [string, string[]]),
-                          ["None", []],
-                        ] as [string, string[]][]
-                      ).map(([label, ids]) => (
-                        <button key={label} type="button" onClick={() => coach.only(ids)} className="rounded border border-border px-1.5 py-0.5 text-[11px] text-sky-400 hover:bg-secondary" data-testid={`coach-set-${label.toLowerCase().replace(/\s+/g, "-")}`}>
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-                    {coach.all.map((c, i) => (
-                      <div key={c.id} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-secondary/60" data-testid={`coach-row-${c.id}`}>
-                        <input type="checkbox" checked={c.on} onChange={() => coach.toggle(c.id)} aria-label={`Show ${c.name}`} data-testid={`check-coach-${c.id}`} />
-                        <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: c.color }} />
-                        <span className={`min-w-0 flex-1 truncate ${c.here ? "text-foreground" : "text-muted-foreground"}`} title={c.here ? `${c.name} · ${c.group}` : `${c.name} · ${c.group} · nothing on this market`}>
-                          {c.name}
-                        </span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground/70">{c.group}</span>
-                        <button type="button" disabled={i === 0} onClick={() => coach.move(c.id, -1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} up`} data-testid={`coach-up-${c.id}`}>
-                          ▲
-                        </button>
-                        <button type="button" disabled={i === coach.all.length - 1} onClick={() => coach.move(c.id, 1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} down`} data-testid={`coach-down-${c.id}`}>
-                          ▼
-                        </button>
-                      </div>
-                    ))}
+                    <CoachPicker all={coach.all} toggle={coach.toggle} only={coach.only} swap={coach.swap} />
                   </PopoverContent>
                 </Popover>
               )}

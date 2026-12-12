@@ -8,7 +8,7 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isInferred, withOwn } from "@shared/call-sheet-trades";
-import { coachName, coachShort, isHidden, isUntracked, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
+import { coachName, coachShort, isHidden, isUntracked, tierOf, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
 import { levelInstruments, sheetTickers, terminalDrawings, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
 import { toChartDrawings, type ChartDrawing } from "@shared/call-sheet-drawings";
 import { downColor, upColor } from "@/lib/chart-theme";
@@ -53,7 +53,9 @@ export interface CoachSwitch {
 export interface CoachLevels {
   coaches: CoachSwitch[];
   /** Every coach the Call Sheet follows (muted ones left out), in the owner's order: `here` when he has levels on this market. */
-  all: (CoachSwitch & { group: string; here: boolean })[];
+  all: (CoachSwitch & { group: string; here: boolean; tier: Tier })[];
+  /** Swap two coaches in the owner's order. */
+  swap: (a: string, b: string) => void;
   /** Move a coach one place up (-1) or down (1) in that order. */
   move: (id: string, by: -1 | 1) => void;
   levels: ContextLevel[];
@@ -136,9 +138,25 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     },
     [everyone],
   );
+  const swap = useCallback(
+    (a: string, b: string) => {
+      const i = everyone.indexOf(a);
+      const j = everyone.indexOf(b);
+      if (i < 0 || j < 0) return;
+      const next = [...everyone];
+      [next[i], next[j]] = [next[j], next[i]];
+      setOrder(next);
+      try {
+        localStorage.setItem(ORDER_KEY(), JSON.stringify(next));
+      } catch {
+        /* not kept */
+      }
+    },
+    [everyone],
+  );
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], all: [], move, levels: [], said: [], marks: [], tickers, drawings: [], toggle, only: showOnly };
+    if (!ctx || !symbol) return { coaches: [], all: [], move, swap, levels: [], said: [], marks: [], tickers, drawings: [], toggle, only: showOnly };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -148,7 +166,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     const read = only ? { ...read0, levels: read0.levels.map((l) => (l.title && l.about?.date ? { ...l, title: `${l.title} · ${dayOf(l.about.date)}` } : l)) } : read0;
     const sw = (id: string) => ({ id, short: coachShort(ctx, id), name: coachName(ctx, id), color: coachColor(ctx, id), on: !hide.has(id) });
     const coaches = inOrder(read.sources.map(sw), everyone);
-    const everyCoach = everyone.map((id) => ({ ...sw(id), group: String(ctx.sources[id]?.group ?? ""), here: read.sources.includes(id) }));
+    const everyCoach = everyone.map((id) => ({ ...sw(id), group: String(ctx.sources[id]?.group ?? ""), here: read.sources.includes(id), tier: tierOf(ctx, id) }));
     const said = inOrder(read.coaches.map((c) => ({ ...c, id: c.src, name: coachName(ctx, c.src), short: coachShort(ctx, c.src), color: coachColor(ctx, c.src) })), everyone);
     const insts = levelInstruments(feed, symbol);
     // A coach's running trade on this market: where he got in. "since" when he posted it after it was already on.
@@ -199,6 +217,6 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             return [...line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")), ...line(t.stop, "stop", "#ef4444", true), ...line(t.target, "target", "#22c55e", true)];
           });
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
-    return { coaches, all: everyCoach, move, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
-  }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, showOnly]);
+    return { coaches, all: everyCoach, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
+  }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, swap, showOnly]);
 }

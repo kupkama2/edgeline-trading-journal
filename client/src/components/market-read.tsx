@@ -14,10 +14,11 @@
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, ChevronUp, Pin } from "lucide-react";
 import { fetchTerminalPage, notificationsAllowed, useTerminalCandles, type Candle, type Feed } from "@/lib/terminal";
 import { scopedKey } from "@/lib/scoped-storage";
 import { advice, higherOf, maContext, realizedVol, volState } from "@shared/market-read-context";
-import { dailyAtrLevels, trendBand, type BandPoint } from "@shared/indicators";
+import { dailyAtrLevels, structureMAs, trendBand, type BandPoint } from "@shared/indicators";
 import { horizons, readArrow, readTimeframe, weeklyBars, type TfRead } from "@shared/market-read";
 import type { ContextLevel } from "@shared/terminal-levels";
 
@@ -104,17 +105,29 @@ const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
 /** What is drawn on the chart for the tile or row under the mouse, or the pinned one. */
 export interface ReadOverlay {
   lines: ContextLevel[];
-  /** That timeframe's band, with its bar length in ms. */
-  band: { ms: number; points: BandPoint[] } | null;
+  /** That timeframe's band, with its bar length in ms and its name for the price scale. */
+  band: { ms: number; points: BandPoint[]; label: string } | null;
 }
 export const NO_OVERLAY: ReadOverlay = { lines: [], band: null };
 const TF_MS: Record<string, number> = { "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1D": 86_400_000, "1W": 604_800_000 };
 const line = (price: number | null, title: string, color: string, dotted = false): ContextLevel[] =>
   price == null ? [] : [{ price, priceHigh: null, title, color, fade: 1, dashed: false, dotted, zone: false, box: false, src: "read" }];
 
-/** The swings a timeframe's structure hangs on, as lines; its averages are drawn as the band itself. */
-export function trackLines(tf: string, r: TfRead): ContextLevel[] {
-  return [...line(r.track.swingHigh, `${tf} swing high`, QUIET), ...line(r.track.swingLow, `${tf} swing low`, QUIET)];
+/**
+ * What a timeframe's reading rests on, as lines: its last swing high and low, and where its structure MAs (100,
+ * "200", 300) are now. Named with the timeframe unless it is the chart's own (`pre` empty).
+ */
+export function trackLines(tf: string, r: TfRead, bars?: readonly { t: number; o: number; h: number; l: number; c: number }[] | null, own = false): ContextLevel[] {
+  const pre = own ? "" : `${tf} `;
+  const out = [...line(r.track.swingHigh, `${pre}swing high`, QUIET), ...line(r.track.swingLow, `${pre}swing low`, QUIET)];
+  if (bars?.length) {
+    const last = structureMAs(bars as any, null).at(-1);
+    if (last) {
+      const fin = (v: number) => (Number.isFinite(v) ? v : null);
+      out.push(...line(fin(last.ma100), `${pre}MA100`, "#B2B5BE"), ...line(fin(last.ma200), `${pre}MA200`, "#B2B5BE", true), ...line(fin(last.ma300), `${pre}MA300`, "#B2B5BE"));
+    }
+  }
+  return out;
 }
 
 /** A score's last hundred bars as a small line: where the number has come from. */
@@ -130,6 +143,9 @@ function Spark({ values }: { values: number[] }) {
 }
 
 const PIN_KEY = () => scopedKey("edgeline.terminal.market-read.pin.v1");
+const OPEN_KEY = () => scopedKey("edgeline.terminal.market-read.open.v1");
+/** The chart each horizon opens: its lower timeframe. */
+const HORIZON_IV = ["15m", "1h", "4h"] as const;
 
 export function MarketRead({
   symbol,
@@ -176,6 +192,22 @@ export function MarketRead({
       }
       return next;
     });
+  // Short by default: the tiles and the three horizons; the rest under the arrow.
+  const [open, setOpenState] = useState(() => {
+    try {
+      return localStorage.getItem(OPEN_KEY()) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setOpen = (v: boolean) => {
+    setOpenState(v);
+    try {
+      localStorage.setItem(OPEN_KEY(), v ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  };
   const [place, setPlace] = useState<Place>(readPlace);
   const box = useRef<HTMLDivElement>(null);
   // A drag moved it: the click that ends the drag must not also switch the timeframe.
@@ -292,11 +324,16 @@ export function MarketRead({
       const a = d1?.length ? dailyAtrLevels(d1) : null;
       return a ? { band: null, lines: [...line(a.hi, "ATR hi", a.reachedHi ? "#B39DDB" : "#7F8FA6", true), ...line(a.lo, "ATR lo", a.reachedLo ? "#B39DDB" : "#7F8FA6", true)] } : NO_OVERLAY;
     }
-    const bars = what === "5m" ? m5 : what === "15m" ? m15 : what === "1h" ? h1 : what === "4h" ? h4 : what === "1D" ? d1 : weeks;
-    const read = named[what];
-    return { band: bars?.length ? { ms: TF_MS[what], points: trendBand(bars) } : null, lines: read ? trackLines(what, read) : [] };
+    // Scalp, Intraday and Swing lean 60% on their higher timeframe: that one is drawn.
+    const tf = what === "Scalp" ? "1h" : what === "Intraday" ? "4h" : what === "Swing" ? "1D" : what;
+    if (!(tf in TF_MS)) return NO_OVERLAY;
+    const bars = tf === "5m" ? m5 : tf === "15m" ? m15 : tf === "1h" ? h1 : tf === "4h" ? h4 : tf === "1D" ? d1 : weeks;
+    const read = named[tf];
+    // The chart's own timeframe already has its band drawn: only the lines, unnamed.
+    const own = TILES.some(([n, iv]) => n === tf && iv === interval);
+    return { band: bars?.length && !own ? { ms: TF_MS[tf], points: trendBand(bars), label: tf } : null, lines: read ? trackLines(tf, read, bars, own) : [] };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hover, pinned, m5, m15, h1, h4, d1, weeks, ma, crypto]);
+  }, [hover, pinned, m5, m15, h1, h4, d1, weeks, ma, crypto, interval]);
   useEffect(() => onTrack(overlay), [overlay]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onTrack(NO_OVERLAY), []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -337,7 +374,7 @@ export function MarketRead({
       onMouseLeave={() => setHover(null)}
       data-testid="market-read"
     >
-      {say && !off("advice") && (
+      {open && say && !off("advice") && (
         <div className={`${row} border-b border-[#0E1118] text-[#C5C8D0]`} data-testid="market-read-advice">
           {say}
         </div>
@@ -374,10 +411,10 @@ export function MarketRead({
                     e.stopPropagation();
                     if (!dragged.current) pin(tf);
                   }}
-                  title={pinned === tf ? "Pinned: this timeframe's band stays on the chart. Click to let go." : "Click to keep this timeframe's band on the chart"}
+                  title={pinned === tf ? "Pinned: this timeframe's band and lines stay on the chart. Click to let go." : "Click to keep this timeframe's band and lines on the chart"}
                   data-testid={`market-read-pin-${tf}`}
                 >
-                  {pinned === tf ? "●" : ""}
+                  {pinned === tf ? <Pin className="mr-0.5 inline h-2.5 w-2.5 -translate-y-px" aria-label="pinned" /> : ""}
                   {read ? `${kind(read)}${read.marks ? ` ${read.marks}` : ""}` : " "}
                 </div>
               )}
@@ -394,14 +431,26 @@ export function MarketRead({
                 ["Intraday", hz.intraday],
                 ["Swing", hz.swing],
               ] as const
-            ).map(([name, s]) => (
-              <div key={name} className={cell} style={{ background: fill(s) }} title={signed(s)}>
+            ).map(([name, s], i) => (
+              <div
+                key={name}
+                role="button"
+                tabIndex={0}
+                className={`${cell} cursor-pointer hover:brightness-125`}
+                style={{ background: fill(s) }}
+                title={`${signed(s)} · ${["15m + 1h", "1h + 4h", "4h + 1D"][i]} · click for the ${HORIZON_IV[i]} chart`}
+                onMouseEnter={() => setHover(name)}
+                onClick={() => !dragged.current && onInterval(HORIZON_IV[i])}
+                data-testid={`market-read-horizon-${name.toLowerCase()}`}
+              >
                 {name} {side(s)}
               </div>
             ))}
           </div>
-          <div
+          {open && <div
             className={`${cell} mt-px font-semibold`}
+            title="Scalp, Intraday and Swing together: all up or down, turning (the short ones against the long one), a dip in an uptrend, a bounce against the trend, or mixed"
+            data-testid="market-read-turn"
             style={{
               background:
                 hz.turn === "turning up" || hz.turn === "all up"
@@ -416,10 +465,10 @@ export function MarketRead({
             }}
           >
             {hz.turn}
-          </div>
+          </div>}
         </div>
       )}
-      {ma && !off("mas") && (
+      {open && ma && !off("mas") && (
         <div
           className={`${row} border-t border-[#0E1118] text-[#C5C8D0]`}
           style={{ background: ma.nKnown === 5 && ma.nUp === 5 ? mix(rgb(UP), 0.22) : ma.nKnown === 5 && ma.nDown === 5 ? mix(rgb(DOWN), 0.22) : undefined }}
@@ -431,7 +480,7 @@ export function MarketRead({
           {ma.p200 != null ? ` ${pct(ma.p200)}` : ""}
         </div>
       )}
-      {ma && !off("weekly") && (
+      {open && ma && !off("weekly") && (
         <div className={`${row} border-t border-[#0E1118] text-[#C5C8D0]`} title="Weekly 20 SMA / 21 EMA band, the weekly 200, the daily 50 / 200 cross and the days since, price over the daily 200 (M), and this week's and month's open." onMouseEnter={() => setHover("weekly")} data-testid="market-read-weekly">
           W band {ma.band == null ? "·" : ma.band === "up" ? "▲" : ma.band === "down" ? "▼" : "in"}
           {crypto && ma.p200w != null ? ` 200W ${pct(ma.p200w)}` : ""} {ma.cross ? `${ma.cross.golden ? "golden" : "death"} ${ma.cross.days == null ? "(old)" : `${ma.cross.days}d`}` : "cross n/a"}
@@ -440,13 +489,13 @@ export function MarketRead({
           {ma.monthOpen != null ? ` mO ${mark(ma.monthOpen)}` : ""}
         </div>
       )}
-      {used != null && !off("atr") && (
+      {open && used != null && !off("atr") && (
         <div className={`${row} border-t border-[#0E1118] ${used >= 100 ? "text-[#E8EAED]" : "text-[#8A8F9C]"}`} title="How much of a normal day's range today has used" onMouseEnter={() => setHover("atr")} data-testid="market-read-atr">
           ATR {"▰".repeat(Math.round(Math.min(used, 100) / 10))}
           {"▱".repeat(10 - Math.round(Math.min(used, 100) / 10))} {Math.round(used)}%
         </div>
       )}
-      {volD && !off("vol") && (
+      {open && volD && !off("vol") && (
         <div
           className={`${row} border-t border-[#0E1118] ${volD.word === "wild" || volC?.word === "wild" ? "text-[#E8EAED]" : volD.word === "quiet" && (!volC || volC.word === "quiet") ? "text-[#8A8F9C]" : "text-[#C5C8D0]"}`}
           title="How big the candles are against this market's own last 200, on the day and on this chart; RV is the last 30 days' realized volatility in yearly terms. Nothing about direction."
@@ -459,6 +508,16 @@ export function MarketRead({
           {volD.squeeze || volC?.squeeze ? ` · squeeze${volD.squeeze && interval !== "1d" ? " 1D" : ""}` : ""}
         </div>
       )}
+      <button
+        type="button"
+        className="flex w-full justify-center border-t border-[#0E1118] text-[#8A8F9C] hover:text-[#F2F3F5]"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => setOpen(!open)}
+        title={open ? "Less" : "More: what to do, MAs, weekly, ATR, volatility"}
+        data-testid="market-read-more"
+      >
+        {open ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+      </button>
       <div className="absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize" onPointerDown={(e) => (e.stopPropagation(), grab(e, "size"))} title="Drag to resize · double click the table to reset" data-testid="market-read-resize">
         <span className="absolute bottom-[2px] left-[2px] h-1.5 w-1.5 border-b border-l border-[#8A8F9C]" />
       </div>
