@@ -16,7 +16,7 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, Crosshair, ExternalLink, Loader2, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, Crosshair, ExternalLink, Loader2, Settings2, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel } from "@/components/coach-chart";
 import { usePrefs } from "@/lib/prefs";
@@ -62,6 +62,9 @@ import {
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { dailyAtrLevels, dailyLevels, h4Structure } from "@shared/indicators";
+import { MarketRead, MarketScan, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Slider } from "@/components/ui/slider";
 import { PINNED_TICKERS, type ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
 
@@ -69,14 +72,25 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean };
+type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean };
+/** How the indicators are drawn, kept in this browser per account. */
+type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean };
+const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
+const readLook = (): IndicatorLook => {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
+    return { markSize: v.markSize >= 0 && v.markSize <= 2 ? v.markSize : 1, readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true };
+  } catch {
+    return { markSize: 1, readHidden: [], readAlerts: false, labelAll: false };
+  }
+};
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false };
   } catch {
-    return { band: true, atr: true, vol: true, ma: true, vp: true, lvl: true, vwap: true };
+    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -256,6 +270,18 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const coach = useCoachLevels(charted, last, feed, solo);
   // A Call Sheet market as this account charts it: the Binance perpetual when it has one, else the name as it is.
   const openMarket = (k: string) => setSymbol(!chartOnly && rules.some((r) => r.symbol === `${k}USDT`) ? `${k}USDT` : k);
+  // The Call Sheet's markets as this account can chart them, for the scan: a Binance perpetual, a Hyperliquid market, or a delayed future.
+  const scanMarkets = useMemo(
+    () =>
+      coach.tickers.slice(0, 14).flatMap((t): { name: string; symbol: string; feed: Feed }[] => {
+        const k = t.instrument;
+        if (!chartOnly && rules.some((r) => r.symbol === `${k}USDT`)) return [{ name: k, symbol: `${k}USDT`, feed: "binance" }];
+        const hl = hlNames.find((n) => n.toUpperCase() === k);
+        if (hl) return [{ name: k, symbol: hl, feed: "hyperliquid" }];
+        return FUTURES.includes(k) ? [{ name: k, symbol: k, feed: "sheet" }] : [];
+      }),
+    [coach.tickers, chartOnly, rules, hlNames],
+  );
   const [ind, setInd] = useState<Indicators>(readIndicators);
   const flip = (k: keyof Indicators) =>
     setInd((was) => {
@@ -280,6 +306,21 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   }, [days, ind.atr, interval, last]);
   // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
   const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
+  const [look, setLookState] = useState<IndicatorLook>(readLook);
+  const setLook = (change: Partial<IndicatorLook>) =>
+    setLookState((was) => {
+      const next = { ...was, ...change };
+      try {
+        localStorage.setItem(LOOK_KEY(), JSON.stringify(next));
+      } catch {
+        /* not kept */
+      }
+      return next;
+    });
+  // Bumped to put the Market Read table back in its corner.
+  const [readHome, setReadHome] = useState(0);
+  // What a Market Read row rests on, drawn while the mouse is on that row.
+  const [track, setTrack] = useState<ReadOverlay>(NO_OVERLAY);
   // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   const daily = useMemo(() => {
@@ -299,9 +340,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     // His Daily levels colours: opens and the POC the key grey, the value area's edges a step fainter; opens dashed.
     for (const l of daily)
       out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
+    out.push(...track.lines);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig]);
+  }, [coach.levels, atrSig, dailySig, track.lines]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -605,6 +647,17 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   </button>
                 );
               })}
+              {/* Market Read on all of them at once: read only while it is open. */}
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button type="button" className="ml-2 shrink-0 rounded px-2 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="Market Read across these markets" data-testid="terminal-scan">
+                    Scan
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-auto max-w-[90vw] overflow-auto p-1.5">
+                  <MarketScan markets={scanMarkets} current={charted} onOpen={openMarket} />
+                </PopoverContent>
+              </Popover>
             </div>
           )}
           {/* ticker strip */}
@@ -671,6 +724,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   [
                     ["band", "Band", "Trend band: EMA 13, 25, 32"],
                     ["atr", "ATR", "How far price normally travels today"],
+                    ["read", "Read", "Market Read: direction and strength per timeframe"],
+                    ["squeeze", "Comp", "Haven compression: the 100, 200 and 300 averages together and flat"],
                     ["vol", "Vol", "Volume under the candles"],
                     ["ma", "MA", "Structure MAs: 100, 200, 300 and the 4h 200"],
                     ["vp", "VP", "Volume profile of what is on screen"],
@@ -690,23 +745,108 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     {label}
                   </button>
                 ))}
-              </div>
-              {coach.coaches.length > 0 && (
-                <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Coach levels" data-testid="terminal-coaches">
-                  {coach.coaches.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => coach.toggle(c.id)}
-                      aria-pressed={c.on}
-                      title={c.name}
-                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${c.on ? "bg-secondary text-foreground" : "text-muted-foreground/60 hover:text-foreground"}`}
-                      data-testid={`terminal-coach-${c.id}`}
-                    >
-                      <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color, opacity: c.on ? 1 : 0.35 }} />
-                      {c.short}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" title="Indicator settings" aria-label="Indicator settings" className="rounded px-1 py-1 text-muted-foreground/60 transition-colors hover:text-foreground" data-testid="terminal-indicator-settings">
+                      <Settings2 className="h-3.5 w-3.5" />
                     </button>
-                  ))}
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-64 space-y-3 p-3 text-[12px]">
+                    <div>
+                      <div className="mb-1.5 flex justify-between">
+                        <span className="font-medium">Band marks</span>
+                        <span className="font-mono text-muted-foreground">{look.markSize === 0 ? "off" : `${look.markSize.toFixed(2)}×`}</span>
+                      </div>
+                      <Slider min={0} max={2} step={0.25} value={[look.markSize]} onValueChange={([v]) => setLook({ markSize: v })} aria-label="Size of the band's flip and pullback marks" data-testid="slider-band-mark-size" />
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground" title="Name every level on the price scale, the far and faint ones too. Off, the faintest keep only their line.">
+                      <input type="checkbox" checked={look.labelAll} onChange={(e) => setLook({ labelAll: e.target.checked })} data-testid="check-label-all" />
+                      Label every level at the right edge
+                    </label>
+                    <div>
+                      <div className="mb-1 font-medium">Market Read rows</div>
+                      {READ_ROWS.map(([k, label]) => (
+                        <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={!look.readHidden.includes(k)}
+                            onChange={(e) => setLook({ readHidden: e.target.checked ? look.readHidden.filter((r) => r !== k) : [...look.readHidden, k] })}
+                            data-testid={`check-read-row-${k}`}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                      <label className="mt-1.5 flex cursor-pointer items-center gap-2 border-t border-border/60 pt-1.5 text-muted-foreground hover:text-foreground" title="A desktop alert when the 1h, 4h or 1D tile goes into or out of a range, and when Scalp, Intraday and Swing line up or turn. Only while this page is open.">
+                        <input
+                          type="checkbox"
+                          checked={look.readAlerts}
+                          onChange={(e) => {
+                            setLook({ readAlerts: e.target.checked });
+                            if (e.target.checked && typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+                          }}
+                          data-testid="check-read-alerts"
+                        />
+                        Alerts on trend / range changes
+                      </label>
+                      <button
+                        type="button"
+                        className="mt-1.5 text-sky-400 hover:underline"
+                        onClick={() => {
+                          resetReadPlace();
+                          setReadHome((n) => n + 1);
+                        }}
+                        data-testid="button-read-reset-place"
+                      >
+                        Table back to its corner
+                      </button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
+              {coach.all.length > 0 && (
+                <div className="ml-2 flex min-w-0 items-center gap-0.5" role="group" aria-label="Coach levels" data-testid="terminal-coaches">
+                  <div className="flex max-w-[360px] items-center gap-0.5 overflow-x-auto">
+                    {coach.coaches.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => coach.toggle(c.id)}
+                        aria-pressed={c.on}
+                        title={c.name}
+                        className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${c.on ? "bg-secondary text-foreground" : "text-muted-foreground/60 hover:text-foreground"}`}
+                        data-testid={`terminal-coach-${c.id}`}
+                      >
+                        <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color, opacity: c.on ? 1 : 0.35 }} />
+                        {c.short}
+                      </button>
+                    ))}
+                  </div>
+                  {/* Every coach, on or off and in what order: the row beside it shows only those with levels on this market. */}
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <button type="button" className="shrink-0 rounded px-1.5 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="All coaches: which show, and in what order" data-testid="terminal-coach-picker">
+                        Coaches {coach.all.filter((c) => c.on).length}/{coach.all.length}
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="max-h-[420px] w-72 overflow-y-auto p-1.5 text-[12px]">
+                      {coach.all.map((c, i) => (
+                        <div key={c.id} className="flex items-center gap-2 rounded px-1.5 py-1 hover:bg-secondary/60" data-testid={`coach-row-${c.id}`}>
+                          <input type="checkbox" checked={c.on} onChange={() => coach.toggle(c.id)} aria-label={`Show ${c.name}`} data-testid={`check-coach-${c.id}`} />
+                          <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: c.color }} />
+                          <span className={`min-w-0 flex-1 truncate ${c.here ? "text-foreground" : "text-muted-foreground"}`} title={c.here ? `${c.name} · ${c.group}` : `${c.name} · ${c.group} · nothing on this market`}>
+                            {c.name}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground/70">{c.group}</span>
+                          <button type="button" disabled={i === 0} onClick={() => coach.move(c.id, -1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} up`} data-testid={`coach-up-${c.id}`}>
+                            ▲
+                          </button>
+                          <button type="button" disabled={i === coach.all.length - 1} onClick={() => coach.move(c.id, 1)} className="shrink-0 px-0.5 text-muted-foreground hover:text-foreground disabled:opacity-20" aria-label={`Move ${c.name} down`} data-testid={`coach-down-${c.id}`}>
+                            ▼
+                          </button>
+                        </div>
+                      ))}
+                    </PopoverContent>
+                  </Popover>
                 </div>
               )}
               {live && (
@@ -721,7 +861,20 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </p>
               )}
             </div>
-            <div className="min-w-0 overflow-hidden p-1.5">
+            <div className="relative min-w-0 overflow-hidden p-1.5">
+              {ind.read && candles.length > 0 && (
+                <MarketRead
+                  key={readHome}
+                  symbol={charted}
+                  feed={feed}
+                  interval={interval}
+                  onInterval={setInterval_}
+                  onTrack={setTrack}
+                  hidden={look.readHidden}
+                  alerts={look.readAlerts}
+                  crypto={feed === "binance" || (feed === "hyperliquid" && !(charted ?? "").includes(":"))}
+                />
+              )}
               {candles.length === 0 ? (
                 <p className="py-24 text-center text-[12px] text-muted-foreground" data-testid="text-terminal-no-candles">
                   {candlesQ.isLoading ? "Loading the tape…" : charted ? "No candles." : "Pick a perpetual."}
@@ -742,6 +895,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     contextMarks={coach.marks}
                     onContextPick={(l) => l.src !== "atr" && setPicked(l)}
                     band={ind.band}
+                    bandMarkSize={look.markSize}
+                    overBand={track.band}
+                    labelAll={look.labelAll}
+                    squeeze={ind.squeeze}
                     volume={ind.vol}
                     structure={structure}
                     profile={ind.vp}
