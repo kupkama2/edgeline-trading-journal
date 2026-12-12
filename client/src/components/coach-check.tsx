@@ -1,8 +1,9 @@
 /**
- * The AI check: one button under the order ticket. Pressed, it measures the drawn setup against the levels on
- * the chart, reads the trend on four timeframes, and asks a model to hold it against the coaches' rule cards.
- * The answer opens in a dialog: a verdict, what is wrong with it, and who of the coaches would take it or not.
- * Nothing is sent, and nothing is paid, until the button is pressed.
+ * The AI check: one button, on the Terminal under the order ticket and on a journal trade. On the Terminal it
+ * measures the drawn setup against the levels on the chart and the trend on four timeframes; on a trade it reads
+ * the plan, the trend at the entry, the management and the notes. Either way a model holds it against the
+ * coaches' rule cards, and the answer opens in a dialog: a verdict, what is wrong, and who of the coaches would
+ * take it or not. Nothing is sent, and nothing is paid, until the button is pressed.
  */
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -14,6 +15,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import type { CheckResult } from "@shared/coach-check";
 
 export type CheckRequest = { text: string; image: { media: "image/jpeg" | "image/png"; data: string } | null };
+
+/** The Terminal's check: the setup built on the page, or the reason it cannot be. */
+export const askSetup = (build: () => Promise<CheckRequest | string>) => async (model: string): Promise<CheckResult> => {
+  const req = await build();
+  if (typeof req === "string") throw new Error(req);
+  return (await apiRequest("POST", "/api/coach-check", { model, text: req.text, image: req.image })).json();
+};
+/** A journal trade's review: the server reads the trade itself. */
+export const askTrade = (id: number) => async (model: string): Promise<CheckResult> => (await apiRequest("POST", `/api/coach-check/trade/${id}`, { model })).json();
 type Info = { enabled: boolean; models: { id: string; label: string }[]; defaultModel: string; coaches: number };
 
 const MODEL_KEY = () => scopedKey("edgeline.coachCheck.model");
@@ -23,7 +33,7 @@ const VERDICT: Record<CheckResult["verdict"], { word: string; tone: string }> = 
   skip: { word: "Skip it", tone: "text-loss" },
 };
 
-export function CoachCheck({ build }: { build: () => Promise<CheckRequest | string> }) {
+export function CoachCheck({ ask, label = "AI check", what = "setup", className = "" }: { ask: (model: string) => Promise<CheckResult>; label?: string; what?: "setup" | "trade"; className?: string }) {
   // 404 for anyone the chat is not lent to: then there is no button at all.
   const info = useQuery<Info | null>({
     queryKey: ["/api/coach-check"],
@@ -49,21 +59,14 @@ export function CoachCheck({ build }: { build: () => Promise<CheckRequest | stri
     }
   };
   const [open, setOpen] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const check = useMutation<CheckResult, Error, { req: CheckRequest; model: string }>({
-    mutationFn: async ({ req, model }) => (await apiRequest("POST", "/api/coach-check", { model, text: req.text, image: req.image })).json(),
-  });
+  const check = useMutation<CheckResult, Error, string>({ mutationFn: (m) => ask(m) });
 
   const i = info.data;
   if (!i) return null;
   const chosen = i.models.some((m) => m.id === model) ? model! : i.defaultModel;
-  const go = async (m = chosen) => {
+  const go = (m = chosen) => {
     setOpen(true);
-    setProblem(null);
-    check.reset();
-    const req = await build().catch((e) => said(e));
-    if (typeof req === "string") return setProblem(req);
-    check.mutate({ req, model: m });
+    check.mutate(m);
   };
   const r = check.data;
   const forIt = r?.coaches.filter((c) => c.stance === "take") ?? [];
@@ -73,21 +76,21 @@ export function CoachCheck({ build }: { build: () => Promise<CheckRequest | stri
     <>
       <button
         type="button"
-        onClick={() => void go()}
+        onClick={() => go()}
         disabled={!i.enabled || check.isPending}
-        title={i.enabled ? `Check this setup against the trend, the levels and your ${i.coaches} coaches' rules` : "The AI check needs ANTHROPIC_API_KEY on the server"}
-        className="flex w-full items-center justify-center gap-1.5 rounded border border-border/60 py-1.5 text-[12px] font-medium text-sky-400 transition-colors hover:bg-secondary disabled:opacity-40"
+        title={i.enabled ? (what === "trade" ? `Review this trade against the trend at the entry, its management and your ${i.coaches} coaches' rules` : `Check this setup against the trend, the levels and your ${i.coaches} coaches' rules`) : "The AI check needs ANTHROPIC_API_KEY on the server"}
+        className={`flex w-full items-center justify-center gap-1.5 rounded border border-border/60 py-1.5 text-[12px] font-medium text-sky-400 transition-colors hover:bg-secondary disabled:opacity-40 ${className}`}
         data-testid="button-coach-check"
       >
         {check.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-        AI check
+        {label}
       </button>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto" data-testid="dialog-coach-check">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-sm">
-              AI check
+              {label}
               <span className="ml-auto flex gap-1 pr-6">
                 {i.models.map((m) => (
                   <button
@@ -96,7 +99,7 @@ export function CoachCheck({ build }: { build: () => Promise<CheckRequest | stri
                     disabled={check.isPending}
                     onClick={() => {
                       setModel(m.id);
-                      if (m.id !== r?.model) void go(m.id);
+                      if (m.id !== r?.model) go(m.id);
                     }}
                     className={`rounded px-1.5 py-0.5 text-[11px] font-normal transition-colors ${chosen === m.id ? "bg-secondary text-foreground" : "text-sky-400 hover:bg-secondary/60"}`}
                     data-testid={`button-coach-check-model-${m.label.toLowerCase()}`}
@@ -108,13 +111,12 @@ export function CoachCheck({ build }: { build: () => Promise<CheckRequest | stri
             </DialogTitle>
           </DialogHeader>
 
-          {problem && <p className="text-[12px] text-amber-500" data-testid="text-coach-check-problem">{problem}</p>}
           {check.isPending && (
             <p className="flex items-center gap-2 py-6 text-[12px] text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" /> Reading the chart and the coaches' rules…
+              <Loader2 className="h-4 w-4 animate-spin" /> {what === "trade" ? "Reading the trade and the coaches' rules…" : "Reading the chart and the coaches' rules…"}
             </p>
           )}
-          {check.isError && <p className="text-[12px] text-loss" data-testid="text-coach-check-error">{said(check.error)}</p>}
+          {check.isError && <p className="text-[12px] text-amber-500" data-testid="text-coach-check-error">{said(check.error)}</p>}
 
           {r && (
             <div className="space-y-3 text-[12px]" data-testid="coach-check-result">
@@ -133,7 +135,7 @@ export function CoachCheck({ build }: { build: () => Promise<CheckRequest | stri
                 </ul>
               )}
               {[
-                ["Would take it", forIt, "text-gain"],
+                [what === "trade" ? "Would have taken it" : "Would take it", forIt, "text-gain"],
                 ["Against it", against, "text-loss"],
               ].map(([label, xs, tone]) =>
                 (xs as CheckResult["coaches"]).length ? (

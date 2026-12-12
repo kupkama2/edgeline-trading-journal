@@ -4,6 +4,7 @@ import { said } from "@/lib/format";
 import { fmtWindow } from "@/lib/format";
 import { useAccountBalances } from "@/lib/data";
 import { CheckPreview, type CheckPreviewData } from "@/components/check-preview";
+import { askTrade, CoachCheck } from "@/components/coach-check";
 import { NoteReadChips } from "@/components/note-read-chips";
 import { MajorityOutButton } from "@/components/majority-out";
 import { failed, reportFailure } from "@/lib/report";
@@ -1172,6 +1173,8 @@ export function TradeBody({
               <Ban className="h-4 w-4" />
             </Button>
           )}
+          {/* The trade held against the coaches' rule cards: the plan, the trend at the entry, the management. */}
+          <CoachCheck ask={askTrade(trade.id)} label="AI review" what="trade" className="h-8 w-auto px-2.5 py-0" />
           <Button
             variant="outline"
             size="sm"

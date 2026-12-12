@@ -671,7 +671,7 @@ export async function registerRoutes(
   // The owner's chat: a model of their choosing, with read-only tools over the site's data.
   registerChatRoutes(app);
   // The AI check of a setup drawn on the Terminal, against the coaches' rule cards: the chat's people only.
-  registerCoachCheckRoutes(app);
+  registerCoachCheckRoutes(app, { trade: (req, id) => store(req).getTrade(id) });
   // The macro and earnings calendar (server/calendar.ts).
   registerCalendarRoutes(app);
 

@@ -26,7 +26,7 @@ export interface CheckLevel {
 }
 
 export const CHECK_VERDICTS = ["take", "wait", "skip"] as const;
-export const CHECK_WARNING_KINDS = ["trend", "level", "stop", "target", "reward", "coach", "other"] as const;
+export const CHECK_WARNING_KINDS = ["trend", "level", "stop", "target", "reward", "management", "coach", "other"] as const;
 export const CHECK_STANCES = ["take", "against"] as const;
 
 export interface CheckResult {
@@ -111,4 +111,32 @@ export function setupFacts(s: CheckSetup, levels: CheckLevel[], dailyAtr: number
   const behind = marks.filter((m) => !m.spans && m.near < -0.15).sort((a, b) => b.near - a.near)[0];
   lines.push(`Nearest level toward the target: ${ahead ? `${ahead.name} (${rr(ahead.near)})` : "none on the chart"}. Nearest toward the stop: ${behind ? `${behind.name} (${rr(behind.near)})` : "none on the chart"}.`);
   return lines;
+}
+
+/** One timeframe's market read in a line, for the model: the same parts as the Terminal's strip. */
+export function trendLine(tf: string, r: import("./market-read").TfRead | null): string {
+  if (!r) return `${tf}: not enough candles`;
+  const reg = r.reg === 1 ? "trending" : r.reg === -1 ? "ranging" : "weak trend";
+  const st = r.st === 1 ? "structure up" : r.st === -1 ? "structure down" : "no structure break";
+  const dv = r.dv === 1 ? ", bullish divergence" : r.dv === -1 ? ", bearish divergence" : "";
+  return `${tf}: score ${Math.round(r.score) > 0 ? "+" : ""}${Math.round(r.score)} (${reg}, ${r.dScore >= 0 ? "+" : ""}${Math.round(r.dScore)} over 10 bars), ADX ${Math.round(r.adx)}, RSI ${Math.round(r.rsi)}, ${st}, ${Math.round(r.rpos * 100)}% of the 50-bar range${dv}`;
+}
+
+/**
+ * A trade under review in words: the setup as drawn (measured like a live one, with no levels on record),
+ * the market read at the moment of entry, and what happened: result, reach, dip, exit, and his own notes.
+ */
+export function reviewText(o: {
+  setup: CheckSetup | null;
+  dailyAtr: number | null;
+  reads: string[];
+  digest: Record<string, unknown>;
+}): string {
+  const facts = o.setup ? setupFacts(o.setup, [], o.dailyAtr, null) : ["No stop was recorded, so the trade cannot be measured in R."];
+  const keep = Object.entries(o.digest).filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && v.length === 0));
+  return [
+    `The trade as drawn, measured:\n${facts.map((x) => `- ${x}`).join("\n")}`,
+    o.reads.length ? `Market read at the entry, on the last closed bars before it:\n${o.reads.map((x) => `- ${x}`).join("\n")}` : "No market read at the entry: the candles could not be read.",
+    `The trade as recorded (R figures are against the first stop; bestReachR and worstDipR are while it was on; setAndForgetR is what leaving the plan alone would have made):\n${keep.map(([k, v]) => `- ${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`).join("\n")}`,
+  ].join("\n\n");
 }

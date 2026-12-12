@@ -8,7 +8,11 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { chatOnly } from "./admin";
 import { COACH_CARDS, COACH_CARDS_GENERATED } from "./coach-cards";
-import { CHECK_STANCES, CHECK_VERDICTS, CHECK_WARNING_KINDS, type CheckResult } from "@shared/coach-check";
+import { CHECK_STANCES, CHECK_VERDICTS, CHECK_WARNING_KINDS, reviewText, trendLine, type CheckResult, type CheckSetup } from "@shared/coach-check";
+import { readTimeframe } from "@shared/market-read";
+import { venueOfAccount } from "@shared/hyperliquid";
+import type { TradeWithTags } from "@shared/schema";
+import type { Interval } from "./binance";
 
 /** The models a check may run on, cheapest last. Prices in US dollars per million tokens: input, output, cache read, cache write. */
 export const CHECK_MODELS = {
@@ -22,7 +26,7 @@ const WITH_FALLBACK = new Set<string>(["claude-sonnet-5-5", "claude-opus-5-5"]);
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 let fallbackRefused = false;
 
-export const CHECK_SYSTEM = `You check a trader's setup the moment he draws it on his chart, before he sends it. You are his second pair of eyes: blunt, specific, short. He trades crypto perpetuals and index futures, and learns from the coaches whose rule cards follow.
+export const CHECK_SYSTEM = `You check a trader's setup the moment he draws it on his chart, before he sends it. You are his second pair of eyes: blunt, specific, short. He trades crypto perpetuals and index futures, and learns from the coaches whose rule cards came before.
 
 You get: the setup measured (risk in percent and in daily ATR, R to each target, and where each level on his chart sits against the entry, the stop and the targets, in R), the market read on 15m, 1h, 4h and 1D (a score from -100 fully short to +100 fully long, regime, ADX, RSI, structure, place in the range, divergence), what is on his chart (his coaches' levels with their words, their running trades and their stated bias on this market, the daily ATR band, what he drew), and usually a picture of the chart. Trust the measured numbers over your own reading of the picture.
 
@@ -36,6 +40,21 @@ Check, in this order, and report only what is true for this setup:
 Verdict: "take" when nothing serious is against it, "wait" when the idea is fine but the place or the moment is wrong (say in the summary what to wait for), "skip" when it breaks the rules that matter.
 
 Write every line as one plain sentence: a fact, a number in R or percent where it helps, no hedging, no advice disclaimers, no repeating prices he can see unless the point needs them. The summary is one sentence. Mark a warning high only when it alone could lose the trade. Coach ids are the ids on the cards.`;
+
+export const REVIEW_SYSTEM = `You review a trade the trader has already taken, with him, after the fact, against the rules of the coaches whose cards came before. You are the coach looking over his journal: blunt, specific, short. Judge the decision by what was knowable at the entry, and the management by what the trade did; never judge the idea by the result alone.
+
+You get: the trade as drawn, measured (risk in percent and in daily ATR, R to each target), the market read at the entry on 15m, 1h, 4h and 1D (a score from -100 fully short to +100 fully long, regime, ADX, RSI, structure, place in the range, divergence), and the trade as recorded: result in R, best reach and worst dip while it was on, what leaving the plan alone would have made, the management's cost or gain, how it was entered and exited, adds and partials, his marks, his reason for the trade, his notes and his review note. The coaches' levels at that moment are not on record: do not guess them.
+
+Check, in this order, and report only what is true for this trade:
+1. Trend at the entry, on the timeframe the trade lived on (from the stop: a fraction of a daily ATR is intraday, near a daily ATR or more is a swing). Was he with it or against it, and was the against-trend trade one any coach allows?
+2. The plan: stop placement and size against the noise, R to target, a target that was missing.
+3. The management: compare the result with what leaving the plan alone would have made and the best reach. Cut too early, gave back a move, moved the stop, no partial where his coaches take one, held a loser past invalidation, added to a loser.
+4. What his own words show: a reason that is not a setup, a coach named as the source, a mark of tilt, a rule he says he broke.
+5. Coaches. For each coach whose method speaks to this market and timeframe, say whether he would have taken this trade or been against it, and why, in one line, from his card; and where his card speaks to the management, what he would have done differently. Use only the cards; never invent a rule. Usually three to eight coaches have something to say.
+
+Verdict: "take" when it was a good trade to take whatever it made, "wait" when the idea was fine but the place, the moment or the management was not (say which in the summary), "skip" when it broke the rules that matter. The summary is one sentence and names the one lesson worth keeping.
+
+Write every line as one plain sentence: a fact, a number in R where it helps, no hedging, no advice disclaimers. Mark a warning high only when it alone decided the trade. Coach ids are the ids on the cards.`;
 
 const cardsText = () =>
   `The coaches' rule cards (generated ${COACH_CARDS_GENERATED}). Each: who he is, how he trades, what he takes, what he is against, entry, stop, targets, sizing, and a quick test.\n\n` +
@@ -86,22 +105,22 @@ export function cleanResult(raw: unknown, model: string, cents: number | null): 
   };
 }
 
-export async function runCheck(opts: { model: CheckModel; text: string; image?: { media: "image/jpeg" | "image/png"; data: string } | null; signal?: AbortSignal }): Promise<CheckResult> {
+export async function runCheck(opts: { model: CheckModel; mode?: "setup" | "review"; text: string; image?: { media: "image/jpeg" | "image/png"; data: string } | null; signal?: AbortSignal }): Promise<CheckResult> {
   if (!checkEnabled()) throw new CheckRefused("The AI check needs ANTHROPIC_API_KEY on the server.", 503);
   const content: Anthropic.Beta.BetaContentBlockParam[] = [
     { type: "text", text: `Now: ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.\n\n${opts.text}` },
     ...(opts.image ? [{ type: "image" as const, source: { type: "base64" as const, media_type: opts.image.media, data: opts.image.data } }] : []),
-    { type: "text", text: "Check this setup." },
+    { type: "text", text: opts.mode === "review" ? "Review this trade." : "Check this setup." },
   ];
   const ask = (fallback: boolean) =>
     anthropic().beta.messages.create(
       {
         model: opts.model,
         max_tokens: 16000,
-        // The instructions and the cards: the same bytes on every check, cached together.
+        // The cards first and cached: the same bytes for a setup check and a trade review. The instructions after them are short.
         system: [
-          { type: "text", text: CHECK_SYSTEM },
           { type: "text", text: cardsText(), cache_control: { type: "ephemeral" } },
+          { type: "text", text: opts.mode === "review" ? REVIEW_SYSTEM : CHECK_SYSTEM },
         ],
         thinking: { type: "adaptive" },
         output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
@@ -145,7 +164,66 @@ const body = z
 /** One check at a time per person: a double press would pay twice. */
 const busy = new Set<number>();
 
-export function registerCoachCheckRoutes(app: Express): void {
+/** What the review of a journal trade needs from the routes: the trade, read as the person asking. */
+export interface ReviewDeps {
+  trade: (req: Request, id: number) => Promise<TradeWithTags | undefined>;
+}
+
+/**
+ * A journal trade in words for the review: measured, the market read on four timeframes from the bars that had
+ * closed before the entry (so the model sees what he could see), and the record with his notes in full.
+ */
+export async function tradeReviewText(t: TradeWithTags): Promise<string> {
+  // Loaded when asked: these reach the database, and the cards and the prompt above must load without one.
+  const [{ BAR_MS }, { fetchCandlesAt, pairForTradeAt }, { hyperliquidAssets }, { ensureCatalogue }, { tradeDigest }] = await Promise.all([
+    import("./binance"),
+    import("./candles"),
+    import("./hyperliquid"),
+    import("./outcomes"),
+    import("./chat"),
+  ]);
+  const side = t.direction === "short" ? "short" : "long";
+  const extra = (() => {
+    try {
+      const a = JSON.parse(t.extraTargets ?? "[]");
+      return Array.isArray(a) ? a.filter((x): x is number => typeof x === "number" && x > 0) : [];
+    } catch {
+      return [];
+    }
+  })();
+  const setup: CheckSetup | null =
+    t.initialStop != null && t.initialStop !== t.entryPrice
+      ? { symbol: t.symbol, side, entry: t.entryPrice, stop: t.initialStop, targets: [...(t.initialTarget != null ? [t.initialTarget] : []), ...extra], entryType: (t.entryType === "limit" ? "limit" : "market") as CheckSetup["entryType"], interval: "journal" }
+      : null;
+  const reads: string[] = [];
+  let dailyAtr: number | null = null;
+  try {
+    const cat = await ensureCatalogue();
+    const hl = venueOfAccount(t.account) === "hyperliquid" ? await hyperliquidAssets().catch(() => []) : [];
+    const pair = pairForTradeAt(t, cat, hl);
+    const at = new Date(t.entryTime).getTime();
+    if (pair && Number.isFinite(at)) {
+      const tfs: Interval[] = ["15m", "1h", "4h", "1d"] as Interval[];
+      const bars = await Promise.all(
+        tfs.map((tf) => {
+          const bar = BAR_MS[tf] ?? 60_000;
+          // Only bars closed before the entry: what he could see.
+          return fetchCandlesAt(pair, tf, at - bar * 160, at - bar, 200).catch(() => []);
+        }),
+      );
+      tfs.forEach((tf, i) => reads.push(trendLine(tf === "1d" ? "1D" : tf, readTimeframe(bars[i]))));
+      const d = bars[3];
+      if (d.length > 15) dailyAtr = d.slice(-14).reduce((a, k) => a + (k.h - k.l), 0) / 14;
+    }
+  } catch {
+    /* read without the market: said in the text */
+  }
+  const { id: _id, ...digest } = tradeDigest(t, true) as Record<string, unknown>;
+  void _id;
+  return reviewText({ setup, dailyAtr, reads, digest: { ...digest, source: t.source ?? null } });
+}
+
+export function registerCoachCheckRoutes(app: Express, deps: ReviewDeps): void {
   app.use("/api/coach-check", chatOnly);
   app.get("/api/coach-check", (_req: Request, res: Response) => {
     res.json({ enabled: checkEnabled(), models: Object.entries(CHECK_MODELS).map(([id, m]) => ({ id, label: m.label })), defaultModel: DEFAULT_CHECK_MODEL, coaches: COACH_CARDS.length, cardsFrom: COACH_CARDS_GENERATED });
@@ -153,22 +231,44 @@ export function registerCoachCheckRoutes(app: Express): void {
   app.post("/api/coach-check", async (req: Request, res: Response) => {
     const b = body.safeParse(req.body);
     if (!b.success) return res.status(400).json({ message: "A setup to check is needed." });
-    const userId = req.userId!;
-    if (busy.has(userId)) return res.status(409).json({ message: "Still checking the last one." });
-    busy.add(userId);
-    const stop = new AbortController();
-    res.on("close", () => {
-      if (!res.writableEnded) stop.abort();
-    });
-    try {
-      res.json(await runCheck({ model: b.data.model ?? DEFAULT_CHECK_MODEL, text: b.data.text, image: b.data.image ?? null, signal: stop.signal }));
-    } catch (err: any) {
-      if (stop.signal.aborted) return;
-      if (err instanceof CheckRefused) return res.status(err.status).json({ message: err.message });
-      console.error(`[coach-check] ${String(err?.message ?? err).slice(0, 300)}`);
-      res.status(502).json({ message: "The check failed. Try again." });
-    } finally {
-      busy.delete(userId);
-    }
+    await answer(req, res, async (signal) => runCheck({ model: b.data.model ?? DEFAULT_CHECK_MODEL, text: b.data.text, image: b.data.image ?? null, signal }));
   });
+  /** A journal trade reviewed against the cards: its plan, the trend at the entry, how it was managed, his notes. */
+  app.post("/api/coach-check/trade/:id", async (req: Request, res: Response) => {
+    const id = Number(req.params.id);
+    const b = z.object({ model: z.enum(Object.keys(CHECK_MODELS) as [CheckModel, ...CheckModel[]]).optional() }).strict().safeParse(req.body ?? {});
+    if (!Number.isInteger(id) || !b.success) return res.status(400).json({ message: "A trade to review is needed." });
+    await answer(req, res, async (signal) => {
+      const trade = await deps.trade(req, id);
+      if (!trade) throw new CheckRefused("Trade not found.", 404);
+      const text = await tradeReviewText(trade);
+      return runCheck({ model: b.data.model ?? DEFAULT_CHECK_MODEL, mode: "review", text, signal });
+    });
+  });
+}
+
+async function answer(req: Request, res: Response, run: (signal: AbortSignal) => Promise<CheckResult>): Promise<void> {
+  const userId = req.userId!;
+  if (busy.has(userId)) {
+    res.status(409).json({ message: "Still checking the last one." });
+    return;
+  }
+  busy.add(userId);
+  const stop = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) stop.abort();
+  });
+  try {
+    res.json(await run(stop.signal));
+  } catch (err: any) {
+    if (stop.signal.aborted) return;
+    if (err instanceof CheckRefused) {
+      res.status(err.status).json({ message: err.message });
+      return;
+    }
+    console.error(`[coach-check] ${String(err?.message ?? err).slice(0, 300)}`);
+    res.status(502).json({ message: "The check failed. Try again." });
+  } finally {
+    busy.delete(userId);
+  }
 }

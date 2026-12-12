@@ -93,7 +93,7 @@ const pragueParts = (iso: string) => {
 };
 
 /** A trade in a line: what was done and how it came out. Notes are cut short here; trade_detail has them whole. */
-function tradeDigest(t: TradeWithTags, full = false) {
+export function tradeDigest(t: TradeWithTags, full = false) {
   const m = computeMetrics(t);
   const held = t.exitTime ? Math.round((new Date(t.exitTime).getTime() - new Date(t.entryTime).getTime()) / 60_000) : null;
   const cut = (s: string | null | undefined, n: number) => (s ? (full || s.length <= n ? s : `${s.slice(0, n)}…`) : null);

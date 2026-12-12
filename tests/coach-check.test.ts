@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { setupFacts, setupProblems, type CheckSetup } from "../shared/coach-check";
-import { centsOf, cleanResult, CHECK_SYSTEM } from "../server/coach-check";
+import { reviewText, setupFacts, setupProblems, trendLine, type CheckSetup } from "../shared/coach-check";
+import { centsOf, cleanResult, CHECK_SYSTEM, REVIEW_SYSTEM } from "../server/coach-check";
 import { COACH_CARDS } from "../server/coach-cards";
 
 /**
@@ -84,5 +84,25 @@ describe("the model's answer", () => {
     expect(COACH_CARDS.map((c) => c.id)).toEqual(expect.arrayContaining(["dante", "cred"]));
     expect(COACH_CARDS.length).toBeGreaterThanOrEqual(17);
     expect(CHECK_SYSTEM).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+    expect(REVIEW_SYSTEM).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+  });
+});
+
+describe("a journal trade for review", () => {
+  it("measures the plan, gives the read at the entry, and keeps only what was recorded", () => {
+    const text = reviewText({
+      setup: long,
+      dailyAtr: 4,
+      reads: [trendLine("4h", null)],
+      digest: { symbol: "BTCUSDT", resultR: -1, bestReachR: 1.8, notes: "chased it", exitReason: null, marks: [] },
+    });
+    expect(text).toMatch(/risk 2\.00% of price/);
+    expect(text).toMatch(/4h: not enough candles/);
+    expect(text).toMatch(/- bestReachR: 1\.8/);
+    expect(text).toMatch(/- notes: chased it/);
+    expect(text).not.toMatch(/exitReason|marks/);
+  });
+  it("says when no stop was recorded", () => {
+    expect(reviewText({ setup: null, dailyAtr: null, reads: [], digest: {} })).toMatch(/No stop was recorded/);
   });
 });

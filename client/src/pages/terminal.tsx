@@ -19,7 +19,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, Maximize2, Minimize2, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
-import { CoachCheck, type CheckRequest } from "@/components/coach-check";
+import { askSetup, CoachCheck, type CheckRequest } from "@/components/coach-check";
 import { setupFacts, setupProblems, type CheckLevel, type CheckSetup } from "@shared/coach-check";
 import { queryClient } from "@/lib/queryClient";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
@@ -1117,7 +1117,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly ? "hidden" : "grid"}`}>
           {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           <div className="order-last bg-card p-3" data-testid="card-terminal-coach-check">
-            <CoachCheck build={buildCheck} />
+            <CoachCheck ask={askSetup(buildCheck)} />
           </div>
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
