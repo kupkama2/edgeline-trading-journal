@@ -1202,12 +1202,11 @@ export function Candles({
   /*
    * Structure MAs, as on the owner's TradingView ("Always" mode): the 100
    * solid, the 200 dashed, the 300 dotted, the 4h 200 brighter and thicker,
-   * all at a little over half strength. The ↗ ↘ marks (a close through one
-   * level into room before the next) are kept to the latest 120 bars.
+   * all at a little over half strength. No ↗ ↘ marks: the owner wants the lines only.
    */
   const structRef = useRef(structure);
   structRef.current = structure;
-  const structSeries = useRef<{ lines: ISeriesApi<"Line">[]; marks: ISeriesMarkersPluginApi<Time> } | null>(null);
+  const structSeries = useRef<{ lines: ISeriesApi<"Line">[] } | null>(null);
   const drawStructure = () => {
     const s = structSeries.current;
     if (!s) return;
@@ -1215,16 +1214,10 @@ export function Candles({
     const drawn = want ? bars() : [];
     const barMs = barMsOf(interval);
     const h4 = want?.h4 && barMs < 4 * 3600_000 ? stepOnto(drawn, barMs, want.h4) : null;
-    const { points, runs } = want ? structureMAs(drawn, h4) : { points: [], runs: [] };
+    const points = want ? structureMAs(drawn, h4).points : [];
     const time = (t: number) => (t / 1000) as UTCTimestamp;
     const keys = ["ma100", "ma200", "ma300", "h4"] as const;
     keys.forEach((k, i) => s.lines[i].setData(points.filter((p) => Number.isFinite(p[k])).map((p) => ({ time: time(p.t), value: p[k] }))));
-    const recent = drawn.length > 120 ? drawn[drawn.length - 120].t : -Infinity;
-    s.marks.setMarkers(
-      runs
-        .filter((r) => r.t >= recent)
-        .map((r) => ({ time: time(r.t), position: r.dir === 1 ? "belowBar" : "aboveBar", shape: r.dir === 1 ? "arrowUp" : "arrowDown", size: 0.6, color: faded(STRUCT.h4, 0.7) }) as SeriesMarker<Time>),
-    );
   };
   useEffect(() => {
     const a = api.current;
@@ -1236,7 +1229,7 @@ export function Candles({
       a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted, color: faded(STRUCT.ma300, 0.55) }),
       a.chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, color: faded(STRUCT.h4, 0.55) }),
     ];
-    structSeries.current = { lines, marks: createSeriesMarkers(a.series, []) };
+    structSeries.current = { lines };
     drawStructure();
     return () => {
       structSeries.current = null;
