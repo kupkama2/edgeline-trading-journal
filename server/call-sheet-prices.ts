@@ -108,6 +108,19 @@ export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.n
   return { doc: null, error: error ?? "no source answered with bars" };
 }
 
+/**
+ * One symbol's candles as they are kept, read again when they have gone stale: a few minutes for the short bars,
+ * an hour for the daily. The kept ones stand when the source does not answer.
+ */
+export async function keptCandles(symbol: string, tf: Tf, now = Date.now()): Promise<{ doc: CandleDoc | null; error: string | null }> {
+  const id = tf === "15m" ? symbol : `${symbol}@${tf}`;
+  const doc = parse<CandleDoc>((await callSheetStore.get("candles", id))?.body);
+  const maxAge = tf === "1d" ? 3600 : tf === "1h" ? 900 : 300;
+  if (doc && now / 1000 - (doc.fetchedAt ?? 0) < maxAge) return { doc, error: null };
+  const r = await refreshSymbol(symbol, tf, now).catch((err) => ({ doc: null, error: String(err?.message ?? err).slice(0, 200) }));
+  return { doc: r.doc ?? doc, error: r.doc ? null : r.error };
+}
+
 let running: Promise<{ done: number; failed: string[] }> | null = null;
 let lastRun = 0;
 export let lastPriceRun: { at: string; done: number; failed: string[] } | null = null;

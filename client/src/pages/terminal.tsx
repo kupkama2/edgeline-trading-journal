@@ -64,6 +64,9 @@ import { dailyAtrLevels } from "@shared/indicators";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
 
+/** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
+const FUTURES = ["ES", "NQ", "YM"];
+
 /** The chart's indicators, on or off, kept in this browser per account. */
 type Indicators = { band: boolean; atr: boolean };
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
@@ -226,8 +229,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
   const { data: hlNames = [] } = useHlSymbols(true);
   const hlSymbol = useMemo(() => (rule ? null : hlNames.find((n) => n.toUpperCase() === symbol) ?? null), [rule, hlNames, symbol]);
-  const feed: Feed = hlSymbol ? "hyperliquid" : "binance";
-  const charted = rule ? symbol : hlSymbol;
+  // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
+  const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
+  const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
+  const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
   const candlesQ = useTerminalCandles(charted, interval, feed);
   const { candles, live: tapeLive } = useLiveKlines(charted, interval, candlesQ.data?.candles ?? [], feed);
   const last = candles.length ? candles[candles.length - 1].c : null;
@@ -559,6 +564,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               {rules.slice(0, 400).map((r) => (
                 <option key={r.symbol} value={r.symbol} />
               ))}
+              {FUTURES.map((n) => (
+                <option key={`fut-${n}`} value={n} label="Futures, 15 min late" />
+              ))}
               {hlNames.map((n) => (
                 <option key={`hl-${n}`} value={n.toUpperCase()} label="Hyperliquid" />
               ))}
@@ -580,7 +588,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               </>
             )}
             {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">{chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
-            {!rule && !hlSymbol && (rules.length > 0 || hlNames.length > 0) && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
+            {sheetSymbol && <span className="text-[12px] text-amber-500" data-testid="text-terminal-delayed">Futures · 15 min late</span>}
+            {!rule && !charted && (rules.length > 0 || hlNames.length > 0) && <span className="text-[12px] text-amber-500">not a perpetual on this host</span>}
           </div>
 
           {/* chart */}
