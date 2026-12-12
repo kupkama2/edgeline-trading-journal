@@ -64,6 +64,7 @@ function GoogleMark({ className = "" }: { className?: string }) {
 const DENIED = typeof window !== "undefined" && window.location.href.includes("auth=denied");
 
 import { setStorageScope } from "@/lib/scoped-storage";
+import { startChartSync } from "@/lib/chart-sync";
 
 export function LoginGate({ children }: { children: React.ReactNode }) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
@@ -82,6 +83,7 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
      resolved, so every key read downstream is already scoped. */
   if (session.data?.user) {
     setStorageScope(session.data.user.id);
+    startChartSync(session.data.user.id, !!session.data.demo);
     return <>{children}</>;
   }
 

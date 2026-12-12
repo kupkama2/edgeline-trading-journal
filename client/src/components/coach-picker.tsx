@@ -21,25 +21,34 @@ const readGroups = (): string[] => {
   }
 };
 
-/** The groups in the owner's order; new ones after, the ones with more first-tier coaches first, "Others" last. */
-export function orderGroups(all: Coach[], saved: string[]): { name: string; coaches: Coach[] }[] {
+/**
+ * The groups in the owner's order; new ones after, the ones with more first-tier coaches first, "Others" last.
+ * `named`, the Call Sheet's own list: only those groups have a section, the rest go under "Others", in that order.
+ */
+export function orderGroups(all: Coach[], saved: string[], named: string[] = []): { name: string; coaches: Coach[] }[] {
   const by = new Map<string, Coach[]>();
   for (const c of all) {
-    const g = c.group || OTHERS;
+    const g = !c.group ? OTHERS : named.length && !named.includes(c.group) ? OTHERS : c.group;
     by.set(g, [...(by.get(g) ?? []), c]);
   }
   const t1 = (g: string) => (by.get(g) ?? []).filter((c) => c.tier === "t1").length;
-  const rest = Array.from(by.keys()).filter((g) => !saved.includes(g)).sort((a, b) => (a === OTHERS ? 1 : b === OTHERS ? -1 : t1(b) - t1(a) || a.localeCompare(b)));
-  return [...saved.filter((g) => by.has(g)), ...rest].map((name) => ({
+  const listed = named.filter((g) => by.has(g) && !saved.includes(g));
+  const rest = Array.from(by.keys()).filter((g) => !saved.includes(g) && !listed.includes(g)).sort((a, b) => (a === OTHERS ? 1 : b === OTHERS ? -1 : t1(b) - t1(a) || a.localeCompare(b)));
+  // Others not named: last, after the named ones.
+  if (named.length && by.has(OTHERS) && !named.includes(OTHERS) && !saved.includes(OTHERS)) {
+    rest.splice(rest.indexOf(OTHERS), 1);
+    rest.push(OTHERS);
+  }
+  return [...saved.filter((g) => by.has(g)), ...listed, ...rest].map((name) => ({
     name,
     // Stable sort: within a tier, the owner's own order (the order `all` comes in).
     coaches: [...(by.get(name) ?? [])].sort((a, b) => TIER_RANK[a.tier] - TIER_RANK[b.tier]),
   }));
 }
 
-export function CoachPicker({ all, toggle, only, swap }: { all: Coach[]; toggle: (id: string) => void; only: (ids: string[]) => void; swap: (a: string, b: string) => void }) {
+export function CoachPicker({ all, toggle, only, swap, named }: { all: Coach[]; toggle: (id: string) => void; only: (ids: string[]) => void; swap: (a: string, b: string) => void; named?: string[] }) {
   const [saved, setSaved] = useState(readGroups);
-  const groups = orderGroups(all, saved);
+  const groups = orderGroups(all, saved, named);
   const onIds = all.filter((c) => c.on).map((c) => c.id);
   const everyOn = onIds.length === all.length;
   const moveGroup = (i: number, by: -1 | 1) => {
