@@ -102,7 +102,8 @@ async function liqHistoryFor(coins: string[]): Promise<{ at: number; cells: [num
     break;
   }
   const reads = [...have, ...fresh];
-  if (liqKept.size > 300) liqKept.clear();
+  // Two weeks of one coin is a few megabytes here: only the last few coins looked at are kept.
+  if (liqKept.size >= 12 && !liqKept.has(key)) liqKept.clear();
   liqKept.set(key, { checked: now, reads });
   return reads;
 }
