@@ -72,14 +72,14 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; read: boolean };
+type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean };
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true };
   } catch {
-    return { band: true, atr: true, read: true };
+    return { band: true, atr: true, read: true, squeeze: false };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -702,6 +702,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ["band", "Band", "Trend band: EMA 13, 25, 32"],
                     ["atr", "ATR", "How far price normally travels today"],
                     ["read", "Read", "Market Read: direction and strength per timeframe"],
+                    ["squeeze", "Comp", "Haven compression: the 100, 200 and 300 averages together and flat"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button
@@ -769,6 +770,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     contextMarks={coach.marks}
                     onContextPick={(l) => l.src !== "atr" && setPicked(l)}
                     band={ind.band}
+                    squeeze={ind.squeeze}
                   />
                 </Suspense>
               )}

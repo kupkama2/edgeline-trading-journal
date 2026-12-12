@@ -3,6 +3,7 @@ import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
 import {
   CandlestickSeries,
+  HistogramSeries,
   LineSeries,
   ColorType,
   CrosshairMode,
@@ -31,9 +32,12 @@ import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { bandSignals, trendBand } from "@shared/indicators";
+import { compression } from "@shared/haven";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
 const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
+/** Haven compression, as on the owner's TradingView. */
+const SQUEEZE = "#FFC107";
 const bandColor = (dir: 1 | -1 | 0) => (dir === 1 ? BAND.up : dir === -1 ? BAND.down : BAND.chop);
 
 /** A #rrggbb colour at an opacity; anything else is left as it is. */
@@ -775,6 +779,7 @@ export function Candles({
   contextMarks,
   onContextPick,
   band,
+  squeeze,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -814,6 +819,8 @@ export function Candles({
   onContextPick?: (l: ContextLevel) => void;
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
   band?: boolean;
+  /** Tint the stretches where the 100, 200 and 300 averages have come together (Haven compression) and mark the way out. */
+  squeeze?: boolean;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -874,6 +881,8 @@ export function Candles({
     bandLines: ISeriesApi<"Line">[];
     bandFill: BandFill;
     bandMarks: ISeriesMarkersPluginApi<Time>;
+    squeezeTint: ISeriesApi<"Histogram">;
+    squeezeMarks: ISeriesMarkersPluginApi<Time>;
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
@@ -953,6 +962,26 @@ export function Candles({
     );
   };
 
+  /** The compression tint and its marks: an arrow on the way out, a faint dot where a break came straight back. */
+  const squeezeRef = useRef(squeeze);
+  squeezeRef.current = squeeze;
+  const drawSqueeze = () => {
+    const a = api.current;
+    if (!a) return;
+    const c = squeezeRef.current ? compression(bars()) : { times: [], marks: [] };
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    a.squeezeTint.setData(c.times.map((t) => ({ time: time(t), value: 1 })));
+    a.squeezeMarks.setMarkers(
+      c.marks.map((m) => ({
+        time: time(m.t),
+        position: m.dir === 1 ? "belowBar" : "aboveBar",
+        shape: m.kind === "exit" ? (m.dir === 1 ? "arrowUp" : "arrowDown") : "circle",
+        color: faded(SQUEEZE, m.kind === "exit" ? 1 : 0.5),
+        size: m.kind === "exit" ? 1 : 0.5,
+      })),
+    );
+  };
+
   /**
    * Scrolled off the left edge — go and get the bars that were never asked for.
    *
@@ -986,6 +1015,7 @@ export function Candles({
       const was = ts.getVisibleLogicalRange();
       a.series.setData(bars().map(toBar));
       drawBand();
+      drawSqueeze();
       if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
     } catch {
       // A failed page is a page you can ask for again by scrolling; there is
@@ -1065,6 +1095,9 @@ export function Candles({
       chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted }),
       chart.addSeries(LineSeries, { ...quiet, lineWidth: 1 }),
     ];
+    // Compression is a tint over the full height of its bars: a histogram on a scale of its own, never read as a price.
+    const squeezeTint = chart.addSeries(HistogramSeries, { priceScaleId: "squeeze", priceLineVisible: false, lastValueVisible: false, color: faded(SQUEEZE, 0.07), priceFormat: { type: "volume" } });
+    chart.priceScale("squeeze").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
     api.current = {
       chart,
       series,
@@ -1075,6 +1108,8 @@ export function Candles({
       bandLines,
       bandFill,
       bandMarks: createSeriesMarkers(series, []),
+      squeezeTint,
+      squeezeMarks: createSeriesMarkers(series, []),
       colors,
       shape: "",
     };
@@ -1210,6 +1245,9 @@ export function Candles({
   useEffect(() => {
     drawBand();
   }, [band, epoch]);
+  useEffect(() => {
+    drawSqueeze();
+  }, [squeeze, epoch]);
 
   useEffect(() => {
     const a = api.current;
@@ -1222,6 +1260,7 @@ export function Candles({
     });
     series.setData(bars().map(toBar));
     drawBand();
+    drawSqueeze();
 
     /* And the two instants, because a level line says at what price and these
        say when — the difference between "the stop was there" and "the stop was
