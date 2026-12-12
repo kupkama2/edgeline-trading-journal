@@ -8,6 +8,7 @@ import {
   ColorType,
   CrosshairMode,
   LineStyle,
+  MismatchDirection,
   createChart,
   createSeriesMarkers,
   type AutoscaleInfo,
@@ -1331,6 +1332,8 @@ export function Candles({
     markers: ISeriesMarkersPluginApi<Time>;
     lines: IPriceLine[];
     contextLines: IPriceLine[];
+    /** What each context line asks of the price scale, before the scale is thinned. */
+    contextWant?: { price: number; want: boolean; rank: number }[];
     zones: ZoneShade;
     bandLines: ISeriesApi<"Line">[];
     bandFill: BandFill;
@@ -2176,6 +2179,7 @@ export function Candles({
         title: l.label,
       }),
     );
+    askThin();
   }, [levels, epoch]);
 
   /*
@@ -2190,11 +2194,14 @@ export function Candles({
     const { series } = a;
     for (const line of a.contextLines) series.removePriceLine(line);
     a.contextLines = [];
+    a.contextWant = [];
+    axisShown.current = new WeakMap();
     const shade: { lo: number; hi: number; color: string }[] = [];
     for (const l of context ?? []) {
       const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
       const edges = l.priceHigh != null ? [l.price, l.priceHigh] : [l.price];
-      edges.forEach((price, i) =>
+      edges.forEach((price, i) => {
+        a.contextWant!.push({ price, want: !l.box && (labelAllRef.current || l.fade >= 0.45), rank: 2 - l.fade });
         a.contextLines.push(
           series.createPriceLine({
             price,
@@ -2206,9 +2213,10 @@ export function Candles({
             axisLabelVisible: !l.box && (labelAllRef.current || l.fade >= 0.45),
             title: i || (!labelAllRef.current && l.fade < 0.65) ? "" : l.title,
           }),
-        ),
-      );
+        );
+      });
     }
+    askThin();
   }, [context, labelAll, epoch]);
 
   /*
@@ -2468,6 +2476,145 @@ export function Candles({
    * on a tight setup and grabbing whichever happened to be drawn first is how
    * you rewrite the wrong number.
    */
+  /*
+   * The price scale kept readable. Every level puts a tag on the scale, and
+   * around the price they used to pile into one block that hid the scale's
+   * own numbers. The trade's own lines and the last price always keep theirs;
+   * a coach's or a daily level, then a moving average, keeps its tag only
+   * where it does not land on one already shown. Worked out again, at most
+   * once a frame, whenever the view moves.
+   */
+  const axisShown = useRef<WeakMap<object, boolean>>(new WeakMap());
+  const thinFrame = useRef(0);
+  const thinAxis = () => {
+    const a = api.current;
+    if (!a) return;
+    const y = (p: number) => a.series.priceToCoordinate(p);
+    const kept: number[] = [];
+    const room = (v: number | null) => v == null || !kept.some((k) => Math.abs(k - v) < 15);
+    levels.forEach((l, i) => {
+      const v = l.faint ? null : y(l.price);
+      if (v != null && a.lines[i]) kept.push(v);
+    });
+    const last = candles.length ? y(candles[candles.length - 1].c) : null;
+    if (last != null) kept.push(last);
+    const set = (key: object, on: boolean, apply: (on: boolean) => void) => {
+      if (axisShown.current.get(key) === on) return;
+      axisShown.current.set(key, on);
+      apply(on);
+    };
+    const want = a.contextWant ?? [];
+    const order = want.map((w, i) => ({ ...w, i })).sort((p, q) => p.rank - q.rank);
+    for (const w of order) {
+      const line = a.contextLines[w.i];
+      if (!line) continue;
+      const v = y(w.price);
+      const on = w.want && room(v);
+      if (on && v != null) kept.push(v);
+      set(line, on, (x) => line.applyOptions({ axisLabelVisible: x }));
+    }
+    for (const s of structSeries.current?.lines ?? []) {
+      const d = s.dataByIndex(1e9, MismatchDirection.NearestLeft) as { value?: number } | null;
+      const v = d?.value != null ? y(d.value) : null;
+      const on = room(v);
+      if (on && v != null) kept.push(v);
+      set(s, on, (x) => s.applyOptions({ lastValueVisible: x }));
+    }
+  };
+  const askThin = () => {
+    if (thinFrame.current) return;
+    thinFrame.current = requestAnimationFrame(() => {
+      thinFrame.current = 0;
+      thinAxis();
+    });
+  };
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const ts = a.chart.timeScale();
+    ts.subscribeVisibleLogicalRangeChange(askThin);
+    ts.subscribeSizeChange(askThin);
+    a.chart.subscribeCrosshairMove(askThin);
+    askThin();
+    return () => {
+      ts.unsubscribeVisibleLogicalRangeChange(askThin);
+      ts.unsubscribeSizeChange(askThin);
+      a.chart.unsubscribeCrosshairMove(askThin);
+      cancelAnimationFrame(thinFrame.current);
+      thinFrame.current = 0;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch]);
+  useEffect(() => askThin(), [candles, structure]);
+
+  /*
+   * Dragging the chart up or down moves it, as on TradingView. The engine
+   * only pans the price once its scale is off automatic, so the first
+   * vertical drag turns that off itself; "auto" (or a double click on the
+   * scale) puts it back.
+   */
+  const panRef = useRef<{ y: number; from: number; to: number; k: number; on: boolean } | null>(null);
+  const [freeScale, setFreeScale] = useState<{ x: number; y: number } | null>(null);
+  const readFree = () => {
+    const a = api.current;
+    if (!a) return;
+    const auto = a.series.priceScale().options().autoScale !== false;
+    if (auto) return setFreeScale((was) => (was ? null : was));
+    const x = a.chart.timeScale().width();
+    const y = a.chart.panes()[0]?.getHeight() ?? 0;
+    setFreeScale((was) => (was && was.x === x && was.y === y ? was : { x, y }));
+  };
+  const autoScale = () => {
+    api.current?.series.priceScale().setAutoScale(true);
+    setFreeScale(null);
+    askThin();
+  };
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    // A drag or a wheel on the scale, or a double click on it, changes it: read back whether it is automatic.
+    const after = () => requestAnimationFrame(() => {
+      readFree();
+      askThin();
+    });
+    host.addEventListener("dblclick", after);
+    host.addEventListener("wheel", after, { passive: true });
+    window.addEventListener("pointerup", after);
+    return () => {
+      host.removeEventListener("dblclick", after);
+      host.removeEventListener("wheel", after);
+      window.removeEventListener("pointerup", after);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch]);
+  useEffect(() => setFreeScale(null), [seriesKey, tradeId, interval, epoch]);
+  /** Called on every pointer move: true while the move is a vertical pan of the chart. */
+  const panMove = (e: { clientY: number; buttons: number }): boolean => {
+    const pan = panRef.current;
+    const a = api.current;
+    if (!pan || !a) return false;
+    if (!(e.buttons & 1)) {
+      panRef.current = null;
+      return false;
+    }
+    const y = yOf(e);
+    if (y == null) return false;
+    const dy = y - pan.y;
+    if (!pan.on) {
+      if (Math.abs(dy) < 6) return false;
+      // A drawing being moved, or a level being dragged, has the chart's own panning switched off: leave it be.
+      const hs = a.chart.options().handleScroll as boolean | { pressedMouseMove?: boolean };
+      if (hs === false || (typeof hs === "object" && hs.pressedMouseMove === false)) {
+        panRef.current = null;
+        return false;
+      }
+      pan.on = true;
+      a.series.priceScale().setAutoScale(false);
+    }
+    a.series.priceScale().setVisibleRange({ from: pan.from + dy * pan.k, to: pan.to + dy * pan.k });
+    return true;
+  };
+
   function grabAt(y: number): { field: LevelField; index: number } | null {
     const a = api.current;
     if (!a || !onLevelRef.current) return null;
@@ -2560,7 +2707,28 @@ export function Candles({
              nudge a stop from 4.2 to 4.1993 without anybody moving anything.
              The first actual move says what it means. */
         }}
+        onPointerDownCapture={(e) => {
+          panRef.current = null;
+          const a = api.current;
+          const host = hostRef.current;
+          if (!a || !host || e.button !== 0 || drawingsRef.current?.tool()) return;
+          const y = yOf(e);
+          if (y == null) return;
+          // Over the price scale the engine scales; below the main pane are the other panes.
+          if (e.clientX - host.getBoundingClientRect().left > a.chart.timeScale().width()) return;
+          if (y > (a.chart.panes()[0]?.getHeight() ?? 0)) return;
+          if (onLevelRef.current && grabAt(y)) return;
+          const ps = a.series.priceScale();
+          // Already off automatic: the engine pans both ways by itself.
+          if (ps.options().autoScale === false) return;
+          const r = ps.getVisibleRange();
+          const p0 = a.series.coordinateToPrice(0);
+          const p1 = a.series.coordinateToPrice(100);
+          if (!r || p0 == null || p1 == null) return;
+          panRef.current = { y, from: r.from, to: r.to, k: (Number(p0) - Number(p1)) / 100, on: false };
+        }}
         onPointerMove={(e) => {
+          if (panMove(e)) return;
           const y = yOf(e);
           const drag = dragRef.current;
           if (!drag) return armFor(y);
@@ -2579,6 +2747,7 @@ export function Candles({
           onLevelRef.current?.(drag.field, price, false);
         }}
         onPointerUp={(e) => {
+          panRef.current = null;
           const drag = dragRef.current;
           if (!drag) return;
           dragRef.current = null;
@@ -2596,6 +2765,7 @@ export function Candles({
            no release price to commit, and inventing one from a pointer that is
            gone is worse than leaving the form holding it. */
         onPointerCancel={() => {
+          panRef.current = null;
           dragRef.current = null;
           armFor(null);
         }}
@@ -2654,6 +2824,18 @@ export function Candles({
           copyPrice(Number(price));
         }}
       />
+      {freeScale && (
+        <button
+          type="button"
+          onClick={autoScale}
+          className="absolute z-10 -translate-x-full -translate-y-full rounded border border-border bg-background/90 px-1.5 py-0.5 font-mono text-[11px] text-primary shadow-sm hover:bg-secondary"
+          style={{ left: freeScale.x - 4, top: freeScale.y - 4 }}
+          title="Back to the automatic price scale"
+          data-testid="button-chart-auto-scale"
+        >
+          auto
+        </button>
+      )}
       <div
         ref={hoverRef}
         className="pointer-events-none absolute z-20 hidden whitespace-nowrap rounded border border-border bg-popover/95 px-1.5 py-0.5 font-mono text-[11px] text-foreground shadow"
