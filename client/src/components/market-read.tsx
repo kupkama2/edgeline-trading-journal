@@ -9,9 +9,14 @@
  * It is worked with, not only read: a click on a tile puts the chart on that
  * timeframe, and resting the mouse on a tile draws what that reading rests
  * on (its three averages, its last swing high and low) as lines on the chart.
+ * The table is dragged anywhere over the chart and sized from its corner;
+ * where it sits and how big it is are kept in this browser.
  */
-import { useMemo } from "react";
-import { useTerminalCandles, type Feed } from "@/lib/terminal";
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { fetchTerminalPage, useTerminalCandles, type Candle, type Feed } from "@/lib/terminal";
+import { scopedKey } from "@/lib/scoped-storage";
+import { advice, higherOf, maContext, realizedVol, volState } from "@shared/market-read-context";
 import { dailyAtrLevels } from "@shared/indicators";
 import { horizons, readArrow, readTimeframe, weeklyBars, type TfRead } from "@shared/market-read";
 import type { ContextLevel } from "@shared/terminal-levels";
@@ -46,6 +51,46 @@ const TILES = [
 ] as const;
 export type ReadInterval = NonNullable<(typeof TILES)[number][1]>;
 
+/** The rows of the table that can be hidden, top to bottom. */
+export const READ_ROWS = [
+  ["advice", "What to do"],
+  ["kinds", "Trend / range under the tiles"],
+  ["horizons", "Scalp / Intraday / Swing"],
+  ["mas", "MAs"],
+  ["weekly", "Weekly band and cross"],
+  ["atr", "ATR used"],
+  ["vol", "Volatility"],
+] as const;
+export type ReadRow = (typeof READ_ROWS)[number][0];
+
+/** Where the table sits (from the chart's top right corner) and how big it is drawn. */
+interface Place {
+  right: number;
+  top: number;
+  zoom: number;
+}
+const HOME: Place = { right: 84, top: 12, zoom: 1 };
+const PLACE_KEY = () => scopedKey("edgeline.terminal.market-read.place.v1");
+const readPlace = (): Place => {
+  try {
+    const v = JSON.parse(localStorage.getItem(PLACE_KEY()) ?? "{}");
+    return { right: Number.isFinite(v.right) ? v.right : HOME.right, top: Number.isFinite(v.top) ? v.top : HOME.top, zoom: v.zoom >= 0.7 && v.zoom <= 2 ? v.zoom : 1 };
+  } catch {
+    return HOME;
+  }
+};
+/** Back to the corner at its normal size: for the settings' reset. */
+export const resetReadPlace = () => {
+  try {
+    localStorage.removeItem(PLACE_KEY());
+  } catch {
+    /* nothing kept */
+  }
+};
+
+const mark = (above: boolean | null) => (above == null ? "·" : above ? "▲" : "▼");
+const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+
 /** What one timeframe's reading rests on, as lines for the chart. */
 export function trackLines(tf: string, r: TfRead): ContextLevel[] {
   const stack = r.track.e13 > r.track.e25 && r.track.e25 > r.track.e32 ? UP : r.track.e13 < r.track.e25 && r.track.e25 < r.track.e32 ? DOWN : QUIET;
@@ -65,6 +110,8 @@ export function MarketRead({
   interval,
   onInterval,
   onTrack,
+  hidden,
+  crypto,
 }: {
   symbol: string | null;
   feed: Feed;
@@ -73,7 +120,52 @@ export function MarketRead({
   onInterval: (tf: ReadInterval) => void;
   /** The lines to draw while the mouse rests on a tile; empty when it leaves. */
   onTrack: (lines: ContextLevel[]) => void;
+  /** Rows switched off in the settings. */
+  hidden?: ReadRow[];
+  /** A coin: the weekly 200 and the Mayer multiple are shown, and a year has 365 trading days. */
+  crypto: boolean;
 }) {
+  const off = (row: ReadRow) => hidden?.includes(row) ?? false;
+  const [place, setPlace] = useState<Place>(readPlace);
+  const box = useRef<HTMLDivElement>(null);
+  // A drag moved it: the click that ends the drag must not also switch the timeframe.
+  const dragged = useRef(false);
+  const grab = (e: ReactPointerEvent, how: "move" | "size") => {
+    if (e.button !== 0) return;
+    const el = box.current;
+    const frame = el?.offsetParent as HTMLElement | null;
+    if (!el || !frame) return;
+    const from = { x: e.clientX, y: e.clientY, ...place, w: el.offsetWidth, h: el.offsetHeight };
+    dragged.current = false;
+    let next = place;
+    const move = (m: PointerEvent) => {
+      const dx = m.clientX - from.x;
+      const dy = m.clientY - from.y;
+      if (!dragged.current && Math.abs(dx) + Math.abs(dy) < 4) return;
+      dragged.current = true;
+      if (how === "size") {
+        // Pulled out from the bottom left corner: wider is bigger.
+        next = { ...from, zoom: Math.max(0.7, Math.min(2, from.zoom * ((from.w * from.zoom - dx) / (from.w * from.zoom)))) };
+      } else {
+        const w = from.w * from.zoom;
+        const h = from.h * from.zoom;
+        next = { ...from, right: Math.max(0, Math.min(frame.clientWidth - w, from.right - dx)), top: Math.max(0, Math.min(Math.max(0, frame.clientHeight - h), from.top + dy)) };
+      }
+      setPlace({ right: next.right, top: next.top, zoom: next.zoom });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (!dragged.current) return;
+      try {
+        localStorage.setItem(PLACE_KEY(), JSON.stringify({ right: next.right, top: next.top, zoom: next.zoom }));
+      } catch {
+        /* not kept */
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const m5 = useTerminalCandles(symbol, "5m", feed).data?.candles;
   const m15 = useTerminalCandles(symbol, "15m", feed).data?.candles;
   const h1 = useTerminalCandles(symbol, "1h", feed).data?.candles;
@@ -91,17 +183,45 @@ export function MarketRead({
     const today = d1?.[d1.length - 1];
     return a && today ? ((today.h - today.l) / a.atr) * 100 : null;
   }, [d1]);
+  // The weekly 200 needs about four years of days: two older pages, asked for once an hour.
+  const firstDay = d1?.[0]?.t;
+  const older = useQuery<Candle[]>({
+    queryKey: ["market-read-older-days", symbol, feed, firstDay],
+    enabled: !!symbol && firstDay != null && feed !== "sheet" && !off("weekly"),
+    staleTime: 3_600_000,
+    queryFn: async () => {
+      const a = (await fetchTerminalPage(symbol!, "1d", firstDay!, feed)).candles;
+      const b = a.length ? (await fetchTerminalPage(symbol!, "1d", a[0].t, feed)).candles : [];
+      return [...b, ...a].filter((k) => k.t < firstDay!);
+    },
+  }).data;
+  const ma = useMemo(() => (d1?.length && h4 ? maContext(h4, [...(older ?? []), ...d1]) : null), [d1, h4, older]);
+  const chartBars = interval === "5m" ? m5 : interval === "15m" ? m15 : interval === "1h" ? h1 : interval === "4h" ? h4 : null;
+  const volD = useMemo(() => (d1 ? volState(d1) : null), [d1]);
+  const volC = useMemo(() => (chartBars ? volState(chartBars) : null), [chartBars]);
+  const rv = useMemo(() => (d1 ? realizedVol(d1, crypto) : null), [d1, crypto]);
   const reads = [r5, r15, r1, r4, rD, rW];
+  const named: Record<string, TfRead | null> = { "5m": r5, "15m": r15, "1h": r1, "4h": r4, "1d": rD, "1D": rD, "1W": rW };
+  const hName = higherOf(interval);
+  const say = advice(named[interval] ?? null, named[hName] ?? null, hName);
   const hz = horizons(r15, r1, r4, rD);
   if (!symbol) return null;
   const cell = "px-2 text-center whitespace-nowrap";
   return (
     <div
-      className="pointer-events-auto overflow-hidden rounded border border-[#363A45] font-mono text-[11px] leading-[18px] text-[#F2F3F5] shadow-sm"
-      style={{ background: mix(PANEL, 1) }}
+      ref={box}
+      className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none overflow-hidden rounded border border-[#363A45] font-mono text-[11px] leading-[18px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
+      // Zoom scales the offsets too: they are kept in chart pixels and divided back here.
+      style={{ background: mix(PANEL, 1), right: place.right / place.zoom, top: place.top / place.zoom, zoom: place.zoom }}
+      onPointerDown={(e) => grab(e, "move")}
       onMouseLeave={() => onTrack([])}
       data-testid="market-read"
     >
+      {say && !off("advice") && (
+        <div className={`${cell} border-b border-[#0E1118] text-[#C5C8D0]`} data-testid="market-read-advice">
+          {say}
+        </div>
+      )}
       <div className="grid grid-cols-6 gap-px bg-[#0E1118]">
         {TILES.map(([tf, iv], i) => {
           const read = reads[i];
@@ -114,7 +234,7 @@ export function MarketRead({
               role={iv ? "button" : undefined}
               tabIndex={iv ? 0 : undefined}
               aria-pressed={iv ? on : undefined}
-              onClick={() => iv && onInterval(iv)}
+              onClick={() => iv && !dragged.current && onInterval(iv)}
               onKeyDown={(e) => iv && e.key === "Enter" && onInterval(iv)}
               onMouseEnter={() => onTrack(read ? trackLines(tf, read) : [])}
               title={read ? `ADX ${Math.round(read.adx)} · RSI ${Math.round(read.rsi)} · band ${read.width.toFixed(1)} ATR${ranging ? ` · ${Math.round(read.rpos * 100)}% of the range` : ""}` : "Not enough candles yet"}
@@ -125,14 +245,16 @@ export function MarketRead({
                 <div>{tf}</div>
                 <div className="pb-0.5 text-[12px]">{read ? `${ranging ? "↔" : readArrow(read.score)} ${signed(read.score)}` : "·"}</div>
               </div>
-              <div className={`${cell} mt-px text-[#C5C8D0]`} style={{ background: read && !ranging ? under(read.score) : mix(PANEL, 1) }}>
-                {read ? `${kind(read)}${read.marks ? ` ${read.marks}` : ""}` : " "}
-              </div>
+              {!off("kinds") && (
+                <div className={`${cell} mt-px text-[#C5C8D0]`} style={{ background: read && !ranging ? under(read.score) : mix(PANEL, 1) }}>
+                  {read ? `${kind(read)}${read.marks ? ` ${read.marks}` : ""}` : " "}
+                </div>
+              )}
             </div>
           );
         })}
       </div>
-      {hz && (
+      {hz && !off("horizons") && (
         <div title={`Each is two timeframes, the higher one 60%.`} data-testid="market-read-horizons">
           <div className="mt-px grid grid-cols-3 gap-px bg-[#0E1118] font-semibold">
             {(
@@ -166,12 +288,48 @@ export function MarketRead({
           </div>
         </div>
       )}
-      {used != null && (
+      {ma && !off("mas") && (
+        <div
+          className={`${cell} border-t border-[#0E1118] text-[#C5C8D0]`}
+          style={{ background: ma.nKnown === 5 && ma.nUp === 5 ? mix(rgb(UP), 0.22) : ma.nKnown === 5 && ma.nDown === 5 ? mix(rgb(DOWN), 0.22) : undefined }}
+          title="Price against the 4h EMA 200, the daily 21 EMA, 50 SMA and 200 SMA, and the weekly band. Context, not in the score."
+          data-testid="market-read-mas"
+        >
+          MAs {ma.nUp}/{ma.nKnown} · 4h200 {mark(ma.h4200)} 21D {mark(ma.d21)} 50D {mark(ma.d50)} 200D {mark(ma.d200)}
+          {ma.p200 != null ? ` ${pct(ma.p200)}` : ""}
+        </div>
+      )}
+      {ma && !off("weekly") && (
+        <div className={`${cell} border-t border-[#0E1118] text-[#C5C8D0]`} title="Weekly 20 SMA / 21 EMA band, the weekly 200, the daily 50 / 200 cross and the days since, price over the daily 200 (M), and this week's and month's open." data-testid="market-read-weekly">
+          W band {ma.band == null ? "·" : ma.band === "up" ? "▲" : ma.band === "down" ? "▼" : "in"}
+          {crypto && ma.p200w != null ? ` 200W ${pct(ma.p200w)}` : ""} {ma.cross ? `${ma.cross.golden ? "golden" : "death"} ${ma.cross.days == null ? "(old)" : `${ma.cross.days}d`}` : "cross n/a"}
+          {crypto && ma.mayer != null ? ` M ${ma.mayer.toFixed(2)}` : ""}
+          {ma.weekOpen != null ? ` wO ${mark(ma.weekOpen)}` : ""}
+          {ma.monthOpen != null ? ` mO ${mark(ma.monthOpen)}` : ""}
+        </div>
+      )}
+      {used != null && !off("atr") && (
         <div className={`${cell} border-t border-[#0E1118] ${used >= 100 ? "text-[#E8EAED]" : "text-[#8A8F9C]"}`} title="How much of a normal day's range today has used" data-testid="market-read-atr">
           ATR {"▰".repeat(Math.round(Math.min(used, 100) / 10))}
           {"▱".repeat(10 - Math.round(Math.min(used, 100) / 10))} {Math.round(used)}%
         </div>
       )}
+      {volD && !off("vol") && (
+        <div
+          className={`${cell} border-t border-[#0E1118] ${volD.word === "wild" || volC?.word === "wild" ? "text-[#E8EAED]" : volD.word === "quiet" && (!volC || volC.word === "quiet") ? "text-[#8A8F9C]" : "text-[#C5C8D0]"}`}
+          title="How big the candles are against this market's own last 200, on the day and on this chart; RV is the last 30 days' realized volatility in yearly terms. Nothing about direction."
+          data-testid="market-read-vol"
+        >
+          Vol 1D {volD.word}
+          {volD.turn ? ` ${volD.turn}` : ""}
+          {volC && interval !== "1d" ? ` · chart ${volC.word}${volC.turn ? ` ${volC.turn}` : ""}` : ""}
+          {rv != null ? ` · RV ${Math.round(rv)}%` : ""}
+          {volD.squeeze || volC?.squeeze ? ` · squeeze${volD.squeeze && interval !== "1d" ? " 1D" : ""}` : ""}
+        </div>
+      )}
+      <div className="absolute bottom-0 left-0 h-3 w-3 cursor-nesw-resize" onPointerDown={(e) => (e.stopPropagation(), grab(e, "size"))} title="Drag to resize" data-testid="market-read-resize">
+        <span className="absolute bottom-[2px] left-[2px] h-1.5 w-1.5 border-b border-l border-[#8A8F9C]" />
+      </div>
     </div>
   );
 }

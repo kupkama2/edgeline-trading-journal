@@ -16,7 +16,7 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, Crosshair, ExternalLink, Loader2, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, Crosshair, ExternalLink, Loader2, Settings2, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { Plan } from "@/components/call-sheet/bits";
 import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
@@ -64,7 +64,9 @@ import {
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { dailyAtrLevels } from "@shared/indicators";
-import { MarketRead } from "@/components/market-read";
+import { MarketRead, READ_ROWS, resetReadPlace, type ReadRow } from "@/components/market-read";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Slider } from "@/components/ui/slider";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
 
@@ -73,6 +75,17 @@ const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
 type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean };
+/** How the indicators are drawn, kept in this browser per account. */
+type IndicatorLook = { markSize: number; readHidden: ReadRow[] };
+const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
+const readLook = (): IndicatorLook => {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
+    return { markSize: v.markSize >= 0 && v.markSize <= 2 ? v.markSize : 1, readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [] };
+  } catch {
+    return { markSize: 1, readHidden: [] };
+  }
+};
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
@@ -347,6 +360,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   }, [days, ind.atr, interval, last]);
   // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
   const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
+  const [look, setLookState] = useState<IndicatorLook>(readLook);
+  const setLook = (change: Partial<IndicatorLook>) =>
+    setLookState((was) => {
+      const next = { ...was, ...change };
+      try {
+        localStorage.setItem(LOOK_KEY(), JSON.stringify(next));
+      } catch {
+        /* not kept */
+      }
+      return next;
+    });
+  // Bumped to put the Market Read table back in its corner.
+  const [readHome, setReadHome] = useState(0);
   // What a Market Read row rests on, drawn while the mouse is on that row.
   const [track, setTrack] = useState<ContextLevel[]>([]);
   const behind = useMemo<ContextLevel[]>(() => {
@@ -719,6 +745,47 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     {label}
                   </button>
                 ))}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" title="Indicator settings" aria-label="Indicator settings" className="rounded px-1 py-1 text-muted-foreground/60 transition-colors hover:text-foreground" data-testid="terminal-indicator-settings">
+                      <Settings2 className="h-3.5 w-3.5" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-64 space-y-3 p-3 text-[12px]">
+                    <div>
+                      <div className="mb-1.5 flex justify-between">
+                        <span className="font-medium">Band marks</span>
+                        <span className="font-mono text-muted-foreground">{look.markSize === 0 ? "off" : `${look.markSize.toFixed(2)}×`}</span>
+                      </div>
+                      <Slider min={0} max={2} step={0.25} value={[look.markSize]} onValueChange={([v]) => setLook({ markSize: v })} aria-label="Size of the band's flip and pullback marks" data-testid="slider-band-mark-size" />
+                    </div>
+                    <div>
+                      <div className="mb-1 font-medium">Market Read rows</div>
+                      {READ_ROWS.map(([k, label]) => (
+                        <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground">
+                          <input
+                            type="checkbox"
+                            checked={!look.readHidden.includes(k)}
+                            onChange={(e) => setLook({ readHidden: e.target.checked ? look.readHidden.filter((r) => r !== k) : [...look.readHidden, k] })}
+                            data-testid={`check-read-row-${k}`}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                      <button
+                        type="button"
+                        className="mt-1.5 text-sky-400 hover:underline"
+                        onClick={() => {
+                          resetReadPlace();
+                          setReadHome((n) => n + 1);
+                        }}
+                        data-testid="button-read-reset-place"
+                      >
+                        Table back to its corner
+                      </button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
               </div>
               {coach.coaches.length > 0 && (
                 <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Coach levels" data-testid="terminal-coaches">
@@ -752,9 +819,16 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </div>
             <div className="relative min-w-0 overflow-hidden p-1.5">
               {ind.read && candles.length > 0 && (
-                <div className="pointer-events-none absolute right-[84px] top-3 z-10">
-                  <MarketRead symbol={charted} feed={feed} interval={interval} onInterval={setInterval_} onTrack={setTrack} />
-                </div>
+                <MarketRead
+                  key={readHome}
+                  symbol={charted}
+                  feed={feed}
+                  interval={interval}
+                  onInterval={setInterval_}
+                  onTrack={setTrack}
+                  hidden={look.readHidden}
+                  crypto={feed === "binance" || (feed === "hyperliquid" && !(charted ?? "").includes(":"))}
+                />
               )}
               {candles.length === 0 ? (
                 <p className="py-24 text-center text-[12px] text-muted-foreground" data-testid="text-terminal-no-candles">
@@ -776,6 +850,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     contextMarks={coach.marks}
                     onContextPick={(l) => l.src !== "atr" && setPicked(l)}
                     band={ind.band}
+                    bandMarkSize={look.markSize}
                     squeeze={ind.squeeze}
                   />
                 </Suspense>

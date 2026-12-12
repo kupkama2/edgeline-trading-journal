@@ -779,6 +779,7 @@ export function Candles({
   contextMarks,
   onContextPick,
   band,
+  bandMarkSize = 1,
   squeeze,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
@@ -819,6 +820,8 @@ export function Candles({
   onContextPick?: (l: ContextLevel) => void;
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
   band?: boolean;
+  /** How big the band's flip and pullback marks are drawn: 1 is normal, 0 leaves them out. */
+  bandMarkSize?: number;
   /** Tint the stretches where the 100, 200 and 300 averages have come together (Haven compression) and mark the way out. */
   squeeze?: boolean;
 }) {
@@ -941,6 +944,8 @@ export function Candles({
   /** The trend band over everything drawn, or nothing when it is switched off. */
   const bandRef = useRef(band);
   bandRef.current = band;
+  const markSizeRef = useRef(bandMarkSize);
+  markSizeRef.current = bandMarkSize;
   const drawBand = () => {
     const a = api.current;
     if (!a) return;
@@ -952,12 +957,12 @@ export function Candles({
     a.bandFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.12 : 0.04) })));
     // Its marks: an arrow where the trend flips, a dot where a pullback to the 13 held, a faint dot where it only touched.
     a.bandMarks.setMarkers(
-      (bandRef.current ? bandSignals(bars()) : []).map((m) => ({
+      (bandRef.current && markSizeRef.current > 0 ? bandSignals(bars()) : []).map((m) => ({
         time: time(m.t),
         position: m.dir === 1 ? "belowBar" : "aboveBar",
         shape: m.kind === "flip" ? (m.dir === 1 ? "arrowUp" : "arrowDown") : "circle",
         color: faded(bandColor(m.dir), m.kind === "touch" ? 0.35 : 1),
-        size: m.kind === "flip" ? 1 : 0.5,
+        size: (m.kind === "flip" ? 1 : 0.5) * markSizeRef.current,
       })),
     );
   };
@@ -1244,7 +1249,7 @@ export function Candles({
   // Switched on or off between ticks: drawn at once, not at the next bar.
   useEffect(() => {
     drawBand();
-  }, [band, epoch]);
+  }, [band, bandMarkSize, epoch]);
   useEffect(() => {
     drawSqueeze();
   }, [squeeze, epoch]);
