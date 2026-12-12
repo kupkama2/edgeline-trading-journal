@@ -9,6 +9,7 @@ import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import type { SymbolRules, TerminalPlan, TerminalRef } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
+import { HL_TRADFI } from "@shared/call-sheet";
 
 export interface TerminalAccount {
   name: string;
@@ -93,10 +94,26 @@ export function useHlSymbols(enabled: boolean) {
   return useQuery<string[]>({ queryKey: ["/api/terminal/hl-symbols"], enabled, staleTime: 60 * 60 * 1000, retry: false });
 }
 
+/** The index futures the coaches quote: charted from the Call Sheet's delayed source. */
+export const SHEET_FUTURES = ["ES", "NQ", "YM"];
+/**
+ * Where a Call Sheet market's bars are read from, and under which name: the index futures from the sheet's own
+ * source, what Hyperliquid lists from there, the rest from Binance. Null until Hyperliquid's list is in, so a
+ * coin is not asked of Binance by mistake.
+ */
+export function sheetFeed(sym: string, hlNames: string[] | undefined, hlPending: boolean): { feed: Feed; symbol: string } | null {
+  if (SHEET_FUTURES.includes(sym)) return { feed: "sheet", symbol: sym };
+  const hl = HL_TRADFI[sym] ?? (hlNames ?? []).find((n) => n.toUpperCase() === sym) ?? null;
+  if (hl) return { feed: "hyperliquid", symbol: hl };
+  return hlPending ? null : { feed: "binance", symbol: `${sym}USDT` };
+}
+/** The key a chart's bars are cached under: every chart of a market and timeframe reads the same entry. */
+export const candlesKey = (symbol: string | null, interval: string, feed: Feed) => [`/api/terminal/candles?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}${feedQ(feed)}`];
+
 /** `every`: how often the bars are read again. The chart's own bars keep the default; bars behind an indicator can wait longer. */
 export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 15_000) {
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
-    queryKey: [`/api/terminal/candles?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}${feedQ(feed)}`],
+    queryKey: candlesKey(symbol, interval, feed),
     enabled: !!symbol,
     refetchInterval: every,
     placeholderData: (prev: unknown) => prev as any,

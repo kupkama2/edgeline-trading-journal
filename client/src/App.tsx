@@ -1,3 +1,4 @@
+import { useChartPreload } from "@/lib/chart-preload";
 import { useLiveUpdates } from "@/lib/live";
 import { Suspense, lazy, useEffect, useRef } from "react";
 import { Switch, Route, Router, useLocation } from "wouter";
@@ -80,6 +81,7 @@ function PageFallback() {
  * Arriving cold on /trade/:id simply shows the journal underneath.
  */
 function AppRouter() {
+  useChartPreload();
   // Told when the record changes, so a position the tracker found or a stop it saw move appears without a refresh.
   useLiveUpdates();
   const [location] = useLocation();

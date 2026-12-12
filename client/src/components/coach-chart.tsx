@@ -5,18 +5,16 @@
 import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
-import { HL_TRADFI } from "@shared/call-sheet";
 import type { ContextLevel } from "@shared/terminal-levels";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartEdit, ChartLevel, ChartMark, ChartPosition } from "@/components/call-sheet/call-chart";
 import type { Level, LevelField } from "@/components/chart-levels";
 import { Plan } from "@/components/call-sheet/bits";
 import { useCoachLevels, type CoachLevels } from "@/lib/coach-levels";
-import { fetchTerminalPage, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
+import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
-/** The index futures the coaches quote: charted from the Call Sheet's delayed source. */
-export const SHEET_FUTURES = ["ES", "NQ", "YM"];
+export { SHEET_FUTURES };
 const TFS = ["5m", "15m", "1h", "4h", "1d"] as const;
 type Tf = (typeof TFS)[number];
 
@@ -27,10 +25,9 @@ type Tf = (typeof TFS)[number];
  */
 function useSheetBars(sym: string, tf: Tf) {
   const names = useHlSymbols(true);
-  const hl = HL_TRADFI[sym] ?? (names.data ?? []).find((n) => n.toUpperCase() === sym) ?? null;
-  const first: Feed = SHEET_FUTURES.includes(sym) ? "sheet" : hl ? "hyperliquid" : "binance";
-  // Until Hyperliquid's list is in, a coin is not asked of Binance by mistake.
-  const asked = first === "sheet" ? sym : hl ?? (names.isLoading ? null : `${sym}USDT`);
+  const at = sheetFeed(sym, names.data, names.isLoading);
+  const first: Feed = at?.feed ?? "binance";
+  const asked = at?.symbol ?? null;
   const q1 = useTerminalCandles(asked, tf, first);
   const none = first === "binance" && (q1.isError || (q1.isSuccess && !q1.data?.candles?.length));
   const q2 = useTerminalCandles(none ? sym : null, tf, "sheet");
