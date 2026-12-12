@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
@@ -15,6 +16,7 @@ import ReviewQueue from "./review-queue";
 import { CopyForTv, NoteFold, Plan, TradeLeadCard, triggerLevel } from "./bits";
 import { useUnfold } from "./unfold";
 const CallChart = lazy(() => import("./call-chart"));
+const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 const LABEL_SM = "text-[11px] font-medium uppercase tracking-wide text-muted-foreground";
 
 export interface SectionProps {
@@ -616,6 +618,24 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const callLevels = (found?.item.levels ?? []).filter((l) => typeof l.price === "number").length;
   // The call's levels on this symbol and the trade itself, ready to paste into the TradingView indicator.
   const tvLevels = (found?.item.levels ?? []).map((l) => ({ ...l, src: t.source, lvStale: false, lvDate: found?.call.date ?? "" }));
+  // With the Terminal, its chart: one chart everywhere. The sheet's own stays for an account without it, or a market no feed has.
+  const terminal = useQuery<{ terminal?: boolean }>({ queryKey: ["/api/session"] }).data?.terminal === true;
+  const sheetChart = k ? (
+    <CallChart
+      symbol={k}
+      candles={candles}
+      levels={levels}
+      marks={marks}
+      height={560}
+      from={Math.floor(t0 / 1000)}
+      testId="chart-coach-trade"
+      edit={edit}
+      pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
+      position={position}
+      drawings={drawings}
+      extra={<CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />}
+    />
+  ) : null;
 
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
@@ -710,20 +730,24 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         ) : null}
         {k && (
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
-            <CallChart
-              symbol={k}
-              candles={candles}
-              levels={levels}
-              marks={marks}
-              height={560}
-              from={Math.floor(t0 / 1000)}
-              testId="chart-coach-trade"
-              edit={edit}
-              pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
-              position={position}
-              drawings={drawings}
-              extra={<CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />}
-            />
+            {terminal ? (
+              <TradeTerminalChart
+                symbol={k}
+                levels={levels}
+                marks={marks}
+                height={560}
+                from={Math.floor(t0 / 1000)}
+                testId="chart-coach-trade"
+                edit={edit}
+                pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
+                position={position}
+                drawings={drawings}
+                extra={<CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />}
+                fallback={sheetChart}
+              />
+            ) : (
+              sheetChart
+            )}
           </Suspense>
         )}
         {note && (

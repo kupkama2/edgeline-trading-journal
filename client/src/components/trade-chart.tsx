@@ -32,6 +32,7 @@ import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
+import type { ChartPosition } from "@/components/call-sheet/call-chart";
 import { trendBand } from "@shared/indicators";
 import { structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
@@ -339,6 +340,143 @@ class DrawingShade {
                   const at = g.kind === "box" ? { x: Math.min(P[0].x, P[1].x), y: Math.min(P[0].y, P[1].y) } : P[P.length - 1];
                   c.fillText(g.label, at.x + 4 * hr, at.y - 5 * vr);
                 }
+              }
+              c.restore();
+            }),
+        }),
+      },
+    ];
+  }
+}
+
+/**
+ * A trade drawn as a box, from the bar it opened in to where it ended: white from the entry to the target, blue
+ * from the entry to the stop, the stop stepping where the coach moved it. A fainter dashed box behind reaches the
+ * furthest price went its way. What he did along the way is tagged at its time and price.
+ */
+class PositionShade {
+  private pos: ChartPosition | null = null;
+  private times: number[] = [];
+  private step = 900;
+  private series: ISeriesApi<"Candlestick"> | null = null;
+  private chart: IChartApi | null = null;
+  private redraw: (() => void) | null = null;
+  attached(p: { series: unknown; chart: unknown; requestUpdate: () => void }) {
+    this.series = p.series as ISeriesApi<"Candlestick">;
+    this.chart = p.chart as IChartApi;
+    this.redraw = p.requestUpdate;
+  }
+  detached() {
+    this.series = null;
+    this.chart = null;
+    this.redraw = null;
+  }
+  set(pos: ChartPosition | null, times: number[], step: number) {
+    this.pos = pos;
+    this.times = times;
+    this.step = step;
+    this.redraw?.();
+  }
+  paneViews() {
+    return [
+      {
+        zOrder: () => "bottom" as const,
+        renderer: () => ({
+          draw: (target: any) =>
+            target.useBitmapCoordinateSpace(({ context: c, bitmapSize, verticalPixelRatio: vr, horizontalPixelRatio: hr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number; height: number }; verticalPixelRatio: number; horizontalPixelRatio: number }) => {
+              const s = this.series;
+              const ts = this.chart?.timeScale();
+              const pos = this.pos;
+              const t = this.times;
+              const n = t.length;
+              if (!s || !ts || !pos || !n) return;
+              const W = bitmapSize.width;
+              const H = bitmapSize.height;
+              const sp = ts.options().barSpacing * hr;
+              const X = (i: number): number | null => {
+                const x = ts.logicalToCoordinate(i as never);
+                return x == null ? null : x * hr;
+              };
+              const Y = (price: number | null | undefined): number | null => {
+                const y = typeof price === "number" ? s.priceToCoordinate(price) : null;
+                return y == null ? null : y * vr;
+              };
+              const first = t.findIndex((x) => x >= pos.from - this.step);
+              if (first < 0) return;
+              let last = n - 1;
+              if (pos.to != null) while (last > 0 && t[last] > pos.to) last--;
+              const xf = X(first);
+              const xl = X(last);
+              const ey = Y(pos.entry);
+              if (xf == null || xl == null || ey == null) return;
+              // From the left edge of the opening bar to the right edge of the last, so a trade over in one bar still shows.
+              const left = Math.max(0, xf - sp / 2);
+              const right = Math.min(W, xl + sp / 2);
+              if (right <= left) return;
+              const box = (py: number | null, rgb: string, x0: number, x1: number, fill: number, edge: number, dash: boolean) => {
+                if (py == null) return;
+                const top = Math.max(0, Math.min(ey, py));
+                const bottom = Math.min(H, Math.max(ey, py));
+                if (bottom - top < 1 || x1 - x0 <= 1) return;
+                c.fillStyle = `rgba(${rgb},${fill})`;
+                c.fillRect(x0, top, x1 - x0, bottom - top);
+                c.strokeStyle = `rgba(${rgb},${edge})`;
+                c.lineWidth = Math.max(1, Math.round(hr));
+                c.setLineDash(dash ? [4 * hr, 3 * hr] : []);
+                c.strokeRect(x0 + 0.5, top + 0.5, x1 - x0 - 1, bottom - top - 1);
+              };
+              // The bar a time falls in, as its left edge.
+              const xAt = (sec: number): number | null => {
+                let i = first;
+                while (i < n - 1 && t[i + 1] <= sec) i++;
+                const x = X(i);
+                return x == null ? null : x - sp / 2;
+              };
+              c.save();
+              // What it could have made: entry to the furthest price its way, out to when it got there.
+              if (pos.best) {
+                let bi = last;
+                while (bi < n - 1 && t[bi] < pos.best.at) bi++;
+                while (bi > 0 && t[bi] > pos.best.at) bi--;
+                const xg = X(bi);
+                if (xg != null) box(Y(pos.best.price), "178,181,190", left, Math.min(W, Math.max(right, xg + sp / 2)), 0.05, 0.35, true);
+              }
+              box(Y(pos.target), "178,181,190", left, right, 0.14, 0.4, false);
+              const steps = pos.stops && pos.stops.length > 1 ? pos.stops : null;
+              if (steps) {
+                // A moved stop: each stop from its time to the next move, so the zone steps where it was moved.
+                steps.forEach((st, i) => {
+                  const xs = i === 0 ? left : xAt(st.from);
+                  const xe = i + 1 < steps.length ? xAt(steps[i + 1].from) : right;
+                  if (xs == null || xe == null) return;
+                  const lastStep = i === steps.length - 1;
+                  box(Y(st.price), "41,98,255", Math.max(left, xs), Math.min(right, xe), lastStep ? 0.2 : 0.1, 0.5, !lastStep);
+                });
+              } else box(Y(pos.stop), "41,98,255", left, right, 0.2, 0.5, false);
+              // The entry, across the box.
+              c.setLineDash([]);
+              c.strokeStyle = "rgba(178,181,190,0.9)";
+              c.beginPath();
+              c.moveTo(left, Math.round(ey) + 0.5);
+              c.lineTo(right, Math.round(ey) + 0.5);
+              c.stroke();
+              // The coach's management, tagged at its time and price.
+              c.font = `${Math.round(10 * vr)}px sans-serif`;
+              c.textBaseline = "middle";
+              for (const g of pos.tags ?? []) {
+                const gx = xAt(g.at);
+                const gy = Y(g.price);
+                if (gx == null || gy == null || gx < 0 || gx > W || gy < 0 || gy > H) continue;
+                const cx = gx + sp / 2;
+                c.fillStyle = g.color;
+                c.beginPath();
+                c.arc(cx, gy, 3 * hr, 0, Math.PI * 2);
+                c.fill();
+                const w = c.measureText(g.text).width + 8 * hr;
+                const h = 14 * vr;
+                c.fillRect(cx + 6 * hr, gy - 18 * vr, w, h);
+                c.fillStyle = "#fff";
+                c.fillText(g.text, cx + 10 * hr, gy - 18 * vr + h / 2);
               }
               c.restore();
             }),
@@ -981,6 +1119,9 @@ export function Candles({
   structure,
   profile,
   coachDrawings,
+  position,
+  onPick,
+  startAt,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -1031,6 +1172,12 @@ export function Candles({
   profile?: boolean;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
   coachDrawings?: ChartDrawing[];
+  /** A trade as a box: entry to target and entry to stop, over the time it ran. Its prices are kept in view. */
+  position?: ChartPosition | null;
+  /** While given, a click on the chart hands back its time (seconds) and price: a partial profit being placed. */
+  onPick?: ((time: number, price: number) => void) | null;
+  /** Ms: a new set of bars opens with this instant at the left, not fitted whole. */
+  startAt?: number | null;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1055,6 +1202,12 @@ export function Candles({
      see the current levels rather than the ones that existed at mount. */
   const levelsRef = useRef(levels);
   levelsRef.current = levels;
+  const positionRef = useRef(position);
+  positionRef.current = position;
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
+  const startAtRef = useRef(startAt);
+  startAtRef.current = startAt;
   /* Same reason: the pointer handlers are attached to a div that outlives any
      one render, and a stale handler would drag the level the trade had when
      the chart mounted. */
@@ -1238,6 +1391,8 @@ export function Candles({
       autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
         const info = base();
         const prices = levelsRef.current.map((l) => l.price);
+        const box = positionRef.current;
+        if (box) for (const v of [box.entry, box.stop, box.target]) if (typeof v === "number" && Number.isFinite(v)) prices.push(v);
         if (!info?.priceRange || prices.length === 0) return info;
         return {
           ...info,
@@ -1460,6 +1615,24 @@ export function Candles({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coachDrawKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
 
+  /* The trade's box, behind the candles. Redrawn when it changes or a bar is added. */
+  const positionKey = JSON.stringify(position ?? null);
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const shade = new PositionShade();
+    a.series.attachPrimitive(shade as any);
+    shade.set(position ?? null, bars().map((k) => Math.floor(k.t / 1000)), barMsOf(interval) / 1000);
+    return () => {
+      try {
+        a.series.detachPrimitive(shade as any);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [positionKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+
   /*
    * Hover a line for what it is: the nearest indicator line or level within a
    * few pixels of the cursor gets a small tag beside it with its name, price
@@ -1535,7 +1708,8 @@ export function Candles({
     a.lines = levels.map((l) =>
       series.createPriceLine({
         price: l.price,
-        color: (colors as any)[l.color] ?? colors.entry,
+        // One of the trade's own colours by name, or a colour given outright.
+        color: (colors as any)[l.color] ?? (/^(#|rgb|hsl)/.test(l.color) ? l.color : colors.entry),
         lineWidth: 1,
         // A level kept for context rather than one in force — the stop a
         // trade started with, once it has been moved. Dotted and unlabelled
@@ -1758,6 +1932,12 @@ export function Candles({
     if (shape !== a.shape) {
       a.shape = shape;
       a.chart.timeScale().fitContent();
+      // A trade's chart opens on the trade: from a few bars before it began to now.
+      const from = startAtRef.current;
+      if (from != null) {
+        const i = candles.findIndex((k) => k.t >= from);
+        if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 });
+      }
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills]);
 
@@ -1936,6 +2116,15 @@ export function Candles({
         onClick={(e) => {
           // A click on a coach's level (or inside its zone) says what it is; a level being dragged or a drawing tool keeps the click.
           const a = api.current;
+          const picking = onPickRef.current;
+          if (picking && a && hostRef.current && !drawingsRef.current?.tool()) {
+            // A price being placed: the click's own time and price.
+            const py = yOf(e);
+            const at = a.chart.timeScale().coordinateToTime(e.clientX - hostRef.current.getBoundingClientRect().left);
+            const price = py == null ? null : priceAt(py);
+            if (typeof at === "number" && price != null) picking(at, price);
+            return;
+          }
           const list = contextRef.current;
           if (!onContextPick || !a || !list?.length || drawingsRef.current?.tool()) return;
           const y = yOf(e);
