@@ -6,14 +6,14 @@
  */
 import { scopedKey } from "@/lib/scoped-storage";
 
-export type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean };
+export type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean; liqest: boolean };
 export const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 export const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, oi: v.oi !== false, cvd: v.cvd !== false, liqmap: v.liqmap !== false };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, oi: v.oi !== false, cvd: v.cvd !== false, liqmap: v.liqmap !== false, liqest: v.liqest !== false };
   } catch {
-    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: true, cvd: true, liqmap: true };
+    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: true, cvd: true, liqmap: true, liqest: true };
   }
 };
 export const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");

@@ -70,6 +70,44 @@ async function liqLevelsFor(coins: string[]): Promise<{ levels: LiqLevel[]; at: 
   };
 }
 
+/**
+ * A coin's fine liquidation maps, kept here and topped up with only the
+ * newer runs: they change once an hour, every open chart asks once a minute,
+ * and each byte read from the database counts against the host's allowance.
+ */
+const LIQ_DAYS = 14;
+const liqKept = new Map<string, { checked: number; reads: { at: number; cells: [number, number][]; accounts: number }[] }>();
+async function liqHistoryFor(coins: string[]): Promise<{ at: number; cells: [number, number][]; accounts: number }[]> {
+  const key = coins.join("|");
+  const now = Date.now();
+  const hit = liqKept.get(key);
+  if (hit && now - hit.checked < 5 * 60_000) return hit.reads;
+  const floor = now - LIQ_DAYS * 24 * HOUR;
+  const have = (hit?.reads ?? []).filter((r) => r.at >= floor);
+  const since = new Date(have.length ? have[have.length - 1].at : floor).toISOString();
+  let fresh: { at: number; cells: [number, number][]; accounts: number }[] = [];
+  for (const c of coins) {
+    const rows = await screenerStore.liqHistory(c, since).catch(() => []);
+    if (!rows.length) continue;
+    fresh = rows.map((r) => {
+      let cells: [number, number][] = [];
+      try {
+        const j = JSON.parse(r.body);
+        if (Array.isArray(j)) cells = j.filter((x) => Array.isArray(x) && x.length === 2 && Number.isFinite(x[0]) && Number.isFinite(x[1]));
+      } catch {
+        /* a broken row is an empty read */
+      }
+      return { at: Date.parse(r.at), cells, accounts: r.accounts };
+    });
+    break;
+  }
+  const reads = [...have, ...fresh];
+  // Two weeks of one coin is a few megabytes here: only the last few coins looked at are kept.
+  if (liqKept.size >= 12 && !liqKept.has(key)) liqKept.clear();
+  liqKept.set(key, { checked: now, reads });
+  return reads;
+}
+
 export function registerTerminalFlowRoutes(app: Express): void {
   app.get("/api/terminal/flow", async (req: Request, res: Response) => {
     try {
@@ -119,6 +157,11 @@ export function registerTerminalFlowRoutes(app: Express): void {
       const liq = await liqLevelsFor(coins);
       out.liqLevels = liq.levels;
       out.liqAt = liq.at;
+      const hist = await liqHistoryFor(coins);
+      // Only as far back as the chart's 500 bars reach (and the read standing at its left edge).
+      const back = now - 500 * (PERIOD_MS[interval] ?? (interval === "1m" ? 60_000 : interval === "3m" ? 180_000 : interval === "1w" ? 7 * 24 * HOUR : HOUR)) - HOUR;
+      out.liqHistory = hist.filter((r) => r.at >= back).map(({ at, cells }) => ({ at, cells }));
+      out.liqAccounts = hist.length ? hist[hist.length - 1].accounts : 0;
       res.json(out);
     } catch (err: any) {
       res.status(502).json({ message: String(err?.message ?? err) });

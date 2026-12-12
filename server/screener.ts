@@ -81,6 +81,8 @@ const DAILY_DAYS = 640;
 const KEEP_DAYS = 60;
 /** Runs are a table each; only the latest is read, so a week is plenty. */
 const RUNS_KEEP_DAYS = 7;
+/** The fine liquidation maps behind the Terminal's heatmap: two weeks of hourly reads. */
+const LIQ_KEEP_DAYS = 14;
 export const COOLDOWN_MS = 5 * 60_000;
 const WEIGHT_PER_MIN = Number(process.env.SCREENER_WEIGHT_PER_MIN ?? "900");
 const RETRY_AFTER_429_MS = Number(process.env.SCREENER_RETRY_MS ?? "60000");
@@ -693,7 +695,12 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     const flowPass = await readBinanceFlow(readable, (done, total) => (status.progress = { done, total }), marksNow).catch((err) => ({ status: { source: "none", account: null, outdated: false, coins: 0, failed: 0, error: String(err?.message ?? err) } as FlowStatus, byCoin: new Map() }));
     status.phase = "Liquidation map";
     status.progress = { done: 0, total: 0 };
-    const liqPass = await readLiqMap(readable, (done, total) => (status.progress = { done, total }), midsNow).catch((err) => ({ status: { accounts: 0, failed: 0, error: String(err?.message ?? err) } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>() }));
+    const liqPass = await readLiqMap(readable, (done, total) => (status.progress = { done, total }), midsNow).catch((err) => ({ status: { accounts: 0, failed: 0, error: String(err?.message ?? err) } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>(), fineByCoin: new Map() }));
+    // Kept per run for the Terminal's liquidation heatmap; a failure here never fails the run.
+    if (liqPass.fineByCoin.size)
+      await Promise.resolve()
+        .then(() => screenerStore.saveLiqHistory(at, liqPass.status.accounts, Array.from(liqPass.fineByCoin, ([coin, f]) => ({ coin, mark: f.mark, cells: f.cells }))))
+        .catch((err) => console.warn("[screener] liquidation history:", err?.message ?? err));
     // Where the largest accounts stood a day ago, from that day's run: the change is the reading.
     const topWas = liqPass.topByCoin.size ? await topAccountsNear(new Date(t0 - DAY_MS).toISOString(), new Date(t0 - DAY_MS - 12 * HOUR_MS).toISOString()) : new Map<string, number>();
     for (const r of rows) {
@@ -728,6 +735,9 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     // What this run flagged, written down for the track record: a failure here costs the record a run, never the run.
     await logFlags(at, t0, flagged).catch((err) => console.error(`[screener] flag log: ${String(err?.message ?? err).slice(0, 160)}`));
     await screenerStore.prune(new Date(t0 - KEEP_DAYS * DAY_MS).toISOString(), new Date(t0 - RUNS_KEEP_DAYS * DAY_MS).toISOString()).catch(() => {});
+    await Promise.resolve()
+      .then(() => screenerStore.pruneLiqHistory(new Date(t0 - LIQ_KEEP_DAYS * DAY_MS).toISOString()))
+      .catch(() => {});
     console.log(`[screener] ${flagged.length} coins in ${(tookMs / 1000).toFixed(1)}s, ${fullReads} full reads, ${errors} could not be read, ${ctxs.length} perps listed`);
     latest = { id, at, barsTo, tookMs, errors, universe: flagged.length, fullReads, breadth, btc: btcMove, flowStatus: flowPass.status, liqStatus: liqPass.status, spotStatus: spotPass.status, anomalies, settings, rows: flagged };
     notifyAll("screener");

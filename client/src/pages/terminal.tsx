@@ -314,12 +314,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   // Market flow: OI, funding and the liquidation map from the server; Binance's liquidations live from its stream.
-  const flowOn = (ind.oi || ind.cvd || ind.liqmap) && feed !== "sheet";
+  const flowOn = (ind.oi || ind.cvd || ind.liqmap || ind.liqest) && feed !== "sheet";
   const flowQ = useTerminalFlow(flowOn ? charted : null, interval, feed);
   const liveLiqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
   const flow = useMemo(
-    () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap } : null),
-    [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, feed],
+    () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null),
+    [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, ind.liqest, feed],
   );
   const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0);
   const daily = useMemo(() => {
@@ -733,9 +733,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ["vp", "VP", "Volume profile of what is on screen"],
                     ["lvl", "Daily", "Daily levels: opens and yesterday's value area"],
                     ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
-                    ["oi", "OI", "Open interest; the bars under it say who opened or closed (inferred from the aggressive side)"],
+                    ["oi", "OI", "Open interest; the bars under it say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way (crowded)"],
                     ["cvd", "CVD", "Cumulative volume delta (Binance only) with liquidations as they happen, from when the chart opened"],
-                    ["liqmap", "Liq map", "Where Hyperliquid's largest accounts would be liquidated (hourly)"],
+                    ["liqmap", "Liq map", "Real: where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
+                    ["liqest", "Liq est.", "Estimate: where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button

@@ -51,10 +51,10 @@ function useChartSetup(charted: string | null, tf: Tf, feed: Feed) {
   const h4On = ind.ma && ["5m", "15m", "1h"].includes(tf);
   const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
-  const flowOn = (ind.oi || ind.cvd || ind.liqmap) && feed !== "sheet";
+  const flowOn = (ind.oi || ind.cvd || ind.liqmap || ind.liqest) && feed !== "sheet";
   const flowQ = useTerminalFlow(flowOn ? charted : null, tf, feed);
   const liqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
-  const flow = useMemo(() => (flowOn ? { data: flowQ.data ?? null, liqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap } : null), [flowOn, flowQ.data, liqs, ind, feed]);
+  const flow = useMemo(() => (flowOn ? { data: flowQ.data ?? null, liqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null), [flowOn, flowQ.data, liqs, ind, feed]);
   return {
     tall: 110 * ((flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0)),
     props: { band: ind.band, bandMarkSize: look.markSize, labelAll: look.labelAll, squeeze: ind.squeeze, volume: ind.vol, structure, profile: ind.vp, vwap: ind.vwap, flow },

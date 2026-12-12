@@ -23,6 +23,7 @@ import { publicRelayFor, relayPublic } from "./relay";
 import { spotGet } from "./binance";
 import { accounts as accountStore } from "./storage";
 import { parseClearinghouseState } from "@shared/hyperliquid";
+import { liqFineOf, type FineLiq } from "@shared/liq-heatmap";
 import {
   binanceSymbolFor,
   flowReadings,
@@ -47,7 +48,7 @@ import {
 const FLOW_PER_MIN = Number(process.env.FLOW_PER_MIN ?? "150");
 /** Spot klines cost 2 of the 6000 weight a minute the spot API allows per IP: 240 a minute is a twelfth of it. */
 const SPOT_PER_MIN = Number(process.env.SPOT_FLOW_PER_MIN ?? "240");
-const LIQ_ACCOUNTS = Number(process.env.LIQ_ACCOUNTS ?? "300");
+const LIQ_ACCOUNTS = Number(process.env.LIQ_ACCOUNTS ?? "800");
 const LIQ_PER_MIN = Number(process.env.LIQ_PER_MIN ?? "200");
 const LIQ_GIVE_UP_AFTER = 12;
 const STATS_BASE = (process.env.HL_STATS_BASE || "https://stats-data.hyperliquid.xyz").replace(/\/+$/, "");
@@ -213,8 +214,9 @@ export async function readLiqMap(
   onProgress?: (done: number, total: number) => void,
   /** The mids as they are once the accounts are read: the bands are a percent wide, and the marks handed in are from the start of the run. */
   midsNow?: () => Promise<Map<string, number>>,
-): Promise<{ status: LiqStatus; byCoin: Map<string, LiqMap>; topByCoin: Map<string, TopAccounts> }> {
+): Promise<{ status: LiqStatus; byCoin: Map<string, LiqMap>; topByCoin: Map<string, TopAccounts>; fineByCoin: Map<string, { mark: number; cells: FineLiq }> }> {
   const byCoin = new Map<string, LiqMap>();
+  const fineByCoin = new Map<string, { mark: number; cells: FineLiq }>();
   const topByCoin = new Map<string, TopAccounts>();
   const status: LiqStatus = { accounts: 0, failed: 0, error: null };
   let addresses: string[] = [];
@@ -231,7 +233,7 @@ export async function readLiqMap(
     }
   } catch (err: any) {
     status.error = String(err?.message ?? err).slice(0, 200);
-    return { status, byCoin, topByCoin };
+    return { status, byCoin, topByCoin, fineByCoin };
   }
   const wanted = new Map(coins.filter((c) => c.mark != null && c.mark > 0).map((c) => [c.coin, c.mark!]));
   const positions = new Map<string, { szi: number; liquidationPx: number | null }[]>();
@@ -268,6 +270,9 @@ export async function readLiqMap(
     byCoin.set(coin, liqMapOf(mark, list, holders.get(coin)?.size ?? 0));
     // The same positions, summed by side: what the largest accounts hold in the coin, net.
     topByCoin.set(coin, topAccountsOf(mark, list));
+    // The same positions at a quarter of a percent, kept per run for the Terminal's heatmap.
+    const cells = liqFineOf(mark, list);
+    if (cells.length) fineByCoin.set(coin, { mark, cells });
   }
-  return { status, byCoin, topByCoin };
+  return { status, byCoin, topByCoin, fineByCoin };
 }
