@@ -207,11 +207,13 @@ export function MarketRead({
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  const m5 = useTerminalCandles(symbol, "5m", feed).data?.candles;
-  const m15 = useTerminalCandles(symbol, "15m", feed).data?.candles;
-  const h1 = useTerminalCandles(symbol, "1h", feed).data?.candles;
-  const h4 = useTerminalCandles(symbol, "4h", feed).data?.candles;
-  const d1 = useTerminalCandles(symbol, "1d", feed).data?.candles;
+  // Read once a minute, the slow ones less: the scores move with closed bars, and the chart's own timeframe
+  // keeps its faster feed, which these share.
+  const m5 = useTerminalCandles(symbol, "5m", feed, 60_000).data?.candles;
+  const m15 = useTerminalCandles(symbol, "15m", feed, 60_000).data?.candles;
+  const h1 = useTerminalCandles(symbol, "1h", feed, 60_000).data?.candles;
+  const h4 = useTerminalCandles(symbol, "4h", feed, 120_000).data?.candles;
+  const d1 = useTerminalCandles(symbol, "1d", feed, 120_000).data?.candles;
   const r5 = useMemo(() => (m5 ? readTimeframe(m5) : null), [m5]);
   const r15 = useMemo(() => (m15 ? readTimeframe(m15) : null), [m15]);
   const r1 = useMemo(() => (h1 ? readTimeframe(h1) : null), [h1]);
@@ -434,12 +436,20 @@ export function MarketRead({
 }
 
 /** One market in the scan: its four readings and the three horizons, read every five minutes. */
-function ScanRow({ name, symbol, feed, on, onOpen }: { name: string; symbol: string; feed: Feed; on: boolean; onOpen: () => void }) {
+function ScanRow({ name, symbol, feed, on, onOpen, index }: { name: string; symbol: string; feed: Feed; on: boolean; onOpen: () => void; index: number }) {
   const every = 300_000;
-  const m15 = useTerminalCandles(symbol, "15m", feed, every).data?.candles;
-  const h1 = useTerminalCandles(symbol, "1h", feed, every).data?.candles;
-  const h4 = useTerminalCandles(symbol, "4h", feed, every).data?.candles;
-  const d1 = useTerminalCandles(symbol, "1d", feed, every).data?.candles;
+  // One row after another, not all at once: fourteen markets on four timeframes would be 56 reads in one go.
+  const [go, setGo] = useState(index === 0);
+  useEffect(() => {
+    if (go) return;
+    const t = setTimeout(() => setGo(true), index * 350);
+    return () => clearTimeout(t);
+  }, [go, index]);
+  const sym = go ? symbol : null;
+  const m15 = useTerminalCandles(sym, "15m", feed, every).data?.candles;
+  const h1 = useTerminalCandles(sym, "1h", feed, every).data?.candles;
+  const h4 = useTerminalCandles(sym, "4h", feed, every).data?.candles;
+  const d1 = useTerminalCandles(sym, "1d", feed, every).data?.candles;
   const reads = useMemo(() => [m15, h1, h4, d1].map((b) => (b ? readTimeframe(b) : null)), [m15, h1, h4, d1]);
   const hz = horizons(reads[0], reads[1], reads[2], reads[3]);
   return (
@@ -477,8 +487,8 @@ export function MarketScan({ markets, current, onOpen }: { markets: { name: stri
         </tr>
       </thead>
       <tbody style={{ background: mix(PANEL, 1) }}>
-        {markets.map((m) => (
-          <ScanRow key={m.name} {...m} on={m.symbol === current} onOpen={() => onOpen(m.name)} />
+        {markets.map((m, i) => (
+          <ScanRow key={m.name} {...m} index={i} on={m.symbol === current} onOpen={() => onOpen(m.name)} />
         ))}
       </tbody>
     </table>

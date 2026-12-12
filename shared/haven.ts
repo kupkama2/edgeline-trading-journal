@@ -10,23 +10,12 @@
  * Left out: the Pine's second way in ("trend lost and the 100 crossed"),
  * which hangs on the lower timeframe's EMA200.
  */
-import { ema, type Bar } from "./indicators";
+import { ema, sma, type Bar } from "./indicators";
 
 const SPREAD = 3; // the three averages within this many typical candles
 const FLAT_BARS = 20;
 const FLAT = 1.5; // each average moved less than this many typical candles over FLAT_BARS
 const BACK_IN = 3; // a close outside that is back inside within this many candles is a fake break
-
-function sma(values: number[], len: number): number[] {
-  const out = new Array<number>(values.length).fill(NaN);
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= len) sum -= values[i - len];
-    if (i >= len - 1) out[i] = sum / len;
-  }
-  return out;
-}
 
 export interface CompressionMark {
   t: number;
