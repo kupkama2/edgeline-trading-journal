@@ -57,6 +57,8 @@ export interface TfRead {
   agree: number;
   /** The small marks under a tile, as on TradingView. */
   marks: string;
+  /** The prices the reading rests on, so they can be drawn: the three averages, the last swing high and low, the 50-bar range. */
+  track: { e13: number; e25: number; e32: number; swingHigh: number | null; swingLow: number | null; rangeHigh: number; rangeLow: number };
 }
 
 /** Fewer bars than this and the averages have not settled: no reading. */
@@ -196,7 +198,7 @@ export function readTimeframe(bars: Bar[]): TfRead | null {
     (width > 1.5 ? "✕" : width < 0.35 ? "◇" : "") +
     (dv === 1 ? "⤴" : dv === -1 ? "⤵" : "") +
     (reg === -1 && rpos > 0.8 ? "⊤" : reg === -1 && rpos < 0.2 ? "⊥" : "");
-  return { score: score[i], reg, adx: adx[i], rsi: rsi[i], st, width, rpos, dv, dScore, agree: nUp >= nDn ? nUp : -nDn, marks };
+  return { score: score[i], reg, adx: adx[i], rsi: rsi[i], st, width, rpos, dv, dScore, agree: nUp >= nDn ? nUp : -nDn, marks, track: { e13: e13[i], e25: e25[i], e32: e32[i], swingHigh: Number.isNaN(lastH) ? null : lastH, swingLow: Number.isNaN(lastL) ? null : lastL, rangeHigh: hi, rangeLow: lo } };
 }
 
 /** The arrow for a score, as on the TradingView tiles. */
@@ -235,4 +237,22 @@ export function horizons(m15: TfRead | null, h1: TfRead | null, h4: TfRead | nul
                 ? "all down"
                 : "mixed";
   return { scalp, intraday, swing, turn };
+}
+
+/** Day bars folded into weeks that start on Monday (UTC), the last one still forming: for the 1W tile, which no feed serves. */
+export function weeklyBars(daily: Bar[]): Bar[] {
+  const WEEK = 7 * 86_400_000;
+  // 1 Jan 1970 was a Thursday: the Monday of that week is three days earlier.
+  const monday = (t: number) => Math.floor((t + 3 * 86_400_000) / WEEK) * WEEK - 3 * 86_400_000;
+  const out: Bar[] = [];
+  for (const k of daily) {
+    const t = monday(k.t);
+    const w = out[out.length - 1];
+    if (w && w.t === t) {
+      w.h = Math.max(w.h, k.h);
+      w.l = Math.min(w.l, k.l);
+      w.c = k.c;
+    } else out.push({ t, o: k.o, h: k.h, l: k.l, c: k.c });
+  }
+  return out;
 }

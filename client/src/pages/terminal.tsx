@@ -347,12 +347,14 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   }, [days, ind.atr, interval, last]);
   // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
   const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
+  // What a Market Read row rests on, drawn while the mouse is on that row.
+  const [track, setTrack] = useState<ContextLevel[]>([]);
   const behind = useMemo<ContextLevel[]>(() => {
-    if (!atr) return coach.levels;
+    if (!atr) return [...coach.levels, ...track];
     const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
-    return [...coach.levels, line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo)];
+    return [...coach.levels, line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo), ...track];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig]);
+  }, [coach.levels, atrSig, track]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -748,8 +750,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </p>
               )}
             </div>
-            {ind.read && <MarketRead symbol={charted} feed={feed} />}
-            <div className="min-w-0 overflow-hidden p-1.5">
+            <div className="relative min-w-0 overflow-hidden p-1.5">
+              {ind.read && candles.length > 0 && (
+                <div className="pointer-events-none absolute right-[84px] top-3 z-10">
+                  <MarketRead symbol={charted} feed={feed} interval={interval} onInterval={setInterval_} onTrack={setTrack} />
+                </div>
+              )}
               {candles.length === 0 ? (
                 <p className="py-24 text-center text-[12px] text-muted-foreground" data-testid="text-terminal-no-candles">
                   {candlesQ.isLoading ? "Loading the tape…" : charted ? "No candles." : "Pick a perpetual."}

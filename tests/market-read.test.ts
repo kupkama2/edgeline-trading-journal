@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bandSignals, type Bar } from "../shared/indicators";
-import { horizons, readArrow, readTimeframe, READ_MIN_BARS } from "../shared/market-read";
+import { horizons, readArrow, readTimeframe, READ_MIN_BARS, weeklyBars } from "../shared/market-read";
 
 /** Bars along a path of closes, each with a small wick either side. */
 const along = (closes: number[], wick = 0.3): Bar[] =>
@@ -23,6 +23,10 @@ describe("readTimeframe", () => {
     expect(r.st).toBe(1);
     expect(r.rsi).toBeGreaterThan(60);
     expect(r.agree).toBeGreaterThanOrEqual(4);
+    // What it rests on can be drawn: averages stacked up under price, swings inside the 50-bar range.
+    expect(r.track.e13).toBeGreaterThan(r.track.e32);
+    expect(r.track.swingHigh!).toBeLessThanOrEqual(r.track.rangeHigh);
+    expect(r.track.swingLow!).toBeLessThan(r.track.swingHigh!);
   });
 
   it("mirrors a steady fall", () => {
@@ -98,5 +102,17 @@ describe("bandSignals", () => {
     bars.push({ t: n * 60_000, o: 219, h: 219.3, l: 205, c: 206 }, { t: (n + 1) * 60_000, o: 206, h: 222, l: 205.7, c: 221 });
     const marks = bandSignals(bars).filter((m) => m.t >= n * 60_000);
     expect(marks.map((m) => m.kind)).toEqual(["touch", "held"]);
+  });
+});
+
+describe("weeklyBars", () => {
+  it("folds days into Monday weeks", () => {
+    const DAY = 86_400_000;
+    const mon = Date.UTC(2026, 11, 7); // a Monday
+    const days: Bar[] = Array.from({ length: 10 }, (_, i) => ({ t: mon - 2 * DAY + i * DAY, o: 10 + i, h: 20 + i, l: 5 + i, c: 11 + i }));
+    const w = weeklyBars(days);
+    expect(w.map((k) => k.t)).toEqual([mon - 7 * DAY, mon, mon + 7 * DAY]);
+    // The middle week is days 2 to 8: opens at the first, closes at the last, widest high and low.
+    expect(w[1]).toEqual({ t: mon, o: 12, h: 28, l: 7, c: 19 });
   });
 });
