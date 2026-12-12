@@ -38,7 +38,7 @@ import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
 import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
-import { sessionVwap, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
+import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
 const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
@@ -1197,6 +1197,8 @@ export function Candles({
   onPick,
   startAt,
   vwap,
+  vwapFrom = "day",
+  snapRef,
   flow,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
@@ -1232,7 +1234,7 @@ export function Candles({
   /** Lines and zones behind the trade's own: the coaches' levels. Never dragged, and never part of the vertical range. */
   context?: ContextLevel[];
   /** Coach trades on this market: an arrow at the bar each was opened in. */
-  contextMarks?: { at: number; price: number; long: boolean; text: string; color: string }[];
+  contextMarks?: { at: number; price: number; long: boolean; text: string; color: string; pick?: ContextLevel }[];
   /** A click on one of the context levels (or inside one of its zones). */
   onContextPick?: (l: ContextLevel) => void;
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
@@ -1264,6 +1266,10 @@ export function Candles({
   startAt?: number | null;
   /** The session VWAP (UTC day), dotted blue as on his TradingView; below the daily chart only. */
   vwap?: boolean;
+  /** Where the VWAP starts again: each UTC day (the default), each week from Monday, or each month. */
+  vwapFrom?: VwapFrom;
+  /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
+  snapRef?: { current: null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null }) };
   /**
    * Market flow in panes under the price: open interest with its change by
    * who opened or closed, and CVD with live liquidations; the liquidation map
@@ -1359,6 +1365,21 @@ export function Candles({
   const drawings = useChartDrawings(api.current, epoch, drawingsKey, () => bars());
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
+  if (snapRef)
+    snapRef.current = () => {
+      const a = api.current;
+      const range = a?.chart.timeScale().getVisibleRange();
+      return {
+        canvas: a ? a.chart.takeScreenshot() : null,
+        drawings: (drawingsRef.current?.drawings() ?? []).map((d: any) => ({
+          kind: String(d.kind),
+          points: (d.points ?? []).map((p: any) => ({ time: Number(p.time), price: Number(p.price) })),
+          ...(typeof d.style?.text === "string" && d.style.text ? { text: d.style.text } : {}),
+        })),
+        from: range ? Number(range.from) : null,
+        to: range ? Number(range.to) : null,
+      };
+    };
   /*
    * Where the entry line is, in pixels, for the buttons that sit on it. The
    * engine has no event for "the price scale moved", so this is polled —
@@ -1816,7 +1837,7 @@ export function Candles({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positionKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
 
-  /* The session VWAP: one dotted blue line, starting again at each UTC day. */
+  /* The VWAP: one dotted blue line, starting again at each UTC day, week or month. */
   const vwapOn = useRef(vwap);
   vwapOn.current = vwap;
   const vwapSeries = useRef<ISeriesApi<"Line"> | null>(null);
@@ -1824,8 +1845,8 @@ export function Candles({
   const drawVwap = () => {
     const s = vwapSeries.current;
     if (!s) return;
-    const drawn = vwapOn.current && barMsOf(interval) < 86_400_000 ? bars() : [];
-    const v = sessionVwap(drawn);
+    const drawn = vwapOn.current && barMsOf(interval) <= VWAP_MAX_BAR[vwapFrom] ? bars() : [];
+    const v = sessionVwap(drawn, vwapFrom);
     vwapPoints.current = new Map(drawn.map((k, i) => [k.t / 1000, v[i]]));
     s.setData(drawn.map((k, i) => ({ time: (k.t / 1000) as UTCTimestamp, value: v[i] })));
   };
@@ -1846,7 +1867,7 @@ export function Candles({
   }, [epoch]);
   useEffect(() => {
     drawVwap();
-  }, [vwap, candles, visibleUntil, epoch, interval]);
+  }, [vwap, vwapFrom, candles, visibleUntil, epoch, interval]);
 
   /*
    * Market flow. Open interest gets a pane of its own: the line, and under it
@@ -2226,6 +2247,8 @@ export function Candles({
    */
   const contextRef = useRef(context);
   contextRef.current = context;
+  const marksRef = useRef(contextMarks);
+  marksRef.current = contextMarks;
   useEffect(() => {
     const a = api.current;
     if (!a) return;
@@ -2798,10 +2821,31 @@ export function Candles({
             if (typeof at === "number" && price != null) picking(at, price);
             return;
           }
-          const list = contextRef.current;
-          if (!onContextPick || !a || !list?.length || drawingsRef.current?.tool()) return;
+          const list = contextRef.current ?? [];
+          if (!onContextPick || !a || drawingsRef.current?.tool()) return;
           const y = yOf(e);
           if (y == null || grabAt(y) != null) return;
+          // A coach's entry mark first: the arrow sits on its candle, so the click has to be near it both ways.
+          const host = hostRef.current;
+          if (host) {
+            const x = e.clientX - host.getBoundingClientRect().left;
+            let near: ContextLevel | null = null;
+            let nd = 14;
+            for (const m of marksRef.current ?? []) {
+              if (!m.pick) continue;
+              const k = m.at > (candles[0]?.t ?? Infinity) ? candles.find((c) => c.t >= m.at) : undefined;
+              const mx = k ? a.chart.timeScale().timeToCoordinate((k.t / 1000) as Time) : null;
+              const my = a.series.priceToCoordinate(m.price);
+              if (mx == null || my == null) continue;
+              const d = Math.hypot(mx - x, my - y);
+              if (d < nd) {
+                nd = d;
+                near = m.pick;
+              }
+            }
+            if (near) return onContextPick(near);
+          }
+          if (!list.length) return;
           let best: ContextLevel | null = null;
           let bd = 7;
           for (const l of list) {

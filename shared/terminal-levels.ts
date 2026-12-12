@@ -36,7 +36,21 @@ export interface ContextLevel {
   box: boolean;
   src: string;
   /** What the level is, for the reader who clicks it: its full name, the coach's words on it, and when he gave it. */
-  about?: { label: string; note: string; idea: string; date: string; at: string | null; instrument: string };
+  about?: {
+    label: string;
+    note: string;
+    idea: string;
+    date: string;
+    at: string | null;
+    instrument: string;
+    /** Read off the coach's own chart (a box he drew), not written. */
+    fromChart?: boolean;
+    /** A price worked out, not given by the coach. */
+    inferred?: boolean;
+    /** The coach's plan on this market that day, and where it was posted. */
+    lead?: string;
+    link?: string | null;
+  };
 }
 
 /** What one coach said on the charted market: read beside the chart, and opened by a click on one of his levels. */
@@ -126,6 +140,7 @@ export function terminalLevels(ctx: CallCtx, inst: string | string[], off: Reado
   const levels = shown.map((l, i): ContextLevel => {
     const box = isBox(l);
     const scalp = l.horizon === "scalp";
+    const row = rows.find((r) => r.src === l.src && r.levels.some((x) => x.price === l.price && x.label === l.label));
     return {
       price: l.price as number,
       priceHigh: isZone(l) ? (l.priceHigh as number) : null,
@@ -145,7 +160,11 @@ export function terminalLevels(ctx: CallCtx, inst: string | string[], off: Reado
         idea: typeof l.idea === "string" ? l.idea : "",
         date: l.lvDate,
         at: l.lvAt ?? null,
-        instrument: rows.find((r) => r.src === l.src && r.levels.some((x) => x.price === l.price && x.label === l.label))?.it.instrument ?? "",
+        instrument: row?.it.instrument ?? "",
+        fromChart: l.chartBox === true,
+        inferred: l.inferred === true || l.confidence === "check",
+        lead: typeof row?.it.lead === "string" ? row.it.lead : "",
+        link: typeof row?.call.link === "string" && row.call.link ? row.call.link : null,
       },
     };
   });

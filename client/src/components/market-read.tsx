@@ -467,7 +467,19 @@ export function MarketRead({
 }
 
 /** One market in the scan: its four readings and the three horizons, read every five minutes. */
-function ScanRow({ name, symbol, feed, on, onOpen, index }: { name: string; symbol: string; feed: Feed; on: boolean; onOpen: () => void; index: number }) {
+/** One timeframe's reading in a line, for the strip under the scan. */
+export function readLine(name: string, tf: string, r: TfRead | null): string {
+  if (!r) return `${name} ${tf} · not enough candles yet`;
+  const st = r.st === 1 ? "structure up" : r.st === -1 ? "structure down" : "no break";
+  const dv = r.dv === 1 ? " · bull div" : r.dv === -1 ? " · bear div" : "";
+  return `${name} ${tf} · ${kind(r)} ${signed(r.score)} (${r.dScore >= 0 ? "+" : "−"}${Math.abs(Math.round(r.dScore))} in 10) · ADX ${Math.round(r.adx)} · RSI ${Math.round(r.rsi)} · ${st} · ${Math.round(r.rpos * 100)}% of range${dv}${r.marks ? ` · ${r.marks}` : ""}`;
+}
+
+const SCAN_TF = ["15m", "1h", "4h", "1d"] as const;
+/** Scalp, intraday and swing open the chart they lean on most. */
+const HORIZON_TF = ["15m", "1h", "4h"] as const;
+
+function ScanRow({ name, symbol, feed, on, onOpen, onDetail, index }: { name: string; symbol: string; feed: Feed; on: boolean; onOpen: (tf?: ReadInterval) => void; onDetail: (s: string | null) => void; index: number }) {
   const every = 300_000;
   // One row after another, not all at once: fourteen markets on four timeframes would be 56 reads in one go.
   const [go, setGo] = useState(index === 0);
@@ -483,19 +495,38 @@ function ScanRow({ name, symbol, feed, on, onOpen, index }: { name: string; symb
   const d1 = useTerminalCandles(sym, "1d", feed, every).data?.candles;
   const reads = useMemo(() => [m15, h1, h4, d1].map((b) => (b ? readTimeframe(b) : null)), [m15, h1, h4, d1]);
   const hz = horizons(reads[0], reads[1], reads[2], reads[3]);
+  const open = (tf?: ReadInterval) => (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+    onOpen(tf);
+  };
   return (
-    <tr onClick={onOpen} className={`cursor-pointer hover:brightness-125 ${on ? "outline outline-1 outline-offset-[-1px] outline-[#F2F3F5]/60" : ""}`} data-testid={`market-scan-${name}`}>
-      <td className="px-2 text-left font-semibold">{name}</td>
+    <tr onClick={open()} onMouseLeave={() => onDetail(null)} className={`cursor-pointer ${on ? "outline outline-1 outline-offset-[-1px] outline-[#F2F3F5]/60" : ""}`} data-testid={`market-scan-${name}`}>
+      <td className="px-2 text-left font-semibold hover:brightness-125" onMouseEnter={() => onDetail(reads.map((r, i) => readLine(name, SCAN_TF[i], r)).join("\n"))}>
+        {name}
+      </td>
       {reads.map((r, i) => {
         const ranging = r?.reg === -1;
         return (
-          <td key={i} className="px-2 text-center" style={{ background: !r || ranging ? mix(NEUTRAL, 0.9) : fill(r.score) }} title={r ? `${kind(r)}${r.marks ? ` ${r.marks}` : ""}` : "Not enough candles yet"}>
+          <td
+            key={i}
+            onClick={open(SCAN_TF[i])}
+            onMouseEnter={() => onDetail(readLine(name, SCAN_TF[i], r))}
+            className="px-2 text-center hover:brightness-150"
+            style={{ background: !r || ranging ? mix(NEUTRAL, 0.9) : fill(r.score) }}
+            data-testid={`market-scan-${name}-${SCAN_TF[i]}`}
+          >
             {r ? `${ranging ? "↔" : readArrow(r.score)} ${signed(r.score)}` : "·"}
           </td>
         );
       })}
       {[hz?.scalp, hz?.intraday, hz?.swing].map((s, i) => (
-        <td key={`h${i}`} className="px-2 text-center" style={{ background: s == null ? undefined : fill(s) }} title={s == null ? undefined : signed(s)}>
+        <td
+          key={`h${i}`}
+          onClick={open(HORIZON_TF[i])}
+          onMouseEnter={() => onDetail(s == null ? null : `${name} ${["scalp", "intraday", "swing"][i]} ${signed(s)} · ${["15m and 1h", "1h and 4h", "4h and 1D"][i]}${hz && hz.turn !== "mixed" ? ` · ${hz.turn}` : ""}`)}
+          className="px-2 text-center hover:brightness-150"
+          style={{ background: s == null ? undefined : fill(s) }}
+        >
           {s == null ? "·" : side(s)}
         </td>
       ))}
@@ -504,24 +535,30 @@ function ScanRow({ name, symbol, feed, on, onOpen, index }: { name: string; symb
   );
 }
 
-/** Market Read across the Call Sheet's markets, one line each: where the timeframes agree. A click opens that chart. */
-export function MarketScan({ markets, current, onOpen }: { markets: { name: string; symbol: string; feed: Feed }[]; current: string | null; onOpen: (name: string) => void }) {
+/** Market Read across the Call Sheet's markets, one line each: where the timeframes agree. A click opens that chart, on the timeframe clicked; the reading under the mouse is spelled out below. */
+export function MarketScan({ markets, current, onOpen }: { markets: { name: string; symbol: string; feed: Feed }[]; current: string | null; onOpen: (name: string, tf?: ReadInterval) => void }) {
+  const [detail, setDetail] = useState<string | null>(null);
   return (
-    <table className="border-separate border-spacing-px font-mono text-[11px] leading-[20px] text-[#F2F3F5]" style={{ background: "#0E1118" }} data-testid="market-scan">
-      <thead>
-        <tr className="text-[#8A8F9C]" style={{ background: mix(PANEL, 1) }}>
-          {["", "15m", "1h", "4h", "1D", "Scalp", "Intra", "Swing", ""].map((h, i) => (
-            <th key={i} className="px-2 font-normal">
-              {h}
-            </th>
+    <div style={{ background: "#0E1118" }}>
+      <table className="border-separate border-spacing-px font-mono text-[11px] leading-[20px] text-[#F2F3F5]" data-testid="market-scan">
+        <thead>
+          <tr className="text-[#8A8F9C]" style={{ background: mix(PANEL, 1) }}>
+            {["", "15m", "1h", "4h", "1D", "Scalp", "Intra", "Swing", ""].map((h, i) => (
+              <th key={i} className="px-2 font-normal">
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody style={{ background: mix(PANEL, 1) }}>
+          {markets.map((m, i) => (
+            <ScanRow key={m.name} {...m} index={i} on={m.symbol === current} onOpen={(tf) => onOpen(m.name, tf)} onDetail={setDetail} />
           ))}
-        </tr>
-      </thead>
-      <tbody style={{ background: mix(PANEL, 1) }}>
-        {markets.map((m, i) => (
-          <ScanRow key={m.name} {...m} index={i} on={m.symbol === current} onOpen={() => onOpen(m.name)} />
-        ))}
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+      <div className="min-h-[60px] whitespace-pre-line px-2 py-1 font-mono text-[11px] leading-[16px] text-[#C5C8D0]" data-testid="market-scan-detail">
+        {detail ?? <span className="text-[#8A8F9C]">Hover a cell for its reading · click to open that timeframe</span>}
+      </div>
+    </div>
   );
 }

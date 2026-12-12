@@ -158,7 +158,31 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
         const opened = Date.parse(String(t.openedAt ?? `${t.date}T12:00:00Z`));
         const posted = typeof t.postedAt === "string" ? Date.parse(t.postedAt) : NaN;
         const late = Number.isFinite(posted) && posted - opened > 30 * 60_000;
-        return { at: opened, price: t.entry as number, long: t.side === "long", color: coachColor(ctx, t.source), text: `${coachShort(ctx, t.source)} ${t.side}${isInferred(t, "entry") ? " (entry inferred)" : late ? " (already open when posted)" : ""}` };
+        const inferred = isInferred(t, "entry");
+        // A click on the mark says what the coach wrote about the trade, as a level does.
+        const pick: ContextLevel = {
+          price: t.entry as number,
+          priceHigh: null,
+          title: "",
+          color: coachColor(ctx, t.source),
+          fade: 1,
+          dashed: inferred,
+          dotted: false,
+          zone: false,
+          box: false,
+          src: t.source,
+          about: {
+            label: `${t.side} entry${inferred ? " · inferred" : late ? " · open before posted" : ""}${typeof t.stop === "number" ? ` · stop ${t.stop.toLocaleString("en-US")}` : ""}${typeof t.target === "number" ? ` · target ${t.target.toLocaleString("en-US")}` : ""}`,
+            note: typeof t.note === "string" ? t.note : "",
+            idea: typeof t.headline === "string" ? t.headline : "",
+            date: String(t.date ?? ""),
+            at: typeof t.postedAt === "string" ? t.postedAt : typeof t.openedAt === "string" ? t.openedAt : null,
+            instrument: String(t.instrument ?? ""),
+            inferred,
+            link: typeof t.link === "string" && t.link ? t.link : null,
+          },
+        };
+        return { at: opened, price: t.entry as number, long: t.side === "long", color: coachColor(ctx, t.source), text: `${coachShort(ctx, t.source)} ${t.side}${inferred ? " (entry inferred)" : late ? " (already open when posted)" : ""}`, pick };
       })
       .filter((m) => Number.isFinite(m.at));
     // One coach alone: his running or waiting trade drawn too, entry, stop and target from where it was posted.

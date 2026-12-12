@@ -23,7 +23,7 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
-import { chatStore, calendarStore, storageFor } from "./storage";
+import { chatStore, calendarStore, callSheetStore, storageFor } from "./storage";
 import { aggregate, closedTrades, computeMetrics } from "@shared/metrics";
 import { parseTerminalRef, rAt } from "@shared/terminal";
 import { splitHlAsset } from "@shared/hyperliquid";
@@ -200,6 +200,55 @@ interface ChatTool<S extends z.ZodTypeAny> {
 }
 const tool = <S extends z.ZodTypeAny>(t: ChatTool<S>) => t;
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
+
+/* ------------------------------- the trading brain ------------------------------- */
+
+/**
+ * The owner's trading brain: his coaches' lessons, playbooks and topic pages as Markdown, copied into the
+ * Call Sheet's "brain" collection from his computer. One document per file: its path, title, coach, type,
+ * topics, instruments, timeframes, a summary and the text. "LLM_CONTEXT" holds the brain's own rules on
+ * which source to trust. Read whole and kept for ten minutes: it changes when he adds lessons.
+ */
+type BrainDoc = { id: string; path: string; title: string; coach: string; type: string; topics: string; instruments: string; timeframes: string; summary: string; text: string };
+let brainCache: { at: number; docs: BrainDoc[] } | null = null;
+async function brainDocs(): Promise<BrainDoc[]> {
+  if (brainCache && Date.now() - brainCache.at < 10 * 60_000) return brainCache.docs;
+  const str = (x: unknown) => (Array.isArray(x) ? x.join("; ") : typeof x === "string" ? x : "");
+  const docs = (await callSheetStore.list("brain")).flatMap((d): BrainDoc[] => {
+    try {
+      const b = JSON.parse(d.body) as Record<string, unknown>;
+      return [{ id: d.id, path: str(b.path), title: str(b.title) || d.id, coach: str(b.coach), type: str(b.type), topics: str(b.topics), instruments: str(b.instruments), timeframes: str(b.timeframes), summary: str(b.summary), text: str(b.text) }];
+    } catch {
+      return [];
+    }
+  });
+  brainCache = { at: Date.now(), docs };
+  return docs;
+}
+/** The owner alone: the brain is his. */
+async function isOwnerUser(userId: number): Promise<boolean> {
+  const { accounts } = await import("./storage");
+  return (await accounts.owner())?.id === userId;
+}
+/** Files by how many of the words they carry, the title, topics and summary counting most. */
+export function rankBrain(docs: BrainDoc[], query: string, coach?: string): BrainDoc[] {
+  const words = query.toLowerCase().split(/[^a-z0-9.]+/).filter((w) => w.length > 1);
+  const c = coach?.trim().toLowerCase();
+  return docs
+    .filter((d) => d.id !== "LLM_CONTEXT" && (!c || d.coach.toLowerCase().includes(c)))
+    .map((d) => {
+      const head = `${d.title} ${d.topics} ${d.instruments} ${d.timeframes} ${d.summary} ${d.coach}`.toLowerCase();
+      const body = d.text.toLowerCase();
+      let score = 0;
+      for (const w of words) score += (head.includes(w) ? 3 : 0) + (body.includes(w) ? 1 : 0);
+      if (d.type === "topic") score *= 1.3;
+      if (/playbook/i.test(d.path)) score *= 1.2;
+      return { d, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.d);
+}
 
 export const CHAT_TOOLS = [
   tool({
@@ -503,6 +552,40 @@ export const CHAT_TOOLS = [
     },
   }),
   tool({
+    name: "trading_brain_search",
+    description:
+      "The trader's own trading brain: what his coaches teach, from their lessons, playbooks and topic pages. Search it before judging a setup, to hold it to his coaches' rules (entries, stops, which levels they trade, what they avoid), and for any question on how a coach trades. Answers with the brain's rules on which source to trust and the files that match, each with its summary; read the ones you need with trading_brain_read. Name which coach says what, and where they disagree.",
+    schema: z.object({ query: z.string().min(2).max(200), coach: z.string().max(40).optional(), limit: z.number().int().min(1).max(20).optional() }),
+    input_schema: obj(
+      {
+        query: { type: "string", description: "Words to look for: the setup, the idea, the instrument, the timeframe, e.g. \"failed breakdown reclaim 15m stop\"." },
+        coach: { type: "string", description: "Only this coach's files: any part of his name." },
+        limit: { type: "integer", minimum: 1, maximum: 20, description: "How many files. Default 8." },
+      },
+      ["query"],
+    ),
+    run: async (userId, input) => {
+      if (!(await isOwnerUser(userId))) return { error: "The trading brain is the owner's." };
+      const docs = await brainDocs();
+      if (!docs.length) return { error: "The trading brain has not been copied into Edgeline yet." };
+      const rules = docs.find((d) => d.id === "LLM_CONTEXT")?.text.slice(0, 6000) ?? null;
+      const hits = rankBrain(docs, input.query, input.coach).slice(0, input.limit ?? 8);
+      return { rules, files: hits.map((d) => ({ id: d.id, title: d.title, coach: d.coach, type: d.type, topics: d.topics, summary: d.summary.slice(0, 600) })) };
+    },
+  }),
+  tool({
+    name: "trading_brain_read",
+    description: "One file of the trading brain in full, by the id trading_brain_search gave. A topic page first, then the coach's playbook, then the lesson notes they cite.",
+    schema: z.object({ id: z.string().min(1).max(200) }),
+    input_schema: obj({ id: { type: "string", description: "The file's id, from trading_brain_search." } }, ["id"]),
+    run: async (userId, input) => {
+      if (!(await isOwnerUser(userId))) return { error: "The trading brain is the owner's." };
+      const d = (await brainDocs()).find((x) => x.id === input.id);
+      if (!d) return { error: "No such file in the brain." };
+      return { id: d.id, title: d.title, coach: d.coach, type: d.type, path: d.path, text: d.text.slice(0, 40_000), cut: d.text.length > 40_000 };
+    },
+  }),
+  tool({
     name: "upcoming_events",
     description: "The US macro releases of high impact (CPI, NFP, FOMC, PPI…) and large earnings on the calendar in the next hours. Use it before suggesting a setup or when asked what is coming: a release inside a trade's horizon can run stops either way.",
     schema: z.object({ hours: z.number().int().min(1).max(168).optional() }),
@@ -599,6 +682,12 @@ Suggesting a setup:
 - Look at the trader's open positions first: do not propose doubling an exposure they already carry without saying so.
 - If nothing lines up, say so. No setup is a valid answer.
 
+The chart in front of them:
+- A message may come with what the trader is looking at on the Terminal: the market, the timeframe, the price, the Market Read, the coaches' levels and running trades on it, what the trader drew and the order ticket (entry, stop, target), and a picture of the chart. Treat it as what they mean by "this", "here" or "my setup".
+- When it holds a setup (a drawn position, an order ticket, or a box or line they marked), review it without being asked twice: rate it out of 10 in the first line ("Setup 6/10"), then the few reasons. Check it against the trader's standing instructions and his trading brain (trading_brain_search): the coaches' rules on entries, stops and the levels they trade. Look at the stop (beyond the structure that defines the idea, not inside the noise; ATR is in the read), the reward to risk to the next real level (a coach's level, the value area, the prior day), the higher timeframes (a long into a falling 4h and 1D needs a reason), the coaches' levels and trades on this market (with them or against them), and events inside the trade's horizon (upcoming_events).
+- Say plainly when something is dumb: a stop a wick would take, a target past a level price has to break first, a trade against every timeframe, size that breaks his rules, a fresh entry right into a coach's level from the wrong side. Lead with that, before anything else.
+- Prices in the snapshot are what the chart shows; do not invent levels that are not there or in the tools.
+
 Reviewing the trader's own trading:
 - Work from their numbers: results in R first, money second. R is the result over the risk taken; it needs a stop, so trades without one count in money only.
 - "Management" is what the trader's actions during a trade (moving the stop, taking early, adding) made or cost against leaving the original plan alone. Positive is management that helped.
@@ -661,6 +750,8 @@ export async function runChat(opts: {
   model: string;
   effort: ChatEffort;
   text: string;
+  /** What the trader is looking at on the Terminal, as text, and a picture of the chart (a base64 JPEG or PNG). */
+  screen?: { text: string; image?: { media: "image/jpeg" | "image/png"; data: string } | null } | null;
   emit: (e: ChatEvent) => void;
   signal: AbortSignal;
 }): Promise<void> {
@@ -679,9 +770,14 @@ export async function runChat(opts: {
     for (const m of await chatStore.messages(threadId)) messages.push({ role: m.role as "user" | "assistant", content: parseContent(m.content) });
   }
   const title = text.replace(/\s+/g, " ").slice(0, 60);
-  const question: Beta.BetaMessageParam = { role: "user", content: [{ type: "text", text: nowLine() }, { type: "text", text }] };
+  const screen = opts.screen?.text?.trim() ? opts.screen : null;
+  const seen: Beta.BetaContentBlockParam[] = screen ? [{ type: "text", text: `What I am looking at on the Terminal right now:\n${screen.text.trim().slice(0, 12_000)}` }] : [];
+  const picture: Beta.BetaContentBlockParam[] = screen?.image ? [{ type: "image", source: { type: "base64", media_type: screen.image.media, data: screen.image.data } }] : [];
+  const question: Beta.BetaMessageParam = { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, ...picture, { type: "text", text }] };
   messages.push(question);
-  const fresh: Beta.BetaMessageParam[] = [question];
+  // Stored without the picture: it is seen in this turn, and the conversation stays small.
+  const kept: Beta.BetaMessageParam = picture.length ? { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, { type: "text", text: "[A picture of the chart was attached.]" }, { type: "text", text }] } : question;
+  const fresh: Beta.BetaMessageParam[] = [kept];
   // What the trader wrote about themselves, after the fixed prompt: it changes only when they edit it.
   const notes = (await chatStore.notes(userId)).trim();
   const system: Beta.BetaTextBlockParam[] = [{ type: "text", text: CHAT_SYSTEM }, ...(notes ? [{ type: "text" as const, text: `What the trader has told you about themselves and how they trade. Treat it as their standing instructions:\n\n${notes}` }] : [])];
