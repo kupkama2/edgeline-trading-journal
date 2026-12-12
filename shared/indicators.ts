@@ -51,6 +51,64 @@ export function trendBand(bars: Bar[]): BandPoint[] {
   return out;
 }
 
+export interface BandSignal {
+  t: number;
+  /** A flip of the trend, a pullback to the 13 that held, or a touch of the 13 that closed on the wrong side. */
+  kind: "flip" | "held" | "touch";
+  /** The trend it belongs to. */
+  dir: 1 | -1;
+}
+
+/**
+ * The Trend Indicator's marks on the band: ▲▼ where the trend flips, ● where a
+ * pullback to the 13 held, ○ where price touched the 13 and closed beyond it.
+ *
+ * The trend carries through choppy stretches until the averages stack the
+ * other way. One dot per pullback: the next is allowed only after price has
+ * made a new high (or low) past the run's extreme at the last dot.
+ */
+export function bandSignals(bars: Bar[]): BandSignal[] {
+  const band = trendBand(bars);
+  const out: BandSignal[] = [];
+  let tr: 1 | -1 | 0 = 0;
+  let runExt = NaN;
+  let dotExt = NaN;
+  let armed = true;
+  let inPb = false;
+  for (let j = 0; j < band.length; j++) {
+    const p = band[j];
+    const k = bars[j + 31];
+    const was = tr;
+    if (p.dir !== 0) tr = p.dir;
+    if (tr === 0) continue;
+    const flipped = was !== 0 && tr !== was;
+    if (flipped || was === 0) {
+      runExt = tr === 1 ? k.h : k.l;
+      dotExt = NaN;
+      armed = true;
+      inPb = false;
+      if (flipped) out.push({ t: p.t, kind: "flip", dir: tr });
+    } else {
+      runExt = tr === 1 ? Math.max(runExt, k.h) : Math.min(runExt, k.l);
+    }
+    if (!armed && !Number.isNaN(dotExt) && (tr === 1 ? k.h > dotExt : k.l < dotExt)) armed = true;
+    const touch = p.dir !== 0 && armed && !flipped && (p.dir === 1 ? k.l <= p.e13 : k.h >= p.e13);
+    const held = p.dir !== 0 && armed && !flipped && (p.dir === 1 ? k.c > p.e13 : k.c < p.e13) && (touch || inPb);
+    if (touch && !held && !inPb) {
+      inPb = true;
+      out.push({ t: p.t, kind: "touch", dir: p.dir as 1 | -1 });
+    }
+    if (p.dir === 0) inPb = false;
+    if (held) {
+      armed = false;
+      inPb = false;
+      dotExt = runExt;
+      out.push({ t: p.t, kind: "held", dir: p.dir as 1 | -1 });
+    }
+  }
+  return out;
+}
+
 export interface AtrLevels {
   /** The average daily range over the finished days. */
   atr: number;

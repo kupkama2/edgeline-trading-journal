@@ -64,6 +64,7 @@ import {
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { dailyAtrLevels } from "@shared/indicators";
+import { MarketRead } from "@/components/market-read";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
 
@@ -71,14 +72,14 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean };
+type Indicators = { band: boolean; atr: boolean; read: boolean };
 const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false };
   } catch {
-    return { band: true, atr: true };
+    return { band: true, atr: true, read: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -700,6 +701,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   [
                     ["band", "Band", "Trend band: EMA 13, 25, 32"],
                     ["atr", "ATR", "How far price normally travels today"],
+                    ["read", "Read", "Market Read: direction and strength per timeframe"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button
@@ -745,6 +747,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </p>
               )}
             </div>
+            {ind.read && <MarketRead symbol={charted} feed={feed} />}
             <div className="min-w-0 overflow-hidden p-1.5">
               {candles.length === 0 ? (
                 <p className="py-24 text-center text-[12px] text-muted-foreground" data-testid="text-terminal-no-candles">

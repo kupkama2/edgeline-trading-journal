@@ -30,7 +30,7 @@ import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
-import { trendBand } from "@shared/indicators";
+import { bandSignals, trendBand } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
 const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
@@ -873,6 +873,7 @@ export function Candles({
     zones: ZoneShade;
     bandLines: ISeriesApi<"Line">[];
     bandFill: BandFill;
+    bandMarks: ISeriesMarkersPluginApi<Time>;
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
@@ -940,6 +941,16 @@ export function Candles({
     a.bandLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), p.dir ? 0.45 : 0.25) })));
     a.bandLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.35 : 0.2) })));
     a.bandFill.set(pts.map((p) => ({ time: time(p.t), a: p.e13, b: p.e32, color: faded(bandColor(p.dir), p.dir ? 0.12 : 0.04) })));
+    // Its marks: an arrow where the trend flips, a dot where a pullback to the 13 held, a faint dot where it only touched.
+    a.bandMarks.setMarkers(
+      (bandRef.current ? bandSignals(bars()) : []).map((m) => ({
+        time: time(m.t),
+        position: m.dir === 1 ? "belowBar" : "aboveBar",
+        shape: m.kind === "flip" ? (m.dir === 1 ? "arrowUp" : "arrowDown") : "circle",
+        color: faded(bandColor(m.dir), m.kind === "touch" ? 0.35 : 1),
+        size: m.kind === "flip" ? 1 : 0.5,
+      })),
+    );
   };
 
   /**
@@ -1063,6 +1074,7 @@ export function Candles({
       zones,
       bandLines,
       bandFill,
+      bandMarks: createSeriesMarkers(series, []),
       colors,
       shape: "",
     };
