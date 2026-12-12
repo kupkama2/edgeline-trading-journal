@@ -1,7 +1,0 @@
-body{margin:0;background:#131722;color:#B2B5BE;font:13px system-ui;display:flex;flex-direction:column;height:100vh}
-#top{padding:6px 8px;display:flex;gap:6px;align-items:center;border-bottom:1px solid #2a2e39}
-#top button,#top select{background:#1e222d;color:#d1d4dc;border:1px solid #363a45;border-radius:4px;padding:3px 8px;font:inherit}
-#top button.on{border-color:#2962FF;color:#fff}
-#src{margin-left:auto;opacity:.7}
-#chart{flex:1;position:relative;min-height:0}
-#log{height:90px;overflow:auto;margin:0;padding:4px 8px;border-top:1px solid #2a2e39;font-size:11px}
