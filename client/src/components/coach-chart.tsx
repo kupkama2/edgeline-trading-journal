@@ -2,7 +2,7 @@
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
  * chart without the order form, for reading a Call Sheet post where it was clicked.
  */
-import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
 import type { ContextLevel } from "@shared/terminal-levels";
@@ -86,13 +86,13 @@ const BIAS_TONE: Record<string, string> = { bullish: "text-bull", bearish: "text
  * What a coach said about the level or trade mark that was clicked on the chart: his words, the price, when, and
  * whether it was written, read off his chart or worked out.
  */
-export function LevelCard({ coach, picked, onClose, className = "" }: { coach: CoachLevels; picked: ContextLevel; onClose: () => void; className?: string }) {
+export function LevelCard({ coach, picked, onClose, className = "", style }: { coach: CoachLevels; picked: ContextLevel; onClose: () => void; className?: string; style?: CSSProperties }) {
   const about = picked.about;
   if (!about) return null;
   const who = coach.said.find((c) => c.src === picked.src) ?? coach.all.find((c) => c.id === picked.src);
   const how = about.inferred ? "inferred" : about.fromChart ? "from his chart" : null;
   return (
-    <div className={`rounded-md border border-primary/40 bg-card/95 p-2 text-xs shadow-lg backdrop-blur ${className}`} data-testid="terminal-level-picked">
+    <div className={`rounded-md border border-primary/40 bg-card/95 p-2 text-xs shadow-lg backdrop-blur ${className}`} style={style} data-testid="terminal-level-picked">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="inline-block h-2 w-2 rounded-full" style={{ background: who?.color ?? picked.color }} />
         <b>{who?.name ?? picked.src}</b>
@@ -123,10 +123,10 @@ export function LevelCard({ coach, picked, onClose, className = "" }: { coach: C
 export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = false }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void; solo?: string | null; onSolo?: (src: string | null) => void; /** The card is drawn over the chart, not here. */ floating?: boolean }) {
   const [, navigate] = useLocation();
   const [open, setOpen] = useState<string | null>(null);
-  // A clicked level opens its coach.
+  // A clicked level opens its coach, unless its card is shown over the chart instead.
   useEffect(() => {
-    if (picked) setOpen(picked.src);
-  }, [picked]);
+    if (picked && !floating) setOpen(picked.src);
+  }, [picked, floating]);
   useEffect(() => {
     if (solo) setOpen(solo);
   }, [solo]);

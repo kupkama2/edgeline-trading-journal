@@ -1236,7 +1236,8 @@ export function Candles({
   /** Coach trades on this market: an arrow at the bar each was opened in. */
   contextMarks?: { at: number; price: number; long: boolean; text: string; color: string; pick?: ContextLevel }[];
   /** A click on one of the context levels (or inside one of its zones). */
-  onContextPick?: (l: ContextLevel) => void;
+  /** A coach's level or mark clicked; with where the click was on the page, for a card beside it. */
+  onContextPick?: (l: ContextLevel, at?: { x: number; y: number }) => void;
   /** Draw the trend band: EMAs 13, 25 and 32, coloured by how they are stacked. */
   band?: boolean;
   /** How big the band's flip and pullback marks are drawn: 1 is normal, 0 leaves them out. */
@@ -2843,7 +2844,7 @@ export function Candles({
                 near = m.pick;
               }
             }
-            if (near) return onContextPick(near);
+            if (near) return onContextPick(near, { x: e.clientX, y: e.clientY });
           }
           if (!list.length) return;
           let best: ContextLevel | null = null;
@@ -2861,7 +2862,7 @@ export function Candles({
             const price = a.series.coordinateToPrice(y);
             if (price != null) best = list.find((l) => l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)) ?? null;
           }
-          if (best) onContextPick(best);
+          if (best) onContextPick(best, { x: e.clientX, y: e.clientY });
         }}
         onContextMenu={(e) => {
           const a = api.current;
