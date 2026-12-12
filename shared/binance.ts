@@ -25,6 +25,8 @@ export interface Candle {
   h: number;
   l: number;
   c: number;
+  /** Volume traded in the bar, in the base asset, where the feed gives it. */
+  v?: number;
   /**
    * How long the bar lasts, in ms, when it is known. A bar is a range of
    * time, not an instant: one opened before the entry still holds prices

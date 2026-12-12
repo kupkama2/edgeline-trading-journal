@@ -433,7 +433,7 @@ async function liveCandles(
     );
     if (!Array.isArray(page) || page.length === 0) break;
     for (const k of page) {
-      out.push({ t: Number(k[0]), o: Number(k[1]), h: Number(k[2]), l: Number(k[3]), c: Number(k[4]) });
+      out.push({ t: Number(k[0]), o: Number(k[1]), h: Number(k[2]), l: Number(k[3]), c: Number(k[4]), v: Number(k[5]) });
     }
     const last = Number(page[page.length - 1][0]);
     // A page that cannot advance the cursor would loop forever.

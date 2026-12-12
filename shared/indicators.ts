@@ -83,3 +83,216 @@ export function dailyAtrLevels(daily: Bar[], len = 14): AtrLevels | null {
   const lo = today.h - atr;
   return { atr, hi, lo, reachedHi: today.h >= hi, reachedLo: today.l <= lo };
 }
+
+/* ───────────────────────── Structure MAs ───────────────────────── */
+
+/** A plain moving average, as Pine's `ta.sma`; NaN until `len` values exist. */
+export function sma(values: number[], len: number): number[] {
+  const out = new Array<number>(values.length).fill(NaN);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= len) sum -= values[i - len];
+    if (i >= len - 1) out[i] = sum / len;
+  }
+  return out;
+}
+
+/** Wilder's smoothing (SMMA / RMA) seeded with the plain average, as Structure MAs' `f_smma`. SMMA 99 is the owner's "200". */
+export function smma(values: number[], len: number): number[] {
+  const out = new Array<number>(values.length).fill(NaN);
+  if (values.length < len) return out;
+  let v = 0;
+  for (let i = 0; i < len; i++) v += values[i];
+  v /= len;
+  out[len - 1] = v;
+  for (let i = len; i < values.length; i++) {
+    v = (v * (len - 1) + values[i]) / len;
+    out[i] = v;
+  }
+  return out;
+}
+
+export interface StructurePoint {
+  t: number;
+  ma100: number;
+  ma200: number;
+  ma300: number;
+  /** The 200 of the 4h chart as it stood when this bar closed; NaN when not shown. */
+  h4: number;
+}
+
+export interface StructureRun {
+  t: number;
+  dir: 1 | -1;
+  /** The level just closed through. */
+  from: number;
+  /** The next level the way it went. */
+  to: number;
+}
+
+/**
+ * The 4h 200 stepped onto the chart's bars: each bar takes the value of the
+ * last 4h bar that had closed by the end of it, as `request.security` without
+ * look-ahead does. The 4h bar still forming counts only for the newest bars.
+ */
+export function stepOnto(bars: Bar[], barMs: number, h4: { t: number; v: number }[], h4Ms = 4 * 3600_000): number[] {
+  const out = new Array<number>(bars.length).fill(NaN);
+  let j = -1;
+  for (let i = 0; i < bars.length; i++) {
+    const end = bars[i].t + barMs;
+    while (j + 1 < h4.length && h4[j + 1].t + h4Ms <= end) j++;
+    out[i] = j >= 0 ? h4[j].v : NaN;
+  }
+  // The live 4h bar: the newest chart bars inside it read its value as it is now.
+  const live = h4[h4.length - 1];
+  if (live && live.t + h4Ms > Date.now()) for (let i = bars.length - 1; i >= 0 && bars[i].t >= live.t; i--) out[i] = live.v;
+  return out;
+}
+
+/** The 4h chart's 200 (SMMA 99 of the close), one point per 4h bar. */
+export function h4Structure(h4bars: Bar[]): { t: number; v: number }[] {
+  const s = smma(h4bars.map((k) => k.c), 99);
+  return h4bars.map((k, i) => ({ t: k.t, v: s[i] })).filter((p) => Number.isFinite(p.v));
+}
+
+/**
+ * Structure MAs: the 100 and 300 plain averages, the "200" (SMMA 99) and the
+ * 4h 200, plus Pierre's "entered the space between two levels" marks: a close
+ * through one level with at least `minRun` ATR to the next level beyond it.
+ */
+export function structureMAs(bars: Bar[], h4: number[] | null, minRun = 1): { points: StructurePoint[]; runs: StructureRun[] } {
+  const close = bars.map((k) => k.c);
+  const a = sma(close, 100);
+  const b = smma(close, 99);
+  const c = sma(close, 300);
+  const tr = bars.map((k, i) => (i === 0 ? k.h - k.l : Math.max(k.h - k.l, Math.abs(k.h - bars[i - 1].c), Math.abs(k.l - bars[i - 1].c))));
+  const atr = smma(tr, 14);
+  const points: StructurePoint[] = [];
+  const runs: StructureRun[] = [];
+  for (let i = 0; i < bars.length; i++) {
+    const h = h4 ? h4[i] : NaN;
+    points.push({ t: bars[i].t, ma100: a[i], ma200: b[i], ma300: c[i], h4: h });
+    if (i === 0 || !(atr[i] > 0)) continue;
+    const lv = [a[i], b[i], c[i], h].filter((v) => Number.isFinite(v));
+    const cl = close[i];
+    const up = Math.min(...lv.filter((v) => v > cl));
+    const dn = Math.max(...lv.filter((v) => v <= cl));
+    let runUp: number | null = null;
+    let runDn: number | null = null;
+    for (const v of lv) {
+      if (cl > v && close[i - 1] <= v && Number.isFinite(up) && up - v >= minRun * atr[i]) runUp = v;
+      if (cl < v && close[i - 1] >= v && Number.isFinite(dn) && v - dn >= minRun * atr[i]) runDn = v;
+    }
+    if (runUp != null && runDn == null) runs.push({ t: bars[i].t, dir: 1, from: runUp, to: up });
+    if (runDn != null && runUp == null) runs.push({ t: bars[i].t, dir: -1, from: runDn, to: dn });
+  }
+  return { points, runs };
+}
+
+/* ───────────────────────── Volume profile ───────────────────────── */
+
+export interface Profile {
+  /** Bottom of the lowest row. */
+  lo: number;
+  /** Height of one row. */
+  step: number;
+  /** Volume per row, lowest first. */
+  rows: number[];
+  poc: number;
+  vah: number;
+  val: number;
+  /** Rows inside the value area, inclusive. */
+  vaFrom: number;
+  vaTo: number;
+}
+
+/**
+ * Volume at price over `bars`: each bar's volume spread evenly over the rows
+ * its range covers. Bars without volume (the delayed futures) count one each,
+ * which makes it time at price. The value area grows from the POC row, a row
+ * at a time to the side with more volume, until it holds `va` of the total.
+ */
+export function volumeProfile(bars: (Bar & { v?: number })[], rowCount = 60, va = 0.7): Profile | null {
+  if (!bars.length) return null;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const k of bars) {
+    lo = Math.min(lo, k.l);
+    hi = Math.max(hi, k.h);
+  }
+  if (!(hi > lo)) return null;
+  const step = (hi - lo) / rowCount;
+  const rows = new Array<number>(rowCount).fill(0);
+  for (const k of bars) {
+    const vol = k.v != null && Number.isFinite(k.v) ? k.v : 1;
+    const a = Math.min(rowCount - 1, Math.floor((k.l - lo) / step));
+    const b = Math.min(rowCount - 1, Math.floor((k.h - lo) / step));
+    const each = vol / (b - a + 1);
+    for (let r = a; r <= b; r++) rows[r] += each;
+  }
+  let p = 0;
+  for (let r = 1; r < rowCount; r++) if (rows[r] > rows[p]) p = r;
+  const total = rows.reduce((s, x) => s + x, 0);
+  let from = p;
+  let to = p;
+  let got = rows[p];
+  while (got < total * va && (from > 0 || to < rowCount - 1)) {
+    const below = from > 0 ? rows[from - 1] : -1;
+    const above = to < rowCount - 1 ? rows[to + 1] : -1;
+    if (above >= below) got += rows[++to];
+    else got += rows[--from];
+  }
+  return { lo, step, rows, poc: lo + (p + 0.5) * step, vah: lo + (to + 1) * step, val: lo + from * step, vaFrom: from, vaTo: to };
+}
+
+/* ───────────────────────── Daily levels ───────────────────────── */
+
+export interface DailyLevel {
+  price: number;
+  name: string;
+  kind: "open" | "pdva" | "pdx";
+}
+
+const DAY = 86_400_000;
+const utcDay = (t: number) => Math.floor(t / DAY) * DAY;
+/** Monday 00:00 UTC of the week holding `t`. */
+const utcWeek = (t: number) => {
+  const d = utcDay(t);
+  const dow = (new Date(d).getUTCDay() + 6) % 7;
+  return d - dow * DAY;
+};
+const utcMonth = (t: number) => {
+  const d = new Date(t);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+};
+
+/**
+ * The Daily levels indicator's own part, worked out from candles rather than
+ * read from the CC sheet: the day, week and month opens (UTC, as crypto
+ * charts keep them) from day bars, and yesterday's value area (VAH, POC,
+ * VAL) plus its high, low and middle from intraday bars.
+ */
+export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], now = Date.now()): DailyLevel[] {
+  const out: DailyLevel[] = [];
+  const dayT = utcDay(now);
+  const open = (from: number, name: string) => {
+    const k = daily.find((d) => d.t >= from);
+    if (k) out.push({ price: k.o, name, kind: "open" });
+  };
+  open(dayT, "dOpen");
+  open(utcWeek(now), "wOpen");
+  open(utcMonth(now), "mOpen");
+  const yday = intraday.filter((k) => k.t >= dayT - DAY && k.t < dayT);
+  // A day with most of its bars missing gives a value area that means nothing.
+  if (yday.length >= 12) {
+    const p = volumeProfile(yday, 100, 0.7);
+    if (p) {
+      out.push({ price: p.vah, name: "pdVAH", kind: "pdva" }, { price: p.poc, name: "pdPOC", kind: "pdva" }, { price: p.val, name: "pdVAL", kind: "pdva" });
+      const h = Math.max(...yday.map((k) => k.h));
+      const l = Math.min(...yday.map((k) => k.l));
+      out.push({ price: h, name: "pdHigh", kind: "pdx" }, { price: l, name: "pdLow", kind: "pdx" }, { price: (h + l) / 2, name: "pdEQ", kind: "pdx" });
+    }
+  }
+  return out;
+}

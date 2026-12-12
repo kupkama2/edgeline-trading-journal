@@ -695,7 +695,8 @@ export function parseCandleSnapshot(json: unknown): Candle[] {
     const l = num(k?.l);
     const c = num(k?.c);
     if (t == null || o == null || h == null || l == null || c == null) continue;
-    out.push({ t, o, h, l, c });
+    const v = num(k?.v);
+    out.push(v == null ? { t, o, h, l, c } : { t, o, h, l, c, v });
   }
   return out.sort((a, b) => a.t - b.t);
 }
