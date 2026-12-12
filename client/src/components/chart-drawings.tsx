@@ -116,6 +116,11 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
       const long = kind === "long-position";
       return { ...base, color: "#787B86", textColor: "#ffffff", targetColor: long ? grey : blue, stopColor: long ? blue : grey, targetTransparency: 80, stopTransparency: 80, showPriceLabels: false };
     }
+    if (kind === "rectangle") {
+      // A grey box, see-through, no outline, with a dotted middle line.
+      const grey = "#787B86";
+      return { ...factoryStyleFor(kind), color: "rgba(120, 123, 134, 0)", width: 1, backgroundColor: grey, fillBackground: true, transparency: 85, rectMiddleLine: { visible: true, color: grey, width: 1, style: "dotted" } };
+    }
     if (kind !== "fib-retracement") return undefined;
     // factoryStyleFor, not defaultStyleFor: the latter reads this override and would recurse.
     const base = factoryStyleFor("fib-retracement");
