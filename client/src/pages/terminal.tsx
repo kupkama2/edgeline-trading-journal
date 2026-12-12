@@ -73,7 +73,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 const FUTURES = ["ES", "NQ", "YM"];
 
 /** The chart's indicators, on or off, kept in this browser per account. */
-type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean };
+type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean; liqest: boolean };
 /** How the indicators are drawn, kept in this browser per account. */
 type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean };
 const LOOK_KEY = () => scopedKey("edgeline.terminal.indicator-look.v1");
@@ -89,9 +89,9 @@ const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 const readIndicators = (): Indicators => {
   try {
     const v = JSON.parse(localStorage.getItem(IND_KEY()) ?? "{}");
-    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, oi: v.oi !== false, cvd: v.cvd !== false, liqmap: v.liqmap !== false };
+    return { band: v.band !== false, atr: v.atr !== false, read: v.read !== false, squeeze: v.squeeze === true, vol: v.vol !== false, ma: v.ma !== false, vp: v.vp !== false, lvl: v.lvl !== false, vwap: v.vwap !== false, oi: v.oi !== false, cvd: v.cvd !== false, liqmap: v.liqmap !== false, liqest: v.liqest !== false };
   } catch {
-    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: true, cvd: true, liqmap: true };
+    return { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: true, cvd: true, liqmap: true, liqest: true };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -325,12 +325,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   // Market flow: OI, funding and the liquidation map from the server; Binance's liquidations live from its stream.
-  const flowOn = (ind.oi || ind.cvd || ind.liqmap) && feed !== "sheet";
+  const flowOn = (ind.oi || ind.cvd || ind.liqmap || ind.liqest) && feed !== "sheet";
   const flowQ = useTerminalFlow(flowOn ? charted : null, interval, feed);
   const liveLiqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
   const flow = useMemo(
-    () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap } : null),
-    [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, feed],
+    () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null),
+    [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, ind.liqest, feed],
   );
   const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0);
   const daily = useMemo(() => {
@@ -741,9 +741,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     ["vp", "VP", "Volume profile of what is on screen"],
                     ["lvl", "Daily", "Daily levels: opens and yesterday's value area"],
                     ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
-                    ["oi", "OI", "Open interest; the bars under it say who opened or closed (inferred from the aggressive side)"],
+                    ["oi", "OI", "Open interest; the bars under it say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way (crowded)"],
                     ["cvd", "CVD", "Cumulative volume delta (Binance only) with liquidations as they happen, from when the chart opened"],
-                    ["liqmap", "Liq map", "Where Hyperliquid's largest accounts would be liquidated (hourly)"],
+                    ["liqmap", "Liq map", "Real: where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
+                    ["liqest", "Liq est.", "Estimate: where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
                   ] as const
                 ).map(([k, label, title]) => (
                   <button

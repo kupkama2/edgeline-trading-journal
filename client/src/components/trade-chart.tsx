@@ -35,7 +35,8 @@ import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
-import { barDelta, cvd, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
+import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
+import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
 import { sessionVwap, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
@@ -105,6 +106,71 @@ class BandFill {
                   context.fill();
                 }
                 prev = { x, a, b };
+              }
+            }),
+        }),
+      },
+    ];
+  }
+}
+
+/**
+ * A liquidation heatmap on the price pane: rectangles of one colour whose
+ * strength says how much would be liquidated there (shared/liq-heatmap.ts).
+ * Each runs from its first bar's left edge to its last bar's (null = the
+ * chart's right edge), one price bin tall.
+ */
+class HeatShade {
+  private rects: { t0: Time; t1: Time | null; lo: number; hi: number; a: number }[] = [];
+  private rgb = "179,157,219";
+  private series: ISeriesApi<"Candlestick"> | null = null;
+  private chart: IChartApi | null = null;
+  private redraw: (() => void) | null = null;
+  attached(p: { series: unknown; chart: unknown; requestUpdate: () => void }) {
+    this.series = p.series as ISeriesApi<"Candlestick">;
+    this.chart = p.chart as IChartApi;
+    this.redraw = p.requestUpdate;
+  }
+  detached() {
+    this.series = null;
+    this.chart = null;
+    this.redraw = null;
+  }
+  set(rects: { t0: Time; t1: Time | null; lo: number; hi: number; a: number }[], rgb: string) {
+    this.rects = rects;
+    this.rgb = rgb;
+    this.redraw?.();
+  }
+  paneViews() {
+    return [
+      {
+        zOrder: () => "bottom" as const,
+        renderer: () => ({
+          draw: (target: any) =>
+            target.useBitmapCoordinateSpace(({ context, bitmapSize, verticalPixelRatio: vr, horizontalPixelRatio: hr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number; height: number }; verticalPixelRatio: number; horizontalPixelRatio: number }) => {
+              const s = this.series;
+              const ts = this.chart?.timeScale();
+              if (!s || !ts || !this.rects.length) return;
+              const half = (ts.options().barSpacing / 2) * hr;
+              const W = bitmapSize.width;
+              const H = bitmapSize.height;
+              let style = "";
+              for (const r of this.rects) {
+                const x0c = ts.timeToCoordinate(r.t0);
+                if (x0c == null) continue;
+                const x0 = Math.max(0, x0c * hr - half);
+                const x1c = r.t1 == null ? null : ts.timeToCoordinate(r.t1);
+                const x1 = r.t1 == null ? W : x1c == null ? null : Math.min(W, x1c * hr - half);
+                if (x1 == null || x1 <= 0 || x0 >= W) continue;
+                const ya = s.priceToCoordinate(r.hi);
+                const yb = s.priceToCoordinate(r.lo);
+                if (ya == null || yb == null) continue;
+                const y0 = Math.round(ya * vr);
+                const y1 = Math.round(yb * vr);
+                if (y1 < 0 || y0 > H) continue;
+                const st = `rgba(${this.rgb},${r.a.toFixed(3)})`;
+                if (st !== style) context.fillStyle = style = st;
+                context.fillRect(Math.round(x0), y0, Math.max(1, Math.round(x1 - x0)), Math.max(1, y1 - y0));
               }
             }),
         }),
@@ -1203,7 +1269,7 @@ export function Candles({
    * who opened or closed, and CVD with live liquidations; the liquidation map
    * as faint bands on the price. Omitted, none drawn.
    */
-  flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean } | null;
+  flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean; est?: boolean } | null;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1785,15 +1851,50 @@ export function Candles({
   flowRef.current = flow;
   const oiOn = !!flow?.oi;
   const cvdOn = !!flow?.cvd;
-  const flowSeries = useRef<{ oiLine?: ISeriesApi<"Line">; oiDelta?: ISeriesApi<"Histogram">; cvdLine?: ISeriesApi<"Line">; liqL?: ISeriesApi<"Histogram">; liqS?: ISeriesApi<"Histogram"> } | null>(null);
+  const flowSeries = useRef<{ oiLine?: ISeriesApi<"Line">; oiDelta?: ISeriesApi<"Histogram">; fund?: ISeriesApi<"Line">; cvdLine?: ISeriesApi<"Line">; liqL?: ISeriesApi<"Histogram">; liqS?: ISeriesApi<"Histogram"> } | null>(null);
   const liqShade = useRef<ZoneShade | null>(null);
+  const heatShades = useRef<{ est: HeatShade; real: HeatShade } | null>(null);
+  const heatDrawn = useRef<{ key: string; data: unknown }>({ key: "", data: null });
   const flowDrawn = useRef<{ series: unknown; shape: string; data: unknown; liqs: unknown; cvdBefore: number }>({ series: null, shape: "", data: null, liqs: null, cvdBefore: NaN });
   const drawFlow = () => {
     const a = api.current;
     const f = flowRef.current;
     const time = (t: number) => (t / 1000) as UTCTimestamp;
+    const heatKey = `${bars().length}|${bars()[0]?.t}|${bars()[bars().length - 1]?.t}|${interval}|${f?.map}|${f?.est}`;
+    if (a && heatShades.current && (heatDrawn.current.key !== heatKey || heatDrawn.current.data !== f?.data)) {
+      heatDrawn.current = { key: heatKey, data: f?.data };
+      const drawnBars = bars();
+      const ms = barMsOf(interval);
+      const step = heatStep(drawnBars);
+      const times = drawnBars.map((k) => k.t);
+      // A time as the bar it falls in: the latest bar starting at or before it (before the first: the first).
+      const snap = (t: number): Time | null => {
+        if (!times.length) return null;
+        let lo = 0;
+        let hi = times.length - 1;
+        if (t <= times[0]) return (times[0] / 1000) as UTCTimestamp;
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (times[mid] <= t) lo = mid;
+          else hi = mid - 1;
+        }
+        return (times[lo] / 1000) as UTCTimestamp;
+      };
+      const paint = (h: Heat, maxA: number) =>
+        heatRects(h)
+          // The thin spread of small amounts is noise that hides the candles: only clusters of a third of the strongest and up, rising steeply.
+          .filter((r) => r.level >= 4)
+          .map((r) => ({ t0: snap(r.t0)!, t1: r.t1 == null || r.t1 > times[times.length - 1] ? null : snap(r.t1), lo: r.bin * h.step, hi: (r.bin + 1) * h.step, a: Math.pow(r.level / 10, 2) * maxA }))
+          .filter((r) => r.t0 != null);
+      const est = f?.est && f.data?.oi.length ? modelLiqHeat(drawnBars, ms, f.data.oi, step) : null;
+      const hist = f?.map ? f.data?.liqHistory ?? [] : [];
+      const real = hist.length ? hlLiqHeat(hist, step, times[0] ?? -Infinity) : null;
+      heatShades.current.est.set(est ? paint(est, 0.45) : [], "179,157,219");
+      heatShades.current.real.set(real ? paint(real, 0.35) : [], "226,229,236");
+    }
     if (a && liqShade.current) {
-      const lv = f?.map ? f.data?.liqLevels ?? [] : [];
+      // The latest read as bands, only until there is a kept history to draw as heat.
+      const lv = f?.map && !f.data?.liqHistory?.length ? f.data?.liqLevels ?? [] : [];
       const max = Math.max(0, ...lv.map((l) => l.usd));
       liqShade.current.set(max > 0 ? lv.map((l) => ({ lo: l.price * 0.995, hi: l.price * 1.005, color: `rgba(179,157,219,${(0.02 + 0.13 * (l.usd / max)).toFixed(3)})`, from: null })) : []);
     }
@@ -1811,6 +1912,11 @@ export function Candles({
       const col = (st: OiState) => (st === "longs-open" ? a.colors.up : st === "shorts-open" ? a.colors.down : st === "shorts-close" ? faded(a.colors.up, 0.35) : st === "longs-close" ? faded(a.colors.down, 0.35) : "rgba(0,0,0,0)");
       s.oiLine.setData(ob.map((b) => ({ time: time(b.t), value: b.usd })));
       s.oiDelta.setData(ob.map((b) => ({ time: time(b.t), value: b.change, color: col(b.state) })));
+      // Funding, yearly, on the same bars: grey while ordinary, the side's colour once it is crowded.
+      if (s.fund) {
+        const fb = f.data ? fundingOnBars(drawn, barMs, f.data.funding, f.data.fundingEveryMs) : [];
+        s.fund.setData(fb.map((b) => ({ time: time(b.t), value: b.yearly * 100, color: b.yearly >= FUNDING_CROWDED ? a.colors.up : b.yearly <= -FUNDING_CROWDED ? a.colors.down : "#4F535E" })));
+      }
     }
     if (s.cvdLine) {
       const last = drawn[drawn.length - 1];
@@ -1844,10 +1950,19 @@ export function Candles({
     const shade = new ZoneShade();
     a.series.attachPrimitive(shade as any);
     liqShade.current = shade;
+    const est = new HeatShade();
+    const real = new HeatShade();
+    a.series.attachPrimitive(est as any);
+    a.series.attachPrimitive(real as any);
+    heatShades.current = { est, real };
+    heatDrawn.current = { key: "", data: null };
     drawFlow();
     return () => {
       liqShade.current = null;
+      heatShades.current = null;
       try {
+        a.series.detachPrimitive(est as any);
+        a.series.detachPrimitive(real as any);
         a.series.detachPrimitive(shade as any);
       } catch {
         /* the chart itself is already gone */
@@ -1871,6 +1986,13 @@ export function Candles({
       made.oiDelta = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "oid", priceFormat: fmt }, pane);
       a.chart.priceScale("right", pane).applyOptions({ scaleMargins: { top: 0.08, bottom: 0.45 } });
       a.chart.priceScale("oid", pane).applyOptions({ scaleMargins: { top: 0.6, bottom: 0 }, visible: false });
+      // Funding as a yearly %, a dotted step line over the OI line on its own hidden scale; its value shows in the axis tag.
+      made.fund = a.chart.addSeries(
+        LineSeries,
+        { ...quiet, lastValueVisible: true, title: "Fund %/y", color: "#4F535E", lineWidth: 1, lineStyle: 1, lineType: 1, priceScaleId: "fund", priceFormat: { type: "custom" as const, formatter: (x: number) => `${x >= 0 ? "+" : ""}${x.toFixed(1)}`, minMove: 0.1 } },
+        pane,
+      );
+      a.chart.priceScale("fund", pane).applyOptions({ scaleMargins: { top: 0.08, bottom: 0.45 }, visible: false });
       pane++;
     }
     if (cvdOn) {

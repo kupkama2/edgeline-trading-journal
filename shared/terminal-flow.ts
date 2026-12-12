@@ -48,6 +48,10 @@ export interface FlowData {
   /** Where Hyperliquid's largest accounts would be liquidated, from the last screener run; empty when none. */
   liqLevels: LiqLevel[];
   liqAt: string | null;
+  /** Hyperliquid's hourly reads of the largest accounts' liquidation prices, the last two weeks: the real heatmap. */
+  liqHistory?: { at: number; cells: [number, number][] }[];
+  /** How many accounts the latest of those reads covered. */
+  liqAccounts?: number;
   /** Why a series is missing, in a few words, when one is. */
   notes: string[];
 }
@@ -164,4 +168,32 @@ export function parseForceOrder(msg: unknown): LiqEvent | null {
 export function oiPeriodFor(interval: string): string {
   const ok = ["5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"];
   return ok.includes(interval) ? interval : interval === "1m" || interval === "3m" ? "5m" : "1h";
+}
+
+/** Funding as a yearly rate: the settled rate times how many intervals fit in a year. */
+export function fundingYearly(rate: number, everyMs: number): number {
+  return rate * ((365 * 24 * 3_600_000) / Math.max(3_600_000, everyMs));
+}
+
+/** Yearly funding at or above this (either way) counts as crowded: longs paying 30%+ a year, or shorts paying 30%+. */
+export const FUNDING_CROWDED = 0.3;
+
+/**
+ * Funding put on the chart's bars: each bar takes the last settled rate at
+ * or before its close (as a yearly rate), so the line adds no times of its
+ * own to the chart. Bars before the first settlement are left out.
+ */
+export function fundingOnBars(bars: { t: number }[], barMs: number, funding: FundingPoint[], everyMs: number): { t: number; yearly: number }[] {
+  const pts = [...funding].sort((a, b) => a.t - b.t);
+  const out: { t: number; yearly: number }[] = [];
+  let j = -1;
+  for (const k of bars) {
+    const end = k.t + barMs;
+    while (j + 1 < pts.length && pts[j + 1].t <= end) j++;
+    if (j < 0) continue;
+    // A settlement far older than the bar is a gap in the history, not this bar's rate.
+    if (end - pts[j].t > Math.max(everyMs, barMs) * 2) continue;
+    out.push({ t: k.t, yearly: fundingYearly(pts[j].rate, everyMs) });
+  }
+  return out;
 }
