@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, postedAtSec, rAt, runningPatch, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, postedAtSec, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
@@ -550,13 +550,31 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     }
     // A finished trade has no lines to drag: its stop, target and exit are drawn as they ended.
     if (!open && t.status !== "planned") {
-      if (num(t.stop)) out.push({ price: t.stop, title: "stop", color: downColor(), dashed: true, keep: true, bare: boxed });
+      if (num(t.stop)) out.push({ price: t.stop, title: stopMoved ? "new stop" : "stop", color: downColor(), dashed: true, keep: true, bare: boxed });
       if (num(t.target)) out.push({ price: t.target, title: "target", color: upColor(), dashed: true, keep: true, bare: boxed });
       if (num(t.exit) && t.exit !== t.stop && t.exit !== t.target) out.push({ price: t.exit, title: "exit", color: "#b2b5be", keep: true });
     }
     return out;
     // The prices and the coach are all the lines depend on.
   }, [boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, t.inferred, t.triggerPrice, t.triggerDir, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  // The stop over the trade's life and what the coach did along the way, each at its time and price.
+  const path = useMemo(() => stopPath(t), [t]);
+  const tags = useMemo(() => {
+    const out: { at: number; price: number; text: string; color: string }[] = [];
+    let tp = 0;
+    for (const e of tradeEvents(t)) {
+      const at = Math.floor(Date.parse(e.at) / 1000);
+      if (e.kind === "stop" && num(e.price)) {
+        const atEntry = num(t.entry) && Math.abs(e.price - t.entry) <= Math.abs(t.entry) * 1e-6;
+        out.push({ at, price: e.price, text: e.text || (atEntry ? "stop → entry" : `stop → ${fmtCallPrice(e.price, k)}`), color: "rgb(41,98,255)" });
+      } else if (e.kind === "tp") {
+        tp++;
+        const price = num(e.price) ? e.price : null;
+        if (price != null) out.push({ at, price, text: e.text || `TP${tp}${num(e.pct) ? ` ${e.pct}%` : ""}`, color: upColor() });
+      } else if (e.kind === "close" && num(e.price)) out.push({ at, price: e.price, text: e.text || "closed", color: "#787b86" });
+    }
+    return out;
+  }, [t, k]);
   // The trade as a box from where it opened to where it ended: the first of its target or stop being hit, its close, or now.
   // Its entry, stop and target need no lines across. Behind it, how far price went its way: the most it could have made.
   const position = useMemo(() => {
@@ -569,8 +587,10 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
       stop: num(t.stop) ? t.stop : null,
       target: num(t.target) ? t.target : null,
       best: ex && ex.fav > 0 && ex.favAt ? { price: t.entry + dir * ex.fav, at: ex.favAt } : null,
+      stops: path.length > 1 ? path : undefined,
+      tags: tags.length ? tags : undefined,
     };
-  }, [t.entry, t.stop, t.target, t.status, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt]);
+  }, [t.entry, t.stop, t.target, t.status, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt, path, tags]);
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(
@@ -578,7 +598,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
       open || t.status === "planned"
         ? {
             lines: [
-              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: stopInferred ? "stop (inferred)" : "stop", place: "Place stop", removable: num(own.stop), dashed: stopInferred, bare: boxed },
+              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: stopInferred ? "stop (inferred)" : stopMoved ? "new stop" : "stop", place: "Place stop", removable: num(own.stop), dashed: stopInferred, bare: boxed },
               { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: targetInferred ? "target (inferred)" : "target", place: "Place target", removable: num(own.target), dashed: targetInferred, bare: boxed },
             ],
             onSet: setOwn,
@@ -586,7 +606,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         : undefined,
     // The lines change only with the prices; the save goes through the latest trade.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [boxed, open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null)],
+    [boxed, open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null), stopMoved],
   );
   const callLink = safeLink(found?.call.link);
   const plan = Array.isArray(found?.item.plan) ? (found?.item.plan as unknown[]).map(String) : [];

@@ -89,6 +89,10 @@ export interface ChartPosition {
   target?: number | null;
   /** The furthest price went the trade's way, and when (seconds). */
   best?: { price: number; at: number } | null;
+  /** The stop over time, when it was moved: each price from its time (seconds). The stop zone steps with it. */
+  stops?: { from: number; price: number }[];
+  /** What the coach did along the way, at its time and price: "stop → entry", "TP1 50%". */
+  tags?: { at: number; price: number; text: string; color: string }[];
 }
 export interface ChartEdit {
   lines: EditLine[];
@@ -306,7 +310,36 @@ function CallChartNow({
           }
         }
         box(at("target"), "178,181,190", left, width, 0.14, "box-shadow:inset 0 0 0 1px rgba(178,181,190,0.4)");
-        box(at("stop"), "41,98,255", left, width, 0.2, "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)");
+        // The bar a time falls in, as an x on the chart.
+        const xAt = (sec: number): number | null => {
+          let i = first < 0 ? 0 : first;
+          while (i < n - 1 && t[i + 1] <= sec) i++;
+          const x = ts.logicalToCoordinate(i as never);
+          return x == null ? null : x - ts.options().barSpacing / 2;
+        };
+        const steps = pos.stops && pos.stops.length > 1 && drag?.id !== "stop" ? pos.stops : null;
+        if (steps) {
+          // A moved stop: each stop drawn from its time to the next move, so the zone steps up (or down) where it was moved.
+          steps.forEach((s, i) => {
+            const xs = i === 0 ? left : xAt(s.from);
+            const xe = i + 1 < steps.length ? xAt(steps[i + 1].from) : left + width;
+            if (xs == null || xe == null) return;
+            const a = Math.max(left, xs);
+            const b = Math.min(left + width, xe);
+            const last = i === steps.length - 1;
+            box(s.price, "41,98,255", a, b - a, last ? 0.2 : 0.1, last ? "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)" : "border-bottom:1px dashed rgba(41,98,255,0.5);border-top:1px dashed rgba(41,98,255,0.5)");
+          });
+        } else box(at("stop"), "41,98,255", left, width, 0.2, "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)");
+        // The coach's management, tagged at its time and price.
+        for (const g of pos.tags ?? []) {
+          const gx = xAt(g.at);
+          const gy = y(g.price);
+          if (gx == null || gy == null || gx < 0 || gx > W || gy < 0 || gy > H) continue;
+          const cx = gx + ts.options().barSpacing / 2;
+          const esc = g.text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] as string);
+          html += `<div style="position:absolute;left:${cx - 3}px;top:${gy - 3}px;width:6px;height:6px;border-radius:9999px;background:${g.color}"></div>`;
+          html += `<div style="position:absolute;left:${cx + 6}px;top:${gy - 18}px;padding:0 4px;border-radius:3px;font-size:10px;line-height:14px;white-space:nowrap;color:#fff;background:${g.color}">${esc}</div>`;
+        }
         if (width > 1 && ey >= 0 && ey <= H) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${ey - 0.5}px;height:1px;background:rgba(178,181,190,0.9)"></div>`;
       }
     }
