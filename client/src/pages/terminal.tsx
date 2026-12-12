@@ -19,6 +19,9 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, Maximize2, Minimize2, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
+import { CoachCheck, type CheckRequest } from "@/components/coach-check";
+import { setupFacts, setupProblems, type CheckLevel, type CheckSetup } from "@shared/coach-check";
+import { queryClient } from "@/lib/queryClient";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
 import { readTimeframe } from "@shared/market-read";
 import { biasText } from "@shared/call-sheet-view";
@@ -34,6 +37,8 @@ import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
 import type { Level, LevelField } from "@/components/chart-levels";
 import {
+  candlesKey,
+  type Candle,
   fetchTerminalPage,
   useAddSize,
   useHlSymbols,
@@ -630,6 +635,54 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   };
   useEffect(() => setChartScreen(() => screenRef.current()), []);
 
+  /*
+   * The AI check: the setup on the chart (the ticket being drawn, or else the trade open on this market), measured
+   * against the levels behind it, the read on four timeframes, and the chart as the chat sees it.
+   */
+  const buildCheck = async (): Promise<CheckRequest | string> => {
+    if (!charted) return "Pick a market first.";
+    let setup: CheckSetup | null = null;
+    if (!live || ticketToo) {
+      const e = numOrNull(entry);
+      const s0 = numOrNull(stop);
+      if (e == null || s0 == null) return "Draw an entry and a stop first.";
+      setup = { symbol: charted, side, entry: e, stop: s0, targets: targets.map(numOrNull).filter((x): x is number => x != null), entryType, interval };
+    } else {
+      const t = live.t;
+      const s0 = liveBrackets.stop?.stopPrice ?? (live.ref.armOnFill ? Number(live.ref.armOnFill.stop.stopPrice) : null) ?? t.initialStop ?? null;
+      if (s0 == null) return "This trade has no stop to check against.";
+      const tg = liveBrackets.targets.length ? liveBrackets.targets.map((o) => o.stopPrice!) : t.initialTarget != null ? [t.initialTarget] : [];
+      setup = { symbol: charted, side: t.direction === "short" ? "short" : "long", entry: t.entryPrice, stop: s0, targets: tg, entryType: t.status === "pending" ? "limit" : "open", interval };
+    }
+    const wrong = setupProblems(setup);
+    if (wrong.length) return wrong.join(" ");
+    const tfs = ["15m", "1h", "4h", "1d"] as const;
+    const bars = await Promise.all(
+      tfs.map((tf) =>
+        queryClient
+          .fetchQuery<{ candles: Candle[] }>({ queryKey: candlesKey(charted, tf, feed), staleTime: 60_000 })
+          .then((d) => d.candles)
+          .catch(() => null),
+      ),
+    );
+    const d1 = bars[3];
+    const dailyAtr = d1 && d1.length > 15 ? d1.slice(-15, -1).reduce((a, k) => a + (k.h - k.l), 0) / 14 : null;
+    const named: CheckLevel[] = behind.map((l) => {
+      const who = l.src && !["atr", "daily", "read"].includes(l.src) ? coach.all.find((c) => c.id === l.src)?.name ?? l.src : "";
+      const what = l.title || l.about?.label || (l.box ? "box" : "level");
+      return { price: l.price, high: l.priceHigh, name: who ? `${what} (${who}${l.about?.inferred ? ", inferred" : ""})` : what };
+    });
+    const screen = screenRef.current();
+    const text = [
+      `The setup, measured:\n${setupFacts(setup, named, dailyAtr, last).map((x) => `- ${x}`).join("\n")}`,
+      `Market read on every timeframe:\n${tfs.map((tf, i) => `- ${readLine(charted, tf, bars[i] ? readTimeframe(bars[i]!) : null)}`).join("\n")}`,
+      screen ? `The chart:\n${screen.text}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    return { text: text.slice(0, 20_000), image: screen?.image ?? null };
+  };
+
   const move = useMoveBracket();
   const moveEntry = useMoveEntry();
   const onLevel = (field: LevelField, price: number, done: boolean) => {
@@ -1063,6 +1116,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         {/* ------------------------------ right: the order form ------------------------------ */}
         <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly ? "hidden" : "grid"}`}>
           {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
+          <div className="order-last bg-card p-3" data-testid="card-terminal-coach-check">
+            <CoachCheck build={buildCheck} />
+          </div>
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
               {/* margin mode · leverage · available */}

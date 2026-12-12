@@ -68,6 +68,7 @@ import { registerCallSheetRoutes } from "./call-sheet-api";
 import { registerLuloRoutes } from "./lulo";
 import { registerNetWorthRoutes } from "./networth";
 import { registerChatRoutes } from "./chat-routes";
+import { registerCoachCheckRoutes } from "./coach-check";
 import { registerCalendarRoutes } from "./calendar";
 import { formatGate, gateRecordSchema, redAnswers } from "@shared/gate";
 import { attachRelay, relayStatus } from "./relay";
@@ -669,6 +670,8 @@ export async function registerRoutes(
   registerNetWorthRoutes(app);
   // The owner's chat: a model of their choosing, with read-only tools over the site's data.
   registerChatRoutes(app);
+  // The AI check of a setup drawn on the Terminal, against the coaches' rule cards: the chat's people only.
+  registerCoachCheckRoutes(app);
   // The macro and earnings calendar (server/calendar.ts).
   registerCalendarRoutes(app);
 
