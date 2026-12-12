@@ -39,6 +39,7 @@ import type { ChartPosition } from "@/components/call-sheet/call-chart";
 import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
 import { tfMs } from "@/lib/timeframes";
+import { lookColor, useLineLooks, type LineDash, type LineLook, type LineLooks } from "@/lib/indicator-styles";
 import { styleCandles, type CandleStyle } from "@/lib/candle-style";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
@@ -47,6 +48,9 @@ const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
 /** Haven compression, as on the owner's TradingView. */
 const SQUEEZE = "#FFC107";
 const bandColor = (dir: 1 | -1 | 0) => (dir === 1 ? BAND.up : dir === -1 ? BAND.down : BAND.chop);
+const DASH: Record<LineDash, LineStyle> = { solid: LineStyle.Solid, dashed: LineStyle.Dashed, dotted: LineStyle.Dotted };
+/** A line's options from its saved look. */
+const lineOpts = (l: LineLook, withColor = true) => ({ lineWidth: l.width as 1 | 2 | 3 | 4, lineStyle: DASH[l.dash], ...(withColor ? { color: lookColor(l) } : {}) });
 
 /** A #rrggbb colour at an opacity; anything else is left as it is. */
 const faded = (color: string, a: number): string => {
@@ -558,9 +562,6 @@ class PositionShade {
     ];
   }
 }
-
-/** Structure MAs' colours on the owner's TradingView. */
-const STRUCT = { ma100: "#C5C8D0", ma200: "#A3A6AF", ma300: "#82858F", h4: "#E8EAED" };
 
 const BAR_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "6h": 21_600_000, "12h": 43_200_000, "1d": 86_400_000, "1w": 604_800_000 };
 const barMsOf = (interval: string) => BAR_MS[interval] ?? tfMs(interval) ?? 3_600_000;
@@ -1201,6 +1202,7 @@ export function Candles({
   vwap,
   vwapFrom = "day",
   candleStyle = "normal",
+  indicatorsMenu,
   snapRef,
   flow,
 }: {
@@ -1246,7 +1248,7 @@ export function Candles({
   /** How big the band's flip and pullback marks are drawn: 1 is normal, 0 leaves them out. */
   bandMarkSize?: number;
   /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
-  overBand?: { ms: number; points: BandPoint[] } | null;
+  overBand?: { ms: number; points: BandPoint[]; label?: string } | null;
   /** Name every level at the right edge, the far and faint ones too. */
   labelAll?: boolean;
   /** Tint the stretches where the 100, 200 and 300 averages have come together (Haven compression) and mark the way out. */
@@ -1274,6 +1276,8 @@ export function Candles({
   vwapFrom?: VwapFrom;
   /** Candles as they are, Heikin Ashi, or coloured by RSI. */
   candleStyle?: CandleStyle;
+  /** The right-click menu's "Hide indicators": whether they are hidden, and the switch. */
+  indicatorsMenu?: { hidden: boolean; toggle: () => void };
   /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
   snapRef?: { current: null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null }) };
   /**
@@ -1290,7 +1294,7 @@ export function Candles({
   const copyPrice = (price: number) => {
     const text = price.toFixed(digitsFor(price));
     const said = () =>
-      toast({ title: `Copied ${text}`, description: "Right-click the chart at any level." });
+      toast({ title: `Copied ${text}`, });
     /*
      * The async clipboard needs a secure context, which a LAN address is not.
      * The old execCommand path still works there, and silently copying
@@ -1473,6 +1477,13 @@ export function Candles({
   labelAllRef.current = labelAll;
   const overRef = useRef(overBand);
   overRef.current = overBand;
+  // The owner's line styles; the band's colours are read by bandColor, so they are set before anything draws.
+  const looks = useLineLooks();
+  const looksRef = useRef<LineLooks>(looks);
+  looksRef.current = looks;
+  BAND.up = looks.bandUp.color;
+  BAND.down = looks.bandDown.color;
+  BAND.chop = looks.bandChop.color;
   const drawOver = () => {
     const a = api.current;
     if (!a) return;
@@ -1487,6 +1498,10 @@ export function Candles({
       .map((k, i) => ({ t: k.t, e13: e13[i], e25: e25[i], e32: e32[i] }))
       .filter((p) => Number.isFinite(p.e13))
       .map((p) => ({ ...p, dir: (p.e13 > p.e25 && p.e25 > p.e32 ? 1 : p.e13 < p.e25 && p.e25 < p.e32 ? -1 : 0) as 1 | -1 | 0 }));
+    // Named on the price scale with its timeframe, so it is never read as this chart's own band.
+    const label = want?.label ?? "";
+    a.overLines[0].applyOptions({ title: label, lastValueVisible: !!label && pts.length > 0 });
+    a.overLines[2].applyOptions({ title: label ? `${label} 32` : "", lastValueVisible: !!label && pts.length > 0 });
     a.overLines[0].setData(pts.map((p) => ({ time: time(p.t), value: p.e13, color: bandColor(p.dir) })));
     a.overLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), 0.6) })));
     a.overLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), 0.6) })));
@@ -1635,10 +1650,11 @@ export function Candles({
     ];
     const overFill = new BandFill();
     series.attachPrimitive(overFill as any);
+    // Another timeframe's band: dashed, so it stands apart from this chart's own solid band.
     const overLines = [
-      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, lineStyle: LineStyle.Dashed }),
       chart.addSeries(LineSeries, { ...quiet, lineWidth: 1, lineStyle: LineStyle.Dotted }),
-      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2 }),
+      chart.addSeries(LineSeries, { ...quiet, lineWidth: 2, lineStyle: LineStyle.Dashed }),
     ];
     // Compression is a tint over the full height of its bars: a histogram on a scale of its own, never read as a price.
     const squeezeTint = chart.addSeries(HistogramSeries, { priceScaleId: "squeeze", priceLineVisible: false, lastValueVisible: false, color: faded(SQUEEZE, 0.07), priceFormat: { type: "volume" } });
@@ -1750,10 +1766,10 @@ export function Candles({
     const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null } as const;
     const lines = [
       // Each says which it is at the right edge, on the price scale, as on TradingView.
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA100", lineWidth: 1, color: faded(STRUCT.ma100, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA200", lineWidth: 1, lineStyle: LineStyle.Dashed, color: faded(STRUCT.ma200, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA300", lineWidth: 1, lineStyle: LineStyle.Dotted, color: faded(STRUCT.ma300, 0.55) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "4h 200", lineWidth: 2, color: faded(STRUCT.h4, 0.55) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA100", ...lineOpts(looksRef.current.ma100) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA200", ...lineOpts(looksRef.current.ma200) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA300", ...lineOpts(looksRef.current.ma300) }),
+      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "4h 200", ...lineOpts(looksRef.current.h4) }),
     ];
     structSeries.current = { lines };
     drawStructure();
@@ -1870,7 +1886,7 @@ export function Candles({
   useEffect(() => {
     const a = api.current;
     if (!a) return;
-    const s = a.chart.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null, lineWidth: 2, lineStyle: LineStyle.Dotted, color: "#2962FF" });
+    const s = a.chart.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null, ...lineOpts(looksRef.current.vwap) });
     vwapSeries.current = s;
     drawVwap();
     return () => {
@@ -1885,6 +1901,19 @@ export function Candles({
   useEffect(() => {
     drawVwap();
   }, [vwap, vwapFrom, candles, visibleUntil, epoch, interval]);
+
+  // A style changed in the settings: the lines take it at once, and the band is drawn again in its colours.
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const l = looksRef.current;
+    a.bandLines.forEach((s, i) => s.applyOptions(lineOpts([l.band13, l.band25, l.band32][i], false)));
+    structSeries.current?.lines.forEach((s, i) => s.applyOptions(lineOpts([l.ma100, l.ma200, l.ma300, l.h4][i])));
+    vwapSeries.current?.applyOptions(lineOpts(l.vwap));
+    drawBand();
+    drawOver();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [looks, epoch]);
 
   /*
    * Market flow. Open interest gets a pane of its own: the line, and under it
@@ -2608,6 +2637,35 @@ export function Candles({
     const y = a.chart.panes()[0]?.getHeight() ?? 0;
     setFreeScale((was) => (was && was.x === x && was.y === y ? was : { x, y }));
   };
+  /* The right-click menu, and what it switches. */
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close();
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", key);
+    };
+  }, [menu]);
+  const [drawingsShown, setDrawingsShown] = useState(true);
+  useEffect(() => {
+    if (!drawings) return;
+    setDrawingsShown(drawings.drawingsVisible());
+    return drawings.on("visibility", (v: boolean) => setDrawingsShown(v));
+  }, [drawings]);
+  /** Back to the opening view: the price scale automatic, the last 200 bars with a little room on the right. */
+  const resetView = () => {
+    const a = api.current;
+    if (!a) return;
+    a.series.priceScale().setAutoScale(true);
+    setFreeScale(null);
+    const n = bars().length;
+    if (n > 0) a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 200), to: n + 5 });
+    askThin();
+  };
   const autoScale = () => {
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
@@ -2887,13 +2945,42 @@ export function Candles({
           const a = api.current;
           const host = hostRef.current;
           if (!a || !host) return;
-          const y = e.clientY - host.getBoundingClientRect().top;
-          const price = a.series.coordinateToPrice(y);
-          if (price == null || !isFinite(price as number)) return;
+          const r = host.getBoundingClientRect();
+          const price = a.series.coordinateToPrice(e.clientY - r.top);
           e.preventDefault();
-          copyPrice(Number(price));
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null });
         }}
       />
+      {menu && (
+        <div
+          className="absolute z-30 min-w-[170px] rounded-md border border-border bg-popover py-1 text-[12px] shadow-lg"
+          style={{ left: Math.min(menu.x, (hostRef.current?.clientWidth ?? 9999) - 180), top: Math.min(menu.y, (hostRef.current?.clientHeight ?? 9999) - 130) }}
+          onPointerDown={(e) => e.stopPropagation()}
+          data-testid="chart-menu"
+        >
+          {(
+            [
+              menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
+              drawings && ["drawings", drawingsShown ? "Hide drawings" : "Show drawings", () => drawings.setDrawingsVisible(!drawingsShown)],
+              indicatorsMenu && ["indicators", indicatorsMenu.hidden ? "Show indicators" : "Hide indicators", indicatorsMenu.toggle],
+              ["reset", "Reset view", resetView],
+            ].filter(Boolean) as [string, string, () => void][]
+          ).map(([k, label, run]) => (
+            <button
+              key={k}
+              type="button"
+              className="block w-full px-3 py-1 text-left hover:bg-secondary"
+              onClick={() => {
+                run();
+                setMenu(null);
+              }}
+              data-testid={`chart-menu-${k}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {freeScale && (
         <button
           type="button"
