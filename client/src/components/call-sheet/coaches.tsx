@@ -7,6 +7,9 @@ import { livePnl } from "@shared/call-sheet-trades";
 import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
+import { coachColor } from "@/lib/call-sheet";
+import { downColor, upColor } from "@/lib/chart-theme";
+import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
@@ -162,6 +165,8 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
       ),
     [ctx, k, inst],
   );
+  // What he drew on the chart he posted with this call.
+  const drawings = useMemo(() => toChartDrawings(parseDrawings(inst.item?.drawings), coachColor(ctx, id), upColor(), downColor()), [inst.item?.drawings, id, ctx.sources]);
   const parts = splitPlan(inst.item?.plan, inst.item?.context, inst.item?.lead);
   const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim() && !l.from);
   const old = inst.date && inst.date < day;
@@ -220,7 +225,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go }: { ctx: CallCt
       )}
       {cd ? (
         <div className="flex min-w-0 flex-col gap-2">
-          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={380} slot={`coach-${k}`} note={`${coachName(ctx, id)}'s levels only.`} testId={`call-chart-coach-${k}`} />
+          <CallChart symbol={k} candles={cd} levels={drawn.levels} marks={drawn.marks} height={380} drawings={drawings} slot={`coach-${k}`} note={`${coachName(ctx, id)}'s levels only.`} testId={`call-chart-coach-${k}`} />
           {priced.length > 0 && (
             <details className="text-xs">
               <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{priced.length} levels as a list</summary>
