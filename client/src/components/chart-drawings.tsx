@@ -17,8 +17,9 @@ import type { IChartApi, ISeriesApi } from "lightweight-charts";
 // journal's other trade charts, which share this file, never download it.
 import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
 type DrawingLib = typeof import("lightweight-charts-drawing");
-import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Trash2, TrendingUp } from "lucide-react";
+import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Star, Trash2, TrendingUp } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
+import { setToolHost, useFavourites } from "@/lib/favorites";
 
 /**
  * His fib, as his TradingView "Bull Fib Area" / "Bear Fib Area" templates:
@@ -147,7 +148,7 @@ export const drawingsMarket = (symbol: string) => symbol.toUpperCase().replace(/
 const rawKey = (symbol: string) => scopedKey(`edgeline.drawings.v1.${symbol}`);
 const storeKey = (symbol: string) => rawKey(drawingsMarket(symbol));
 
-const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] = [
+export const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] = [
   { kind: "trend-line", label: "Trend line", Icon: TrendingUp },
   { kind: "horizontal-line", label: "Horizontal line", Icon: Minus },
   { kind: "fib-retracement", label: "Fib retracement", Icon: Rows3 },
@@ -240,6 +241,7 @@ export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
   const [magnet, setMagnet] = useState(true);
   const [hidden, setHidden] = useState(false);
   const [selected, setSelected] = useState(0);
+  const fav = useFavourites();
   const dmRef = useRef(dm);
   dmRef.current = dm;
 
@@ -247,7 +249,9 @@ export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
     if (!dm) return;
     setTool(dm.tool());
     setHidden(!dm.drawingsVisible());
+    setToolHost(dm as any);
     const offs = [
+      () => setToolHost(null),
       dm.on("tool", (k) => setTool(k)),
       dm.on("selection", (ids) => setSelected(ids.length)),
       dm.on("visibility", (v) => setHidden(!v)),
@@ -282,16 +286,21 @@ export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
         <MousePointer2 className="h-4 w-4" />
       </button>
       {TOOLS.map(({ kind, label, Icon }) => (
-        <button
-          key={kind}
-          type="button"
-          title={label}
-          className={btn(tool === kind)}
-          onClick={() => dm?.setTool(tool === kind ? null : kind)}
-          data-testid={`draw-${kind}`}
-        >
-          <Icon className="h-4 w-4" />
-        </button>
+        <div key={kind} className="group relative">
+          <button type="button" title={label} className={btn(tool === kind)} onClick={() => dm?.setTool(tool === kind ? null : kind)} data-testid={`draw-${kind}`}>
+            <Icon className="h-4 w-4" />
+          </button>
+          {/* A star on hover, as on TradingView: a starred tool is on the floating bar over the chart. */}
+          <button
+            type="button"
+            onClick={() => fav.toggle(`tool:${kind}`)}
+            title={fav.has(`tool:${kind}`) ? "Remove from the floating bar" : "Add to the floating bar"}
+            className={`absolute -right-1 -top-1 rounded-full bg-card p-px ${fav.has(`tool:${kind}`) ? "text-foreground" : "hidden text-muted-foreground group-hover:block"}`}
+            data-testid={`fav-tool-${kind}`}
+          >
+            <Star className="h-2.5 w-2.5" fill={fav.has(`tool:${kind}`) ? "currentColor" : "none"} />
+          </button>
+        </div>
       ))}
       <div className="my-1 h-px w-5 bg-border" />
       <button

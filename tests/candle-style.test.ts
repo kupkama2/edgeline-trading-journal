@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { heikinAshi, rainbowColor, rsi, styleCandles } from "../client/src/lib/candle-style";
+import { foldBars, tfMs, baseOf } from "../client/src/lib/timeframes";
+
+const bars = [
+  { t: 0, o: 10, h: 12, l: 9, c: 11 },
+  { t: 60_000, o: 11, h: 14, l: 10, c: 13 },
+];
+
+describe("candle style", () => {
+  it("averages Heikin Ashi bars with the one before", () => {
+    const ha = heikinAshi(bars);
+    expect(ha[0]).toEqual({ t: 0, o: 10.5, h: 12, l: 9, c: 10.5 });
+    expect(ha[1].o).toBe(10.5);
+    expect(ha[1].c).toBe(12);
+    expect(ha[1].h).toBe(14);
+    expect(ha[1].l).toBe(10);
+  });
+  it("colours rainbow bars by RSI and keeps the prices", () => {
+    const up = Array.from({ length: 20 }, (_, i) => i + 1);
+    expect(rsi(up).at(-1)).toBe(100);
+    expect(rainbowColor(10)).toBe("hsl(0 85% 55%)");
+    expect(rainbowColor(90)).toBe("hsl(280 85% 55%)");
+    const s = styleCandles(bars, "rainbow");
+    expect(s[1].close).toBe(13);
+    expect(s[1].color).toBe("#787B86");
+    expect(styleCandles(bars, "normal")[0].color).toBeUndefined();
+  });
+});
+
+describe("custom timeframes", () => {
+  it("builds a timeframe from a base that divides it", () => {
+    expect(tfMs("2h")).toBe(7_200_000);
+    expect(baseOf("2h")).toBe("1h");
+    expect(baseOf("3m")).toBe("1m");
+    expect(tfMs("nonsense")).toBeNull();
+  });
+  it("folds base bars into the longer ones", () => {
+    const h = 3_600_000;
+    const ks = [0, 1, 2, 3].map((i) => ({ t: i * h, o: i, h: i + 1, l: i - 1, c: i + 0.5, v: 1 }));
+    const two = foldBars(ks, 2 * h);
+    expect(two).toHaveLength(2);
+    expect(two[0]).toMatchObject({ t: 0, o: 0, h: 2, l: -1, c: 1.5, v: 2 });
+  });
+});

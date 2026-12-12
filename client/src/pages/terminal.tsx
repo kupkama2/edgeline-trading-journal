@@ -16,10 +16,14 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, Maximize2, Minimize2, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, Maximize2, Minimize2, Star, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
+import { FloatingBar } from "@/components/floating-bar";
+import { CANDLE_STYLES, candleStyleOf, type CandleStyle } from "@/lib/candle-style";
+import { useFavourites } from "@/lib/favorites";
+import { baseOf, DEFAULT_TFS, foldBars, normTf, readTimeframes, saveTimeframes, sortTfs, tfMs } from "@/lib/timeframes";
 import { readTimeframe } from "@shared/market-read";
 import { biasText } from "@shared/call-sheet-view";
 import { usePrefs } from "@/lib/prefs";
@@ -94,13 +98,13 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
 ];
 
 /** How the indicators are drawn, kept in this browser per account. */
-type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean; vwapFrom: VwapFrom };
+type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean; vwapFrom: VwapFrom; candleStyle: CandleStyle };
 const readLook = (): IndicatorLook => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
-    return { markSize: markSizeOf(v), readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true, vwapFrom: vwapFromOf(v) };
+    return { markSize: markSizeOf(v), readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true, vwapFrom: vwapFromOf(v), candleStyle: candleStyleOf(v.candleStyle) };
   } catch {
-    return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false, vwapFrom: "day" };
+    return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false, vwapFrom: "day", candleStyle: "normal" };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -108,8 +112,6 @@ import type { TradeWithTags } from "@shared/schema";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 
-const INTERVALS = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
-type Interval = (typeof INTERVALS)[number];
 
 const numOrNull = (s: string): number | null => {
   const v = Number(String(s).replace(/,/g, "").trim());
@@ -249,7 +251,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   /** No trading account: the chart alone, on Hyperliquid's markets. */
   const chartOnly = !account;
   const [symbol, setSymbol] = useState(chartOnly ? "BTC" : "BTCUSDT");
-  const [interval, setInterval_] = useState<Interval>("15m");
+  const [interval, setInterval_] = useState<string>("15m");
+  // The feed timeframe the chart's is built from: itself for the venues' own, a finer one for the owner's (3m from 1m).
+  const baseTf = baseOf(interval) ?? "15m";
+  const tfFold = baseTf === interval ? null : tfMs(interval);
+  const intraday = (tfMs(interval) ?? 0) < 86_400_000;
+  const [tfs, setTfsState] = useState(readTimeframes);
+  const setTfs = (next: { all: string[]; shown: string[] }) => {
+    const v = { all: sortTfs(next.all), shown: sortTfs(next.shown) };
+    setTfsState(v);
+    saveTimeframes(v);
+  };
+  const [tfDraft, setTfDraft] = useState("");
+  const fav = useFavourites();
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
   const [, routed] = useRoute("/terminal/:symbol");
   const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
@@ -298,8 +312,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
   const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
-  const candlesQ = useTerminalCandles(charted, interval, feed);
-  const { candles, live: tapeLive } = useLiveKlines(charted, interval, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
+  const candlesQ = useTerminalCandles(charted, baseTf, feed);
+  const { candles: baseCandles, live: tapeLive } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
+  const candles = useMemo(() => (tfFold ? foldBars(baseCandles, tfFold) : baseCandles), [baseCandles, tfFold]);
   const last = candles.length ? candles[candles.length - 1].c : null;
   // The coaches' levels on this symbol, behind the order lines.
   // One coach alone on the chart: picked from the list under it.
@@ -335,12 +350,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     });
   // How far price normally travels today, from the day bars: only below the daily chart, where "today" is a stretch of bars.
   // Daily levels: opens and yesterday's value area, on UTC days, so not for the futures (their session is not a UTC day).
-  const lvlOn = ind.lvl && interval !== "1d" && feed !== "sheet";
-  const dayQ = useTerminalCandles((ind.atr || lvlOn) && interval !== "1d" ? charted : null, "1d", feed, 60_000);
+  const lvlOn = ind.lvl && intraday && feed !== "sheet";
+  const dayQ = useTerminalCandles((ind.atr || lvlOn) && intraday ? charted : null, "1d", feed, 60_000);
   const days = dayQ.data?.candles;
   // Today's bar from the day feed can be a quarter minute old: the tape's last price widens it.
   const atr = useMemo(() => {
-    if (!ind.atr || interval === "1d" || !days?.length || last == null) return null;
+    if (!ind.atr || !intraday || !days?.length || last == null) return null;
     const today = days[days.length - 1];
     return dailyAtrLevels([...days.slice(0, -1), { ...today, h: Math.max(today.h, last), l: Math.min(today.l, last) }]);
   }, [days, ind.atr, interval, last]);
@@ -375,7 +390,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   // Market flow: OI, funding and the liquidation map from the server; Binance's liquidations live from its stream.
   const flowOn = (ind.oi || ind.cvd || ind.liqmap || ind.liqest) && feed !== "sheet";
-  const flowQ = useTerminalFlow(flowOn ? charted : null, interval, feed);
+  const flowQ = useTerminalFlow(flowOn ? charted : null, baseTf, feed);
   const liveLiqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
   const flow = useMemo(
     () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null),
@@ -389,7 +404,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   }, [lvlOn, days, quarterQ.data]);
   const dailySig = daily.map((l) => `${l.name}${l.price}`).join("|");
   // Structure MAs' 4h 200, from the 4h chart's own bars, below the 4h chart only.
-  const h4On = ind.ma && ["1m", "3m", "5m", "15m", "30m", "1h", "2h"].includes(interval);
+  const h4On = ind.ma && (tfMs(interval) ?? 0) < 14_400_000;
   const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
   const behind = useMemo<ContextLevel[]>(() => {
@@ -805,7 +820,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           <div className="min-w-0 overflow-hidden bg-card" data-testid="card-terminal-chart">
             <div className="flex flex-wrap items-center gap-2 border-b border-border/40 px-2 py-1">
               <div className="flex items-center gap-0.5">
-                {INTERVALS.map((f) => (
+                {tfs.shown.map((f) => (
                   <button
                     key={f}
                     type="button"
@@ -817,6 +832,75 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     {f}
                   </button>
                 ))}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <button type="button" className="rounded px-1 py-0.5 text-muted-foreground hover:text-foreground" title="Timeframes: which show here, and your own" data-testid="terminal-tf-menu">
+                      <ChevronDown className="h-3 w-3" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-56 p-2 text-[12px]" data-testid="terminal-tf-list">
+                    {tfs.all.map((f) => (
+                      <label key={f} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-secondary/60">
+                        <input
+                          type="checkbox"
+                          checked={tfs.shown.includes(f)}
+                          onChange={(e) => setTfs({ all: tfs.all, shown: e.target.checked ? [...tfs.shown, f] : tfs.shown.filter((x) => x !== f) })}
+                          data-testid={`terminal-tf-show-${f}`}
+                        />
+                        <span className="font-mono">{f}</span>
+                        <span className="ml-auto" />
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              fav.toggle(`tf:${f}`);
+                            }}
+                            title={fav.has(`tf:${f}`) ? "Remove from the floating bar" : "Add to the floating bar"}
+                            className={fav.has(`tf:${f}`) ? "text-foreground" : "text-muted-foreground/40 hover:text-foreground"}
+                            data-testid={`fav-tf-${f}`}
+                          >
+                            <Star className="h-3 w-3" fill={fav.has(`tf:${f}`) ? "currentColor" : "none"} />
+                          </button>
+                        {!DEFAULT_TFS.includes(f) && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setTfs({ all: tfs.all.filter((x) => x !== f), shown: tfs.shown.filter((x) => x !== f) });
+                              if (interval === f) setInterval_("15m");
+                            }}
+                            className="text-muted-foreground hover:text-foreground"
+                            aria-label={`Remove ${f}`}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </label>
+                    ))}
+                    <form
+                      className="mt-2 flex gap-1 border-t border-border/60 pt-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const f = normTf(tfDraft);
+                        if (!baseOf(f)) return;
+                        setTfs({ all: tfs.all.includes(f) ? tfs.all : [...tfs.all, f], shown: tfs.shown.includes(f) ? tfs.shown : [...tfs.shown, f] });
+                        setInterval_(f);
+                        setTfDraft("");
+                      }}
+                    >
+                      <input
+                        value={tfDraft}
+                        onChange={(e) => setTfDraft(e.target.value)}
+                        placeholder="e.g. 3m, 2h, 1w"
+                        className={`h-6 min-w-0 flex-1 rounded border bg-background px-1.5 font-mono text-[12px] outline-none ${tfDraft && !baseOf(normTf(tfDraft)) ? "border-loss" : "border-border"}`}
+                        data-testid="terminal-tf-input"
+                      />
+                      <button type="submit" disabled={!baseOf(normTf(tfDraft))} className="rounded px-1.5 text-primary disabled:opacity-40" data-testid="terminal-tf-add">
+                        Add
+                      </button>
+                    </form>
+                  </PopoverContent>
+                </Popover>
               </div>
               <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Indicators" data-testid="terminal-indicators">
                 <button
@@ -842,7 +926,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                         <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground" title={title}>
                           <input type="checkbox" checked={ind[k]} onChange={() => flip(k)} data-testid={`terminal-indicator-${k}`} />
                           <span className={ind[k] ? "text-foreground" : ""}>{label}</span>
-                          {DEFAULT_INDICATORS[k] && <span className="ml-auto text-[11px] text-muted-foreground/60">default</span>}
+                          <span className="ml-auto text-[11px] text-muted-foreground/60">{DEFAULT_INDICATORS[k] ? "default" : ""}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              fav.toggle(`ind:${k}`);
+                            }}
+                            title={fav.has(`ind:${k}`) ? "Remove from the floating bar" : "Add to the floating bar"}
+                            className={fav.has(`ind:${k}`) ? "text-foreground" : "text-muted-foreground/40 hover:text-foreground"}
+                            data-testid={`fav-ind-${k}`}
+                          >
+                            <Star className="h-3 w-3" fill={fav.has(`ind:${k}`) ? "currentColor" : "none"} />
+                          </button>
                         </label>
                       ))}
                     </div>
@@ -853,6 +949,24 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                         <span className="font-mono text-muted-foreground">{look.markSize === 0 ? "off" : `${look.markSize.toFixed(2)}×`}</span>
                       </div>
                       <Slider min={0} max={2} step={0.25} value={[look.markSize]} onValueChange={([v]) => setLook({ markSize: v })} aria-label="Size of the band's flip and pullback marks" data-testid="slider-band-mark-size" />
+                    </div>
+                    <div className="flex items-center gap-2" data-testid="candle-style">
+                      <span className="font-medium">Candles</span>
+                      <span className="ml-auto flex gap-0.5">
+                        {CANDLE_STYLES.map(([k, label]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setLook({ candleStyle: k })}
+                            aria-pressed={look.candleStyle === k}
+                            title={k === "rainbow" ? "Coloured by the 14-bar RSI: red oversold, violet overbought" : undefined}
+                            className={`rounded px-1.5 py-0.5 text-[11px] ${look.candleStyle === k ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                            data-testid={`candle-style-${k}`}
+                          >
+                            {k === "normal" ? "plain" : label}
+                          </button>
+                        ))}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2" data-testid="vwap-from">
                       <span className="font-medium">VWAP from</span>
@@ -990,6 +1104,15 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               )}
             </div>
             <div ref={chartBox} className="relative min-w-0 overflow-hidden p-1.5">
+              {candles.length > 0 && (
+                <FloatingBar
+                  items={fav.list}
+                  indicators={INDICATORS.map(([k, label]) => ({ key: k, label, on: ind[k] }))}
+                  onIndicator={(k) => flip(k as keyof Indicators)}
+                  interval={interval}
+                  onInterval={setInterval_}
+                />
+              )}
               {picked && (
                 <LevelCard
                   coach={coach}
@@ -1030,7 +1153,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     candles={candles}
                     levels={levels}
                     onLevel={onLevel}
-                    loadPage={(before) => fetchTerminalPage(charted ?? symbol, interval, before, feed)}
+                    loadPage={(before) => fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
                     height={full ? Math.max(320, viewH - 150) : 500 + 110 * flowPanes}
                     entryActions={entryActions}
                     drawingsKey={symbol}
@@ -1048,6 +1171,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
                     vwapFrom={look.vwapFrom}
+                    candleStyle={look.candleStyle}
                     snapRef={snapRef}
                     flow={flow}
                   />
