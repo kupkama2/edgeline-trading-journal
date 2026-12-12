@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barDelta, cvd, liqOnBars, oiOnBars, oiPeriodFor, parseForceOrder } from "../shared/terminal-flow";
+import { barDelta, cvd, fundingOnBars, fundingYearly, liqOnBars, oiOnBars, oiPeriodFor, parseForceOrder } from "../shared/terminal-flow";
 
 const H = 3_600_000;
 const bar = (i: number, o: number, c: number, v?: number, tb?: number) => ({ t: i * H, o, h: Math.max(o, c), l: Math.min(o, c), c, v, tb });
@@ -34,5 +34,14 @@ describe("market flow", () => {
   it("maps the chart interval to an OI period Binance has", () => {
     expect(oiPeriodFor("1m")).toBe("5m");
     expect(oiPeriodFor("4h")).toBe("4h");
+  });
+});
+
+describe("funding on bars", () => {
+  it("annualises and steps the last settled rate onto each bar", () => {
+    expect(fundingYearly(0.0001, 8 * H)).toBeCloseTo(0.1095);
+    const bars = [0, 1, 2, 3].map((i) => ({ t: i * 4 * H }));
+    const f = fundingOnBars(bars, 4 * H, [{ t: 0, rate: 0.0001 }, { t: 8 * H, rate: -0.0002 }], 8 * H);
+    expect(f.map((x) => Number(x.yearly.toFixed(4)))).toEqual([0.1095, -0.219, -0.219, -0.219]);
   });
 });
