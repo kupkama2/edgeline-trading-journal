@@ -90,3 +90,18 @@ describe("what a clicked level and its coach carry", () => {
     expect(r.coaches).toEqual([{ src: "grp-one", instrument: "BTC", bias: "bullish", lead: "Waiting for a sweep to go long", headline: "Range day", context: "Range low held.", plan: ["Long the sweep"], date: "2026-03-10", at: "2026-03-10T08:00:00Z", link: "https://example.com/p", levels: 1 }]);
   });
 });
+
+import { sheetTickers } from "../shared/terminal-levels";
+describe("the Call Sheet's markets to walk through", () => {
+  it("pins BTC, ES and NQ, then lists the rest by their latest post", () => {
+    const c: CallCtx = {
+      ...ctx,
+      calls: [
+        { id: "p", date: "2026-03-10", at: "2026-03-10T07:00:00Z", source: "grp-one", items: [{ instrument: "SOL" }, { instrument: "BTC" }] },
+        { id: "q", date: "2026-03-10", at: "2026-03-10T09:00:00Z", source: "grp-two", items: [{ instrument: "HYPE" }, { instrument: "XAU", at: "2026-03-10T06:00:00Z" }] },
+      ],
+    };
+    expect(sheetTickers(c).map((t) => t.instrument)).toEqual(["BTC", "ES", "NQ", "HYPE", "SOL", "XAU"]);
+    expect(sheetTickers(c)[1]).toEqual({ instrument: "ES", at: null });
+  });
+});
