@@ -32,7 +32,7 @@ import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
 import { DrawingBar, useChartDrawings } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { trendBand } from "@shared/indicators";
-import { structureMAs, stepOnto, volumeProfile, type Profile } from "@shared/indicators";
+import { structureMAs, stepOnto, volumeProfile, type Profile, type StructurePoint } from "@shared/indicators";
 
 /** The trend band as on the owner's TradingView: orange stacked up, blue stacked down, grey when choppy. */
 const BAND = { up: "#FF9800", down: "#4C8DFF", chop: "#787B86" };
@@ -247,6 +247,9 @@ class VolumeProfileShade {
   detached() {
     this.series = null;
     this.redraw = null;
+  }
+  get(): Profile | null {
+    return this.p;
   }
   set(p: Profile | null) {
     this.p = p;
@@ -1207,6 +1210,7 @@ export function Candles({
   const structRef = useRef(structure);
   structRef.current = structure;
   const structSeries = useRef<{ lines: ISeriesApi<"Line">[] } | null>(null);
+  const structPoints = useRef<Map<number, StructurePoint>>(new Map());
   const drawStructure = () => {
     const s = structSeries.current;
     if (!s) return;
@@ -1215,6 +1219,7 @@ export function Candles({
     const barMs = barMsOf(interval);
     const h4 = want?.h4 && barMs < 4 * 3600_000 ? stepOnto(drawn, barMs, want.h4) : null;
     const points = want ? structureMAs(drawn, h4).points : [];
+    structPoints.current = new Map(points.map((p) => [p.t / 1000, p]));
     const time = (t: number) => (t / 1000) as UTCTimestamp;
     const keys = ["ma100", "ma200", "ma300", "h4"] as const;
     keys.forEach((k, i) => s.lines[i].setData(points.filter((p) => Number.isFinite(p[k])).map((p) => ({ time: time(p.t), value: p[k] }))));
@@ -1291,6 +1296,61 @@ export function Candles({
   useEffect(() => {
     drawProfile();
   }, [profile, candles, visibleUntil, epoch]);
+
+  /*
+   * Hover a line for what it is: the nearest indicator line or level within a
+   * few pixels of the cursor gets a small tag beside it with its name, price
+   * and distance from the last price. Written straight into the DOM, as the
+   * OHLC readout is, so moving the mouse re-renders nothing.
+   */
+  const hoverRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const onMove = (param: { point?: { x: number; y: number }; time?: Time }) => {
+      const el = hoverRef.current;
+      if (!el) return;
+      const hide = () => {
+        el.style.display = "none";
+      };
+      if (!param.point || drawingsRef.current?.tool()) return hide();
+      const y = param.point.y;
+      const cands: { name: string; price: number }[] = [];
+      const sp = param.time != null ? structPoints.current.get(param.time as number) : undefined;
+      if (sp && structRef.current) {
+        cands.push({ name: "MA 100", price: sp.ma100 }, { name: "200", price: sp.ma200 }, { name: "MA 300", price: sp.ma300 }, { name: "4h 200", price: sp.h4 });
+      }
+      const prof = profileRef.current ? vp.current?.get() : null;
+      if (prof) cands.push({ name: "POC", price: prof.poc }, { name: "VAH", price: prof.vah }, { name: "VAL", price: prof.val });
+      for (const l of contextRef.current ?? []) if (l.title) cands.push({ name: l.title, price: l.price });
+      let best: { name: string; price: number } | null = null;
+      let bd = 6;
+      for (const c of cands) {
+        if (!Number.isFinite(c.price)) continue;
+        const cy = a.series.priceToCoordinate(c.price);
+        if (cy != null && Math.abs(cy - y) < bd) {
+          bd = Math.abs(cy - y);
+          best = c;
+        }
+      }
+      if (!best) return hide();
+      const all = bars();
+      const last = all.length ? all[all.length - 1].c : null;
+      const pct = last ? ((best.price / last - 1) * 100).toFixed(2) : null;
+      el.textContent = `${best.name}  ${num(best.price)}${pct != null ? `  ${Number(pct) >= 0 ? "+" : ""}${pct}%` : ""}`;
+      el.style.display = "block";
+      el.style.left = `${param.point.x + 12}px`;
+      el.style.top = `${(a.series.priceToCoordinate(best.price) ?? y) - 22}px`;
+    };
+    a.chart.subscribeCrosshairMove(onMove as any);
+    return () => {
+      try {
+        a.chart.unsubscribeCrosshairMove(onMove as any);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+  }, [epoch]);
 
   /*
    * Levels on their own clock, apart from the bars.
@@ -1744,6 +1804,12 @@ export function Candles({
           e.preventDefault();
           copyPrice(Number(price));
         }}
+      />
+      <div
+        ref={hoverRef}
+        className="pointer-events-none absolute z-20 hidden whitespace-nowrap rounded border border-border bg-popover/95 px-1.5 py-0.5 font-mono text-[11px] text-foreground shadow"
+        style={{ display: "none" }}
+        data-testid="chart-hover-tag"
       />
       <span
         ref={readoutRef}
