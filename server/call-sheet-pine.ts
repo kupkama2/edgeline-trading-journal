@@ -189,7 +189,8 @@ async function buildPine(now: number): Promise<PineBuild> {
       await writeFile(join(dir, "levels.pine"), code);
       const p = await python(["pine_post.py", "levels.pine"], dir);
       if (p.code === 0 && p.out) code = p.out;
-      else notes.push(`pine_post failed: ${p.err.trim().slice(-200) || `exit ${p.code}`}`);
+      // Without its styling steps the indicator is the old design: said as a failure, never handed out or pushed.
+      else throw new PineError(`The indicator's restyling (pine_post) failed, so nothing was built: ${p.err.trim().slice(-200) || `exit ${p.code}`}`);
     } else notes.push("No pine_post in Edgeline: built without it.");
 
     code = renameToLevels(code);
@@ -200,7 +201,7 @@ async function buildPine(now: number): Promise<PineBuild> {
       await writeFile(join(dir, "levels.pine"), code);
       const p = await python(["levels_patch.py", "levels.pine"], dir);
       if (p.code === 0 && p.out) code = p.out;
-      else notes.push(`levels_patch failed, built without it: ${p.err.trim().slice(-200) || `exit ${p.code}`}`);
+      else throw new PineError(`The indicator's style patch (levels_patch) failed, so nothing was built: ${p.err.trim().slice(-200) || `exit ${p.code}`}`);
     } else notes.push("No levels_patch in Edgeline (meta/pinepatch): built without it.");
 
     const m = /(\d+) levels, (\d+) trades/.exec(stats);

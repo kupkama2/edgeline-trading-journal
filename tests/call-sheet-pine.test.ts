@@ -81,12 +81,9 @@ describe.skipIf(!DB || !hasPython)("building the indicator on the server", () =>
     expect(b.bytes).toBe(Buffer.byteLength(b.code));
     expect(b.trades).toBeGreaterThanOrEqual(1);
 
-    // A patch that fails is left out and said, never half applied.
+    // A patch that fails stops the build: the unstyled indicator is never handed out.
     await put("meta", "pinepatch", { code: PATCH_BAD, version: "bad" });
-    const c = await pineIndicator();
-    expect(c.code).not.toContain("// patched");
-    expect(c.code).toContain("// post");
-    expect(c.notes.join(" ")).toMatch(/levels_patch failed.*anchor missing/);
+    await expect(pineIndicator()).rejects.toThrow(/levels_patch.*failed.*anchor missing/);
 
     for (const [col, id] of [["meta", "pinegen"], ["meta", "pinepost"], ["meta", "pinepatch"], ["calls", `${today}__pine-recent`], ["calls", "2000-01-01__pine-old"], ["trades", "pine-open"], ["trades", "pine-closed"]]) await callSheetStore.remove(col, id);
   });
