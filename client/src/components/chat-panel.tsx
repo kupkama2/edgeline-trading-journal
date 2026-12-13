@@ -338,6 +338,8 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
           if (chart) drawn.push(chart);
           setLive((l) => (l ? { ...l, tools: [...l.tools, { name: e.name, done: false, ok: true }], charts: chart ? [...l.charts, chart] : l.charts } : l));
         } else if (e.t === "tool_done") {
+          // Alerts the chat set or removed: their dotted lines on the chart follow at once.
+          if (e.name === "set_alerts" || e.name === "remove_alerts") void queryClient.invalidateQueries({ queryKey: ["/api/terminal/alerts"] });
           if (e.name === "draw_on_chart") {
             const input = toDraw.shift();
             if (e.ok && input) addChatDrawings(input);

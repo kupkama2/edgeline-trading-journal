@@ -312,6 +312,11 @@ CREATE TABLE IF NOT EXISTS price_alerts (
   created_at TEXT NOT NULL,
   fired_at TEXT
 );
+-- An alert can belong to a trade (gone when the trade ends), wait for a candle to close past its price rather than a
+-- touch, and say who made it ('ai' when the chat set it).
+ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS trade_id INTEGER;
+ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS close_tf TEXT;
+ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS made_by TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS terminal_rules (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
