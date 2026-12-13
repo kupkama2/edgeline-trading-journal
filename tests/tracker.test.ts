@@ -960,4 +960,39 @@ describe.skipIf(!DB)("the journal following an account on its venue", () => {
     expect((await store.listTrades()).find((t: any) => t.symbol === "CNL")).toMatchObject({ status: "cancelled" });
     hlPositions = hlPositions.filter((p) => p.position.coin !== "LMT");
   });
+
+  it("keeps an order waiting while it rests beside a position on its coin, and never takes it for a fill it did not make", async () => {
+    const T = Date.now() - 5 * MIN;
+    const lim = (coin: string, oid: number, px: string) => ({ coin, oid, side: "B", limitPx: px, sz: "2", isTrigger: false, triggerPx: null, orderType: "Limit", reduceOnly: false, isPositionTpsl: false, timestamp: T, children: [] });
+    const keepOrders = hlOrders.slice();
+    const keepPositions = hlPositions.slice();
+    const byOid = async (oid: number) => (await store.listTrades()).find((t: any) => t.externalId === `hl-order:${HL}:${oid}`);
+
+    // Two limits on one coin; the first fills, the second still rests.
+    hlOrders = [...keepOrders, lim("TWO", 9801, "20"), lim("TWO", 9802, "19")];
+    await run();
+    expect((await byOid(9801))?.status).toBe("pending");
+    expect((await byOid(9802))?.status).toBe("pending");
+    const x = (await byOid(9801))!;
+    hlOrders = [...keepOrders, lim("TWO", 9802, "19")];
+    hlFills.push({ coin: "TWO", px: "20", sz: "2", side: "B", time: Date.now() - 30_000, startPosition: "0", dir: "Open Long", closedPnl: "0", fee: "0.01", tid: 9811, oid: 9801, crossed: false });
+    hlPositions = [...keepPositions, { position: { coin: "TWO", szi: "2", entryPx: "20", liquidationPx: "10", unrealizedPnl: "0", leverage: { type: "cross", value: 3 } } }];
+    await run();
+    expect(await get(`/api/trades/${x.id}`)).toMatchObject({ status: "open" });
+    expect((await byOid(9802))?.status).toBe("pending");
+
+    // A position the fills do not explain, on a coin where an order still rests: that order is not what filled.
+    hlOrders = [...keepOrders, lim("TWO", 9802, "19"), lim("THR", 9821, "5")];
+    await run();
+    const z = (await byOid(9821))!;
+    expect(z.status).toBe("pending");
+    hlPositions = [...hlPositions, { position: { coin: "THR", szi: "3", entryPx: "5.1", liquidationPx: "2", unrealizedPnl: "0", leverage: { type: "cross", value: 3 } } }];
+    await run();
+    expect(await get(`/api/trades/${z.id}`)).toMatchObject({ status: "pending", externalId: `hl-order:${HL}:9821` });
+    const thr = (await store.listTrades()).filter((t: any) => t.symbol === "THR");
+    expect(thr.map((t: any) => t.status).sort()).toEqual(["open", "pending"]);
+
+    hlOrders = keepOrders;
+    hlPositions = keepPositions;
+  });
 });
