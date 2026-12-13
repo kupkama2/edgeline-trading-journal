@@ -28,6 +28,7 @@ import { CoachPicker } from "@/components/coach-picker";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
 import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useFavourites } from "@/lib/favorites";
 import { baseOf, DEFAULT_TFS, foldBars, normTf, readTimeframes, saveTimeframes, sortTfs, tfMs } from "@/lib/timeframes";
 import { readTimeframe } from "@shared/market-read";
@@ -316,6 +317,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const [tradesOpen, setTradesOpen] = useDockOpen("terminal-trades");
   const [newsOpen, setNewsOpen] = useDockOpen("terminal-news");
   const [viewH, setViewH] = useState(() => window.innerHeight);
+  /*
+   * On a phone the chart is as tall as the screen has room for under the header and its own bar, above the
+   * pills: a finger on the chart moves the chart, not the page, so a chart taller than the screen could not
+   * be scrolled past. The height follows the screen as it turns.
+   */
+  const phone = useMediaQuery("(max-width: 639px)");
+  useEffect(() => {
+    if (!phone || full) return;
+    const size = () => setViewH(window.innerHeight);
+    size();
+    window.addEventListener("resize", size);
+    return () => window.removeEventListener("resize", size);
+  }, [phone, full]);
   useEffect(() => {
     if (!full) return;
     const size = () => setViewH(window.innerHeight);
@@ -1282,7 +1296,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     levels={hlSymbol ? hlLines : levels}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
-                    height={full ? Math.max(320, viewH - 150) : 500 + 110 * flowPanes}
+                    height={full ? Math.max(320, viewH - 150) : (phone ? Math.max(300, viewH - 270) : 500) + 110 * flowPanes}
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}

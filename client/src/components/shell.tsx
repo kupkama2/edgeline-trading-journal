@@ -538,7 +538,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </header>
 
       {session.data?.demo && <DemoBanner />}
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-6xl px-4 py-6 max-sm:pb-24 sm:px-6 sm:py-8">
         {/* A page that throws stops here: the header and the tabs stay, and another page is a fresh start. */}
         <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>
       </main>
