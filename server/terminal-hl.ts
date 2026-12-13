@@ -17,7 +17,7 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
 import { hlCancelAction, hlExitOrder, hlLeverageAction, hlModifyAction, hlOrderAction, hlPlanOrders, hlPrice, hlStatusWord, sizeHlPlan, type HlOrderWire, type HlSized } from "@shared/hl-orders";
-import { hlPendingKey, type HlOpenOrder } from "@shared/hyperliquid";
+import { exitTriggersFor, hlPendingKey, type HlOpenOrder } from "@shared/hyperliquid";
 import { parsePricePair } from "@shared/price-pair";
 import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
@@ -499,8 +499,7 @@ export function registerTerminalHlRoutes(app: Express): void {
         const px = hlPrice(price, m.szDecimals);
         const size = Math.abs(pos.szi);
         const want = kind === "stop" ? "sl" : "tp";
-        const isIt = (o: HlOpenOrder) => o.coin === m.coin && o.isTrigger && o.reduceOnly && (want === "sl" ? /stop/i.test(o.orderType) : /take profit/i.test(o.orderType));
-        const have = (await openOrdersFor(a.wallet, m.coin)).filter(isIt);
+        const have = exitTriggersFor(await openOrdersFor(a.wallet, m.coin), m.coin, long, want);
         // Every stop (or every target) the position has moves, each keeping its own size: none is left at the old price.
         const action = have.length
           ? hlModifyAction(have.map((o) => ({ oid: o.oid, order: hlExitOrder(m.asset, long, px, o.sz || size, want) })))
