@@ -28,7 +28,7 @@ import { aggregate, closedTrades, computeMetrics } from "@shared/metrics";
 import { parseTerminalRef, rAt } from "@shared/terminal";
 import { splitHlAsset } from "@shared/hyperliquid";
 import { cvdFor } from "@shared/flow";
-import { blockCandles, sectorTable, TIMEFRAMES, type ScreenerRow, type Timeframe } from "@shared/screener";
+import { blockCandles, sectorTable, TIMEFRAMES, type ScreenerCandle, type ScreenerRow, type Timeframe } from "@shared/screener";
 import { ASSET_CLASSES, assetClassOf, sectorOf } from "@shared/sectors";
 import type { TradeWithTags } from "@shared/schema";
 
@@ -506,7 +506,7 @@ export const CHAT_TOOLS = [
   }),
   tool({
     name: "price_candles",
-    description: "A market's own price candles on a timeframe, oldest first, as [time, open, high, low, close, volume]: what the chart shows, as numbers. Use it to read structure yourself — swing highs and lows, a range, where a level sits, how a move unfolded — before naming a level or a stop. Works for anything Hyperliquid lists.",
+    description: "A market's own price candles on a timeframe, oldest first, as [time, open, high, low, close, volume]: what the chart shows, as numbers. Use it to read structure yourself — swing highs and lows, a range, where a level sits, how a move unfolded — before naming a level or a stop. Works for anything Hyperliquid lists, BTC included.",
     schema: z.object({ coin: z.string().regex(/^[A-Za-z0-9:_-]{1,24}$/), timeframe: tfEnum.optional(), bars: z.number().int().min(10).max(150).optional() }),
     input_schema: obj(
       {
@@ -708,8 +708,30 @@ const webSearchFor = (model: string): Beta.BetaToolUnion =>
   /haiku/.test(model) ? { type: "web_search_20250305", name: "web_search", max_uses: 5 } : { type: "web_search_20260209", name: "web_search", max_uses: 5 };
 const toolsFor = (model: string): Beta.BetaToolUnion[] => [...API_TOOLS, webSearchFor(model)];
 
-/** A market's candles on a timeframe, read from the venue first when the screener has not stored them. */
-async function candlesFor(coin: string, tf: Timeframe) {
+/** How the venue spells each timeframe, the hours in one bar of it, and how many bars to read. */
+const HL_TF: Record<Timeframe, { interval: string; ms: number }> = {
+  "1h": { interval: "1h", ms: 3600_000 },
+  "4h": { interval: "4h", ms: 4 * 3600_000 },
+  "12h": { interval: "12h", ms: 12 * 3600_000 },
+  "1D": { interval: "1d", ms: 86400_000 },
+  "1W": { interval: "1w", ms: 7 * 86400_000 },
+  "1M": { interval: "1M", ms: 30 * 86400_000 },
+};
+
+/**
+ * A market's candles on a timeframe, straight from Hyperliquid: any market it lists, BTC included (the screener
+ * itself measures only alts against BTC, so its copy is the fallback, not the source).
+ */
+export async function candlesFor(coin: string, tf: Timeframe): Promise<ScreenerCandle[]> {
+  const { readHlCandles } = await import("./hyperliquid");
+  const spec = HL_TF[tf];
+  const now = Date.now();
+  try {
+    const read = await readHlCandles(coin, spec.interval as any, now - spec.ms * 300, now, 300);
+    if (read.candles.length) return read.candles.map((k: any) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c, v: k.v ?? 0 }));
+  } catch {
+    /* read from the screener's copy below */
+  }
   const { scanCoin, storedSeries, measuredSeries } = await import("./screener");
   const { TF_SPEC } = await import("@shared/screener");
   // The scan stores the series for a market outside the run, and gives the venue's own spelling of the name.
@@ -780,7 +802,7 @@ Suggesting a setup:
 The chart in front of them:
 - A message may come with what the trader is looking at on the Terminal: the market, the timeframe, the price, the Market Read, the coaches' levels and running trades on it, what the trader drew and the order ticket (entry, stop, target), and a picture of the chart. Treat it as what they mean by "this", "here" or "my setup".
 - When the trader asks to mark, draw or put something on a chart (levels from a picture he sent, a price on a date, what you found), draw it with draw_on_chart on his chart of that market. If you are not sure which market it is, ask before drawing. Say in one line what you drew.
-- When it holds a setup (a drawn position, an order ticket, or a box or line they marked), review it without being asked twice: rate it out of 10 in the first line ("Setup 6/10"), then the few reasons. Check it against the trader's standing instructions and his trading brain (trading_brain_search): the coaches' rules on entries, stops and the levels they trade. Read the coaches' rule cards (coach_rules) and say, one line each, which coaches would take it and which would be against it, with their own rule. When the snapshot has the setup measured (risk, R to each target, the levels inside the risk or in the way, in R), trust those numbers over your reading of the picture. End every review with suggest_setup: your version of the trade (entry, stop, targets) and the levels you named, so it is drawn next to his. Look at the stop (beyond the structure that defines the idea, not inside the noise; ATR is in the read), the reward to risk to the next real level (a coach's level, the value area, the prior day), the higher timeframes (a long into a falling 4h and 1D needs a reason), the coaches' levels and trades on this market (with them or against them), and events inside the trade's horizon (upcoming_events).
+- When it holds a setup (a drawn position, an order ticket, or a box or line they marked), review it without being asked twice: rate it out of 10 in the first line ("Setup 6/10"), then the few reasons. Check it against the trader's standing instructions and his trading brain (trading_brain_search): the coaches' rules on entries, stops and the levels they trade. Read the coaches' rule cards (coach_rules) and say, one line each, which coaches would take it and which would be against it, with their own rule. When the snapshot has the setup measured (risk, R to each target, the levels inside the risk or in the way, in R), trust those numbers over your reading of the picture. A limit order or a position drawn away from price is a plan that waits for price, maybe for days: judge the level and the trade from there, not as an entry now, and do not count it as another try at a trade already on unless he says it is. When it matters to the verdict and the picture does not say (how long the order rests, whether it replaces another plan, which timeframe it belongs to), ask him in one short question before rating. Judge a level-based limit by its confluence: how significant the move it is measured on (a fib of the whole swing from the low counts for more than one of a leg), and whether levels from separate methods meet there (a fib pocket and the value area's edge, a coach's level, the prior week). Read the candles (price_candles) to place the swing and the stop yourself. End every review with suggest_setup: your version of the trade (entry, stop, targets) and the levels you named, so it is drawn next to his. Look at the stop (beyond the structure that defines the idea, not inside the noise; ATR is in the read), the reward to risk to the next real level (a coach's level, the value area, the prior day), the higher timeframes (a long into a falling 4h and 1D needs a reason), the coaches' levels and trades on this market (with them or against them), and events inside the trade's horizon (upcoming_events).
 - Say plainly when something is dumb: a stop a wick would take, a target past a level price has to break first, a trade against every timeframe, size that breaks his rules, a fresh entry right into a coach's level from the wrong side. Lead with that, before anything else.
 - Prices in the snapshot are what the chart shows; do not invent levels that are not there or in the tools.
 

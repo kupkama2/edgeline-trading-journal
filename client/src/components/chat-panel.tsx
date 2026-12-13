@@ -3,13 +3,12 @@ import { readChartScreen, useHasChartScreen } from "@/lib/chart-screen";
 import { ArrowUp, Check, ChevronDown, ImagePlus, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PriceChart } from "@/components/screener/drawer";
-import { useScreenerCoin } from "@/lib/screener";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { queryClient } from "@/lib/queryClient";
 import { saveAiSetup } from "@/lib/ai-setup";
 import { addChatDrawings } from "@/lib/chat-drawings";
-import { chartOf, streamChat, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
+import { chartOf, streamChat, useChatCandles, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
 
 const MODEL_KEY = "edgeline.chat.model";
 const CHART_KEY = "edgeline.chat.with-chart";
@@ -52,7 +51,7 @@ interface Live {
 
 /** A chart the model drew: the market's candles on the timeframe, with the levels it marked. */
 function ChartCard({ c }: { c: ChatChart }) {
-  const q = useScreenerCoin(c.coin, c.timeframe);
+  const q = useChatCandles(c.coin, c.timeframe);
   return (
     <div className="rounded-md border border-border/60 p-2" data-testid="chat-chart">
       <p className="mb-1 flex flex-wrap items-baseline gap-x-2 text-[12px] text-muted-foreground">

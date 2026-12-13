@@ -8,7 +8,8 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { chatOnly } from "./admin";
 import { chatStore } from "./storage";
-import { availableModels, bubblesOf, CHAT_EFFORTS, chatEnabled, ChatRefused, DEFAULT_CHAT_MODEL, runChat, type ChatEvent } from "./chat";
+import { TIMEFRAMES, type Timeframe } from "@shared/screener";
+import { availableModels, bubblesOf, candlesFor, CHAT_EFFORTS, chatEnabled, ChatRefused, DEFAULT_CHAT_MODEL, runChat, type ChatEvent } from "./chat";
 
 /** One turn at a time per person: a second message while the first is being answered would fork the conversation. */
 const busy = new Set<number>();
@@ -20,6 +21,17 @@ export function registerChatRoutes(app: Express): void {
   app.get("/api/chat", async (req: Request, res: Response) => {
     const [models, threads] = await Promise.all([availableModels(), chatStore.threads(req.userId!)]);
     res.json({ enabled: chatEnabled(), models, defaultModel: models.some((m) => m.id === DEFAULT_CHAT_MODEL) ? DEFAULT_CHAT_MODEL : models[0]?.id, efforts: CHAT_EFFORTS, threads, notes: await chatStore.notes(req.userId!) });
+  });
+
+  /** The candles of a chart the model drew in its answer: the same read as its own tools, BTC included. */
+  app.get("/api/chat/candles", async (req: Request, res: Response) => {
+    const q = z.object({ coin: z.string().regex(/^[A-Za-z0-9:_.-]{1,24}$/), tf: z.enum(TIMEFRAMES as [Timeframe, ...Timeframe[]]) }).safeParse(req.query);
+    if (!q.success) return res.status(400).json({ message: "Which market and timeframe?" });
+    try {
+      res.json({ price: await candlesFor(q.data.coin, q.data.tf) });
+    } catch (err: any) {
+      res.status(err?.status ?? 502).json({ message: String(err?.message ?? "No candles.").slice(0, 200) });
+    }
   });
 
   /** What the owner wants the model to know about them: sent with every question from then on. */
