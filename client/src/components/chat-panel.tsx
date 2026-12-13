@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readChartScreen, useHasChartScreen } from "@/lib/chart-screen";
-import { ArrowUp, Check, ChevronDown, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ImagePlus, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PriceChart } from "@/components/screener/drawer";
 import { useScreenerCoin } from "@/lib/screener";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { queryClient } from "@/lib/queryClient";
 import { saveAiSetup } from "@/lib/ai-setup";
+import { addChatDrawings } from "@/lib/chat-drawings";
 import { chartOf, streamChat, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
 
 const MODEL_KEY = "edgeline.chat.model";
@@ -154,6 +155,15 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
   const [withChart, setWithChart] = useState(() => read(CHART_KEY) !== "0");
   const [effort, setEffort] = useState<ChatEffort>(() => (["low", "medium", "high"].includes(read(EFFORT_KEY) ?? "") ? (read(EFFORT_KEY) as ChatEffort) : "medium"));
   const [draft, setDraft] = useState("");
+  // Pictures to send with the next message: pasted, dropped or picked.
+  const [pics, setPics] = useState<Pic[]>([]);
+  const picker = useRef<HTMLInputElement>(null);
+  const takePictures = (files: Iterable<File>) => {
+    const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (!list.length) return false;
+    void Promise.all(list.slice(0, 3).map(pictureOf)).then((got) => setPics((p) => [...p, ...got.filter((g): g is Pic => g != null)].slice(-3)));
+    return true;
+  };
   const [live, setLive] = useState<Live | null>(null);
   const stop = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement | null>(null);
@@ -180,7 +190,9 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     // The chart on screen, when there is one and it is switched on: what it shows, and a picture of it.
     // Rating a setup always sends the chart: the setup is what is on it.
     const seen = hasChart && (withChart || chart) ? readChartScreen() : null;
+    const sending = pics;
     setDraft("");
+    setPics([]);
     stick.current = true;
     setLive({ question, text: "", thinking: "", tools: [], charts: [], error: null });
     const ctl = new AbortController();
@@ -189,10 +201,11 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     let answer = "";
     const used: string[] = [];
     const drawn: ChatChart[] = [];
+    const toDraw: unknown[] = [];
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
     try {
-      await streamChat({ threadId, model: chosen, effort, message: question, screen: seen ? { text: seen.text, image: seen.image } : null }, (e) => {
+      await streamChat({ threadId, model: chosen, effort, message: question, screen: seen ? { text: seen.text, image: seen.image } : null, images: sending.map(({ media, data }) => ({ media, data })) }, (e) => {
         if (e.t === "thread") made = e.id;
         else if (e.t === "text") {
           answer += e.d;
@@ -202,16 +215,23 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           used.push(e.name);
           // The chat's own version of a setup it rated: drawn next to the trader's on the Terminal chart.
           if (e.name === "suggest_setup") saveAiSetup(e.input);
+          // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
+          if (e.name === "draw_on_chart") toDraw.push(e.input);
           const chart = chartOf(e.name, e.input);
           if (chart) drawn.push(chart);
           setLive((l) => (l ? { ...l, tools: [...l.tools, { name: e.name, done: false, ok: true }], charts: chart ? [...l.charts, chart] : l.charts } : l));
-        } else if (e.t === "tool_done")
+        } else if (e.t === "tool_done") {
+          if (e.name === "draw_on_chart") {
+            const input = toDraw.shift();
+            if (e.ok && input) addChatDrawings(input);
+          }
           setLive((l) => {
             if (!l) return l;
             // The first of that name still running: calls of one round finish in the order they were made.
             const i = l.tools.findIndex((t) => t.name === e.name && !t.done);
             return i < 0 ? l : { ...l, tools: l.tools.map((t, j) => (j === i ? { ...t, done: true, ok: e.ok } : t)) };
           });
+        }
         else if (e.t === "error") failed = e.message;
         else if (e.t === "done") finished = { role: "assistant", text: answer.trim() + (e.note ? `\n\n_${e.note}_` : ""), tools: used, charts: drawn, at: new Date().toISOString(), model: e.model, usage: e.usage };
       }, ctl.signal);
@@ -237,6 +257,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     }
     // Stopped or failed: nothing was stored, so the question goes back in the box.
     setDraft(question);
+    setPics(sending);
     setLive(failed ? { question, text: answer, thinking: "", tools: [], charts: [], error: failed } : null);
   };
 
@@ -349,11 +370,32 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
 
         <form
           className="border-t border-border/60 p-2"
+          onDragOver={(e) => {
+            if (Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            if (takePictures(e.dataTransfer.files)) e.preventDefault();
+          }}
+          onPaste={(e) => {
+            if (takePictures(Array.from(e.clipboardData.items).map((i) => i.getAsFile()).filter((f): f is File => f != null))) e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             void send(draft);
           }}
         >
+          {pics.length > 0 && (
+            <div className="mb-2 flex gap-1.5" data-testid="chat-pictures">
+              {pics.map((p, i) => (
+                <div key={i} className="relative">
+                  <img src={p.url} alt="" className="h-14 w-20 rounded border border-border object-cover" />
+                  <button type="button" onClick={() => setPics((all) => all.filter((_, j) => j !== i))} className="absolute -right-1.5 -top-1.5 rounded-full border border-border bg-background p-0.5 text-muted-foreground hover:text-foreground" aria-label="Remove picture">
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <textarea
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -373,6 +415,20 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
+              <button type="button" onClick={() => picker.current?.click()} className="text-muted-foreground hover:text-foreground" title="Add a picture (or paste one into the box)" aria-label="Add a picture" data-testid="chat-add-picture">
+                <ImagePlus className="h-4 w-4" />
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files) takePictures(e.target.files);
+                  e.target.value = "";
+                }}
+              />
               {hasChart && (
                 <>
                   <label className="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground" title="Send what the chart shows with each question: the market, the read, the levels, what you drew, the order ticket and a picture" data-testid="chat-with-chart">
@@ -440,4 +496,28 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
       </div>
     </div>
   );
+}
+
+type Pic = { media: "image/jpeg"; data: string; url: string };
+
+/** A picture as a JPEG at most 1800 pixels on its long side: enough to read a chart's labels, small enough to send. */
+async function pictureOf(f: File): Promise<Pic | null> {
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    const g = c.getContext("2d");
+    if (!g) return null;
+    g.fillStyle = "#131722";
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    const url = c.toDataURL("image/jpeg", 0.88);
+    const data = url.split(",")[1];
+    return data && data.length < 2_800_000 ? { media: "image/jpeg", data, url } : null;
+  } catch {
+    return null;
+  }
 }

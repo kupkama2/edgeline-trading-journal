@@ -19,6 +19,8 @@ import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
 type DrawingLib = typeof import("lightweight-charts-drawing");
 import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Star, Trash2, TrendingUp } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
+import { DRAWINGS_EVENT } from "@/lib/chat-drawings";
+import { CHART_STATE_EVENT } from "@/lib/chart-sync";
 import { setToolHost, useFavourites } from "@/lib/favorites";
 import { deleteTemplate, saveTemplate, useTemplates, type Template } from "@/lib/drawing-templates";
 
@@ -382,6 +384,25 @@ export function useChartDrawings(
         return true;
       };
       const offSel = m.on("selection", dress);
+      /* Drawings added from elsewhere (the chat, or another device): taken in as one step that Ctrl+Z takes back. */
+      const market = drawingsMarket(symbol);
+      const takeIn = (e: Event) => {
+        const d = (e as CustomEvent).detail ?? {};
+        if (d.market !== market && !(Array.isArray(d.keys) && d.keys.includes(`drawings.v1.${market}`))) return;
+        let stored = "[]";
+        try {
+          stored = localStorage.getItem(storeKey(symbol)) ?? "[]";
+        } catch {
+          return;
+        }
+        if (stored === last) return;
+        history.push(last);
+        if (history.length > 100) history.shift();
+        future.length = 0;
+        restore(stored);
+      };
+      window.addEventListener(DRAWINGS_EVENT, takeIn);
+      window.addEventListener(CHART_STATE_EVENT, takeIn);
       // Hover, pan, zoom and new prices all change how a fib is dressed.
       const onMove = () => dress();
       chart.chart.subscribeCrosshairMove(onMove);
@@ -412,6 +433,8 @@ export function useChartDrawings(
         offUpd();
         offRemove();
         offSel();
+        window.removeEventListener(DRAWINGS_EVENT, takeIn);
+        window.removeEventListener(CHART_STATE_EVENT, takeIn);
         clearInterval(tick);
         if (raf) cancelAnimationFrame(raf);
         try {
