@@ -22,7 +22,7 @@ interface Tally {
 
 const sinceLog = new Map<string, Tally>();
 const sinceStart = new Map<string, Tally>();
-const startedAt = Date.now();
+let startedAt = Date.now();
 let windowStart = Date.now();
 
 function add(map: Map<string, Tally>, kind: string, requests: number, bytes: number): void {
@@ -172,6 +172,7 @@ export function resetMeter(): void {
   sinceLog.clear();
   sinceStart.clear();
   windowStart = Date.now();
+  startedAt = windowStart;
 }
 
 /** The kind for a URL: the venue and the path, never the query (it can carry an account). */
