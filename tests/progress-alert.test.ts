@@ -59,6 +59,20 @@ describe("alertProgress", () => {
     expect(told).toEqual([]);
   });
 
+  it("tells nothing it could not write down, and tells it once the log is back", async () => {
+    const s = fakeStore();
+    const write = s.logTerminal;
+    s.logTerminal = async () => {
+      throw new Error("database down");
+    };
+    await alertProgress(s, "hl", 1, [long], { BTC: 111 });
+    expect(told).toEqual([]);
+    s.logTerminal = write;
+    await alertProgress(s, "hl", 1, [long], { BTC: 111 });
+    await alertProgress(s, "hl", 1, [long], { BTC: 111 });
+    expect(told).toHaveLength(1);
+  });
+
   it("says nothing without a price", async () => {
     await alertProgress(fakeStore(), "hl", 1, [long], {});
     expect(told).toEqual([]);

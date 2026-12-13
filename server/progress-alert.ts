@@ -61,9 +61,14 @@ export async function alertProgress(s: DatabaseStorage, account: string, userId:
     const news = hit.filter((m) => !done!.has(m));
     if (!news.length) continue;
     const text = progressText(t, mid, news);
+    // Written down before it is told: a log that could not be written is tried again next pass rather than told
+    // now and told again after a restart, which reads what was told from the log.
+    try {
+      for (const m of news) await s.logTerminal({ at: new Date(now).toISOString(), account, action: `${ACTION}${m}`, tradeId: t.tradeId, request: JSON.stringify({ coin: t.coin, mid }), response: null, ok: true });
+    } catch {
+      continue;
+    }
     for (const m of news) done.add(m);
-    for (const m of news)
-      await s.logTerminal({ at: new Date(now).toISOString(), account, action: `${ACTION}${m}`, tradeId: t.tradeId, request: JSON.stringify({ coin: t.coin, mid }), response: null, ok: true }).catch(() => {});
     await tellOwner(userId, text).catch(() => false);
   }
 }
