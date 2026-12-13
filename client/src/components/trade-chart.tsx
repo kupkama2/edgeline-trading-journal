@@ -1,3 +1,4 @@
+import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
 import { AiSetupShade } from "@/components/ai-setup-shade";
 import type { AiSetup } from "@/lib/ai-setup";
@@ -1659,11 +1660,17 @@ export function Candles({
         const box = positionRef.current;
         if (box) for (const v of [box.entry, box.stop, box.target]) if (typeof v === "number" && Number.isFinite(v)) prices.push(v);
         if (!info?.priceRange || prices.length === 0) return info;
+        /* "Auto" fits the candles in view, as TradingView does: a level counts only when it is within one height
+           of them, so a far stop or target cannot squash the bars into a line while the chart is scrolled. */
+        const { minValue: lo, maxValue: hi } = info.priceRange;
+        const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
+        const near = prices.filter((v) => v >= lo - reach && v <= hi + reach);
+        if (near.length === 0) return info;
         return {
           ...info,
           priceRange: {
-            minValue: Math.min(info.priceRange.minValue, ...prices),
-            maxValue: Math.max(info.priceRange.maxValue, ...prices),
+            minValue: Math.min(lo, ...near),
+            maxValue: Math.max(hi, ...near),
           },
         };
       },
@@ -2770,22 +2777,21 @@ export function Candles({
   useEffect(() => askThin(), [candles, structure]);
 
   /*
-   * Dragging the chart up or down moves it, as on TradingView. The engine
-   * only pans the price once its scale is off automatic, so the first
-   * vertical drag turns that off itself; "auto" (or a double click on the
-   * scale) puts it back.
+   * The price scale, as on TradingView: on "auto" it fits the candles in view, so dragging the chart sideways
+   * zooms in and out with them and a drag never moves it up or down. Dragging the price scale (or a wheel on it)
+   * takes it off auto, and the chart then pans both ways; the "auto" toggle in the corner switches either way.
    */
-  const panRef = useRef<{ y: number; from: number; to: number; k: number; on: boolean } | null>(null);
-  const [freeScale, setFreeScale] = useState<{ x: number; y: number } | null>(null);
+  const [scaleBox, setScaleBox] = useState<{ x: number; y: number; auto: boolean } | null>(null);
   const readFree = () => {
     const a = api.current;
     if (!a) return;
     const auto = a.series.priceScale().options().autoScale !== false;
-    if (auto) return setFreeScale((was) => (was ? null : was));
     const x = a.chart.timeScale().width();
     const y = a.chart.panes()[0]?.getHeight() ?? 0;
-    setFreeScale((was) => (was && was.x === x && was.y === y ? was : { x, y }));
+    if (!x || !y) return;
+    setScaleBox((was) => (was && was.x === x && was.y === y && was.auto === auto ? was : { x, y, auto }));
   };
+  const setFreeScale = (_: null) => requestAnimationFrame(readFree);
   /* The right-click menu, and what it switches. */
   const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
   useEffect(() => {
@@ -2854,8 +2860,10 @@ export function Candles({
     };
   }, []);
   const autoScale = () => {
-    api.current?.series.priceScale().setAutoScale(true);
-    setFreeScale(null);
+    const ps = api.current?.series.priceScale();
+    if (!ps) return;
+    ps.setAutoScale(ps.options().autoScale === false);
+    readFree();
     askThin();
   };
   useEffect(() => {
@@ -2869,7 +2877,12 @@ export function Candles({
     host.addEventListener("dblclick", after);
     host.addEventListener("wheel", after, { passive: true });
     window.addEventListener("pointerup", after);
+    // The toggle sits in the main pane's corner, wherever a resize or another pane puts it.
+    const ro = new ResizeObserver(after);
+    ro.observe(host);
+    after();
     return () => {
+      ro.disconnect();
       host.removeEventListener("dblclick", after);
       host.removeEventListener("wheel", after);
       window.removeEventListener("pointerup", after);
@@ -2880,32 +2893,6 @@ export function Candles({
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
   }, [seriesKey, tradeId, interval, epoch]);
-  /** Called on every pointer move: true while the move is a vertical pan of the chart. */
-  const panMove = (e: { clientY: number; buttons: number }): boolean => {
-    const pan = panRef.current;
-    const a = api.current;
-    if (!pan || !a) return false;
-    if (!(e.buttons & 1)) {
-      panRef.current = null;
-      return false;
-    }
-    const y = yOf(e);
-    if (y == null) return false;
-    const dy = y - pan.y;
-    if (!pan.on) {
-      if (Math.abs(dy) < 6) return false;
-      // A drawing being moved, or a level being dragged, has the chart's own panning switched off: leave it be.
-      const hs = a.chart.options().handleScroll as boolean | { pressedMouseMove?: boolean };
-      if (hs === false || (typeof hs === "object" && hs.pressedMouseMove === false)) {
-        panRef.current = null;
-        return false;
-      }
-      pan.on = true;
-      a.series.priceScale().setAutoScale(false);
-    }
-    a.series.priceScale().setVisibleRange({ from: pan.from + dy * pan.k, to: pan.to + dy * pan.k });
-    return true;
-  };
 
   function grabAt(y: number): { field: LevelField; index: number } | null {
     const a = api.current;
@@ -2999,28 +2986,7 @@ export function Candles({
              nudge a stop from 4.2 to 4.1993 without anybody moving anything.
              The first actual move says what it means. */
         }}
-        onPointerDownCapture={(e) => {
-          panRef.current = null;
-          const a = api.current;
-          const host = hostRef.current;
-          if (!a || !host || e.button !== 0 || drawingsRef.current?.tool()) return;
-          const y = yOf(e);
-          if (y == null) return;
-          // Over the price scale the engine scales; below the main pane are the other panes.
-          if (e.clientX - host.getBoundingClientRect().left > a.chart.timeScale().width()) return;
-          if (y > (a.chart.panes()[0]?.getHeight() ?? 0)) return;
-          if (onLevelRef.current && grabAt(y)) return;
-          const ps = a.series.priceScale();
-          // Already off automatic: the engine pans both ways by itself.
-          if (ps.options().autoScale === false) return;
-          const r = ps.getVisibleRange();
-          const p0 = a.series.coordinateToPrice(0);
-          const p1 = a.series.coordinateToPrice(100);
-          if (!r || p0 == null || p1 == null) return;
-          panRef.current = { y, from: r.from, to: r.to, k: (Number(p0) - Number(p1)) / 100, on: false };
-        }}
         onPointerMove={(e) => {
-          if (panMove(e)) return;
           const y = yOf(e);
           markNear(y);
           const drag = dragRef.current;
@@ -3040,7 +3006,6 @@ export function Candles({
           onLevelRef.current?.(drag.field, price, false);
         }}
         onPointerUp={(e) => {
-          panRef.current = null;
           const drag = dragRef.current;
           if (!drag) return;
           dragRef.current = null;
@@ -3058,7 +3023,6 @@ export function Candles({
            no release price to commit, and inventing one from a pointer that is
            gone is worse than leaving the form holding it. */
         onPointerCancel={() => {
-          panRef.current = null;
           dragRef.current = null;
           armFor(null);
         }}
@@ -3168,13 +3132,17 @@ export function Candles({
           ))}
         </div>
       )}
-      {freeScale && (
+      {scaleBox && (
         <button
           type="button"
           onClick={autoScale}
-          className="absolute z-10 -translate-x-full -translate-y-full rounded border border-border bg-background/90 px-1.5 py-0.5 font-mono text-[11px] text-primary shadow-sm hover:bg-secondary"
-          style={{ left: freeScale.x - 4, top: freeScale.y - 4 }}
-          title="Back to the automatic price scale"
+          className={cn(
+            "absolute z-10 -translate-x-full -translate-y-full rounded border px-1.5 py-0.5 font-mono text-[11px] shadow-sm",
+            scaleBox.auto ? "border-primary/50 bg-primary/15 text-primary" : "border-border bg-background/90 text-muted-foreground hover:text-foreground",
+          )}
+          style={{ left: scaleBox.x - 4, top: scaleBox.y - 4 }}
+          title={scaleBox.auto ? "Auto: the price scale fits the candles in view. Click to fix it." : "Back to the automatic price scale"}
+          aria-pressed={scaleBox.auto}
           data-testid="button-chart-auto-scale"
         >
           auto
