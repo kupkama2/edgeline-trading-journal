@@ -83,7 +83,7 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
         })),
       });
       toast({
-        title: `Imported ${res.imported} ${res.imported === 1 ? "trade" : "trades"}`,
+        title: `Imported ${res.imported} ${res.imported === 1 ? "trade" : "trades"}${res.skipped ? ` · ${res.skipped} already in` : ""}`,
         description: "They join your history and every stat that reads it.",
       });
       reset();
