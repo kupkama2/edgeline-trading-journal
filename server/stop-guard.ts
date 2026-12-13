@@ -70,7 +70,9 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
     const mid = Number.isFinite(mids[p.coin]) ? mids[p.coin] : null;
     let why: string | null = null;
     if (p.stop == null || !(p.stop > 0)) why = "no stop known for it";
-    else if (mid != null && (p.long ? p.stop >= mid : p.stop <= mid)) why = `price ${fmt(mid)} is already through the stop ${fmt(p.stop)}`;
+    // Without a price the stop cannot be checked, and one already through would close the position at market.
+    else if (mid == null) why = "the venue gave no price to check the stop against";
+    else if (p.long ? p.stop >= mid : p.stop <= mid) why = `price ${fmt(mid)} is already through the stop ${fmt(p.stop)}`;
     else if (!acct.hlAgentKey) why = "no API key saved";
     let placed: number | null = null;
     if (!why) {

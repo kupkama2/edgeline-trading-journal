@@ -17,8 +17,9 @@
  *   - a position that is gone closes the trade, and the plan watch and the
  *     review follow as for any trade.
  *
- * Read-only throughout. Binance needs a key with reading on; Hyperliquid
- * needs the wallet address and nothing else.
+ * Reading needs no more than a Binance key with reading on, or a Hyperliquid
+ * wallet address. The one thing a pass sends is the stop guard's stop
+ * (server/stop-guard.ts), for a Hyperliquid account with an API key saved.
  */
 import { entryTypeOf, type EntryType } from "@shared/entry-type";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
