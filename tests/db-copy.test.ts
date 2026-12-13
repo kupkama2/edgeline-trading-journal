@@ -64,8 +64,28 @@ describe.skipIf(!DB)("copying the database", () => {
     expect(id).toBeGreaterThan(max);
   }, 120_000);
 
-  it("refuses a target that already holds trades", async () => {
-    await expect(copyDatabase()).rejects.toThrow(/already holds trades/);
+  it("refuses a target that already holds data", async () => {
+    await expect(copyDatabase()).rejects.toThrow(/already holds data \(.*trades/);
+  }, 60_000);
+
+  it("refuses a target with no trades but other rows, before running anything on it", async () => {
+    const name = `edgeline_copy_used_${stamp}`;
+    await admin.unsafe(`CREATE DATABASE ${name}`);
+    const used = postgres(urlFor(name), { max: 1, onnotice: () => {} });
+    try {
+      // Someone's database, not this app's: one table of their own, and no schema of ours.
+      await used.unsafe(`CREATE TABLE notes (id serial PRIMARY KEY, body text)`);
+      await used`INSERT INTO notes (body) VALUES ('kept')`;
+      const { copyDatabase: copy } = await import("../server/db-copy");
+      await expect(copy(from, used, schemaSql)).rejects.toThrow(/already holds data \(notes\)/);
+      expect((await used`SELECT body FROM notes`).map((r) => r.body)).toEqual(["kept"]);
+      // The schema script was never run on it.
+      const [{ n }] = await used`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'trades'`;
+      expect(n).toBe(0);
+    } finally {
+      await used.end();
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${name}`);
+    }
   }, 60_000);
 
   it("the schema moves an id counter left behind its rows forward, and never back", async () => {
