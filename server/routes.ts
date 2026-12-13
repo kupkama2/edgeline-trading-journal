@@ -139,6 +139,7 @@ import { applyNoteRead, noteNeedsRead } from "@shared/note-read";
 import { normalizeSetupTags } from "@shared/setups";
 import { splitSourceFromTags } from "@shared/sources";
 import { meterReport } from "./meter";
+import { forgetBars } from "./bar-store";
 
 
 /**
@@ -1403,6 +1404,8 @@ export async function registerRoutes(
     forgetRefusals();
     lastReadable.clear();
     excursionHeld.clear();
+    // The live series too: a price read again from the venue, not cut from what is held (server/bar-store.ts).
+    forgetBars();
     const [cat, hl] = await Promise.all([
       ensureCatalogue(true).catch(() => []),
       ensureHyperliquid(true).catch(() => []),
