@@ -779,6 +779,15 @@ export interface HlOpenOrder {
   children?: HlOpenOrder[];
 }
 
+/**
+ * The stops (or targets) that close a position: reduce-only triggers on its coin, on the side that closes it. A
+ * stop left by a trade the other way is a buy where a long needs a sell, and Hyperliquid will not modify one into
+ * the other ("Attempted to modify to invalid new order").
+ */
+export function exitTriggersFor(orders: HlOpenOrder[], coin: string, long: boolean, want: "sl" | "tp"): HlOpenOrder[] {
+  return orders.filter((o) => o.coin === coin && o.side === (long ? "A" : "B") && o.isTrigger && o.reduceOnly && (want === "sl" ? /stop/i.test(o.orderType) : /take profit/i.test(o.orderType)));
+}
+
 export function parseFrontendOpenOrders(json: unknown): HlOpenOrder[] {
   if (!Array.isArray(json)) return [];
   const out: HlOpenOrder[] = [];

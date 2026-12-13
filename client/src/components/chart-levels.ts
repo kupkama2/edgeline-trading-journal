@@ -54,6 +54,8 @@ export type Level = {
   field?: LevelField;
   /** The journal trade a dragged line belongs to, where several trades are on the chart at once. */
   tradeId?: number;
+  /** Drawn by something else (an open position's own drawing): only its price on the scale, still draggable. */
+  hidden?: boolean;
 };
 
 /**

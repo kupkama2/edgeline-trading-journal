@@ -32,6 +32,12 @@ const rgb = (hex: string) => {
 const TARGET = rgb(POS_GREY);
 const STOP = rgb(POS_BLUE);
 const LINE = "120,123,134"; // #787B86, the tool's line colour
+/** Money up and down. */
+const UP = "8,153,129";
+const DOWN = "242,54,69";
+/** The open position's stop and target lines: the zone colours, lifted so they read on a dark chart. */
+const STOP_LINE = "41,98,255";
+const TARGET_LINE = "160,163,172";
 /** Each box's width and the gap between two, in bars. */
 const WIDTH = 14;
 const GAP = 2;
@@ -56,71 +62,134 @@ export class TradeBoxShade {
     this.redraw = null;
   }
   private lastPrice: () => number | null = () => null;
-  set(boxes: TradeBox[], lastBar: () => number, lastPrice: () => number | null = () => null) {
+  /** Bars past the last candle kept for an open position's tags: the waiting boxes start after them. */
+  private skip = 0;
+  set(boxes: TradeBox[], lastBar: () => number, lastPrice: () => number | null = () => null, skip = 0) {
     this.boxes = boxes;
+    this.skip = skip;
     this.lastBar = lastBar;
     this.lastPrice = lastPrice;
     this.redraw?.();
   }
   /**
-   * An open position as TradingView shows it: the entry a line across the pane with a tag of the side and size and
-   * the P&L now (green or red); the stop and the target dashed across, each tagged with what it would make or lose.
+   * An open position as TradingView shows it: the entry a solid line across, the stop and the target dashed across.
+   * Past the last candle the open P&L is a band from the entry to the price, green or red. The tags are drawn on
+   * top by `drawOpenTags`.
    */
-  private drawOpen(c: CanvasRenderingContext2D, b: TradeBox, size: number, W: number, hr: number, vr: number) {
+  private drawOpen(c: CanvasRenderingContext2D, b: TradeBox, W: number, hr: number, vr: number) {
     const s = this.series;
-    if (!s) return;
+    const ts = this.chart?.timeScale();
+    if (!s || !ts) return;
     const k = b.dim ? 0.6 : 1;
-    const dir = b.side === "long" ? 1 : -1;
-    const last = this.lastPrice();
-    const money = (v: number) => fmtMoney(v);
-    const risk = Math.abs(b.entry - b.stop);
-    const across = (price: number, col: string, dash: boolean) => {
+    const across = (price: number, col: string, alpha: number, dash: boolean, width = 1) => {
       const y = s.priceToCoordinate(price);
-      if (y == null) return null;
-      const py = Math.round(y * vr) + 0.5;
-      c.strokeStyle = `rgba(${col},${0.9 * k})`;
-      c.lineWidth = Math.max(1, Math.round(hr));
-      c.setLineDash(dash ? [6 * hr, 4 * hr] : []);
+      if (y == null) return;
+      const lw = Math.max(1, Math.round(width * hr));
+      const py = Math.round(y * vr) + (lw % 2 ? 0.5 : 0);
+      c.strokeStyle = `rgba(${col},${alpha * k})`;
+      c.lineWidth = lw;
+      c.setLineDash(dash ? [5 * hr, 4 * hr] : []);
       c.beginPath();
       c.moveTo(0, py);
       c.lineTo(W, py);
       c.stroke();
       c.setLineDash([]);
-      return py;
     };
-    /** Tag cells side by side at x, centred on y: [text, background]. */
-    const tag = (x: number, y: number, cells: [string, string][]) => {
-      c.font = `${Math.round(11 * vr)}px sans-serif`;
-      c.textBaseline = "middle";
-      c.textAlign = "left";
-      const h = 18 * vr;
-      let cx = x;
-      for (const [text, bg] of cells) {
-        const w = c.measureText(text).width + 10 * hr;
-        c.fillStyle = bg;
-        c.fillRect(cx, y - h / 2, w, h);
-        c.fillStyle = `rgba(255,255,255,${k})`;
-        c.fillText(text, cx + 5 * hr, y);
-        cx += w;
-      }
-    };
-    const x = Math.round(W * 0.55);
+    across(b.stop, STOP_LINE, 0.95, true, 1.5);
+    if (b.target != null) across(b.target, TARGET_LINE, 0.95, true, 1.5);
+    const last = this.lastPrice();
+    const up = last != null && (last - b.entry) * (b.side === "long" ? 1 : -1) >= 0;
+    across(b.entry, up ? UP : DOWN, 0.95, false, 2);
+    // The open P&L: a band past the last candle, from the entry to the price.
+    const yE = s.priceToCoordinate(b.entry);
+    const yP = last != null ? s.priceToCoordinate(last) : null;
+    const xL = ts.logicalToCoordinate((this.lastBar() + 1) as any);
+    if (yE != null && yP != null && xL != null && xL * hr < W) {
+      const x0 = Math.round(xL * hr);
+      const top = Math.round(Math.min(yE, yP) * vr);
+      const h = Math.max(1, Math.round(Math.abs(yP - yE) * vr));
+      // Strongest by the candles, fading toward the scale.
+      const g = c.createLinearGradient(x0, 0, W, 0);
+      g.addColorStop(0, `rgba(${up ? UP : DOWN},${0.26 * k})`);
+      g.addColorStop(1, `rgba(${up ? UP : DOWN},${0.04 * k})`);
+      c.fillStyle = g;
+      c.fillRect(x0, top, W - x0, h);
+    }
+  }
+
+  /** The open position's tags, right-aligned by the price scale: SL and TP with what they pay, the entry with the size and P&L. */
+  private drawOpenTags(c: CanvasRenderingContext2D, b: TradeBox, size: number, W: number, hr: number, vr: number) {
+    const s = this.series;
+    if (!s) return;
+    const k = b.dim ? 0.6 : 1;
+    const dir = b.side === "long" ? 1 : -1;
+    const last = this.lastPrice();
+    const risk = Math.abs(b.entry - b.stop);
     const pnlAt = (p: number) => (p - b.entry) * dir * size;
-    const ys = across(b.stop, STOP, true);
-    const yt = b.target != null ? across(b.target, TARGET, true) : null;
-    const ye = across(b.entry, LINE, false);
+    const h = Math.round(22 * vr);
+    const pad = 8 * hr;
+    const radius = 5 * hr;
+    c.font = `600 ${Math.round(11 * vr)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    const xL = this.chart?.timeScale().logicalToCoordinate((this.lastBar() + 1) as any);
+    const left = xL == null ? 0 : Math.max(0, Math.round(xL * hr) + 6 * hr);
+    /** A pill of cells [text, fill] just past the last candle, centred on y, with a thin outline. */
+    const tag = (y: number, cells: [string, string][]) => {
+      const ws = cells.map(([t]) => c.measureText(t).width + 2 * pad);
+      const total = ws.reduce((a, w) => a + w, 0);
+      // Just past the last candle, in the room kept there; against the price scale when the view ends earlier.
+      let x = Math.min(left, W - total - 6 * hr);
+      const top = Math.round(y - h / 2);
+      const x0 = x;
+      // A soft shadow lifts the tag off whatever is under it.
+      c.save();
+      c.shadowColor = `rgba(0,0,0,${0.55 * k})`;
+      c.shadowBlur = 8 * hr;
+      c.shadowOffsetY = 2 * vr;
+      c.fillStyle = "rgba(0,0,0,1)";
+      c.beginPath();
+      c.roundRect(x, top, total, h, radius);
+      c.fill();
+      c.restore();
+      c.save();
+      c.beginPath();
+      c.roundRect(x, top, total, h, radius);
+      c.clip();
+      cells.forEach(([text, fill], i) => {
+        c.fillStyle = fill;
+        c.fillRect(x, top, ws[i] + 1, h);
+        c.fillStyle = `rgba(255,255,255,${0.96 * k})`;
+        c.fillText(text, x + pad, top + h / 2 + 0.5 * vr);
+        x += ws[i];
+      });
+      c.restore();
+      c.strokeStyle = `rgba(255,255,255,${0.22 * k})`;
+      c.lineWidth = Math.max(1, Math.round(hr));
+      c.beginPath();
+      c.roundRect(x0 + 0.5, top + 0.5, total - 1, h - 1, radius);
+      c.stroke();
+    };
+    const yOf = (p: number) => {
+      const y = s.priceToCoordinate(p);
+      return y == null ? null : y * vr;
+    };
+    const ye = yOf(b.entry);
     if (ye == null) return;
-    /** Keep a stop or target tag off the entry tag when the prices are close. */
-    const gap = 19 * vr;
+    // A stop or target tag close to the entry stands just clear of the entry's.
+    const gap = h + 3 * vr;
     const away = (y: number) => (Math.abs(y - ye) >= gap ? y : ye + (y >= ye ? gap : -gap));
-    if (ys != null) tag(x, away(ys), [["stop", `rgba(${STOP},${k})`], [money(pnlAt(b.stop)), `rgba(${STOP},${0.75 * k})`]]);
-    if (yt != null && b.target != null) tag(x, away(yt), [["target", `rgba(${TARGET},${k})`], [money(pnlAt(b.target)), `rgba(${TARGET},${0.75 * k})`]]);
+    const dark = `rgba(24,26,32,${0.94 * k})`;
+    const ys = yOf(b.stop);
+    if (ys != null) tag(away(ys), [["SL", `rgba(${STOP},${k})`], [fmtMoney(pnlAt(b.stop)), dark]]);
+    const yt = b.target != null ? yOf(b.target) : null;
+    if (yt != null) tag(away(yt), [["TP", `rgba(${TARGET},${k})`], [fmtMoney(pnlAt(b.target!)), dark]]);
     const pnl = last != null ? pnlAt(last) : null;
     const up = pnl != null && pnl >= 0;
-    const r = pnl != null && risk > 0 ? ` ${(((last! - b.entry) * dir) / risk).toFixed(1)}R` : "";
-    tag(x, ye, [
-      [`${b.side} ${size}`, `rgba(32,34,40,${0.95 * k})`],
-      [pnl != null ? `${money(pnl)}${r}` : "-", up ? `rgba(8,153,129,${k})` : `rgba(242,54,69,${k})`],
+    const r = pnl != null && risk > 0 ? `${(((last! - b.entry) * dir) / risk).toFixed(1)}R` : null;
+    tag(ye, [
+      [`${b.side === "long" ? "LONG" : "SHORT"} ${size}`, dark],
+      [pnl == null ? "—" : r ? `${fmtMoney(pnl)}  ${r}` : fmtMoney(pnl), `rgba(${up ? UP : DOWN},${k})`],
     ]);
   }
 
@@ -137,11 +206,8 @@ export class TradeBoxShade {
               const last = this.lastBar();
               // The dim ones first, so the one in focus lies on top.
               for (const b of [...this.boxes].sort((x, y) => Number(!!y.dim) - Number(!!x.dim))) {
-                if (b.open) {
-                  this.drawOpen(c, b, b.open.size, bitmapSize.width, hr, vr);
-                  continue;
-                }
-                const i0 = last + 2 + (b.col ?? 0) * (WIDTH + GAP);
+                if (b.open) continue; // drawn on top, below
+                const i0 = last + 2 + this.skip + (b.col ?? 0) * (WIDTH + GAP);
                 const i1 = i0 + WIDTH;
                 const xa = ts.logicalToCoordinate(i0 as any);
                 const xb = ts.logicalToCoordinate(i1 as any);
@@ -225,4 +291,22 @@ export class TradeBoxShade {
       },
     ];
   }
+
+  /** The open positions' layer: attach it after every other drawing, so nothing on the chart lies over it. */
+  readonly top = {
+    paneViews: () => [
+      {
+        // An open position lies over the candles and every other level, as TradingView's does: always in sight.
+        zOrder: () => "top" as const,
+        renderer: () => ({
+          draw: (target: any) =>
+            target.useBitmapCoordinateSpace(({ context: c, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number; height: number }; horizontalPixelRatio: number; verticalPixelRatio: number }) => {
+              const open = [...this.boxes].filter((b) => b.open).sort((x, y) => Number(!!y.dim) - Number(!!x.dim));
+              for (const b of open) this.drawOpen(c, b, bitmapSize.width, hr, vr);
+              for (const b of open) this.drawOpenTags(c, b, b.open!.size, bitmapSize.width, hr, vr);
+            }),
+        }),
+      },
+    ],
+  };
 }
