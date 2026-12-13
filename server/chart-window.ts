@@ -8,7 +8,7 @@
  * "half the hold before the entry", a figure that moved every millisecond
  * and so never matched the window read a moment earlier.
  */
-import { BAR_MS, intervalFor, type Interval } from "./binance";
+import { BAR_MS, type Interval } from "./binance";
 
 /** Timeframes the chart offers. */
 export const ALLOWED_INTERVALS = ["1m", "15m", "1h", "4h", "1d"] as const;
@@ -65,7 +65,7 @@ export function chartWindow(
    * with your entry marked on it, which is the honest reading of what
    * "show me this on the daily" meant.
    */
-  const interval = (ALLOWED_INTERVALS as readonly string[]).includes(asked ?? "") ? (asked as Interval) : intervalFor(nearTo - from);
+  const interval = (ALLOWED_INTERVALS as readonly string[]).includes(asked ?? "") ? (asked as Interval) : fitInterval(exit - entry);
   const bar = BAR_MS[interval];
   const widest = bar * 700;
   const narrowest = bar * 40;
@@ -95,4 +95,16 @@ export function chartWindow(
   if (paging) win = { from: before! - bar * 600, to: before! };
   // The start on a bar boundary, so the same window asked twice is the same key.
   return { interval, from: Math.floor(win.from / bar) * bar, to: win.to, paging };
+}
+
+/**
+ * The automatic timeframe: the finest that shows the trade, entry to exit (or to now), in about 150 bars, as the
+ * Terminal would draw it. A two-hour scalp gets one-minute bars, a trade two days old hourly ones. The window
+ * around it is then sized to those bars.
+ */
+const FIT_BARS = 150;
+const AUTO: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
+export function fitInterval(heldMs: number): Interval {
+  const span = Math.max(heldMs, 30 * 60_000);
+  return AUTO.find((i) => span / BAR_MS[i] <= FIT_BARS) ?? "1d";
 }
