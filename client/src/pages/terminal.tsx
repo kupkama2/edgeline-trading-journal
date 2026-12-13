@@ -80,6 +80,7 @@ import {
   type VenueOrder,
 } from "@/lib/terminal";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
+import { parseLooseNumber } from "@shared/loose-number";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { dailyAtrLevels, dailyLevels, h4Structure, type VwapFrom } from "@shared/indicators";
@@ -126,10 +127,8 @@ import type { TradeWithTags } from "@shared/schema";
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 
 
-const numOrNull = (s: string): number | null => {
-  const v = Number(String(s).replace(/,/g, "").trim());
-  return s.trim() !== "" && Number.isFinite(v) ? v : null;
-};
+/** A typed number, decimal comma or thousands separators and all ("0,5" is a half, not five). */
+const numOrNull = (s: string): number | null => parseLooseNumber(s);
 
 /**
  * The terminal, drawn again from what is saved when its charts changed on another device (drawings, indicators,

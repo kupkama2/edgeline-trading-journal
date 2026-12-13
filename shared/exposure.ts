@@ -24,6 +24,7 @@
 import type { Trade, TradeFill } from "./schema";
 import { positionLedger } from "./fills";
 import { currentStop } from "./stops";
+import { positionQty } from "./metrics";
 
 export interface SideRisk {
   /** Live positions. Resting orders are not exposure; nothing is filled yet. */
@@ -181,7 +182,8 @@ export function restingRisk(trades: Trade[]): RestingRisk {
   for (const t of trades) {
     if (t.status !== "pending") continue;
     out.trades++;
-    const perPoint = (t.size ?? 0) * (t.pointValue ?? 1);
+    // In coins or contracts, whatever unit the size was typed in: a size in USDT is not a quantity.
+    const perPoint = positionQty(t) * (t.pointValue ?? 1);
     const d = t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * perPoint : 0;
     if (!(d > 0)) {
       out.unpriced++;
