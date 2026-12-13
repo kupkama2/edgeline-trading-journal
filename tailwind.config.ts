@@ -103,8 +103,20 @@ export default {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
+        // The chat's "thinking" dots: each rises and brightens in turn.
+        "chat-dot": {
+          "0%, 80%, 100%": { transform: "translateY(0)", opacity: "0.35" },
+          "40%": { transform: "translateY(-3px)", opacity: "1" },
+        },
+        // A light sweeping across the line that says what it is doing.
+        "chat-shimmer": {
+          from: { backgroundPosition: "200% 0" },
+          to: { backgroundPosition: "-200% 0" },
+        },
       },
       animation: {
+        "chat-dot": "chat-dot 1.2s ease-in-out infinite",
+        "chat-shimmer": "chat-shimmer 2.4s linear infinite",
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
       },
