@@ -368,7 +368,7 @@ export default function TodayPage() {
     return (
       <div className="mt-1.5 space-y-1.5 rounded-md border border-border/60 p-2" data-testid={`today-expanded-${id}`}>
         <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
-          <TradeChart key={t.id} trade={t} />
+          <TradeChart key={t.id} trade={t} bare />
         </Suspense>
         <div className="text-right">
           <Link href={`/trade/${t.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">

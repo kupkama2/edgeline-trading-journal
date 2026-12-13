@@ -17,6 +17,7 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
 import { HL_MIN_NOTIONAL, hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlModifyAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, sizeHlPlan, type HlOrderWire, type HlSized } from "@shared/hl-orders";
+import { positionLedger } from "@shared/fills";
 import { exitTriggersFor, hlPendingKey, splitStops, splitTakeProfits, type HlOpenOrder } from "@shared/hyperliquid";
 import { parsePricePair } from "@shared/price-pair";
 import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
@@ -609,9 +610,23 @@ export function registerTerminalHlRoutes(app: Express): void {
     const pos = (await fetchClearinghouseState(a.wallet, dex)).find((p) => p.coin === m.coin);
     if (!pos || pos.szi === 0 || pos.szi > 0 !== long) throw httpError(400, `Hyperliquid holds no ${t.direction} ${m.coin} position.`);
     const mid = (await fetchAllMids(dex ?? undefined))[m.coin];
-    return { s, t, a, m, long, size: Math.abs(pos.szi), dex, mid: Number.isFinite(mid) ? mid : null };
+    // A share is of the position as it was opened, not of what is left: 25% and 25% leave half for the main target.
+    const opened = positionLedger(t).initialQty;
+    const size = Math.abs(pos.szi);
+    return { s, t, a, m, long, size, base: Number.isFinite(opened) && opened > 0 ? Math.max(opened, size) : size, dex, mid: Number.isFinite(mid) ? mid : null };
   };
   const pctBody = z.number().positive().max(100);
+  /**
+   * A partial's size: its share of the position as opened. The other partials of its kind (all but the one being
+   * changed) and this one must leave something for the main order, which takes the rest.
+   */
+  const partSize = (v: { size: number; base: number; m: { szDecimals: number } }, pct: number, others: HlOpenOrder[], oid: number | undefined, what: string) => {
+    const sz = hlSize((v.base * pct) / 100, v.m.szDecimals);
+    if (!(sz > 0)) throw httpError(400, "That is less than one step of size.");
+    const rest = v.size - others.filter((o) => o.oid !== oid).reduce((a, o) => a + o.sz, 0) - sz;
+    if (rest <= v.size * 1e-6) throw httpError(400, `With the other ${what} that is the whole position: move the main one instead.`);
+    return sz;
+  };
   const statusesOf = (res2: any, want: number) => {
     const statuses: unknown[] = Array.isArray(res2?.data?.statuses) ? res2.data.statuses : [];
     if (statuses.length < want) throw httpError(502, "Hyperliquid answered without saying what it did. Look at the venue.");
@@ -681,14 +696,14 @@ export function registerTerminalHlRoutes(app: Express): void {
         const v = await onVenue(req, tradeId);
         const px = hlPrice(price, v.m.szDecimals);
         if (v.mid != null && (v.long ? px <= v.mid : px >= v.mid)) throw httpError(400, "Price is already past that: close at market instead.");
-        const sz = hlSize((v.size * pct) / 100, v.m.szDecimals);
-        if (!(sz > 0)) throw httpError(400, "That is less than one step of size.");
+        const book = await openOrdersFor(v.a.wallet, v.m.coin);
+        const sz = partSize(v, pct, splitTakeProfits(book, v.m.coin, v.long, v.size).partials, oid, "take-profits");
         if (sz * px < HL_MIN_NOTIONAL) throw httpError(400, `That part is under the ${HL_MIN_NOTIONAL} dollar minimum.`);
         const order = hlExitOrder(v.m.asset, v.long, px, sz, "tp");
         let was: number | null = null;
         let action: unknown;
         if (oid != null) {
-          const it = splitTakeProfits(await openOrdersFor(v.a.wallet, v.m.coin), v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
+          const it = splitTakeProfits(book, v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
           if (!it) throw httpError(404, "That take-profit is no longer on the book.");
           was = it.triggerPx;
           action = hlModifyAction([{ oid, order }]);
@@ -712,14 +727,14 @@ export function registerTerminalHlRoutes(app: Express): void {
         const v = await onVenue(req, tradeId);
         const px = hlPrice(price, v.m.szDecimals);
         if (v.mid != null && (v.long ? px >= v.mid : px <= v.mid)) throw httpError(400, `Price ${v.mid} is already through ${px}: close that part at market instead.`);
-        const sz = hlSize((v.size * pct) / 100, v.m.szDecimals);
-        if (!(sz > 0)) throw httpError(400, "That is less than one step of size.");
+        const book = await openOrdersFor(v.a.wallet, v.m.coin);
+        const sz = partSize(v, pct, splitStops(book, v.m.coin, v.long, v.size).partials, oid, "stops");
         if (sz * px < HL_MIN_NOTIONAL) throw httpError(400, `That part is under the ${HL_MIN_NOTIONAL} dollar minimum.`);
         const order = hlExitOrder(v.m.asset, v.long, px, sz, "sl");
         let was: number | null = null;
         let action: unknown;
         if (oid != null) {
-          const it = splitStops(await openOrdersFor(v.a.wallet, v.m.coin), v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
+          const it = splitStops(book, v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
           if (!it) throw httpError(404, "That stop is no longer on the book.");
           was = it.triggerPx;
           action = hlModifyAction([{ oid, order }]);

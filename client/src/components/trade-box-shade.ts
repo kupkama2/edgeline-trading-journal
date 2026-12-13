@@ -22,9 +22,12 @@ export interface TradeBox {
   open?: {
     size: number;
     booked?: number | null;
-    partials?: { price: number; pct: number }[];
+    /** Partial targets: a share (of the position as opened) at its own price; size in coins when known. */
+    partials?: { price: number; pct: number; size?: number }[];
     /** Partial stops: a share closed at its own price, the rest left on the main stop. */
-    stops?: { price: number; pct: number }[];
+    stops?: { price: number; pct: number; size?: number }[];
+    /** The position's size as opened: the shares are of it. */
+    initial?: number;
     /** The stop as first planned: R is measured from it, wherever the stop sits now. */
     initialStop?: number | null;
     /** Profit already taken: where (price), when (ms), how much of the position and what it paid. */
@@ -49,10 +52,12 @@ const DOWN = "242,54,69";
 const STOP_LINE = "41,98,255";
 const TARGET_LINE = "160,163,172";
 /** Each box's width and the gap between two, in bars. */
-const WIDTH = 14;
-const GAP = 2;
+const WIDTH = 12;
+const GAP = 1;
+/** Bars between the last candle (or an open position's tags) and the first box. */
+const LEAD = 1;
 /** The room past the last candle a row of n boxes needs, in bars. */
-export const rowBars = (n: number) => (n ? 2 + n * (WIDTH + GAP) : 0);
+export const rowBars = (n: number) => (n ? LEAD + n * (WIDTH + GAP) : 0);
 
 export class TradeBoxShade {
   private boxes: TradeBox[] = [];
@@ -72,6 +77,14 @@ export class TradeBoxShade {
     this.redraw = null;
   }
   private lastPrice: () => number | null = () => null;
+  /** The pointer over the pane, in CSS pixels: a waiting box under it shows its prices, R and distances. */
+  private hoverAt: { x: number; y: number } | null = null;
+  hover(at: { x: number; y: number } | null) {
+    const same = at && this.hoverAt ? Math.abs(at.x - this.hoverAt.x) < 1 && Math.abs(at.y - this.hoverAt.y) < 1 : at === this.hoverAt;
+    if (same) return;
+    this.hoverAt = at;
+    if (this.boxes.some((b) => !b.open)) this.redraw?.();
+  }
   /** Bars past the last candle kept for an open position's tags: the waiting boxes start after them. */
   private skip = 0;
   set(boxes: TradeBox[], lastBar: () => number, lastPrice: () => number | null = () => null, skip = 0) {
@@ -226,22 +239,31 @@ export class TradeBoxShade {
     const gap = h + 3 * vr;
     const dark = `rgba(24,26,32,${0.94 * k})`;
     const parts = b.open?.partials ?? [];
-    const rest = Math.max(0, 100 - parts.reduce((a, p) => a + p.pct, 0));
+    // What a part pays, from its own size when known; the main order takes what the parts leave of what is on now.
+    const partPnl = (p: { price: number; pct: number; size?: number }) => (p.size != null ? (p.price - b.entry) * dir * p.size : (pnlAt(p.price) * p.pct) / 100);
+    const leftOf = (ps: { pct: number; size?: number }[]) => {
+      const sized = ps.every((p) => p.size != null);
+      const restSize = sized ? Math.max(0, size - ps.reduce((a, p) => a + (p.size ?? 0), 0)) : null;
+      const base = b.open?.initial && b.open.initial > 0 ? b.open.initial : size;
+      return { size: restSize, pct: restSize != null && base > 0 ? (restSize / base) * 100 : Math.max(0, 100 - ps.reduce((a, p) => a + p.pct, 0)) };
+    };
+    const rest = leftOf(parts);
+    const restPnl = (price: number, r: { size: number | null; pct: number }, any: boolean) => (!any ? pnlAt(price) : r.size != null ? (price - b.entry) * dir * r.size : (pnlAt(price) * r.pct) / 100);
     const tags: { y: number; cells: [string, string][] }[] = [];
     const sparts = b.open?.stops ?? [];
-    const srest = Math.max(0, 100 - sparts.reduce((a, p) => a + p.pct, 0));
+    const srest = leftOf(sparts);
     const ys = yOf(b.stop);
-    if (ys != null) tags.push({ y: ys, cells: [["SL", `rgba(${STOP},${k})`], ...(sparts.length ? ([[`${Math.round(srest)}%`, dark]] as [string, string][]) : []), [fmtMoney((pnlAt(b.stop) * (sparts.length ? srest : 100)) / 100), dark]] });
+    if (ys != null) tags.push({ y: ys, cells: [["SL", `rgba(${STOP},${k})`], ...(sparts.length ? ([[`${Math.round(srest.pct)}%`, dark]] as [string, string][]) : []), [fmtMoney(restPnl(b.stop, srest, sparts.length > 0)), dark]] });
     for (const p of sparts) {
       const y = yOf(p.price);
-      if (y != null) tags.push({ y, cells: [["SL", `rgba(${STOP},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney((pnlAt(p.price) * p.pct) / 100), dark]] });
+      if (y != null) tags.push({ y, cells: [["SL", `rgba(${STOP},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney(partPnl(p)), dark]] });
     }
     // With partials, the target takes what they leave: its tag says how much, and each partial pays its share.
     const yt = b.target != null ? yOf(b.target) : null;
-    if (yt != null) tags.push({ y: yt, cells: [["TP", `rgba(${TARGET},${k})`], ...(parts.length ? ([[`${Math.round(rest)}%`, dark]] as [string, string][]) : []), [fmtMoney((pnlAt(b.target!) * (parts.length ? rest : 100)) / 100), dark]] });
+    if (yt != null) tags.push({ y: yt, cells: [["TP", `rgba(${TARGET},${k})`], ...(parts.length ? ([[`${Math.round(rest.pct)}%`, dark]] as [string, string][]) : []), [fmtMoney(restPnl(b.target!, rest, parts.length > 0)), dark]] });
     for (const p of parts) {
       const y = yOf(p.price);
-      if (y != null) tags.push({ y, cells: [["TP", `rgba(${TARGET},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney((pnlAt(p.price) * p.pct) / 100), dark]] });
+      if (y != null) tags.push({ y, cells: [["TP", `rgba(${TARGET},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney(partPnl(p)), dark]] });
     }
     const above = tags.filter((t) => t.y < ye).sort((a, b2) => b2.y - a.y);
     const below = tags.filter((t) => t.y >= ye).sort((a, b2) => a.y - b2.y);
@@ -277,7 +299,7 @@ export class TradeBoxShade {
               // The dim ones first, so the one in focus lies on top.
               for (const b of [...this.boxes].sort((x, y) => Number(!!y.dim) - Number(!!x.dim))) {
                 if (b.open) continue; // drawn on top, below
-                const i0 = last + 2 + this.skip + (b.col ?? 0) * (WIDTH + GAP);
+                const i0 = last + LEAD + this.skip + (b.col ?? 0) * (WIDTH + GAP);
                 const i1 = i0 + WIDTH;
                 const xa = ts.logicalToCoordinate(i0 as any);
                 const xb = ts.logicalToCoordinate(i1 as any);
@@ -329,6 +351,11 @@ export class TradeBoxShade {
                 line(yS, STOP, 1);
                 if (yT != null) line(yT, TARGET, 1);
                 line(yE, LINE, 1);
+                // Just the box until the pointer is on it (or it is the one being set up): then the tool's labels.
+                const yAll = [yE, yS, ...(yT != null ? [yT] : [])];
+                const h = this.hoverAt;
+                const over = !!h && h.x * hr >= x0 && h.x * hr <= x1 && h.y >= Math.min(...yAll) - 4 && h.y <= Math.max(...yAll) + 4;
+                if (b.dim && !over) continue;
                 // The tool's labels, centred on the part of the box on screen.
                 const cx = (x0 + x1) / 2;
                 const risk = Math.abs(b.entry - b.stop);

@@ -33,6 +33,8 @@ import { useTheme } from "@/components/shell";
 import { fetchCandlePage, useTradeCandles } from "@/lib/data";
 import { num } from "@/components/trade-shared";
 import type { TradeWithTags } from "@shared/schema";
+import { currentStop } from "@shared/stops";
+import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
 import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/components/chart-levels";
 import { type ReplayEvent } from "@shared/replay";
 import { Play } from "lucide-react";
@@ -186,8 +188,11 @@ export function TradeChart({
   trade,
   draft,
   onLevel,
+  bare,
 }: {
   trade: TradeWithTags;
+  /** Only the trade, as a box: none of the drawings made on its market. */
+  bare?: boolean;
   /** Unsaved levels to draw in the trade's place, while a form holds them. */
   draft?: LevelDraft;
   /**
@@ -223,6 +228,22 @@ export function TradeChart({
     draft?.exitPrice,
     dTpsKey,
   ]);
+
+  // Bare: the trade as the Terminal draws it, a box from its entry; its own lines stay only as prices on the scale.
+  const stop0 = currentStop(trade);
+  const box = useMemo(() => {
+    if (!bare || stop0 == null || stop0 === trade.entryPrice) return null;
+    const on = trade.status === "open";
+    return {
+      side: trade.direction === "short" ? ("short" as const) : ("long" as const),
+      entry: trade.entryPrice,
+      stop: stop0,
+      target: trade.initialTarget ?? null,
+      from: Date.parse(trade.entryTime) || null,
+      open: on ? { size: Number(positionLedger(trade).openQty.toPrecision(8)), booked: bookedSoFar(trade)?.booked ?? null, initialStop: trade.initialStop ?? null, taken: takenParts(trade).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), partials: [] } : null,
+    };
+  }, [bare, trade, stop0]);
+  const shownLevels = useMemo(() => (box ? levels.map((l) => (!l.faint && (l.color === "entry" || l.color === "stop" || l.color === "target") ? { ...l, hidden: true } : l)) : levels), [box, levels]);
 
   if (isLoading) {
     return (
@@ -385,8 +406,9 @@ export function TradeChart({
           tradeId={trade.id}
           interval={data.interval ?? "1h"}
           candles={candles}
-          levels={replaying ? replay.levels : levels}
+          levels={replaying ? replay.levels : shownLevels}
           onLevel={replaying ? undefined : onLevel}
+          planBox={replaying ? null : box}
           direction={trade.direction}
           entryMs={new Date(trade.entryTime).getTime()}
           exitMs={trade.exitTime ? new Date(trade.exitTime).getTime() : null}
@@ -394,7 +416,7 @@ export function TradeChart({
           // Opened closed in on the trade, with the drawings made on this market in the Terminal.
           startAt={new Date(trade.entryTime).getTime()}
           endAt={trade.exitTime ? new Date(trade.exitTime).getTime() : null}
-          drawingsKey={data.pair ?? trade.symbol}
+          drawingsKey={bare ? undefined : data.pair ?? trade.symbol}
           drawingsBar={false}
           visibleUntil={replaying ? replay.untilMs : null}
           events={replaying ? replay.shown : undefined}
@@ -1164,7 +1186,7 @@ export function Candles({
       }
     };
   }, [epoch]);
-  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}` : "")).join(",");
+  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initial ?? ""}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}` : "")).join(",");
   useEffect(() => {
     const list = bars();
     const price = list.length ? list[list.length - 1].c : null;
@@ -1178,7 +1200,7 @@ export function Candles({
     const all = [...every.filter((b) => b.open), ...waiting];
     // Room past the last candle: an open position's tags (about 210px, whatever the zoom), then the row of waiting boxes.
     const ts = api.current?.chart.timeScale();
-    const openRoom = ts && every.some((b) => b.open) ? Math.ceil(210 / Math.max(1, ts.options().barSpacing)) : 0;
+    const openRoom = ts && every.some((b) => b.open) ? Math.ceil(150 / Math.max(1, ts.options().barSpacing)) : 0;
     boxShade.current?.set(
       all,
       () => bars().length - 1,
@@ -2341,6 +2363,8 @@ export function Candles({
         }}
         onPointerMove={(e) => {
           const y = yOf(e);
+          const host = hostRef.current;
+          if (host && y != null) boxShade.current?.hover({ x: e.clientX - host.getBoundingClientRect().left, y });
           markNear(y);
           const drag = dragRef.current;
           if (!drag) return armFor(y);
@@ -2388,6 +2412,7 @@ export function Candles({
         }}
         onPointerLeave={() => {
           markNear(null);
+          boxShade.current?.hover(null);
           if (!dragRef.current) armFor(null);
         }}
         /*
