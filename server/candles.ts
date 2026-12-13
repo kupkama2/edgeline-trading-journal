@@ -154,7 +154,8 @@ export async function readCandlesAt(
 
 /** How old a live window's last read may be and still be drawn while the fresh one is read. */
 const STALE_MS = 10 * 60_000;
-const LIVE_MAX = 200;
+/** Few now: a window that runs to now is cut from its series (server/bar-store.ts), and only lands here when it cannot be. */
+const LIVE_MAX = 50;
 const lastLive = new Map<string, { read: CandleRead; at: number }>();
 function keepLive(key: string, read: CandleRead): void {
   lastLive.delete(key);
@@ -178,7 +179,8 @@ function keepLive(key: string, read: CandleRead): void {
  */
 const CLOSED_TTL_MS = 30 * 24 * 60 * 60_000;
 const LIVE_TTL_MS = 60_000;
-const CACHE_MAX = 500;
+/** Past windows are kept in the database too (candle_cache), so memory holds only the most recent few hundred. */
+const CACHE_MAX = 200;
 const candleCache = new Map<string, { read: CandleRead; until: number }>();
 const inFlight = new Map<string, Promise<CandleRead>>();
 registerCache("windows", () => candleCache.size);

@@ -74,6 +74,7 @@ import {
   type ScreenerRow,
   type ScreenerSettings,
 } from "@shared/screener";
+import { registerCache } from "./meter";
 
 const HOURLY_DAYS = 30;
 /** Enough daily bars for twenty 30-day blocks and the one being measured. */
@@ -271,6 +272,25 @@ async function fetchSeries(budget: Budget, coin: string, now: number, stored: Se
  */
 let latest: ScreenerRun | null | undefined;
 const seriesCache = new Map<string, Series>();
+/**
+ * At most this many coins' series in memory, the least recently used let go: each is a month of hourly bars and
+ * two years of daily ones, and every listed alt held at once was tens of megabytes on a 512 MB host. A coin let go
+ * is read back from the database (on the same private network) the next time it is wanted.
+ */
+const SERIES_KEPT = 150;
+function keepSeries(coin: string, s: Series): void {
+  seriesCache.delete(coin);
+  seriesCache.set(coin, s);
+  while (seriesCache.size > SERIES_KEPT) {
+    const oldest = seriesCache.keys().next().value;
+    if (oldest == null) break;
+    seriesCache.delete(oldest);
+  }
+}
+registerCache("screenerSeries", () => seriesCache.size);
+/** How many coins' series are in memory now: for the meter and tests. */
+export const seriesKept = (): number => seriesCache.size;
+export { SERIES_KEPT };
 
 const parseSeries = (s: string | null): ScreenerCandle[] => {
   try {
@@ -283,10 +303,13 @@ const parseSeries = (s: string | null): ScreenerCandle[] => {
 /** A coin's stored series; empty arrays when the coin was never fetched. */
 export async function storedSeries(coin: string): Promise<Series> {
   const hit = seriesCache.get(coin);
-  if (hit) return hit;
+  if (hit) {
+    keepSeries(coin, hit);
+    return hit;
+  }
   const [h, d] = await Promise.all([screenerStore.series(coin, "1h"), screenerStore.series(coin, "1d")]);
   const s: Series = { "1h": parseSeries(h), "1d": parseSeries(d) };
-  if (s["1h"].length || s["1d"].length) seriesCache.set(coin, s);
+  if (s["1h"].length || s["1d"].length) keepSeries(coin, s);
   return s;
 }
 
@@ -385,7 +408,7 @@ export async function pinCoin(asked: string): Promise<{ coin: string; settings: 
   const now = Date.now();
   const { series } = await fetchSeries(new Budget(WEIGHT_PER_MIN), listed.coin, now, await storedSeries(listed.coin));
   if (series["1h"].length === 0) throw Object.assign(new Error("Hyperliquid sent no candles for it."), { status: 502 });
-  seriesCache.set(listed.coin, series);
+  keepSeries(listed.coin, series);
   await screenerStore.saveSeries(listed.coin, series["1h"], series["1d"]);
   const settings = { ...before, pinned: Array.from(new Set([...before.pinned, listed.coin])) };
   await screenerStore.saveSettings(settings);
@@ -546,7 +569,7 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
   const now = Date.now();
   const { series } = await fetchSeries(budget, c.coin, now, await storedSeries(c.coin));
   if (series["1h"].length === 0) throw Object.assign(new Error("Hyperliquid sent no candles for it."), { status: 502 });
-  seriesCache.set(c.coin, series);
+  keepSeries(c.coin, series);
   await screenerStore.saveSeries(c.coin, series["1h"], series["1d"]);
   // Measured to the run's hour, so it lines up with the BTC the run measured against.
   const alt = measuredSeries(series, to);
@@ -624,7 +647,7 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     const read = async (coin: string): Promise<Series> => {
       const { series, full } = await fetchSeries(budget, coin, now, await storedSeries(coin));
       if (full) fullReads++;
-      seriesCache.set(coin, series);
+      keepSeries(coin, series);
       await screenerStore.saveSeries(coin, series["1h"], series["1d"]);
       return series;
     };
