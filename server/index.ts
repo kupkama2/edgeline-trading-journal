@@ -94,6 +94,8 @@ app.use((req, res, next) => {
    * waits a few seconds, the charts wait to be asked (see chart-warm.ts),
    * and the screener's catch-up waits two minutes.
    */
+  // One socket to Hyperliquid for every reader of its prices (server/hl-socket.ts). `HL_SOCKET=0` leaves every reader on HTTP.
+  if (process.env.HL_SOCKET !== "0") (await import("./hl-socket")).startHlSocket();
   startTerminalWatch(20_000, Number(process.env.TERMINAL_FIRST_PASS_MS ?? "6000"));
   // Price alerts against Hyperliquid's mids, told on Telegram (server/telegram.ts). Idle while none wait.
   (await import("./telegram")).startAlertWatch();

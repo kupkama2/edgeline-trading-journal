@@ -32,7 +32,8 @@ import {
 import type { Candle } from "@shared/binance";
 import type { CandleRead, Interval } from "./binance";
 import { hyperliquid as universe } from "./storage";
-import { metered } from "./meter";
+import { hlSocket, type HlSub } from "./hl-socket";
+import { metered, registerCache } from "./meter";
 
 const BASE = (process.env.HYPERLIQUID_BASE || "https://api.hyperliquid.xyz").replace(/\/+$/, "");
 
@@ -409,6 +410,62 @@ export async function fetchUserFillsSince(address: string, startTime: number): P
   return out.sort((a, b) => a.time - b.time || a.tid - b.tid);
 }
 
+/*
+ * The tracker's window of fills, kept between passes.
+ *
+ * Every pass read the wallet's last seven days of fills, every twenty
+ * seconds: for a wallet that trades a few times a day, tens of kilobytes of
+ * the same fills, three times a minute, and the request the venue most often
+ * refused with a 429. Fills do not change once made, so the window is kept,
+ * and a pass asks only from a few minutes before the last one asked (a fill
+ * that reached the venue's record late is still caught), merging by trade
+ * id. The whole window is read again every few hours, and on a restart.
+ * Only while the socket runs (production): without it, every pass reads
+ * the whole window, as it always did.
+ */
+const FILL_OVERLAP_MS = 5 * 60_000;
+const FILL_FULL_EVERY_MS = 6 * 60 * 60_000;
+const FILL_WALLETS_MAX = 20;
+const fillWindows = new Map<string, { from: number; fills: HlFill[]; askedAt: number; fullAt: number }>();
+registerCache("fills", () => Array.from(fillWindows.values()).reduce((a, w) => a + w.fills.length, 0));
+
+/** The wallet's fills from `startTime` on, the earliest first: read whole the first time, topped up after. */
+export async function fetchFillsWindow(address: string, startTime: number, now = Date.now()): Promise<HlFill[]> {
+  const key = address.toLowerCase();
+  const had = fillWindows.get(key);
+  const from = Math.max(0, Math.floor(startTime));
+  let fills: HlFill[];
+  let fullAt = now;
+  // Kept only where the process runs live (its socket started): a test scripting a venue's past is read whole each time.
+  if (!hlSocket()) return fetchUserFillsSince(address, from);
+  if (had && had.from <= from && now - had.fullAt < FILL_FULL_EVERY_MS) {
+    const fresh = await fetchUserFillsSince(address, Math.max(from, had.askedAt - FILL_OVERLAP_MS));
+    const byTid = new Map<number, HlFill>();
+    for (const f of had.fills) if (f.time >= from) byTid.set(f.tid, f);
+    for (const f of fresh) byTid.set(f.tid, f);
+    fills = Array.from(byTid.values()).sort((a, b) => a.time - b.time || a.tid - b.tid);
+    fullAt = had.fullAt;
+  } else {
+    fills = await fetchUserFillsSince(address, from);
+  }
+  fillWindows.delete(key);
+  fillWindows.set(key, { from, fills, askedAt: now, fullAt });
+  while (fillWindows.size > FILL_WALLETS_MAX) {
+    const oldest = fillWindows.keys().next().value;
+    if (oldest == null) break;
+    fillWindows.delete(oldest);
+  }
+  return fills.slice();
+}
+
+/** For tests: every kept window and pushed book, forgotten. */
+export function forgetHlLive(): void {
+  fillWindows.clear();
+  for (const w of Array.from(wantedMids.values())) w.release();
+  wantedMids.clear();
+  pushedMids.clear();
+}
+
 /**
  * A builder book's coin in its qualified form. The venue names them "xyz:XYZ100"
  * in fills; a per-book answer is qualified the same way, but should one ever
@@ -517,10 +574,68 @@ export async function fetchHlFunding(
  * fallback that was meant to find equity and commodity markets in the price
  * feed was reading a feed those markets are not in, found no qualified keys,
  * and added nothing. Twice.
+ *
+ * Shared. The tracker, the alert checker, the rule watch and every tab's
+ * marks used to ask for this on their own clocks, each a fresh copy of every
+ * mid on the venue. With the process's socket running (server/hl-socket.ts)
+ * a book that is asked for is subscribed, the venue pushes it, and every
+ * caller takes the latest push from memory; a book nobody has asked for in
+ * ten minutes is let go. While the socket is down, or before the first push,
+ * callers ask over HTTP, and callers asking at the same moment share one
+ * request.
  */
 export async function fetchAllMids(dex?: string): Promise<Record<string, number>> {
-  return parseAllMids(await info(dex ? { type: "allMids", dex } : { type: "allMids" }, 8_000));
+  const d = dex ?? "";
+  const now = Date.now();
+  sweepMids(now);
+  const sock = hlSocket();
+  if (sock) {
+    const w = wantedMids.get(d);
+    if (w) w.asked = now;
+    else {
+      const release = sock.want(midsSub(d), (data) => {
+        const mids = parseAllMids(data?.mids);
+        if (Object.keys(mids).length) pushedMids.set(d, { at: Date.now(), mids });
+      });
+      wantedMids.set(d, { asked: now, release });
+    }
+    const p = pushedMids.get(d);
+    if (p && now - p.at < PUSH_FRESH_MS && sock.isLive(midsSub(d))) return { ...p.mids };
+  }
+  return fetchAllMidsNow(dex);
 }
+
+/** Straight from the venue, for a decision that cannot take a push a few seconds old (an order's price). Joined while in flight. */
+export async function fetchAllMidsNow(dex?: string): Promise<Record<string, number>> {
+  const d = dex ?? "";
+  const flying = midsInFlight.get(d);
+  if (flying) return { ...(await flying) };
+  const run = (async () => parseAllMids(await info(dex ? { type: "allMids", dex } : { type: "allMids" }, 8_000)))();
+  midsInFlight.set(d, run);
+  try {
+    return { ...(await run) };
+  } finally {
+    midsInFlight.delete(d);
+  }
+}
+
+const midsSub = (dex: string): HlSub => (dex ? { type: "allMids", dex } : { type: "allMids" });
+/** The venue pushes a book's mids every few seconds; older than this, the push is not trusted. */
+const PUSH_FRESH_MS = 60_000;
+/** A book nobody has asked for in this long is unsubscribed. */
+const MIDS_IDLE_MS = 10 * 60_000;
+const pushedMids = new Map<string, { at: number; mids: Record<string, number> }>();
+const wantedMids = new Map<string, { asked: number; release: () => void }>();
+const midsInFlight = new Map<string, Promise<Record<string, number>>>();
+function sweepMids(now: number): void {
+  for (const [d, w] of Array.from(wantedMids.entries())) {
+    if (now - w.asked < MIDS_IDLE_MS) continue;
+    w.release();
+    wantedMids.delete(d);
+    pushedMids.delete(d);
+  }
+}
+registerCache("midsBooks", () => wantedMids.size);
 
 /**
  * What the venue literally answers, for a human to read.
