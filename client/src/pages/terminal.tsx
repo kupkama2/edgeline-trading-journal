@@ -125,6 +125,7 @@ const readLook = (): IndicatorLook => {
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 import { rewardToRisk } from "@shared/missed";
+import { useScreenerSettings } from "@/lib/screener";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 
@@ -449,13 +450,16 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const [track, setTrack] = useState<ReadOverlay>(NO_OVERLAY);
   // 5-minute bars: on 15m the POC of a fast day lands hundreds of dollars off (checked on BTC, 9 Dec).
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
+  // The liquidation map is a switch in the screener's settings, off by default: while it is off it is neither offered nor drawn.
+  const liqMapOn = useScreenerSettings().data?.liqMap === true;
+  const shownIndicators = useMemo(() => INDICATORS.filter(([k]) => k !== "liqmap" || liqMapOn), [liqMapOn]);
   // Market flow: OI, funding and the liquidation map from the server; Binance's liquidations live from its stream.
-  const flowOn = (ind.oi || ind.cvd || ind.liqmap || ind.liqest) && feed !== "sheet";
+  const flowOn = (ind.oi || ind.cvd || (ind.liqmap && liqMapOn) || ind.liqest) && feed !== "sheet";
   const flowQ = useTerminalFlow(flowOn ? charted : null, baseTf, feed);
   const liveLiqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
   const flow = useMemo(
-    () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null),
-    [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, ind.liqest, feed],
+    () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap && liqMapOn, est: ind.liqest } : null),
+    [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, ind.liqest, feed, liqMapOn],
   );
   const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0);
   const daily = useMemo(() => {
@@ -1061,7 +1065,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   </PopoverTrigger>
                   <PopoverContent align="start" className="max-h-[70vh] w-72 space-y-3 overflow-y-auto p-3 text-[12px]">
                     <div>
-                      {INDICATORS.map(([k, label, title]) => (
+                      {shownIndicators.map(([k, label, title]) => (
                         <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground" title={title}>
                           <input type="checkbox" checked={ind[k]} onChange={() => flip(k)} data-testid={`terminal-indicator-${k}`} />
                           <span className={ind[k] ? "text-foreground" : ""}>{label}</span>
@@ -1249,7 +1253,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               {candles.length > 0 && (
                 <FloatingBar
                   items={fav.list}
-                  indicators={INDICATORS.map(([k, label]) => ({ key: k, label, on: ind[k] }))}
+                  indicators={shownIndicators.map(([k, label]) => ({ key: k, label, on: ind[k] }))}
                   onIndicator={(k) => flip(k as keyof Indicators)}
                   interval={interval}
                   onInterval={setInterval_}

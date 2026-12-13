@@ -156,9 +156,14 @@ export interface ScreenerSettings {
   builderBooks: boolean;
   /** Their own volume line, USD: these markets are thinner than the crypto ones, and a pre-IPO market thinner still. */
   minVolumeBooks: number;
+  /**
+   * The liquidation map: the venue's largest accounts' positions read every run (and the leaderboard that names
+   * them, once a day). Off by default: it was most of what the server downloaded, about 10 GB a month.
+   */
+  liqMap: boolean;
 }
 
-type NumericSetting = Exclude<keyof ScreenerSettings, "pinned" | "builderBooks">;
+type NumericSetting = Exclude<keyof ScreenerSettings, "pinned" | "builderBooks" | "liqMap">;
 export const PIN_LIMIT = 30;
 const PIN_NAME = /^[A-Za-z0-9:_-]{1,24}$/;
 
@@ -171,6 +176,7 @@ export const DEFAULT_SCREENER_SETTINGS: ScreenerSettings = {
   pinned: [],
   builderBooks: true,
   minVolumeBooks: 250_000,
+  liqMap: false,
 };
 
 export function readScreenerSettings(raw: unknown): ScreenerSettings {
@@ -188,6 +194,7 @@ export function readScreenerSettings(raw: unknown): ScreenerSettings {
     minVolumeBooks: n("minVolumeBooks", 0, 1e12),
     pinned: Array.isArray(o.pinned) ? Array.from(new Set(o.pinned.filter((c): c is string => typeof c === "string" && PIN_NAME.test(c)))).slice(0, PIN_LIMIT) : [],
     builderBooks: typeof o.builderBooks === "boolean" ? o.builderBooks : DEFAULT_SCREENER_SETTINGS.builderBooks,
+    liqMap: typeof o.liqMap === "boolean" ? o.liqMap : DEFAULT_SCREENER_SETTINGS.liqMap,
   };
 }
 

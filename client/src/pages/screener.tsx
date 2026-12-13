@@ -385,6 +385,19 @@ export default function ScreenerPage() {
                     <span className="block text-[11px] text-muted-foreground">Hyperliquid's builder markets (xyz:XYZ100 and the like), over their own volume line.</span>
                   </span>
                 </label>
+                <label className="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={settings.liqMap}
+                    onChange={(e) => save.mutate({ liqMap: e.target.checked })}
+                    data-testid="screener-setting-liqMap"
+                  />
+                  <span>
+                    Liquidation map
+                    <span className="block text-[11px] text-muted-foreground">The 800 largest accounts' positions, read every run: about 10 GB a month of downloads.</span>
+                  </span>
+                </label>
                 <p className="text-[11px] text-muted-foreground">The volume line and the markets read apply on the next run.</p>
                 <div data-testid="screener-pinned">
                   <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Pinned coins</span>

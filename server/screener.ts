@@ -362,7 +362,7 @@ export async function saveScreenerSettings(patch: unknown): Promise<ScreenerSett
   const p = (patch && typeof patch === "object" ? patch : {}) as Record<string, unknown>;
   const next = readScreenerSettings({ ...before, ...p });
   for (const k of Object.keys(next) as (keyof ScreenerSettings)[]) {
-    if (k === "pinned" || k === "builderBooks") continue;
+    if (k === "pinned" || typeof next[k] === "boolean") continue;
     // readScreenerSettings fell back to the default: an invalid value given, so the old one stays.
     if (k in p && next[k] !== Number(p[k])) (next as any)[k] = before[k];
   }
@@ -695,7 +695,9 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     const flowPass = await readBinanceFlow(readable, (done, total) => (status.progress = { done, total }), marksNow).catch((err) => ({ status: { source: "none", account: null, outdated: false, coins: 0, failed: 0, error: String(err?.message ?? err) } as FlowStatus, byCoin: new Map() }));
     status.phase = "Liquidation map";
     status.progress = { done: 0, total: 0 };
-    const liqPass = await readLiqMap(readable, (done, total) => (status.progress = { done, total }), midsNow).catch((err) => ({ status: { accounts: 0, failed: 0, error: String(err?.message ?? err) } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>(), fineByCoin: new Map() }));
+    // Only when it is switched on (screener settings): it is the 800 largest accounts read every run.
+    const liqOff = { status: { accounts: 0, failed: 0, error: null, off: true } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>(), fineByCoin: new Map() };
+    const liqPass = !settings.liqMap ? liqOff : await readLiqMap(readable, (done, total) => (status.progress = { done, total }), midsNow).catch((err) => ({ status: { accounts: 0, failed: 0, error: String(err?.message ?? err) } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>(), fineByCoin: new Map() }));
     // Kept per run for the Terminal's liquidation heatmap; a failure here never fails the run.
     if (liqPass.fineByCoin.size)
       await Promise.resolve()

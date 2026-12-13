@@ -71,6 +71,8 @@ export interface LiqStatus {
   accounts: number;
   failed: number;
   error: string | null;
+  /** Switched off in the screener's settings: nothing was read. */
+  off?: boolean;
 }
 
 export interface SpotStatus {

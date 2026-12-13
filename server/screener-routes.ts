@@ -131,7 +131,7 @@ export function registerScreenerRoutes(app: Express): void {
 
   app.get("/api/screener/settings", async (req, res) => res.json(await settingsFor(req)));
   app.put("/api/screener/settings", async (req, res) => {
-    const body = z.object({ minVolume: z.number().optional(), rvolMin: z.number().optional(), stopLookback: z.number().optional(), riskDollars: z.number().optional(), oiJumpMin: z.number().optional(), builderBooks: z.boolean().optional(), minVolumeBooks: z.number().optional() }).strict().safeParse(req.body);
+    const body = z.object({ minVolume: z.number().optional(), rvolMin: z.number().optional(), stopLookback: z.number().optional(), riskDollars: z.number().optional(), oiJumpMin: z.number().optional(), builderBooks: z.boolean().optional(), minVolumeBooks: z.number().optional(), liqMap: z.boolean().optional() }).strict().safeParse(req.body);
     if (!body.success) return res.status(400).json({ message: "Invalid settings", issues: body.error.issues });
     res.json(await saveScreenerSettings(body.data));
   });
