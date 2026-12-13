@@ -14,7 +14,7 @@ import { levelInstruments } from "@shared/terminal-levels";
 import type { Level, LevelField } from "@/components/chart-levels";
 import { useAllTrades } from "@/lib/data";
 import { useTerminalLog } from "@/lib/terminal";
-import { useHlAct, useHlExits, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlPlanIn } from "@/lib/terminal-hl";
+import { useHlAct, useHlExits, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlExits, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
 import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import type { TradeSetup } from "@/lib/trade-setup";
@@ -27,6 +27,13 @@ const n = (s: string): number | null => {
   const v = parseLooseNumber(s);
   return v != null && v > 0 ? v : null;
 };
+/** The venue's partials with each share of the position as it was opened (what the server sizes them from), not of what is left. */
+function ofOpened(t: TradeWithTags, e: HlExits) {
+  const opened = positionLedger(t).initialQty;
+  const base = Number.isFinite(opened) && opened > 0 ? Math.max(opened, e.size) : e.size;
+  const share = <P extends { size: number; pct: number }>(p: P): P => ({ ...p, pct: base > 0 ? Math.round((p.size / base) * 1000) / 10 : p.pct });
+  return { ...e, base, partials: e.partials.map(share), stops: (e.stops ?? []).map(share) };
+}
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";
 const OWNIT_RISK_KEY = "edgeline.terminal.ownit-risk.v1";
@@ -220,7 +227,10 @@ export const HlDesk = forwardRef<
   const anyOpen = (journal ?? []).some((t) => acct && t.account === acct.name && t.status === "open");
   const exits = useHlExits(acct?.name ?? null, coin, anyOpen).data;
   const openOf = (t: TradeWithTags) =>
-    t.status === "open" ? { size: Number(positionLedger(t).openQty.toPrecision(8)), booked: bookedSoFar(t)?.booked ?? null, initialStop: t.initialStop ?? null, taken: takenParts(t).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), partials: exits && exits.size > 0 && exits.long === (t.direction === "long") ? exits.partials.map((p) => ({ price: p.price, pct: p.pct })) : [], stops: exits && exits.size > 0 && exits.long === (t.direction === "long") ? (exits.stops ?? []).map((p) => ({ price: p.price, pct: p.pct })) : [] } : null;
+    t.status === "open" ? { size: Number(positionLedger(t).openQty.toPrecision(8)), booked: bookedSoFar(t)?.booked ?? null, initialStop: t.initialStop ?? null, taken: takenParts(t).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), ...(() => {
+      const e = exits && exits.size > 0 && exits.long === (t.direction === "long") ? ofOpened(t, exits) : null;
+      return { initial: e?.base, partials: e ? e.partials.map((p) => ({ price: p.price, pct: p.pct, size: p.size })) : [], stops: e ? (e.stops ?? []).map((p) => ({ price: p.price, pct: p.pct, size: p.size })) : [] };
+    })() } : null;
   const busy = send.isPending || act.isPending || createRule.isPending;
 
   /* The same trade for Ownit at its own risk, through the add-on (Ownit has no API). */
@@ -853,7 +863,8 @@ function Manage({
  * size now at a price. The target above is the master: it takes whatever is left.
  */
 function TakeProfits({ t, coin, busy, onAct }: { t: TradeWithTags; coin: string; busy: boolean; onAct: (v: Record<string, unknown>, what: string) => void }) {
-  const exits = useHlExits(t.account ?? null, coin, true).data;
+  const raw = useHlExits(t.account ?? null, coin, true).data;
+  const exits = raw ? ofOpened(t, raw) : undefined;
   const partials = exits?.partials ?? [];
   const stopParts = exits?.stops ?? [];
   const [sure, setSure] = useState<string | null>(null);
@@ -1116,13 +1127,18 @@ function ManageAt({ t, price, last, x, y, busy, onClose, onAct }: { t: TradeWith
   );
   const px = price.toLocaleString("en-US", { maximumFractionDigits: 6 });
   const left = Math.min(x + 8, window.innerWidth - 216);
-  const top = Math.min(y + 8, window.innerHeight - 190);
+  const top = Math.min(y + 8, window.innerHeight - 215);
   return (
     <div ref={box} style={{ left, top }} className="fixed z-50 w-52 space-y-1.5 rounded-md border border-border bg-card p-2 shadow-xl" data-testid="hl-manage-at">
       <div className="flex items-center gap-1.5 font-mono text-[12px]">
         {long ? <ArrowUpRight className="h-3.5 w-3.5 text-gain" /> : <ArrowDownRight className="h-3.5 w-3.5 text-loss" />}
         <span className="font-semibold">{t.symbol}</span>
         <span className="ml-auto text-muted-foreground">{px}</span>
+      </div>
+      {/* Any share by sliding, the usual ones a click away underneath. */}
+      <div className="flex items-center gap-2">
+        <input type="range" min={1} max={100} step={1} value={pct} onChange={(e) => setPct(Number(e.target.value))} className="h-1.5 min-w-0 flex-1 cursor-pointer accent-sky-500" aria-label="Share of the position" data-testid="hl-at-slider" />
+        <span className="w-9 text-right font-mono text-[12px]">{pct}%</span>
       </div>
       <div className="grid grid-cols-4 gap-1">
         {[25, 50, 75, 100].map((q) => (

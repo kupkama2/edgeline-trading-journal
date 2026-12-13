@@ -97,13 +97,22 @@ describe("over the routes", () => {
     expect(r).toEqual({ long: true, size: 1, master: 55000, partials: [{ oid: 2, price: 52000, size: 0.25, pct: 25 }], stops: [] });
   });
 
-  it("adds a partial as a share of the size now, leaving the master alone", async () => {
+  it("adds a partial as a share of the position as opened, leaving the master the rest", async () => {
+    // Opened at 1, 0.8 on now: half of what was opened is 0.5, not half of what is left.
     szi = 0.8;
     const r = await post("tp", { tradeId: 7, price: 53000, pct: 50, confirm: true });
     expect(r.status).toBe(200);
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ type: "order", grouping: "na", orders: [{ b: false, p: "53000", s: "0.4", r: true, t: { trigger: { tpsl: "tp", triggerPx: "53000" } } }] });
+    expect(sent[0]).toMatchObject({ type: "order", grouping: "na", orders: [{ b: false, p: "53000", s: "0.5", r: true, t: { trigger: { tpsl: "tp", triggerPx: "53000" } } }] });
     expect(logs.find((l) => l.action === "trade-changed")?.request).toContain('"kind":"tp 50%"');
+  });
+
+  it("refuses a partial that would leave the main target nothing", async () => {
+    // 0.25 already on a partial, 0.8 held: another 60% of the 1 opened is all of it.
+    szi = 0.8;
+    const r = await post("tp", { tradeId: 7, price: 53000, pct: 60, confirm: true });
+    expect(r.status).toBe(400);
+    expect(sent).toHaveLength(0);
   });
 
   it("changes a partial in place", async () => {

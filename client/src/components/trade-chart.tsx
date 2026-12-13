@@ -1186,7 +1186,7 @@ export function Candles({
       }
     };
   }, [epoch]);
-  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}` : "")).join(",");
+  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initial ?? ""}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}` : "")).join(",");
   useEffect(() => {
     const list = bars();
     const price = list.length ? list[list.length - 1].c : null;
