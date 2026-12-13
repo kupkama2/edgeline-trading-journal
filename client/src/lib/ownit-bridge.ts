@@ -60,3 +60,25 @@ export function sendOwnitTicket(ticket: OwnitTicket, timeoutMs = 45_000): Promis
     window.postMessage({ source: "edgeline", type: "ownit-ticket", id, ticket }, location.origin);
   });
 }
+
+/**
+ * Ask the add-on to reload the Ownit tab (a tab that stopped answering, or one that never finished loading).
+ * The add-on answers "ownit-reloaded"; one that does not know the message yet stays silent, which is said.
+ */
+export function reloadOwnitTab(timeoutMs = 4_000): Promise<OwnitResult> {
+  const id = `${Date.now()}-${++seq}`;
+  return new Promise((resolve) => {
+    const done = (r: OwnitResult) => {
+      window.removeEventListener("message", on);
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const on = (ev: MessageEvent) => {
+      if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "trade-ticket" || ev.data.type !== "ownit-reloaded" || ev.data.id !== id) return;
+      done(ev.data.result ?? { ok: true, text: "Ownit reloaded." });
+    };
+    const timer = setTimeout(() => done({ ok: false, text: "The add-on did not answer: it needs the update that can reload Ownit. Reload the Ownit tab by hand." }), timeoutMs);
+    window.addEventListener("message", on);
+    window.postMessage({ source: "edgeline", type: "ownit-reload", id }, location.origin);
+  });
+}

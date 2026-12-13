@@ -136,7 +136,7 @@ function SetUpRow({ s }: { s: ChatSetup }) {
   const [, navigate] = useLocation();
   const go = (v: { entry: number; stop: number; target: number | null }) => {
     if (!setUpTrade({ coin: s.coin, side: s.side, ...v, from: "chat" })) return;
-    if (!window.location.pathname.startsWith("/terminal")) navigate("/terminal");
+    if (!/^#\/terminal/.test(window.location.hash)) navigate("/terminal");
   };
   const btn = "inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 font-sans text-[11px] font-medium text-white hover:bg-primary/90";
   return (
@@ -180,6 +180,7 @@ function ToolChips({ tools }: { tools: { name: string; done: boolean; ok: boolea
  * window is folded, so an answer being written carries on.
  */
 export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBusy?: (busy: boolean) => void }) {
+  const [, navigate] = useLocation();
   const home = useChatHome();
   const [threadId, setThreadId] = useState<number | null>(null);
   const thread = useChatThread(threadId);
@@ -252,6 +253,13 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           if (e.name === "suggest_setup") {
             const made = saveAiSetup(e.input);
             if (made) setups.push({ coin: made.coin, side: made.side, ai: { entry: made.entry, stop: made.stop, target: made.targets[0] ?? null }, mine: made.mine });
+            // Asked to set it up: the Terminal's ticket opens filled (and the risks he named), armed for his one confirm click.
+            const fill = (e.input as any)?.fill;
+            if (made && fill) {
+              const v = fill.version === "mine" && made.mine ? made.mine : { entry: made.entry, stop: made.stop, target: made.targets[0] ?? null };
+              const risk = { hl: typeof fill.hyperliquid === "number" ? fill.hyperliquid : undefined, ownit: typeof fill.ownit === "number" ? fill.ownit : undefined };
+              if (setUpTrade({ coin: made.coin, side: made.side, ...v, from: "chat", risk, arm: true }) && !/^#\/terminal/.test(window.location.hash)) navigate("/terminal");
+            }
           }
           // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
           if (e.name === "draw_on_chart") toDraw.push(e.input);

@@ -107,6 +107,9 @@ async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolea
     }
     throw httpError(409, `The last ${m.coin} order got no answer from Hyperliquid and may have filled. Look at the venue; another can be sent in ${Math.ceil((UNSURE_MS - (Date.now() - since)) / 1000)} s.`);
   }
+  // The same order already resting (a second press after another venue failed, a double click): not sent twice.
+  const twin = await sentAnyway(a, m, long, sized);
+  if (twin != null) throw httpError(409, `This order is already resting on Hyperliquid (order ${twin}): not sent again.`);
   const action = hlOrderAction(hlPlanOrders(m.asset, long, sized), "normalTpsl");
   let res: any;
   try {

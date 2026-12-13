@@ -12,7 +12,7 @@ import type { Level, LevelField } from "@/components/chart-levels";
 import { useAllTrades } from "@/lib/data";
 import { useHlAct, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
-import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
+import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
 import { X } from "lucide-react";
@@ -109,9 +109,22 @@ export const HlDesk = forwardRef<
     setStop(v(setup.stop));
     setTarget(setup.target != null ? v(setup.target) : "");
     drawn.current = setup.from === "drawn" ? `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` : null;
+    // The risks he named (through the chat), and those venues ticked.
+    if (setup.risk?.hl != null) {
+      setRisk(String(setup.risk.hl));
+      localStorage.setItem(RISK_KEY, String(setup.risk.hl));
+    }
+    if (setup.risk?.ownit != null) {
+      setOwRisk(String(setup.risk.ownit));
+      localStorage.setItem(OWNIT_RISK_KEY, String(setup.risk.ownit));
+    }
+    if (setup.risk && (setup.risk.hl != null || setup.risk.ownit != null)) setTick((t) => ({ hl: setup.risk!.hl != null || t.hl, ownit: setup.risk!.ownit != null || t.ownit }));
+    arm.current = setup.arm ? Date.now() : 0;
     setPicked(null);
     setOpen(true);
   }, [setup?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** When a hand-over asked for it: the moment the ticket is sized and clean, the Send button waits for the one confirm. */
+  const arm = useRef(0);
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
   
   // The side follows the stop: under the entry is a long.
@@ -190,8 +203,15 @@ export const HlDesk = forwardRef<
   ];
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
   useEffect(() => setSure(false), [long, entry, stop, target, risk, owRisk, tick, coin, picked, !!bridge]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Where the click will send it: ticked, reachable and sized. */
-  const going = venues.filter((v) => v.on && v.p);
+  /*
+   * What already went through for these prices: a second press (after another venue failed) sends only to the
+   * venues still missing, never the same order twice. New prices or another market start afresh.
+   */
+  const planSig = `${coin}|${long}|${n(entry)}|${n(stop)}|${n(target)}`;
+  const [sent, setSent] = useState<{ sig: string; ids: ("hl" | "ownit")[] }>({ sig: "", ids: [] });
+  const sentHere = sent.sig === planSig ? sent.ids : [];
+  /** Where the click will send it: ticked, reachable, sized, and not already sent. */
+  const going = venues.filter((v) => v.on && v.p && !sentHere.includes(v.id));
   const problems = Array.from(new Set(venues.filter((v) => v.on).flatMap((v) => v.wrong)));
   const [sending, setSending] = useState(false);
   const [log, setLog] = useState<SendLog[]>(readLog);
@@ -217,6 +237,8 @@ export const HlDesk = forwardRef<
       }
     }
     setSending(false);
+    const okIds = todo.filter((v, i) => results[i]?.ok).map((v) => v.id);
+    setSent((was) => ({ sig: planSig, ids: Array.from(new Set([...(was.sig === planSig ? was.ids : []), ...okIds])) }));
     const entryAt = todo[0]?.p.entry ?? n(entry) ?? 0;
     const row: SendLog = { at: new Date().toISOString(), coin, long, entry: entryAt, results };
     const next = [row, ...readLog()].slice(0, 50);
@@ -225,6 +247,20 @@ export const HlDesk = forwardRef<
     const failed = results.filter((r) => !r.ok);
     toast({ title: failed.length ? `Not done: ${failed.map((r) => r.venue).join(", ")}` : `Sent: ${results.map((r) => r.venue).join(", ")}`, description: results.map((r) => `${r.venue}: ${r.text}`).join(" · "), variant: failed.length ? "destructive" : undefined });
   };
+
+  // Armed by a hand-over: once both previews are in and nothing is wrong, the button asks for the confirm. Given up after 30 s.
+  useEffect(() => {
+    if (!arm.current) return;
+    if (Date.now() - arm.current > 30_000) {
+      arm.current = 0;
+      return;
+    }
+    if (preview.isFetching || owPreview.isFetching || !open) return;
+    if (going.length > 0 && problems.length === 0) {
+      arm.current = 0;
+      setSure(true);
+    }
+  });
 
   const run = (what: string, job: Promise<unknown>) =>
     job.then(() => toast({ title: what })).catch((err) => toast({ title: `Not done: ${what.toLowerCase()}`, description: said(err), variant: "destructive" }));
@@ -350,11 +386,21 @@ export const HlDesk = forwardRef<
                   {v.name}
                 </label>
                 <input value={v.risk} onChange={(e) => v.setRisk(e.target.value)} inputMode="decimal" aria-label={`${v.name} risk in dollars`} className={field} data-testid={`venue-${v.id}-risk`} />
-                <span className="truncate text-right font-mono text-muted-foreground" data-testid={`venue-${v.id}-size`}>{v.p ? v.p.size : ""}</span>
+                <span className={`truncate text-right font-mono ${sentHere.includes(v.id) ? "text-gain" : "text-muted-foreground"}`} title={sentHere.includes(v.id) ? "Sent already: a second press does not send it again" : undefined} data-testid={`venue-${v.id}-size`}>{sentHere.includes(v.id) ? "✓ sent" : v.p ? v.p.size : ""}</span>
               </div>
             ))}
           </div>
           {problems.length > 0 && <p className="text-[12px] text-amber-500" data-testid="hl-problems">{problems.join(" · ")}</p>}
+          {bridge && log[0]?.results.some((r) => r.venue === "Ownit" && !r.ok) && (
+            <button
+              type="button"
+              onClick={() => void reloadOwnitTab().then((r) => toast({ title: r.ok ? "Ownit reloaded" : "Ownit not reloaded", description: r.text, variant: r.ok ? undefined : "destructive" }))}
+              className="text-[12px] text-primary hover:underline"
+              data-testid="ownit-reload"
+            >
+              Reload the Ownit tab
+            </button>
+          )}
           {preview.isError && plan && <p className="text-[12px] text-amber-500">{said(preview.error)}</p>}
           <button
             type="button"
