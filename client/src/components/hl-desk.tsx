@@ -13,6 +13,8 @@ import { useAllTrades } from "@/lib/data";
 import { useHlAct, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
 import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
+import type { TradeSetup } from "@/lib/trade-setup";
+import { X } from "lucide-react";
 
 const n = (s: string): number | null => {
   const v = Number(s);
@@ -34,7 +36,20 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   </label>
 );
 
-export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | null; onLines: (l: Level[]) => void }>(function HlDesk({ coin, last, onLines }, ref) {
+export type PlanBox = { side: "long" | "short"; entry: number; stop: number; target: number | null };
+
+export const HlDesk = forwardRef<
+  HlDeskHandle,
+  {
+    coin: string;
+    last: number | null;
+    onLines: (l: Level[]) => void;
+    /** A trade handed over to be set up (a drawn long or short, the AI's version, one read off a pasted chart); n tells two hand-overs apart. */
+    setup: (TradeSetup & { n: number }) | null;
+    /** The trade to draw as a position box on the chart: the ticket's, or the one picked to manage. */
+    onBox: (b: PlanBox | null) => void;
+  }
+>(function HlDesk({ coin, last, onLines, setup, onBox }, ref) {
   const { toast } = useToast();
   const status = useHlStatus();
   const acct = status.data?.accounts[0] ?? null;
@@ -55,18 +70,28 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
   const [target, setTarget] = useState("");
   const [risk, setRisk] = useState(() => localStorage.getItem(RISK_KEY) ?? "100");
   const [sure, setSure] = useState(false);
+  // The ticket is out of sight until a trade is handed to it ("set it up"): it opens filled in, the risk left to choose.
+  const [open, setOpen] = useState(false);
+  // What a drawn position handed over: while the ticket still holds exactly that, the drawing is the box on the chart.
+  const drawn = useRef<string | null>(null);
   useEffect(() => {
     setEntry("");
     setStop("");
     setTarget("");
+    setOpen(false);
+    drawn.current = null;
   }, [coin]);
-  // The entry starts where the market is, once per market: a line to drag, not a blank to fill.
-  const seeded = useRef<string | null>(null);
   useEffect(() => {
-    if (last == null || seeded.current === coin) return;
-    seeded.current = coin;
-    setEntry(String(last));
-  }, [coin, last]);
+    if (!setup) return;
+    const v = (x: number) => String(Number(x.toPrecision(7)));
+    setLong(setup.side === "long");
+    setEntry(v(setup.entry));
+    setStop(v(setup.stop));
+    setTarget(setup.target != null ? v(setup.target) : "");
+    drawn.current = setup.from === "drawn" ? `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` : null;
+    setPicked(null);
+    setOpen(true);
+  }, [setup?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
   useEffect(() => setSure(false), [long, entry, stop, target, risk, coin, picked]);
   // The side follows the stop: under the entry is a long.
@@ -103,6 +128,7 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
       return out;
     }
     const out: Level[] = [];
+    if (!open) return out;
     const e = n(entry);
     const s = n(stop);
     const t = n(target);
@@ -110,7 +136,21 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
     if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: true, field: "initialStop" });
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
-  }, [live, entry, stop, target, long]);
+  }, [live, entry, stop, target, long, open]);
+  /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
+  const box = useMemo<PlanBox | null>(() => {
+    if (live) {
+      const s = currentStop(live);
+      return s != null ? { side: live.direction === "long" ? "long" : "short", entry: live.entryPrice, stop: s, target: live.initialTarget ?? null } : null;
+    }
+    const e = n(entry);
+    const s = n(stop);
+    if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
+    return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
+  }, [live, entry, stop, target, long, open]);
+  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}` : "";
+  useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}`).join(",");
   useEffect(() => onLines(lines), [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -169,12 +209,15 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
 
       {live ? (
         <Manage t={live} drag={drag} clearDrag={() => setDrag(null)} busy={busy} onAct={(v, what) => run(what, act.mutateAsync(v as any))} onNew={() => setPicked(null)} />
-      ) : (
+      ) : !open ? null : (
         <div className="space-y-2 bg-card p-3" data-testid="hl-ticket">
           <div className="flex items-center gap-2 text-[12px]">
             <span className="font-medium">{coin}</span>
             <span className="text-muted-foreground">Hyperliquid · {acct.name}</span>
             <span className={`ml-auto font-mono font-semibold ${long ? "text-gain" : "text-loss"}`}>{long ? "long" : "short"}</span>
+            <button type="button" onClick={() => setOpen(false)} className="text-muted-foreground hover:text-foreground" title="Put the ticket away" aria-label="Close the ticket" data-testid="hl-ticket-close">
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
           <Row label="Entry">
             <input value={entry} onChange={(e) => setEntry(e.target.value)} inputMode="decimal" placeholder={last != null ? String(last) : ""} className={field} data-testid="hl-entry" />
@@ -223,7 +266,7 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
           <OwnitSend coin={coin} long={long} plan={plan} />
         </div>
       )}
-      {!acct.canTrade && <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />}
+      {!acct.canTrade && open && !live && <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />}
     </div>
   );
 });
@@ -239,12 +282,11 @@ function OwnitSend({ coin, long, plan }: { coin: string; long: boolean; plan: Hl
   const [risk, setRisk] = useState(() => localStorage.getItem(OWNIT_RISK_KEY) ?? "700");
   const r = n(risk);
   const mine = useMemo(() => (plan && r != null ? { ...plan, risk: r } : null), [plan, r]);
-  const preview = useHlPreview(bridge ? mine : null);
+  const preview = useHlPreview(mine);
   const p = mine ? preview.data ?? null : null;
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => setSure(false), [mine]);
-  if (!bridge) return null;
   const blocked = !p || p.problems.filter((x) => !/cap/.test(x)).length > 0 || p.target == null;
   return (
     <div className="space-y-2 border-t border-border/40 pt-2" data-testid="ownit-send">
@@ -261,7 +303,12 @@ function OwnitSend({ coin, long, plan }: { coin: string; long: boolean; plan: Hl
         />
       </Row>
       {p && p.target == null && <p className="text-[12px] text-amber-500">Ownit needs a target.</p>}
-      <button
+      {!bridge && p && (
+        <p className="text-right font-mono text-[12px]" title="Ownit has no API: without the add-on on this page, type this size into Ownit yourself" data-testid="ownit-size">
+          {p.size} {coin.replace(/^.*:/, "")}
+        </p>
+      )}
+      {bridge && <button
         type="button"
         disabled={blocked || busy || preview.isFetching}
         onClick={() => {
@@ -277,7 +324,7 @@ function OwnitSend({ coin, long, plan }: { coin: string; long: boolean; plan: Hl
         data-testid="ownit-go"
       >
         {busy ? "Working on Ownit…" : sure && p ? `Confirm: ${bridge.submit ? "place" : "fill"} ${long ? "long" : "short"} ${p.size} ${coin} on Ownit, risk ${fmtAmount(p.loss)}` : bridge.submit ? "Send to Ownit" : "Fill on Ownit"}
-      </button>
+      </button>}
     </div>
   );
 }
@@ -331,8 +378,8 @@ function Manage({
         <span className={`font-mono font-semibold ${t.direction === "long" ? "text-gain" : "text-loss"}`}>{t.direction}</span>
         <span className="font-medium">{t.symbol}</span>
         <span className="text-muted-foreground">{paused ? "paused" : waiting ? "resting" : "on"}</span>
-        <button type="button" onClick={onNew} className="ml-auto text-sky-400 hover:underline" data-testid="hl-new">
-          new order
+        <button type="button" onClick={onNew} className="ml-auto text-muted-foreground hover:text-foreground" title="Close" aria-label="Close" data-testid="hl-new">
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
       {kinds.map((k) => {

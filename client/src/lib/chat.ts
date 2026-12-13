@@ -33,11 +33,21 @@ export function chartOf(name: string, input: any): ChatChart | null {
   return { coin: input.coin, timeframe: (TIMEFRAMES as string[]).includes(input.timeframe) ? input.timeframe : "4h", levels };
 }
 
+export interface ChatSetup {
+  coin: string;
+  side: "long" | "short";
+  ai: { entry: number; stop: number; target: number | null };
+  /** His own trade, when the chat read it off a pasted picture. */
+  mine?: { entry: number; stop: number; target: number | null };
+}
+
 export interface ChatBubble {
   role: "user" | "assistant";
   text: string;
   tools: string[];
   charts?: ChatChart[];
+  /** Setups this answer ended with (suggest_setup): each can be put on the order ticket. Known for answers of this visit. */
+  setups?: ChatSetup[];
   at: string;
   model?: string;
   usage?: { input: number; output: number; cached: number };
