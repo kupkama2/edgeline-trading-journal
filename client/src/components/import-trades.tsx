@@ -447,7 +447,7 @@ export function ImportTradesDialog({
         })),
       });
       toast({
-        title: `Imported ${res.imported} pending ${res.imported === 1 ? "trade" : "trades"}`,
+        title: `Imported ${res.imported} pending ${res.imported === 1 ? "trade" : "trades"}${res.skipped ? ` · ${res.skipped} already in` : ""}`,
         description: "Add rationale to each one as it fills.",
       });
       reset();
