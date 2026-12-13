@@ -19,7 +19,15 @@ export interface TradeBox {
   /** Its place in the row past the last candle: 0 next to the candles. */
   col?: number;
   /** A position on (filled): drawn as TradingView draws an open position, lines across with its size and P&L. */
-  open?: { size: number; booked?: number | null; partials?: { price: number; pct: number }[] } | null;
+  open?: {
+    size: number;
+    booked?: number | null;
+    partials?: { price: number; pct: number }[];
+    /** The stop as first planned: R is measured from it, wherever the stop sits now. */
+    initialStop?: number | null;
+    /** Profit already taken: where (price), when (ms), how much of the position and what it paid. */
+    taken?: { price: number; time: number; pct: number; pnl: number }[];
+  } | null;
   /** The trade as it stands on the venue, where a change dragged on the chart waits to be confirmed: drawn dashed. */
   was?: { entry: number; stop: number; target: number | null } | null;
   dim?: boolean;
@@ -101,6 +109,55 @@ export class TradeBoxShade {
     const last = this.lastPrice();
     const up = last != null && (last - b.entry) * (b.side === "long" ? 1 : -1) >= 0;
     across(b.entry, up ? UP : DOWN, 0.95, false, 2);
+  }
+
+  /** Where profit was taken: a dot on the candle and price of each fill, with its share and what it paid. */
+  private drawTaken(c: CanvasRenderingContext2D, b: TradeBox, hr: number, vr: number) {
+    const s = this.series;
+    const ts = this.chart?.timeScale();
+    const taken = b.open?.taken ?? [];
+    if (!s || !ts || !taken.length) return;
+    const k = b.dim ? 0.6 : 1;
+    const first = s.dataByIndex(0, 0 as any);
+    c.font = `600 ${Math.round(10.5 * vr)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    for (const p of taken) {
+      const sec = Math.floor(p.time / 1000);
+      if (!first || (first.time as number) > sec) continue;
+      // The candle the fill happened in: the nearest bar, stepped back when it starts after the fill.
+      let i = ts.timeToIndex(sec as any, true) as number | null;
+      if (i == null) continue;
+      const bar = s.dataByIndex(i);
+      if (bar && (bar.time as number) > sec) i -= 1;
+      const x = ts.logicalToCoordinate(i as any);
+      const y = s.priceToCoordinate(p.price);
+      if (x == null || y == null) continue;
+      const px = Math.round(x * hr);
+      const py = Math.round(y * vr);
+      const r = 4.5 * hr;
+      c.beginPath();
+      c.arc(px, py, r, 0, Math.PI * 2);
+      c.fillStyle = `rgba(${UP},${k})`;
+      c.fill();
+      c.lineWidth = Math.max(1, Math.round(1.5 * hr));
+      c.strokeStyle = `rgba(255,255,255,${0.9 * k})`;
+      c.stroke();
+      const text = `${Math.round(p.pct)}%  ${fmtMoney(p.pnl)}`;
+      const pad = 6 * hr;
+      const w = c.measureText(text).width + 2 * pad;
+      const h = Math.round(18 * vr);
+      const lx = px + r + 4 * hr;
+      c.fillStyle = `rgba(24,26,32,${0.92 * k})`;
+      c.beginPath();
+      c.roundRect(lx, py - h / 2, w, h, 4 * hr);
+      c.fill();
+      c.strokeStyle = `rgba(${UP},${0.8 * k})`;
+      c.lineWidth = Math.max(1, Math.round(hr));
+      c.stroke();
+      c.fillStyle = `rgba(255,255,255,${0.95 * k})`;
+      c.fillText(text, lx + pad, py + 0.5 * vr);
+    }
   }
 
   /** The open position's tags, right-aligned by the price scale: SL and TP with what they pay, the entry with the size and P&L. */
@@ -186,7 +243,9 @@ export class TradeBoxShade {
     for (const t of tags) tag(t.y, t.cells);
     const pnl = last != null ? pnlAt(last) : null;
     const up = pnl != null && pnl >= 0;
-    const r = pnl != null && risk > 0 ? `${(((last! - b.entry) * dir) / risk).toFixed(1)}R` : null;
+    // R as planned: against the first stop, not the one it has been moved to.
+    const risk0 = b.open?.initialStop != null && b.open.initialStop !== b.entry ? Math.abs(b.entry - b.open.initialStop) : risk;
+    const r = pnl != null && risk0 > 0 ? `${(((last! - b.entry) * dir) / risk0).toFixed(1)}R` : null;
     tag(ye, [
       [`${b.side === "long" ? "LONG" : "SHORT"} ${size}`, dark],
       [pnl == null ? "—" : r ? `${fmtMoney(pnl)}  ${r}` : fmtMoney(pnl), `rgba(${up ? UP : DOWN},${k})`],
@@ -305,6 +364,7 @@ export class TradeBoxShade {
             target.useBitmapCoordinateSpace(({ context: c, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number; height: number }; horizontalPixelRatio: number; verticalPixelRatio: number }) => {
               const open = [...this.boxes].filter((b) => b.open).sort((x, y) => Number(!!y.dim) - Number(!!x.dim));
               for (const b of open) this.drawOpen(c, b, bitmapSize.width, hr, vr);
+              for (const b of open) this.drawTaken(c, b, hr, vr);
               for (const b of open) this.drawOpenTags(c, b, b.open!.size, bitmapSize.width, hr, vr);
             }),
         }),

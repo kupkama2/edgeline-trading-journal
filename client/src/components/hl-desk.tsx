@@ -76,7 +76,7 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
 );
 
 /** A trade as a position box; `from`: when it was placed (ms), none for the ticket not sent yet. */
-export type PlanBox = { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number; booked?: number | null; partials?: { price: number; pct: number }[] } | null };
+export type PlanBox = { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"] };
 
 export const HlDesk = forwardRef<
   HlDeskHandle,
@@ -216,7 +216,7 @@ export const HlDesk = forwardRef<
   const anyOpen = (journal ?? []).some((t) => acct && t.account === acct.name && t.status === "open");
   const exits = useHlExits(acct?.name ?? null, coin, anyOpen).data;
   const openOf = (t: TradeWithTags) =>
-    t.status === "open" ? { size: Number(positionLedger(t).openQty.toPrecision(8)), booked: bookedSoFar(t)?.booked ?? null, partials: exits && exits.size > 0 && exits.long === (t.direction === "long") ? exits.partials.map((p) => ({ price: p.price, pct: p.pct })) : [] } : null;
+    t.status === "open" ? { size: Number(positionLedger(t).openQty.toPrecision(8)), booked: bookedSoFar(t)?.booked ?? null, initialStop: t.initialStop ?? null, taken: takenParts(t).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), partials: exits && exits.size > 0 && exits.long === (t.direction === "long") ? exits.partials.map((p) => ({ price: p.price, pct: p.pct })) : [] } : null;
   const busy = send.isPending || act.isPending || createRule.isPending;
 
   /* The same trade for Ownit at its own risk, through the add-on (Ownit has no API). */
@@ -479,7 +479,7 @@ export const HlDesk = forwardRef<
       }),
     [kept, edits, peek, exits],
   );
-  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}`).join(",");
+  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}`).join(",");
   useEffect(() => onKept?.(keptBoxes), [keptSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onKept?.([]), []); // eslint-disable-line react-hooks/exhaustive-deps
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
@@ -493,7 +493,7 @@ export const HlDesk = forwardRef<
     if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
     return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
   }, [shown, entry, stop, target, long, open, edits, peek, exits]);
-  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}` : "";
+  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}`).join(",");
