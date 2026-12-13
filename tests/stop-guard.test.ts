@@ -58,6 +58,13 @@ describe("stop guard", () => {
     expect(told[0]).toMatch(/ETH short has NO STOP.*already through the stop 3,000/);
   });
 
+  it("places nothing when the venue gave no price, since the stop could already be through it", async () => {
+    await guardStops(s, acct, 1, [pos()], {}, 0);
+    await guardStops(s, acct, 1, [pos()], {}, STOP_GRACE_MS);
+    expect(sent).toHaveLength(0);
+    expect(told[0]).toMatch(/ETH long has NO STOP.*no price to check the stop against/);
+  });
+
   it("alerts once when no stop is known or no key is saved, and says when one is back", async () => {
     const p = pos({ stop: null });
     await guardStops(s, acct, 1, [p], {}, 0);
