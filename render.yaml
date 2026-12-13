@@ -2,7 +2,10 @@ services:
   - type: web
     name: edgeline
     runtime: node
-    plan: free
+    # 0.5 CPU / 512 MB, always on (compute plan ID 0.5c-512mb; Render still takes the old name). The free plan
+    # sleeps when idle, and with it the tracker, the stop guard and the Telegram alerts. Kept here so a Blueprint
+    # sync does not put the service back on free.
+    plan: starter
     # NOT the default (Oregon), and the reason is Binance rather than latency.
     #
     # api.binance.com and fapi.binance.com both answer HTTP 451 to a US IP.
