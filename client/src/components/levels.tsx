@@ -9,6 +9,7 @@ import {
   Target,
 } from "lucide-react";
 import { num } from "@/components/trade-shared";
+import { rewardToRisk } from "@shared/missed";
 
 /**
  * The four decisions, given a shape.
@@ -196,9 +197,7 @@ export function LevelLadder({
   if (!(span > 0)) return null;
   const at = (p: number) => ((axis.of(p) - lo) / span) * 100;
 
-  const risk = ok(stop) ? Math.abs(entry - stop) : null;
-  const reward = ok(target) ? Math.abs(target - entry) : null;
-  const rr = risk && reward && risk > 0 ? reward / risk : null;
+  const rr = rewardToRisk(entry, ok(stop) ? stop : null, ok(target) ? target : null);
 
   /** A leg of the plan, drawn from the entry out to a level. */
   const leg = (to: number, cls: string) => {

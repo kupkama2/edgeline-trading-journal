@@ -18,6 +18,7 @@ import type { DatabaseStorage } from "./storage";
 import { open } from "./secrets";
 import { hlExchange, hlMarket } from "./hl-trade";
 import { tellOwner } from "./telegram";
+import { fmtPrice, said as saidIn } from "./words";
 
 /** How long a position may sit without a stop before the guard acts. */
 export const STOP_GRACE_MS = 30_000;
@@ -44,8 +45,8 @@ const bare = new Map<string, Bare>();
 /** For tests. */
 export const resetStopGuard = () => bare.clear();
 
-const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(+n.toPrecision(6)));
-const said = (err: any) => String(err?.message ?? err).slice(0, 200);
+const fmt = fmtPrice;
+const said = (err: unknown) => saidIn(err, 200);
 
 export async function guardStops(s: DatabaseStorage, acct: AccountSettings, userId: number, positions: GuardPosition[], mids: Record<string, number>, now = Date.now()): Promise<void> {
   const prefix = `${userId}:${acct.name}:`;

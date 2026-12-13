@@ -1,5 +1,6 @@
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import type { AiSetup } from "@/lib/ai-setup";
+import { rewardToRisk } from "@shared/missed";
 
 /**
  * The chat's version of the setup as a position box, beside the trader's own: same width, just to its right, so
@@ -114,7 +115,7 @@ export class AiSetupShade {
                 context.lineTo(X1, Math.round(y * vr) + 0.5);
                 context.stroke();
               }
-              const rr = lastT != null ? Math.abs(lastT - a.entry) / Math.abs(a.entry - a.stop) : null;
+              const rr = rewardToRisk(a.entry, a.stop, lastT);
               context.font = `${Math.round(10 * vr)}px sans-serif`;
               context.fillStyle = "rgba(242,243,245,0.9)";
               context.textBaseline = "bottom";

@@ -51,16 +51,17 @@ import {
   type RuleStatus,
 } from "@shared/terminal-rules";
 import { alertSide } from "@shared/telegram-text";
-import { hlPendingKey } from "@shared/hyperliquid";
+import { hlPendingKey, splitHlAsset } from "@shared/hyperliquid";
 import { db, storageFor } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { tellOwner, telegramOn } from "./telegram";
 import { hlMarket } from "./hl-trade";
 import { cancelForRule, cancelOidFor, orderStateFor, repriceForRule, sendPlanFor } from "./terminal-hl";
+import { said as saidIn } from "./words";
 
-const said = (err: any) => String(err?.message ?? err).slice(0, 400);
+const said = (err: unknown) => saidIn(err, 400);
 const iso = (t = Date.now()) => new Date(t).toISOString();
-const dexOf = (coin: string) => (coin.includes(":") ? coin.slice(0, coin.indexOf(":")) : "");
+const dexOf = (coin: string) => splitHlAsset(coin).dex ?? "";
 
 export type Rule = RuleRow & { userId: number; tradeId: number | null; endedAt: string | null };
 export function asRule(r: TerminalRuleRow): Rule {

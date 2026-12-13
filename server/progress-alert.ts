@@ -6,6 +6,7 @@
  */
 import type { DatabaseStorage } from "./storage";
 import { tellOwner } from "./telegram";
+import { fmtPrice } from "./words";
 
 export type Milestone = "1r" | "tp90";
 const ACTION = "progress-";
@@ -32,7 +33,7 @@ export function reached(t: ProgressTrade, mid: number): Milestone[] {
   return out;
 }
 
-const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(+n.toPrecision(6)));
+const fmt = fmtPrice;
 
 export function progressText(t: ProgressTrade, mid: number, news: Milestone[]): string {
   const name = `${t.coin.replace(/^[^:]+:/, "")} ${t.long ? "long" : "short"}`;

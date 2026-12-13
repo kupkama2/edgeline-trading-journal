@@ -122,6 +122,7 @@ const readLook = (): IndicatorLook => {
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
+import { rewardToRisk } from "@shared/missed";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 
@@ -1428,9 +1429,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     <span>Size</span><span className="text-right text-foreground">{sized.qty} {rule?.baseAsset}</span>
                     <span>Notional</span><span className="text-right text-foreground">{fmtAmount(sized.notional, 2)}</span>
                     <span>Risk</span><span className={`text-right ${DOWN}`}>{fmtAmount(sized.riskDollars, 2)}</span>
-                    {plan && plan.targets[0] != null && (
+                    {plan && rewardToRisk(plan.entryPrice, plan.stop, plan.targets[0]) != null && (
                       <>
-                        <span>To target</span><span className={`text-right ${UP}`}>{(Math.abs(plan.targets[0] - plan.entryPrice) / Math.abs(plan.entryPrice - plan.stop)).toFixed(2)}R</span>
+                        <span>To target</span><span className={`text-right ${UP}`}>{rewardToRisk(plan.entryPrice, plan.stop, plan.targets[0])!.toFixed(2)}R</span>
                       </>
                     )}
                   </div>

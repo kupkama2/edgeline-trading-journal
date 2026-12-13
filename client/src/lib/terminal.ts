@@ -10,6 +10,7 @@ import { invalidateTrades } from "./data";
 import type { SymbolRules, TerminalPlan, TerminalRef } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 import { HL_TRADFI } from "@shared/call-sheet";
+import { rewardToRisk } from "@shared/missed";
 
 export interface TerminalAccount {
   name: string;
@@ -401,7 +402,7 @@ export function usePlanAlerts(
         // Only news from the last day is worth a sound: an old hit on a first open is history.
         if (Date.now() - new Date(at).getTime() > 24 * 60 * 60_000) continue;
         const price = kind === "stop" ? w.stopHitPrice : w.targetHitPrice;
-        const planR = kind === "stop" ? -1 : idea && idea.stop != null && idea.targets[0] != null ? Math.abs(idea.targets[0] - idea.entry) / Math.abs(idea.entry - idea.stop) : null;
+        const planR = kind === "stop" ? -1 : idea ? rewardToRisk(idea.entry, idea.stop, idea.targets[0]) : null;
         say(
           `Original ${kind} hit — ${ref.symbol} #${t.id}`,
           `The tape reached ${price ?? "the level"}${planR != null ? `; set and forget would be ${planR >= 0 ? "+" : ""}${planR.toFixed(2)}R` : ""}. The position is ${t.status === "open" ? "still on" : t.status}.`,
