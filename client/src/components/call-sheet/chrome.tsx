@@ -770,11 +770,11 @@ export function CoachPicker({ sheet }: { sheet: CallSheet }) {
                 {gi.map((id) => {
                   const off = ctx.hidden.has(id);
                   return (
-                    <div key={id} className="flex items-center justify-between gap-2">
+                    <div key={id} className="flex items-center justify-between gap-2 max-sm:flex-wrap max-sm:gap-y-1">
                       <span className={off ? "opacity-50" : ""}>
                         <CoachTag ctx={ctx} id={id} />
                       </span>
-                      <span className="flex items-center gap-1">
+                      <span className="flex items-center gap-1 max-sm:ml-auto">
                         <span className="inline-flex overflow-hidden rounded-md border border-border" role="group" aria-label={coachName(ctx, id)}>
                           {TIERS.map(([t, l]) => (
                             <button key={t} type="button" aria-pressed={tierOf(ctx, id) === t} onClick={() => set(id, t)} className={`px-2 py-0.5 text-[11px] font-medium ${tierOf(ctx, id) === t ? (t === "muted" ? "bg-loss/20 text-bear" : "bg-primary text-primary-foreground") : "text-muted-foreground hover:bg-secondary"}`} data-testid={`button-tier-${id}-${t}`}>
