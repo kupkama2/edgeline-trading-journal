@@ -208,11 +208,11 @@ export default function CallSheetPage() {
   const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection }[tab];
 
   return (
-    <div className="mx-auto w-full max-w-[1500px] space-y-4 px-3 py-4 sm:px-5" data-testid="page-call-sheet">
+    <div className="mx-auto w-full max-w-[1500px] space-y-4 px-3 py-4 max-sm:px-0 max-sm:pt-0 sm:px-5" data-testid="page-call-sheet">
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Call sheet</h1>
-          <p className="text-xs text-muted-foreground">Bias and levels from every coach, charted and tracked.</p>
+          <p className="text-xs text-muted-foreground max-sm:hidden">Bias and levels from every coach, charted and tracked.</p>
         </div>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
         <p className="text-[11px] text-muted-foreground" data-testid="text-call-status">
@@ -235,9 +235,9 @@ export default function CallSheetPage() {
           </p>
         )}
       </header>
-      <div className="flex flex-wrap gap-1 border-b border-border" role="tablist" aria-label="Call sheet sections">
+      <div className="flex flex-wrap gap-1 border-b border-border max-sm:-mx-4 max-sm:flex-nowrap max-sm:gap-0 max-sm:overflow-x-auto max-sm:px-1 max-sm:[scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
         {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium ${tab === t.id ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
             <kbd className="ml-1.5 hidden rounded border border-border px-1 text-[11px] font-normal text-muted-foreground lg:inline">{TABS.indexOf(t) + 1}</kbd>
             {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 text-[11px] tabular-nums text-primary">{newVideos}</span>}
