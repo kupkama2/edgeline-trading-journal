@@ -1324,9 +1324,9 @@ export function Candles({
   /** The chat's version of the setup: a box beside the trader's drawn position, and the levels it named. */
   aiSetup?: AiSetup | null;
   /** The order ticket's trade (or the trade picked to manage), drawn as a position box just past the last candle. */
-  planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number } | null } | null;
+  planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number; booked?: number | null; partials?: { price: number; pct: number }[] } | null } | null;
   /** The other trades kept on the chart (their eye on): each its own lighter box. */
-  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number } | null }[];
+  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number; booked?: number | null; partials?: { price: number; pct: number }[] } | null }[];
   /** The dollar button on a selected long or short: hand the drawn trade to the order ticket. */
   onSetUp?: (p: DrawnPosition) => void;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
@@ -1956,7 +1956,7 @@ export function Candles({
       }
     };
   }, [epoch]);
-  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}` : "")).join(",");
+  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}` : "")).join(",");
   useEffect(() => {
     const list = bars();
     const price = list.length ? list[list.length - 1].c : null;

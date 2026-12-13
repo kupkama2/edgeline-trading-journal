@@ -33,7 +33,24 @@ export const useHlStatus = () => useQuery<HlStatus>({ queryKey: STATUS, staleTim
 const after = () => {
   void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
   void queryClient.invalidateQueries({ queryKey: STATUS });
+  void queryClient.invalidateQueries({ queryKey: ["/api/terminal/hl/exits"] });
+  void queryClient.invalidateQueries({ queryKey: ["/api/terminal/log"] });
 };
+
+/** An open position's take-profits: the master (takes the rest) and each partial with its share of the size now. */
+export interface HlExits {
+  size: number;
+  long?: boolean;
+  master: number | null;
+  partials: { oid: number; price: number; size: number; pct: number }[];
+}
+export const useHlExits = (account: string | null, coin: string, on: boolean) =>
+  useQuery<HlExits>({
+    queryKey: ["/api/terminal/hl/exits", account, coin],
+    queryFn: async () => (await apiRequest("GET", `/api/terminal/hl/exits?account=${encodeURIComponent(account!)}&coin=${encodeURIComponent(coin)}`)).json(),
+    enabled: on && !!account,
+    refetchInterval: 15_000,
+  });
 const post = async (path: string, body: unknown) => (await apiRequest("POST", `/api/terminal/hl/${path}`, body)).json();
 
 /** What the plan would send, at the venue's rounding. Asked again whenever a number changes; sends nothing. */
@@ -52,7 +69,14 @@ export const useHlKey = () => useMutation({ mutationFn: (v: { account: string; k
 export const useHlSend = () => useMutation({ mutationFn: (v: HlPlanIn) => post("send", { ...v, confirm: true }), onSuccess: after });
 export const useHlAct = () =>
   useMutation({
-    mutationFn: (v: { act: "cancel" | "pause" | "resume"; tradeId: number } | { act: "move"; tradeId: number; kind: "entry" | "stop" | "target"; price: number }) => {
+    mutationFn: (
+      v:
+        | { act: "cancel" | "pause" | "resume"; tradeId: number }
+        | { act: "move"; tradeId: number; kind: "entry" | "stop" | "target"; price: number }
+        | { act: "close"; tradeId: number; pct: number }
+        | { act: "tp"; tradeId: number; price: number; pct: number; oid?: number }
+        | { act: "tp-cancel"; tradeId: number; oid: number },
+    ) => {
       const { act, ...body } = v;
       return post(act, { ...body, confirm: true });
     },

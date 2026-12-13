@@ -470,3 +470,36 @@ export function partialFromTotals(
     return { ok: false, problem: "That profit on that size would mean a price below zero — check the two numbers." };
   return { ok: true, kind: "partial", price, size: sizeIn(closed, t.sizeUnit, price), qty: closed };
 }
+
+/**
+ * The profit already taken off an open trade, one row per take: a venue that fills one close in several pieces
+ * (the same price within a few seconds) reads as the one take it was. Each with its share of everything that went
+ * on, and what it banked against the average entry at the time.
+ */
+export function takenParts(t: TradeWithFills): { price: number; size: number; pct: number; pnl: number; time: string }[] {
+  const sign = t.direction === "long" ? 1 : -1;
+  const pv = t.pointValue ?? 1;
+  let qty = baseQty(t.size, t.sizeUnit, t.entryPrice);
+  let avg = t.entryPrice;
+  let total = qty;
+  const out: { price: number; size: number; pnl: number; time: string; at: number }[] = [];
+  for (const f of [...(t.fills ?? [])].sort((a, b) => a.time.localeCompare(b.time))) {
+    const fq = baseQty(f.size, t.sizeUnit, f.price);
+    if (f.kind === "add") {
+      avg = qty + fq > 0 ? (avg * qty + f.price * fq) / (qty + fq) : avg;
+      qty += fq;
+      total += fq;
+      continue;
+    }
+    const closing = Math.min(fq, qty);
+    qty -= closing;
+    const pnl = sign * (f.price - avg) * closing * pv;
+    const at = Date.parse(f.time);
+    const prev = out[out.length - 1];
+    if (prev && prev.price === f.price && Math.abs(at - prev.at) <= 5_000) {
+      prev.size += closing;
+      prev.pnl += pnl;
+    } else out.push({ price: f.price, size: closing, pnl, time: f.time, at });
+  }
+  return out.map(({ at: _, ...p }) => ({ ...p, size: Number(p.size.toPrecision(10)), pct: total > 0 ? (p.size / total) * 100 : 0 }));
+}

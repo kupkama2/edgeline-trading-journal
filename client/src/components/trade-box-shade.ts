@@ -19,7 +19,7 @@ export interface TradeBox {
   /** Its place in the row past the last candle: 0 next to the candles. */
   col?: number;
   /** A position on (filled): drawn as TradingView draws an open position, lines across with its size and P&L. */
-  open?: { size: number } | null;
+  open?: { size: number; booked?: number | null; partials?: { price: number; pct: number }[] } | null;
   /** The trade as it stands on the venue, where a change dragged on the chart waits to be confirmed: drawn dashed. */
   was?: { entry: number; stop: number; target: number | null } | null;
   dim?: boolean;
@@ -97,6 +97,7 @@ export class TradeBoxShade {
     };
     across(b.stop, STOP_LINE, 0.95, true, 1.5);
     if (b.target != null) across(b.target, TARGET_LINE, 0.95, true, 1.5);
+    for (const p of b.open?.partials ?? []) across(p.price, TARGET_LINE, 0.7, true, 1);
     const last = this.lastPrice();
     const up = last != null && (last - b.entry) * (b.side === "long" ? 1 : -1) >= 0;
     across(b.entry, up ? UP : DOWN, 0.95, false, 2);
@@ -176,20 +177,36 @@ export class TradeBoxShade {
     };
     const ye = yOf(b.entry);
     if (ye == null) return;
-    // A stop or target tag close to the entry stands just clear of the entry's.
+    // Every tag at its price, then spread apart so none lies on another: the entry's stays put, the rest step away from it.
     const gap = h + 3 * vr;
-    const away = (y: number) => (Math.abs(y - ye) >= gap ? y : ye + (y >= ye ? gap : -gap));
     const dark = `rgba(24,26,32,${0.94 * k})`;
+    const parts = b.open?.partials ?? [];
+    const rest = Math.max(0, 100 - parts.reduce((a, p) => a + p.pct, 0));
+    const tags: { y: number; cells: [string, string][] }[] = [];
     const ys = yOf(b.stop);
-    if (ys != null) tag(away(ys), [["SL", `rgba(${STOP},${k})`], [fmtMoney(pnlAt(b.stop)), dark]]);
+    if (ys != null) tags.push({ y: ys, cells: [["SL", `rgba(${STOP},${k})`], [fmtMoney(pnlAt(b.stop)), dark]] });
+    // With partials, the target takes what they leave: its tag says how much, and each partial pays its share.
     const yt = b.target != null ? yOf(b.target) : null;
-    if (yt != null) tag(away(yt), [["TP", `rgba(${TARGET},${k})`], [fmtMoney(pnlAt(b.target!)), dark]]);
+    if (yt != null) tags.push({ y: yt, cells: [["TP", `rgba(${TARGET},${k})`], ...(parts.length ? ([[`${Math.round(rest)}%`, dark]] as [string, string][]) : []), [fmtMoney((pnlAt(b.target!) * (parts.length ? rest : 100)) / 100), dark]] });
+    for (const p of parts) {
+      const y = yOf(p.price);
+      if (y != null) tags.push({ y, cells: [["TP", `rgba(${TARGET},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney((pnlAt(p.price) * p.pct) / 100), dark]] });
+    }
+    const above = tags.filter((t) => t.y < ye).sort((a, b2) => b2.y - a.y);
+    const below = tags.filter((t) => t.y >= ye).sort((a, b2) => a.y - b2.y);
+    let edge = ye;
+    for (const t of above) edge = t.y = Math.min(t.y, edge - gap);
+    edge = ye;
+    for (const t of below) edge = t.y = Math.max(t.y, edge + gap);
+    for (const t of tags) tag(t.y, t.cells);
     const pnl = last != null ? pnlAt(last) : null;
     const up = pnl != null && pnl >= 0;
     const r = pnl != null && risk > 0 ? `${(((last! - b.entry) * dir) / risk).toFixed(1)}R` : null;
     tag(ye, [
       [`${b.side === "long" ? "LONG" : "SHORT"} ${size}`, dark],
       [pnl == null ? "—" : r ? `${fmtMoney(pnl)}  ${r}` : fmtMoney(pnl), `rgba(${up ? UP : DOWN},${k})`],
+      // Banked by partials already taken, here or on the venue.
+      ...(b.open?.booked != null ? ([[`✓ ${fmtMoney(b.open.booked)}`, dark]] as [string, string][]) : []),
     ]);
   }
 
