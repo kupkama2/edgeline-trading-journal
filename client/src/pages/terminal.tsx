@@ -44,6 +44,8 @@ import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
 import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
 import { usePriceAlertsOnChart } from "@/components/price-alerts";
 import { TerminalRules } from "@/components/terminal-rules";
+import { AllOpen } from "@/components/all-open";
+import { levelInstruments } from "@shared/terminal-levels";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
 import type { Level, LevelField } from "@/components/chart-levels";
@@ -865,7 +867,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
-        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background ${fullSide ? "pb-[34vh]" : ""}` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
+        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background ${fullSide ? "pb-[45vh] md:pb-[34vh]" : ""}` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
           {coach.tickers.length > 0 && (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Call Sheet markets" data-testid="terminal-sheet-tickers">
@@ -1338,20 +1340,25 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           <div
             className={
               full
-                ? `fixed inset-x-0 bottom-0 z-[51] grid h-[34vh] ${hlSymbol && !chartOnly ? "grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]" : "grid-cols-[minmax(0,1fr)]"} gap-px overflow-hidden border-t border-border/60 bg-border/50 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${fullSide ? "" : "pointer-events-none translate-y-full"}`
+                ? `fixed inset-x-0 bottom-0 z-[51] grid h-[45vh] grid-cols-[minmax(0,1fr)] content-start overflow-y-auto md:h-[34vh] md:content-stretch md:overflow-hidden ${hlSymbol && !chartOnly ? "md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)]" : "md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]"} gap-px border-t border-border/60 bg-border/50 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${fullSide ? "" : "pointer-events-none translate-y-full"}`
                 : "contents"
             }
             aria-hidden={full && !fullSide ? true : undefined}
             data-testid="terminal-below"
           >
+          {full && (
+            <div className="min-w-0 bg-card md:overflow-y-auto">
+              <AllOpen symbol={hlSymbol ?? symbol} names={hlSymbol ? levelInstruments("hyperliquid", hlSymbol) : levelInstruments(rule ? "binance" : "sheet", symbol)} />
+            </div>
+          )}
           {hlSymbol && (
-            <div className={full ? "min-w-0 content-start overflow-y-auto bg-card" : "grid min-w-0"} data-testid="terminal-hl-below">
+            <div className={full ? "min-w-0 content-start bg-card md:overflow-y-auto" : "grid min-w-0"} data-testid="terminal-hl-below">
               <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
               <TerminalRules coin={hlSymbol} />
             </div>
           )}
           <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
-          {!chartOnly && <div className={full ? "min-w-0 overflow-auto bg-card" : "contents"}><BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} /></div>}
+          {!chartOnly && <div className={full ? "min-w-0 overflow-x-auto bg-card md:overflow-y-auto" : "contents"}><BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} /></div>}
           </div>
         </div>
 

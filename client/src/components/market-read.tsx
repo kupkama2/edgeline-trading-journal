@@ -86,7 +86,9 @@ export const fitPlace = (p: Place, w: number, h: number, frameW: number, frameH:
 const readPlace = (): Place => {
   try {
     const v = JSON.parse(localStorage.getItem(PLACE_KEY()) ?? "{}");
-    return { right: Number.isFinite(v.right) ? v.right : HOME.right, top: Number.isFinite(v.top) ? v.top : HOME.top, zoom: v.zoom >= ZOOM_MIN && v.zoom <= ZOOM_MAX ? v.zoom : HOME.zoom };
+    // On a phone, smaller until he sizes it himself: at its normal size it hides a third of the chart.
+    const home = typeof window !== "undefined" && window.innerWidth < 640 ? Math.max(ZOOM_MIN, 0.6) : HOME.zoom;
+    return { right: Number.isFinite(v.right) ? v.right : HOME.right, top: Number.isFinite(v.top) ? v.top : HOME.top, zoom: v.zoom >= ZOOM_MIN && v.zoom <= ZOOM_MAX ? v.zoom : home };
   } catch {
     return HOME;
   }
