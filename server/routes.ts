@@ -53,6 +53,8 @@ import { debriefTrades, normalizeDebrief } from "@shared/debrief";
 import { syncBinance, verifyKey, verifyTradingKey } from "./binance-account";
 import { registerTerminalRoutes } from "./terminal";
 import { registerTerminalFlowRoutes } from "./terminal-flow";
+import { registerTerminalHlRoutes } from "./terminal-hl";
+import { registerAlertRoutes } from "./telegram";
 import { trackUser } from "./tracker";
 import { notify, subscribe } from "./events";
 import { chartsWanted } from "./chart-warm";
@@ -629,6 +631,8 @@ export async function registerRoutes(
   registerTerminalRoutes(app, { llm: (prompt) => callLLM(prompt) });
   // Open interest, funding and the liquidation map under the Terminal's chart (behind the same allowlist).
   registerTerminalFlowRoutes(app);
+  registerTerminalHlRoutes(app);
+  registerAlertRoutes(app);
   // The relay's socket: a trader's own machine asking Binance for the server (server/relay.ts).
   attachRelay(httpServer);
 
@@ -1850,9 +1854,11 @@ export async function registerRoutes(
    * a thing a browser extension, a screenshot or a shared screen cannot leak.
    */
   const publicSettings = (a: AccountSettings) => {
-    const { binanceSecret: _secret, binanceKey, ...rest } = a;
+    const { binanceSecret: _secret, binanceKey, hlAgentKey, ...rest } = a;
     return {
       ...rest,
+      // Only that an API wallet is kept for trading; its key stays on the server.
+      hlAgent: !!hlAgentKey,
       binanceKeyHint: binanceKey ? `…${binanceKey.slice(-4)}` : null,
       // The relay, when the account has one: whether it is here right now, and what it brought.
       relay: a.relayToken ? relayStatus(a.userId, a.name) : null,

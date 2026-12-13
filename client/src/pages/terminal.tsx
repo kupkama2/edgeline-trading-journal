@@ -39,6 +39,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { HlDesk, type HlDeskHandle } from "@/components/hl-desk";
+import { PriceAlerts } from "@/components/price-alerts";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
 import type { Level, LevelField } from "@/components/chart-levels";
@@ -451,6 +453,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const h4On = ind.ma && (tfMs(interval) ?? 0) < 14_400_000;
   const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
+  // Price alerts of this market: lines on the chart, and the price last picked there for a new one.
+  const [alertLines, setAlertLines] = useState<ContextLevel[]>([]);
+  const [alertAt, setAlertAt] = useState<{ price: number; n: number } | null>(null);
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
     const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title: reached ? `${title} ✓` : title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
@@ -464,9 +469,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     for (const l of daily)
       out.push({ price: l.price, priceHigh: null, title: l.kind === "pdva" && hit(l.price) ? `${l.name} ✓` : l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
     out.push(...track.lines);
+    out.push(...alertLines);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig, daySig, track.lines]);
+  }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -627,6 +633,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     const s0 = numOrNull(stop);
     if (e != null && s0 != null && s0 !== e) setSide(s0 < e ? "long" : "short");
   }, [entry, stop]);
+
+  // On a Hyperliquid market the lines and their drags belong to its own desk (components/hl-desk.tsx).
+  const hlDesk = useRef<HlDeskHandle>(null);
+  const [hlLines, setHlLines] = useState<Level[]>([]);
 
   /* ---------------- the chart's lines ---------------- */
   const liveBrackets = useMemo(() => bracketsOf(live?.ref ?? null, book.data?.orders ?? []), [live, book.data]);
@@ -805,7 +815,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
-      <div className={`grid gap-px ${chartOnly ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
+      <div className={`grid gap-px ${chartOnly && !hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
         <div className={full ? "fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background" : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
@@ -1216,15 +1226,15 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     seriesKey={charted ?? symbol}
                     interval={interval}
                     candles={chartCandles}
-                    levels={levels}
-                    onLevel={onLevel}
+                    levels={hlSymbol ? hlLines : levels}
+                    onLevel={hlSymbol ? (f, price, done) => hlDesk.current?.onLevel(f, price, done) : onLevel}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
                     height={full ? Math.max(320, viewH - 150) : 500 + 110 * flowPanes}
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
                     contextMarks={coach.marks}
-                    onContextPick={(l, at) => l.src !== "atr" && setPicked(l, at)}
+                    onContextPick={(l, at) => l.src !== "atr" && l.src !== "alert" && setPicked(l, at)}
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     overBand={track.band}
@@ -1239,6 +1249,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     vwapFrom={look.vwapFrom}
                     candleStyle={look.candleStyle}
                     indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
+                    onAlertAt={hlSymbol ? (price) => setAlertAt((was) => ({ price, n: (was?.n ?? 0) + 1 })) : undefined}
                     snapRef={snapRef}
                     flow={flow}
                   />
@@ -1252,7 +1263,14 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
-        <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly ? "hidden" : "grid"}`}>
+        {/* A Hyperliquid market: its own ticket and its trades, whatever else this account can do. */}
+        {hlSymbol && (
+          <div className="grid min-w-0 content-start gap-px overflow-hidden">
+            <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} />
+            <PriceAlerts coin={hlSymbol} last={last} at={alertAt} onLines={setAlertLines} />
+          </div>
+        )}
+        <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly || hlSymbol ? "hidden" : "grid"}`}>
           {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
