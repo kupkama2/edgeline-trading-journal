@@ -63,9 +63,12 @@ export function sendOwnitTicket(ticket: OwnitTicket, timeoutMs = 45_000): Promis
 
 /**
  * Ask the add-on to reload the Ownit tab (a tab that stopped answering, or one that never finished loading).
- * The add-on answers "ownit-reloaded"; one that does not know the message yet stays silent, which is said.
+ *
+ * Two waits, because a reload takes up to 20 seconds on the add-on's side: the add-on (0.17 or later) says
+ * "ownit-reloading" at once, and "ownit-reloaded" when the tab is back or it gave up. A few seconds without either
+ * means an add-on that does not know the message, which is said; once it was heard, the answer gets the long wait.
  */
-export function reloadOwnitTab(timeoutMs = 4_000): Promise<OwnitResult> {
+export function reloadOwnitTab(heardMs = 4_000, doneMs = 25_000): Promise<OwnitResult> {
   const id = `${Date.now()}-${++seq}`;
   return new Promise((resolve) => {
     const done = (r: OwnitResult) => {
@@ -74,10 +77,13 @@ export function reloadOwnitTab(timeoutMs = 4_000): Promise<OwnitResult> {
       resolve(r);
     };
     const on = (ev: MessageEvent) => {
-      if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "trade-ticket" || ev.data.type !== "ownit-reloaded" || ev.data.id !== id) return;
-      done(ev.data.result ?? { ok: true, text: "Ownit reloaded." });
+      if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "trade-ticket" || ev.data.id !== id) return;
+      if (ev.data.type === "ownit-reloading") {
+        clearTimeout(timer);
+        timer = setTimeout(() => done({ ok: false, text: "Ownit did not finish loading. Look at the Ownit tab." }), doneMs);
+      } else if (ev.data.type === "ownit-reloaded") done(ev.data.result ?? { ok: true, text: "Ownit reloaded." });
     };
-    const timer = setTimeout(() => done({ ok: false, text: "The add-on did not answer: it needs the update that can reload Ownit. Reload the Ownit tab by hand." }), timeoutMs);
+    let timer = setTimeout(() => done({ ok: false, text: "The add-on did not answer: it needs the update that can reload Ownit (0.17). Reload the Ownit tab by hand." }), heardMs);
     window.addEventListener("message", on);
     window.postMessage({ source: "edgeline", type: "ownit-reload", id }, location.origin);
   });
