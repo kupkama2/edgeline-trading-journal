@@ -44,6 +44,12 @@ async function ownerId(): Promise<number | null> {
   return owner.id;
 }
 
+/** A message for the owner about something of theirs (a Terminal rule that fired); others' are not told: the chat is the owner's. */
+export async function tellOwner(userId: number, text: string): Promise<boolean> {
+  if (!telegramOn() || (await ownerId()) !== userId) return false;
+  return sendTelegram(text);
+}
+
 /** A trade of the owner's that just opened or just ended. Called from the one place trades are written. */
 export function tellTrade(userId: number, what: "opened" | "closed", t: ToldTrade & { paper?: boolean | null }): void {
   if (!telegramOn() || t.paper) return;

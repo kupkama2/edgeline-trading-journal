@@ -16,14 +16,14 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
-import { hlCancelAction, hlExitOrder, hlLeverageAction, hlModifyAction, hlOrderAction, hlPlanOrders, hlPrice, hlStatusWord, sizeHlPlan, type HlSized } from "@shared/hl-orders";
+import { hlCancelAction, hlExitOrder, hlLeverageAction, hlModifyAction, hlOrderAction, hlPlanOrders, hlPrice, hlStatusWord, sizeHlPlan, type HlOrderWire, type HlSized } from "@shared/hl-orders";
 import { hlPendingKey, type HlOpenOrder } from "@shared/hyperliquid";
 import { parsePricePair } from "@shared/price-pair";
 import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
 import { trackUser } from "./tracker";
-import { fetchClearinghouseState, fetchFrontendOpenOrders } from "./hyperliquid";
+import { fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
 import { HlNoAnswerError, hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
 import { hlAddressOf } from "./hl-sign";
 
@@ -58,7 +58,10 @@ async function logged<T>(s: DatabaseStorage, account: string, action: string, tr
   const at = new Date().toISOString();
   try {
     const out = await fn();
-    await s.logTerminal({ at, account, action, tradeId, request: JSON.stringify(request), response: JSON.stringify(out ?? null).slice(0, 4000), ok: true });
+    // The venue says "ok" for an action whose orders it refused one by one: those are written down as refused.
+    const statuses: unknown[] = Array.isArray((out as any)?.data?.statuses) ? (out as any).data.statuses : [];
+    const ok = !statuses.some((x) => !hlStatusWord(x).ok);
+    await s.logTerminal({ at, account, action, tradeId, request: JSON.stringify(request), response: JSON.stringify(out ?? null).slice(0, 4000), ok });
     return out;
   } catch (err) {
     await s.logTerminal({ at, account, action, tradeId, request: JSON.stringify(request), response: said(err), ok: false });
@@ -131,6 +134,172 @@ async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolea
   return { oid, statuses: words.map((w) => w.text) };
 }
 
+/** One venue change at a time per person: the tracker cannot read the book between a cancel and the order that replaces it. */
+const lockedFor = <T>(userId: number, fn: () => Promise<T>): Promise<T> => oneAtATime(`terminal:${userId}`, fn);
+/** A tracker pass after the venue changed, so the journal says so at once. Its failure is not the order's. */
+const readBackFor = (userId: number) => trackUser(userId).then(() => undefined, (err) => console.error("[terminal-hl] read back:", said(err)));
+
+/** The waiting trade and its market, armed: what cancel, pause, put back and re-price all start from. */
+async function waitingFor(userId: number, tradeId: number) {
+  const s = storageFor(userId);
+  const t = await s.getTrade(tradeId);
+  if (!t || !t.account) throw httpError(404, "No such trade.");
+  if (t.status !== "pending") throw httpError(400, "That trade is not waiting for a fill.");
+  const a = await arm(s, t.account);
+  const m = await hlMarket(coinOf(t));
+  return { s, t, a, m };
+}
+type Waiting = Awaited<ReturnType<typeof waitingFor>>;
+
+/** Take the trade's entry order (its stop and target go with it) off the book. True when one was resting. */
+async function pull(x: Waiting, action_ = "hl-cancel"): Promise<boolean> {
+  const oid = oidOf(x.t);
+  if (oid == null) return false;
+  const resting = (await openOrdersFor(x.a.wallet, x.m.coin)).some((o) => o.oid === oid);
+  if (!resting) return false;
+  const action = hlCancelAction([{ asset: x.m.asset, oid }]);
+  const res = await logged(x.s, x.a.acct.name, action_, x.t.id, action, () => hlExchange(x.a.key, action));
+  const word = hlStatusWord(res?.data?.statuses?.[0]);
+  if (!word.ok) throw httpError(400, `Hyperliquid refused the cancel: ${word.text}`);
+  return true;
+}
+
+/** Rest the waiting trade's order again as the journal holds it, and tie the trade to the new order. */
+async function rest(x: Waiting, levels: { entry: number; stop: number | null; target: number | null }) {
+  if (levels.stop == null) throw httpError(400, "A stop is needed to put the order back.");
+  const size = Number(x.t.size);
+  const sized = { entry: hlPrice(levels.entry, x.m.szDecimals), stop: hlPrice(levels.stop, x.m.szDecimals), target: levels.target == null ? null : hlPrice(levels.target, x.m.szDecimals), size };
+  const out = await placePlan(x.a, x.s, x.m, x.t.direction === "long", sized, x.t.id);
+  await x.s.updateTrade(x.t.id, { externalId: hlPendingKey(x.a.acct.name, out.oid), pausedAt: null, entryPrice: sized.entry, initialStop: sized.stop, initialTarget: sized.target, riskAmount: Math.abs(sized.entry - sized.stop) * size } as any);
+  return out;
+}
+
+export interface PlanIn {
+  account: string;
+  coin: string;
+  long: boolean;
+  entry: number;
+  stop: number;
+  target?: number | null;
+  risk: number;
+  leverage?: number;
+}
+
+/** Rest a plan on the book for this person: a limit with its stop and target. The caller holds the confirm. */
+export async function sendPlanFor(userId: number, p: PlanIn) {
+  const s = storageFor(userId);
+  const a = await arm(s, p.account);
+  const m = await hlMarket(p.coin);
+  const sized = sizeHlPlan({ asset: m.asset, szDecimals: m.szDecimals, long: p.long, entry: p.entry, stop: p.stop, target: p.target ?? null, risk: p.risk });
+  if (p.risk > MAX_RISK) throw httpError(400, `Risk is over the $${MAX_RISK} cap.`);
+  if (sized.problems.length) throw httpError(400, `Not sent: ${sized.problems.join("; ")}.`);
+  const out = await lockedFor(userId, async () => {
+    if (p.leverage) {
+      const lev = hlLeverageAction(m.asset, !m.onlyIsolated, Math.min(p.leverage, m.maxLeverage));
+      await logged(s, a.acct.name, "hl-leverage", null, lev, () => hlExchange(a.key, lev));
+    }
+    return placePlan(a, s, m, p.long, sized, null);
+  });
+  await readBackFor(userId);
+  const trade = (await s.listTrades()).find((t) => t.externalId === hlPendingKey(a.acct.name, out.oid)) ?? null;
+  return { ...out, coin: m.coin, ...sized, tradeId: trade?.id ?? null };
+}
+
+/**
+ * A rule pulls a waiting order (server/terminal-rules.ts). "cancelled" when it was taken off the book (or was
+ * paused, so only marked); "gone" when it was no longer resting: filled, or pulled at the venue, which the
+ * tracker's pass then writes. A gone order's trade is left as the tracker finds it, never marked cancelled.
+ */
+export async function cancelForRule(userId: number, tradeId: number): Promise<"cancelled" | "gone"> {
+  const out = await lockedFor(userId, async () => {
+    const x = await waitingFor(userId, tradeId);
+    const paused = !!(x.t as any).pausedAt;
+    const pulled = await pull(x, "rule-cancel");
+    if (!pulled && !paused) return "gone" as const;
+    await x.s.updateTrade(x.t.id, { status: "cancelled", pausedAt: null } as any);
+    return "cancelled" as const;
+  });
+  await readBackFor(userId);
+  return out;
+}
+
+/**
+ * Where an order stands at the venue, for a rule whose trade the journal no longer has (deleted once it filled and
+ * closed between two passes) or has not written yet: still resting, filled (in part or whole), or gone without a
+ * fill. Needs no key: the wallet's book and fills are public. Throws when the venue does not answer.
+ */
+export async function orderStateFor(userId: number, account: string, coin: string, oid: number, since?: number): Promise<"resting" | "filled" | "gone"> {
+  const acct = (await storageFor(userId).listAccountSettings()).find((a) => a.name === account);
+  if (!acct?.wallet) throw httpError(400, `${account} names no Hyperliquid wallet.`);
+  const m = await hlMarket(coin);
+  if ((await openOrdersFor(acct.wallet, m.coin)).some((o) => o.oid === oid)) return "resting";
+  // From the rule's start when known: the latest-fills list stops at two thousand, and an older fill would read as none.
+  const fills = since != null && Number.isFinite(since) ? await fetchUserFillsSince(acct.wallet, since) : await fetchUserFills(acct.wallet);
+  return fills.some((f) => f.oid === oid) ? "filled" : "gone";
+}
+
+/**
+ * A rule pulls an order the journal has not written yet, by the venue's order id. "gone" when it is not resting.
+ */
+export async function cancelOidFor(userId: number, account: string, coin: string, oid: number): Promise<"cancelled" | "gone"> {
+  return lockedFor(userId, async () => {
+    const s = storageFor(userId);
+    const a = await arm(s, account);
+    const m = await hlMarket(coin);
+    if (!(await openOrdersFor(a.wallet, m.coin)).some((o) => o.oid === oid)) return "gone" as const;
+    const action = hlCancelAction([{ asset: m.asset, oid }]);
+    const res = await logged(s, a.acct.name, "rule-cancel", null, action, () => hlExchange(a.key, action));
+    const word = hlStatusWord(res?.data?.statuses?.[0]);
+    if (!word.ok) throw httpError(400, `Hyperliquid refused the cancel: ${word.text}`);
+    return "cancelled" as const;
+  });
+}
+
+/**
+ * A pegged order moved in place (batchModify): its entry, and the stop and target resting with it, to new
+ * prices, sized again to the same dollars at risk. A refusal throws and leaves the order as it was on the book;
+ * the journal is only written once the venue said yes. The venue may give the moved order a new id: the trade
+ * follows it.
+ */
+export async function repriceForRule(userId: number, tradeId: number, to: { entry: number; stop: number; target: number | null }, risk: number) {
+  return lockedFor(userId, async () => {
+    const x = await waitingFor(userId, tradeId);
+    if ((x.t as any).pausedAt) throw httpError(400, "The order is paused.");
+    const oid = oidOf(x.t);
+    const parent = oid == null ? null : (await openOrdersFor(x.a.wallet, x.m.coin)).find((o) => o.oid === oid) ?? null;
+    if (!parent) throw httpError(400, "The order is not resting on the book.");
+    const long = x.t.direction === "long";
+    const sized = sizeHlPlan({ asset: x.m.asset, szDecimals: x.m.szDecimals, long, entry: to.entry, stop: to.stop, target: to.target, risk: Math.min(risk, MAX_RISK) });
+    if (sized.problems.length) throw httpError(400, `Not moved: ${sized.problems.join("; ")}.`);
+    const wires = hlPlanOrders(x.m.asset, long, sized);
+    const wireOf = (tpsl: "tp" | "sl") => wires.find((w) => "trigger" in w.t && w.t.trigger.tpsl === tpsl) ?? null;
+    const modifies: { oid: number; order: HlOrderWire }[] = [{ oid: parent.oid, order: wires[0] }];
+    for (const c of parent.children ?? []) {
+      const type = c.orderType.toLowerCase();
+      const w = type.includes("stop") ? wireOf("sl") : type.includes("take profit") ? wireOf("tp") : null;
+      if (w) modifies.push({ oid: c.oid, order: w });
+    }
+    const action = hlModifyAction(modifies);
+    const res = await logged(x.s, x.a.acct.name, "rule-reprice", x.t.id, action, () => hlExchange(x.a.key, action));
+    const statuses: unknown[] = Array.isArray(res?.data?.statuses) ? res.data.statuses : [];
+    if (statuses.length < modifies.length) throw httpError(502, "Hyperliquid answered without saying whether the order moved. Look at the venue.");
+    const words = statuses.map(hlStatusWord);
+    const bad = words.find((w) => !w.ok);
+    if (bad) throw httpError(400, `Hyperliquid refused: ${bad.text}`);
+    const newOid = words[0].oid ?? parent.oid;
+    await x.s.updateTrade(x.t.id, {
+      ...(newOid !== parent.oid ? { externalId: hlPendingKey(x.a.acct.name, newOid) } : {}),
+      entryPrice: sized.entry,
+      initialStop: sized.stop,
+      // No target on the order: the journal keeps its own (a default one), as for any order without one.
+      ...(sized.target != null ? { initialTarget: sized.target } : {}),
+      size: sized.size,
+      riskAmount: sized.loss,
+    } as any);
+    return { oid: newOid, ...sized };
+  });
+}
+
 const planBody = z.object({
   account: z.string().min(1),
   coin: z.string().min(1).max(40),
@@ -152,10 +321,8 @@ export function registerTerminalHlRoutes(app: Express): void {
         if (status >= 500) console.error(`[terminal-hl] ${req.method} ${req.path}:`, said(err));
         res.status(status).json({ message: err instanceof z.ZodError ? "That request is not complete." : said(err) });
       });
-  /** Under the person's pass lock: the tracker cannot read the book between a cancel and the order that replaces it. */
-  const locked = <T>(req: Request, fn: () => Promise<T>): Promise<T> => oneAtATime(`terminal:${req.userId}`, fn);
-  /** A tracker pass after the venue changed, so the journal says so at once. Its failure is not the order's. */
-  const readBack = (req: Request) => trackUser(req.userId!).catch((err) => console.error("[terminal-hl] read back:", said(err)));
+  const locked = <T>(req: Request, fn: () => Promise<T>): Promise<T> => lockedFor(req.userId!, fn);
+  const readBack = (req: Request) => readBackFor(req.userId!);
 
   /** The accounts that are a Hyperliquid wallet, and whether each can trade from here. */
   app.get(
@@ -211,57 +378,12 @@ export function registerTerminalHlRoutes(app: Express): void {
   app.post(
     "/api/terminal/hl/send",
     wrap(async (req, res) => {
-      const p = planBody.extend({ confirm: z.literal(true) }).parse(req.body);
-      const s = store(req);
-      const a = await arm(s, p.account);
-      const m = await hlMarket(p.coin);
-      const sized = sizeHlPlan({ asset: m.asset, szDecimals: m.szDecimals, long: p.long, entry: p.entry, stop: p.stop, target: p.target ?? null, risk: p.risk });
-      if (p.risk > MAX_RISK) throw httpError(400, `Risk is over the $${MAX_RISK} cap.`);
-      if (sized.problems.length) throw httpError(400, `Not sent: ${sized.problems.join("; ")}.`);
-      const out = await locked(req, async () => {
-        if (p.leverage) {
-          const lev = hlLeverageAction(m.asset, !m.onlyIsolated, Math.min(p.leverage, m.maxLeverage));
-          await logged(s, a.acct.name, "hl-leverage", null, lev, () => hlExchange(a.key, lev));
-        }
-        return placePlan(a, s, m, p.long, sized, null);
-      });
-      await readBack(req);
-      const trade = (await s.listTrades()).find((t) => t.externalId === hlPendingKey(a.acct.name, out.oid)) ?? null;
-      res.json({ ...out, coin: m.coin, ...sized, tradeId: trade?.id ?? null });
+      const { confirm: _c, ...p } = planBody.extend({ confirm: z.literal(true) }).parse(req.body);
+      res.json(await sendPlanFor(req.userId!, p));
     }),
   );
 
-  /** The waiting trade and its market, armed: what cancel, pause and put back all start from. */
-  const waiting = async (req: Request, tradeId: number) => {
-    const s = store(req);
-    const t = await s.getTrade(tradeId);
-    if (!t || !t.account) throw httpError(404, "No such trade.");
-    if (t.status !== "pending") throw httpError(400, "That trade is not waiting for a fill.");
-    const a = await arm(s, t.account);
-    const m = await hlMarket(coinOf(t));
-    return { s, t, a, m };
-  };
-  /** Take the trade's entry order (its stop and target go with it) off the book. True when one was resting. */
-  const pull = async (x: Awaited<ReturnType<typeof waiting>>): Promise<boolean> => {
-    const oid = oidOf(x.t);
-    if (oid == null) return false;
-    const resting = (await openOrdersFor(x.a.wallet, x.m.coin)).some((o) => o.oid === oid);
-    if (!resting) return false;
-    const action = hlCancelAction([{ asset: x.m.asset, oid }]);
-    const res = await logged(x.s, x.a.acct.name, "hl-cancel", x.t.id, action, () => hlExchange(x.a.key, action));
-    const word = hlStatusWord(res?.data?.statuses?.[0]);
-    if (!word.ok) throw httpError(400, `Hyperliquid refused the cancel: ${word.text}`);
-    return true;
-  };
-  /** Rest the waiting trade's order again as the journal holds it, and tie the trade to the new order. */
-  const rest = async (x: Awaited<ReturnType<typeof waiting>>, levels: { entry: number; stop: number | null; target: number | null }) => {
-    if (levels.stop == null) throw httpError(400, "A stop is needed to put the order back.");
-    const size = Number(x.t.size);
-    const sized = { entry: hlPrice(levels.entry, x.m.szDecimals), stop: hlPrice(levels.stop, x.m.szDecimals), target: levels.target == null ? null : hlPrice(levels.target, x.m.szDecimals), size };
-    const out = await placePlan(x.a, x.s, x.m, x.t.direction === "long", sized, x.t.id);
-    await x.s.updateTrade(x.t.id, { externalId: hlPendingKey(x.a.acct.name, out.oid), pausedAt: null, entryPrice: sized.entry, initialStop: sized.stop, initialTarget: sized.target, riskAmount: Math.abs(sized.entry - sized.stop) * size } as any);
-    return out;
-  };
+  const waiting = (req: Request, tradeId: number) => waitingFor(req.userId!, tradeId);
 
   /** Cancel a waiting trade's order for good. A paused one has nothing on the book and is only marked. */
   app.post(

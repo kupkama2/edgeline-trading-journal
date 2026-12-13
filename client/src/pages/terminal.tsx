@@ -42,6 +42,7 @@ import { useToast } from "@/hooks/use-toast";
 import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
 import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
 import { usePriceAlertsOnChart } from "@/components/price-alerts";
+import { TerminalRules } from "@/components/terminal-rules";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
 import type { Level, LevelField } from "@/components/chart-levels";
@@ -1290,6 +1291,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     candleStyle={look.candleStyle}
                     indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
                     alerts={chartAlerts}
+                    rulesCoin={hlSymbol || undefined}
                     snapRef={snapRef}
                     flow={flow}
                   />
@@ -1303,6 +1305,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           {hlSymbol && (
             <div className={`min-w-0 ${full ? "hidden" : "grid"}`} data-testid="terminal-hl-below">
               <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
+              <TerminalRules coin={hlSymbol} />
             </div>
           )}
           {!full && <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />}

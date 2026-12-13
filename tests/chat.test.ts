@@ -219,7 +219,7 @@ describe.skipIf(!DB)("the owner's chat", () => {
     // A declined request is re-run on another model inside the same call.
     expect(first.fallbacks).toBe("default");
     expect(first.beta).toContain("server-side-fallback-2026-07-01");
-    expect(first.tools.map((t: any) => t.name)).toEqual(["screener_overview", "screener_coin", "screener_track_record", "open_positions", "trades", "trade_detail", "trading_stats", "price_candles", "show_chart", "coach_rules", "suggest_setup", "draw_on_chart", "trading_brain_search", "trading_brain_read", "upcoming_events", "web_search"]);
+    expect(first.tools.map((t: any) => t.name)).toEqual(["screener_overview", "screener_coin", "screener_track_record", "open_positions", "trades", "trade_detail", "trading_stats", "price_candles", "show_chart", "coach_rules", "suggest_setup", "propose_orders", "draw_on_chart", "trading_brain_search", "trading_brain_read", "upcoming_events", "web_search"]);
     const own = first.tools.filter((t: any) => t.name !== "web_search");
     expect(own.every((t: any) => t.eager_input_streaming === true && t.input_schema.additionalProperties === false)).toBe(true);
     // The web search is Anthropic's own tool, run on its side: declared, with a cap on searches per answer.

@@ -16,6 +16,8 @@ import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bri
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
 import { X } from "lucide-react";
+import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
+import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
 
 const n = (s: string): number | null => {
   const v = Number(s);
@@ -118,6 +120,29 @@ export const HlDesk = forwardRef<
   const [stop, setStop] = useState("");
   const [target, setTarget] = useState("");
   const [risk, setRisk] = useState(() => localStorage.getItem(RISK_KEY) ?? "100");
+  /*
+   * Where the entry comes from: a price typed or dragged, or a level the order follows on the venue (a watched
+   * Fib's level, the VWAP). Pegged, the entry field shows the level and the order is re-priced as it moves.
+   */
+  const [peg, setPeg] = useState("");
+  const [pegFib, setPegFib] = useState(false);
+  const rulesQ = useRules();
+  const fibs = useMemo(() => liveFibs(rulesQ.data?.rules, coin), [rulesQ.data, coin]);
+  const source: PegSource | null = useMemo(() => {
+    if (peg.startsWith("vwap:")) return { vwap: peg.slice(5) as "day" | "week" | "month" };
+    const m = /^fib:(\d+):([\d.]+)$/.exec(peg);
+    return m ? { fib: { fibId: Number(m[1]), coeff: Number(m[2]) } } : null;
+  }, [peg]);
+  const pegFibState = source && "fib" in source ? fibs.find((f) => f.id === source.fib.fibId)?.state ?? null : null;
+  const level = usePegLevel(coin, source).data?.level ?? null;
+  useEffect(() => {
+    if (source && level != null) setEntry(String(Number(level.toPrecision(7))));
+  }, [level, peg]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setPeg("");
+    setPegFib(false);
+  }, [coin]);
+  const createRule = useCreateRule();
   const [sure, setSure] = useState(false);
   // The ticket is out of sight until a trade is handed to it ("set it up"): it opens filled in, the risk left to choose.
   const [open, setOpen] = useState(false);
@@ -173,7 +198,7 @@ export const HlDesk = forwardRef<
   const p = plan ? preview.data ?? null : null;
   const send = useHlSend();
   const act = useHlAct();
-  const busy = send.isPending || act.isPending;
+  const busy = send.isPending || act.isPending || createRule.isPending;
 
   /* The same trade for Ownit at its own risk, through the add-on (Ownit has no API). */
   const bridge = useOwnitBridge();
@@ -215,9 +240,9 @@ export const HlDesk = forwardRef<
     {
       id: "ownit" as const,
       name: "Ownit",
-      can: !!bridge,
-      why: bridge ? (bridge.submit ? "The add-on fills Ownit's form and presses its button" : "The add-on fills Ownit's form; you press its button") : "Ownit has no API: it is filled by the Trade Ticket add-on, which is not on this page. The size is here to type in.",
-      on: tick.ownit && !!bridge,
+      can: !!bridge && !source,
+      why: source ? "A pegged order follows its level on Hyperliquid only" : bridge ? (bridge.submit ? "The add-on fills Ownit's form and presses its button" : "The add-on fills Ownit's form; you press its button") : "Ownit has no API: it is filled by the Trade Ticket add-on, which is not on this page. The size is here to type in.",
+      on: tick.ownit && !!bridge && !source,
       tick: (on: boolean) => setTicked("ownit", on),
       risk: owRisk,
       setRisk: (v: string) => {
@@ -231,12 +256,12 @@ export const HlDesk = forwardRef<
     },
   ];
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
-  useEffect(() => setSure(false), [long, entry, stop, target, risk, owRisk, tick, coin, picked, !!bridge]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSure(false), [long, entry, stop, target, risk, owRisk, tick, coin, picked, !!bridge, peg, pegFib]); // eslint-disable-line react-hooks/exhaustive-deps
   /*
    * What already went through for these prices: a second press (after another venue failed) sends only to the
    * venues still missing, never the same order twice. New prices or another market start afresh.
    */
-  const planSig = `${coin}|${long}|${n(entry)}|${n(stop)}|${n(target)}`;
+  const planSig = `${coin}|${long}|${n(entry)}|${n(stop)}|${n(target)}|${peg}|${pegFib}`;
   const [sent, setSent] = useState<{ sig: string; ids: ("hl" | "ownit")[] }>({ sig: "", ids: [] });
   const sentHere = sent.sig === planSig ? sent.ids : [];
   /** Where the click will send it: ticked, reachable, sized, and not already sent. */
@@ -252,7 +277,26 @@ export const HlDesk = forwardRef<
     const results: SendLog["results"] = [];
     for (const v of todo) {
       try {
-        if (v.id === "hl") {
+        if (v.id === "hl" && source) {
+          // Placed by the server at the level now, then re-priced as it moves: the stop and target keep their
+          // distance, or with "on the fib", their place among the Fib's levels.
+          const e = v.p.entry;
+          const coeffOf = (price: number) => (pegFibState ? (pegFibState.b.p - price) / (pegFibState.b.p - pegFibState.a.p) : null);
+          const onFib = pegFib && !!pegFibState;
+          await createRule.mutateAsync({
+            kind: "pegged_order",
+            account: plan.account,
+            coin,
+            long,
+            risk: plan.risk,
+            source,
+            stopOff: onFib ? null : Math.abs(e - v.p.stop),
+            targetOff: onFib || v.p.target == null ? null : Math.abs(v.p.target - e),
+            stopCoeff: onFib ? coeffOf(v.p.stop) : null,
+            targetCoeff: onFib && v.p.target != null ? coeffOf(v.p.target) : null,
+          });
+          results.push({ venue: "HL", ok: true, text: `pegged ${v.p.size} at ${e}` });
+        } else if (v.id === "hl") {
           const out: any = await send.mutateAsync({ ...plan, entry: v.p.entry, stop: v.p.stop, target: v.p.target });
           // What the venue said about the entry: resting, or filled at once when the price was already there.
           const said0 = Array.isArray(out?.statuses) && typeof out.statuses[0] === "string" ? out.statuses[0] : "sent";
@@ -410,7 +454,7 @@ export const HlDesk = forwardRef<
       )}
 
       {live ? (
-        <Manage t={live} drag={drag} clearDrag={() => setDrag(null)} busy={busy} onAct={(v, what) => run(what, act.mutateAsync(v as any))} onNew={() => setPicked(null)} />
+        <Manage t={live} coin={coin} drag={drag} clearDrag={() => setDrag(null)} busy={busy} onAct={(v, what) => run(what, act.mutateAsync(v as any))} onNew={() => setPicked(null)} />
       ) : !open ? null : (
         <div className="space-y-2 bg-card p-3" data-testid="hl-ticket">
           <div className="flex items-center gap-2 text-[12px]">
@@ -422,8 +466,36 @@ export const HlDesk = forwardRef<
             </button>
           </div>
           <Row label="Entry">
-            <input value={entry} onChange={(e) => setEntry(e.target.value)} inputMode="decimal" placeholder={last != null ? String(last) : ""} className={field} data-testid="hl-entry" />
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-1">
+              <input value={entry} onChange={(e) => setEntry(e.target.value)} disabled={!!source} inputMode="decimal" placeholder={last != null ? String(last) : ""} className={`${field} disabled:opacity-70`} data-testid="hl-entry" />
+              <select
+                value={peg}
+                onChange={(e) => setPeg(e.target.value)}
+                className="h-full max-w-[96px] rounded border border-border/60 bg-background px-1 text-[11px]"
+                title="Where the entry comes from: a price, or a level the order follows on the venue"
+                aria-label="Entry follows"
+                data-testid="hl-peg"
+              >
+                <option value="">price</option>
+                <option value="vwap:day">VWAP</option>
+                <option value="vwap:week">weekly VWAP</option>
+                <option value="vwap:month">monthly VWAP</option>
+                {fibs.map((f) =>
+                  FIB_LEVELS.map((c) => (
+                    <option key={`${f.id}:${c}`} value={`fib:${f.id}:${c}`}>
+                      fib {fibUp(f.state) ? "↑" : "↓"} {coeffName(c)} · {pxOf(fibAt(f.state, c))}
+                    </option>
+                  )),
+                )}
+              </select>
+            </div>
           </Row>
+          {source && "fib" in source && (
+            <label className="flex items-center gap-2 pl-[72px] text-[11px] text-muted-foreground" title="Off: the stop and target keep their distance from the entry. On: they keep their place among the Fib's levels.">
+              <input type="checkbox" checked={pegFib} onChange={(e) => setPegFib(e.target.checked)} data-testid="hl-peg-fib" />
+              stop and target on the fib
+            </label>
+          )}
           <Row label="Stop">
             <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={field} data-testid="hl-stop" />
           </Row>
@@ -466,7 +538,7 @@ export const HlDesk = forwardRef<
             className={`w-full rounded px-3 py-1.5 text-[13px] font-semibold text-white transition-colors disabled:opacity-40 ${sure ? "bg-amber-600 hover:bg-amber-500" : "bg-primary hover:bg-primary/90"}`}
             data-testid="hl-send"
           >
-            {sending ? "Sending…" : sure ? `Confirm: ${long ? "long" : "short"} ${coin} at ${going[0]?.p?.entry ?? entry} · ${going.map((v) => `${v.name} ${v.p!.size}, ${fmtAmount(v.p!.loss)}${v.note ? ` (${v.note})` : ""}`).join(" · ")}` : "Send"}
+            {sending ? "Sending…" : sure ? `Confirm: ${long ? "long" : "short"} ${coin} ${source ? `on ${peg.startsWith("vwap") ? (peg === "vwap:day" ? "VWAP" : `${peg.slice(5)}ly VWAP`) : `fib ${coeffName((source as any).fib.coeff)}`}, now` : "at"} ${going[0]?.p?.entry ?? entry} · ${going.map((v) => `${v.name} ${v.p!.size}, ${fmtAmount(v.p!.loss)}${v.note ? ` (${v.note})` : ""}`).join(" · ")}` : "Send"}
           </button>
         </div>
       )}
@@ -496,6 +568,7 @@ export const HlDesk = forwardRef<
 /** One waiting or running trade: its prices to move, and for a waiting one pause, put back and cancel. */
 function Manage({
   t,
+  coin,
   drag,
   clearDrag,
   busy,
@@ -503,6 +576,7 @@ function Manage({
   onNew,
 }: {
   t: TradeWithTags;
+  coin: string;
   drag: { kind: "entry" | "stop" | "target"; price: number } | null;
   clearDrag: () => void;
   busy: boolean;
@@ -562,6 +636,7 @@ function Manage({
           </div>
         );
       })}
+      {waiting && <CancelIf t={t} coin={coin} busy={busy} />}
       {waiting && (
         <div className="flex flex-wrap gap-2 pt-1">
           {paused ? twice("resume", "Put the order back", () => onAct({ act: "resume", tradeId: t.id }, "Order back on the book")) : twice("pause", "Pause", () => onAct({ act: "pause", tradeId: t.id }, "Paused: order off the book"))}
@@ -602,5 +677,59 @@ function KeyForm({ account, unreadable }: { account: string; unreadable: boolean
         {save.isPending ? "Checking with Hyperliquid…" : "Save key"}
       </button>
     </form>
+  );
+}
+
+/**
+ * "If price gets to X (or the clock to a time) before this fills, pull it": a conditional rule on the server. Its
+ * live ones are listed above the form, one line each; they are stopped from the rules list.
+ */
+function CancelIf({ t, coin, busy }: { t: TradeWithTags; coin: string; busy: boolean }) {
+  const { toast } = useToast();
+  const rules = useRules().data?.rules ?? [];
+  const create = useCreateRule();
+  const mine = rules.filter((r) => r.kind === "when" && r.status === "live" && (r.params?.then ?? []).some((a: any) => a.cancel?.id === t.id));
+  const [price, setPrice] = useState("");
+  const [at, setAt] = useState("");
+  const [sure, setSure] = useState(false);
+  useEffect(() => setSure(false), [price, at]);
+  const p = n(price);
+  const when = at ? new Date(at) : null;
+  const ok = (p != null || (when && Number.isFinite(when.getTime()))) && !busy && !create.isPending;
+  const arm = () => {
+    const ifs: Record<string, unknown>[] = [];
+    if (p != null) ifs.push({ price: p });
+    if (when && Number.isFinite(when.getTime())) ifs.push({ at: when.toISOString() });
+    create
+      .mutateAsync({ kind: "when", coin, rules: [{ if: ifs, then: [{ cancel: t.id }] }] })
+      .then(() => {
+        setPrice("");
+        setAt("");
+        toast({ title: "Armed: pulled if it gets there first" });
+      })
+      .catch((err) => toast({ title: "Not armed", description: said(err), variant: "destructive" }));
+  };
+  return (
+    <div className="space-y-1 border-t border-border/40 pt-2 text-[12px]" data-testid="hl-cancel-if">
+      {mine.map((r) => (
+        <div key={r.id} className="truncate font-mono text-[11px] text-muted-foreground">
+          {r.line}
+        </div>
+      ))}
+      <div className="grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5 text-muted-foreground">
+        <span>Cancel if</span>
+        <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="price" inputMode="decimal" className={field} data-testid="hl-cancel-if-price" />
+        <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className="min-w-0 rounded border border-border/60 bg-background px-1 py-1 font-mono text-[11px]" aria-label="or at this time" data-testid="hl-cancel-if-at" />
+        <button
+          type="button"
+          disabled={!ok}
+          onClick={() => (sure ? (setSure(false), arm()) : setSure(true))}
+          className={`rounded px-2 py-1 font-medium transition-colors disabled:opacity-40 ${sure ? "bg-amber-600 text-white" : "bg-secondary text-foreground hover:bg-secondary/70"}`}
+          data-testid="hl-cancel-if-arm"
+        >
+          {sure ? "Confirm" : "Arm"}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -36,7 +36,8 @@ import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/com
 import { eventsInBar, levelsAt, replayEvents, type ReplayEvent } from "@shared/replay";
 import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
-import { DrawingBar, drawingExtras, useChartDrawings, type DrawnPosition } from "@/components/chart-drawings";
+import { DrawingBar, drawingExtras, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
+import { FIB_BANDS, sameBand } from "@/lib/terminal-rules";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
@@ -1253,6 +1254,7 @@ export function Candles({
   candleStyle = "normal",
   indicatorsMenu,
   alerts,
+  rulesCoin,
   snapRef,
   flow,
 }: {
@@ -1340,6 +1342,8 @@ export function Candles({
   indicatorsMenu?: { hidden: boolean; toggle: () => void };
   /** Price alerts from the right-click menu: "Add alert" asks what it is for, "Remove alert" on an alert's line. Offered only where this is given. */
   alerts?: { add: (price: number, text: string) => Promise<void>; remove: (price: number) => void };
+  /** A Hyperliquid market: a Fib on it can follow the high and alert, from its panel or the right-click menu. */
+  rulesCoin?: string;
   /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
   snapRef?: { current: null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null }) };
   /**
@@ -2840,7 +2844,8 @@ export function Candles({
   };
   const setFreeScale = (_: null) => requestAnimationFrame(readFree);
   /* The right-click menu, and what it switches. */
-  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null; fib?: string | null } | null>(null);
+  const fibActs = useFibActions(drawings, rulesCoin);
   /* A new alert being written: where, at what price, and the words. */
   const [alertDraft, setAlertDraft] = useState<{ x: number; y: number; price: number; text: string; busy: boolean } | null>(null);
   useEffect(() => {
@@ -3148,7 +3153,11 @@ export function Candles({
           const r = host.getBoundingClientRect();
           const price = a.series.coordinateToPrice(e.clientY - r.top);
           e.preventDefault();
-          // Right-clicked on an alert's line: the menu offers to remove it.
+          // A Fib under the mouse: picked, so its panel opens, and its server options lead the menu.
+          const hov = drawings?.hoveredId?.() ?? null;
+          const fib = hov && fibActs && (drawings!.drawings().find((d) => d.id === hov) as any)?.kind === "fib-retracement" ? hov : null;
+          if (fib) drawings!.select([fib]);
+                    // Right-clicked on an alert's line: the menu offers to remove it.
           let alert: number | null = null;
           let ad = 7;
           for (const l of contextRef.current ?? []) {
@@ -3160,7 +3169,7 @@ export function Candles({
             }
           }
           setAlertDraft(null);
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert });
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib });
         }}
       />
       {menu && (
@@ -3175,6 +3184,18 @@ export function Candles({
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
               menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
               menu.price != null && alerts && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
+              ...(menu.fib && fibActs
+                ? (() => {
+                    const id = menu.fib;
+                    const d = drawings?.drawings().find((x) => x.id === id) as any;
+                    const bear = d?.points?.length >= 2 && Number(d.points[1].price) < Number(d.points[0].price);
+                    const alerts = fibActs.alertsOf(id);
+                    return [
+                      ["fib-follow", fibActs.following(id) ? `Stop following the ${bear ? "low" : "high"}` : `Follow the ${bear ? "low" : "high"}`, () => fibActs.follow(id, !fibActs.following(id))],
+                      ...FIB_BANDS.slice(0, 2).map((b) => [`fib-alert-${b.name}`, `${alerts.some((x) => sameBand(x, b)) ? "✓ " : ""}Alert: ${b.name}`, () => fibActs.toggleAlert(id, b)]),
+                    ];
+                  })()
+                : []),
               drawings && ["drawings", drawingsShown ? "Hide drawings" : "Show drawings", () => drawings.setDrawingsVisible(!drawingsShown)],
               indicatorsMenu && ["indicators", indicatorsMenu.hidden ? "Show indicators" : "Hide indicators", indicatorsMenu.toggle],
               ["reset", "Reset view", resetView],
@@ -3294,7 +3315,7 @@ export function Candles({
   if (!drawingsKey || !drawingsBar) return body;
   return (
     <div className="relative flex">
-      <DrawingBar dm={drawings} onSetUp={onSetUp} />
+      <DrawingBar dm={drawings} onSetUp={onSetUp} rulesCoin={rulesCoin} />
       {body}
     </div>
   );
