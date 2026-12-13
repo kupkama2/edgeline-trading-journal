@@ -49,10 +49,12 @@ const DOWN = "242,54,69";
 const STOP_LINE = "41,98,255";
 const TARGET_LINE = "160,163,172";
 /** Each box's width and the gap between two, in bars. */
-const WIDTH = 14;
-const GAP = 2;
+const WIDTH = 12;
+const GAP = 1;
+/** Bars between the last candle (or an open position's tags) and the first box. */
+const LEAD = 1;
 /** The room past the last candle a row of n boxes needs, in bars. */
-export const rowBars = (n: number) => (n ? 2 + n * (WIDTH + GAP) : 0);
+export const rowBars = (n: number) => (n ? LEAD + n * (WIDTH + GAP) : 0);
 
 export class TradeBoxShade {
   private boxes: TradeBox[] = [];
@@ -72,6 +74,14 @@ export class TradeBoxShade {
     this.redraw = null;
   }
   private lastPrice: () => number | null = () => null;
+  /** The pointer over the pane, in CSS pixels: a waiting box under it shows its prices, R and distances. */
+  private hoverAt: { x: number; y: number } | null = null;
+  hover(at: { x: number; y: number } | null) {
+    const same = at && this.hoverAt ? Math.abs(at.x - this.hoverAt.x) < 1 && Math.abs(at.y - this.hoverAt.y) < 1 : at === this.hoverAt;
+    if (same) return;
+    this.hoverAt = at;
+    if (this.boxes.some((b) => !b.open)) this.redraw?.();
+  }
   /** Bars past the last candle kept for an open position's tags: the waiting boxes start after them. */
   private skip = 0;
   set(boxes: TradeBox[], lastBar: () => number, lastPrice: () => number | null = () => null, skip = 0) {
@@ -277,7 +287,7 @@ export class TradeBoxShade {
               // The dim ones first, so the one in focus lies on top.
               for (const b of [...this.boxes].sort((x, y) => Number(!!y.dim) - Number(!!x.dim))) {
                 if (b.open) continue; // drawn on top, below
-                const i0 = last + 2 + this.skip + (b.col ?? 0) * (WIDTH + GAP);
+                const i0 = last + LEAD + this.skip + (b.col ?? 0) * (WIDTH + GAP);
                 const i1 = i0 + WIDTH;
                 const xa = ts.logicalToCoordinate(i0 as any);
                 const xb = ts.logicalToCoordinate(i1 as any);
@@ -329,6 +339,11 @@ export class TradeBoxShade {
                 line(yS, STOP, 1);
                 if (yT != null) line(yT, TARGET, 1);
                 line(yE, LINE, 1);
+                // Just the box until the pointer is on it (or it is the one being set up): then the tool's labels.
+                const yAll = [yE, yS, ...(yT != null ? [yT] : [])];
+                const h = this.hoverAt;
+                const over = !!h && h.x * hr >= x0 && h.x * hr <= x1 && h.y >= Math.min(...yAll) - 4 && h.y <= Math.max(...yAll) + 4;
+                if (b.dim && !over) continue;
                 // The tool's labels, centred on the part of the box on screen.
                 const cx = (x0 + x1) / 2;
                 const risk = Math.abs(b.entry - b.stop);

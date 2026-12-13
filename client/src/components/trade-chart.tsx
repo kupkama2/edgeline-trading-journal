@@ -1200,7 +1200,7 @@ export function Candles({
     const all = [...every.filter((b) => b.open), ...waiting];
     // Room past the last candle: an open position's tags (about 210px, whatever the zoom), then the row of waiting boxes.
     const ts = api.current?.chart.timeScale();
-    const openRoom = ts && every.some((b) => b.open) ? Math.ceil(210 / Math.max(1, ts.options().barSpacing)) : 0;
+    const openRoom = ts && every.some((b) => b.open) ? Math.ceil(150 / Math.max(1, ts.options().barSpacing)) : 0;
     boxShade.current?.set(
       all,
       () => bars().length - 1,
@@ -2363,6 +2363,8 @@ export function Candles({
         }}
         onPointerMove={(e) => {
           const y = yOf(e);
+          const host = hostRef.current;
+          if (host && y != null) boxShade.current?.hover({ x: e.clientX - host.getBoundingClientRect().left, y });
           markNear(y);
           const drag = dragRef.current;
           if (!drag) return armFor(y);
@@ -2410,6 +2412,7 @@ export function Candles({
         }}
         onPointerLeave={() => {
           markNear(null);
+          boxShade.current?.hover(null);
           if (!dragRef.current) armFor(null);
         }}
         /*
