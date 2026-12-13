@@ -21,7 +21,7 @@ import { egressFor } from "./egress";
 import { hlInfo } from "./hyperliquid";
 import { publicRelayFor, relayPublic } from "./relay";
 import { spotGet } from "./binance";
-import { accounts as accountStore } from "./storage";
+import { accounts as accountStore, candleStore } from "./storage";
 import { parseClearinghouseState } from "@shared/hyperliquid";
 import { liqFineOf, type FineLiq } from "@shared/liq-heatmap";
 import {
@@ -210,6 +210,66 @@ export async function readSpotFlow(
 
 /* ------------------------------- the liquidation map ------------------------------- */
 
+/*
+ * The largest accounts, read once a day.
+ *
+ * The leaderboard is one file of every account on the venue: some forty
+ * megabytes, uncompressed, and every hourly run downloaded and parsed it to
+ * keep its first few hundred addresses. That one download was most of what
+ * the server pulled from the outside, and parsing it was the process's
+ * biggest moment in memory. Who the largest accounts are changes slowly, so
+ * the addresses are kept for a day, in memory and in the cache table (a
+ * restart does not download it again), and a day-old list is used for up
+ * to a week when the download fails. An empty list is never kept.
+ */
+const LEADERS_TTL_MS = 24 * 60 * 60_000;
+const LEADERS_STALE_OK_MS = 7 * 24 * 60 * 60_000;
+let leaders: { at: number; n: number; addresses: string[] } | null = null;
+
+export async function leaderAddresses(n: number, now = Date.now()): Promise<string[]> {
+  if (leaders && leaders.n >= n && now - leaders.at < LEADERS_TTL_MS) return leaders.addresses.slice(0, n);
+  const key = `hl-stats:leaderboard:${n}`;
+  if (!leaders || leaders.n < n) {
+    const row = await candleStore.get(key).catch(() => null);
+    if (row) {
+      try {
+        const list = JSON.parse(row.body) as string[];
+        if (Array.isArray(list) && list.length) leaders = { at: row.until - LEADERS_STALE_OK_MS, n, addresses: list };
+      } catch {
+        /* an unreadable row is a miss */
+      }
+      if (leaders && now - leaders.at < LEADERS_TTL_MS) return leaders.addresses.slice(0, n);
+    }
+  }
+  try {
+    const url = `${STATS_BASE}/Mainnet/leaderboard`;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 60_000);
+    let addresses: string[];
+    try {
+      const res = metered("hl-stats:leaderboard", await undiciFetch(url, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(url) } as any));
+      if (!res.ok) throw new Error(`leaderboard → HTTP ${res.status}`);
+      addresses = parseLeaderboard(await res.json(), n);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (addresses.length) {
+      leaders = { at: now, n, addresses };
+      // Kept past the day so a failed download can fall back on it; read as fresh only for the day.
+      await candleStore.put(key, now + LEADERS_STALE_OK_MS, JSON.stringify(addresses)).catch(() => {});
+    }
+    return addresses;
+  } catch (err) {
+    if (leaders && leaders.n >= n && now - leaders.at < LEADERS_STALE_OK_MS) return leaders.addresses.slice(0, n);
+    throw err;
+  }
+}
+
+/** For tests: the kept list forgotten (the cache table's row is the test's to clear). */
+export function forgetLeaders(): void {
+  leaders = null;
+}
+
 export async function readLiqMap(
   coins: { coin: string; mark: number | null }[],
   onProgress?: (done: number, total: number) => void,
@@ -222,16 +282,7 @@ export async function readLiqMap(
   const status: LiqStatus = { accounts: 0, failed: 0, error: null };
   let addresses: string[] = [];
   try {
-    const url = `${STATS_BASE}/Mainnet/leaderboard`;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 60_000);
-    try {
-      const res = metered("hl-stats:leaderboard", await undiciFetch(url, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(url) } as any));
-      if (!res.ok) throw new Error(`leaderboard → HTTP ${res.status}`);
-      addresses = parseLeaderboard(await res.json(), LIQ_ACCOUNTS);
-    } finally {
-      clearTimeout(timer);
-    }
+    addresses = await leaderAddresses(LIQ_ACCOUNTS);
   } catch (err: any) {
     status.error = String(err?.message ?? err).slice(0, 200);
     return { status, byCoin, topByCoin, fineByCoin };
