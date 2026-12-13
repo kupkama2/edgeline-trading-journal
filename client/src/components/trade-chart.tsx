@@ -1968,13 +1968,20 @@ export function Candles({
       .sort((x, y) => (price == null ? 0 : Math.abs(x.entry - price) - Math.abs(y.entry - price)))
       .map((b, col) => ({ ...b, col }));
     const all = [...every.filter((b) => b.open), ...waiting];
-    boxShade.current?.set(all, () => bars().length - 1, () => {
-      const l = bars();
-      return l.length ? l[l.length - 1].c : null;
-    });
-    // Room for the row past the last candle, so no box stands off the edge.
+    // Room past the last candle: an open position's tags (about 210px, whatever the zoom), then the row of waiting boxes.
     const ts = api.current?.chart.timeScale();
-    if (ts && ts.options().rightOffset < rowBars(waiting.length)) ts.applyOptions({ rightOffset: rowBars(waiting.length) });
+    const openRoom = ts && every.some((b) => b.open) ? Math.ceil(210 / Math.max(1, ts.options().barSpacing)) : 0;
+    boxShade.current?.set(
+      all,
+      () => bars().length - 1,
+      () => {
+        const l = bars();
+        return l.length ? l[l.length - 1].c : null;
+      },
+      openRoom,
+    );
+    const room = openRoom + rowBars(waiting.length);
+    if (ts && ts.options().rightOffset < room) ts.applyOptions({ rightOffset: room });
   }, [boxSig, epoch, candles.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /*

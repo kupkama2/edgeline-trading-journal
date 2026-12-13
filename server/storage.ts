@@ -2808,6 +2808,15 @@ export class DatabaseStorage implements IStorage {
       .limit(limit);
   }
 
+  /** The actions of one kind already logged for a trade: what was told about it, so a restart does not tell it twice. */
+  async terminalActionsFor(tradeId: number, prefix: string): Promise<string[]> {
+    const rows = await db
+      .select({ action: terminalLog.action })
+      .from(terminalLog)
+      .where(and(this.owns(terminalLog), eq(terminalLog.tradeId, tradeId), like(terminalLog.action, `${prefix.replace(/[%_\\]/g, "\\$&")}%`)));
+    return rows.map((r) => r.action);
+  }
+
   /** Trades waiting for a fill whose venue id starts with `prefix`: the resting orders an account's tracker wrote. */
   async listPendingByExternal(prefix: string): Promise<TradeWithTags[]> {
     return this.tradesWhere(and(this.owns(trades), eq(trades.status, "pending"), like(trades.externalId, `${prefix.replace(/[%_\\]/g, "\\$&")}%`)));
