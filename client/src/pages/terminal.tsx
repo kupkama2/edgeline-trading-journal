@@ -16,7 +16,7 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, Maximize2, Minimize2, Star, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, DollarSign, ExternalLink, Loader2, Maximize2, Minimize2, Star, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
 import { positionOf, setupFacts, setupProblems, type CheckLevel, type CheckSetup } from "@shared/setup-facts";
@@ -39,7 +39,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { HlDesk, type HlDeskHandle } from "@/components/hl-desk";
+import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
+import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
 import { PriceAlerts } from "@/components/price-alerts";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
@@ -637,6 +638,33 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // On a Hyperliquid market the lines and their drags belong to its own desk (components/hl-desk.tsx).
   const hlDesk = useRef<HlDeskHandle>(null);
   const [hlLines, setHlLines] = useState<Level[]>([]);
+  const [planBox, setPlanBox] = useState<PlanBox | null>(null);
+  /*
+   * "Set it up": a trade handed to the ticket (the dollar button on a drawn long or short, on the AI's version,
+   * or in the chat). The chart goes to its market first; the ticket takes it once that market is the one charted.
+   */
+  const [handed, setHanded] = useState<(TradeSetup & { n: number }) | null>(null);
+  useEffect(() => {
+    const take = () => {
+      const s = takeSetup();
+      if (!s) return;
+      setHanded((was) => ({ ...s, n: (was?.n ?? 0) + 1 }));
+      if (!charted || aiMarket(charted) !== aiMarket(s.coin)) openMarket(s.coin.toUpperCase().replace(/(USDT|USDC)$/, ""));
+    };
+    take();
+    window.addEventListener(SETUP_EVENT, take);
+    return () => window.removeEventListener(SETUP_EVENT, take);
+  }, [charted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handedHere = handed && charted && aiMarket(charted) === aiMarket(handed.coin) ? handed : null;
+  // On a Binance market the same hand-over fills that account's own ticket.
+  useEffect(() => {
+    if (!handedHere || hlSymbol) return;
+    setSide(handedHere.side);
+    setEntryType("limit");
+    setEntry(String(handedHere.entry));
+    setStop(String(handedHere.stop));
+    setTargets([handedHere.target != null ? String(handedHere.target) : ""]);
+  }, [handedHere?.n, hlSymbol]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------------- the chart's lines ---------------- */
   const liveBrackets = useMemo(() => bracketsOf(live?.ref ?? null, book.data?.orders ?? []), [live, book.data]);
@@ -1149,6 +1177,16 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   >
                     AI
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setUpTrade({ coin: charted!, side: aiHere.side, entry: aiHere.entry, stop: aiHere.stop, target: aiHere.targets[0] ?? null, from: "ai" })}
+                    className="mx-0.5 flex h-5 w-5 items-center justify-center rounded bg-primary text-white hover:bg-primary/90"
+                    title="Set it up: open the order ticket filled in with the AI's version"
+                    aria-label="Set up the AI's trade"
+                    data-testid="terminal-ai-set-up"
+                  >
+                    <DollarSign className="h-3 w-3" />
+                  </button>
                   {ai.show && (
                     <button type="button" onClick={() => clearAiSetup(charted!)} className="rounded p-0.5 text-muted-foreground hover:text-foreground" title="Remove the AI's version" data-testid="terminal-ai-clear">
                       <X className="h-3 w-3" />
@@ -1243,7 +1281,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     volume={ind.vol}
                     structure={structure}
                     profile={ind.vp}
-                    aiSetup={ai.show ? aiHere : null}
+                    aiSetup={ai.show && !planBox ? aiHere : null}
+                    planBox={hlSymbol ? planBox : null}
+                    onSetUp={charted ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
                     vwapFrom={look.vwapFrom}
@@ -1266,7 +1306,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         {/* A Hyperliquid market: its own ticket and its trades, whatever else this account can do. */}
         {hlSymbol && (
           <div className="grid min-w-0 content-start gap-px overflow-hidden">
-            <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} />
+            <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
             <PriceAlerts coin={hlSymbol} last={last} at={alertAt} onLines={setAlertLines} />
           </div>
         )}

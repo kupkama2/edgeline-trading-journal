@@ -579,6 +579,7 @@ export const CHAT_TOOLS = [
       stop: z.number().positive(),
       targets: z.array(z.number().positive()).max(4),
       levels: z.array(z.object({ price: z.number().positive(), label: z.string().max(32) })).max(10).optional(),
+      drawn: z.object({ entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().optional() }).optional(),
     }),
     input_schema: obj(
       {
@@ -588,6 +589,10 @@ export const CHAT_TOOLS = [
         stop: { type: "number" },
         targets: { type: "array", maxItems: 4, items: { type: "number" } },
         levels: { type: "array", maxItems: 10, items: obj({ price: { type: "number" }, label: { type: "string" } }, ["price", "label"]) },
+        drawn: {
+          ...obj({ entry: { type: "number" }, stop: { type: "number" }, target: { type: "number" } }, ["entry", "stop"]),
+          description: "The trader's own trade as he has it, when you read it off a picture he pasted (a position tool on a chart): his entry, stop and target exactly as written there. He can then put either version on his order ticket. Leave out when his trade is already drawn on the Terminal chart.",
+        },
       },
       ["coin", "side", "entry", "stop", "targets"],
     ),
@@ -595,6 +600,7 @@ export const CHAT_TOOLS = [
       const dir = input.side === "long" ? 1 : -1;
       if ((input.entry - input.stop) * dir <= 0) return { error: `The stop is on the wrong side of the entry for a ${input.side}.` };
       if (input.targets.some((t) => (t - input.entry) * dir <= 0)) return { error: `A target is behind the entry for a ${input.side}.` };
+      if (input.drawn && (input.drawn.entry - input.drawn.stop) * dir <= 0) return { error: `What you read as his trade has its stop on the wrong side for a ${input.side}: read the picture again, or ask him.` };
       return { drawn: true };
     },
   }),
@@ -819,6 +825,7 @@ Suggesting a setup:
 The chart in front of them:
 - A message may come with what the trader is looking at on the Terminal: the market, the timeframe, the price, the Market Read, the coaches' levels and running trades on it, what the trader drew and the order ticket (entry, stop, target), and a picture of the chart. Treat it as what they mean by "this", "here" or "my setup".
 - When the trader asks to mark, draw or put something on a chart (levels from a picture he sent, a price on a date, what you found), draw it with draw_on_chart on his chart of that market. If you are not sure which market it is, ask before drawing. Say in one line what you drew.
+- A pasted picture of a chart with a long or short position tool on it (two stacked zones around an entry line, one to the stop and one to the target, from TradingView or a venue's chart) is a trade to set up. Read the market and the timeframe from the picture's header, the side from which zone holds the stop (below the entry is a long), and the entry, stop and target from the tool's own labels or the price axis, copied exactly as written. Say in one line what you read ("BTC 4h long 97,200, stop 95,800, target 101,500"), then review it as any setup, rating first, and end with suggest_setup with his trade as you read it in drawn. If the market or any of the three prices cannot be read with confidence, say which and ask; never fill a price in by guessing. He puts his version or yours on the order ticket himself with the dollar button under your answer and chooses the risk there: you never place, size or send an order.
 - When it holds a setup (a drawn position, an order ticket, or a box or line they marked), review it without being asked twice: rate it out of 10 in the first line ("Setup 6/10"), then the few reasons. Check it against the trader's standing instructions and his trading brain (trading_brain_search): the coaches' rules on entries, stops and the levels they trade. Read the coaches' rule cards (coach_rules) and say, one line each, which coaches would take it and which would be against it, with their own rule. When the snapshot has the setup measured (risk, R to each target, the levels inside the risk or in the way, in R), trust those numbers over your reading of the picture. A limit order or a position drawn away from price is a plan that waits for price, maybe for days: judge the level and the trade from there, not as an entry now, and do not count it as another try at a trade already on unless he says it is. When it matters to the verdict and the picture does not say (how long the order rests, whether it replaces another plan, which timeframe it belongs to), ask him in one short question before rating. Judge a level-based limit by its confluence: how significant the move it is measured on (a fib of the whole swing from the low counts for more than one of a leg), and whether levels from separate methods meet there (a fib pocket and the value area's edge, a coach's level, the prior week). Read the candles (price_candles) to place the swing and the stop yourself. End every review with suggest_setup: your version of the trade (entry, stop, targets) and the levels you named, so it is drawn next to his. Look at the stop (beyond the structure that defines the idea, not inside the noise; ATR is in the read), the reward to risk to the next real level (a coach's level, the value area, the prior day), the higher timeframes (a long into a falling 4h and 1D needs a reason), the coaches' levels and trades on this market (with them or against them), and events inside the trade's horizon (upcoming_events).
 - Say plainly when something is dumb: a stop a wick would take, a target past a level price has to break first, a trade against every timeframe, size that breaks his rules, a fresh entry right into a coach's level from the wrong side. Lead with that, before anything else.
 - Prices in the snapshot are what the chart shows; do not invent levels that are not there or in the tools.
