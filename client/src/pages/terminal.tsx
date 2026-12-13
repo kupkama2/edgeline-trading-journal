@@ -843,7 +843,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
-      <div className={`grid gap-px ${chartOnly && !hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
+      <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
         <div className={full ? "fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background" : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
@@ -1298,18 +1298,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </div>
           </div>
 
+          {/* A Hyperliquid market: the chart stays the whole width; its trades (and the ticket, once a trade is set up) and the alerts sit under it. */}
+          {/* Kept mounted in full screen (only hidden): the ticket's lines and box on the chart, and a drag of them, live here. */}
+          {hlSymbol && (
+            <div className={`min-w-0 gap-px md:grid-cols-[minmax(0,1fr)_320px] ${full ? "hidden" : "grid"}`} data-testid="terminal-hl-below">
+              <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
+              <PriceAlerts coin={hlSymbol} last={last} at={alertAt} onLines={setAlertLines} />
+            </div>
+          )}
           {!full && <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />}
           {!chartOnly && !full && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
-        {/* A Hyperliquid market: its own ticket and its trades, whatever else this account can do. */}
-        {hlSymbol && (
-          <div className="grid min-w-0 content-start gap-px overflow-hidden">
-            <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
-            <PriceAlerts coin={hlSymbol} last={last} at={alertAt} onLines={setAlertLines} />
-          </div>
-        )}
         <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly || hlSymbol ? "hidden" : "grid"}`}>
           {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
