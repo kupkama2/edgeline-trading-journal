@@ -5,6 +5,7 @@
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
+import { parseLooseNumber } from "@shared/loose-number";
 import type { TradeWithTags } from "@shared/schema";
 import { currentStop } from "@shared/stops";
 import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
@@ -22,8 +23,8 @@ import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/li
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
 
 const n = (s: string): number | null => {
-  const v = Number(s);
-  return s.trim() !== "" && Number.isFinite(v) && v > 0 ? v : null;
+  const v = parseLooseNumber(s);
+  return v != null && v > 0 ? v : null;
 };
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";

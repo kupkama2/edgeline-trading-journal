@@ -9,6 +9,11 @@ describe("risk waiting for a fill", () => {
     expect(restingRisk(book)).toEqual({ trades: 3, dollars: 30, r: 2, unpriced: 1 });
     expect(openRisk(book).trades).toBe(1);
   });
+
+  it("reads a size typed in USDT as coins: 1000 USDT at 60,000 with a 1,000 stop risks about 16.67, not a million", () => {
+    const r = restingRisk([t({ size: 1000, sizeUnit: "quote", entryPrice: 60_000, initialStop: 59_000 })]);
+    expect(r.dollars).toBeCloseTo(1000 / 60, 6);
+  });
 });
 
 import { waitingStanding } from "../shared/today";
