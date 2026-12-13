@@ -19,6 +19,8 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, ExternalLink, Loader2, Maximize2, Minimize2, Star, X } from "lucide-react";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
+import { positionOf, setupFacts, setupProblems, type CheckLevel, type CheckSetup } from "@shared/setup-facts";
+import { aiMarket, clearAiSetup, showAiSetups, useAiSetups } from "@/lib/ai-setup";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
 import { FloatingBar } from "@/components/floating-bar";
 import { CoachPicker } from "@/components/coach-picker";
@@ -329,6 +331,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
   const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
+  // The chat's version of the last setup it rated on this market, drawn beside the trader's while switched on.
+  const ai = useAiSetups();
+  const aiHere = charted ? ai.by[aiMarket(charted)] ?? null : null;
   const candlesQ = useTerminalCandles(charted, baseTf, feed);
   const { candles: baseCandles, live: tapeLive } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
   const candles = useMemo(() => (tfFold ? foldBars(baseCandles, tfFold) : baseCandles), [baseCandles, tfFold]);
@@ -664,7 +669,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
    * The chart as the chat sees it: the market and timeframe, the read, the order lines, the coaches' levels and
    * trades with their words, what was drawn, and a picture. Asked for only when a question is sent.
    */
-  const snapRef = useRef<null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null })>(null);
+  const snapRef = useRef<null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string; stopLevel?: number; profitLevel?: number }[]; from: number | null; to: number | null })>(null);
   const screenRef = useRef<() => ChartScreen | null>(() => null);
   screenRef.current = () => {
     if (!charted || !candles.length) return null;
@@ -673,6 +678,12 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
     const near = last == null ? behind : [...behind].sort((a, b) => Math.abs(a.price - last) - Math.abs(b.price - last)).slice(0, 40);
     const said = coach.said.map((c) => `- ${c.name}: ${biasText(c.bias)}${c.lead ? ` · ${c.lead}` : ""}`);
+    const namedLevels = (): CheckLevel[] =>
+      behind.map((l) => {
+        const who = l.src && !["atr", "daily", "read"].includes(l.src) ? coach.all.find((c) => c.id === l.src)?.name ?? l.src : "";
+        const what = l.title || l.about?.label || (l.box ? "box" : "level");
+        return { price: l.price, high: l.priceHigh, name: who ? `${what} (${who}${l.about?.inferred ? ", inferred" : ""})` : what };
+      });
     const lines = [
       `${charted} (${feed}) on the ${interval} chart · last ${last != null ? px(last) : "?"}`,
       snap?.from != null && snap.to != null ? `On screen: ${day(snap.from)} to ${day(snap.to)} UTC` : "",
@@ -682,6 +693,23 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       near.length ? `Levels on the chart, nearest first:\n${near.map((l) => `- ${l.title || (l.box ? "box" : "level")} ${px(l.price)}${l.priceHigh != null ? `–${px(l.priceHigh)}` : ""}${l.src && !["atr", "daily", "read"].includes(l.src) ? ` (${coach.all.find((c) => c.id === l.src)?.name ?? l.src}${l.about?.inferred ? ", inferred" : l.about?.fromChart ? ", from his chart" : ""})` : ""}${l.about?.note ? `: ${l.about.note.slice(0, 160)}` : ""}`).join("\n")}` : "",
       coach.marks.length ? `Coaches' running trades:\n${coach.marks.map((m) => `- ${m.text} from ${px(m.price)}`).join("\n")}` : "",
       said.length ? `What the coaches say on this market:\n${said.join("\n")}` : "",
+      (() => {
+        // The order ticket, when it holds an entry and a stop, measured the same way.
+        const e = numOrNull(entry);
+        const s0 = numOrNull(stop);
+        if (live || e == null || s0 == null) return "";
+        const setup: CheckSetup = { symbol: charted, side, entry: e, stop: s0, targets: targets.map(numOrNull).filter((x): x is number => x != null), entryType, interval };
+        const wrong = setupProblems(setup);
+        return `My order ticket, measured:\n${(wrong.length ? wrong : setupFacts(setup, namedLevels(), atr?.atr ?? null, last)).map((x) => `- ${x}`).join("\n")}`;
+      })(),
+      ...(snap?.drawings ?? []).flatMap((d) => {
+        // A position drawn with the tool, measured against every level on the chart, in R.
+        const p = positionOf({ kind: d.kind, points: d.points, style: { stopLevel: d.stopLevel, profitLevel: d.profitLevel } });
+        if (!p) return [];
+        const setup: CheckSetup = { symbol: charted, side: p.side, entry: p.entry, stop: p.stop, targets: [p.target], entryType: "limit", interval };
+        const wrong = setupProblems(setup);
+        return [`My drawn ${p.side}, measured:\n${(wrong.length ? wrong : setupFacts(setup, namedLevels(), atr?.atr ?? null, last)).map((x) => `- ${x}`).join("\n")}`];
+      }),
       snap?.drawings.length ? `What I drew:\n${snap.drawings.map((d) => `- ${d.kind}: ${d.points.map((p) => `${px(p.price)} at ${day(p.time)}`).join(" → ")}${d.text ? ` "${d.text}"` : ""}`).join("\n")}` : "I drew nothing.",
     ].filter(Boolean);
     const data = snap?.canvas ? canvasJpeg(snap.canvas) : null;
@@ -1097,6 +1125,25 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   </PopoverContent>
                 </Popover>
               )}
+              {aiHere && (
+                <span className="flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => showAiSetups(!ai.show)}
+                    className={`rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${ai.show ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                    title={ai.show ? "Hide the AI's version of the setup" : "Show the AI's version of the setup, beside yours"}
+                    aria-pressed={ai.show}
+                    data-testid="terminal-ai-toggle"
+                  >
+                    AI
+                  </button>
+                  {ai.show && (
+                    <button type="button" onClick={() => clearAiSetup(charted!)} className="rounded p-0.5 text-muted-foreground hover:text-foreground" title="Remove the AI's version" data-testid="terminal-ai-clear">
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setFull((f) => !f)}
@@ -1184,6 +1231,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     volume={ind.vol}
                     structure={structure}
                     profile={ind.vp}
+                    aiSetup={ai.show ? aiHere : null}
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
                     vwapFrom={look.vwapFrom}

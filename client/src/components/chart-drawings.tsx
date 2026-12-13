@@ -12,7 +12,7 @@
  * trend line (the anchors show on hover). Any drawing can still be restyled.
  */
 import { useEffect, useRef, useState } from "react";
-import type { IChartApi, ISeriesApi } from "lightweight-charts";
+import { CrosshairMode, LineStyle, type IChartApi, type ISeriesApi } from "lightweight-charts";
 // Types only here: the library itself (about 230 KB) is fetched when a chart with drawings opens, so the
 // journal's other trade charts, which share this file, never download it.
 import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
@@ -161,7 +161,7 @@ export const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] =
 ];
 
 /* What the selected drawing's panel needs from the layer: a drawing's real style, and a way to set it. */
-type Extras = { styleOf: (id: string) => any; setStyle: (id: string, style: any) => void; defaultStyle: (kind: string) => any };
+type Extras = { chart: IChartApi; undo: () => boolean; redo: () => boolean; styleOf: (id: string) => any; setStyle: (id: string, style: any) => void; defaultStyle: (kind: string) => any };
 const extras = new WeakMap<object, Extras>();
 export const drawingExtras = (dm: DrawingManager | null): Extras | null => (dm ? extras.get(dm) ?? null : null);
 
@@ -175,9 +175,9 @@ const alphaTimes = (c: string, k: number): string => {
   return h ? `rgba(${parseInt(h[1], 16)},${parseInt(h[2], 16)},${parseInt(h[3], 16)},${k.toFixed(3)})` : c;
 };
 /** Under the mouse or selected: where it was drawn from and to, 0 and 1 lit, and the line between them. */
+/** Under the mouse or picked: every level at full strength, none faded or hidden by the fade. */
 function fibLit(base: any): any {
-  const levels = (base.levels ?? []).map((l: Lvl) => (l.coeff === 0 || l.coeff === 1 ? { ...l, visible: true, color: "rgba(242,243,245,0.9)", width: 1 } : l));
-  return { ...base, levels, fibTrendLine: { ...(base.fibTrendLine ?? {}), visible: true, color: "rgba(242,243,245,0.6)", width: 1, style: "dashed" } };
+  return base;
 }
 /**
  * Away from the mouse: each level as strong as it is near price, full within 15% of the pane's height, gone past
@@ -249,10 +249,28 @@ export function useChartDrawings(
           /* Storage full or blocked: the drawings stay on screen for this visit. */
         }
       };
+      /* While a fib is lit its 0 and 1 run across the whole chart, so the range's top and bottom can be lined up
+         with the candles it was drawn from. */
+      const edgeLines = new Map<string, { at: string; lines: any[] }>();
+      const edges = (d: any, lit: boolean) => {
+        const had = edgeLines.get(d.id);
+        const p0 = fibPrice(d, 0);
+        const p1 = fibPrice(d, 1);
+        const at = `${p0}|${p1}`;
+        if (had && (!lit || had.at !== at)) {
+          for (const l of had.lines) chart.series.removePriceLine(l);
+          edgeLines.delete(d.id);
+        }
+        if (!lit || edgeLines.get(d.id)) return;
+        const line = (price: number, title: string) =>
+          chart.series.createPriceLine({ price, title, color: "rgba(242,243,245,0.85)", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true });
+        edgeLines.set(d.id, { at, lines: [line(p1, "1"), line(p0, "0")] });
+      };
       const dressOne = (d: any) => {
         if (d.kind !== "fib-retracement" || d.points.length < 2) return;
         const base = baseOf(d);
         const lit = m.hoveredId() === d.id || m.selection().includes(d.id);
+        edges(d, lit);
         let want = base;
         if (lit) want = fibLit(base);
         else if (base.edgelineFade !== false) want = fibFaded(base, d, chart, barsRef.current);
@@ -283,7 +301,12 @@ export function useChartDrawings(
       };
       const offAdd = m.on("add", recolour);
       const offUpd = m.on("update", recolour);
-      const offRemove = m.on("remove", (d: any) => canon.delete(d?.id ?? d));
+      const offRemove = m.on("remove", (d: any) => {
+        const id = d?.id ?? d;
+        canon.delete(id);
+        for (const l of edgeLines.get(id)?.lines ?? []) chart.series.removePriceLine(l);
+        edgeLines.delete(id);
+      });
       try {
         // Drawings kept before markets shared one key are under the symbol as it was written.
         const saved = localStorage.getItem(storeKey(symbol)) ?? localStorage.getItem(rawKey(symbol));
@@ -291,11 +314,73 @@ export function useChartDrawings(
       } catch {
         /* A broken entry is dropped rather than blocking the chart. */
       }
+      /* Ctrl+Z: the drawings as they were before each change. A drag sends many changes; one pause of half a
+         second between them makes a new step, so an undo takes back the whole drag. */
+      const snap = () => {
+        try {
+          return JSON.stringify(JSON.parse(m.exportJSON()).map((d: any) => (canon.has(d.id) ? { ...d, style: canon.get(d.id) } : d)));
+        } catch {
+          return "[]";
+        }
+      };
+      const history: string[] = [];
+      /* What Ctrl+Z took back, for Ctrl+Shift+Z (or Ctrl+Y) to bring again, until something new is drawn. */
+      const future: string[] = [];
+      let last = snap();
+      let lastAt = 0;
       const off = m.on("change", () => {
         if (quiet) return;
+        const now = Date.now();
+        const cur = snap();
+        if (cur !== last) {
+          if (now - lastAt > 500) history.push(last);
+          future.length = 0;
+          if (history.length > 100) history.shift();
+          last = cur;
+          lastAt = now;
+        }
         save();
         dress();
       });
+      const restore = (to: string) => {
+        quiet = true;
+        try {
+          m.clear();
+          canon.clear();
+          m.importJSON(to);
+        } finally {
+          quiet = false;
+        }
+        last = to;
+        lastAt = 0;
+        save();
+        dress();
+      };
+      const redo = () => {
+        const next = future.pop();
+        if (next == null) return false;
+        history.push(last);
+        restore(next);
+        return true;
+      };
+      const undo = () => {
+        const prev = history.pop();
+        if (prev == null) return false;
+        future.push(last);
+        quiet = true;
+        try {
+          m.clear();
+          canon.clear();
+          m.importJSON(prev);
+        } finally {
+          quiet = false;
+        }
+        last = prev;
+        lastAt = 0;
+        save();
+        dress();
+        return true;
+      };
       const offSel = m.on("selection", dress);
       // Hover, pan, zoom and new prices all change how a fib is dressed.
       const onMove = () => dress();
@@ -304,6 +389,9 @@ export function useChartDrawings(
       const tick = setInterval(dress, 2000);
       dress();
       extras.set(m, {
+        chart: chart.chart,
+        undo,
+        redo,
         styleOf: (id) => {
           const d = m.drawings().find((x: any) => x.id === id) as any;
           return d ? baseOf(d) : null;
@@ -326,6 +414,12 @@ export function useChartDrawings(
         offSel();
         clearInterval(tick);
         if (raf) cancelAnimationFrame(raf);
+        try {
+          for (const e of Array.from(edgeLines.values())) for (const l of e.lines) chart.series.removePriceLine(l);
+        } catch {
+          /* The chart went first. */
+        }
+        edgeLines.clear();
         try {
           chart.chart.unsubscribeCrosshairMove(onMove);
           chart.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onMove);
@@ -396,12 +490,15 @@ export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
       if ((e.key === "Control" || e.key === "Meta") && !held) {
         held = true;
         dmRef.current?.setMagnet("off");
+        // The cursor itself cannot be moved by a page, so the crosshair jumps to the nearest open, high, low or close.
+        drawingExtras(dmRef.current)?.chart.applyOptions({ crosshair: { mode: CrosshairMode.MagnetOHLC } });
       }
     };
     const up = (e: KeyboardEvent | FocusEvent) => {
       if (!held || (e instanceof KeyboardEvent && e.key !== "Control" && e.key !== "Meta")) return;
       held = false;
       dmRef.current?.setMagnet(magnetRef.current ? "weak" : "off");
+      drawingExtras(dmRef.current)?.chart.applyOptions({ crosshair: { mode: CrosshairMode.Normal } });
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);

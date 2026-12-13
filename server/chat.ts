@@ -552,6 +552,50 @@ export const CHAT_TOOLS = [
     },
   }),
   tool({
+    name: "coach_rules",
+    description:
+      "The coaches' rule cards: for each coach, how he trades, what setups he takes, what he is against, where his entry, stop and targets go, and a quick test. Call it whenever you rate or review a setup, with the market, and say for the coaches whose card covers it whether he would take the setup or be against it, in one line each with his own rule.",
+    schema: z.object({ market: z.string().max(24).optional() }),
+    input_schema: obj({ market: { type: "string", description: "The market being traded, e.g. BTC, ES, XAU. Leave out for every card." } }, []),
+    run: async (_userId, input) => {
+      const { coachCards, cardsFor } = await import("./coach-rules");
+      const { generated, cards } = await coachCards();
+      if (!cards.length) return { error: "No rule cards are stored yet." };
+      const pick = cardsFor(cards, input.market ?? null);
+      return { generated, cards: pick.map((c) => ({ id: c.id, name: c.name, style: c.style ?? null, markets: c.markets, timeframes: c.timeframes, card: c.body })) };
+    },
+  }),
+  tool({
+    name: "suggest_setup",
+    description:
+      "Draw your own version of the trader's setup on his Terminal chart, next to his: your entry, stop and targets, and the levels you talked about that matter to it. Call it once at the end of every setup review, even when you would keep his trade as it is (then give his prices). Levels: only the ones you named in the answer, each with a short label (2-4 words).",
+    schema: z.object({
+      coin: z.string().regex(/^[A-Za-z0-9:_-]{1,24}$/),
+      side: z.enum(["long", "short"]),
+      entry: z.number().positive(),
+      stop: z.number().positive(),
+      targets: z.array(z.number().positive()).max(4),
+      levels: z.array(z.object({ price: z.number().positive(), label: z.string().max(32) })).max(10).optional(),
+    }),
+    input_schema: obj(
+      {
+        coin: { type: "string", description: "The market on the chart." },
+        side: { type: "string", enum: ["long", "short"] },
+        entry: { type: "number" },
+        stop: { type: "number" },
+        targets: { type: "array", maxItems: 4, items: { type: "number" } },
+        levels: { type: "array", maxItems: 10, items: obj({ price: { type: "number" }, label: { type: "string" } }, ["price", "label"]) },
+      },
+      ["coin", "side", "entry", "stop", "targets"],
+    ),
+    run: async (_userId, input) => {
+      const dir = input.side === "long" ? 1 : -1;
+      if ((input.entry - input.stop) * dir <= 0) return { error: `The stop is on the wrong side of the entry for a ${input.side}.` };
+      if (input.targets.some((t) => (t - input.entry) * dir <= 0)) return { error: `A target is behind the entry for a ${input.side}.` };
+      return { drawn: true };
+    },
+  }),
+  tool({
     name: "trading_brain_search",
     description:
       "The trader's own trading brain: what his coaches teach, from their lessons, playbooks and topic pages. Search it before judging a setup, to hold it to his coaches' rules (entries, stops, which levels they trade, what they avoid), and for any question on how a coach trades. Answers with the brain's rules on which source to trust and the files that match, each with its summary; read the ones you need with trading_brain_read. Name which coach says what, and where they disagree.",
@@ -684,7 +728,7 @@ Suggesting a setup:
 
 The chart in front of them:
 - A message may come with what the trader is looking at on the Terminal: the market, the timeframe, the price, the Market Read, the coaches' levels and running trades on it, what the trader drew and the order ticket (entry, stop, target), and a picture of the chart. Treat it as what they mean by "this", "here" or "my setup".
-- When it holds a setup (a drawn position, an order ticket, or a box or line they marked), review it without being asked twice: rate it out of 10 in the first line ("Setup 6/10"), then the few reasons. Check it against the trader's standing instructions and his trading brain (trading_brain_search): the coaches' rules on entries, stops and the levels they trade. Look at the stop (beyond the structure that defines the idea, not inside the noise; ATR is in the read), the reward to risk to the next real level (a coach's level, the value area, the prior day), the higher timeframes (a long into a falling 4h and 1D needs a reason), the coaches' levels and trades on this market (with them or against them), and events inside the trade's horizon (upcoming_events).
+- When it holds a setup (a drawn position, an order ticket, or a box or line they marked), review it without being asked twice: rate it out of 10 in the first line ("Setup 6/10"), then the few reasons. Check it against the trader's standing instructions and his trading brain (trading_brain_search): the coaches' rules on entries, stops and the levels they trade. Read the coaches' rule cards (coach_rules) and say, one line each, which coaches would take it and which would be against it, with their own rule. When the snapshot has the setup measured (risk, R to each target, the levels inside the risk or in the way, in R), trust those numbers over your reading of the picture. End every review with suggest_setup: your version of the trade (entry, stop, targets) and the levels you named, so it is drawn next to his. Look at the stop (beyond the structure that defines the idea, not inside the noise; ATR is in the read), the reward to risk to the next real level (a coach's level, the value area, the prior day), the higher timeframes (a long into a falling 4h and 1D needs a reason), the coaches' levels and trades on this market (with them or against them), and events inside the trade's horizon (upcoming_events).
 - Say plainly when something is dumb: a stop a wick would take, a target past a level price has to break first, a trade against every timeframe, size that breaks his rules, a fresh entry right into a coach's level from the wrong side. Lead with that, before anything else.
 - Prices in the snapshot are what the chart shows; do not invent levels that are not there or in the tools.
 
