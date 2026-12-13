@@ -52,6 +52,7 @@ import postgres from "postgres";
 import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or, like } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { notify } from "./events";
+import { tellTrade } from "./telegram";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
@@ -285,6 +286,16 @@ ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS track BOOLEAN NOT NULL DEF
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS relay_token TEXT;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS tracked_through TEXT;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS hl_agent_key TEXT;
+CREATE TABLE IF NOT EXISTS price_alerts (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  coin TEXT NOT NULL,
+  price DOUBLE PRECISION NOT NULL,
+  side TEXT NOT NULL,
+  text TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  fired_at TEXT
+);
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS paused_at TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS terminal TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS paper BOOLEAN NOT NULL DEFAULT FALSE;
@@ -2409,6 +2420,8 @@ export class DatabaseStorage implements IStorage {
       .returning();
     if (tagIds.length) await this.setTags(row.id, tagIds);
     notify(this.userId, "trades", { id: row.id });
+    // A position met on the venue just now, not an old trade being logged or imported.
+    if (row.status === "open" && Date.now() - Date.parse(row.entryTime) < 15 * 60_000) tellTrade(this.userId, "opened", row);
     return {
       ...row,
       mistakeTagIds: await this.tagIdsFor(row.id),
@@ -2434,8 +2447,10 @@ export class DatabaseStorage implements IStorage {
     const touchesPlan = ["initialStop", "initialTarget", "entryPrice", "direction", "entryTime", "exitTime", "account", "pricePair"].some((k) => k in t);
     // The one note, with the why derived from it (shared/notes.ts).
     const touchesNote = ["notes", "rationale", "reviewNote"].some((k) => k in t);
+    let statusBefore: string | null = null;
     if (Object.keys(t).length > 0 && (touchesTarget || touchesNote)) {
       const [before] = await db.select().from(trades).where(and(eq(trades.id, id), this.owns(trades)));
+      statusBefore = before?.status ?? null;
       if (before && touchesTarget) t = { ...t, ...targetFields({ ...before, ...(t as any) }, t as any) } as UpdateTrade;
       if (before && touchesNote) t = { ...t, ...noteFields(t as any, before) } as UpdateTrade;
     }
@@ -2453,6 +2468,11 @@ export class DatabaseStorage implements IStorage {
             .from(trades)
             .where(and(eq(trades.id, id), this.owns(trades)));
     if (!row) return undefined;
+    // The status moved: a waiting trade filled, or a running one ended. Told once, as it happens.
+    if ("status" in t && statusBefore && statusBefore !== row.status) {
+      if (statusBefore === "pending" && row.status === "open") tellTrade(this.userId, "opened", row);
+      else if (statusBefore === "open" && row.status === "closed") tellTrade(this.userId, "closed", row);
+    }
     /*
      * The note is the review (shared/review.ts): a closed trade that has
      * words on it carries the stamp too, so every count that reads the

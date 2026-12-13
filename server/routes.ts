@@ -54,6 +54,7 @@ import { syncBinance, verifyKey, verifyTradingKey } from "./binance-account";
 import { registerTerminalRoutes } from "./terminal";
 import { registerTerminalFlowRoutes } from "./terminal-flow";
 import { registerTerminalHlRoutes } from "./terminal-hl";
+import { registerAlertRoutes } from "./telegram";
 import { trackUser } from "./tracker";
 import { notify, subscribe } from "./events";
 import { chartsWanted } from "./chart-warm";
@@ -631,6 +632,7 @@ export async function registerRoutes(
   // Open interest, funding and the liquidation map under the Terminal's chart (behind the same allowlist).
   registerTerminalFlowRoutes(app);
   registerTerminalHlRoutes(app);
+  registerAlertRoutes(app);
   // The relay's socket: a trader's own machine asking Binance for the server (server/relay.ts).
   attachRelay(httpServer);
 

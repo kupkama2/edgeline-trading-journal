@@ -888,6 +888,21 @@ export type TerminalLogRow = typeof terminalLog.$inferSelect;
  * snapshot, and the equity behind any trade is the latest snapshot taken
  * before it — which is why a row's date matters as much as its number.
  */
+/**
+ * A price the reader asked to be told about, with their own words. Told once (Telegram), then kept as fired.
+ * `coin` is the venue's name of a Hyperliquid market; `side` is which way the price has to come from.
+ */
+export const priceAlerts = pgTable("price_alerts", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  coin: text("coin").notNull(),
+  price: doublePrecision("price").notNull(),
+  side: text("side").notNull(), // 'above' | 'below'
+  text: text("text").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  firedAt: text("fired_at"),
+});
+
 export const accountBalances = pgTable("account_balances", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull(),

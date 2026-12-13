@@ -40,6 +40,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { HlDesk, type HlDeskHandle } from "@/components/hl-desk";
+import { PriceAlerts } from "@/components/price-alerts";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
 import type { Level, LevelField } from "@/components/chart-levels";
@@ -452,6 +453,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const h4On = ind.ma && (tfMs(interval) ?? 0) < 14_400_000;
   const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
+  // Price alerts of this market: lines on the chart, and the price last picked there for a new one.
+  const [alertLines, setAlertLines] = useState<ContextLevel[]>([]);
+  const [alertAt, setAlertAt] = useState<{ price: number; n: number } | null>(null);
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
     const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title: reached ? `${title} ✓` : title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
@@ -465,9 +469,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     for (const l of daily)
       out.push({ price: l.price, priceHigh: null, title: l.kind === "pdva" && hit(l.price) ? `${l.name} ✓` : l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
     out.push(...track.lines);
+    out.push(...alertLines);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig, daySig, track.lines]);
+  }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines]);
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -1227,7 +1232,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     drawingsKey={symbol}
                     context={behind}
                     contextMarks={coach.marks}
-                    onContextPick={(l, at) => l.src !== "atr" && setPicked(l, at)}
+                    onContextPick={(l, at) => l.src !== "atr" && l.src !== "alert" && setPicked(l, at)}
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     overBand={track.band}
@@ -1242,6 +1247,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     vwapFrom={look.vwapFrom}
                     candleStyle={look.candleStyle}
                     indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
+                    onAlertAt={hlSymbol ? (price) => setAlertAt((was) => ({ price, n: (was?.n ?? 0) + 1 })) : undefined}
                     snapRef={snapRef}
                     flow={flow}
                   />
@@ -1259,6 +1265,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         {hlSymbol && (
           <div className="grid min-w-0 content-start gap-px overflow-hidden">
             <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} />
+            <PriceAlerts coin={hlSymbol} last={last} at={alertAt} onLines={setAlertLines} />
           </div>
         )}
         <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly || hlSymbol ? "hidden" : "grid"}`}>

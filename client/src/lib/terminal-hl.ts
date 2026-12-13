@@ -60,3 +60,20 @@ export const useHlAct = () =>
     // A refused move can still have changed the trade (left paused): read it again either way.
     onError: after,
   });
+
+/* ------------------------------ price alerts ------------------------------ */
+
+export interface PriceAlertRow {
+  id: number;
+  coin: string;
+  price: number;
+  side: "above" | "below";
+  text: string;
+}
+const ALERTS = ["/api/terminal/alerts"];
+export const usePriceAlerts = () => useQuery<{ telegram: boolean; alerts: PriceAlertRow[] }>({ queryKey: ALERTS, refetchInterval: 60_000 });
+const alertsChanged = () => void queryClient.invalidateQueries({ queryKey: ALERTS });
+export const useAddAlert = () =>
+  useMutation({ mutationFn: async (v: { coin: string; price: number; last: number; text: string }) => (await apiRequest("POST", "/api/terminal/alerts", v)).json(), onSuccess: alertsChanged });
+export const useRemoveAlert = () => useMutation({ mutationFn: async (id: number) => (await apiRequest("DELETE", `/api/terminal/alerts/${id}`)).json(), onSuccess: alertsChanged });
+export const useTestTelegram = () => useMutation({ mutationFn: async () => (await apiRequest("POST", "/api/terminal/alerts/test")).json() });

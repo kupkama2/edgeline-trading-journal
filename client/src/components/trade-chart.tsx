@@ -1227,6 +1227,7 @@ export function Candles({
   vwapFrom = "day",
   candleStyle = "normal",
   indicatorsMenu,
+  onAlertAt,
   snapRef,
   flow,
 }: {
@@ -1304,6 +1305,8 @@ export function Candles({
   candleStyle?: CandleStyle;
   /** The right-click menu's "Hide indicators": whether they are hidden, and the switch. */
   indicatorsMenu?: { hidden: boolean; toggle: () => void };
+  /** The right-click menu's "Alert at": a price to be told about. Offered only where this is given. */
+  onAlertAt?: (price: number) => void;
   /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
   snapRef?: { current: null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null }) };
   /**
@@ -3119,6 +3122,7 @@ export function Candles({
           {(
             [
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
+              menu.price != null && onAlertAt && ["alert", `Alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => onAlertAt(Number(menu.price!.toFixed(digitsFor(menu.price!))))],
               drawings && ["drawings", drawingsShown ? "Hide drawings" : "Show drawings", () => drawings.setDrawingsVisible(!drawingsShown)],
               indicatorsMenu && ["indicators", indicatorsMenu.hidden ? "Show indicators" : "Hide indicators", indicatorsMenu.toggle],
               ["reset", "Reset view", resetView],
