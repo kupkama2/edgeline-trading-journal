@@ -390,6 +390,8 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(app.address() as any).port}`;
   const r = await fetch(`${base}/api/account-settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: `Flow relay ${stamp}`, feeMode: "percent", makerFee: 0, takerFee: 0, relay: true }) });
   relayToken = (await r.json()).relayToken;
+  // The liquidation map is off by default; this file is where it is tested, so it is switched on.
+  await fetch(`${base}/api/screener/settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ liqMap: true }) });
 }, 60_000);
 
 afterAll(async () => {

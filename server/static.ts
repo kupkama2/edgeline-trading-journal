@@ -30,6 +30,16 @@ export function serveStatic(app: Express) {
     }),
   );
 
+  /*
+   * A built file that is not there is a 404, never the page. After a deploy an open tab asks for the old build's
+   * files; answering those with index.html (a 200) made the browser try to run HTML as a script, and let the app's
+   * worker keep that HTML under the script's name. A 404 is what the page's reload-on-new-build looks for.
+   */
+  app.use("/assets", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.status(404).end();
+  });
+
   // fall through to index.html if the file doesn't exist
   app.use("/{*path}", (_req, res) => {
     res.setHeader("Cache-Control", "no-cache");

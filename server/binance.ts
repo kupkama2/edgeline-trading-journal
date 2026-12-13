@@ -24,6 +24,7 @@ import { assertNotBanned, forgetRateBans, noteRateLimit, rateBans } from "./bina
 import { archiveCandles } from "./binance-archive";
 import { fetchListedPerps, listingStatus, type ListingStatus } from "./binance-listing";
 import type { BinanceSymbol, Candle, Market } from "@shared/binance";
+import { kindOf, metered } from "./meter";
 
 /**
  * Overridable so the whole path can be exercised without the live venue —
@@ -191,11 +192,11 @@ async function get(base: string, path: string, timeoutMs = 12_000): Promise<any>
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await undiciFetch(`${base}${path}`, {
+    const res = metered(kindOf("binance", base + path.split("?")[0]), await undiciFetch(`${base}${path}`, {
       signal: ctl.signal,
       dispatcher: egressFor(base),
       headers: { accept: "application/json" },
-    });
+    }));
     if (!res.ok) {
       // The status and the host both matter: 451 from api.binance.com is a
       // geo-block, and saying which host said it is the difference between a

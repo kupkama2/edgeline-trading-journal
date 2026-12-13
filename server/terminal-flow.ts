@@ -16,6 +16,7 @@ import { fetchHlFunding } from "./hyperliquid";
 import { screenerStore } from "./storage";
 import { latestScreenerRun } from "./screener";
 import { oiPeriodFor, type FlowData, type LiqLevel } from "@shared/terminal-flow";
+import { kindOf, metered } from "./meter";
 
 const FAPI = "https://fapi.binance.com";
 const HOUR = 3_600_000;
@@ -32,7 +33,7 @@ async function binanceGet(userId: number | undefined, path: string, params: Reco
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 10_000);
   try {
-    const res = await undiciFetch(`${FAPI}${path}?${qs}`, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(FAPI) } as any);
+    const res = metered(kindOf("binance", FAPI + path), await undiciFetch(`${FAPI}${path}?${qs}`, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(FAPI) } as any));
     if (!res.ok) throw new Error(`Binance ${path} → HTTP ${res.status}`);
     return res.json();
   } finally {

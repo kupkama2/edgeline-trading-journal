@@ -131,7 +131,7 @@ export function registerScreenerRoutes(app: Express): void {
 
   app.get("/api/screener/settings", async (req, res) => res.json(await settingsFor(req)));
   app.put("/api/screener/settings", async (req, res) => {
-    const body = z.object({ minVolume: z.number().optional(), rvolMin: z.number().optional(), stopLookback: z.number().optional(), riskDollars: z.number().optional(), oiJumpMin: z.number().optional(), builderBooks: z.boolean().optional(), minVolumeBooks: z.number().optional() }).strict().safeParse(req.body);
+    const body = z.object({ minVolume: z.number().optional(), rvolMin: z.number().optional(), stopLookback: z.number().optional(), riskDollars: z.number().optional(), oiJumpMin: z.number().optional(), builderBooks: z.boolean().optional(), minVolumeBooks: z.number().optional(), liqMap: z.boolean().optional() }).strict().safeParse(req.body);
     if (!body.success) return res.status(400).json({ message: "Invalid settings", issues: body.error.issues });
     res.json(await saveScreenerSettings(body.data));
   });
@@ -336,6 +336,8 @@ export function registerScreenerRoutes(app: Express): void {
     try {
       const out = await newsRead(key, ticker);
       newsCache.set(ticker, { at: Date.now(), out });
+      // Keyed by whatever was typed: the oldest go past a few dozen.
+      while (newsCache.size > 50) newsCache.delete(newsCache.keys().next().value as string);
       res.json({ coin, links, ...out });
     } catch (err: any) {
       res.json({ coin, links, summary: null, sources: [], reason: String(err?.message ?? err).slice(0, 200) });

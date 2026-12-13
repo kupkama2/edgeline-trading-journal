@@ -19,7 +19,7 @@ export interface ScreenerPage {
     breadth: number | null;
     btc?: { d1: number | null; w1: number | null };
     flowStatus?: { source: "relay" | "none"; account: string | null; outdated: boolean; coins: number; failed: number; mismatched?: string[]; error: string | null } | null;
-    liqStatus?: { accounts: number; failed: number; error: string | null } | null;
+    liqStatus?: { accounts: number; failed: number; error: string | null; off?: boolean } | null;
     spotStatus?: { coins: number; failed: number; error: string | null } | null;
     anomalies?: Anomaly[];
     settings: ScreenerSettings;
@@ -71,9 +71,15 @@ export function useScreenerRefresh() {
 export function useSaveScreenerSettings() {
   return useMutation({
     mutationFn: async (patch: Partial<ScreenerSettings>) => (await apiRequest("PUT", "/api/screener/settings", patch)).json() as Promise<ScreenerSettings>,
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["/api/screener"] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["/api/screener"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/screener/settings"] });
+    },
   });
 }
+
+/** The screener's settings on their own: for the pages that only need a switch from them (the liquidation map's). */
+export const useScreenerSettings = (enabled = true) => useQuery<ScreenerSettings>({ queryKey: ["/api/screener/settings"], enabled, staleTime: 5 * 60_000, retry: false });
 
 export interface ScreenerLines {
   tf: Timeframe;

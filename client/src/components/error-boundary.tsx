@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { said } from "@/lib/format";
+import { isStaleChunk, reloadForNewBuild } from "@/lib/new-build";
 
 /**
  * Where a part of the page that threw stops, instead of taking the rest
@@ -22,6 +23,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    // A part of an older build that a deploy took away: the new page is the cure, and the card shows only if that fails.
+    if (isStaleChunk(error) && reloadForNewBuild()) return;
     console.error("[edgeline] a part of the page failed", error, info.componentStack);
   }
 

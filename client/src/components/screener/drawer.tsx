@@ -14,7 +14,7 @@ import { cvdFor } from "@shared/flow";
 import { sectorOf } from "@shared/sectors";
 import { TIMEFRAMES, type Timeframe } from "@shared/screener";
 import { useTheme } from "@/components/shell";
-import { ACCEL_ARROW, fmtPct, fmtPx, fmtUsd, fmtX, hostOf, sizeFor, useScreenerCoin, useScreenerNews, type ScreenerCoin, type ScreenerNews, useScreenerCoinSummary } from "@/lib/screener";
+import { ACCEL_ARROW, fmtPct, fmtPx, fmtUsd, fmtX, hostOf, sizeFor, useScreenerCoin, useScreenerNews, type ScreenerCoin, type ScreenerNews, useScreenerCoinSummary, useScreenerSettings } from "@/lib/screener";
 
 function palette(host: HTMLElement) {
   const cs = getComputedStyle(host);
@@ -436,6 +436,8 @@ export function CoinDrawer({
   const typedRisk = parseLooseNumber(riskText);
   const risk = typedRisk != null && typedRisk > 0 ? typedRisk : defaultRisk;
   const q = useScreenerCoin(coin, tf);
+  // The liquidation map is a switch in the settings, off by default: no panel while it is off.
+  const liqOn = useScreenerSettings().data?.liqMap === true;
   const news = useScreenerNews();
   const [got, setGot] = useState<ScreenerNews | null>(null);
   // The coin on screen, for an answer that comes back late: a slow news read for one coin must not land under another.
@@ -605,7 +607,7 @@ export function CoinDrawer({
 
         {row && <StrengthPanel row={row} tf={tf} />}
         {row && <FlowPanel row={row} />}
-        {row && <LiqPanel row={row} />}
+        {row && liqOn && <LiqPanel row={row} />}
 
         {/* ------------------------------ the arithmetic ------------------------------ */}
         {d?.audit && (

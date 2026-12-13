@@ -10,6 +10,7 @@ import { egressFor } from "./egress";
 import { hlInfo } from "./hyperliquid";
 import { hlAddressOf, signHlAction } from "./hl-sign";
 import { splitHlAsset } from "@shared/hyperliquid";
+import { metered } from "./meter";
 
 const BASE = (process.env.HYPERLIQUID_BASE || "https://api.hyperliquid.xyz").replace(/\/+$/, "");
 const MAINNET = !/testnet/i.test(BASE);
@@ -29,13 +30,13 @@ export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await undiciFetch(`${BASE}/exchange`, {
+    const res = metered("hl:exchange", await undiciFetch(`${BASE}/exchange`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ action, nonce: n, signature, vaultAddress: null }),
       signal: ctl.signal,
       dispatcher: egressFor(BASE),
-    } as any);
+    } as any));
     const text = await res.text();
     let json: any = null;
     try {

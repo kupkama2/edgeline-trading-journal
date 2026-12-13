@@ -364,9 +364,12 @@ export const HlDesk = forwardRef<
    */
   type Edit = { entry?: number; stop?: number; target?: number };
   const [edits, setEdits] = useState<Record<number, Edit>>({});
-  const entryOf = (t: TradeWithTags) => edits[t.id]?.entry ?? t.entryPrice;
-  const stopOf = (t: TradeWithTags) => edits[t.id]?.stop ?? currentStop(t);
-  const targetOf = (t: TradeWithTags) => edits[t.id]?.target ?? t.initialTarget ?? null;
+  /** A trade's line while it is held: the box, its R and its labels follow the pointer, not the line alone. */
+  const [held, setHeld] = useState<{ id: number; kind: "entry" | "stop" | "target"; price: number } | null>(null);
+  const heldOf = (t: TradeWithTags, k: "entry" | "stop" | "target") => (held?.id === t.id && held.kind === k ? held.price : undefined);
+  const entryOf = (t: TradeWithTags) => heldOf(t, "entry") ?? edits[t.id]?.entry ?? t.entryPrice;
+  const stopOf = (t: TradeWithTags) => heldOf(t, "stop") ?? edits[t.id]?.stop ?? currentStop(t);
+  const targetOf = (t: TradeWithTags) => heldOf(t, "target") ?? edits[t.id]?.target ?? t.initialTarget ?? null;
   /** A change in the log under the mouse: the trade is shown with what it was before it, dashed. */
   const [peek, setPeek] = useState<{ tradeId: number; kind: "entry" | "stop" | "target"; from: number | null } | null>(null);
   /** The trade as it stands on the venue, where a change waits: drawn dashed under the change. Or, peeked from the log, as it was. */
@@ -374,7 +377,7 @@ export const HlDesk = forwardRef<
     const s = currentStop(t);
     if (s == null) return null;
     const now = { entry: t.entryPrice, stop: s, target: t.initialTarget ?? null };
-    if (edits[t.id]) return now;
+    if (edits[t.id] || held?.id === t.id) return now;
     if (peek?.tradeId === t.id && peek.from != null) return { ...now, [peek.kind]: peek.from };
     return null;
   };
@@ -446,7 +449,7 @@ export const HlDesk = forwardRef<
     if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: true, field: "initialStop" });
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
-  }, [shown, entry, stop, target, long, open, edits, peek]);
+  }, [shown, entry, stop, target, long, open, edits, peek, held]);
   /* The other trades he keeps on the chart (eye on): a box each, the entry labelled on the price scale. */
   const kept = useMemo(() => mine.filter((t) => t.id !== shown?.id && !hidden.has(t.id)), [mine, shown, hidden]);
   const lines = useMemo<Level[]>(() => {
@@ -462,14 +465,14 @@ export const HlDesk = forwardRef<
       if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: !on, field: "initialTarget", tradeId: t.id, hidden: on });
     }
     return out;
-  }, [focusLines, kept, edits, peek]);
+  }, [focusLines, kept, edits, peek, held]);
   const keptBoxes = useMemo<PlanBox[]>(
     () =>
       kept.flatMap((t) => {
         const s = stopOf(t);
         return s != null && s !== entryOf(t) ? [{ side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: entryOf(t), stop: s, target: targetOf(t), from: Date.parse(t.entryTime) || null, was: wasOf(t), open: openOf(t) }] : [];
       }),
-    [kept, edits, peek, exits],
+    [kept, edits, peek, exits, held],
   );
   const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}`).join(",");
   useEffect(() => onKept?.(keptBoxes), [keptSig]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -484,7 +487,7 @@ export const HlDesk = forwardRef<
     const s = n(stop);
     if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
     return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
-  }, [shown, entry, stop, target, long, open, edits, peek, exits]);
+  }, [shown, entry, stop, target, long, open, edits, peek, exits, held]);
   const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -504,10 +507,11 @@ export const HlDesk = forwardRef<
         // A trade's line, let go: moved on the venue there and then, no confirm (the drag is the decision).
         const t = tradeId != null ? mine.find((x) => x.id === tradeId) : null;
         if (t) {
+          const v = Number(price.toPrecision(6));
           if (done) {
-            const v = Number(price.toPrecision(6));
+            setHeld(null);
             setEdits((was) => ({ ...was, [t.id]: { ...was[t.id], [kind]: v } }));
-          }
+          } else setHeld({ id: t.id, kind, price: v });
           return;
         }
         const v = String(Number(price.toPrecision(6)));

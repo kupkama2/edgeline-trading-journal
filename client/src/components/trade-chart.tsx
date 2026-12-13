@@ -597,7 +597,10 @@ export function Candles({
   const dragRef = useRef<{
     field: LevelField;
     tradeId?: number;
-    line: IPriceLine | null;
+    /** Its place among the trade's lines, which are drawn afresh as the box follows the pointer. */
+    index: number;
+    /** Where it is held now. */
+    price?: number;
     /** Set once the pointer has travelled DRAG_SLOP, so a press-and-release writes nothing. */
     moved: boolean;
     /** Where the press began, to tell a drag from a hand that is not quite still. */
@@ -1662,6 +1665,8 @@ export function Candles({
         title: l.hidden ? "" : l.label,
       }),
     );
+    // Drawn afresh mid-drag (the box follows the pointer): the held line stays shown.
+    showHeld();
     askThin();
   }, [levels, epoch]);
 
@@ -2293,6 +2298,13 @@ export function Candles({
     a.chart.applyOptions({ handleScroll: !on, handleScale: on ? false : GLIDE_SCALE });
   }
 
+  /* A trade's own line is drawn by its box and kept invisible; while it is held it shows, thick and dashed, so it is plain which line is moving. */
+  function showHeld() {
+    const drag = dragRef.current;
+    const line = drag?.moved && drag.price != null ? api.current?.lines[drag.index] : null;
+    line?.applyOptions({ price: drag!.price!, lineVisible: true, axisLabelVisible: true, lineWidth: 2, lineStyle: LineStyle.Dashed, title: drag!.field === "initialStop" ? "SL" : drag!.field === "initialTarget" ? "TP" : "entry" });
+  }
+
   const body = (
     <div className="relative min-w-0 flex-1">
       <div
@@ -2315,7 +2327,7 @@ export function Candles({
           if (!hit || y == null) return;
           e.preventDefault();
           const a = api.current;
-          dragRef.current = { field: hit.field, tradeId: hit.tradeId, line: a?.lines[hit.index] ?? null, moved: false, startY: y };
+          dragRef.current = { field: hit.field, tradeId: hit.tradeId, index: hit.index, moved: false, startY: y };
           e.currentTarget.setPointerCapture(e.pointerId);
           /* Nothing is reported yet. The price under a pointer NEAR a line is
              not that line's price, so emitting here would let a stray click
@@ -2338,8 +2350,9 @@ export function Candles({
              writes on release would otherwise leave the line pinned where it
              started while the pointer walked away from it. */
           drag.moved = true;
-          /* A trade's own line is drawn by its box and kept invisible; while it is held it shows, or the stop or target would vanish under the pointer. */
-          drag.line?.applyOptions({ price, lineVisible: true, axisLabelVisible: true, lineWidth: 2, title: drag.field === "initialStop" ? "SL" : drag.field === "initialTarget" ? "TP" : "entry" });
+          drag.price = price;
+          e.currentTarget.style.cursor = "grabbing";
+          showHeld();
           onLevelRef.current?.(drag.field, price, false, drag.tradeId);
         }}
         onPointerUp={(e) => {
@@ -2353,14 +2366,19 @@ export function Candles({
           // Only where the pointer actually went somewhere. A press and a
           // release on the same pixel is a click, and a click is not an edit.
           if (price != null && drag.moved) onLevelRef.current?.(drag.field, price, true, drag.tradeId);
+          e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
           armFor(y);
         }}
         /* A cancelled gesture — the browser took the pointer, or the window
            lost focus mid-drag. Whatever the last preview said stands; there is
            no release price to commit, and inventing one from a pointer that is
            gone is worse than leaving the form holding it. */
-        onPointerCancel={() => {
+        onPointerCancel={(e) => {
+          const drag = dragRef.current;
           dragRef.current = null;
+          /* The last preview is settled as it stands, so a box that followed the pointer is not left there with nothing behind it. */
+          if (drag?.moved && drag.price != null) onLevelRef.current?.(drag.field, drag.price, true, drag.tradeId);
+          e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
           armFor(null);
         }}
         onPointerLeave={() => {

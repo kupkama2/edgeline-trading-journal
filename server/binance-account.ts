@@ -41,6 +41,7 @@ import { ensureCatalogue } from "./outcomes";
 import { open } from "./secrets";
 import { storageFor } from "./storage";
 import { emptySync, writeVenueTrades, type AccountSync, type SyncSummary } from "./venue-sync";
+import { kindOf, metered } from "./meter";
 
 /*
  * The key's permissions are asked of the SPOT host's /sapi API, which is a
@@ -148,7 +149,7 @@ export async function signedCall(
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20_000);
   try {
-    const res = await undiciFetch(url, {
+    const res = metered(kindOf("binance-signed", base + path), await undiciFetch(url, {
       method,
       headers: {
         "X-MBX-APIKEY": creds.key,
@@ -158,7 +159,7 @@ export async function signedCall(
       body: inBody ? signed : undefined,
       signal: ctl.signal,
       dispatcher: egressFor(base),
-    } as any);
+    } as any));
     const host = new URL(base).hostname;
     if (!res.ok) {
       // The venue's own message is the useful part: "-2015 Invalid API-key,

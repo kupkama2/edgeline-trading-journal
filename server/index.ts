@@ -94,6 +94,8 @@ app.use((req, res, next) => {
    * waits a few seconds, the charts wait to be asked (see chart-warm.ts),
    * and the screener's catch-up waits two minutes.
    */
+  // One socket to Hyperliquid for every reader of its prices (server/hl-socket.ts). `HL_SOCKET=0` leaves every reader on HTTP.
+  if (process.env.HL_SOCKET !== "0") (await import("./hl-socket")).startHlSocket();
   startTerminalWatch(20_000, Number(process.env.TERMINAL_FIRST_PASS_MS ?? "6000"));
   // Price alerts against Hyperliquid's mids, told on Telegram (server/telegram.ts). Idle while none wait.
   (await import("./telegram")).startAlertWatch();
@@ -105,6 +107,8 @@ app.use((req, res, next) => {
   // The relative-strength screener's clock: a run every hour, the AI read at 08:00 and 13:30 Prague, and a catch-up after a sleep.
   const { startScreenerClock } = await import("./screener");
   startScreenerClock();
+  // A line every ten minutes: what was fetched from outside, by kind, and the memory held (server/meter.ts).
+  (await import("./meter")).startMeterLog();
 
   app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     const status = err.status || err.statusCode || 500;

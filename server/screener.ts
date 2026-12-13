@@ -74,6 +74,7 @@ import {
   type ScreenerRow,
   type ScreenerSettings,
 } from "@shared/screener";
+import { registerCache } from "./meter";
 
 const HOURLY_DAYS = 30;
 /** Enough daily bars for twenty 30-day blocks and the one being measured. */
@@ -83,6 +84,12 @@ const KEEP_DAYS = 60;
 const RUNS_KEEP_DAYS = 7;
 /** The fine liquidation maps behind the Terminal's heatmap: two weeks of hourly reads. */
 const LIQ_KEEP_DAYS = 14;
+/** Snapshots stay hourly for a week; older ones are thinned to one every four hours (see thinSnapshots). */
+const HOURLY_SNAPSHOT_DAYS = 7;
+const THIN_STEP_MS = 4 * 60 * 60_000;
+/** Thinning reads every older stamp: a few times a day is plenty. */
+const THIN_EVERY_MS = 6 * 60 * 60_000;
+let thinnedAt = 0;
 export const COOLDOWN_MS = 5 * 60_000;
 const WEIGHT_PER_MIN = Number(process.env.SCREENER_WEIGHT_PER_MIN ?? "900");
 const RETRY_AFTER_429_MS = Number(process.env.SCREENER_RETRY_MS ?? "60000");
@@ -271,6 +278,25 @@ async function fetchSeries(budget: Budget, coin: string, now: number, stored: Se
  */
 let latest: ScreenerRun | null | undefined;
 const seriesCache = new Map<string, Series>();
+/**
+ * At most this many coins' series in memory, the least recently used let go: each is a month of hourly bars and
+ * two years of daily ones, and every listed alt held at once was tens of megabytes on a 512 MB host. A coin let go
+ * is read back from the database (on the same private network) the next time it is wanted.
+ */
+const SERIES_KEPT = 150;
+function keepSeries(coin: string, s: Series): void {
+  seriesCache.delete(coin);
+  seriesCache.set(coin, s);
+  while (seriesCache.size > SERIES_KEPT) {
+    const oldest = seriesCache.keys().next().value;
+    if (oldest == null) break;
+    seriesCache.delete(oldest);
+  }
+}
+registerCache("screenerSeries", () => seriesCache.size);
+/** How many coins' series are in memory now: for the meter and tests. */
+export const seriesKept = (): number => seriesCache.size;
+export { SERIES_KEPT };
 
 const parseSeries = (s: string | null): ScreenerCandle[] => {
   try {
@@ -283,10 +309,13 @@ const parseSeries = (s: string | null): ScreenerCandle[] => {
 /** A coin's stored series; empty arrays when the coin was never fetched. */
 export async function storedSeries(coin: string): Promise<Series> {
   const hit = seriesCache.get(coin);
-  if (hit) return hit;
+  if (hit) {
+    keepSeries(coin, hit);
+    return hit;
+  }
   const [h, d] = await Promise.all([screenerStore.series(coin, "1h"), screenerStore.series(coin, "1d")]);
   const s: Series = { "1h": parseSeries(h), "1d": parseSeries(d) };
-  if (s["1h"].length || s["1d"].length) seriesCache.set(coin, s);
+  if (s["1h"].length || s["1d"].length) keepSeries(coin, s);
   return s;
 }
 
@@ -362,7 +391,7 @@ export async function saveScreenerSettings(patch: unknown): Promise<ScreenerSett
   const p = (patch && typeof patch === "object" ? patch : {}) as Record<string, unknown>;
   const next = readScreenerSettings({ ...before, ...p });
   for (const k of Object.keys(next) as (keyof ScreenerSettings)[]) {
-    if (k === "pinned" || k === "builderBooks") continue;
+    if (k === "pinned" || typeof next[k] === "boolean") continue;
     // readScreenerSettings fell back to the default: an invalid value given, so the old one stays.
     if (k in p && next[k] !== Number(p[k])) (next as any)[k] = before[k];
   }
@@ -385,7 +414,7 @@ export async function pinCoin(asked: string): Promise<{ coin: string; settings: 
   const now = Date.now();
   const { series } = await fetchSeries(new Budget(WEIGHT_PER_MIN), listed.coin, now, await storedSeries(listed.coin));
   if (series["1h"].length === 0) throw Object.assign(new Error("Hyperliquid sent no candles for it."), { status: 502 });
-  seriesCache.set(listed.coin, series);
+  keepSeries(listed.coin, series);
   await screenerStore.saveSeries(listed.coin, series["1h"], series["1d"]);
   const settings = { ...before, pinned: Array.from(new Set([...before.pinned, listed.coin])) };
   await screenerStore.saveSettings(settings);
@@ -546,7 +575,7 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
   const now = Date.now();
   const { series } = await fetchSeries(budget, c.coin, now, await storedSeries(c.coin));
   if (series["1h"].length === 0) throw Object.assign(new Error("Hyperliquid sent no candles for it."), { status: 502 });
-  seriesCache.set(c.coin, series);
+  keepSeries(c.coin, series);
   await screenerStore.saveSeries(c.coin, series["1h"], series["1d"]);
   // Measured to the run's hour, so it lines up with the BTC the run measured against.
   const alt = measuredSeries(series, to);
@@ -624,7 +653,7 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     const read = async (coin: string): Promise<Series> => {
       const { series, full } = await fetchSeries(budget, coin, now, await storedSeries(coin));
       if (full) fullReads++;
-      seriesCache.set(coin, series);
+      keepSeries(coin, series);
       await screenerStore.saveSeries(coin, series["1h"], series["1d"]);
       return series;
     };
@@ -695,7 +724,9 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     const flowPass = await readBinanceFlow(readable, (done, total) => (status.progress = { done, total }), marksNow).catch((err) => ({ status: { source: "none", account: null, outdated: false, coins: 0, failed: 0, error: String(err?.message ?? err) } as FlowStatus, byCoin: new Map() }));
     status.phase = "Liquidation map";
     status.progress = { done: 0, total: 0 };
-    const liqPass = await readLiqMap(readable, (done, total) => (status.progress = { done, total }), midsNow).catch((err) => ({ status: { accounts: 0, failed: 0, error: String(err?.message ?? err) } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>(), fineByCoin: new Map() }));
+    // Only when it is switched on (screener settings): it is the 800 largest accounts read every run.
+    const liqOff = { status: { accounts: 0, failed: 0, error: null, off: true } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>(), fineByCoin: new Map() };
+    const liqPass = !settings.liqMap ? liqOff : await readLiqMap(readable, (done, total) => (status.progress = { done, total }), midsNow).catch((err) => ({ status: { accounts: 0, failed: 0, error: String(err?.message ?? err) } as LiqStatus, byCoin: new Map(), topByCoin: new Map<string, TopAccounts>(), fineByCoin: new Map() }));
     // Kept per run for the Terminal's liquidation heatmap; a failure here never fails the run.
     if (liqPass.fineByCoin.size)
       await Promise.resolve()
@@ -738,6 +769,13 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     await Promise.resolve()
       .then(() => screenerStore.pruneLiqHistory(new Date(t0 - LIQ_KEEP_DAYS * DAY_MS).toISOString()))
       .catch(() => {});
+    if (t0 - thinnedAt > THIN_EVERY_MS) {
+      thinnedAt = t0;
+      await screenerStore
+        .thinSnapshots(new Date(t0 - HOURLY_SNAPSHOT_DAYS * DAY_MS).toISOString(), THIN_STEP_MS)
+        .then((n) => n && console.log(`[screener] thinned ${n} snapshots older than a week to one per 4h`))
+        .catch((err) => console.error(`[screener] thin: ${String(err?.message ?? err).slice(0, 160)}`));
+    }
     console.log(`[screener] ${flagged.length} coins in ${(tookMs / 1000).toFixed(1)}s, ${fullReads} full reads, ${errors} could not be read, ${ctxs.length} perps listed`);
     latest = { id, at, barsTo, tookMs, errors, universe: flagged.length, fullReads, breadth, btc: btcMove, flowStatus: flowPass.status, liqStatus: liqPass.status, spotStatus: spotPass.status, anomalies, settings, rows: flagged };
     notifyAll("screener");
