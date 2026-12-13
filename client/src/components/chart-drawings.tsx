@@ -25,6 +25,8 @@ import { DRAWINGS_EVENT } from "@/lib/chat-drawings";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
 import { setToolHost, useFavourites } from "@/lib/favorites";
 import { deleteTemplate, saveTemplate, useTemplates, type Template } from "@/lib/drawing-templates";
+import { FIB_BANDS, liveAlertsOf, liveFibs, sameBand, untilOf, useCreateRule, usePatchFib, useRules, useStopRule, type RuleView } from "@/lib/terminal-rules";
+import { useToast } from "@/hooks/use-toast";
 
 /**
  * His fib, as his TradingView "Bull Fib Area" / "Bear Fib Area" templates:
@@ -464,7 +466,7 @@ export function useChartDrawings(
 /** A drawn long or short handed to the order ticket ("set it up"). */
 export type DrawnPosition = { side: "long" | "short"; entry: number; stop: number; target: number };
 
-export function DrawingBar({ dm, onSetUp }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void }) {
+export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void; /** A Hyperliquid market: its Fibs can follow the high and alert, on the server. */ rulesCoin?: string }) {
   const [tool, setTool] = useState<DrawingKind | null>(null);
   const [magnet, setMagnet] = useState(true);
   const [hidden, setHidden] = useState(false);
@@ -540,7 +542,8 @@ export function DrawingBar({ dm, onSetUp }: { dm: DrawingManager | null; onSetUp
 
   return (
     <div className="flex w-8 flex-col items-center gap-0.5 py-1" data-testid="drawing-bar">
-      <DrawingSettings dm={dm} onSetUp={onSetUp} />
+      <DrawingSettings dm={dm} onSetUp={onSetUp} rulesCoin={rulesCoin} />
+      {rulesCoin && <FibRuleSync dm={dm} coin={rulesCoin} />}
       <button type="button" title="Cursor" className={btn(tool == null)} onClick={() => dm?.setTool(null)} data-testid="draw-cursor">
         <MousePointer2 className="h-4 w-4" />
       </button>
@@ -597,8 +600,9 @@ const KIND_NAME: Record<string, string> = { "fib-retracement": "Fib", "trend-lin
  * The selected drawing's panel, as TradingView's: its template (his Bull and Bear fibs, "auto" by the way it was
  * drawn, and any saved), save the drawing's style as a template, and for a fib whether its far levels fade.
  */
-function DrawingSettings({ dm, onSetUp }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void }) {
+function DrawingSettings({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void; rulesCoin?: string }) {
   const [id, setId] = useState<string | null>(null);
+  const rules = useFibActions(dm, rulesCoin);
   const [, bump] = useState(0);
   const templates = useTemplates();
   useEffect(() => {
@@ -680,6 +684,7 @@ function DrawingSettings({ dm, onSetUp }: { dm: DrawingManager | null; onSetUp?:
           <Trash2 className="h-3 w-3" />
         </button>
       )}
+      {fib && rules && <FibRuleControls acts={rules} id={d.id} bear={isBear(d)} />}
       {fib && (
         <label className="flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground" title="Levels far from price fade away; the whole fib shows while it is selected or under the mouse">
           <input type="checkbox" checked={base.edgelineFade !== false} onChange={(e) => ex.setStyle(d.id, { ...base, edgelineFade: e.target.checked })} data-testid="drawing-fib-fade" />
@@ -688,4 +693,174 @@ function DrawingSettings({ dm, onSetUp }: { dm: DrawingManager | null; onSetUp?:
       )}
     </div>
   );
+}
+
+/* ------------------------------ a Fib on the server ------------------------------ */
+
+const ptOf = (p: { time: unknown; price: unknown }) => ({ t: Math.round(Number(p.time) * 1000), p: Number(p.price) });
+const anchorKey = (a: { t: number; p: number }, b: { t: number; p: number }) => `${a.t}|${a.p}|${b.t}|${b.p}`;
+
+export type FibActions = NonNullable<ReturnType<typeof useFibActions>>;
+/**
+ * What a Fib drawing can ask of the server on a Hyperliquid market: follow the high (the low, drawn downward)
+ * until the first level he chose is touched, and tell him on Telegram when price first comes into a band of its
+ * levels. The first of either makes the server's copy of the drawing; null off such a market.
+ */
+export function useFibActions(dm: DrawingManager | null, coin: string | undefined) {
+  const q = useRules();
+  const create = useCreateRule();
+  const patch = usePatchFib();
+  const stop = useStopRule();
+  const { toast } = useToast();
+  if (!coin || !dm) return null;
+  const all = q.data?.rules;
+  const fibs = liveFibs(all, coin);
+  const ruleOf = (id: string) => fibs.find((r) => r.params?.drawingId === id) ?? null;
+  const alertsOf = (id: string): RuleView[] => {
+    const r = ruleOf(id);
+    return r ? liveAlertsOf(all, r.id) : [];
+  };
+  const anchors = (id: string) => {
+    const d = dm.drawings().find((x) => x.id === id) as any;
+    return d && d.points?.length >= 2 ? { a: ptOf(d.points[0]), b: ptOf(d.points[1]) } : null;
+  };
+  const fail = (err: any) => toast({ title: "Not armed", description: String(err?.message ?? err).slice(0, 200), variant: "destructive" });
+  return {
+    telegram: q.data?.telegram ?? true,
+    busy: create.isPending || patch.isPending || stop.isPending,
+    ruleOf,
+    alertsOf,
+    following: (id: string) => !!ruleOf(id)?.params?.follow,
+    follow(id: string, on: boolean) {
+      const r = ruleOf(id);
+      const until = untilOf(alertsOf(id).map((x) => x.params));
+      if (r) return patch.mutateAsync({ id: r.id, follow: on, until }).catch(fail);
+      const at = anchors(id);
+      if (at && on) create.mutateAsync({ kind: "fib", coin, drawingId: id, ...at, follow: true, until }).catch(fail);
+    },
+    toggleAlert(id: string, band: { from: number; to: number }) {
+      const r = ruleOf(id);
+      const have = alertsOf(id);
+      const hit = have.find((x) => sameBand(x, band));
+      if (hit) {
+        const rest = have.filter((x) => x !== hit).map((x) => x.params);
+        return stop
+          .mutateAsync(hit.id)
+          .then(() => r && patch.mutateAsync({ id: r.id, until: untilOf(rest) }))
+          .catch(fail);
+      }
+      const until = untilOf([...have.map((x) => x.params), band]);
+      if (r) return create.mutateAsync({ kind: "fib_alert", fibId: r.id, from: band.from, to: band.to }).then(() => patch.mutateAsync({ id: r.id, until })).catch(fail);
+      const at = anchors(id);
+      if (at) create.mutateAsync({ kind: "fib", coin, drawingId: id, ...at, follow: false, until, alerts: [{ from: band.from, to: band.to }] }).catch(fail);
+    },
+  };
+}
+
+/** In the Fib's panel: follow the high, and which levels tell him. */
+function FibRuleControls({ acts, id, bear }: { acts: FibActions; id: string; bear: boolean }) {
+  const alerts = acts.alertsOf(id);
+  const on = (b: { from: number; to: number }) => alerts.some((x) => sameBand(x, b));
+  return (
+    <>
+      <label className="flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground" title={`The ${bear ? "low" : "high"} end moves with each new ${bear ? "low" : "high"} until price touches ${untilOf(alerts.map((x) => x.params))}. Runs on the server.`}>
+        <input type="checkbox" checked={acts.following(id)} disabled={acts.busy} onChange={(e) => acts.follow(id, e.target.checked)} data-testid="drawing-fib-follow" />
+        follow the {bear ? "low" : "high"}
+      </label>
+      <select
+        value=""
+        disabled={acts.busy}
+        onChange={(e) => {
+          const b = FIB_BANDS.find((x) => x.name === e.target.value);
+          if (b) acts.toggleAlert(id, b);
+        }}
+        className="h-6 rounded border border-border bg-background px-1 text-[11px]"
+        aria-label="Alert on a level"
+        title={acts.telegram ? "Told once on Telegram, the first time price comes into it, wherever the fib has moved" : "Telegram is not set up on the server"}
+        data-testid="drawing-fib-alerts"
+      >
+        <option value="">{alerts.length ? `alerts ${alerts.length}` : "alert…"}</option>
+        {FIB_BANDS.map((b) => (
+          <option key={b.name} value={b.name}>
+            {on(b) ? "✓ " : ""}
+            {b.name}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
+/**
+ * The drawings and the server's Fibs kept as one: a Fib the server moved (a new high) is moved on the chart, and a
+ * Fib he dragged is sent to the server, which starts it afresh from there. A Fib deleted from the chart stops on
+ * the server, its alerts and pegs with it; an undo puts drawings back within the same moment, so only one still
+ * missing a second and a half later counts as deleted.
+ */
+function FibRuleSync({ dm, coin }: { dm: DrawingManager | null; coin: string }) {
+  const q = useRules();
+  const patch = usePatchFib();
+  const stop = useStopRule();
+  const seen = useRef(new Map<number, string>());
+  // Drawings this browser has had on this chart: only one deleted here stops its server rules. A device whose
+  // drawings have not arrived yet must not end what another device armed.
+  const had = useRef(new Set<string>());
+  const fibs = liveFibs(q.data?.rules, coin).filter((r) => r.params?.drawingId);
+  const fibsRef = useRef(fibs);
+  fibsRef.current = fibs;
+  const sig = fibs.map((r) => `${r.id}:${anchorKey(r.state.a, r.state.b)}`).join(",");
+  useEffect(() => {
+    if (!dm) return;
+    for (const r of fibs) {
+      // Noted as soon as the rules arrive, so a delete that is the next change still counts.
+      if (dm.drawings().some((x: any) => x.id === r.params.drawingId)) had.current.add(r.params.drawingId);
+      const key = anchorKey(r.state.a, r.state.b);
+      if (seen.current.get(r.id) === key) continue;
+      seen.current.set(r.id, key);
+      const d = dm.drawings().find((x) => x.id === r.params.drawingId) as any;
+      if (!d || d.points?.length < 2 || anchorKey(ptOf(d.points[0]), ptOf(d.points[1])) === key) continue;
+      dm.update({ ...d, points: [{ ...d.points[0], time: r.state.a.t / 1000, price: r.state.a.p }, { ...d.points[1], time: r.state.b.t / 1000, price: r.state.b.p }] });
+    }
+  }, [dm, sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!dm) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gone = new Map<number, ReturnType<typeof setTimeout>>();
+    const check = () => {
+      const have = dm.drawings() as any[];
+      for (const r of fibsRef.current) {
+        const d = have.find((x) => x.id === r.params.drawingId);
+        if (d) had.current.add(r.params.drawingId);
+        if (!d) {
+          if (!had.current.has(r.params.drawingId)) continue;
+          if (!gone.has(r.id))
+            gone.set(
+              r.id,
+              setTimeout(() => {
+                gone.delete(r.id);
+                if (!(dm.drawings() as any[]).some((x) => x.id === r.params.drawingId)) stop.mutate(r.id);
+              }, 1500),
+            );
+          continue;
+        }
+        if (d.points?.length < 2) continue;
+        const a = ptOf(d.points[0]);
+        const b = ptOf(d.points[1]);
+        const key = anchorKey(a, b);
+        if (seen.current.get(r.id) === key) continue;
+        seen.current.set(r.id, key);
+        patch.mutate({ id: r.id, a, b });
+      }
+    };
+    const off = dm.on("change", () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(check, 800);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+      gone.forEach((t) => clearTimeout(t));
+    };
+  }, [dm]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
 }

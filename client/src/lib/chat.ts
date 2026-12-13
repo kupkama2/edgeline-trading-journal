@@ -48,6 +48,8 @@ export interface ChatBubble {
   charts?: ChatChart[];
   /** Setups this answer ended with (suggest_setup): each can be put on the order ticket. Known for answers of this visit. */
   setups?: ChatSetup[];
+  /** Orders and rules this answer set up (propose_orders), for him to arm. Known for answers of this visit. */
+  proposals?: import("@shared/terminal-proposal").Proposal[];
   at: string;
   model?: string;
   usage?: { input: number; output: number; cached: number };
@@ -154,6 +156,7 @@ export const TOOL_LABEL: Record<string, string> = {
   coach_rules: "Reading the coaches' rules",
   suggest_setup: "Drawing its version on the chart",
   draw_on_chart: "Drawing on your chart",
+  propose_orders: "Setting up the orders for you to arm",
   web_search: "Searching the web",
   trading_brain_search: "Searching the trading brain",
   trading_brain_read: "Reading the trading brain",
