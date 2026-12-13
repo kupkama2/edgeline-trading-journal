@@ -148,3 +148,13 @@ export const TOOL_LABEL: Record<string, string> = {
   trading_brain_search: "Searching the trading brain",
   trading_brain_read: "Reading the trading brain",
 };
+
+/** The candles of a chart the model drew: read as its own tools read them, so BTC is there too. */
+export function useChatCandles(coin: string, tf: Timeframe) {
+  return useQuery<{ price: { t: number; o: number; h: number; l: number; c: number; v: number }[] }>({
+    queryKey: ["/api/chat/candles", coin, tf],
+    queryFn: async () => (await apiRequest("GET", `/api/chat/candles?coin=${encodeURIComponent(coin)}&tf=${tf}`)).json(),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
