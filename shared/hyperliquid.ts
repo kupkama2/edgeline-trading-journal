@@ -788,6 +788,17 @@ export function exitTriggersFor(orders: HlOpenOrder[], coin: string, long: boole
   return orders.filter((o) => o.coin === coin && o.side === (long ? "A" : "B") && o.isTrigger && o.reduceOnly && (want === "sl" ? /stop/i.test(o.orderType) : /take profit/i.test(o.orderType)));
 }
 
+/**
+ * A position's take-profits split in two: the master, which takes whatever is left (a whole-position order, or
+ * one at least the position's size), and the partials, each a part of it. A partial that fills shrinks the
+ * position; the master still closes the rest, since a reduce-only order never takes more than is there.
+ */
+export function splitTakeProfits(orders: HlOpenOrder[], coin: string, long: boolean, positionSize: number): { master: HlOpenOrder[]; partials: HlOpenOrder[] } {
+  const tps = exitTriggersFor(orders, coin, long, "tp");
+  const isMaster = (o: HlOpenOrder) => o.isPositionTpsl || !(o.sz > 0) || o.sz >= positionSize * (1 - 1e-6);
+  return { master: tps.filter(isMaster), partials: tps.filter((o) => !isMaster(o)).sort((a, b) => ((a.triggerPx ?? 0) - (b.triggerPx ?? 0)) * (long ? 1 : -1)) };
+}
+
 export function parseFrontendOpenOrders(json: unknown): HlOpenOrder[] {
   if (!Array.isArray(json)) return [];
   const out: HlOpenOrder[] = [];

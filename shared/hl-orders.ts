@@ -112,6 +112,15 @@ export function hlPlanOrders(asset: number, long: boolean, s: Pick<HlSized, "ent
 /** A stop or a target for a position that is already on: the venue ties it to the position's size ("positionTpsl"). */
 export const hlExitOrder = (asset: number, long: boolean, px: number, size: number, tpsl: "tp" | "sl"): HlOrderWire => trigger(asset, !long, px, size, tpsl);
 
+/**
+ * Part (or all) of a position closed now: a reduce-only limit that takes the book at once or not at all ("Ioc"),
+ * priced past the mid by the slippage it may take, as the venue's own SDK closes at market.
+ */
+export function hlCloseOrder(asset: number, long: boolean, size: number, mid: number, szDecimals: number, slippage = 0.05): HlOrderWire {
+  const px = hlPrice(long ? mid * (1 - slippage) : mid * (1 + slippage), szDecimals);
+  return { a: asset, b: !long, p: hlWire(px), s: hlWire(size), r: true, t: { limit: { tif: "Ioc" } } };
+}
+
 export const hlOrderAction = (orders: HlOrderWire[], grouping: "na" | "normalTpsl" | "positionTpsl") => ({ type: "order" as const, orders, grouping });
 export const hlCancelAction = (cancels: { asset: number; oid: number }[]) => ({ type: "cancel" as const, cancels: cancels.map((c) => ({ a: c.asset, o: c.oid })) });
 /** An order replaced in place: same id slot at the venue, new price or size. */

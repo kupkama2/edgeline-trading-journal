@@ -16,14 +16,14 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
-import { hlCancelAction, hlExitOrder, hlLeverageAction, hlModifyAction, hlOrderAction, hlPlanOrders, hlPrice, hlStatusWord, sizeHlPlan, type HlOrderWire, type HlSized } from "@shared/hl-orders";
-import { exitTriggersFor, hlPendingKey, type HlOpenOrder } from "@shared/hyperliquid";
+import { HL_MIN_NOTIONAL, hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlModifyAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, sizeHlPlan, type HlOrderWire, type HlSized } from "@shared/hl-orders";
+import { exitTriggersFor, hlPendingKey, splitTakeProfits, type HlOpenOrder } from "@shared/hyperliquid";
 import { parsePricePair } from "@shared/price-pair";
 import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
 import { trackUser } from "./tracker";
-import { fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
+import { fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
 import { HlNoAnswerError, hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
 import { hlAddressOf } from "./hl-sign";
 
@@ -499,7 +499,9 @@ export function registerTerminalHlRoutes(app: Express): void {
         const px = hlPrice(price, m.szDecimals);
         const size = Math.abs(pos.szi);
         const want = kind === "stop" ? "sl" : "tp";
-        const have = exitTriggersFor(await openOrdersFor(a.wallet, m.coin), m.coin, long, want);
+        const book = await openOrdersFor(a.wallet, m.coin);
+        // A target moves the master only: the partials keep their own prices.
+        const have = want === "sl" ? exitTriggersFor(book, m.coin, long, "sl") : splitTakeProfits(book, m.coin, long, size).master;
         // Every stop (or every target) the position has moves, each keeping its own size: none is left at the old price.
         const action = have.length
           ? hlModifyAction(have.map((o) => ({ oid: o.oid, order: hlExitOrder(m.asset, long, px, o.sz || size, want) })))
@@ -516,4 +518,128 @@ export function registerTerminalHlRoutes(app: Express): void {
       res.json({ ok: true, ...out });
     }),
   );
+
+  /** An open trade's position on the venue, its book and the mid: what a partial close or a partial TP works from. */
+  const onVenue = async (req: Request, tradeId: number) => {
+    const s = store(req);
+    const t = await s.getTrade(tradeId);
+    if (!t || !t.account) throw httpError(404, "No such trade.");
+    if (t.status !== "open") throw httpError(400, "That trade is not on.");
+    const long = t.direction === "long";
+    const a = await arm(s, t.account);
+    const m = await hlMarket(coinOf(t));
+    const dex = m.coin.includes(":") ? m.coin.slice(0, m.coin.indexOf(":")) : null;
+    const pos = (await fetchClearinghouseState(a.wallet, dex)).find((p) => p.coin === m.coin);
+    if (!pos || pos.szi === 0 || pos.szi > 0 !== long) throw httpError(400, `Hyperliquid holds no ${t.direction} ${m.coin} position.`);
+    const mid = (await fetchAllMids(dex ?? undefined))[m.coin];
+    return { s, t, a, m, long, size: Math.abs(pos.szi), dex, mid: Number.isFinite(mid) ? mid : null };
+  };
+  const pctBody = z.number().positive().max(100);
+  const statusesOf = (res2: any, want: number) => {
+    const statuses: unknown[] = Array.isArray(res2?.data?.statuses) ? res2.data.statuses : [];
+    if (statuses.length < want) throw httpError(502, "Hyperliquid answered without saying what it did. Look at the venue.");
+    const bad = statuses.map(hlStatusWord).find((w) => !w.ok);
+    if (bad) throw httpError(400, `Hyperliquid refused: ${bad.text}`);
+    return statuses.map(hlStatusWord);
+  };
+  const logChange = (s: DatabaseStorage, t: { account: string | null; id: number; direction: string; entryPrice: number }, coin: string, kind: string, from: number | null, to: number) =>
+    s.logTerminal({ at: new Date().toISOString(), account: t.account!, action: "trade-changed", tradeId: t.id, request: JSON.stringify({ coin, side: t.direction, entry: t.entryPrice, kind, from, to }), response: null, ok: true }).catch(() => {});
+
+  /** The take-profits of the open position on a coin: the master (takes the rest) and each partial, with its share of the size now. */
+  app.get(
+    "/api/terminal/hl/exits",
+    wrap(async (req, res) => {
+      const { account, coin } = z.object({ account: z.string().min(1), coin: z.string().min(1) }).parse(req.query);
+      const acct = (await store(req).listAccountSettings()).find((x) => x.name === account);
+      if (!acct?.wallet) throw httpError(404, `No Hyperliquid wallet called ${account}.`);
+      const m = await hlMarket(coin);
+      const dex = m.coin.includes(":") ? m.coin.slice(0, m.coin.indexOf(":")) : null;
+      const pos = (await fetchClearinghouseState(acct.wallet, dex)).find((p) => p.coin === m.coin);
+      if (!pos || pos.szi === 0) return res.json({ size: 0, master: null, partials: [] });
+      const long = pos.szi > 0;
+      const size = Math.abs(pos.szi);
+      const { master, partials } = splitTakeProfits(await openOrdersFor(acct.wallet, m.coin), m.coin, long, size);
+      res.json({
+        long,
+        size,
+        master: master[0]?.triggerPx ?? null,
+        partials: partials.map((o) => ({ oid: o.oid, price: o.triggerPx, size: o.sz, pct: Math.round((o.sz / size) * 1000) / 10 })),
+      });
+    }),
+  );
+
+  /** Part of the position (or all of it) closed now, at market. */
+  app.post(
+    "/api/terminal/hl/close",
+    wrap(async (req, res) => {
+      const { tradeId, pct } = tradeBody.extend({ pct: pctBody }).parse(req.body);
+      const out = await locked(req, async () => {
+        const v = await onVenue(req, tradeId);
+        if (v.mid == null) throw httpError(502, "Hyperliquid gave no price for it: nothing was sent.");
+        const sz = pct >= 100 ? v.size : hlSize((v.size * pct) / 100, v.m.szDecimals);
+        if (!(sz > 0)) throw httpError(400, "That is less than one step of size.");
+        if (sz < v.size && sz * v.mid < HL_MIN_NOTIONAL) throw httpError(400, `That part is under the ${HL_MIN_NOTIONAL} dollar minimum.`);
+        const action = hlOrderAction([hlCloseOrder(v.m.asset, v.long, sz, v.mid, v.m.szDecimals)], "na");
+        const res2 = await logged(v.s, v.a.acct.name, "hl-close", v.t.id, action, () => hlExchange(v.a.key, action));
+        const [w] = statusesOf(res2, 1);
+        if (!/filled/.test(w.text)) throw httpError(400, `Hyperliquid did not fill it: ${w.text}.`);
+        const px = Number(w.text.replace(/^filled at /, ""));
+        await logChange(v.s, v.t, v.m.coin, `closed ${pct >= 100 ? 100 : Math.round(pct)}%`, null, Number.isFinite(px) ? px : v.mid);
+        return { size: sz, price: Number.isFinite(px) ? px : null };
+      });
+      await readBack(req);
+      res.json({ ok: true, ...out });
+    }),
+  );
+
+  /** A partial take-profit: a share of the size now at a price. With an id, that partial changed (price, share or both). */
+  app.post(
+    "/api/terminal/hl/tp",
+    wrap(async (req, res) => {
+      const { tradeId, price, pct, oid } = tradeBody.extend({ price: z.number().positive(), pct: z.number().positive().max(99), oid: z.number().int().positive().optional() }).parse(req.body);
+      const out = await locked(req, async () => {
+        const v = await onVenue(req, tradeId);
+        const px = hlPrice(price, v.m.szDecimals);
+        if (v.mid != null && (v.long ? px <= v.mid : px >= v.mid)) throw httpError(400, "Price is already past that: close at market instead.");
+        const sz = hlSize((v.size * pct) / 100, v.m.szDecimals);
+        if (!(sz > 0)) throw httpError(400, "That is less than one step of size.");
+        if (sz * px < HL_MIN_NOTIONAL) throw httpError(400, `That part is under the ${HL_MIN_NOTIONAL} dollar minimum.`);
+        const order = hlExitOrder(v.m.asset, v.long, px, sz, "tp");
+        let was: number | null = null;
+        let action: unknown;
+        if (oid != null) {
+          const it = splitTakeProfits(await openOrdersFor(v.a.wallet, v.m.coin), v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
+          if (!it) throw httpError(404, "That take-profit is no longer on the book.");
+          was = it.triggerPx;
+          action = hlModifyAction([{ oid, order }]);
+        } else action = hlOrderAction([order], "na");
+        const res2 = await logged(v.s, v.a.acct.name, oid != null ? "hl-modify" : "hl-exit-order", v.t.id, action, () => hlExchange(v.a.key, action as any));
+        statusesOf(res2, 1);
+        await logChange(v.s, v.t, v.m.coin, `tp ${Math.round(pct)}%`, was, px);
+        return { price: px, size: sz };
+      });
+      await readBack(req);
+      res.json({ ok: true, ...out });
+    }),
+  );
+
+  /** A partial take-profit taken off; the master and the rest stay. */
+  app.post(
+    "/api/terminal/hl/tp-cancel",
+    wrap(async (req, res) => {
+      const { tradeId, oid } = tradeBody.extend({ oid: z.number().int().positive() }).parse(req.body);
+      await locked(req, async () => {
+        const v = await onVenue(req, tradeId);
+        const it = splitTakeProfits(await openOrdersFor(v.a.wallet, v.m.coin), v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
+        if (!it) throw httpError(404, "That take-profit is no longer on the book.");
+        const action = hlCancelAction([{ asset: v.m.asset, oid }]);
+        const res2 = await logged(v.s, v.a.acct.name, "hl-cancel", v.t.id, action, () => hlExchange(v.a.key, action));
+        statusesOf(res2, 1);
+        await logChange(v.s, v.t, v.m.coin, `tp ${Math.round((it.sz / v.size) * 100)}% removed`, it.triggerPx, it.triggerPx ?? 0);
+      });
+      await readBack(req);
+      res.json({ ok: true });
+    }),
+  );
+
 }
