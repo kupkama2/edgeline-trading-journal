@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { Check, ChevronRight } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Check, ChevronRight } from "lucide-react";
 import { SEEN_EVENT, followedSeen, markFollowedSeen } from "@/components/followed-chip";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -67,8 +67,8 @@ function StandingBar({ t }: { t: OpenLine }) {
   if (!bar) return <span className="block text-[11px] text-muted-foreground">{t.toStopR == null ? "no stop set" : t.toTargetR == null ? "no target set" : "no live price"}</span>;
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   return (
-    <span className="block" aria-hidden>
-      <span className="relative block h-2 rounded-full bg-secondary">
+    <span className="block" aria-hidden title="stop · entry · target">
+      <span className="relative block h-1.5 rounded-full bg-secondary">
         {bar.entry != null && <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />}
         {/* How far it went since the entry: a faint band from the worst to the best, a thin tick at each end. */}
         {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
@@ -77,15 +77,6 @@ function StandingBar({ t }: { t: OpenLine }) {
         {bar.entry != null && <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />}
         <span className={`absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm ${(t.openR ?? 0) >= 0 ? "bg-gain" : "bg-loss"}`} style={{ left: pct(bar.price) }} />
         <span className="absolute -top-1 right-0 h-4 w-0.5 bg-gain" />
-      </span>
-      <span className="relative mt-1 block h-4 text-[11px] text-muted-foreground">
-        <span className="absolute left-0">stop</span>
-        {bar.entry != null && bar.entry > 0.12 && bar.entry < 0.85 && (
-          <span className="absolute -translate-x-1/2" style={{ left: pct(bar.entry) }}>
-            entry
-          </span>
-        )}
-        <span className="absolute right-0">target</span>
       </span>
     </span>
   );
@@ -96,8 +87,8 @@ function WaitingBar({ bar }: { bar: ReturnType<typeof waitingStanding>["bar"] })
   if (!bar) return <span className="block text-[11px] text-muted-foreground">no stop or target set</span>;
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   return (
-    <span className="block" aria-hidden>
-      <span className="relative block h-2 rounded-full bg-secondary">
+    <span className="block" aria-hidden title="stop · entry · target">
+      <span className="relative block h-1.5 rounded-full bg-secondary">
         <span className="absolute left-0 top-0 h-2 rounded-l-full bg-loss/40" style={{ width: pct(bar.entry) }} />
         {/* How far price went since the order was placed: a faint band, a thin tick each way. */}
         {bar.worst != null && bar.best != null && bar.best > bar.worst && <span className="absolute top-0 h-2 bg-foreground/10" style={{ left: pct(bar.worst), width: `${((bar.best - bar.worst) * 100).toFixed(1)}%` }} />}
@@ -106,15 +97,6 @@ function WaitingBar({ bar }: { bar: ReturnType<typeof waitingStanding>["bar"] })
         <span className="absolute -top-1 h-4 w-0.5 bg-muted-foreground" style={{ left: pct(bar.entry) }} />
         {bar.price != null && <span className="absolute -top-1 h-4 w-2 -translate-x-1/2 rounded-sm bg-foreground/80" style={{ left: pct(bar.price) }} />}
         <span className="absolute -top-1 right-0 h-4 w-0.5 bg-gain" />
-      </span>
-      <span className="relative mt-1 block h-4 text-[11px] text-muted-foreground">
-        <span className="absolute left-0">stop</span>
-        {bar.entry > 0.12 && bar.entry < 0.85 && (
-          <span className="absolute -translate-x-1/2" style={{ left: pct(bar.entry) }}>
-            entry
-          </span>
-        )}
-        <span className="absolute right-0">target</span>
       </span>
     </span>
   );
@@ -411,7 +393,11 @@ export default function TodayPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [rows, selected, navigate]);
-  const rowCls = (id: number) => `w-full rounded-md border text-left transition-colors ${id === selected ? "border-sky-500/60 bg-sky-500/10" : "border-border/60 hover:border-border"}`;
+  /* In profit reads green at a glance, a loser faintly red; the picked one keeps its blue edge. */
+  const rowCls = (id: number, r?: number | null) =>
+    `w-full rounded-md border text-left transition-colors ${id === selected ? "border-sky-500/60" : r != null && r > 0 ? "border-gain/30 hover:border-gain/60" : r != null && r < 0 ? "border-loss/20 hover:border-loss/40" : "border-border/60 hover:border-border"} ${r != null && r > 0 ? "bg-gain/10" : r != null && r < 0 ? "bg-loss/5" : id === selected ? "bg-sky-500/10" : ""}`;
+  /** The side as an arrow: up for a long, down for a short. */
+  const Side = ({ d }: { d: string }) => (d === "short" ? <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" aria-label="short" /> : <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" aria-label="long" />);
 
   return (
     <div className="space-y-4" data-testid="page-today">
@@ -423,7 +409,7 @@ export default function TodayPage() {
       {/* ---------------------------- open trades ---------------------------- */}
       <Card className="space-y-2.5 border-card-border bg-card p-4" data-testid="today-open">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <H2>Open trades and risk</H2>
+          <H2>Open trades</H2>
           {b && b.open.length > 0 && (
             <span className="font-mono text-xs">
               open <span className={tone(b.openR)}>{b.openR == null ? "no live price" : fmtR(b.openR, 1)}</span>
@@ -445,29 +431,24 @@ export default function TodayPage() {
           </p>
         )}
         {b && b.open.length > 0 && (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {b.open.map((t) => (
               <div key={t.id}>
-              <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id)} data-testid={`today-open-${t.id}`}>
-                <span className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_4.5rem] items-center gap-3 px-3 py-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5rem_6.5rem]">
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm">
-                      <span className="font-semibold">{t.symbol}</span> <span className="text-muted-foreground">{t.direction}</span>
-                    </span>
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {t.entryType ?? "entry type not set"}
-                      {t.crossed && <span className="ml-1.5 font-semibold uppercase text-amber-500">through its {t.crossed}</span>}
-                    </span>
+              <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id, t.openR)} data-testid={`today-open-${t.id}`}>
+                <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
+                  <span className="flex min-w-0 items-center gap-1.5 text-sm">
+                    <Side d={t.direction} />
+                    <span className="truncate font-semibold">{t.symbol}</span>
+                    {t.crossed && <span className="text-[11px] font-semibold uppercase text-amber-500" title={`through its ${t.crossed}`}>!</span>}
                   </span>
                   <StandingBar t={t} />
-                  <span className="text-right">
-                    <span className={`block font-mono text-base font-semibold ${tone(t.openR)}`}>{t.openR == null ? "—" : fmtR(t.openR, 1)}</span>
-                    {t.openUsd != null && <span className={`block font-mono text-[11px] ${tone(t.openUsd)}`}>{fmtMoney(t.openUsd)}</span>}
-                    <span className="block text-[11px] text-muted-foreground">{t.toStopR == null ? "open" : `${fmtR(t.toStopR, 1).replace("+", "")} to stop`}</span>
+                  <span className="whitespace-nowrap text-right font-mono" title={t.toStopR == null ? undefined : `${fmtR(t.toStopR, 1).replace("+", "")} to stop`}>
+                    <span className={`text-sm font-semibold ${tone(t.openR)}`}>{t.openR == null ? "—" : fmtR(t.openR, 1)}</span>
+                    {t.openUsd != null && <span className={`ml-1.5 text-[11px] ${tone(t.openUsd)}`}>{fmtMoney(t.openUsd)}</span>}
                   </span>
-                  <span className="hidden text-right sm:block">
-                    <span className="block font-mono text-xs">{Math.round(t.leftPct)}% on</span>
-                    <span className={`block text-[11px] ${t.bookedR ? tone(t.bookedR) : "text-muted-foreground"}`}>{t.bookedR == null ? "booked, risk unknown" : t.bookedR === 0 ? "nothing booked" : `booked ${fmtR(t.bookedR, 1)} ${t.bookedUsd ? fmtMoney(t.bookedUsd) : ""}`}</span>
+                  <span className="hidden whitespace-nowrap text-right font-mono text-[11px] sm:block" title={t.bookedR == null ? "booked, risk unknown" : t.bookedR ? `booked ${fmtR(t.bookedR, 1)}` : "nothing booked"}>
+                    <span className="text-muted-foreground">{Math.round(t.leftPct)}%</span>
+                    {t.bookedUsd ? <span className={`ml-1.5 ${tone(t.bookedUsd)}`}>{fmtMoney(t.bookedUsd)}</span> : null}
                   </span>
                 </span>
               </button>
@@ -480,7 +461,7 @@ export default function TodayPage() {
         {b && b.waiting.trades > 0 && (
           <div className="space-y-1 pt-1" data-testid="today-waiting">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Waiting for a fill · {b.waiting.trades}</span>
+              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Waiting · {b.waiting.trades}</span>
               <span className="font-mono text-xs">
                 +<span className="text-amber-500">{risk(b.waiting.r)}</span> {b.waiting.dollars > 0 && <span className="text-muted-foreground">({usd(b.waiting.dollars)})</span>} if all fill
                 {b.waiting.unpriced > 0 && <span className="text-amber-500"> · {b.waiting.unpriced} with no stop</span>}
@@ -493,21 +474,17 @@ export default function TodayPage() {
               .map(({ t, w, r }) => (
                 <div key={t.id}>
                 <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>
-                  <span className="grid grid-cols-[minmax(0,9rem)_minmax(0,1fr)_4.5rem] items-center gap-3 px-3 py-2.5 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_5rem_6.5rem]">
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm">
-                        <span className="font-semibold">{t.symbol}</span> <span className="text-muted-foreground">{t.direction}</span>
-                      </span>
-                      <span className="block truncate font-mono text-[11px] text-muted-foreground">at {t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}</span>
+                  <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
+                    <span className="flex min-w-0 items-center gap-1.5 text-sm" title={`at ${t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}`}>
+                      <Side d={t.direction} />
+                      <span className="truncate font-semibold">{t.symbol}</span>
                     </span>
                     <WaitingBar bar={w.bar} />
-                    <span className="text-right">
-                      <span className="block font-mono text-base font-semibold">{w.away == null ? "—" : `${(w.away * 100).toFixed(w.away < 0.01 ? 2 : 1)}%`}</span>
-                      <span className="block text-[11px] text-muted-foreground">{w.away == null ? "no live price" : "to entry"}</span>
+                    <span className="whitespace-nowrap text-right font-mono text-sm" title="to entry">
+                      {w.away == null ? "—" : `${(w.away * 100).toFixed(w.away < 0.01 ? 2 : 1)}%`}
                     </span>
-                    <span className="hidden text-right sm:block">
-                      <span className={`block font-mono text-xs ${r ? "" : "text-amber-500"}`}>{r ? usd(r) : "no stop"}</span>
-                      <span className="block text-[11px] text-muted-foreground">{r ? "at risk if filled" : "risk unknown"}</span>
+                    <span className={`hidden whitespace-nowrap text-right font-mono text-[11px] sm:block ${r ? "text-muted-foreground" : "text-amber-500"}`} title={r ? "at risk if filled" : "risk unknown"}>
+                      {r ? usd(r) : "no stop"}
                     </span>
                   </span>
                 </button>
