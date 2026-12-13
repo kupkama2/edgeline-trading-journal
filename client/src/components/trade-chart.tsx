@@ -1237,7 +1237,7 @@ export function Candles({
   vwapFrom = "day",
   candleStyle = "normal",
   indicatorsMenu,
-  onAlertAt,
+  alerts,
   snapRef,
   flow,
 }: {
@@ -1323,8 +1323,8 @@ export function Candles({
   candleStyle?: CandleStyle;
   /** The right-click menu's "Hide indicators": whether they are hidden, and the switch. */
   indicatorsMenu?: { hidden: boolean; toggle: () => void };
-  /** The right-click menu's "Alert at": a price to be told about. Offered only where this is given. */
-  onAlertAt?: (price: number) => void;
+  /** Price alerts from the right-click menu: "Add alert" asks what it is for, "Remove alert" on an alert's line. Offered only where this is given. */
+  alerts?: { add: (price: number, text: string) => Promise<void>; remove: (price: number) => void };
   /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
   snapRef?: { current: null | (() => { canvas: HTMLCanvasElement | null; drawings: { kind: string; points: { time: number; price: number }[]; text?: string }[]; from: number | null; to: number | null }) };
   /**
@@ -2824,7 +2824,9 @@ export function Candles({
   };
   const setFreeScale = (_: null) => requestAnimationFrame(readFree);
   /* The right-click menu, and what it switches. */
-  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null } | null>(null);
+  /* A new alert being written: where, at what price, and the words. */
+  const [alertDraft, setAlertDraft] = useState<{ x: number; y: number; price: number; text: string; busy: boolean } | null>(null);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -3130,7 +3132,19 @@ export function Candles({
           const r = host.getBoundingClientRect();
           const price = a.series.coordinateToPrice(e.clientY - r.top);
           e.preventDefault();
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null });
+          // Right-clicked on an alert's line: the menu offers to remove it.
+          let alert: number | null = null;
+          let ad = 7;
+          for (const l of contextRef.current ?? []) {
+            if (l.src !== "alert") continue;
+            const c = a.series.priceToCoordinate(l.price);
+            if (c != null && Math.abs(c - (e.clientY - r.top)) < ad) {
+              ad = Math.abs(c - (e.clientY - r.top));
+              alert = l.price;
+            }
+          }
+          setAlertDraft(null);
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert });
         }}
       />
       {menu && (
@@ -3143,7 +3157,8 @@ export function Candles({
           {(
             [
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
-              menu.price != null && onAlertAt && ["alert", `Alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => onAlertAt(Number(menu.price!.toFixed(digitsFor(menu.price!))))],
+              menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
+              menu.price != null && alerts && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
               drawings && ["drawings", drawingsShown ? "Hide drawings" : "Show drawings", () => drawings.setDrawingsVisible(!drawingsShown)],
               indicatorsMenu && ["indicators", indicatorsMenu.hidden ? "Show indicators" : "Hide indicators", indicatorsMenu.toggle],
               ["reset", "Reset view", resetView],
@@ -3163,6 +3178,41 @@ export function Candles({
             </button>
           ))}
         </div>
+      )}
+      {alertDraft && alerts && (
+        <form
+          className="absolute z-30 flex w-[260px] items-center gap-1.5 rounded-md border border-border bg-popover p-1.5 shadow-lg"
+          style={{ left: Math.max(0, Math.min(alertDraft.x, (hostRef.current?.clientWidth ?? 9999) - 266)), top: Math.max(0, Math.min(alertDraft.y, (hostRef.current?.clientHeight ?? 9999) - 44)) }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (alertDraft.busy) return;
+            setAlertDraft({ ...alertDraft, busy: true });
+            alerts.add(alertDraft.price, alertDraft.text.trim()).then(
+              () => setAlertDraft(null),
+              () => setAlertDraft((d) => (d ? { ...d, busy: false } : d)),
+            );
+          }}
+          data-testid="chart-alert-draft"
+        >
+          <span className="shrink-0 font-mono text-[12px]">{alertDraft.price}</span>
+          <input
+            autoFocus
+            value={alertDraft.text}
+            onChange={(e) => setAlertDraft({ ...alertDraft, text: e.target.value })}
+            onKeyDown={(e) => e.key === "Escape" && setAlertDraft(null)}
+            onBlur={(e) => {
+              if (!e.currentTarget.form?.contains(e.relatedTarget as Node | null) && !alertDraft.text.trim() && !alertDraft.busy) setAlertDraft(null);
+            }}
+            placeholder="what is it for"
+            maxLength={300}
+            className="min-w-0 flex-1 rounded border border-border/60 bg-background px-2 py-1 text-[12px] outline-none focus:border-primary"
+            data-testid="chart-alert-text"
+          />
+          <button type="submit" disabled={alertDraft.busy} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
+            Set
+          </button>
+        </form>
       )}
       {scaleBox && (
         <button
