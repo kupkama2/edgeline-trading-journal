@@ -11,6 +11,7 @@ import type { Level, LevelField } from "@/components/chart-levels";
 import { useAllTrades } from "@/lib/data";
 import { useHlAct, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
+import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 
 const n = (s: string): number | null => {
   const v = Number(s);
@@ -143,7 +144,6 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
         No account names a Hyperliquid wallet. Add the wallet to an account in Settings to trade from here.
       </div>
     );
-  if (!acct.canTrade) return <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />;
 
   return (
     <div className="grid content-start gap-px" data-testid="hl-desk">
@@ -206,7 +206,7 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
           )}
           {p?.problems.length ? <p className="text-[12px] text-amber-500" data-testid="hl-problems">{p.problems.join(" · ")}</p> : null}
           {preview.isError && plan && <p className="text-[12px] text-amber-500">{said(preview.error)}</p>}
-          <button
+          {acct.canTrade && <button
             type="button"
             disabled={!p || p.problems.length > 0 || busy || preview.isFetching}
             onClick={() => {
@@ -219,12 +219,68 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
             data-testid="hl-send"
           >
             {send.isPending ? "Sending…" : sure && p ? `Confirm: ${long ? "buy" : "sell"} ${p.size} ${coin} at ${p.entry}, risk ${money(p.loss)}` : "Send to Hyperliquid"}
-          </button>
+          </button>}
+          <OwnitSend coin={coin} long={long} plan={plan} />
         </div>
       )}
+      {!acct.canTrade && <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />}
     </div>
   );
 });
+
+const OWNIT_RISK_KEY = "edgeline.terminal.ownit-risk.v1";
+/**
+ * The same plan to Ownit, at its own risk, through the add-on. Shown only where the add-on is on the page; the
+ * second click says whether Ownit's own button will be pressed too (the add-on's setting) or the form only filled.
+ */
+function OwnitSend({ coin, long, plan }: { coin: string; long: boolean; plan: HlPlanIn | null }) {
+  const { toast } = useToast();
+  const bridge = useOwnitBridge();
+  const [risk, setRisk] = useState(() => localStorage.getItem(OWNIT_RISK_KEY) ?? "700");
+  const r = n(risk);
+  const mine = useMemo(() => (plan && r != null ? { ...plan, risk: r } : null), [plan, r]);
+  const preview = useHlPreview(bridge ? mine : null);
+  const p = mine ? preview.data ?? null : null;
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setSure(false), [mine]);
+  if (!bridge) return null;
+  const blocked = !p || p.problems.filter((x) => !/cap/.test(x)).length > 0 || p.target == null;
+  return (
+    <div className="space-y-2 border-t border-border/40 pt-2" data-testid="ownit-send">
+      <Row label="Ownit $">
+        <input
+          value={risk}
+          onChange={(e) => {
+            setRisk(e.target.value);
+            localStorage.setItem(OWNIT_RISK_KEY, e.target.value);
+          }}
+          inputMode="decimal"
+          className={field}
+          data-testid="ownit-risk"
+        />
+      </Row>
+      {p && p.target == null && <p className="text-[12px] text-amber-500">Ownit needs a target.</p>}
+      <button
+        type="button"
+        disabled={blocked || busy || preview.isFetching}
+        onClick={() => {
+          if (!p || p.target == null) return;
+          if (!sure) return setSure(true);
+          setSure(false);
+          setBusy(true);
+          void sendOwnitTicket({ symbol: coin, isLong: long, entry: String(p.entry), tp: String(p.target), sl: String(p.stop), size: String(p.size) })
+            .then((res) => toast({ title: res.ok ? (res.submitted ? "Ownit: order placed" : "Ownit: form filled") : "Ownit: not done", description: res.text, variant: res.ok ? undefined : "destructive" }))
+            .finally(() => setBusy(false));
+        }}
+        className={`w-full rounded px-3 py-1.5 text-[13px] font-semibold transition-colors disabled:opacity-40 ${sure ? "bg-amber-600 text-white hover:bg-amber-500" : "bg-secondary hover:bg-secondary/70"}`}
+        data-testid="ownit-go"
+      >
+        {busy ? "Working on Ownit…" : sure && p ? `Confirm: ${bridge.submit ? "place" : "fill"} ${long ? "long" : "short"} ${p.size} ${coin} on Ownit, risk ${money(p.loss)}` : bridge.submit ? "Send to Ownit" : "Fill on Ownit"}
+      </button>
+    </div>
+  );
+}
 
 /** One waiting or running trade: its prices to move, and for a waiting one pause, put back and cancel. */
 function Manage({
