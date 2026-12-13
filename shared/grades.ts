@@ -22,7 +22,7 @@
  * Neither is a promise: you cannot go back and collect them. They are a price
  * tag on a habit, which is the only thing that makes a habit worth changing.
  */
-import type { Trade, TradeWithTags } from "./schema";
+import type { Trade } from "./schema";
 import { closedTrades, computeMetrics } from "./metrics";
 
 export type Axis = "entry" | "stop" | "exit";
@@ -377,10 +377,4 @@ export function overrideReport(trades: Trade[]): OverrideReport {
   }
 
   return { count: overrides.length, judged: judged.length, ahead, netR, avgR, verdict };
-}
-
-/** Grades carried by a set of trades, for a compact "you graded 12 of 30" line. */
-export function gradedCoverage(trades: TradeWithTags[]): { graded: number; closed: number } {
-  const r = executionReport(trades);
-  return { graded: r.graded, closed: r.closed };
 }

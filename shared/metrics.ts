@@ -1,7 +1,6 @@
 import type { Trade, TradeFill, TradeWithTags } from "./schema";
 import { totalPnLWithFills } from "./fills";
 import { maskAmount } from "./redact";
-import { DEFAULT_GUARDRAILS } from "./guardrails";
 
 export interface TradeMetrics {
   risk: number; // per-unit risk in price terms
@@ -296,11 +295,6 @@ export function exitTimingVerdict(
   return { verdict, giveBackR, leftBehindR };
 }
 
-export function rToDollars(r: number, t: Trade): number {
-  if (t.initialStop == null) return 0; // no stop yet ⇒ no defined 1R to scale by
-  return r * Math.abs(t.entryPrice - t.initialStop) * dollarsPerPoint(t);
-}
-
 /** $ cost attributable to poor management / left-on-table for a single trade. */
 export function tradeMistakeCost(t: Trade): number {
   const m = computeMetrics(t);
@@ -477,12 +471,6 @@ export const EXIT_REASON_LABELS: Record<string, string> = {
   manual_early: "Closed by hand",
   manual_late: "Closed by hand",
 };
-
-/* ===== Risk-guardrail defaults: the person's own are in their prefs (shared/guardrails.ts) ===== */
-export const DAILY_LOSS_ALERT = DEFAULT_GUARDRAILS.dailyLossAlert;
-export const DAILY_LOSS_STOP = DEFAULT_GUARDRAILS.dailyLossStop;
-export const LOSS_STREAK_LIMIT = DEFAULT_GUARDRAILS.lossStreakLimit;
-export const COOLDOWN_SECONDS = DEFAULT_GUARDRAILS.cooldownSeconds;
 
 /* ===== Prestige tiers — now driven by mistake-tag hit counts ===== */
 export interface PrestigeTier {

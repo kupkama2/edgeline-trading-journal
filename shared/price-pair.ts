@@ -27,9 +27,6 @@
  */
 import type { PairRef } from "./binance";
 
-/** The venues a pair can be read from. */
-export const PAIR_VENUES = ["binance", "hyperliquid"] as const;
-
 export function formatPricePair(ref: PairRef): string {
   const venue = ref.venue ?? "binance";
   if (venue === "hyperliquid") return `hyperliquid:${ref.symbol}`;

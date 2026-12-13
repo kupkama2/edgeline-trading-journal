@@ -117,7 +117,6 @@ async function logRule(r: Rule, action: "rule-fired" | "rule-stopped" | "rule-ar
 /* --------------------------------- reading prices --------------------------------- */
 
 const DAY = 86_400_000;
-const BAR = 60_000;
 
 /** The one-minute bars of a market after `after`, at most a day back. */
 async function barsAfter(coin: string, after: number, now: number) {

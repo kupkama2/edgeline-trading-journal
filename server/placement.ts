@@ -37,8 +37,6 @@ const wanted = (t: TradeWithTags, now: number): boolean => {
   return true;
 };
 
-export const replayPending = (trades: TradeWithTags[], now = Date.now()): number => trades.filter((t) => wanted(t, now)).length;
-
 let running: Promise<{ done: number; pending: number }> | null = null;
 /** Replay up to `max` of the account's trades that have not been. One run at a time: a second ask shares the first. */
 export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<{ done: number; pending: number }> {

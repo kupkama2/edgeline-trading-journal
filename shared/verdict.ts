@@ -31,13 +31,6 @@ import { computeMetrics } from "./metrics";
 
 export type Verdict = "tilt" | "great" | "win" | "loss";
 
-export const VERDICT_LABELS: Record<Verdict, string> = {
-  tilt: "tilt",
-  great: "great",
-  win: "win",
-  loss: "loss",
-};
-
 /**
  * The one word. `pnl` is passed in where the caller has already computed the
  * metrics, which every row has — recomputing them per row to answer a question
