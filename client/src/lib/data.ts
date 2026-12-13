@@ -228,7 +228,8 @@ export function prefetchTradeCandles(tradeId: number, staleMs = 5 * 60 * 1000): 
   // The page the candles are for, too: a row under the pointer is a trade about to be opened.
   void import("@/lib/lazy-parts").then((m) => m.preloadTradeView()).catch(() => {});
   const path = `/api/trades/${tradeId}/candles`;
-  void queryClient.prefetchQuery({ queryKey: [path], queryFn: () => candlesFor(path), staleTime: staleMs });
+  // Kept for half an hour unused, so a chart read ahead is still there to draw when it is opened.
+  void queryClient.prefetchQuery({ queryKey: [path], queryFn: () => candlesFor(path), staleTime: staleMs, gcTime: 30 * 60_000 });
 }
 
 export async function fetchCandlePage(

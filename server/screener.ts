@@ -83,6 +83,12 @@ const KEEP_DAYS = 60;
 const RUNS_KEEP_DAYS = 7;
 /** The fine liquidation maps behind the Terminal's heatmap: two weeks of hourly reads. */
 const LIQ_KEEP_DAYS = 14;
+/** Snapshots stay hourly for a week; older ones are thinned to one every four hours (see thinSnapshots). */
+const HOURLY_SNAPSHOT_DAYS = 7;
+const THIN_STEP_MS = 4 * 60 * 60_000;
+/** Thinning reads every older stamp: a few times a day is plenty. */
+const THIN_EVERY_MS = 6 * 60 * 60_000;
+let thinnedAt = 0;
 export const COOLDOWN_MS = 5 * 60_000;
 const WEIGHT_PER_MIN = Number(process.env.SCREENER_WEIGHT_PER_MIN ?? "900");
 const RETRY_AFTER_429_MS = Number(process.env.SCREENER_RETRY_MS ?? "60000");
@@ -738,6 +744,13 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     await Promise.resolve()
       .then(() => screenerStore.pruneLiqHistory(new Date(t0 - LIQ_KEEP_DAYS * DAY_MS).toISOString()))
       .catch(() => {});
+    if (t0 - thinnedAt > THIN_EVERY_MS) {
+      thinnedAt = t0;
+      await screenerStore
+        .thinSnapshots(new Date(t0 - HOURLY_SNAPSHOT_DAYS * DAY_MS).toISOString(), THIN_STEP_MS)
+        .then((n) => n && console.log(`[screener] thinned ${n} snapshots older than a week to one per 4h`))
+        .catch((err) => console.error(`[screener] thin: ${String(err?.message ?? err).slice(0, 160)}`));
+    }
     console.log(`[screener] ${flagged.length} coins in ${(tookMs / 1000).toFixed(1)}s, ${fullReads} full reads, ${errors} could not be read, ${ctxs.length} perps listed`);
     latest = { id, at, barsTo, tookMs, errors, universe: flagged.length, fullReads, breadth, btc: btcMove, flowStatus: flowPass.status, liqStatus: liqPass.status, spotStatus: spotPass.status, anomalies, settings, rows: flagged };
     notifyAll("screener");
