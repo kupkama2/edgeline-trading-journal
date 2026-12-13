@@ -32,7 +32,7 @@ import { open } from "./secrets";
 import { credsFor, fetchClosedSymbols, futuresBase, type BinanceEnv, type Creds } from "./binance-account";
 import { relayConnected } from "./relay";
 import { fillsSince, positions, rulesFor, type Venue } from "./binance-trade";
-import { fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFillsSince } from "./hyperliquid";
+import { fetchAllMids, fetchClearinghouseState, fetchFillsWindow, fetchFrontendOpenOrders } from "./hyperliquid";
 import { asInsert, oneAtATime } from "./venue-sync";
 import { guardStops } from "./stop-guard";
 import { alertProgress } from "./progress-alert";
@@ -767,15 +767,35 @@ async function learnEntry(
   return { t: fresh as TradeWithTags, ref: nextRef };
 }
 
+/**
+ * A price for every coin the pass needs one for: what is held, and what is
+ * tracked. A held position carries its mark (the price its stops trigger
+ * on), so a pass that holds what it tracks asks nothing more; only a coin
+ * without a position — a tracked trade whose position just went — is priced
+ * from the venue's mids, which are shared with every other reader
+ * (fetchAllMids). The pass used to read every mid on the venue, and every
+ * builder book's, three times a minute.
+ */
+export async function passMids(held: Pick<HlPosition, "coin" | "markPx">[], trackedCoins: string[]): Promise<Record<string, number>> {
+  const mids: Record<string, number> = {};
+  for (const p of held) if (p.markPx != null && Number.isFinite(p.markPx) && p.markPx > 0) mids[p.coin] = p.markPx;
+  const missing = Array.from(new Set([...held.map((p) => p.coin), ...trackedCoins])).filter((c) => !(c in mids));
+  for (const dex of Array.from(new Set(missing.map((c) => splitHlAsset(c).dex ?? "")))) {
+    const book = await fetchAllMids(dex || undefined).catch(() => ({}) as Record<string, number>);
+    for (const c of missing) if (Number.isFinite(book[c]) && !(c in mids)) mids[c] = book[c];
+  }
+  return mids;
+}
+
 async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Promise<TrackSummary> {
   const out: TrackSummary = { account: acct.name, venue: "hyperliquid", opened: [], read: 0, caughtUp: [] };
   const address = acct.wallet!;
   const now = Date.now();
-  const [mainHeld, mainOrders, fills, mainMids, tracked] = await Promise.all([
+  const [mainHeld, mainOrders, fills, tracked] = await Promise.all([
     fetchClearinghouseState(address),
     fetchFrontendOpenOrders(address),
-    fetchUserFillsSince(address, now - WINDOW_MS),
-    fetchAllMids().catch(() => ({}) as Record<string, number>),
+    // Read whole once, then only what is new since the last pass (see fetchFillsWindow).
+    fetchFillsWindow(address, now - WINDOW_MS, now),
     trackedOpen(s, acct.name),
   ]);
   /*
@@ -798,23 +818,19 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
   const perBook = await Promise.all(
     books.map(async (dex) => {
       try {
-        const [h, o, m] = await Promise.all([
-          fetchClearinghouseState(address, dex),
-          fetchFrontendOpenOrders(address, dex),
-          fetchAllMids(dex).catch(() => ({}) as Record<string, number>),
-        ]);
+        const [h, o] = await Promise.all([fetchClearinghouseState(address, dex), fetchFrontendOpenOrders(address, dex)]);
         // Only this book's coins: should the venue ever answer with the main book too, it is not counted twice.
         const mine = (c: string) => splitHlAsset(c).dex === dex;
-        return { h: h.filter((p) => mine(p.coin)), o: o.filter((x) => mine(x.coin)), m };
+        return { h: h.filter((p) => mine(p.coin)), o: o.filter((x) => mine(x.coin)) };
       } catch {
         unread.add(dex);
-        return { h: [] as HlPosition[], o: [] as HlOpenOrder[], m: {} as Record<string, number> };
+        return { h: [] as HlPosition[], o: [] as HlOpenOrder[] };
       }
     }),
   );
   const held = [...mainHeld, ...perBook.flatMap((b) => b.h)];
   const orders = [...mainOrders, ...perBook.flatMap((b) => b.o)];
-  const mids: Record<string, number> = Object.assign({}, mainMids, ...perBook.map((b) => b.m));
+  const mids = await passMids(held, tracked.filter((x) => x.ref.venue === "hyperliquid").map((x) => x.ref.symbol));
 
   // Entry orders resting on the book, written as trades waiting for a fill (see `syncPending` below).
   const waiting = await s.listPendingByExternal(`hl-order:${acct.name}:`);

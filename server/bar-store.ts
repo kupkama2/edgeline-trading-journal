@@ -1,0 +1,223 @@
+/**
+ * The latest bars of every market someone is looking at, kept in memory and
+ * topped up rather than read again.
+ *
+ * A chart that runs to now used to be read whole every time its window
+ * moved. For an open trade the window moves every minute (it starts half
+ * the hold before the entry, and the hold grows), so the warm loop read
+ * every open trade's whole window, a few hundred kilobytes, every minute,
+ * around the clock. Now each market and timeframe is one series in memory:
+ * read whole once, then only the bars after the last one held (the forming
+ * bar again, and whatever closed since), and only the missing bars when a
+ * window reaches further back. A chart is cut from the series; when the
+ * series is a little behind, the chart that may (`staleOk`) is cut at once
+ * and the series catches up behind it.
+ *
+ * Only reads from the live API are kept. A Binance read that fell back to
+ * the day-files is not a series: those stop a day short of now, and a
+ * series that silently ended yesterday would be worse than none. The
+ * caller then reads as it always did.
+ *
+ * Bounded: at most SERIES_MAX series and BARS_MAX bars in all, the least
+ * recently used let go first, and no series longer than PER_SERIES bars.
+ */
+import type { Candle } from "@shared/binance";
+import { BAR_MS, type CandleRead, type Interval } from "./binance";
+import { registerCache } from "./meter";
+
+/** One read from the venue: the bars with open times from `from` to `to`. */
+export type BarRead = (from: number, to: number, allowLateStart: boolean, maxBars: number) => Promise<CandleRead>;
+
+/** How long a series is current before the next ask tops it up. */
+const FRESH_MS: Record<string, number> = { "1m": 15_000, "5m": 30_000, "15m": 60_000, "1h": 2 * 60_000, "4h": 5 * 60_000, "1d": 10 * 60_000 };
+export const PER_SERIES = 3_000;
+export const SERIES_MAX = 120;
+export const BARS_MAX = 200_000;
+
+interface Series {
+  interval: Interval;
+  bars: Candle[];
+  /** Every bar with an open time from here on is held. */
+  from: number;
+  /** When the venue was last asked up to now. */
+  syncedAt: number;
+  usedAt: number;
+  busy: Promise<boolean> | null;
+}
+
+const store = new Map<string, Series>();
+let totalBars = 0;
+registerCache("barSeries", () => store.size);
+registerCache("bars", () => totalBars);
+
+/** Later bars replace earlier ones at the same open time; the result is in order. */
+export function mergeBars(a: Candle[], b: Candle[]): Candle[] {
+  if (!a.length) return b.slice();
+  if (!b.length) return a.slice();
+  // The common case: b starts at or after a's last bar.
+  if (b[0].t >= a[a.length - 1].t) {
+    const out = a[a.length - 1].t === b[0].t ? a.slice(0, -1) : a.slice();
+    for (const k of b) {
+      if (out.length && out[out.length - 1].t === k.t) out[out.length - 1] = k;
+      else if (!out.length || k.t > out[out.length - 1].t) out.push(k);
+    }
+    return out;
+  }
+  const byT = new Map<number, Candle>();
+  for (const k of a) byT.set(k.t, k);
+  for (const k of b) byT.set(k.t, k);
+  return Array.from(byT.values()).sort((x, y) => x.t - y.t);
+}
+
+function setBars(s: Series, bars: Candle[]): void {
+  totalBars -= s.bars.length;
+  if (bars.length > PER_SERIES) {
+    bars = bars.slice(bars.length - PER_SERIES);
+    s.from = bars[0].t;
+  }
+  s.bars = bars;
+  totalBars += bars.length;
+}
+
+function evict(keep: string): void {
+  while (store.size > SERIES_MAX || totalBars > BARS_MAX) {
+    let oldest: string | null = null;
+    let at = Infinity;
+    for (const [k, s] of Array.from(store.entries())) {
+      if (k === keep || s.busy) continue;
+      if (s.usedAt < at) {
+        at = s.usedAt;
+        oldest = k;
+      }
+    }
+    if (oldest == null) return;
+    drop(oldest);
+  }
+}
+
+function drop(key: string): void {
+  const s = store.get(key);
+  if (!s) return;
+  totalBars -= s.bars.length;
+  store.delete(key);
+}
+
+/** One step of bringing a series up to `from` .. now. False when the venue's answer is not one to keep. */
+async function sync(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean): Promise<boolean> {
+  const bar = BAR_MS[s.interval] ?? 60_000;
+  if (s.bars.length === 0 && s.syncedAt === 0) {
+    const r = await read(from, now, allowLateStart, PER_SERIES);
+    if (r.source !== "api" || r.coveredTo < now - bar) return false;
+    s.from = from;
+    setBars(s, r.candles.slice());
+    s.syncedAt = now;
+    return true;
+  }
+  if (from < s.from) {
+    // Only the bars before the first one held.
+    const r = await read(from, s.from - 1, true, PER_SERIES);
+    if (r.source !== "api") return false;
+    setBars(s, mergeBars(r.candles, s.bars));
+    s.from = Math.min(s.from, from);
+  }
+  if (now - s.syncedAt >= (FRESH_MS[s.interval] ?? 60_000)) {
+    // From the last bar held (it may still have been forming) to now.
+    const tailFrom = s.bars.length ? s.bars[s.bars.length - 1].t : Math.max(s.from, s.syncedAt - bar);
+    const r = await read(tailFrom, now, true, PER_SERIES);
+    if (r.source !== "api") return false;
+    setBars(s, mergeBars(s.bars, r.candles));
+    s.syncedAt = now;
+  }
+  return true;
+}
+
+function cut(s: Series, from: number, to: number, maxBars: number): CandleRead {
+  let i = 0;
+  // The first bar at or after `from`.
+  let lo = 0;
+  let hi = s.bars.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (s.bars[m].t < from) lo = m + 1;
+    else hi = m;
+  }
+  i = lo;
+  const out: Candle[] = [];
+  for (; i < s.bars.length && s.bars[i].t <= to && out.length < maxBars; i++) out.push(s.bars[i]);
+  const truncated = out.length >= maxBars && i < s.bars.length && s.bars[i].t <= to;
+  return { candles: out, coveredTo: truncated ? out[out.length - 1].t : to, source: "api" };
+}
+
+/**
+ * The bars of `key` (a market and timeframe) from `from` to `to`, a window
+ * that runs to now. Null when this window is not one to keep (too long, or
+ * the venue answered from somewhere other than its live API): the caller
+ * then reads it as before.
+ */
+export async function liveBars(
+  key: string,
+  interval: Interval,
+  from: number,
+  to: number,
+  maxBars: number,
+  read: BarRead,
+  opts: { staleOk?: boolean; allowLateStart?: boolean; now?: number } = {},
+): Promise<CandleRead | null> {
+  const now = opts.now ?? Date.now();
+  const bar = BAR_MS[interval] ?? 60_000;
+  if (!(to > now - bar) || (now - from) / bar > PER_SERIES) return null;
+  let s = store.get(key);
+  if (!s) {
+    s = { interval, bars: [], from, syncedAt: 0, usedAt: now, busy: null };
+    store.set(key, s);
+    evict(key);
+  }
+  s.usedAt = now;
+  const covered = s.syncedAt > 0 && s.from <= from;
+  const fresh = covered && now - s.syncedAt < (FRESH_MS[interval] ?? 60_000);
+  if (fresh) return cut(s, from, to, maxBars);
+  if (covered && opts.staleOk && now - s.syncedAt < 10 * 60_000) {
+    // Drawn now from what is held; the series catches up behind it for the next ask.
+    if (!s.busy) void run(key, s, from, now, read, opts.allowLateStart ?? false).catch(() => {});
+    return cut(s, from, to, maxBars);
+  }
+  for (let round = 0; round < 3; round++) {
+    if (s.busy) await s.busy.catch(() => false);
+    if (store.get(key) !== s) return null;
+    if (s.syncedAt > 0 && s.from <= from && now - s.syncedAt < (FRESH_MS[interval] ?? 60_000)) return cut(s, from, to, maxBars);
+    if (s.busy) continue;
+    const ok = await run(key, s, from, now, read, opts.allowLateStart ?? false);
+    if (!ok) return null;
+    return cut(s, from, to, maxBars);
+  }
+  return null;
+}
+
+function run(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean): Promise<boolean> {
+  const p = sync(key, s, from, now, read, allowLateStart)
+    .then((ok) => {
+      if (!ok) drop(key);
+      else evict(key);
+      return ok;
+    })
+    .catch((err) => {
+      // A series that never filled is not kept; one that did keeps what it had and tries again next ask.
+      if (s.syncedAt === 0) drop(key);
+      throw err;
+    })
+    .finally(() => {
+      if (s.busy === p) s.busy = null;
+    });
+  s.busy = p;
+  return p;
+}
+
+/** For tests and ?refresh=1: every series let go. */
+export function forgetBars(): void {
+  store.clear();
+  totalBars = 0;
+}
+
+export function barStoreSize(): { series: number; bars: number } {
+  return { series: store.size, bars: totalBars };
+}

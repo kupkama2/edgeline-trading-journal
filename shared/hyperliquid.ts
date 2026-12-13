@@ -736,7 +736,14 @@ export interface HlPosition {
   liquidationPx: number | null;
   unrealizedPnl: number;
   leverage: number;
+  /**
+   * The mark the venue values the position at (its value over its size): the
+   * price its stops trigger on. Null when the answer did not carry a value.
+   */
+  markPx?: number | null;
 }
+
+const markOf = (value: number | null, szi: number): number | null => (value != null && value > 0 && Math.abs(szi) > 0 ? value / Math.abs(szi) : null);
 
 /** Read `clearinghouseState`: `{ assetPositions: [{ position: {…} }] }`. Flat positions are left out. */
 export function parseClearinghouseState(json: unknown): HlPosition[] {
@@ -756,6 +763,7 @@ export function parseClearinghouseState(json: unknown): HlPosition[] {
       liquidationPx: num(p?.liquidationPx),
       unrealizedPnl: num(p?.unrealizedPnl) ?? 0,
       leverage: num(p?.leverage?.value) ?? num(p?.leverage) ?? 0,
+      markPx: markOf(num(p?.positionValue), szi),
     });
   }
   return out;

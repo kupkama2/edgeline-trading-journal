@@ -23,7 +23,7 @@ import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
 import { trackUser } from "./tracker";
-import { fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
+import { fetchAllMidsNow as fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills, fetchUserFillsSince } from "./hyperliquid";
 import { HlNoAnswerError, hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
 import { hlAddressOf } from "./hl-sign";
 

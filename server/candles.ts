@@ -28,6 +28,8 @@ import { readHlCandles } from "./hyperliquid";
 import { BAR_MS } from "./binance";
 import { candleStore } from "./storage";
 import { publicRelayFor, relayPublic } from "./relay";
+import { registerCache } from "./meter";
+import { forgetBars, liveBars, type BarRead } from "./bar-store";
 
 /** The pair a trade is read against, on the venue its account names. */
 export function pairForTradeAt(
@@ -100,6 +102,11 @@ export async function readCandlesAt(
   // A window that ends in the past is the same bars every time it is asked
   // for; one that runs to now is the same bars until the current bar closes.
   const liveEnd = endMs > Date.now() - bar;
+  // A window that runs to now is cut from the market's series in memory, topped up rather than read again (server/bar-store.ts).
+  if (liveEnd) {
+    const kept = await liveBars(seriesKey(pair, interval), interval, startMs, endMs, maxBars, venueRead(pair, interval), { staleOk, allowLateStart });
+    if (kept) return kept;
+  }
   const key = `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}:${Math.floor(startMs)}:${liveEnd ? Math.floor(endMs / bar) : Math.floor(endMs)}:${maxBars}:${allowLateStart ? 1 : 0}`;
   const held = candleCache.get(key);
   if (held && held.until > Date.now()) return held.read;
@@ -147,7 +154,8 @@ export async function readCandlesAt(
 
 /** How old a live window's last read may be and still be drawn while the fresh one is read. */
 const STALE_MS = 10 * 60_000;
-const LIVE_MAX = 200;
+/** Few now: a window that runs to now is cut from its series (server/bar-store.ts), and only lands here when it cannot be. */
+const LIVE_MAX = 50;
 const lastLive = new Map<string, { read: CandleRead; at: number }>();
 function keepLive(key: string, read: CandleRead): void {
   lastLive.delete(key);
@@ -171,9 +179,12 @@ function keepLive(key: string, read: CandleRead): void {
  */
 const CLOSED_TTL_MS = 30 * 24 * 60 * 60_000;
 const LIVE_TTL_MS = 60_000;
-const CACHE_MAX = 500;
+/** Past windows are kept in the database too (candle_cache), so memory holds only the most recent few hundred. */
+const CACHE_MAX = 200;
 const candleCache = new Map<string, { read: CandleRead; until: number }>();
 const inFlight = new Map<string, Promise<CandleRead>>();
+registerCache("windows", () => candleCache.size);
+registerCache("liveWindows", () => lastLive.size);
 function remember(key: string, read: CandleRead, ttl: number): void {
   // Nothing worth keeping: an empty read is asked again next time.
   if (read.candles.length === 0) return;
@@ -189,7 +200,17 @@ function remember(key: string, read: CandleRead, ttl: number): void {
 export function forgetCandles(): void {
   candleCache.clear();
   lastLive.clear();
+  forgetBars();
 }
+
+/** The one name a market's series goes by, whoever asks: the trade charts, the terminal, the plan watch. */
+export const seriesKey = (pair: { symbol: string; market: string; venue?: string | null }, interval: Interval): string => `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}`;
+
+/** How a series is read from its venue. */
+const venueRead =
+  (pair: PairRef, interval: Interval): BarRead =>
+  (from, to, allowLateStart, maxBars) =>
+    pair.venue === "hyperliquid" ? readHlCandles(pair.symbol, interval, from, to, maxBars) : readCandles(pair, interval, from, to, maxBars, allowLateStart);
 
 /** Just the bars, for callers that do not care where they came from. */
 export async function fetchCandlesAt(

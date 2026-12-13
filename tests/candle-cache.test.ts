@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 
 /**
@@ -9,6 +9,7 @@ import { createServer, type Server } from "node:http";
  * asking for the same window at once share one trip to the venue.
  */
 let hits = 0;
+const asked: { start: number; end: number }[] = [];
 let venue: Server;
 let base = "";
 const HOUR = 3_600_000;
@@ -29,6 +30,7 @@ describe("the candle cache", () => {
       if (u.pathname === "/api/v3/exchangeInfo") return res.end(JSON.stringify({ symbols: [] }));
       if (u.pathname === "/fapi/v1/klines") {
         hits += 1;
+        asked.push({ start: Number(u.searchParams.get("startTime")), end: Number(u.searchParams.get("endTime")) });
         const step = u.searchParams.get("interval") === "1m" ? 60_000 : HOUR;
         return res.end(JSON.stringify(bars(Number(u.searchParams.get("startTime")), Number(u.searchParams.get("endTime")), step)));
       }
@@ -104,7 +106,8 @@ describe("the candle cache", () => {
     const r = await warmCharts(clock, acct.id);
     expect(r).toMatchObject({ users: 1, warmed: 1, failed: 0 });
     const after = hits;
-    expect(after).toBe(1);
+    // The chart's own timeframe, and the ones a trade on now is switched to (15m, 1h, 4h): one read each.
+    expect(after).toBe(4);
     // The page's own read, within the same bar: served from memory.
     const { chartWindow } = await import("../server/chart-window");
     const { pairForTradeAt } = await import("../server/candles");
@@ -116,40 +119,60 @@ describe("the candle cache", () => {
     await s.deleteTrade(t.id);
   }, 60_000);
 
-  it("keys a window that runs to now by the current bar, so it is re-read once the bar closes", async () => {
+  it("cuts a window that runs to now from the market's series, and tops the series up with only the bars since its last", async () => {
     const { readCandlesAt, forgetCandles } = await import("../server/candles");
     forgetCandles();
     hits = 0;
+    asked.length = 0;
     const pair = { symbol: "BTCUSDT", market: "futures" as const };
-    const from = Date.now() - 3 * HOUR;
-    await readCandlesAt(pair, "1m", from, Date.now(), 1200, true);
-    await readCandlesAt(pair, "1m", from, Date.now() + 10, 1200, true);
-    expect(hits).toBe(1);
-    // The same window asked for as if the next minute had begun: a new key.
-    await readCandlesAt(pair, "1m", from, Date.now() + 60_000, 1200, true);
-    expect(hits).toBe(2);
+    const t0 = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(t0);
+      const from = t0 - 3 * HOUR;
+      const first = await readCandlesAt(pair, "1m", from, t0, 1200, true);
+      expect(hits).toBe(1);
+      // A window that starts a minute earlier, a few seconds on: only that minute is read.
+      vi.setSystemTime(t0 + 5_000);
+      const again = await readCandlesAt(pair, "1m", from - 60_000, t0 + 5_000, 1200, true);
+      expect(hits).toBe(2);
+      expect(asked.at(-1)!.end).toBeLessThan(from);
+      expect(again.candles.length).toBe(first.candles.length + 1);
+      // A minute on: only the bars since the last one held.
+      vi.setSystemTime(t0 + 60_000);
+      const later = await readCandlesAt(pair, "1m", from, t0 + 60_000, 1200, true);
+      expect(hits).toBe(3);
+      expect(asked.at(-1)!.start).toBe(first.candles.at(-1)!.t);
+      expect(later.candles.at(-1)!.t).toBeGreaterThanOrEqual(first.candles.at(-1)!.t);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("draws a chart running to now from its last read at once, while a fresh read runs behind it", async () => {
+  it("draws a chart running to now from what is held at once, while the series catches up behind it", async () => {
     const { readCandlesAt, forgetCandles } = await import("../server/candles");
     forgetCandles();
     hits = 0;
     const pair = { symbol: "BTCUSDT", market: "futures" as const };
-    const from = Date.now() - 3 * HOUR;
-    const first = await readCandlesAt(pair, "1m", from, Date.now(), 1200, true, true);
-    expect(hits).toBe(1);
-    // The next minute: a new key, but the chart is answered from the last read, with no wait on the venue.
-    const before = hits;
-    const quick = await readCandlesAt(pair, "1m", from, Date.now() + 60_000, 1200, true, true);
-    expect(quick).toBe(first);
-    // The fresh read was started behind it and lands in the cache.
-    await new Promise((r) => setTimeout(r, 200));
-    expect(hits).toBe(before + 1);
-    // The settler never takes a stale read.
-    forgetCandles();
-    await readCandlesAt(pair, "1m", from, Date.now(), 1200, true);
-    const strict = await readCandlesAt(pair, "1m", from, Date.now() + 120_000, 1200, true);
-    expect(strict).not.toBeNull();
-    expect(hits).toBe(before + 3);
+    const t0 = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(t0);
+      const from = t0 - 3 * HOUR;
+      const first = await readCandlesAt(pair, "1m", from, t0, 1200, true, true);
+      expect(hits).toBe(1);
+      // A minute on: answered from memory with no wait on the venue; the top-up starts behind it.
+      vi.setSystemTime(t0 + 60_000);
+      const quick = await readCandlesAt(pair, "1m", from, t0 + 60_000, 1200, true, true);
+      expect(quick.candles.length).toBeGreaterThanOrEqual(first.candles.length);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(hits).toBe(2);
+      // The settler never takes a stale series: it waits for the top-up.
+      vi.setSystemTime(t0 + 120_000);
+      await readCandlesAt(pair, "1m", from, t0 + 120_000, 1200, true);
+      expect(hits).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

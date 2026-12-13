@@ -336,6 +336,8 @@ export function registerScreenerRoutes(app: Express): void {
     try {
       const out = await newsRead(key, ticker);
       newsCache.set(ticker, { at: Date.now(), out });
+      // Keyed by whatever was typed: the oldest go past a few dozen.
+      while (newsCache.size > 50) newsCache.delete(newsCache.keys().next().value as string);
       res.json({ coin, links, ...out });
     } catch (err: any) {
       res.json({ coin, links, summary: null, sources: [], reason: String(err?.message ?? err).slice(0, 200) });

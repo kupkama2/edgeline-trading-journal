@@ -21,6 +21,12 @@
  * and a visit that has to wait for them is the slow visit. They are a handful,
  * so they are read every tick whoever is there, and the chart route draws
  * from that read at once while it reads again (server/candles.ts).
+ *
+ * "Read" is cheap now. Each market and timeframe is a series in memory
+ * (server/bar-store.ts) that a tick only tops up with the bars since its
+ * last: a tick used to read every open trade's whole window again, because
+ * an open trade's window starts earlier each minute. So while somebody is
+ * at the page the timeframes a live trade is switched to are kept warm too.
  */
 import { inArray, or, and, gt, eq } from "drizzle-orm";
 import { trades } from "@shared/schema";
@@ -34,6 +40,8 @@ import { listeningUsers } from "./events";
 import { replaySweep } from "./placement";
 
 const RECENT_MS = 24 * 60 * 60_000;
+/** The timeframes a chart of a trade on now is most often switched to: kept warm too while somebody is at the page. */
+const SWITCHED_TO = ["15m", "1h", "4h"];
 
 /**
  * `which`: "live" the open and waiting trades only (warmed for everyone, all the time: their charts are the ones
@@ -58,8 +66,15 @@ export async function warmCharts(now = Date.now(), onlyUser?: number, which: "al
         if (venueOfAccount(t.account) === "hyperliquid" && !hlNames) hlNames = await hyperliquidAssets().catch(() => []);
         const pair = pairForTradeAt(t, cat, venueOfAccount(t.account) === "hyperliquid" ? (hlNames ?? []) : []);
         if (!pair) continue;
-        const w = chartWindow(t, undefined, undefined, now);
-        await readCandlesAt(pair, w.interval, w.from, w.to, 1200, true);
+        // The chart's own timeframe, and for someone at the page the ones a trade on now is switched to.
+        const tfs = which === "all" && (t.status === "open" || t.status === "pending") ? [undefined, ...SWITCHED_TO] : [undefined];
+        const seen = new Set<string>();
+        for (const tf of tfs) {
+          const w = chartWindow(t, tf, undefined, now);
+          if (seen.has(w.interval)) continue;
+          seen.add(w.interval);
+          await readCandlesAt(pair, w.interval, w.from, w.to, 1200, true);
+        }
         out.warmed += 1;
       } catch {
         out.failed += 1;

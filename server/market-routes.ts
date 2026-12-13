@@ -1,6 +1,8 @@
 /** Prices and venues: candles and marks for the charts, outcome checks, the symbol lists and the venue syncs. */
 import type { Express } from "express";
 import { loggableError } from "./errors";
+import { meterReport } from "./meter";
+import { forgetBars } from "./bar-store";
 import { store } from "./request-store";
 import { CHECK_FIELDS, checkOutcomes, ensureCatalogue } from "./outcomes";
 import {
@@ -451,6 +453,8 @@ export function registerMarketRoutes(app: Express): void {
     forgetRefusals();
     lastReadable.clear();
     excursionHeld.clear();
+    // The live series too: a price read again from the venue, not cut from what is held (server/bar-store.ts).
+    forgetBars();
     const [cat, hl] = await Promise.all([
       ensureCatalogue(true).catch(() => []),
       ensureHyperliquid(true).catch(() => []),
@@ -471,6 +475,12 @@ export function registerMarketRoutes(app: Express): void {
    */
   app.get("/api/hyperliquid/probe", async (_req, res) => {
     res.json(await probeHyperliquid());
+  });
+
+  /** What this process has fetched from the outside since it started, and the memory it holds (server/meter.ts). The owner's only. */
+  app.get("/api/meter", (req, res) => {
+    if (!req.account?.isOwner) return res.status(404).json({ message: "Not found" });
+    res.json(meterReport());
   });
 
   /** Hyperliquid's perps, for the picker. Cached in the database. */

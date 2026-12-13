@@ -13,6 +13,7 @@ import { fetchAllMids, hlInfo, readHlCandles } from "./hyperliquid";
 import { readCandlesAt } from "./candles";
 import { notifyAll } from "./events";
 import { buildCandleDoc, liveCoin, priceSources, sourceName, wantedSymbols, type Bar, type CandleDoc, type PriceSource, type SymbolRegistry } from "@shared/call-sheet";
+import { metered } from "./meter";
 
 const YAHOO_BASE = () => (process.env.YAHOO_BASE || "https://query1.finance.yahoo.com").replace(/\/+$/, "");
 const EVERY_MS = () => Math.max(2, Number(process.env.CALL_SHEET_PRICES_MIN) || 10) * 60_000;
@@ -54,10 +55,10 @@ async function yahooBars(ticker: string, tf: Tf): Promise<Bar[]> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 15_000);
   try {
-    const res = await fetch(`${YAHOO_BASE()}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}`, {
+    const res = metered("yahoo", await fetch(`${YAHOO_BASE()}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}`, {
       signal: ctl.signal,
       headers: { "User-Agent": "Mozilla/5.0 (compatible; edgeline)", Accept: "application/json" },
-    });
+    }));
     if (!res.ok) throw new Error(`Yahoo answered ${res.status} for ${ticker}`);
     const j = (await res.json()) as { chart?: { result?: { timestamp?: number[]; indicators?: { quote?: { open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; close?: (number | null)[] }[] } }[] } };
     const r = j.chart?.result?.[0];
