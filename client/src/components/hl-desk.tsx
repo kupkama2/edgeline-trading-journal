@@ -10,6 +10,7 @@ import { currentStop } from "@shared/stops";
 import { levelInstruments } from "@shared/terminal-levels";
 import type { Level, LevelField } from "@/components/chart-levels";
 import { useAllTrades } from "@/lib/data";
+import { useTerminalLog } from "@/lib/terminal";
 import { useHlAct, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
 import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
@@ -73,7 +74,8 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   </label>
 );
 
-export type PlanBox = { side: "long" | "short"; entry: number; stop: number; target: number | null };
+/** A trade as a position box; `from`: when it was placed (ms), none for the ticket not sent yet. */
+export type PlanBox = { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number } | null };
 
 export const HlDesk = forwardRef<
   HlDeskHandle,
@@ -87,8 +89,10 @@ export const HlDesk = forwardRef<
     onBox: (b: PlanBox | null) => void;
     /** The other trades with their eye on, each drawn as its own lighter box. */
     onKept?: (b: PlanBox[]) => void;
+    /** How many trades have a change dragged on the chart waiting to be confirmed. */
+    onPending?: (n: number) => void;
   }
->(function HlDesk({ coin, last, onLines, setup, onBox, onKept }, ref) {
+>(function HlDesk({ coin, last, onLines, setup, onBox, onKept, onPending }, ref) {
   const { toast } = useToast();
   const status = useHlStatus();
   const acct = status.data?.accounts[0] ?? null;
@@ -347,15 +351,91 @@ export const HlDesk = forwardRef<
   const run = (what: string, job: Promise<unknown>) =>
     job.then(() => toast({ title: what })).catch((err) => toast({ title: `Not done: ${what.toLowerCase()}`, description: said(err), variant: "destructive" }));
 
+  /*
+   * A trade's line dragged on the chart is held here, not sent: the chart shows the change over the trade as it
+   * stands (dashed), and the trades card asks to confirm it on the venue or put it back.
+   */
+  type Edit = { entry?: number; stop?: number; target?: number };
+  const [edits, setEdits] = useState<Record<number, Edit>>({});
+  const entryOf = (t: TradeWithTags) => edits[t.id]?.entry ?? t.entryPrice;
+  const stopOf = (t: TradeWithTags) => edits[t.id]?.stop ?? currentStop(t);
+  const targetOf = (t: TradeWithTags) => edits[t.id]?.target ?? t.initialTarget ?? null;
+  /** A change in the log under the mouse: the trade is shown with what it was before it, dashed. */
+  const [peek, setPeek] = useState<{ tradeId: number; kind: "entry" | "stop" | "target"; from: number | null } | null>(null);
+  /** The trade as it stands on the venue, where a change waits: drawn dashed under the change. Or, peeked from the log, as it was. */
+  const wasOf = (t: TradeWithTags) => {
+    const s = currentStop(t);
+    if (s == null) return null;
+    const now = { entry: t.entryPrice, stop: s, target: t.initialTarget ?? null };
+    if (edits[t.id]) return now;
+    if (peek?.tradeId === t.id && peek.from != null) return { ...now, [peek.kind]: peek.from };
+    return null;
+  };
+  // The changes made to this market's trades, newest first.
+  const venueLog = useTerminalLog(true).data;
+  const changes = useMemo(
+    () =>
+      (venueLog ?? [])
+        .filter((l) => l.action === "trade-changed" && l.ok && l.request)
+        .map((l) => {
+          try {
+            const r = JSON.parse(l.request!);
+            return { id: l.id, at: l.at, tradeId: l.tradeId, coin: String(r.coin ?? ""), side: String(r.side ?? ""), entry: Number(r.entry), kind: r.kind as "entry" | "stop" | "target", from: r.from == null ? null : Number(r.from), to: Number(r.to) };
+          } catch {
+            return null;
+          }
+        })
+        .filter((c): c is NonNullable<typeof c> => !!c && names.includes(c.coin.toUpperCase()))
+        .slice(0, 12),
+    [venueLog, names],
+  );
+  const pending = mine.filter((t) => edits[t.id]);
+  const [confirming, setConfirming] = useState<number | null>(null);
+  const confirmEdit = async (t: TradeWithTags) => {
+    const e = edits[t.id];
+    if (!e) return;
+    setConfirming(t.id);
+    try {
+      // The stop first: a trade is never left with a target moved and its stop not.
+      for (const kind of ["stop", "target", "entry"] as const) {
+        const v = e[kind];
+        if (v == null) continue;
+        await act.mutateAsync({ act: "move", tradeId: t.id, kind, price: v } as any);
+        setEdits((was) => {
+          const left = { ...was[t.id] };
+          delete left[kind];
+          const next = { ...was };
+          if (Object.keys(left).length) next[t.id] = left;
+          else delete next[t.id];
+          return next;
+        });
+      }
+      toast({ title: `${t.direction} ${t.entryPrice}: changed` });
+    } catch (err) {
+      toast({ title: "Not changed", description: said(err), variant: "destructive" });
+    } finally {
+      setConfirming(null);
+    }
+  };
+  const revertEdit = (id: number) =>
+    setEdits((was) => {
+      const next = { ...was };
+      delete next[id];
+      return next;
+    });
+  useEffect(() => {
+    onPending?.(pending.length);
+  }, [pending.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /* The chart's lines: the selected trade's when one is picked, else the ticket's. */
   const focusLines = useMemo<Level[]>(() => {
     if (shown) {
       const paused = !!(shown as any).pausedAt;
       const waiting = shown.status === "pending";
-      const out: Level[] = [{ price: shown.entryPrice, label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id }];
-      const s = currentStop(shown);
+      const out: Level[] = [{ price: entryOf(shown), label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id }];
+      const s = stopOf(shown);
       if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", tradeId: shown.id });
-      if (shown.initialTarget != null) out.push({ price: shown.initialTarget, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id });
+      if (targetOf(shown) != null) out.push({ price: targetOf(shown)!, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id });
       return out;
     }
     const out: Level[] = [];
@@ -367,7 +447,7 @@ export const HlDesk = forwardRef<
     if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: true, field: "initialStop" });
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
-  }, [shown, entry, stop, target, long, open]);
+  }, [shown, entry, stop, target, long, open, edits, peek]);
   /* The other trades he keeps on the chart (eye on): a box each, the entry labelled on the price scale. */
   const kept = useMemo(() => mine.filter((t) => t.id !== shown?.id && !hidden.has(t.id)), [mine, shown, hidden]);
   const lines = useMemo<Level[]>(() => {
@@ -375,36 +455,36 @@ export const HlDesk = forwardRef<
     for (const t of kept) {
       const waiting = t.status === "pending";
       // Each line can be dragged: let go, the trade moves there on the venue.
-      out.push({ price: t.entryPrice, label: waiting ? `${t.direction} · resting` : t.direction, color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id });
-      const s = currentStop(t);
+      out.push({ price: entryOf(t), label: waiting ? `${t.direction} · resting` : t.direction, color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id });
+      const s = stopOf(t);
       if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: true, field: "initialStop", tradeId: t.id });
-      if (t.initialTarget != null) out.push({ price: t.initialTarget, label: "", color: "target@0.6", dashed: true, faint: true, field: "initialTarget", tradeId: t.id });
+      if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: true, field: "initialTarget", tradeId: t.id });
     }
     return out;
-  }, [focusLines, kept]);
+  }, [focusLines, kept, edits, peek]);
   const keptBoxes = useMemo<PlanBox[]>(
     () =>
       kept.flatMap((t) => {
-        const s = currentStop(t);
-        return s != null && s !== t.entryPrice ? [{ side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: t.entryPrice, stop: s, target: t.initialTarget ?? null }] : [];
+        const s = stopOf(t);
+        return s != null && s !== entryOf(t) ? [{ side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: entryOf(t), stop: s, target: targetOf(t), from: Date.parse(t.entryTime) || null, was: wasOf(t), open: t.status === "open" ? { size: t.size } : null }] : [];
       }),
-    [kept],
+    [kept, edits, peek],
   );
-  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}`).join(",");
+  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}`).join(",");
   useEffect(() => onKept?.(keptBoxes), [keptSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onKept?.([]), []); // eslint-disable-line react-hooks/exhaustive-deps
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
   const box = useMemo<PlanBox | null>(() => {
     if (shown) {
-      const s = currentStop(shown);
-      return s != null ? { side: shown.direction === "long" ? "long" : "short", entry: shown.entryPrice, stop: s, target: shown.initialTarget ?? null } : null;
+      const s = stopOf(shown);
+      return s != null ? { side: shown.direction === "long" ? "long" : "short", entry: entryOf(shown), stop: s, target: targetOf(shown), from: Date.parse(shown.entryTime) || null, was: wasOf(shown), open: shown.status === "open" ? { size: shown.size } : null } : null;
     }
     const e = n(entry);
     const s = n(stop);
     if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
     return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
-  }, [shown, entry, stop, target, long, open]);
-  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}` : "";
+  }, [shown, entry, stop, target, long, open, edits, peek]);
+  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}`).join(",");
@@ -425,7 +505,7 @@ export const HlDesk = forwardRef<
         if (t) {
           if (done) {
             const v = Number(price.toPrecision(6));
-            run(`${t.direction} ${t.entryPrice}: ${kind} moved to ${v}`, act.mutateAsync({ act: "move", tradeId: t.id, kind, price: v } as any));
+            setEdits((was) => ({ ...was, [t.id]: { ...was[t.id], [kind]: v } }));
           }
           return;
         }
@@ -437,7 +517,7 @@ export const HlDesk = forwardRef<
       hover: (id) => setHovered(id),
       pick: (id) => setPicked((p) => (p === id ? null : id)),
     }),
-    [mine, act],
+    [mine],
   );
 
   if (status.isLoading) return null;
@@ -450,6 +530,32 @@ export const HlDesk = forwardRef<
 
   return (
     <div className="grid content-start gap-px" data-testid="hl-desk">
+      {/* A change dragged on the chart: what moved, and confirm it on the venue or put it back. */}
+      {pending.map((t) => {
+        const e = edits[t.id];
+        const was = { entry: t.entryPrice, stop: currentStop(t), target: t.initialTarget ?? null };
+        return (
+          <div key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-card px-3 py-2 font-mono text-[12px]" data-testid={`hl-edit-${t.id}`}>
+            <span className={t.direction === "long" ? "text-gain" : "text-loss"}>{t.direction}</span>
+            {(["entry", "stop", "target"] as const).map((k) =>
+              e[k] != null ? (
+                <span key={k}>
+                  <span className="text-muted-foreground">{k} </span>
+                  <span className="text-muted-foreground line-through">{was[k] ?? "none"}</span> {e[k]}
+                </span>
+              ) : null,
+            )}
+            <span className="ml-auto flex gap-2 font-sans">
+              <button type="button" disabled={confirming != null} onClick={() => void confirmEdit(t)} className="rounded bg-primary px-2 py-0.5 text-[12px] font-medium text-primary-foreground disabled:opacity-50" data-testid={`hl-edit-confirm-${t.id}`}>
+                {confirming === t.id ? "Sending…" : "Confirm"}
+              </button>
+              <button type="button" disabled={confirming === t.id} onClick={() => revertEdit(t.id)} className="rounded bg-secondary px-2 py-0.5 text-[12px] font-medium hover:bg-secondary/70" data-testid={`hl-edit-revert-${t.id}`}>
+                Revert
+              </button>
+            </span>
+          </div>
+        );
+      })}
       {mine.length > 0 && (
         <div className="bg-card py-1" data-testid="hl-desk-trades">
           {mine.map((t) => (
@@ -472,6 +578,39 @@ export const HlDesk = forwardRef<
               </span>
               <span className="text-muted-foreground">{(t as any).pausedAt ? "paused" : t.status === "pending" ? "resting" : "on"}</span>
             </button>
+          ))}
+        </div>
+      )}
+
+      {/* What was changed on the venue: when, which trade, and the price before and after. Under the mouse, the trade
+          shows on the chart with what it was, dashed. */}
+      {changes.length > 0 && (
+        <div className="bg-card py-1" data-testid="hl-changes">
+          <div className="px-3 py-1 text-[11px] text-muted-foreground">Changes</div>
+          {changes.map((c) => (
+            <div
+              key={c.id}
+              className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1 font-mono text-[12px] transition-colors hover:bg-secondary/60"
+              onMouseEnter={() => {
+                if (c.tradeId == null) return;
+                setHovered(c.tradeId);
+                setPeek({ tradeId: c.tradeId, kind: c.kind, from: c.from });
+              }}
+              onMouseLeave={() => {
+                setHovered((h) => (h === c.tradeId ? null : h));
+                setPeek(null);
+              }}
+              data-testid={`hl-change-${c.id}`}
+            >
+              <span className="text-muted-foreground tabular-nums">{new Date(c.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span>
+              <span className="truncate">
+                <span className={c.side === "long" ? "text-gain" : "text-loss"}>{c.side}</span> {c.entry} <span className="text-muted-foreground">{c.kind}</span>
+              </span>
+              <span className="tabular-nums">
+                <span className="text-muted-foreground">{c.from ?? "none"} → </span>
+                {c.to}
+              </span>
+            </div>
           ))}
         </div>
       )}
@@ -568,13 +707,13 @@ export const HlDesk = forwardRef<
       {log.length > 0 && (
         <div className="bg-card py-1" data-testid="send-log">
           {log.slice(0, 5).map((e) => (
-            <div key={e.at} className="flex items-baseline gap-2 px-3 py-0.5 font-mono text-[11px]" title={e.results.map((r) => `${r.venue}: ${r.text}`).join("\n")} data-testid="send-log-row">
+            <div key={e.at} className="flex flex-wrap items-baseline gap-x-2 px-3 py-0.5 font-mono text-[11px]" title={e.results.map((r) => `${r.venue}: ${r.text}`).join("\n")} data-testid="send-log-row">
               <span className="whitespace-nowrap text-muted-foreground">{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
               <span className={`whitespace-nowrap ${e.long ? "text-gain" : "text-loss"}`}>{e.coin.replace(/^.*:/, "")} {e.long ? "long" : "short"}</span>
               <span>{e.entry}</span>
-              <span className="ml-auto flex min-w-0 gap-2">
+              <span className="ml-auto flex min-w-0 flex-wrap gap-x-2">
                 {e.results.map((r) => (
-                  <span key={r.venue} className={`truncate ${r.ok ? "text-gain" : "text-loss"}`}>
+                  <span key={r.venue} className={`break-words ${r.ok ? "text-gain" : "text-loss"}`}>
                     {r.venue} {r.ok ? "✓" : `✗ ${r.text}`}
                   </span>
                 ))}
@@ -639,7 +778,7 @@ function Manage({
   );
   const kinds = (waiting ? ["entry", "stop", "target"] : ["stop", "target"]) as ("entry" | "stop" | "target")[];
   return (
-    <div className="max-w-md space-y-2 bg-card p-3" data-testid="hl-manage">
+    <div className="space-y-2 bg-card p-3" data-testid="hl-manage">
       <div className="flex items-center gap-2 text-[12px]">
         <span className={`font-mono font-semibold ${t.direction === "long" ? "text-gain" : "text-loss"}`}>{t.direction}</span>
         <span className="font-medium">{t.symbol}</span>
@@ -750,7 +889,7 @@ function CancelIf({ t, coin, busy }: { t: TradeWithTags; coin: string; busy: boo
   return (
     <div className="space-y-1 border-t border-border/40 pt-2 text-[12px]" data-testid="hl-cancel-if">
       {mine.map((r) => (
-        <div key={r.id} className="truncate font-mono text-[11px] text-muted-foreground">
+        <div key={r.id} className="break-words font-mono text-[11px] text-muted-foreground">
           {r.line}
         </div>
       ))}

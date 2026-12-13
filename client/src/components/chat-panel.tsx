@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { readChartScreen, useHasChartScreen } from "@/lib/chart-screen";
 import { ArrowUp, Check, ChevronDown, DollarSign, ImagePlus, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -247,7 +247,7 @@ function ToolChips({ tools }: { tools: { name: string; done: boolean; ok: boolea
  * reads; it cannot place or change a trade. It stays mounted while the
  * window is folded, so an answer being written carries on.
  */
-export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBusy?: (busy: boolean) => void }) {
+export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () => void; onBusy?: (busy: boolean) => void; /** Shown in the header beside the fold button (the floating window's put-back). */ headExtra?: ReactNode }) {
   const [, navigate] = useLocation();
   const home = useChatHome();
   const [threadId, setThreadId] = useState<number | null>(null);
@@ -439,6 +439,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
               <Trash2 className="h-4 w-4" />
             </Button>
           )}
+          {headExtra}
           <Button size="sm" variant="ghost" className="h-8 px-2" onClick={onFold} title="Fold the chat away" aria-label="Fold the chat away" data-testid="chat-fold">
             <ChevronDown className="h-4 w-4" />
           </Button>

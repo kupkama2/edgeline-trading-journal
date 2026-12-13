@@ -75,11 +75,14 @@ export function BottomDock({
         aria-hidden={!open}
         data-testid={`dock-${id}`}
       >
-        <button type="button" onClick={() => onOpen(false)} data-drag-handle className="flex shrink-0 cursor-grab items-center gap-2 border-b border-border/60 px-3 py-2 text-left text-[13px] font-medium active:cursor-grabbing" title="Click to fold · drag to move, drop on the bottom edge to dock" data-testid={`dock-${id}-fold`}>
-          {icon}
-          {label}
-          <ChevronDown className="ml-auto h-4 w-4 text-muted-foreground" />
-        </button>
+        <div className="flex shrink-0 items-center border-b border-border/60 pr-1">
+          <button type="button" onClick={() => onOpen(false)} data-drag-handle className="flex min-w-0 flex-1 cursor-grab items-center gap-2 px-3 py-2 text-left text-[13px] font-medium active:cursor-grabbing" title="Click to fold · drag to move, drop on the bottom edge to dock" data-testid={`dock-${id}-fold`}>
+            {icon}
+            {label}
+            <ChevronDown className="ml-auto h-4 w-4 text-muted-foreground" />
+          </button>
+          {fl.dockButton}
+        </div>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
         {fl.extras}
       </div>

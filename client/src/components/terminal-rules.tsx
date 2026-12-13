@@ -48,7 +48,7 @@ export function TerminalRules({ coin }: { coin: string }) {
               data-testid={`rule-${r.id}`}
             >
               <span className={`h-4 rounded-sm ${side == null ? "bg-border" : side ? "bg-gain" : "bg-loss"}`} />
-              <span className="truncate">{r.line}</span>
+              <span className="break-words">{r.line}</span>
             </button>
             {open === r.id && <RulePage r={r} onClose={() => setOpen(null)} />}
           </div>

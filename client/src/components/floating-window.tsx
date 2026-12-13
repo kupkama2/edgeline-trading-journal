@@ -4,6 +4,7 @@
  * it docks again. Where it floats is remembered per card. The last one touched stands in front. Phones keep the dock.
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent as RMouseEvent, type PointerEvent as RPointerEvent } from "react";
+import { PanelBottom } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -123,5 +124,22 @@ export function useFloating(id: string) {
       </>
     ),
     dock: () => save(null),
+    /** While it floats, in its header: puts it back where it was docked, at its own size. */
+    dockButton: floating ? (
+      <button
+        type="button"
+        data-no-drag
+        onClick={(e) => {
+          e.stopPropagation();
+          save(null);
+        }}
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-secondary hover:text-foreground"
+        title="Put back in its place"
+        aria-label="Put back in its place"
+        data-testid={`float-${id}-dock`}
+      >
+        <PanelBottom className="h-4 w-4" />
+      </button>
+    ) : null,
   };
 }
