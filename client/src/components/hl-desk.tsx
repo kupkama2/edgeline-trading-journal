@@ -24,6 +24,16 @@ const n = (s: string): number | null => {
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";
 const OWNIT_RISK_KEY = "edgeline.terminal.ownit-risk.v1";
+/** The trades he took off the chart (their ids); the rest are drawn faintly behind the one in focus. */
+const HIDDEN_KEY = "edgeline.terminal.hl-hidden-trades.v1";
+const readHidden = (): Set<number> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(scopedKey(HIDDEN_KEY)) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "number") : []);
+  } catch {
+    return new Set();
+  }
+};
 const TICK_KEY = "edgeline.terminal.ticket-venues.v1";
 const LOG_KEY = "edgeline.terminal.send-log.v1";
 /** One press of Send: the trade, and what each ticked venue answered. */
@@ -85,6 +95,19 @@ export const HlDesk = forwardRef<
   // A trade under the mouse in the list: drawn on the chart in place of the picked one, without a click.
   const [hovered, setHovered] = useState<number | null>(null);
   const shown = mine.find((t) => t.id === hovered) ?? live;
+  const [hidden, setHidden] = useState<Set<number>>(readHidden);
+  const toggleHidden = (id: number) =>
+    setHidden((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      try {
+        // Only ids of trades still on: a closed one's switch goes with it.
+        localStorage.setItem(scopedKey(HIDDEN_KEY), JSON.stringify(Array.from(next).filter((x) => (journal ?? []).some((t) => t.id === x && (t.status === "pending" || t.status === "open")))));
+      } catch {
+        /* private mode: kept for this visit only */
+      }
+      return next;
+    });
   useEffect(() => {
     setPicked(null);
     setHovered(null);
@@ -272,7 +295,7 @@ export const HlDesk = forwardRef<
     job.then(() => toast({ title: what })).catch((err) => toast({ title: `Not done: ${what.toLowerCase()}`, description: said(err), variant: "destructive" }));
 
   /* The chart's lines: the selected trade's when one is picked, else the ticket's. */
-  const lines = useMemo<Level[]>(() => {
+  const focusLines = useMemo<Level[]>(() => {
     if (shown) {
       const paused = !!(shown as any).pausedAt;
       const waiting = shown.status === "pending";
@@ -292,6 +315,19 @@ export const HlDesk = forwardRef<
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
   }, [shown, entry, stop, target, long, open]);
+  /* The other trades he keeps on the chart: quiet lines behind the one in focus, no axis labels. */
+  const lines = useMemo<Level[]>(() => {
+    const out = [...focusLines];
+    for (const t of mine) {
+      if (t.id === shown?.id || hidden.has(t.id)) continue;
+      const q = (c: string) => `${c}@0.45`;
+      out.push({ price: t.entryPrice, label: t.direction, color: q("entry"), dashed: true, faint: true });
+      const s = currentStop(t);
+      if (s != null) out.push({ price: s, label: "", color: q("stop"), dashed: true, faint: true });
+      if (t.initialTarget != null) out.push({ price: t.initialTarget, label: "", color: q("target"), dashed: true, faint: true });
+    }
+    return out;
+  }, [focusLines, mine, shown, hidden]);
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
   const box = useMemo<PlanBox | null>(() => {
     if (shown) {
@@ -345,21 +381,30 @@ export const HlDesk = forwardRef<
       {mine.length > 0 && (
         <div className="bg-card py-1" data-testid="hl-desk-trades">
           {mine.map((t) => (
+            <div key={t.id} className={`grid grid-cols-[auto_minmax(0,1fr)] items-center transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""}`} onMouseEnter={() => setHovered(t.id)} onMouseLeave={() => setHovered((h) => (h === t.id ? null : h))}>
+            {/* The side's marker is the chart switch: filled, drawn on the chart; hollow, off it. */}
             <button
-              key={t.id}
+              type="button"
+              onClick={() => toggleHidden(t.id)}
+              className="flex h-full items-center py-1 pl-3 pr-1"
+              title={hidden.has(t.id) ? "Show on the chart" : "Hide from the chart"}
+              aria-pressed={!hidden.has(t.id)}
+              data-testid={`hl-trade-show-${t.id}`}
+            >
+              <span className={`block h-3.5 w-1.5 rounded-sm border ${t.direction === "long" ? "border-gain" : "border-loss"} ${hidden.has(t.id) ? "" : t.direction === "long" ? "bg-gain" : "bg-loss"}`} />
+            </button>
+            <button
               type="button"
               onClick={() => setPicked(picked === t.id ? null : t.id)}
-              onMouseEnter={() => setHovered(t.id)}
-              onMouseLeave={() => setHovered((h) => (h === t.id ? null : h))}
-              className={`grid w-full grid-cols-[3px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""}`}
+              className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1 pl-1.5 pr-3 text-left font-mono text-[12px] ${hidden.has(t.id) && picked !== t.id ? "text-muted-foreground" : ""}`}
               data-testid={`hl-trade-${t.id}`}
             >
-              <span className={`h-4 rounded-sm ${t.direction === "long" ? "bg-gain" : "bg-loss"}`} />
               <span className="truncate">
                 {t.direction} {t.entryPrice}
               </span>
               <span className="text-muted-foreground">{(t as any).pausedAt ? "paused" : t.status === "pending" ? "resting" : "on"}</span>
             </button>
+            </div>
           ))}
         </div>
       )}

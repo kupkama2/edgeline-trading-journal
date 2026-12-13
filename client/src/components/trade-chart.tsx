@@ -744,6 +744,21 @@ const toBar = (k: Candle) => ({
  * switch moves the chart with everything else instead of leaving one dark
  * rectangle in the middle of a light page.
  */
+/** A colour made see-through by a factor: hsl() with or without its own alpha, #rrggbb, or rgb(). */
+export function withAlpha(c: string, a: number): string {
+  if (!(a < 1)) return c;
+  const hsl = /^hsl\(([^/)]+?)(?:\s*\/\s*([\d.]+))?\)$/.exec(c);
+  if (hsl) return `hsl(${hsl[1].trim()} / ${+(Number(hsl[2] ?? 1) * a).toFixed(3)})`;
+  const hex = /^#([0-9a-f]{6})$/i.exec(c);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+  const rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(c);
+  if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${+(Number(rgb[4] ?? 1) * a).toFixed(3)})`;
+  return c;
+}
+
 function palette(host: HTMLElement) {
   const cs = getComputedStyle(host);
   const tok = (name: string, alpha?: number, fallback = "#888888") => {
@@ -2375,7 +2390,8 @@ export function Candles({
       series.createPriceLine({
         price: l.price,
         // One of the trade's own colours by name, or a colour given outright.
-        color: (colors as any)[l.color] ?? (/^(#|rgb|hsl)/.test(l.color) ? l.color : colors.entry),
+        // "stop@0.45": that colour, see-through.
+        color: withAlpha((colors as any)[l.color.split("@")[0]] ?? (/^(#|rgb|hsl)/.test(l.color) ? l.color.split("@")[0] : colors.entry), l.color.includes("@") ? Number(l.color.split("@")[1]) : 1),
         lineWidth: 1,
         // A level kept for context rather than one in force — the stop a
         // trade started with, once it has been moved. Dotted and unlabelled

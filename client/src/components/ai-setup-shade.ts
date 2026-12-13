@@ -1,10 +1,6 @@
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import type { AiSetup } from "@/lib/ai-setup";
 
-/** Money colours: the target side green, the risk side red, see-through so the trader's own box shows beside it. */
-const GREEN = "38,166,154";
-const RED = "239,83,80";
-
 /**
  * The chat's version of the setup as a position box, beside the trader's own: same width, just to its right, so
  * the two can be compared at a glance (how far the entry, the stop and the targets moved). With no position
@@ -19,11 +15,14 @@ export interface BoxLook {
   /** "view": the right edge of what is on screen. "last": just past the last candle where there is room, else the right edge too. */
   stand: "view" | "last";
 }
-const AI_LOOK: BoxLook = { rgb: () => ({ risk: RED, reward: GREEN }), fill: 0.16, dashed: true, caption: "AI", stand: "view" };
-/** The order ticket's trade, in the position tool's own colours (a long: target blue, stop grey; a short the other way). */
+/** The position tool's own colours, his trades' and the AI's alike: the target zone grey, the stop zone blue, either side. */
+const TRADE_RGB = () => ({ risk: "12,50,153", reward: "99,99,99" });
+/** The AI's version: his trades' colours, lighter and dashed, captioned. */
+const AI_LOOK: BoxLook = { rgb: TRADE_RGB, fill: 0.14, dashed: true, caption: "AI", stand: "view" };
+/** The order ticket's trade, or the one in focus. */
 export const TICKET_LOOK: BoxLook = {
-  rgb: (side) => (side === "long" ? { risk: "99,99,99", reward: "12,50,153" } : { risk: "12,50,153", reward: "99,99,99" }),
-  fill: 0.34,
+  rgb: TRADE_RGB,
+  fill: 0.24,
   dashed: false,
   caption: "",
   stand: "last",

@@ -21,15 +21,15 @@ describe("positions drawn in the old colours", () => {
   const blue = "#0C3299";
   const d = (kind: string, targetColor: string, stopColor: string, extra: object = {}) => ({ id: "a", kind, points: [], style: { targetColor, stopColor, ...extra } });
   const swap = (list: unknown[]) => JSON.parse(swapOldPositionColours(JSON.stringify(list)));
-  it("take the new ones: a long's target blue, a short's grey", () => {
-    const out = swap([d("long-position", grey, blue), d("short-position", blue, grey)]);
-    expect(out[0].style).toMatchObject({ targetColor: blue, stopColor: grey });
+  it("take the new ones: the target grey and the stop blue, long or short", () => {
+    const out = swap([d("long-position", blue, grey), d("short-position", blue, grey)]);
+    expect(out[0].style).toMatchObject({ targetColor: grey, stopColor: blue });
     expect(out[1].style).toMatchObject({ targetColor: grey, stopColor: blue });
   });
   it("are left alone when already new, recoloured, templated, or not a position, and a second pass changes nothing", () => {
-    const list = [d("long-position", blue, grey), d("long-position", "#ff0000", blue), d("short-position", blue, grey, { edgelineTemplate: "Mine" }), d("rectangle", grey, blue)];
+    const list = [d("long-position", grey, blue), d("short-position", grey, blue), d("long-position", "#ff0000", grey), d("short-position", blue, grey, { edgelineTemplate: "Mine" }), d("rectangle", blue, grey)];
     expect(swap(list)).toEqual(list);
-    const once = swapOldPositionColours(JSON.stringify([d("long-position", grey, blue)]));
+    const once = swapOldPositionColours(JSON.stringify([d("long-position", blue, grey)]));
     expect(swapOldPositionColours(once)).toBe(once);
     expect(swapOldPositionColours("not json")).toBe("not json");
   });
