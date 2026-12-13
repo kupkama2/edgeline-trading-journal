@@ -106,14 +106,6 @@ const BY_ROOT = new Map(CONTRACTS.map((c) => [c.root, c]));
 /** Roots longest-first, so "MNQ" is tested before "NQ" on "MNQU6". */
 const ROOTS_BY_LENGTH = CONTRACTS.map((c) => c.root).sort((a, b) => b.length - a.length);
 
-/** Kept for the settings screen and tests; derived so it cannot drift. */
-export const SYMBOL_ALIASES: Record<string, string> = Object.fromEntries(
-  CONTRACTS.map((c) => [c.root, c.underlying]),
-);
-export const CONTRACT_POINT_VALUES: Record<string, number> = Object.fromEntries(
-  CONTRACTS.map((c) => [c.root, c.pointValue]),
-);
-
 // Standard CME futures month codes.
 const MONTH_CODES = "FGHJKMNQUVXZ";
 const CONTRACT_SUFFIX = new RegExp(`^[${MONTH_CODES}]\\d{1,2}$`);

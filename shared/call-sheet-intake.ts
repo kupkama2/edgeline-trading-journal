@@ -164,7 +164,6 @@ export interface VideoRule {
   titleMatch?: string;
   tier: WatchTier;
 }
-export const videoRuleSchema = z.object({ coach: z.string().min(1).max(64), titleMatch: z.string().max(120).optional(), tier: z.enum(WATCH_TIERS) });
 
 const titleFits = (title: string, match?: string) => {
   const m = (match ?? "").trim().toLowerCase();
@@ -186,7 +185,6 @@ export function videoTier(v: { coach?: string | null; title?: string }, rules: V
   if (tiers[coach] === "t1") return { tier: "skim", rule: null };
   return { tier: "log", rule: null };
 }
-export const TIER_ORDER: Record<WatchTier, number> = { watch: 0, log: 1, skim: 2, skip: 3 };
 
 /* --------------------------------- YouTube --------------------------------- */
 

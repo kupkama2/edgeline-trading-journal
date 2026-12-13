@@ -5,7 +5,7 @@ import type { Request } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { registerRoutes } from "./routes";
 import { loggableError } from "./errors";
-import { setupAuth, setupAuthStub } from "./auth";
+import { setupAuth } from "./auth";
 import { serveStatic } from "./static";
 import { createServer } from "node:http";
 import { bodyParser } from "./body";
@@ -81,7 +81,6 @@ app.use((req, res, next) => {
   // Must precede registerRoutes — the /api guard only protects routes
   // registered after it.
   setupAuth(app);
-  setupAuthStub(app);
   // Behind the wall: whoever is refused there is refused before a byte of their body is read.
   app.use(bodyParser);
   app.use(express.urlencoded({ extended: false, limit: "100kb" }));

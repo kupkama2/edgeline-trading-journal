@@ -209,7 +209,6 @@ async function resolveAccount(profile: {
   return user;
 }
 
-
 /**
  * The session store with the last half minute of reads kept in memory. Each page load makes ten or more API calls,
  * and every one read its session from Postgres; a session only changes when this server writes or destroys it,
@@ -490,8 +489,5 @@ function setupLocalAccount(app: Express) {
     next();
   });
 }
-
-/** Kept for the call in index.ts; the local-account path handles the stub now. */
-export function setupAuthStub(_app: Express) {}
 
 export { storageFor };

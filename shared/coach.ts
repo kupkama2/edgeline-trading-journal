@@ -389,6 +389,3 @@ export function reviewAll(
       b.findings.reduce((x, f) => x + f.costR, 0) - a.findings.reduce((x, f) => x + f.costR, 0),
   );
 }
-
-/** True when a trade should never reach the coach (it was never a position). */
-export const coachIgnores = isMissed;

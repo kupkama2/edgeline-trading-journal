@@ -26,10 +26,6 @@ function cell(v: unknown): string {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-export function toCsv(rows: (string | number | null | undefined)[][]): string {
-  return rows.map((r) => r.map(cell).join(",")).join("\n");
-}
-
 const EXPORT_COLUMNS = [
   "id", "date", "time", "symbol", "direction", "status",
   "size", "sizeUnit", "pointValue",

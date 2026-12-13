@@ -544,6 +544,3 @@ export async function intakeTick(now = Date.now()): Promise<void> {
     running = false;
   }
 }
-
-/** For tests: forget when each poller last ran. */
-export const resetIntakeClock = () => void (last = { discord: 0, youtube: 0, parse: 0, count: 0 });
