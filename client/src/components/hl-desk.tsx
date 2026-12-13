@@ -204,8 +204,10 @@ export const HlDesk = forwardRef<
     for (const v of todo) {
       try {
         if (v.id === "hl") {
-          await send.mutateAsync({ ...plan, entry: v.p.entry, stop: v.p.stop, target: v.p.target });
-          results.push({ venue: "HL", ok: true, text: `resting ${v.p.size} at ${v.p.entry}` });
+          const out: any = await send.mutateAsync({ ...plan, entry: v.p.entry, stop: v.p.stop, target: v.p.target });
+          // What the venue said about the entry: resting, or filled at once when the price was already there.
+          const said0 = Array.isArray(out?.statuses) && typeof out.statuses[0] === "string" ? out.statuses[0] : "sent";
+          results.push({ venue: "HL", ok: true, text: `${said0} ${v.p.size} at ${v.p.entry}` });
         } else {
           const res = await sendOwnitTicket({ symbol: coin, isLong: long, entry: String(v.p.entry), tp: String(v.p.target), sl: String(v.p.stop), size: String(v.p.size) });
           results.push({ venue: "Ownit", ok: res.ok, text: res.ok ? (res.submitted ? `placed ${v.p.size}` : `form filled, ${v.p.size}: press its button`) : res.text });
