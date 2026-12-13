@@ -16,7 +16,7 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, DollarSign, ExternalLink, Loader2, Maximize2, Minimize2, PanelBottom, Star, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, DollarSign, ExternalLink, Loader2, Maximize2, Minimize2, Newspaper, Star, ArrowLeftRight, X } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
@@ -44,7 +44,8 @@ import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
 import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
 import { usePriceAlertsOnChart } from "@/components/price-alerts";
 import { TerminalRules } from "@/components/terminal-rules";
-import { AllOpen } from "@/components/all-open";
+import { OtherMarkets } from "@/components/all-open";
+import { BottomDock, useDockOpen } from "@/components/bottom-dock";
 import { levelInstruments } from "@shared/terminal-levels";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
@@ -311,23 +312,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   };
   // The chart over the whole window, for drawing: Esc or the button again brings the page back.
   const [full, setFull] = useState(false);
-  // In full screen, the trades and the positions in a drawer from the bottom, for a look without leaving it. Remembered.
-  const [fullSide, setFullSide] = useState(() => {
-    try {
-      return localStorage.getItem("edgeline.terminal.full-side.v1") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const toggleFullSide = () =>
-    setFullSide((v) => {
-      try {
-        localStorage.setItem("edgeline.terminal.full-side.v1", v ? "0" : "1");
-      } catch {
-        /* private mode */
-      }
-      return !v;
-    });
+  // The trades and the coaches' takes: two cards that pop up from the bottom, as the chat does. Remembered.
+  const [tradesOpen, setTradesOpen] = useDockOpen("terminal-trades");
+  const [newsOpen, setNewsOpen] = useDockOpen("terminal-news");
   const [viewH, setViewH] = useState(() => window.innerHeight);
   useEffect(() => {
     if (!full) return;
@@ -677,6 +664,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     return () => window.removeEventListener(SETUP_EVENT, take);
   }, [charted]); // eslint-disable-line react-hooks/exhaustive-deps
   const handedHere = handed && charted && aiMarket(charted) === aiMarket(handed.coin) ? handed : null;
+  // A trade handed over to be set up opens the trades card, where its ticket is.
+  useEffect(() => {
+    if (handedHere && hlSymbol) setTradesOpen(true);
+  }, [handedHere?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // On a Binance market the same hand-over fills that account's own ticket.
   useEffect(() => {
     if (!handedHere || hlSymbol) return;
@@ -867,7 +858,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
-        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background ${fullSide ? "pb-[45vh] md:pb-[34vh]" : ""}` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
+        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
           {coach.tickers.length > 0 && (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Call Sheet markets" data-testid="terminal-sheet-tickers">
@@ -1215,18 +1206,6 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   )}
                 </span>
               )}
-              {full && (
-                <button
-                  type="button"
-                  onClick={toggleFullSide}
-                  className={`order-last ml-auto flex shrink-0 items-center rounded p-1 transition-colors ${fullSide ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                  title={fullSide ? "Hide the trades" : "Show the trades below the chart"}
-                  aria-pressed={fullSide}
-                  data-testid="terminal-full-side"
-                >
-                  <PanelBottom className="h-3.5 w-3.5" />
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => setFull((f) => !f)}
@@ -1335,31 +1314,23 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           </div>
 
           {/* A Hyperliquid market: the chart stays the whole width; its trades (and the ticket, once a trade is set up) sit under it. Alerts live on the chart (right-click). */}
-          {/* Kept mounted in full screen (only hidden): the ticket's lines and box on the chart, and a drag of them, live here. */}
-          {/* In full screen these move to a drawer from the bottom (or slide out of sight), still mounted. */}
-          <div
-            className={
-              full
-                ? `fixed inset-x-0 bottom-0 z-[51] grid h-[45vh] grid-cols-[minmax(0,1fr)] content-start overflow-y-auto md:h-[34vh] md:content-stretch md:overflow-hidden ${hlSymbol && !chartOnly ? "md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)]" : "md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]"} gap-px border-t border-border/60 bg-border/50 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${fullSide ? "" : "pointer-events-none translate-y-full"}`
-                : "contents"
-            }
-            aria-hidden={full && !fullSide ? true : undefined}
-            data-testid="terminal-below"
-          >
-          {full && (
-            <div className="min-w-0 bg-card md:overflow-y-auto">
-              <AllOpen symbol={hlSymbol ?? symbol} names={hlSymbol ? levelInstruments("hyperliquid", hlSymbol) : levelInstruments(rule ? "binance" : "sheet", symbol)} />
-            </div>
-          )}
+          {/* The trades (this market's, the ticket, the other markets') and the coaches' takes pop up from the bottom,
+              in full screen too. Folded, they stay mounted: the ticket's lines and box on the chart, and a drag of them, live there. */}
           {hlSymbol && (
-            <div className={full ? "min-w-0 content-start bg-card md:overflow-y-auto" : "grid min-w-0"} data-testid="terminal-hl-below">
-              <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
-              <TerminalRules coin={hlSymbol} />
-            </div>
+            <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
+              <div className="grid min-w-0" data-testid="terminal-hl-below">
+                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
+                <TerminalRules coin={hlSymbol} />
+              </div>
+              <OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />
+            </BottomDock>
           )}
-          <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
-          {!chartOnly && <div className={full ? "min-w-0 overflow-x-auto bg-card md:overflow-y-auto" : "contents"}><BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} /></div>}
-          </div>
+          {coach.said.length > 0 && (
+            <BottomDock id="terminal-news" label="News" icon={<Newspaper className="h-4 w-4" />} open={newsOpen} onOpen={setNewsOpen} at={!hlSymbol ? "left-3" : tradesOpen ? "left-[464px]" : "left-[132px]"} atPhone={hlSymbol ? "max-sm:left-[132px]" : ""}>
+              <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
+            </BottomDock>
+          )}
+          {!chartOnly && !full && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}

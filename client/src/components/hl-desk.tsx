@@ -58,6 +58,10 @@ const readLog = (): SendLog[] => {
 export interface HlDeskHandle {
   /** A line dragged on the chart. */
   onLevel: (field: LevelField, price: number, done: boolean) => void;
+  /** A trade of this market under the mouse in another list: drawn on the chart while it stays there. */
+  hover: (id: number | null) => void;
+  /** A trade clicked in another list: kept on the chart with its settings open; clicked again, let go. */
+  pick: (id: number) => void;
 }
 
 const field = "w-full rounded border border-border/60 bg-background px-2 py-1 text-right font-mono text-[13px] outline-none focus:border-primary";
@@ -87,10 +91,12 @@ export const HlDesk = forwardRef<
   const acct = status.data?.accounts[0] ?? null;
   const journal = useAllTrades().data;
   const names = useMemo(() => levelInstruments("hyperliquid", coin), [coin]);
-  // This market's trades on this account that wait or run, the entry nearest the price first.
+  // This market's trades on this account that wait or run.
   const mine = useMemo(() => {
     const all = (journal ?? []).filter((t) => acct && t.account === acct.name && (t.status === "pending" || t.status === "open") && names.includes(t.symbol.toUpperCase()));
-    return last != null ? all.sort((a, b) => Math.abs(a.entryPrice - last) - Math.abs(b.entryPrice - last)) : all.sort((a, b) => b.entryTime.localeCompare(a.entryTime));
+    // Positions on first, then the orders waiting; within each, the entry nearest the price.
+    const on = (t: TradeWithTags) => (t.status === "open" ? 0 : 1);
+    return last != null ? all.sort((a, b) => on(a) - on(b) || Math.abs(a.entryPrice - last) - Math.abs(b.entryPrice - last)) : all.sort((a, b) => on(a) - on(b) || b.entryTime.localeCompare(a.entryTime));
   }, [journal, acct, names, last]);
   const [picked, setPicked] = useState<number | null>(null);
   const live = mine.find((t) => t.id === picked) ?? null;
@@ -408,6 +414,8 @@ export const HlDesk = forwardRef<
         else if (kind === "stop") setStop(v);
         else setTarget(v);
       },
+      hover: (id) => setHovered(id),
+      pick: (id) => setPicked((p) => (p === id ? null : id)),
     }),
     [live],
   );
