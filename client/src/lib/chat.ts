@@ -141,6 +141,8 @@ export const TOOL_LABEL: Record<string, string> = {
   upcoming_events: "Checking the calendar",
   price_candles: "Reading the candles",
   show_chart: "Drawing a chart",
+  coach_rules: "Reading the coaches' rules",
+  suggest_setup: "Drawing its version on the chart",
   web_search: "Searching the web",
   trading_brain_search: "Searching the trading brain",
   trading_brain_read: "Reading the trading brain",

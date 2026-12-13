@@ -7,6 +7,7 @@ import { useScreenerCoin } from "@/lib/screener";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { queryClient } from "@/lib/queryClient";
+import { saveAiSetup } from "@/lib/ai-setup";
 import { chartOf, streamChat, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
 
 const MODEL_KEY = "edgeline.chat.model";
@@ -199,6 +200,8 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
         } else if (e.t === "thinking") setLive((l) => (l ? { ...l, thinking: (l.thinking + e.d).slice(-400) } : l));
         else if (e.t === "tool") {
           used.push(e.name);
+          // The chat's own version of a setup it rated: drawn next to the trader's on the Terminal chart.
+          if (e.name === "suggest_setup") saveAiSetup(e.input);
           const chart = chartOf(e.name, e.input);
           if (chart) drawn.push(chart);
           setLive((l) => (l ? { ...l, tools: [...l.tools, { name: e.name, done: false, ok: true }], charts: chart ? [...l.charts, chart] : l.charts } : l));

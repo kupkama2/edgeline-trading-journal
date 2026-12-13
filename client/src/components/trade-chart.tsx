@@ -1,3 +1,7 @@
+import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
+import { AiSetupShade } from "@/components/ai-setup-shade";
+import type { AiSetup } from "@/lib/ai-setup";
+import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
@@ -195,6 +199,8 @@ interface Seg {
   from: Time | null;
   touch: Time | null;
   dash: number[];
+  /** New since the trader last looked: drawn with a glow until the mouse passes over it. */
+  glow?: string | null;
 }
 /** A coach's trade entry: a small arrow at the bar it was opened in, with whose it is. */
 interface Mark {
@@ -265,6 +271,21 @@ class ZoneShade {
                   context.lineTo(b, y);
                   context.stroke();
                 };
+                if (g.glow) {
+                  context.save();
+                  context.globalAlpha = 1;
+                  context.setLineDash([]);
+                  context.shadowColor = g.glow;
+                  context.shadowBlur = 10 * vr;
+                  context.strokeStyle = g.glow;
+                  context.lineWidth = 2.5 * vr;
+                  context.beginPath();
+                  context.moveTo(x0, y);
+                  context.lineTo(W, y);
+                  context.stroke();
+                  context.restore();
+                  context.lineWidth = Math.max(1, Math.round(vr));
+                }
                 if (xt == null) line(x0, W, 1);
                 else {
                   const x1 = Math.max(x0, xt * hr);
@@ -1197,6 +1218,7 @@ export function Candles({
   volume,
   structure,
   profile,
+  aiSetup,
   coachDrawings,
   position,
   onPick,
@@ -1264,6 +1286,8 @@ export function Candles({
   structure?: { h4: { t: number; v: number }[] | null } | null;
   /** The volume profile of the bars on screen, on the right: grey rows, the value area stronger, an orange POC. */
   profile?: boolean;
+  /** The chat's version of the setup: a box beside the trader's drawn position, and the levels it named. */
+  aiSetup?: AiSetup | null;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
   coachDrawings?: ChartDrawing[];
   /** A trade as a box: entry to target and entry to stop, over the time it ran. Its prices are kept in view. */
@@ -1387,6 +1411,8 @@ export function Candles({
           kind: String(d.kind),
           points: (d.points ?? []).map((p: any) => ({ time: Number(p.time), price: Number(p.price) })),
           ...(typeof d.style?.text === "string" && d.style.text ? { text: d.style.text } : {}),
+          ...(d.style?.stopLevel != null ? { stopLevel: Number(d.style.stopLevel) } : {}),
+          ...(d.style?.profitLevel != null ? { profitLevel: Number(d.style.profitLevel) } : {}),
         })),
         from: range ? Number(range.from) : null,
         to: range ? Number(range.to) : null,
@@ -1598,7 +1624,6 @@ export function Candles({
       kineticScroll: { mouse: false, touch: false },
       handleScale: GLIDE_SCALE,
     });
-    const offGlide = attachGlide(chart, host);
     const series = chart.addSeries(CandlestickSeries, {
       upColor: colors.up,
       downColor: colors.down,
@@ -1630,6 +1655,7 @@ export function Candles({
         };
       },
     });
+    const offGlide = attachGlide(chart, host, series);
 
     /* The OHLC readout is written straight into the DOM rather than held in
        state: it changes on every pixel of mouse movement, and re-rendering the
@@ -1794,6 +1820,61 @@ export function Candles({
   useEffect(() => {
     drawStructure();
   }, [structure, candles, visibleUntil, epoch, interval]);
+
+  /*
+   * The chat's version of the setup, beside the trader's own position box (the last one drawn), and the levels
+   * it named as dashed lines across the chart.
+   */
+  const aiShade = useRef<AiSetupShade | null>(null);
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const shade = new AiSetupShade();
+    a.series.attachPrimitive(shade as any);
+    aiShade.current = shade;
+    return () => {
+      aiShade.current = null;
+      try {
+        a.series.detachPrimitive(shade as any);
+      } catch {
+        /* the chart went first */
+      }
+    };
+  }, [epoch]);
+  useEffect(() => {
+    const a = api.current;
+    const shade = aiShade.current;
+    if (!a || !shade) return;
+    // A bar's number for a time in seconds; past the last bar, counted on at the bar spacing.
+    const logicalOf = (sec: number) => {
+      const all = bars();
+      const ms = sec * 1000;
+      if (!all.length) return 0;
+      const step = all.length > 1 ? all[all.length - 1].t - all[all.length - 2].t : 60_000;
+      if (ms >= all[all.length - 1].t) return all.length - 1 + (ms - all[all.length - 1].t) / step;
+      let lo = 0;
+      let hi = all.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (all[mid].t >= ms) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
+    };
+    const place = () => {
+      const mine = (drawingsRef.current?.drawings() ?? []).map((d: any) => positionOf({ kind: String(d.kind), points: (d.points ?? []).map((p: any) => ({ time: Number(p.time), price: Number(p.price) })), style: d.style })).filter(Boolean).at(-1);
+      return mine ? { from: logicalOf(Math.min(mine.from, mine.to)), to: logicalOf(Math.max(mine.from, mine.to)) } : null;
+    };
+    shade.set(aiSetup ?? null, place, () => bars().length - 1);
+    const lines = (aiSetup?.levels ?? []).map((l) =>
+      a.series.createPriceLine({ price: l.price, title: `AI ${l.label}`, color: "rgba(242,243,245,0.7)", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true }),
+    );
+    const off = drawingsRef.current?.on("change", () => shade.update());
+    return () => {
+      off?.();
+      for (const l of lines) a.series.removePriceLine(l);
+    };
+  }, [aiSetup, epoch, drawings]);
 
   /*
    * The visible range's volume profile, worked out again whenever the view
@@ -2301,6 +2382,8 @@ export function Candles({
    */
   const contextRef = useRef(context);
   contextRef.current = context;
+  const seen = useSeenLevels();
+  const glowRef = useRef<{ key: string; prices: number[] }[]>([]);
   const marksRef = useRef(contextMarks);
   marksRef.current = contextMarks;
   useEffect(() => {
@@ -2322,6 +2405,9 @@ export function Candles({
     };
     const shade: { lo: number; hi: number; color: string; from: Time | null }[] = [];
     const segs: Seg[] = [];
+    const glowing: { key: string; prices: number[] }[] = [];
+    // The first visit: what is on the chart now is taken as seen.
+    if (!seen.init && context?.length) markSeen(context.filter((l) => l.src && !["atr", "daily", "read"].includes(l.src)).map(levelKey), true);
     for (const l of context ?? []) {
       const posted = l.about?.at ? Date.parse(l.about.at) : l.about?.date ? Date.parse(`${l.about.date}T00:00:00Z`) : NaN;
       const i0 = barAt(Number.isFinite(posted) ? posted : null);
@@ -2338,7 +2424,10 @@ export function Candles({
       }
       const dash = l.dotted ? [2, 3] : l.dashed ? [6, 4] : [];
       const color = faded(l.color, l.fade * (l.box ? 0.5 : 0.85));
-      (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash }));
+      const coachLevel = !!l.src && !["atr", "daily", "read"].includes(l.src);
+      const glow = coachLevel && seen.init && !seen.keys[levelKey(l)] ? l.color : null;
+      if (glow) glowing.push({ key: levelKey(l), prices: l.priceHigh != null ? [l.price, l.priceHigh] : [l.price] });
+      (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow }));
       if (l.zone && l.priceHigh != null) shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.22 : 0.1) * l.fade) });
     }
     const marks = (contextMarks ?? []).flatMap((m) => {
@@ -2347,8 +2436,31 @@ export function Candles({
       return i == null ? [] : [{ time: time(i) as Time, price: m.price, color: m.color, up: m.long, text: m.text }];
     });
     a.zones.set(shade, segs, marks);
+    glowRef.current = glowing;
     // The last bar's time and range are all a tick can change here.
-  }, [context, contextMarks, epoch, candles.length, candles[candles.length - 1]?.h, candles[candles.length - 1]?.l]);
+  }, [context, contextMarks, epoch, candles.length, candles[candles.length - 1]?.h, candles[candles.length - 1]?.l, seen]);
+  /* A glowing level loses its glow once the mouse passes within a few pixels of it. */
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const onMove = (param: { point?: { x: number; y: number } }) => {
+      const y = param.point?.y;
+      if (y == null || !glowRef.current.length) return;
+      const hit = glowRef.current.filter((g) => g.prices.some((p) => {
+        const py = a.series.priceToCoordinate(p);
+        return py != null && Math.abs(py - y) <= 6;
+      }));
+      if (hit.length) markSeen(hit.map((g) => g.key));
+    };
+    a.chart.subscribeCrosshairMove(onMove as any);
+    return () => {
+      try {
+        a.chart.unsubscribeCrosshairMove(onMove as any);
+      } catch {
+        /* the chart went first */
+      }
+    };
+  }, [epoch]);
 
   // Switched on or off between ticks: drawn at once, not at the next bar.
   useEffect(() => {
@@ -2675,7 +2787,7 @@ export function Candles({
     askThin();
   };
   /* Keys while the chart is the last thing clicked: R resets the view, F a fib, L and S a long or short position,
-     Ctrl+Z (Cmd+Z) takes back the last drawing change. Typing in a field never reaches them. */
+     Ctrl+Z (Cmd+Z) takes back the last drawing change, Ctrl+Shift+Z or Ctrl+Y brings it again. Typing in a field never reaches them. */
   const resetRef = useRef(resetView);
   resetRef.current = resetView;
   useEffect(() => {
@@ -2690,6 +2802,10 @@ export function Candles({
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
       const dm = drawingsRef.current;
       const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && ((k === "z" && e.shiftKey) || (k === "y" && !e.shiftKey))) {
+        if (drawingExtras(dm)?.redo()) e.preventDefault();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "z") {
         if (drawingExtras(dm)?.undo()) e.preventDefault();
         return;

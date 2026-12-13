@@ -1,4 +1,4 @@
-import type { IChartApi } from "lightweight-charts";
+import type { IChartApi, ISeriesApi } from "lightweight-charts";
 
 /**
  * The chart's own glide runs on for about a third of a second and the owner found it too much, and its wheel
@@ -13,8 +13,15 @@ const TAU = 110;
 /** Slower than this (bars per ms) at release is a stop, not a throw. */
 const MIN_SPEED = 0.004;
 
-export function attachGlide(chart: IChartApi, host: HTMLElement): () => void {
+export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISeriesApi<"Candlestick">): () => void {
   const ts = chart.timeScale();
+  /* Dragging the price scale up or down: once let go, the scaling carries on a little, as the time glide does.
+     Sampled as the log of the scale's height, so a throw grows or shrinks it by a factor. */
+  let axis: { t: number; v: number }[] | null = null;
+  const priceSpan = () => {
+    const r = series?.priceScale().getVisibleRange();
+    return r && r.to > r.from ? r : null;
+  };
   let samples: { t: number; x: number }[] = [];
   let pressed = false;
   let raf = 0;
@@ -30,11 +37,24 @@ export function attachGlide(chart: IChartApi, host: HTMLElement): () => void {
   const down = (e: PointerEvent) => {
     if (e.button !== 0) return;
     stop();
+    const box = host.getBoundingClientRect();
+    const r0 = priceSpan();
+    if (series && r0 && e.clientX - box.left > ts.width() && e.clientY - box.top < box.height - ts.height()) {
+      axis = [{ t: e.timeStamp, v: Math.log(r0.to - r0.from) }];
+      return;
+    }
+    axis = null;
     pressed = true;
     const r = ts.getVisibleLogicalRange();
     samples = r ? [{ t: e.timeStamp, x: r.from }] : [];
   };
   const move = (e: PointerEvent) => {
+    if (axis) {
+      const r = priceSpan();
+      if (r) axis.push({ t: e.timeStamp, v: Math.log(r.to - r.from) });
+      while (axis.length > 2 && e.timeStamp - axis[0].t > 80) axis.shift();
+      return;
+    }
     if (!pressed) return;
     const r = ts.getVisibleLogicalRange();
     if (!r) return;
@@ -42,6 +62,33 @@ export function attachGlide(chart: IChartApi, host: HTMLElement): () => void {
     while (samples.length > 2 && e.timeStamp - samples[0].t > 80) samples.shift();
   };
   const up = (e: PointerEvent) => {
+    if (axis) {
+      const samples = axis;
+      axis = null;
+      const r = priceSpan();
+      if (!r || samples.length < 2 || e.timeStamp - samples[samples.length - 1].t > 60) return;
+      const dt = e.timeStamp - samples[0].t;
+      let v = dt > 0 ? (Math.log(r.to - r.from) - samples[0].v) / dt : 0;
+      if (!Number.isFinite(v) || Math.abs(v) < 0.0002) return;
+      // At most half again, or half as tall, however hard the throw.
+      v = Math.sign(v) * Math.min(Math.abs(v), Math.log(1.5) / TAU);
+      let last = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(50, now - last);
+        last = now;
+        const k = Math.exp(-t / TAU);
+        const cur = priceSpan();
+        if (!cur) return;
+        const f = Math.exp(v * TAU * (1 - k));
+        const mid = (cur.from + cur.to) / 2;
+        const half = ((cur.to - cur.from) / 2) * f;
+        series!.priceScale().setVisibleRange({ from: mid - half, to: mid + half });
+        v *= k;
+        raf = Math.abs(v) > 0.00005 ? requestAnimationFrame(step) : 0;
+      };
+      raf = requestAnimationFrame(step);
+      return;
+    }
     if (!pressed) return;
     pressed = false;
     const r = ts.getVisibleLogicalRange();

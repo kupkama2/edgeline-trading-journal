@@ -161,7 +161,7 @@ export const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] =
 ];
 
 /* What the selected drawing's panel needs from the layer: a drawing's real style, and a way to set it. */
-type Extras = { chart: IChartApi; undo: () => boolean; styleOf: (id: string) => any; setStyle: (id: string, style: any) => void; defaultStyle: (kind: string) => any };
+type Extras = { chart: IChartApi; undo: () => boolean; redo: () => boolean; styleOf: (id: string) => any; setStyle: (id: string, style: any) => void; defaultStyle: (kind: string) => any };
 const extras = new WeakMap<object, Extras>();
 export const drawingExtras = (dm: DrawingManager | null): Extras | null => (dm ? extras.get(dm) ?? null : null);
 
@@ -324,6 +324,8 @@ export function useChartDrawings(
         }
       };
       const history: string[] = [];
+      /* What Ctrl+Z took back, for Ctrl+Shift+Z (or Ctrl+Y) to bring again, until something new is drawn. */
+      const future: string[] = [];
       let last = snap();
       let lastAt = 0;
       const off = m.on("change", () => {
@@ -332,6 +334,7 @@ export function useChartDrawings(
         const cur = snap();
         if (cur !== last) {
           if (now - lastAt > 500) history.push(last);
+          future.length = 0;
           if (history.length > 100) history.shift();
           last = cur;
           lastAt = now;
@@ -339,9 +342,31 @@ export function useChartDrawings(
         save();
         dress();
       });
+      const restore = (to: string) => {
+        quiet = true;
+        try {
+          m.clear();
+          canon.clear();
+          m.importJSON(to);
+        } finally {
+          quiet = false;
+        }
+        last = to;
+        lastAt = 0;
+        save();
+        dress();
+      };
+      const redo = () => {
+        const next = future.pop();
+        if (next == null) return false;
+        history.push(last);
+        restore(next);
+        return true;
+      };
       const undo = () => {
         const prev = history.pop();
         if (prev == null) return false;
+        future.push(last);
         quiet = true;
         try {
           m.clear();
@@ -366,6 +391,7 @@ export function useChartDrawings(
       extras.set(m, {
         chart: chart.chart,
         undo,
+        redo,
         styleOf: (id) => {
           const d = m.drawings().find((x: any) => x.id === id) as any;
           return d ? baseOf(d) : null;
