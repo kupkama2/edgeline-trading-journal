@@ -42,6 +42,7 @@ import { useToast } from "@/hooks/use-toast";
 import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
 import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
 import { PriceAlerts } from "@/components/price-alerts";
+import { TerminalRules } from "@/components/terminal-rules";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
 import type { Level, LevelField } from "@/components/chart-levels";
@@ -1290,6 +1291,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     candleStyle={look.candleStyle}
                     indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
                     onAlertAt={hlSymbol ? (price) => setAlertAt((was) => ({ price, n: (was?.n ?? 0) + 1 })) : undefined}
+                    rulesCoin={hlSymbol || undefined}
                     snapRef={snapRef}
                     flow={flow}
                   />
@@ -1308,6 +1310,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           <div className="grid min-w-0 content-start gap-px overflow-hidden">
             <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
             <PriceAlerts coin={hlSymbol} last={last} at={alertAt} onLines={setAlertLines} />
+            <TerminalRules coin={hlSymbol} />
           </div>
         )}
         <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly || hlSymbol ? "hidden" : "grid"}`}>

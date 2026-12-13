@@ -357,7 +357,7 @@ const whenIn = z.object({
   coin: coinSchema,
   /** Orders placed now, from the same confirm, that the rules can name. */
   orders: z.array(planIn).max(6).default([]),
-  rules: z.array(z.object({ if: z.array(triggerIn).min(1).max(4), then: z.array(actionIn).min(1).max(6) })).min(1).max(6),
+  rules: z.array(z.object({ if: z.array(triggerIn).min(1).max(4), then: z.array(actionIn).min(1).max(6) })).max(6).default([]),
 });
 const sourceIn = z.union([
   z.object({ fib: z.object({ fibId: z.number().int().positive(), coeff }) }),
@@ -447,7 +447,11 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
     if (fib.kind !== "fib" || fib.status !== "live") throw httpError(400, "That fib is not watched.");
     return insertRule(userId, { kind: "fib_alert", coin: fib.coin, params: { fibId: fib.id, from: c.from, to: c.to, text: c.text.trim() } satisfies FibAlertParams });
   }
-  if (c.kind === "when") return (await createWhen(userId, c))[0];
+  if (c.kind === "when") {
+    const made = await createWhen(userId, c);
+    if (!made[0]) throw httpError(400, "Orders without a rule are sent from the ticket.");
+    return made[0];
+  }
   // A pegged order: where the level is now, placed there once.
   const params: PeggedParams = { account: c.account, long: c.long, risk: c.risk, source: c.source, stopOff: c.stopOff ?? null, targetOff: c.targetOff ?? null, stopCoeff: c.stopCoeff ?? null, targetCoeff: c.targetCoeff ?? null };
   const now = Date.now();
@@ -470,6 +474,7 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
  * is checked now (the venue's rounding, the risk cap) so that a plan that could never go is refused at once.
  */
 export async function createWhen(userId: number, c: z.infer<typeof whenIn>): Promise<Rule[]> {
+  if (!c.orders.length && !c.rules.length) throw httpError(400, "There is nothing to arm.");
   const s = storageFor(userId);
   const m = await hlMarket(c.coin);
   const { sizeHlPlan } = await import("@shared/hl-orders");

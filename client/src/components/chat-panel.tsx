@@ -10,6 +10,9 @@ import { saveAiSetup } from "@/lib/ai-setup";
 import { setUpTrade } from "@/lib/trade-setup";
 import { useLocation } from "wouter";
 import { addChatDrawings } from "@/lib/chat-drawings";
+import { checkProposal, proposalLines, proposalRequests, type Proposal } from "@shared/terminal-proposal";
+import { apiRequest } from "@/lib/queryClient";
+import { fmtAmount } from "@shared/metrics";
 import { chartOf, streamChat, useChatCandles, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatSetup, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
 
 const MODEL_KEY = "edgeline.chat.model";
@@ -118,6 +121,7 @@ function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) =>
       {b.charts?.map((c, i) => <ChartCard key={i} c={c} />)}
       <Markdown text={b.text} />
       {b.setups?.map((s, i) => <SetUpRow key={i} s={s} />)}
+      {b.proposals?.map((p, i) => <ProposalRow key={i} p={p} />)}
       {b.usage && (
         <p className="text-[11px] text-muted-foreground" title="Tokens read (of which served from the cache) and written, across every step of this answer">
           {modelLabel(b.model)} · {k(b.usage.input + b.usage.cached)} read{b.usage.cached ? ` (${k(b.usage.cached)} cached)` : ""} · {k(b.usage.output)} written
@@ -154,6 +158,56 @@ function SetUpRow({ s }: { s: ChatSetup }) {
         <DollarSign className="h-3 w-3" />
         AI
       </button>
+    </div>
+  );
+}
+
+/**
+ * Orders and rules the chat set up, one line each, and one Arm button that says the risk it uses (his ticket's):
+ * nothing is placed or armed until he clicks it. Once armed, the button says what came back.
+ */
+function ProposalRow({ p }: { p: Proposal }) {
+  const [state, setState] = useState<{ busy: boolean; done: string | null; error: string | null }>({ busy: false, done: null, error: null });
+  const risk = Number(localStorage.getItem("edgeline.terminal.hl-risk.v1") ?? "100") || 100;
+  const places = p.orders.length + p.rules.reduce((n, r) => n + r.then.filter((a) => a.place).length, 0) + (p.peg ? 1 : 0);
+  const arm = async () => {
+    setState({ busy: true, done: null, error: null });
+    try {
+      const status = await (await apiRequest("GET", "/api/terminal/hl/status")).json();
+      const account = status?.accounts?.find((a: any) => a.canTrade)?.name;
+      if (!account) throw new Error("No Hyperliquid account here can trade: save its API wallet key in the Terminal.");
+      let armed = 0;
+      for (const body of proposalRequests(p, { account, risk })) {
+        const out = await (await apiRequest("POST", "/api/terminal/rules", { ...body, confirm: true })).json();
+        armed += Array.isArray(out?.ids) ? out.ids.length : 1;
+      }
+      void queryClient.invalidateQueries({ queryKey: ["/api/terminal/rules"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
+      setState({ busy: false, done: `Armed${p.orders.length ? `: ${p.orders.length} placed` : ""}${armed ? `, ${armed} rule${armed > 1 ? "s" : ""}` : ""}`, error: null });
+    } catch (err: any) {
+      setState({ busy: false, done: null, error: String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 240) });
+    }
+  };
+  return (
+    <div className="space-y-1 rounded-md border border-border/60 p-2 font-mono text-[12px]" data-testid="chat-proposal">
+      {proposalLines(p).map((l, i) => (
+        <div key={i} className="truncate" title={l}>
+          {l}
+        </div>
+      ))}
+      <div className="flex items-center gap-2 pt-1 font-sans">
+        <button
+          type="button"
+          disabled={state.busy || !!state.done}
+          onClick={() => void arm()}
+          className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-white hover:bg-primary/90 disabled:opacity-50"
+          title="Places the orders above now and arms the rules on the server. Nothing happens until this click."
+          data-testid="chat-proposal-arm"
+        >
+          {state.busy ? "Arming…" : state.done ?? `Arm${places ? ` · ${fmtAmount(risk)} risk each` : ""}`}
+        </button>
+        {state.error && <span className="text-[11px] text-loss">{state.error}</span>}
+      </div>
     </div>
   );
 }
@@ -236,6 +290,8 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     const drawn: ChatChart[] = [];
     const toDraw: unknown[] = [];
     const setups: ChatSetup[] = [];
+    const proposals: Proposal[] = [];
+    const toPropose: unknown[] = [];
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
     try {
@@ -254,6 +310,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           }
           // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
           if (e.name === "draw_on_chart") toDraw.push(e.input);
+          if (e.name === "propose_orders") toPropose.push(e.input);
           const chart = chartOf(e.name, e.input);
           if (chart) drawn.push(chart);
           setLive((l) => (l ? { ...l, tools: [...l.tools, { name: e.name, done: false, ok: true }], charts: chart ? [...l.charts, chart] : l.charts } : l));
@@ -261,6 +318,12 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           if (e.name === "draw_on_chart") {
             const input = toDraw.shift();
             if (e.ok && input) addChatDrawings(input);
+          }
+          // Shown only when the server found the plan whole; the model's input as it was checked.
+          if (e.name === "propose_orders") {
+            const input = toPropose.shift() as any;
+            const made: Proposal | null = input?.coin ? { coin: String(input.coin), orders: input.orders ?? [], rules: input.rules ?? [], ...(input.peg ? { peg: input.peg } : {}) } : null;
+            if (e.ok && made && !checkProposal(made).length) proposals.push(made);
           }
           setLive((l) => {
             if (!l) return l;
@@ -270,7 +333,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           });
         }
         else if (e.t === "error") failed = e.message;
-        else if (e.t === "done") finished = { role: "assistant", text: answer.trim() + (e.note ? `\n\n_${e.note}_` : ""), tools: used, charts: drawn, setups, at: new Date().toISOString(), model: e.model, usage: e.usage };
+        else if (e.t === "done") finished = { role: "assistant", text: answer.trim() + (e.note ? `\n\n_${e.note}_` : ""), tools: used, charts: drawn, setups, proposals, at: new Date().toISOString(), model: e.model, usage: e.usage };
       }, ctl.signal);
     } catch (err: any) {
       if (!ctl.signal.aborted) failed = String(err?.message ?? err);

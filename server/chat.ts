@@ -605,6 +605,57 @@ export const CHAT_TOOLS = [
     },
   }),
   tool({
+    name: "propose_orders",
+    description:
+      "Set up conditional orders and rules he described, for him to arm with one click under your answer: orders to place now, and rules of the form IF (price reaches a level, a time passes, an order fills, a trade ends in a loss, a win, or at all) THEN (cancel orders, place an order). Examples: a long and a short together where one filling cancels the other (two rules); pull a waiting order if price gets to X before it fills; place a short when the long fails (loss); an order whose entry follows the VWAP (peg). You never send anything: this only shows him the plan, each order and rule in one line, and he arms it. He chooses the risk on his ticket; do not ask for or set one. Name orders placed now by their index in orders ({order: 0}); a trade already in his journal by its id (from open_positions). Copy his prices exactly; if a price, side or condition is unclear, ask instead of guessing.",
+    schema: z.object({
+      coin: z.string().regex(/^[A-Za-z0-9:_-]{1,24}$/),
+      orders: z.array(z.object({ side: z.enum(["long", "short"]), entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().optional() })).max(6).default([]),
+      rules: z
+        .array(
+          z.object({
+            if: z.array(z.object({ price: z.number().positive().optional(), at: z.string().max(40).optional(), order: z.number().int().min(0).optional(), trade: z.number().int().positive().optional(), on: z.enum(["filled", "loss", "win", "closed"]).optional() })).min(1).max(4),
+            then: z.array(z.object({ cancel_order: z.number().int().min(0).optional(), cancel_trade: z.number().int().positive().optional(), place: z.object({ side: z.enum(["long", "short"]), entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().optional() }).optional() })).min(1).max(6),
+          }),
+        )
+        .max(6)
+        .default([]),
+      peg: z.object({ side: z.enum(["long", "short"]), vwap: z.enum(["day", "week", "month"]), stop_distance: z.number().positive(), target_distance: z.number().positive().optional() }).optional(),
+    }),
+    input_schema: obj(
+      {
+        coin: { type: "string", description: "The Hyperliquid market, as the Terminal names it: BTC, ETH, xyz:GOLD." },
+        orders: { type: "array", maxItems: 6, description: "Limit orders to place now, each with its stop.", items: obj({ side: { type: "string", enum: ["long", "short"] }, entry: { type: "number" }, stop: { type: "number" }, target: { type: "number" } }, ["side", "entry", "stop"]) },
+        rules: {
+          type: "array",
+          maxItems: 6,
+          items: obj(
+            {
+              if: { type: "array", description: "Any one of these fires the rule. Each is one of: {price} (reached from where price is now), {at} (ISO time), {order, on} (an order of `orders` by index), {trade, on} (a journal trade by id); on is filled, loss, win or closed.", items: obj({ price: { type: "number" }, at: { type: "string" }, order: { type: "integer" }, trade: { type: "integer" }, on: { type: "string", enum: ["filled", "loss", "win", "closed"] } }, []) },
+              then: { type: "array", description: "Each is one of: {cancel_order} (index in orders), {cancel_trade} (journal id of a waiting order), {place} (an order placed only when the rule fires).", items: obj({ cancel_order: { type: "integer" }, cancel_trade: { type: "integer" }, place: obj({ side: { type: "string", enum: ["long", "short"] }, entry: { type: "number" }, stop: { type: "number" }, target: { type: "number" } }, ["side", "entry", "stop"]) }, []) },
+            },
+            ["if", "then"],
+          ),
+        },
+        peg: { ...obj({ side: { type: "string", enum: ["long", "short"] }, vwap: { type: "string", enum: ["day", "week", "month"] }, stop_distance: { type: "number" }, target_distance: { type: "number" } }, ["side", "vwap", "stop_distance"]), description: "An order whose entry follows the session (day), weekly or monthly VWAP, re-priced as it moves; stop and target at these distances from it." },
+      },
+      ["coin"],
+    ),
+    run: async (userId, input) => {
+      const { checkProposal } = await import("@shared/terminal-proposal");
+      const problems = checkProposal(input);
+      if (problems.length) return { error: problems.join(" ") };
+      const s = (await import("./storage")).storageFor(userId);
+      for (const r of input.rules)
+        for (const x of [...r.if.map((t) => t.trade), ...r.then.map((a) => a.cancel_trade)]) {
+          if (x == null) continue;
+          const t = await s.getTrade(x);
+          if (!t) return { error: `There is no trade ${x} in his journal.` };
+        }
+      return { shown: true, note: "The plan is shown under your answer with an Arm button; he chooses the risk on his ticket and arms it himself." };
+    },
+  }),
+  tool({
     name: "draw_on_chart",
     description:
       "Draw on the trader's own chart of a market: horizontal lines, boxes (a zone between two prices, over a span of dates) and short notes. They become his drawings, which he can move or delete, on every device. Use it when he asks to mark, draw or put something on the chart: levels from a picture he sent (a coach's chart, a screenshot), a price on a date, what a search found, the levels you are talking about. Check you know the market first: when the picture or the message does not say which one, or could be two (a stock and a coin of one name, a future and the index), ask which before drawing. Copy prices exactly as written on the picture; mark a price you worked out rather than read as inferred. Set coach on what a coach marked (his levels drawn orange, his boxes magenta). Labels: 1-4 words, no price (the axis shows it).",
@@ -784,7 +835,7 @@ async function runTool(userId: number, name: string, input: unknown): Promise<{ 
 
 export const CHAT_SYSTEM = `You are the analyst inside Edgeline, a trading journal and relative-strength screener, talking with the person signed in: a discretionary trader of crypto perpetuals (and some stock and index markets) on Hyperliquid. They ask about the screener, their open positions, their past trades and statistics, and for setups.
 
-You have read-only tools over the site's own data. Nothing you do can place, change or close a trade, and you should never suggest that you can.
+You have read-only tools over the site's own data. Nothing you do can place, change or close a trade, and you should never suggest that you can. When he describes orders with conditions (one cancels the other, pull it if price gets there first, place a short when the long fails, an entry on the VWAP), set them up with propose_orders: he arms them himself with the button under your answer.
 
 How to work:
 - Get the numbers before you answer. Anything about the market, a coin, positions or performance is answered from the tools, not from memory. Call several tools at once when a question needs more than one.

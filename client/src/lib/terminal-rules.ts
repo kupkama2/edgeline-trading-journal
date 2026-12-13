@@ -50,6 +50,8 @@ export function usePegLevel(coin: string, source: PegSource | null) {
 export const liveFibs = (rules: RuleView[] | undefined, coin: string) => (rules ?? []).filter((r) => r.kind === "fib" && r.status === "live" && r.coin === coin) as (RuleView & { state: FibState })[];
 export const liveAlertsOf = (rules: RuleView[] | undefined, fibId: number) => (rules ?? []).filter((r) => r.kind === "fib_alert" && r.status === "live" && r.params?.fibId === fibId);
 
+/** His Fib's own levels (as FIB_MAIN in chart-drawings, kept here so the ticket does not load the drawing layer). */
+export const FIB_LEVELS = [0.382, 0.618, 0.66, 0.7275, 0.757, 0.786];
 /** His alert choices on a Fib: the two pockets, and each of his levels. */
 export const FIB_BANDS: { name: string; from: number; to: number }[] = [
   { name: "golden pocket", from: 0.618, to: 0.66 },
