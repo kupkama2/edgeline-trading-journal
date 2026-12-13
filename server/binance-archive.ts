@@ -46,6 +46,7 @@ import { fetch as undiciFetch } from "undici";
 import type { Candle, Market } from "@shared/binance";
 import { egressFor } from "./egress";
 import { settleAll } from "./pool";
+import { metered } from "./meter";
 
 /** Overridable so the whole path can be driven against a local stub. */
 export const ARCHIVE_BASE = (process.env.BINANCE_ARCHIVE_BASE || "https://data.binance.vision").replace(
@@ -175,10 +176,10 @@ async function fetchPiece(url: string): Promise<Candle[]> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20_000);
   try {
-    const res = await undiciFetch(url, {
+    const res = metered("archive", await undiciFetch(url, {
       signal: ctl.signal,
       dispatcher: egressFor(ARCHIVE_BASE),
-    } as any);
+    } as any));
     if (!res.ok) throw new Error(`archive → HTTP ${res.status} on ${new URL(url).pathname}`);
     const zip = new Uint8Array(await res.arrayBuffer());
     const entries = unzipSync(zip);
@@ -208,10 +209,10 @@ export async function fetchArchiveText(url: string): Promise<string> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 20_000);
   try {
-    const res = await undiciFetch(url, {
+    const res = metered("archive", await undiciFetch(url, {
       signal: ctl.signal,
       dispatcher: egressFor(ARCHIVE_BASE),
-    } as any);
+    } as any));
     if (!res.ok) throw new Error(`archive → HTTP ${res.status} on ${new URL(url).pathname}`);
     const entries = unzipSync(new Uint8Array(await res.arrayBuffer()));
     const name = Object.keys(entries)[0];

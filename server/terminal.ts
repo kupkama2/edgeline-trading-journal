@@ -125,6 +125,7 @@ export function terminalAllowed(email: string | null | undefined): boolean {
 }
 
 import { store } from "./request-store";
+import { kindOf, metered } from "./meter";
 
 const INTERVALS: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
@@ -265,7 +266,7 @@ async function publicGet(base: string, path: string): Promise<any> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 10_000);
   try {
-    const res = await undiciFetch(`${base}${path}`, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(base) } as any);
+    const res = metered(kindOf("binance", base + path), await undiciFetch(`${base}${path}`, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(base) } as any));
     if (!res.ok) throw new Error(`${new URL(base).hostname} → HTTP ${res.status} on ${path.split("?")[0]}`);
     return res.json();
   } finally {

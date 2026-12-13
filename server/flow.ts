@@ -44,6 +44,7 @@ import {
   type SpotFlow,
   type TopAccounts,
 } from "@shared/flow";
+import { metered } from "./meter";
 
 const FLOW_PER_MIN = Number(process.env.FLOW_PER_MIN ?? "150");
 /** Spot klines cost 2 of the 6000 weight a minute the spot API allows per IP: 240 a minute is a twelfth of it. */
@@ -225,7 +226,7 @@ export async function readLiqMap(
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 60_000);
     try {
-      const res = await undiciFetch(url, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(url) } as any);
+      const res = metered("hl-stats:leaderboard", await undiciFetch(url, { headers: { accept: "application/json" }, signal: ctl.signal, dispatcher: egressFor(url) } as any));
       if (!res.ok) throw new Error(`leaderboard → HTTP ${res.status}`);
       addresses = parseLeaderboard(await res.json(), LIQ_ACCOUNTS);
     } finally {

@@ -105,6 +105,8 @@ app.use((req, res, next) => {
   // The relative-strength screener's clock: a run every hour, the AI read at 08:00 and 13:30 Prague, and a catch-up after a sleep.
   const { startScreenerClock } = await import("./screener");
   startScreenerClock();
+  // A line every ten minutes: what was fetched from outside, by kind, and the memory held (server/meter.ts).
+  (await import("./meter")).startMeterLog();
 
   app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     const status = err.status || err.statusCode || 500;

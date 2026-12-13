@@ -138,6 +138,7 @@ import { readPositionsTable } from "@shared/positions-read";
 import { applyNoteRead, noteNeedsRead } from "@shared/note-read";
 import { normalizeSetupTags } from "@shared/setups";
 import { splitSourceFromTags } from "@shared/sources";
+import { meterReport } from "./meter";
 
 
 /**
@@ -1422,6 +1423,12 @@ export async function registerRoutes(
    */
   app.get("/api/hyperliquid/probe", async (_req, res) => {
     res.json(await probeHyperliquid());
+  });
+
+  /** What this process has fetched from the outside since it started, and the memory it holds (server/meter.ts). The owner's only. */
+  app.get("/api/meter", (req, res) => {
+    if (!req.account?.isOwner) return res.status(404).json({ message: "Not found" });
+    res.json(meterReport());
   });
 
   /** Hyperliquid's perps, for the picker. Cached in the database. */

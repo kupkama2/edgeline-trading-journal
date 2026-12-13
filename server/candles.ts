@@ -28,6 +28,7 @@ import { readHlCandles } from "./hyperliquid";
 import { BAR_MS } from "./binance";
 import { candleStore } from "./storage";
 import { publicRelayFor, relayPublic } from "./relay";
+import { registerCache } from "./meter";
 
 /** The pair a trade is read against, on the venue its account names. */
 export function pairForTradeAt(
@@ -174,6 +175,8 @@ const LIVE_TTL_MS = 60_000;
 const CACHE_MAX = 500;
 const candleCache = new Map<string, { read: CandleRead; until: number }>();
 const inFlight = new Map<string, Promise<CandleRead>>();
+registerCache("windows", () => candleCache.size);
+registerCache("liveWindows", () => lastLive.size);
 function remember(key: string, read: CandleRead, ttl: number): void {
   // Nothing worth keeping: an empty read is asked again next time.
   if (read.candles.length === 0) return;

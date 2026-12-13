@@ -24,6 +24,7 @@ import {
   readLiveness,
   ymdUtc,
 } from "@shared/binance-listing";
+import { metered } from "./meter";
 
 /**
  * The bucket's own S3 endpoint rather than the data.binance.vision front,
@@ -66,10 +67,10 @@ async function getXml(query: string, timeoutMs = 15_000): Promise<string> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await undiciFetch(`${LISTING_BASE}${query}`, {
+    const res = metered("binance-listing", await undiciFetch(`${LISTING_BASE}${query}`, {
       signal: ctl.signal,
       dispatcher: egressFor(LISTING_BASE),
-    } as any);
+    } as any));
     if (!res.ok) {
       throw new Error(`${new URL(LISTING_BASE).hostname} → HTTP ${res.status} on the bucket listing`);
     }

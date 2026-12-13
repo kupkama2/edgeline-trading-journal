@@ -32,6 +32,7 @@ import {
 import type { Candle } from "@shared/binance";
 import type { CandleRead, Interval } from "./binance";
 import { hyperliquid as universe } from "./storage";
+import { metered } from "./meter";
 
 const BASE = (process.env.HYPERLIQUID_BASE || "https://api.hyperliquid.xyz").replace(/\/+$/, "");
 
@@ -189,13 +190,13 @@ async function infoOnce(body: Record<string, unknown>, timeoutMs: number): Promi
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await undiciFetch(`${BASE}/info`, {
+    const res = metered(`hl:${String(body.type)}`, await undiciFetch(`${BASE}/info`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify(body),
       signal: ctl.signal,
       dispatcher: egressFor(BASE),
-    } as any);
+    } as any));
     if (!res.ok) throw new HlHttpError(res.status, `${host()} → HTTP ${res.status} on /info (${String(body.type)})`);
     return await res.json();
   } finally {
