@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { thinStamps } from "../server/storage";
+import { thinStamps } from "../server/stores";
 
 const H = 3_600_000;
 const iso = (ms: number) => new Date(ms).toISOString();

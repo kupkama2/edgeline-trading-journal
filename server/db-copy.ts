@@ -6,8 +6,9 @@
  * table's id sequence is set past its highest id, so new rows do not collide. Every table's row count is compared
  * at the end: the copy says it is done only when they all match.
  *
- * Nothing is written to the source. A target that already holds trades is refused unless forced, so running it a
- * second time by mistake cannot overwrite a database that has been in use.
+ * Nothing is written to the source. A target that holds any rows at all is refused unless forced, before anything
+ * is run on it, so pointing the copy at the wrong database, or running it a second time by mistake, cannot empty a
+ * database that has been in use.
  */
 import type { Sql } from "postgres";
 
@@ -38,9 +39,15 @@ const count = async (db: Sql, table: string) => Number((await db.unsafe(`SELECT 
 export async function copyDatabase(from: Sql, to: Sql, schemaSql: string, opts: { force?: boolean; log?: (line: string) => void } = {}): Promise<CopyReport> {
   const log = opts.log ?? (() => {});
   const t0 = Date.now();
+  // Asked first, before the schema script touches it, and of every table: an account, a coach or a setting is as
+  // much someone's data as a trade.
+  if (!opts.force) {
+    const used: string[] = [];
+    for (const table of await tablesOf(to)) if (!SKIP.has(table) && (await count(to, table)) > 0) used.push(table);
+    if (used.length) throw new Error(`The target already holds data (${used.slice(0, 5).join(", ")}${used.length > 5 ? ", …" : ""}): refusing to overwrite it.`);
+  }
   await to.unsafe(schemaSql);
   const theirs = new Set(await tablesOf(to));
-  if (!opts.force && theirs.has("trades") && (await count(to, "trades")) > 0) throw new Error("The target already holds trades: refusing to overwrite it.");
 
   const ours = (await tablesOf(from)).filter((t) => theirs.has(t) && !SKIP.has(t));
   const order = [...FIRST.filter((t) => ours.includes(t)), ...ours.filter((t) => !FIRST.includes(t))];
