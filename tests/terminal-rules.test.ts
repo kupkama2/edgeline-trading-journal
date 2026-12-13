@@ -23,21 +23,27 @@ describe("a Fib that follows the high", () => {
     expect(fibAt(state, 0.618)).toBeCloseTo(210 - 110 * 0.618, 9);
   });
 
-  it("stops following once price has come back to the level he chose, and keeps that Fib", () => {
-    // 0.618 of 100→210 is 142.02: the third bar reaches it.
-    const { state, events } = stepFib(up(), follow, [], [bar(0, 210, 200), bar(1, 205, 150), bar(2, 190, 142), bar(3, 260, 180)], T0 + 10 * M);
-    expect(state.following).toBe(false);
-    expect(state.b.p).toBe(210);
+  it("turns at the level he chose: the top becomes its start and it follows the lowest low from there", () => {
+    // 0.618 of 100→210 is 142.02: the third bar reaches it. Then a lower low (130), then a bounce that stays under 0.618 of 210→130 (179.44).
+    const { state, events } = stepFib(up(), follow, [], [bar(0, 210, 200), bar(1, 205, 150), bar(2, 190, 142), bar(3, 170, 130), bar(4, 175, 135)], T0 + 10 * M);
+    expect(state.following).toBe(true);
+    expect(state.a).toEqual({ t: T0, p: 210 });
+    expect(state.b).toEqual({ t: T0 + 3 * M, p: 130 });
     expect(state.retraced?.t).toBe(T0 + 2 * M);
-    expect(events.at(-1)).toMatchObject({ kind: "retraced", at: T0 + 2 * M });
-    // A new high after the retrace does not move it.
-    expect(events.some((e) => e.kind === "moved" && e.b.p === 260)).toBe(false);
+    expect(events.filter((e) => e.kind !== "moved").map((e) => e.kind)).toEqual(["retraced", "turned"]);
+  });
+
+  it("turns back up when price comes back to the level of the leg down", () => {
+    // Down from 210 to 142; 0.618 of it is 184.02: bar 3 reaches it and the Fib follows the highs from 142 again.
+    const { state } = stepFib(up(), follow, [], [bar(0, 210, 200), bar(1, 190, 142), bar(2, 160, 150), bar(3, 190, 170), bar(4, 230, 200)], T0 + 10 * M);
+    expect(state.a).toEqual({ t: T0 + M, p: 142 });
+    expect(state.b).toEqual({ t: T0 + 4 * M, p: 230 });
   });
 
   it("counts a bar that made a new high and came back to the level as both", () => {
     const { state } = stepFib(up(), follow, [], [bar(0, 220, 140)], T0 + 10 * M);
-    expect(state.b.p).toBe(220);
-    expect(state.following).toBe(false);
+    expect(state.a.p).toBe(220);
+    expect(state.b.p).toBe(140);
   });
 
   it("does not follow when not set to, but its alerts still fire", () => {
@@ -53,8 +59,8 @@ describe("a Fib that follows the high", () => {
     expect(state.b.p).toBe(90);
     expect(state.following).toBe(true);
     const next = stepFib(state, follow, [{ id: 1, from: 0.618, to: 0.66 }], [bar(3, 158, 120)], T0 + 10 * M);
-    expect(next.state.following).toBe(false);
-    expect(next.events.map((e) => e.kind)).toEqual(["alert", "retraced"]);
+    expect(next.state.a.p).toBe(90);
+    expect(next.events.map((e) => e.kind)).toEqual(["alert", "retraced", "turned"]);
   });
 
   it("never reads a closed bar twice: one read again after the Fib moved would meet levels it never saw", () => {
@@ -87,7 +93,7 @@ describe("Fib alerts", () => {
     const { state, events } = stepFib(up(), follow, alerts, [bar(0, 250, 230), bar(1, 240, 155)], T0 + 10 * M);
     const gp = 250 - 150 * 0.618;
     expect(events.find((e) => e.kind === "alert")).toEqual({ kind: "alert", id: 3, at: T0 + M, price: gp });
-    expect(state.following).toBe(false);
+    expect(state.a.p).toBe(250);
   });
 
   it("say when it was, if the bar was read late", () => {

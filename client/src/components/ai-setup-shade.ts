@@ -27,6 +27,8 @@ export const TICKET_LOOK: BoxLook = {
   caption: "",
   stand: "last",
 };
+/** A trade kept on the chart beside the one in focus: the same box, lighter. */
+export const KEPT_LOOK: BoxLook = { ...TICKET_LOOK, fill: 0.12 };
 
 export class AiSetupShade {
   constructor(private look: BoxLook = AI_LOOK) {}

@@ -52,6 +52,8 @@ export type Level = {
   faint?: boolean;
   /** Set only where the line may be dragged, and where it writes when it is. */
   field?: LevelField;
+  /** The journal trade a dragged line belongs to, where several trades are on the chart at once. */
+  tradeId?: number;
 };
 
 /**

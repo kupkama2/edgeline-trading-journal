@@ -647,6 +647,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const hlDesk = useRef<HlDeskHandle>(null);
   const [hlLines, setHlLines] = useState<Level[]>([]);
   const [planBox, setPlanBox] = useState<PlanBox | null>(null);
+  const [keptBoxes, setKeptBoxes] = useState<PlanBox[]>([]);
   /*
    * "Set it up": a trade handed to the ticket (the dollar button on a drawn long or short, on the AI's version,
    * or in the chat). The chart goes to its market first; the ticket takes it once that market is the one charted.
@@ -1279,7 +1280,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     interval={interval}
                     candles={chartCandles}
                     levels={hlSymbol ? hlLines : levels}
-                    onLevel={hlSymbol ? (f, price, done) => hlDesk.current?.onLevel(f, price, done) : onLevel}
+                    onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
                     height={full ? Math.max(320, viewH - 150) : 500 + 110 * flowPanes}
                     entryActions={entryActions}
@@ -1297,6 +1298,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     profile={ind.vp}
                     aiSetup={ai.show && !planBox ? aiHere : null}
                     planBox={hlSymbol ? planBox : null}
+                    keptBoxes={hlSymbol ? keptBoxes : undefined}
                     onSetUp={charted ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
@@ -1319,7 +1321,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           {hlSymbol && (
             <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
               <div className="grid min-w-0" data-testid="terminal-hl-below">
-                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
+                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} />
                 <TerminalRules coin={hlSymbol} />
               </div>
               <OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />

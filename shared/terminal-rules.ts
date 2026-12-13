@@ -36,13 +36,13 @@ export interface FibParams {
   drawingId: string | null;
   /** Whether the moving end follows new highs (lows). */
   follow: boolean;
-  /** The level whose touch ends the following: the retrace. */
+  /** The level whose touch turns a following Fib: the retrace. */
   until: number;
 }
 export interface FibState {
   a: Pt;
   b: Pt;
-  /** Still following: false once price touched `until` (or when it never followed). */
+  /** Following: it turns at `until` and goes on the other way; false only when it never followed or was set not to. */
   following: boolean;
   /** The start of the last closed one-minute bar already read: bars up to it are never read again. */
   through: number;
@@ -131,11 +131,12 @@ export interface Bar {
   h: number;
   l: number;
 }
-export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number; price: number } | { kind: "alert"; id: number; at: number; price: number };
+export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number; price: number } | { kind: "turned"; a: Pt; b: Pt } | { kind: "alert"; id: number; at: number; price: number };
 
 /**
- * One pass of a Fib over the bars since the last: its moving end follows, its alerts fire, and following ends
- * at the retrace. `bars` are one-minute bars in time order; the last may still be forming, and a bar at `now`
+ * One pass of a Fib over the bars since the last: its moving end follows, its alerts fire, and at the retrace a
+ * following Fib turns: the high it followed becomes its start and its other end follows the lows from there (the
+ * lowest low since that top, not the latest), until price comes back up to the level and it turns again. `bars` are one-minute bars in time order; the last may still be forming, and a bar at `now`
  * (the mid) may close the list. Bars at or before `through` were read in an earlier pass and are skipped: a
  * bar read again after the Fib had moved would be measured against levels it never saw.
  *
@@ -151,13 +152,14 @@ export function stepFib(
   now: number,
   barMs = 60_000,
 ): { state: FibState; events: FibEvent[] } {
+  let a = s.a;
   let b = s.b;
   let following = s.following && p.follow;
   let through = s.through;
   let retraced = s.retraced ?? null;
   const events: FibEvent[] = [];
   const waiting = alerts.slice();
-  const up = fibUp(s);
+  let up = fibUp(s);
   for (const bar of bars) {
     if (!(bar.h >= bar.l) || bar.t <= s.through) continue;
     if (following) {
@@ -166,7 +168,7 @@ export function stepFib(
         events.push({ kind: "moved", b });
       }
     }
-    const f = { a: s.a, b };
+    const f = { a, b };
     for (let i = waiting.length - 1; i >= 0; i--) {
       const al = waiting[i];
       // The band's near edge, the one price meets first on its way back.
@@ -179,14 +181,20 @@ export function stepFib(
     if (following) {
       const level = fibAt(f, p.until);
       if (touches(up, bar, level)) {
-        following = false;
         retraced = { t: bar.t, p: level };
         events.push({ kind: "retraced", at: bar.t, price: level });
+        // Turned: the extreme it followed is the new start; the other end follows the other way from this bar.
+        a = b;
+        b = { t: bar.t, p: up ? bar.l : bar.h };
+        up = !up;
+        events.push({ kind: "turned", a, b });
+        // The old leg's alerts end with it: their levels are gone.
+        waiting.length = 0;
       }
     }
     if (bar.t + barMs <= now) through = Math.max(through, bar.t);
   }
-  return { state: { a: s.a, b, following, through, retraced }, events };
+  return { state: { a, b, following, through, retraced }, events };
 }
 
 /** A new Fib's state: following from the start when asked, read from the minute it was armed. */
