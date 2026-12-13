@@ -1,5 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
-import { Loader2, MessagesSquare } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { MessagesSquare } from "lucide-react";
+import { ThinkingDots } from "@/components/thinking-dots";
 import { usePublicMode } from "@/lib/public-mode";
 
 // The panel brings the charts with it; it is fetched the first time the window is opened.
@@ -42,14 +43,34 @@ export function ChatDock() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, show]);
+  /*
+   * A click anywhere outside the window folds it, as a popover does. What the chat opened itself (a menu, its
+   * notes, a confirm) lives in a portal outside the window and does not count as outside.
+   */
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Element | null;
+      if (!t || !t.isConnected || box.current?.contains(t)) return;
+      if (t.closest("[data-radix-popper-content-wrapper], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-sonner-toaster], [data-radix-toast-viewport], [data-testid=chat-open]")) return;
+      show(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [open, show]);
   if (isPublic) return null;
   return (
     <>
       {used && (
         <div
-          className={`fixed bottom-3 right-3 z-50 flex h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl ${open ? "" : "hidden"}`}
+          ref={box}
+          className={`fixed bottom-3 right-3 z-50 flex h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))] origin-bottom-right flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-[opacity,transform,visibility] duration-200 ease-out motion-reduce:transition-none ${
+            open ? "visible translate-y-0 scale-100 opacity-100" : "pointer-events-none invisible translate-y-2 scale-95 opacity-0"
+          }`}
           role="dialog"
           aria-label="Chat"
+          aria-hidden={!open}
           data-testid="chat-dock"
         >
           <Suspense fallback={<p className="flex flex-1 items-center justify-center text-xs text-muted-foreground">Loading the chat…</p>}>
@@ -57,18 +78,20 @@ export function ChatDock() {
           </Suspense>
         </div>
       )}
-      {!open && (
-        <button
-          type="button"
-          onClick={() => show(true)}
-          className="fixed bottom-3 right-3 z-50 flex h-11 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-sm font-medium shadow-lg transition-colors hover:border-primary/50"
-          title="Open the chat"
-          data-testid="chat-open"
-        >
-          {busy ? <Loader2 className="h-4 w-4 animate-spin text-sky-400" /> : <MessagesSquare className="h-4 w-4" />}
-          {busy ? "Answering…" : "Chat"}
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => show(true)}
+        className={`fixed bottom-3 right-3 z-50 flex h-11 items-center gap-2 rounded-full border bg-card px-4 text-sm font-medium shadow-lg transition-[opacity,transform,border-color] duration-200 ease-out hover:-translate-y-0.5 hover:border-primary/50 motion-reduce:transition-none ${
+          busy ? "border-primary/40" : "border-border"
+        } ${open ? "pointer-events-none translate-y-2 scale-90 opacity-0" : "translate-y-0 scale-100 opacity-100"}`}
+        title="Open the chat"
+        tabIndex={open ? -1 : 0}
+        aria-hidden={open}
+        data-testid="chat-open"
+      >
+        {busy ? <ThinkingDots /> : <MessagesSquare className="h-4 w-4" />}
+        {busy ? "Answering" : "Chat"}
+      </button>
     </>
   );
 }
