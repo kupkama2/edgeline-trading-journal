@@ -312,6 +312,22 @@ CREATE TABLE IF NOT EXISTS price_alerts (
   created_at TEXT NOT NULL,
   fired_at TEXT
 );
+CREATE TABLE IF NOT EXISTS terminal_rules (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  coin TEXT NOT NULL,
+  trade_id INTEGER,
+  params TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'live',
+  note TEXT,
+  created_at TEXT NOT NULL,
+  armed_at TEXT NOT NULL,
+  fired_at TEXT,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS terminal_rules_live ON terminal_rules (status) WHERE status = 'live';
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS paused_at TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS terminal TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS paper BOOLEAN NOT NULL DEFAULT FALSE;

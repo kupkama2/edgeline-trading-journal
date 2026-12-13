@@ -1,0 +1,235 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+
+/**
+ * Terminal rules against a stub Hyperliquid and a real database: a waiting order pulled when price gets to the
+ * level first, a Fib that follows the high with an alert on it, and an order pegged to the Fib's level re-priced
+ * on the venue as the Fib moves, until the venue refuses a re-price and the order stays where it was.
+ *
+ * The venue is a toy with a book: it hands out order ids, keeps the stop and target placed with an entry as its
+ * children, answers batchModify in place, and serves one-minute bars from a tape the test writes.
+ */
+const DB = process.env.DATABASE_URL;
+const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+const ACCOUNT = "HL rules test";
+const WALLET = "0x00000000000000000000000000000000000a11ce";
+const AGENT_KEY = "0x" + "11".repeat(32);
+const M = 60_000;
+
+interface Order {
+  coin: string;
+  oid: number;
+  side: "B" | "A";
+  limitPx: string;
+  sz: string;
+  isTrigger: boolean;
+  triggerPx: string;
+  orderType: string;
+  reduceOnly: boolean;
+  isPositionTpsl: boolean;
+  timestamp: number;
+  children: Order[];
+}
+const book: Order[] = [];
+let nextOid = 1000;
+let mid = 100_000;
+let refuseModify = false;
+/** Minute → that bar's high and low; any other minute is flat at the mid. */
+const tape = new Map<number, { h: number; l: number }>();
+const exchanged: any[] = [];
+
+const asOrder = (w: any, oid: number): Order => ({
+  coin: "BTC",
+  oid,
+  side: w.b ? "B" : "A",
+  limitPx: w.p,
+  sz: w.s,
+  isTrigger: "trigger" in w.t,
+  triggerPx: "trigger" in w.t ? w.t.trigger.triggerPx : "0.0",
+  orderType: "trigger" in w.t ? (w.t.trigger.tpsl === "sl" ? "Stop Market" : "Take Profit Market") : "Limit",
+  reduceOnly: w.r,
+  isPositionTpsl: false,
+  timestamp: Date.now(),
+  children: [],
+});
+
+function startVenue(): Promise<string> {
+  const venue: Server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const b = JSON.parse(body || "{}");
+      const json = (x: unknown) => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify(x));
+      };
+      if (req.url === "/info") {
+        if (b.type === "allMids") return json({ BTC: String(mid) });
+        if (b.type === "meta") return json({ universe: [{ name: "BTC", szDecimals: 5, maxLeverage: 40 }] });
+        if (b.type === "frontendOpenOrders") return json(book);
+        if (b.type === "candleSnapshot") {
+          const out: any[] = [];
+          for (let t = Math.ceil(b.req.startTime / M) * M; t <= b.req.endTime; t += M) {
+            const k = tape.get(t) ?? { h: mid, l: mid };
+            out.push({ t, T: t + M - 1, s: "BTC", i: "1m", o: String(k.l), c: String(k.h), h: String(k.h), l: String(k.l), v: "1", n: 1 });
+          }
+          return json(out);
+        }
+        return json([]);
+      }
+      if (req.url === "/exchange") {
+        const a = b.action;
+        exchanged.push(a);
+        if (a.type === "order") {
+          const [entry, ...exits] = a.orders;
+          const o = asOrder(entry, nextOid++);
+          o.children = exits.map((w: any) => asOrder(w, nextOid++));
+          book.push(o);
+          return json({ status: "ok", response: { type: "order", data: { statuses: [{ resting: { oid: o.oid } }, ...exits.map(() => "waitingForTrigger")] } } });
+        }
+        if (a.type === "cancel") {
+          for (const c of a.cancels) book.splice(book.findIndex((o) => o.oid === c.o), 1);
+          return json({ status: "ok", response: { type: "cancel", data: { statuses: a.cancels.map(() => "success") } } });
+        }
+        if (a.type === "batchModify") {
+          if (refuseModify) return json({ status: "ok", response: { type: "order", data: { statuses: a.modifies.map(() => ({ error: "Order could not be modified." })) } } });
+          const all = book.flatMap((o) => [o, ...o.children]);
+          for (const m of a.modifies) {
+            const o = all.find((x) => x.oid === m.oid)!;
+            o.limitPx = m.order.p;
+            o.sz = m.order.s;
+            if ("trigger" in m.order.t) o.triggerPx = m.order.t.trigger.triggerPx;
+          }
+          return json({ status: "ok", response: { type: "order", data: { statuses: a.modifies.map((m: any) => ({ resting: { oid: m.oid } })) } } });
+        }
+        return json({ status: "err", response: `no ${a.type} here` });
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+  });
+  return new Promise((r) => venue.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${(venue.address() as any).port}`)));
+}
+
+describe.skipIf(!DB)("terminal rules against a stub venue", () => {
+  let userId = 0;
+  let store: any;
+  let rules: typeof import("../server/terminal-rules");
+  /** A minute safely after every rule was armed, and the next ones, so the tape is read as new bars. */
+  const start = Math.ceil(Date.now() / M) * M + 2 * M;
+
+  beforeAll(async () => {
+    process.env.HYPERLIQUID_BASE = await startVenue();
+    process.env.SESSION_SECRET = `test-${stamp}-session-secret-long-enough`;
+    const { initSchema, accounts, storageFor, setHlAgentKey } = await import("../server/storage");
+    await initSchema();
+    const acct = await accounts.create({ googleSub: `rules-${stamp}`, email: `rules-${stamp}@x.test` });
+    userId = acct.id;
+    store = storageFor(userId);
+    const settings = await store.upsertAccountSettings({ name: ACCOUNT, feeMode: "percent", makerFee: 0.015, takerFee: 0.045, wallet: WALLET });
+    const { seal } = await import("../server/secrets");
+    await setHlAgentKey(settings.id, seal(AGENT_KEY));
+    rules = await import("../server/terminal-rules");
+  });
+
+  /** The order rests on the stub book; its trade is written as the tracker would write it. */
+  async function waitingTrade(entry: number, stop: number) {
+    const { sendPlanFor } = await import("../server/terminal-hl");
+    const { hlPendingKey } = await import("../shared/hyperliquid");
+    const sent = await sendPlanFor(userId, { account: ACCOUNT, coin: "BTC", long: true, entry, stop, target: null, risk: 100 });
+    const t = await store.createTrade({ symbol: "BTC", direction: "long", size: sent.size, sizeUnit: "base", pointValue: 1, entryPrice: sent.entry, initialStop: sent.stop, entryTime: new Date().toISOString(), status: "pending", account: ACCOUNT, externalId: hlPendingKey(ACCOUNT, sent.oid) } as any);
+    return { t, oid: sent.oid };
+  }
+  const log = async () => (await store.listTerminalLog?.(200)) ?? [];
+
+  it("pulls a waiting order when price gets to the level before it fills", async () => {
+    const { t, oid } = await waitingTrade(95_000, 94_000);
+    expect(book.some((o) => o.oid === oid)).toBe(true);
+    const r = await rules.createRule(userId, { kind: "cancel_if", tradeId: t.id, price: 101_000, last: mid, confirm: true });
+    expect(r.params).toMatchObject({ price: 101_000, side: "above" });
+
+    await rules.checkRules(start);
+    expect(book.some((o) => o.oid === oid)).toBe(true);
+
+    mid = 101_050;
+    await rules.checkRules(start + M);
+    expect(book.some((o) => o.oid === oid)).toBe(false);
+    expect((await store.getTrade(t.id)).status).toBe("cancelled");
+    const list = await rules.listRules(userId);
+    expect(list.find((x) => x.id === r.id)).toMatchObject({ status: "done", note: "price up to 101,000", line: "BTC cancel if ↑ 101,000" });
+    mid = 100_000;
+  });
+
+  it("will not arm a rule without the confirm", async () => {
+    await expect(rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: 0, p: 90_000 }, b: { t: 0, p: 100_000 } })).rejects.toThrow();
+  });
+
+  let fibId = 0;
+  let pegId = 0;
+  it("follows the high with the Fib, and re-prices the order pegged to its 0.618 on the venue", async () => {
+    const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", drawingId: "d-test", a: { t: start - 60 * M, p: 90_000 }, b: { t: start - M, p: 100_000 }, follow: true, until: 0.786, alerts: [{ from: 0.382, to: 0.382, text: "first pullback" }], confirm: true });
+    fibId = fib.id;
+    const peg = await rules.createRule(userId, { kind: "pegged_order", account: ACCOUNT, coin: "BTC", long: true, risk: 100, source: { fib: { fibId, coeff: 0.618 } }, stopOff: 1000, confirm: true });
+    pegId = peg.id;
+    // Placed once, at the level now: 100,000 − 10,000 × 0.618.
+    const placed = book.at(-1)!;
+    expect(placed.limitPx).toBe("93820");
+    expect(placed.children.find((c) => c.orderType === "Stop Market")!.triggerPx).toBe("92820");
+    const { hlPendingKey } = await import("../shared/hyperliquid");
+    // The tracker's part: the order becomes a waiting trade.
+    await store.createTrade({ symbol: "BTC", direction: "long", size: Number(placed.sz), sizeUnit: "base", pointValue: 1, entryPrice: 93_820, initialStop: 92_820, entryTime: new Date().toISOString(), status: "pending", account: ACCOUNT, externalId: hlPendingKey(ACCOUNT, placed.oid) } as any);
+
+    // A new high in a closed minute: the Fib's high end moves to it, and the order with its level.
+    tape.set(start + 2 * M, { h: 101_000, l: 100_500 });
+    await rules.checkRules(start + 4 * M);
+    const list = await rules.listRules(userId);
+    expect(list.find((x) => x.id === fibId)).toMatchObject({ line: "BTC fib ↑ 90,000–101,000 · following" });
+    expect(placed.limitPx).toBe("94202");
+    expect(placed.children.find((c) => c.orderType === "Stop Market")!.triggerPx).toBe("93202");
+    expect(exchanged.at(-1).type).toBe("batchModify");
+    const trade = (await store.listTrades()).find((x: any) => x.externalId === hlPendingKey(ACCOUNT, placed.oid));
+    expect(trade).toMatchObject({ entryPrice: 94_202, initialStop: 93_202 });
+    expect(list.find((x) => x.id === pegId)!.line).toBe("BTC long on 0.618 · 94,202");
+  });
+
+  it("tells once when price first comes back to the Fib's level, wherever the Fib is by then", async () => {
+    // 0.382 of 90,000 → 101,000 is 96,798.
+    tape.set(start + 5 * M, { h: 100_000, l: 96_700 });
+    await rules.checkRules(start + 7 * M);
+    const alert = (await rules.listRules(userId)).find((x) => x.kind === "fib_alert")!;
+    expect(alert).toMatchObject({ status: "done", note: "at 96798" });
+  });
+
+  it("leaves the order where it was when the venue refuses a re-price, and stops following it", async () => {
+    refuseModify = true;
+    tape.set(start + 8 * M, { h: 102_000, l: 101_500 });
+    await rules.checkRules(start + 10 * M);
+    const placed = book.at(-1)!;
+    expect(placed.limitPx).toBe("94202");
+    const peg = (await rules.listRules(userId)).find((x) => x.id === pegId)!;
+    expect(peg.status).toBe("stopped");
+    expect(peg.note).toMatch(/^re-price refused: Hyperliquid refused: Order could not be modified/);
+    refuseModify = false;
+  });
+
+  it("logs each firing and each venue call", async () => {
+    const { db } = await import("../server/storage");
+    const { terminalLog } = await import("../shared/schema");
+    const { eq } = await import("drizzle-orm");
+    const rows = await db.select().from(terminalLog).where(eq(terminalLog.userId, userId));
+    const actions = rows.map((r) => r.action);
+    for (const a of ["rule-armed", "rule-cancel", "rule-fired", "rule-reprice", "rule-stopped"]) expect(actions).toContain(a);
+    expect(rows.filter((r) => r.action === "rule-reprice").map((r) => r.ok)).toEqual([true, false]);
+    void log;
+  });
+
+  it("stops a Fib's alerts and pegs with it", async () => {
+    await rules.stopRule(userId, fibId);
+    const live = (await rules.listRules(userId)).filter((x) => x.status === "live");
+    expect(live).toEqual([]);
+  });
+
+  afterAll(async () => {
+    tape.clear();
+  });
+});

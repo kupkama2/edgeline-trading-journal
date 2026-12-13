@@ -903,6 +903,29 @@ export const priceAlerts = pgTable("price_alerts", {
   firedAt: text("fired_at"),
 });
 
+/**
+ * What the server watches for the owner while the browser is closed: a waiting order to pull on a condition, a
+ * Fib that follows the high, an alert on a Fib's levels, an order whose entry follows a level. See
+ * shared/terminal-rules.ts for what each kind holds in `params` (set when armed) and `state` (what the watcher
+ * moves). `tradeId` ties a rule to the waiting trade it acts on.
+ */
+export const terminalRules = pgTable("terminal_rules", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  kind: text("kind").notNull(), // 'cancel_if' | 'fib' | 'fib_alert' | 'pegged_order'
+  coin: text("coin").notNull(),
+  tradeId: integer("trade_id"),
+  params: text("params").notNull(),
+  state: text("state").notNull().default("{}"),
+  status: text("status").notNull().default("live"), // 'live' | 'done' | 'stopped'
+  note: text("note"),
+  createdAt: text("created_at").notNull(),
+  armedAt: text("armed_at").notNull(),
+  firedAt: text("fired_at"),
+  endedAt: text("ended_at"),
+});
+export type TerminalRuleRow = typeof terminalRules.$inferSelect;
+
 export const accountBalances = pgTable("account_balances", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull(),

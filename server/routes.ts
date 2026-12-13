@@ -55,6 +55,7 @@ import { registerTerminalRoutes } from "./terminal";
 import { registerTerminalFlowRoutes } from "./terminal-flow";
 import { registerTerminalHlRoutes } from "./terminal-hl";
 import { registerAlertRoutes } from "./telegram";
+import { registerRuleRoutes } from "./terminal-rules";
 import { trackUser } from "./tracker";
 import { notify, subscribe } from "./events";
 import { chartsWanted } from "./chart-warm";
@@ -633,6 +634,7 @@ export async function registerRoutes(
   registerTerminalFlowRoutes(app);
   registerTerminalHlRoutes(app);
   registerAlertRoutes(app);
+  registerRuleRoutes(app);
   // The relay's socket: a trader's own machine asking Binance for the server (server/relay.ts).
   attachRelay(httpServer);
 
