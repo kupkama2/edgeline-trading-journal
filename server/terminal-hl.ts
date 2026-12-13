@@ -17,7 +17,7 @@ import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
 import { HL_MIN_NOTIONAL, hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageAction, hlModifyAction, hlOrderAction, hlPlanOrders, hlPrice, hlSize, hlStatusWord, sizeHlPlan, type HlOrderWire, type HlSized } from "@shared/hl-orders";
-import { exitTriggersFor, hlPendingKey, splitTakeProfits, type HlOpenOrder } from "@shared/hyperliquid";
+import { exitTriggersFor, hlPendingKey, splitStops, splitTakeProfits, type HlOpenOrder } from "@shared/hyperliquid";
 import { parsePricePair } from "@shared/price-pair";
 import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
@@ -281,9 +281,9 @@ async function moveRunning(userId: number, t0: TradeWithTags, kind: "stop" | "ta
     const size = Math.abs(pos.szi);
     const want = kind === "stop" ? "sl" : "tp";
     const book = await openOrdersFor(a.wallet, m.coin);
-    // A target moves the master only: the partials keep their own prices.
-    const have = want === "sl" ? exitTriggersFor(book, m.coin, long, "sl") : splitTakeProfits(book, m.coin, long, size).master;
-    // Every stop (or every target) the position has moves, each keeping its own size: none is left at the old price.
+    // The stop or target moves the master only: partial stops and partial targets keep their own prices.
+    const have = want === "sl" ? splitStops(book, m.coin, long, size).master : splitTakeProfits(book, m.coin, long, size).master;
+    // Every master stop (or target) moves, each keeping its own size: none is left at the old price.
     const action = have.length
       ? hlModifyAction(have.map((o) => ({ oid: o.oid, order: hlExitOrder(m.asset, long, px, o.sz || size, want) })))
       : hlOrderAction([hlExitOrder(m.asset, long, px, size, want)], "positionTpsl");
@@ -635,12 +635,15 @@ export function registerTerminalHlRoutes(app: Express): void {
       if (!pos || pos.szi === 0) return res.json({ size: 0, master: null, partials: [] });
       const long = pos.szi > 0;
       const size = Math.abs(pos.szi);
-      const { master, partials } = splitTakeProfits(await openOrdersFor(acct.wallet, m.coin), m.coin, long, size);
+      const book = await openOrdersFor(acct.wallet, m.coin);
+      const { master, partials } = splitTakeProfits(book, m.coin, long, size);
+      const part = (o: HlOpenOrder) => ({ oid: o.oid, price: o.triggerPx, size: o.sz, pct: Math.round((o.sz / size) * 1000) / 10 });
       res.json({
         long,
         size,
         master: master[0]?.triggerPx ?? null,
-        partials: partials.map((o) => ({ oid: o.oid, price: o.triggerPx, size: o.sz, pct: Math.round((o.sz / size) * 1000) / 10 })),
+        partials: partials.map(part),
+        stops: splitStops(book, m.coin, long, size).partials.map(part),
       });
     }),
   );
@@ -697,6 +700,56 @@ export function registerTerminalHlRoutes(app: Express): void {
       });
       await readBack(req);
       res.json({ ok: true, ...out });
+    }),
+  );
+
+  /** A partial stop: a share of the size closed if price comes back to this price, the rest kept on the main stop (half secured, half trailing). With an id, that one moved. */
+  app.post(
+    "/api/terminal/hl/sl",
+    wrap(async (req, res) => {
+      const { tradeId, price, pct, oid } = tradeBody.extend({ price: z.number().positive(), pct: z.number().positive().max(99), oid: z.number().int().positive().optional() }).parse(req.body);
+      const out = await locked(req, async () => {
+        const v = await onVenue(req, tradeId);
+        const px = hlPrice(price, v.m.szDecimals);
+        if (v.mid != null && (v.long ? px >= v.mid : px <= v.mid)) throw httpError(400, `Price ${v.mid} is already through ${px}: close that part at market instead.`);
+        const sz = hlSize((v.size * pct) / 100, v.m.szDecimals);
+        if (!(sz > 0)) throw httpError(400, "That is less than one step of size.");
+        if (sz * px < HL_MIN_NOTIONAL) throw httpError(400, `That part is under the ${HL_MIN_NOTIONAL} dollar minimum.`);
+        const order = hlExitOrder(v.m.asset, v.long, px, sz, "sl");
+        let was: number | null = null;
+        let action: unknown;
+        if (oid != null) {
+          const it = splitStops(await openOrdersFor(v.a.wallet, v.m.coin), v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
+          if (!it) throw httpError(404, "That stop is no longer on the book.");
+          was = it.triggerPx;
+          action = hlModifyAction([{ oid, order }]);
+        } else action = hlOrderAction([order], "na");
+        const res2 = await logged(v.s, v.a.acct.name, oid != null ? "hl-modify" : "hl-exit-order", v.t.id, action, () => hlExchange(v.a.key, action as any));
+        statusesOf(res2, 1);
+        await logChange(v.s, v.t, v.m.coin, `sl ${Math.round(pct)}%`, was, px);
+        return { price: px, size: sz };
+      });
+      await readBack(req);
+      res.json({ ok: true, ...out });
+    }),
+  );
+
+  /** A partial stop taken off; the main stop stays. */
+  app.post(
+    "/api/terminal/hl/sl-cancel",
+    wrap(async (req, res) => {
+      const { tradeId, oid } = tradeBody.extend({ oid: z.number().int().positive() }).parse(req.body);
+      await locked(req, async () => {
+        const v = await onVenue(req, tradeId);
+        const it = splitStops(await openOrdersFor(v.a.wallet, v.m.coin), v.m.coin, v.long, v.size).partials.find((o) => o.oid === oid);
+        if (!it) throw httpError(404, "That stop is no longer on the book.");
+        const action = hlCancelAction([{ asset: v.m.asset, oid }]);
+        const res2 = await logged(v.s, v.a.acct.name, "hl-cancel", v.t.id, action, () => hlExchange(v.a.key, action));
+        statusesOf(res2, 1);
+        await logChange(v.s, v.t, v.m.coin, `sl ${Math.round((it.sz / v.size) * 100)}% removed`, it.triggerPx, it.triggerPx ?? 0);
+      });
+      await readBack(req);
+      res.json({ ok: true });
     }),
   );
 

@@ -23,6 +23,8 @@ export interface TradeBox {
     size: number;
     booked?: number | null;
     partials?: { price: number; pct: number }[];
+    /** Partial stops: a share closed at its own price, the rest left on the main stop. */
+    stops?: { price: number; pct: number }[];
     /** The stop as first planned: R is measured from it, wherever the stop sits now. */
     initialStop?: number | null;
     /** Profit already taken: where (price), when (ms), how much of the position and what it paid. */
@@ -106,6 +108,7 @@ export class TradeBoxShade {
     across(b.stop, STOP_LINE, 0.95, true, 1.5);
     if (b.target != null) across(b.target, TARGET_LINE, 0.95, true, 1.5);
     for (const p of b.open?.partials ?? []) across(p.price, TARGET_LINE, 0.7, true, 1);
+    for (const p of b.open?.stops ?? []) across(p.price, STOP_LINE, 0.7, true, 1);
     const last = this.lastPrice();
     const up = last != null && (last - b.entry) * (b.side === "long" ? 1 : -1) >= 0;
     across(b.entry, up ? UP : DOWN, 0.95, false, 2);
@@ -225,8 +228,14 @@ export class TradeBoxShade {
     const parts = b.open?.partials ?? [];
     const rest = Math.max(0, 100 - parts.reduce((a, p) => a + p.pct, 0));
     const tags: { y: number; cells: [string, string][] }[] = [];
+    const sparts = b.open?.stops ?? [];
+    const srest = Math.max(0, 100 - sparts.reduce((a, p) => a + p.pct, 0));
     const ys = yOf(b.stop);
-    if (ys != null) tags.push({ y: ys, cells: [["SL", `rgba(${STOP},${k})`], [fmtMoney(pnlAt(b.stop)), dark]] });
+    if (ys != null) tags.push({ y: ys, cells: [["SL", `rgba(${STOP},${k})`], ...(sparts.length ? ([[`${Math.round(srest)}%`, dark]] as [string, string][]) : []), [fmtMoney((pnlAt(b.stop) * (sparts.length ? srest : 100)) / 100), dark]] });
+    for (const p of sparts) {
+      const y = yOf(p.price);
+      if (y != null) tags.push({ y, cells: [["SL", `rgba(${STOP},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney((pnlAt(p.price) * p.pct) / 100), dark]] });
+    }
     // With partials, the target takes what they leave: its tag says how much, and each partial pays its share.
     const yt = b.target != null ? yOf(b.target) : null;
     if (yt != null) tags.push({ y: yt, cells: [["TP", `rgba(${TARGET},${k})`], ...(parts.length ? ([[`${Math.round(rest)}%`, dark]] as [string, string][]) : []), [fmtMoney((pnlAt(b.target!) * (parts.length ? rest : 100)) / 100), dark]] });

@@ -687,11 +687,14 @@ async function trackBinance(s: DatabaseStorage, acct: AccountSettings): Promise<
 
 /* ------------------------------ Hyperliquid ------------------------------ */
 
-function bracketsOnHl(orders: HlOpenOrder[], coin: string, long: boolean): Brackets {
+function bracketsOnHl(orders: HlOpenOrder[], coin: string, long: boolean, size?: number): Brackets {
   const closeSide = long ? "A" : "B";
   const mine = orders.filter((o) => o.coin === coin && o.side === closeSide);
   const type = (o: HlOpenOrder) => o.orderType.toLowerCase();
-  const stop = mine.filter((o) => o.isTrigger && o.triggerPx != null && type(o).includes("stop")).sort((a, b) => b.timestamp - a.timestamp)[0] ?? null;
+  // The stop on the whole position, newest first; a partial stop (a share kept tight while the rest trails) is not the trade's stop.
+  const whole = (o: HlOpenOrder) => size == null || o.isPositionTpsl || !(o.sz > 0) || o.sz >= size * (1 - 1e-6);
+  const stops = mine.filter((o) => o.isTrigger && o.triggerPx != null && type(o).includes("stop")).sort((a, b) => Number(whole(b)) - Number(whole(a)) || b.timestamp - a.timestamp);
+  const stop = stops[0] ?? null;
   const targets = mine
     .filter((o) => (o.isTrigger && o.triggerPx != null && type(o).includes("take profit")) || (!o.isTrigger && o.reduceOnly && o.limitPx != null))
     .map((o) => ({ id: o.oid, price: (o.isTrigger ? o.triggerPx : o.limitPx)! }))
@@ -844,7 +847,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
     if (tracked.some((x) => x.ref.symbol === p.coin && x.ref.positionSide === side)) continue;
     const coinFills = fills.filter((f) => f.coin === p.coin);
     const fromFills = openFrom(coinFills.length ? coinFills : null, "hl");
-    const brackets = bracketsOnHl(orders, p.coin, long);
+    const brackets = bracketsOnHl(orders, p.coin, long, Math.abs(p.szi));
     const opening: Opening = {
       venue: "hyperliquid",
       env: "live",
@@ -883,7 +886,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
       .map((p) => {
         const long = p.szi > 0;
         const t = tracked.find((x) => x.ref.symbol === p.coin && x.ref.positionSide === (long ? "LONG" : "SHORT"))?.t ?? null;
-        return { coin: p.coin, long, size: Math.abs(p.szi), hasStop: bracketsOnHl(orders, p.coin, long).stopId != null, stop: t ? currentStop(t) : null, tradeId: t?.id ?? null };
+        return { coin: p.coin, long, size: Math.abs(p.szi), hasStop: bracketsOnHl(orders, p.coin, long, Math.abs(p.szi)).stopId != null, stop: t ? currentStop(t) : null, tradeId: t?.id ?? null };
       }),
     mids,
     now,
@@ -995,7 +998,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
       positionAmt: own.cut ? 0 : p ? Math.abs(p.szi) : 0,
       openOrderIds: orders.filter((o) => o.coin === ref.symbol).map((o) => o.oid),
     };
-    const brackets = bracketsOnHl(orders, ref.symbol, long);
+    const brackets = bracketsOnHl(orders, ref.symbol, long, p ? Math.abs(p.szi) : undefined);
     await applySnapshot(s, t, { ...ref, addOrderIds: Array.from(addIds) }, snap, { brackets, mark: mids[ref.symbol] ?? null });
     out.read += 1;
   }

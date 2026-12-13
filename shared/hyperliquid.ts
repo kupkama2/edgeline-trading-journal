@@ -807,6 +807,16 @@ export function splitTakeProfits(orders: HlOpenOrder[], coin: string, long: bool
   return { master: tps.filter(isMaster), partials: tps.filter((o) => !isMaster(o)).sort((a, b) => ((a.triggerPx ?? 0) - (b.triggerPx ?? 0)) * (long ? 1 : -1)) };
 }
 
+/**
+ * A position's stops split the same way: the master protects whatever is left, and each partial stop closes a
+ * share of it (half kept tight while the other half trails). Moving the stop moves the master only.
+ */
+export function splitStops(orders: HlOpenOrder[], coin: string, long: boolean, positionSize: number): { master: HlOpenOrder[]; partials: HlOpenOrder[] } {
+  const sls = exitTriggersFor(orders, coin, long, "sl");
+  const isMaster = (o: HlOpenOrder) => o.isPositionTpsl || !(o.sz > 0) || o.sz >= positionSize * (1 - 1e-6);
+  return { master: sls.filter(isMaster), partials: sls.filter((o) => !isMaster(o)).sort((a, b) => ((b.triggerPx ?? 0) - (a.triggerPx ?? 0)) * (long ? 1 : -1)) };
+}
+
 export function parseFrontendOpenOrders(json: unknown): HlOpenOrder[] {
   if (!Array.isArray(json)) return [];
   const out: HlOpenOrder[] = [];
@@ -849,15 +859,17 @@ export interface HlPendingEntry {
   kind: "limit" | "stop";
 }
 /**
- * The resting orders that would open a trade: not reduce-only, not a stop or target on a position,
- * and on a coin where nothing is held (an order beside a position adds to it or closes it, and that
- * position's trade already follows it). The stop and targets are those placed with the order.
+ * The resting orders that would open a trade: not reduce-only, not a stop or target on a position.
+ * On a coin where something is held, a bare order adds to that position or closes it, and that
+ * position's trade already follows it; one placed with its own stop or target is a trade of its own
+ * (a short planned above a running long) and is listed too. The stop and targets are those placed
+ * with the order.
  */
 export function hlPendingEntries(orders: HlOpenOrder[], held: Pick<HlPosition, "coin" | "szi">[]): HlPendingEntry[] {
   const out: HlPendingEntry[] = [];
   for (const o of orders) {
     if (o.reduceOnly || o.isPositionTpsl) continue;
-    if (held.some((p) => p.coin === o.coin && p.szi !== 0)) continue;
+    if (!o.children?.length && held.some((p) => p.coin === o.coin && p.szi !== 0)) continue;
     const type = o.orderType.toLowerCase();
     if (type.includes("take profit")) continue;
     const price = o.isTrigger ? (o.triggerPx ?? o.limitPx) : o.limitPx;

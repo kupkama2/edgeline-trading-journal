@@ -447,6 +447,7 @@ export function Candles({
   coachDrawings,
   position,
   onPick,
+  onManage,
   startAt,
   vwap,
   vwapFrom = "day",
@@ -528,6 +529,8 @@ export function Candles({
   position?: ChartPosition | null;
   /** While given, a click on the chart hands back its time (seconds) and price: a partial profit being placed. */
   onPick?: ((time: number, price: number) => void) | null;
+  /** A double click on the chart's pane: its price and where on the screen, to manage a running trade there. */
+  onManage?: ((price: number, clientX: number, clientY: number) => void) | null;
   /** Ms: a new set of bars opens with this instant at the left, not fitted whole. */
   startAt?: number | null;
   /** Ms, with startAt: the view opens closed in on startAt..endAt (a trade from its entry to its exit), a few bars either side. */
@@ -584,6 +587,8 @@ export function Candles({
   positionRef.current = position;
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
+  const onManageRef = useRef(onManage);
+  onManageRef.current = onManage;
   const startAtRef = useRef(startAt);
   startAtRef.current = startAt;
   const endAtRef = useRef(endAt);
@@ -2393,6 +2398,16 @@ export function Candles({
          * it by eye off the axis loses a digit about as often as not. The
          * browser menu is no loss here — there is nothing in it for a canvas.
          */
+        onDoubleClick={(e) => {
+          // On the pane only: a double click on the price scale resets it, as it always has.
+          const a = api.current;
+          const host = hostRef.current;
+          if (!onManageRef.current || !a || !host || drawingsRef.current?.tool()) return;
+          if (e.clientX - host.getBoundingClientRect().left > a.chart.timeScale().width()) return;
+          const y = yOf(e);
+          const price = y == null ? null : priceAt(y);
+          if (price != null) onManageRef.current(price, e.clientX, e.clientY);
+        }}
         onClick={(e) => {
           // A click on a coach's level (or inside its zone) says what it is; a level being dragged or a drawing tool keeps the click.
           const a = api.current;
