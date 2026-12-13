@@ -821,11 +821,16 @@ function FibRuleSync({ dm, coin }: { dm: DrawingManager | null; coin: string }) 
     if (!dm) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const gone = new Map<number, ReturnType<typeof setTimeout>>();
+    // Drawings this browser has had on this chart: only one deleted here stops its server rules. A device whose
+    // drawings have not arrived yet must not end what another device armed.
+    const had = new Set<string>();
     const check = () => {
       const have = dm.drawings() as any[];
       for (const r of fibsRef.current) {
         const d = have.find((x) => x.id === r.params.drawingId);
+        if (d) had.add(r.params.drawingId);
         if (!d) {
+          if (!had.has(r.params.drawingId)) continue;
           if (!gone.has(r.id))
             gone.set(
               r.id,

@@ -171,24 +171,38 @@ function ProposalRow({ p }: { p: Proposal }) {
   const [state, setState] = useState<{ busy: boolean; done: string | null; error: string | null }>({ busy: false, done: null, error: null });
   const risk = Number(localStorage.getItem("edgeline.terminal.hl-risk.v1") ?? "100") || 100;
   const places = p.orders.length + p.rules.reduce((n, r) => n + r.then.filter((a) => a.place).length, 0) + (p.peg ? 1 : 0);
+  /*
+   * Each request is sent at most once, whatever came back: one that failed may still have placed orders (an answer
+   * lost on the way, an undo that did not go through), and a second click must never place them again. A click
+   * after a failure sends only the requests not tried yet.
+   */
+  const tried = useRef(new Set<number>());
+  const [left, setLeft] = useState<number | null>(null);
   const arm = async () => {
     setState({ busy: true, done: null, error: null });
     try {
       const status = await (await apiRequest("GET", "/api/terminal/hl/status")).json();
       const account = status?.accounts?.find((a: any) => a.canTrade)?.name;
       if (!account) throw new Error("No Hyperliquid account here can trade: save its API wallet key in the Terminal.");
+      const bodies = proposalRequests(p, { account, risk });
       let armed = 0;
-      for (const body of proposalRequests(p, { account, risk })) {
-        const out = await (await apiRequest("POST", "/api/terminal/rules", { ...body, confirm: true })).json();
+      for (let i = 0; i < bodies.length; i++) {
+        if (tried.current.has(i)) continue;
+        tried.current.add(i);
+        setLeft(bodies.length - tried.current.size);
+        const out = await (await apiRequest("POST", "/api/terminal/rules", { ...bodies[i], confirm: true })).json();
         armed += Array.isArray(out?.ids) ? out.ids.length : 1;
       }
-      void queryClient.invalidateQueries({ queryKey: ["/api/terminal/rules"] });
-      void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
       setState({ busy: false, done: `Armed${p.orders.length ? `: ${p.orders.length} placed` : ""}${armed ? `, ${armed} rule${armed > 1 ? "s" : ""}` : ""}`, error: null });
     } catch (err: any) {
-      setState({ busy: false, done: null, error: String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 240) });
+      const said = String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 240);
+      setState({ busy: false, done: null, error: `${said}${tried.current.size ? " Look at the rules list and the venue: what was tried is not sent again." : ""}` });
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ["/api/terminal/rules"] });
+      void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
     }
   };
+  const allTried = left === 0 && !state.busy;
   return (
     <div className="space-y-1 rounded-md border border-border/60 p-2 font-mono text-[12px]" data-testid="chat-proposal">
       {proposalLines(p).map((l, i) => (
@@ -199,13 +213,13 @@ function ProposalRow({ p }: { p: Proposal }) {
       <div className="flex items-center gap-2 pt-1 font-sans">
         <button
           type="button"
-          disabled={state.busy || !!state.done}
+          disabled={state.busy || !!state.done || (allTried && !!state.error)}
           onClick={() => void arm()}
           className="rounded bg-primary px-2 py-0.5 text-[11px] font-medium text-white hover:bg-primary/90 disabled:opacity-50"
           title="Places the orders above now and arms the rules on the server. Nothing happens until this click."
           data-testid="chat-proposal-arm"
         >
-          {state.busy ? "Arming…" : state.done ?? `Arm${places ? ` · ${fmtAmount(risk)} risk each` : ""}`}
+          {state.busy ? "Arming…" : state.done ?? (state.error ? (allTried ? "Not armed" : "Arm the rest") : `Arm${places ? ` · ${fmtAmount(risk)} risk each` : ""}`)}
         </button>
         {state.error && <span className="text-[11px] text-loss">{state.error}</span>}
       </div>

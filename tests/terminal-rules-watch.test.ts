@@ -37,6 +37,9 @@ let refuseModify = false;
 /** Minute → that bar's high and low; any other minute is flat at the mid. */
 const tape = new Map<number, { h: number; l: number }>();
 const exchanged: any[] = [];
+/** The wallet's fills, as the venue keeps them: written by a test where an order filled. */
+const fills: any[] = [];
+const fillOf = (oid: number, px: number, side: "B" | "A") => ({ coin: "BTC", px: String(px), sz: "0.1", side, time: Date.now(), startPosition: "0", dir: side === "B" ? "Open Long" : "Open Short", closedPnl: "0", fee: "0", tid: oid * 10 + 1, oid, crossed: false });
 
 const asOrder = (w: any, oid: number): Order => ({
   coin: "BTC",
@@ -67,6 +70,7 @@ function startVenue(): Promise<string> {
         if (b.type === "allMids") return json({ BTC: String(mid) });
         if (b.type === "meta") return json({ universe: [{ name: "BTC", szDecimals: 5, maxLeverage: 40 }] });
         if (b.type === "frontendOpenOrders") return json(book);
+        if (b.type === "userFills") return json(fills);
         if (b.type === "candleSnapshot") {
           const out: any[] = [];
           for (let t = Math.ceil(b.req.startTime / M) * M; t <= b.req.endTime; t += M) {
@@ -280,6 +284,72 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     await rules.stopRule(userId, fibId);
     const live = (await rules.listRules(userId)).filter((x) => x.status === "live");
     expect(live).toEqual([]);
+  });
+
+  const pair = () => {
+    const plan = (long: boolean, entry: number, stop: number) => ({ account: ACCOUNT, coin: "BTC", long, entry, stop, target: null, risk: 100 });
+    return {
+      kind: "when" as const,
+      coin: "BTC",
+      orders: [plan(true, 98_000, 97_000), plan(false, 102_000, 103_000)],
+      rules: [{ if: [{ trade: { order: 0 }, on: "filled" as const }], then: [{ cancel: { order: 1 } }] }],
+    };
+  };
+
+  it("pulls the other order when one filled at once and the journal never wrote it as waiting", async () => {
+    const made = await rules.createWhen(userId, pair());
+    const [longOrder, shortOrder] = book.slice(-2);
+    // The long filled straight away: off the book, in the fills, and no waiting trade under its order id.
+    book.splice(book.indexOf(longOrder), 1);
+    fills.push(fillOf(longOrder.oid, 98_000, "B"));
+    await rules.checkRules(start + 30 * M);
+    expect(book.some((o) => o.oid === shortOrder.oid)).toBe(false);
+    expect((await rules.listRules(userId)).find((x) => x.id === made[0].id)).toMatchObject({ status: "done", note: "cancelled short 102,000" });
+  });
+
+  it("pulls the other order when the filled one's trade was deleted (filled and closed between two passes)", async () => {
+    const made = await rules.createWhen(userId, pair());
+    const [longOrder, shortOrder] = book.slice(-2);
+    const { hlPendingKey } = await import("../shared/hyperliquid");
+    const t = await store.createTrade({ symbol: "BTC", direction: "long", size: 0.1, sizeUnit: "base", pointValue: 1, entryPrice: 98_000, initialStop: 97_000, entryTime: new Date().toISOString(), status: "pending", account: ACCOUNT, externalId: hlPendingKey(ACCOUNT, longOrder.oid) } as any);
+    await rules.checkRules(start + 31 * M);
+    expect(book.some((o) => o.oid === shortOrder.oid)).toBe(true);
+    book.splice(book.indexOf(longOrder), 1);
+    fills.push(fillOf(longOrder.oid, 98_000, "B"));
+    await store.deleteTrade(t.id);
+    await rules.checkRules(start + 32 * M);
+    expect(book.some((o) => o.oid === shortOrder.oid)).toBe(false);
+    expect((await rules.listRules(userId)).find((x) => x.id === made[0].id)?.status).toBe("done");
+  });
+
+  it("ends the rule, not the trader's order, when the order it waited on went without a fill", async () => {
+    const made = await rules.createWhen(userId, pair());
+    const [longOrder, shortOrder] = book.slice(-2);
+    book.splice(book.indexOf(longOrder), 1);
+    await rules.checkRules(start + 33 * M);
+    expect(book.some((o) => o.oid === shortOrder.oid)).toBe(true);
+    expect((await rules.listRules(userId)).find((x) => x.id === made[0].id)).toMatchObject({ status: "done", note: "its condition can no longer happen" });
+    book.splice(book.indexOf(shortOrder), 1);
+  });
+
+  it("refuses a plan that cannot be armed before a single order goes out", async () => {
+    const before = book.length;
+    const sent = exchanged.length;
+    await expect(rules.createWhen(userId, { ...pair(), rules: [{ if: [{ at: new Date(Date.now() - 60_000).toISOString() }], then: [{ cancel: { order: 1 } }] }] })).rejects.toThrow(/already passed/);
+    await expect(rules.createWhen(userId, { ...pair(), rules: [{ if: [{ trade: 999_999_999, on: "filled" }], then: [{ cancel: { order: 1 } }] }] })).rejects.toThrow(/No such trade/);
+    expect(book.length).toBe(before);
+    expect(exchanged.length).toBe(sent);
+  });
+
+  it("does not fire a rule he stopped", async () => {
+    const made = await rules.createWhen(userId, { kind: "when", coin: "BTC", orders: [], rules: [{ if: [{ price: 110_000 }], then: [{ place: { account: ACCOUNT, coin: "BTC", long: false, entry: 111_000, stop: 112_000, risk: 100 } }] }] });
+    await rules.stopRule(userId, made[0].id);
+    const before = book.length;
+    mid = 110_500;
+    await rules.checkRules(start + 34 * M);
+    mid = 100_000;
+    expect(book.length).toBe(before);
+    expect((await rules.listRules(userId)).find((x) => x.id === made[0].id)?.status).toBe("stopped");
   });
 
   afterAll(async () => {

@@ -344,7 +344,9 @@ export type PegDecision = { move: true; to: PegPrices } | { move: false; why: st
 export function pegDecision(o: { long: boolean; want: PegPrices; cur: PegPrices; mid: number | null; movedAt: number | null; now: number; szDecimals: number }): PegDecision {
   const r = (x: number) => hlPrice(x, o.szDecimals);
   const to: PegPrices = { entry: r(o.want.entry), stop: r(o.want.stop), target: o.want.target == null ? null : r(o.want.target) };
-  if (o.mid != null && (o.long ? to.entry >= o.mid : to.entry <= o.mid)) return { move: false, why: "level is through price" };
+  // Without the price it cannot be told whether the new entry is through it: held, never sent blind.
+  if (o.mid == null || !Number.isFinite(o.mid)) return { move: false, why: "no price" };
+  if (o.long ? to.entry >= o.mid : to.entry <= o.mid) return { move: false, why: "level is through price" };
   const far = (x: number | null, y: number | null) => (x == null || y == null ? x !== y : Math.abs(x - y) >= Math.abs(y) * PEG_MIN_MOVE);
   if (!far(to.entry, o.cur.entry) && !far(to.stop, o.cur.stop) && !far(to.target, o.cur.target)) return { move: false, why: "on the level" };
   if (o.movedAt != null && o.now - o.movedAt < PEG_EVERY_MS) return { move: false, why: "moved moments ago" };

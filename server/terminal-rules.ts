@@ -14,7 +14,7 @@
  * where it left off (up to a day), so following and alerts catch up; a cancel or a re-price acts on price now.
  */
 import type { Express, NextFunction, Request, Response } from "express";
-import { and, desc, eq, gte, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { terminalRules, type TerminalRuleRow } from "@shared/schema";
 import {
@@ -55,7 +55,7 @@ import { db, storageFor } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { tellOwner, telegramOn } from "./telegram";
 import { hlMarket } from "./hl-trade";
-import { cancelForRule, cancelOidFor, repriceForRule, sendPlanFor } from "./terminal-hl";
+import { cancelForRule, cancelOidFor, orderStateFor, repriceForRule, sendPlanFor } from "./terminal-hl";
 
 const said = (err: any) => String(err?.message ?? err).slice(0, 400);
 const iso = (t = Date.now()) => new Date(t).toISOString();
@@ -79,6 +79,31 @@ async function setRule(id: number, patch: Partial<{ state: unknown; status: Rule
   if (patch.params !== undefined) out.params = JSON.stringify(patch.params);
   if ((patch.status === "done" || patch.status === "stopped") && !patch.endedAt) out.endedAt = iso();
   await db.update(terminalRules).set(out).where(eq(terminalRules.id, id));
+}
+
+/**
+ * Ends a rule only if it is still live: a rule he stopped meanwhile keeps his word. True when it was this call
+ * that ended it.
+ */
+async function endIfLive(id: number, status: "done" | "stopped", note: string, extra: Partial<{ state: unknown }> = {}): Promise<boolean> {
+  const set: Record<string, unknown> = { status, note: note.slice(0, 500), endedAt: iso() };
+  if (extra.state !== undefined) set.state = JSON.stringify(extra.state);
+  const out = await db.update(terminalRules).set(set).where(and(eq(terminalRules.id, id), eq(terminalRules.status, "live"))).returning({ id: terminalRules.id });
+  return out.length > 0;
+}
+/** Takes the firing of a live rule that has not fired: one pass, once. False when it was stopped or already fired. */
+async function claimFire(id: number, state: unknown): Promise<boolean> {
+  const out = await db
+    .update(terminalRules)
+    .set({ state: JSON.stringify(state), firedAt: iso() })
+    .where(and(eq(terminalRules.id, id), eq(terminalRules.status, "live"), isNull(terminalRules.firedAt)))
+    .returning({ id: terminalRules.id });
+  return out.length > 0;
+}
+/** Whether he has not stopped it since this pass read it. */
+async function stillLive(id: number): Promise<boolean> {
+  const row = await db.select({ status: terminalRules.status }).from(terminalRules).where(eq(terminalRules.id, id));
+  return row[0]?.status === "live";
 }
 
 /** A firing in the terminal log, beside the venue calls it led to. */
@@ -146,6 +171,12 @@ export async function checkRules(now = Date.now()): Promise<void> {
     }
     for (const r of rules.filter((x) => x.kind === "when")) await checkWhen(r, mid(r.coin), now).catch((err) => console.error(`[rules] when ${r.id}:`, said(err)));
     for (const r of rules.filter((x) => x.kind === "pegged_order")) await checkPeg(r, fibs, mid(r.coin), now).catch((err) => console.error(`[rules] peg ${r.id}:`, said(err)));
+    // Only Fibs left that neither follow nor are watched: nothing to do until something is armed or changed, so the
+    // table is not read every pass (which would keep the database awake for nothing).
+    const idleFib = (f: Rule) =>
+      !((f.state as FibState).following && (f.params as FibParams).follow) &&
+      !rules.some((x) => (x.kind === "fib_alert" && (x.params as FibAlertParams).fibId === f.id) || (x.kind === "pegged_order" && "fib" in (x.params as PeggedParams).source && (x.params as any).source.fib.fibId === f.id));
+    if (rules.every((x) => x.kind === "fib" && idleFib(x))) noneLive = true;
   } catch (err: any) {
     console.error("[rules]", said(err));
   } finally {
@@ -182,30 +213,63 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
   return out.state;
 }
 
-/** Trades the rule names, by id; one it knew only by order id is looked up, and kept once the tracker wrote it. */
-async function tradesOf(r: Rule): Promise<{ p: WhenParams; find: (ref: TradeRef) => any }> {
+/** A trade as a rule sees it; `gone`: read from the venue, the journal has no trade for it (its outcome is unknown). */
+type Seen = { status: string; direction: string; entryPrice: number; exitPrice?: number | null; gone?: boolean };
+const PENDING_RE = /^hl-order:(.+):(\d+)$/;
+
+/**
+ * Trades the rule names. By id from the journal; one known only by its order id is looked up by the key the
+ * tracker writes it under, and kept once found. Where the journal has nothing (an order that filled at once and
+ * was written under its fill, or a waiting trade deleted because it filled and closed between two passes), the
+ * venue says whether the order rests, filled or went: never read as "can no longer happen" for want of a row.
+ */
+async function tradesOf(r: Rule): Promise<{ p: WhenParams; find: (ref: TradeRef) => Seen | null }> {
   const s = storageFor(r.userId);
   const p = r.params as WhenParams;
   const refs: TradeRef[] = [...p.if.flatMap((t) => ("trade" in t ? [t.trade] : [])), ...p.then.flatMap((a) => ("cancel" in a ? [a.cancel] : []))];
-  if (refs.some((x) => x.id == null && x.oid != null)) {
-    const all = await s.listTrades();
-    let found = false;
-    for (const ref of refs) {
-      if (ref.id != null || ref.oid == null) continue;
+  const seen = new Map<TradeRef, Seen>();
+  let changed = false;
+  let all: Awaited<ReturnType<typeof s.listTrades>> | null = null;
+  const venue = async (ref: TradeRef, journalHadIt: boolean): Promise<Seen> => {
+    const blank = { direction: "", entryPrice: NaN, gone: true };
+    try {
+      const at = await orderStateFor(r.userId, ref.account, r.coin, ref.oid!);
+      if (at === "resting") return { ...blank, status: "pending" };
+      if (at === "gone") return { ...blank, status: "cancelled" };
+      // Filled: a trade deleted from the journal had also closed; one never written may still be open.
+      return { ...blank, status: journalHadIt ? "closed" : "open" };
+    } catch {
+      // The venue did not answer: still waiting, as far as this pass can tell.
+      return { ...blank, status: "pending" };
+    }
+  };
+  for (const ref of refs) {
+    if (seen.has(ref)) continue;
+    if (ref.id == null && ref.oid != null) {
+      all ??= await s.listTrades();
       const t = all.find((x) => x.externalId === hlPendingKey(ref.account, ref.oid!));
       if (t) {
         ref.id = t.id;
-        found = true;
+        changed = true;
       }
     }
-    if (found) await setRule(r.id, { params: p });
+    if (ref.id != null) {
+      const t = await s.getTrade(ref.id);
+      if (t) {
+        // Its order id, kept while it is known: the trade may be gone by the next pass.
+        const m = PENDING_RE.exec(t.externalId ?? "");
+        if (ref.oid == null && m && m[1] === ref.account) {
+          ref.oid = Number(m[2]);
+          changed = true;
+        }
+        seen.set(ref, t as any);
+      } else if (ref.oid != null) seen.set(ref, await venue(ref, true));
+      // Deleted with no order id kept: the tracker deletes a waiting trade only once it filled and closed.
+      else seen.set(ref, { status: "closed", direction: "", entryPrice: NaN, gone: true });
+    } else if (ref.oid != null) seen.set(ref, await venue(ref, false));
   }
-  const byId = new Map<number, any>();
-  for (const id of Array.from(new Set(refs.map((x) => x.id).filter((x): x is number => x != null)))) {
-    const t = await s.getTrade(id);
-    if (t) byId.set(id, t);
-  }
-  return { p, find: (ref) => (ref.id != null ? byId.get(ref.id) ?? null : null) };
+  if (changed) await setRule(r.id, { params: p });
+  return { p, find: (ref) => seen.get(ref) ?? null };
 }
 
 /**
@@ -218,10 +282,23 @@ async function checkWhen(r: Rule, mid: number | null, now: number) {
   const st = (r.state ?? {}) as { fired?: string; done?: number[]; did?: string[]; tries?: number };
   const ctx = { mid, now, trade: find };
   if (!st.fired) {
+    // A trade it waits on filled, but its end cannot be read (the journal has no row for it): say so, do nothing.
+    const blind = p.if.find((tr) => {
+      if (!("trade" in tr) || tr.on === "filled") return false;
+      const t = find(tr.trade);
+      return !!t?.gone && (t.status === "open" || (t.status === "closed" && tr.on !== "closed"));
+    });
+    if (blind) {
+      const note = `${(blind as any).trade.what} filled, but how it ended cannot be read: nothing done`;
+      if (await endIfLive(r.id, "stopped", note)) {
+        await logRule(r, "rule-stopped", note, false);
+        await tellOwner(r.userId, whenText(r.coin, note, ["Look at the venue and arm it again if it still matters."]));
+      }
+      return;
+    }
     const dead = whenDead(p, ctx);
     if (dead) {
-      await setRule(r.id, { status: "done", note: dead });
-      await logRule(r, "rule-ended", dead);
+      if (await endIfLive(r.id, "done", dead)) await logRule(r, "rule-ended", dead);
       return;
     }
     const why = whenDue(p, ctx);
@@ -229,7 +306,8 @@ async function checkWhen(r: Rule, mid: number | null, now: number) {
     st.fired = why;
     st.done = [];
     st.did = [];
-    await setRule(r.id, { state: st, firedAt: iso() });
+    // Claimed in one statement: a rule he stopped a moment ago does not fire.
+    if (!(await claimFire(r.id, st))) return;
     await logRule(r, "rule-fired", why);
   }
   const done = new Set(st.done ?? []);
@@ -239,6 +317,12 @@ async function checkWhen(r: Rule, mid: number | null, now: number) {
     if (done.has(i)) continue;
     const a: Action = p.then[i];
     if ("place" in a) {
+      // Stopped while this pass was busy: nothing more goes out.
+      if (!(await stillLive(r.id))) {
+        did.push(`NOT placed ${planLine(a.place)}: the rule was stopped`);
+        done.add(i);
+        continue;
+      }
       // Marked before it is sent: an order whose answer was lost must not go twice.
       done.add(i);
       await setRule(r.id, { state: { ...st, done: Array.from(done), did } });
@@ -270,7 +354,8 @@ async function checkWhen(r: Rule, mid: number | null, now: number) {
     await setRule(r.id, { state: { ...st, done: Array.from(done), did: did.filter((x) => !/ failed: /.test(x)), tries } });
     return;
   }
-  await setRule(r.id, { status: failed ? "stopped" : "done", note: did.join("; ").slice(0, 500), state: { ...st, done: Array.from(done), did, tries } });
+  // His stop, if it came meanwhile, stays; what was done is still logged and told.
+  await endIfLive(r.id, failed ? "stopped" : "done", did.join("; "), { state: { ...st, done: Array.from(done), did, tries } });
   await logRule(r, failed ? "rule-stopped" : "rule-fired", did.join("; "), !failed);
   await tellOwner(r.userId, whenText(r.coin, st.fired!, failed ? [...did, "Look at the venue."] : did));
 }
@@ -478,28 +563,52 @@ export async function createWhen(userId: number, c: z.infer<typeof whenIn>): Pro
   const s = storageFor(userId);
   const m = await hlMarket(c.coin);
   const { sizeHlPlan } = await import("@shared/hl-orders");
-  for (const r of c.rules)
+  const maxRisk = Number(process.env.HL_MAX_RISK_USD ?? "2000") || 2000;
+  const now = Date.now();
+  // Everything that can refuse is checked before a single order goes out: an order placed and then left without
+  // the rule meant to guard it is the one thing this must never do.
+  for (const o of c.orders) {
+    if ((await hlMarket(o.coin)).coin !== m.coin) throw httpError(400, "Every order in one plan is on the plan's market.");
+    if (o.risk > maxRisk) throw httpError(400, `Risk is over the $${maxRisk} cap.`);
+  }
+  for (const r of c.rules) {
+    for (const t of r.if) if ("at" in t && !(Date.parse(t.at) > now)) throw httpError(400, `The time ${t.at} has already passed.`);
     for (const a of r.then) {
       if (!("place" in a)) continue;
       const pm = await hlMarket(a.place.coin);
+      if (pm.coin !== m.coin) throw httpError(400, "An order a rule places is on the rule's market.");
+      if (a.place.risk > maxRisk) throw httpError(400, `The order to place later is over the $${maxRisk} risk cap.`);
       const sized = sizeHlPlan({ asset: pm.asset, szDecimals: pm.szDecimals, long: a.place.long, entry: a.place.entry, stop: a.place.stop, target: a.place.target ?? null, risk: a.place.risk });
       if (sized.problems.length) throw httpError(400, `The order to place later could not go: ${sized.problems.join("; ")}.`);
     }
-  const refs = new Map<number, TradeRef>();
-  const ref = async (x: z.infer<typeof refIn>): Promise<TradeRef> => {
-    if (typeof x !== "number") {
-      const r = refs.get(x.order);
-      if (!r) throw httpError(400, `There is no order ${x.order + 1} in this plan.`);
-      return r;
-    }
-    const t = await s.getTrade(x);
-    if (!t) throw httpError(404, "No such trade.");
-    const oid = /^hl-order:.*:(\d+)$/.exec(t.externalId ?? "")?.[1];
-    return { id: t.id, account: t.account ?? "", oid: oid ? Number(oid) : null, what: `${t.direction} ${px(t.entryPrice)}` };
-  };
-  // Every reference is checked before anything is sent.
+  }
   for (const r of c.rules) for (const x of [...r.if.flatMap((t) => ("trade" in t ? [t.trade] : [])), ...r.then.flatMap((a) => ("cancel" in a ? [a.cancel] : []))]) if (typeof x !== "number" && x.order >= c.orders.length) throw httpError(400, `There is no order ${x.order + 1} in this plan.`);
+  // Trades named by id, read now.
+  const known = new Map<number, TradeRef>();
+  for (const r of c.rules)
+    for (const x of [...r.if.flatMap((t) => ("trade" in t ? [t.trade] : [])), ...r.then.flatMap((a) => ("cancel" in a ? [a.cancel] : []))]) {
+      if (typeof x !== "number" || known.has(x)) continue;
+      const t = await s.getTrade(x);
+      if (!t) throw httpError(404, "No such trade.");
+      const oid = /^hl-order:.*:(\d+)$/.exec(t.externalId ?? "")?.[1];
+      known.set(x, { id: t.id, account: t.account ?? "", oid: oid ? Number(oid) : null, what: `${t.direction} ${px(t.entryPrice)}` });
+    }
+  // The price, when a condition is a price: which way the level is.
+  const needMid = c.rules.some((r) => r.if.some((t) => "price" in t));
+  const mid = needMid ? ((await fetchAllMids(dexOf(m.coin) || undefined).catch(() => ({}) as Record<string, number>))[m.coin] ?? null) : null;
+  if (needMid && mid == null) throw httpError(502, "The price now could not be read, to know which way the level is.");
+
+  const refs = new Map<number, TradeRef>();
+  const ref = (x: z.infer<typeof refIn>): TradeRef => {
+    if (typeof x === "number") return { ...known.get(x)! };
+    return { ...refs.get(x.order)! };
+  };
   const placed: { account: string; coin: string; oid: number }[] = [];
+  const armed: Rule[] = [];
+  const undo = async () => {
+    for (const x of placed) await cancelOidFor(userId, x.account, x.coin, x.oid).catch((e) => console.error("[rules] undo:", said(e)));
+    for (const r of armed) await endIfLive(r.id, "stopped", "not armed: the plan failed").catch(() => false);
+  };
   try {
     for (let i = 0; i < c.orders.length; i++) {
       const o = c.orders[i];
@@ -507,28 +616,18 @@ export async function createWhen(userId: number, c: z.infer<typeof whenIn>): Pro
       placed.push({ account: o.account, coin: out.coin, oid: out.oid });
       refs.set(i, { id: out.tradeId, account: o.account, oid: out.oid, what: `${o.long ? "long" : "short"} ${px(out.entry)}` });
     }
+    for (const r of c.rules) {
+      const ifs: Trigger[] = r.if.map((t) => ("price" in t ? { price: t.price, side: alertSide(t.price, mid!) } : "at" in t ? { at: t.at } : { trade: ref(t.trade), on: t.on }));
+      const then: Action[] = r.then.map((a) => ("cancel" in a ? { cancel: ref(a.cancel) } : { place: { ...a.place, coin: m.coin, target: a.place.target ?? null } satisfies PlanSpec }));
+      const params: WhenParams = { if: ifs, then };
+      const first = then.find((a): a is { cancel: TradeRef } => "cancel" in a)?.cancel.id ?? null;
+      armed.push(await insertRule(userId, { kind: "when", coin: m.coin, tradeId: first, params }));
+    }
   } catch (err) {
-    for (const x of placed) await cancelOidFor(userId, x.account, x.coin, x.oid).catch((e) => console.error("[rules] undo:", said(e)));
+    await undo();
     throw httpError(400, `${said(err)}${placed.length ? ` The ${placed.length} order${placed.length > 1 ? "s" : ""} already placed ${placed.length > 1 ? "were" : "was"} pulled again.` : ""}`);
   }
-  const mid = (await fetchAllMids(dexOf(m.coin) || undefined).catch(() => ({}) as Record<string, number>))[m.coin] ?? null;
-  const out: Rule[] = [];
-  for (const r of c.rules) {
-    const ifs: Trigger[] = [];
-    for (const t of r.if) {
-      if ("price" in t) {
-        if (mid == null) throw httpError(502, "The price now could not be read, to know which way the level is.");
-        ifs.push({ price: t.price, side: alertSide(t.price, mid) });
-      } else if ("at" in t) ifs.push({ at: t.at });
-      else ifs.push({ trade: await ref(t.trade), on: t.on });
-    }
-    const then: Action[] = [];
-    for (const a of r.then) then.push("cancel" in a ? { cancel: await ref(a.cancel) } : { place: { ...a.place, target: a.place.target ?? null } satisfies PlanSpec });
-    const params: WhenParams = { if: ifs, then };
-    const first = then.find((a): a is { cancel: TradeRef } => "cancel" in a)?.cancel.id ?? null;
-    out.push(await insertRule(userId, { kind: "when", coin: m.coin, tradeId: first, params }));
-  }
-  return out;
+  return armed;
 }
 
 /** A Fib moved by hand, or set to follow or not: it starts afresh from now, at its new ends. */

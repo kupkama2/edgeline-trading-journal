@@ -175,6 +175,9 @@ describe("pegged orders", () => {
     expect(pegDecision({ ...base, want: { entry: 100.01, stop: 95.01, target: 110.01 } })).toEqual({ move: false, why: "on the level" });
     expect(pegDecision({ ...base, movedAt: T0 - 5000, want: { entry: 102, stop: 97, target: 112 } })).toEqual({ move: false, why: "moved moments ago" });
   });
+  it("hold when the price cannot be read: it cannot be told whether the level is through it", () => {
+    expect(pegDecision({ ...base, mid: null, want: { entry: 101.234, stop: 96.234, target: 111.234 } })).toEqual({ move: false, why: "no price" });
+  });
   it("never move a buy above the market or a sell below it: that would fill at once", () => {
     expect(pegDecision({ ...base, want: { entry: 106, stop: 101, target: 116 } })).toEqual({ move: false, why: "level is through price" });
     expect(pegDecision({ ...base, long: false, cur: { entry: 110, stop: 115, target: 100 }, want: { entry: 104, stop: 109, target: 94 } })).toEqual({ move: false, why: "level is through price" });

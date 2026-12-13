@@ -23,7 +23,7 @@ import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
 import { trackUser } from "./tracker";
-import { fetchClearinghouseState, fetchFrontendOpenOrders } from "./hyperliquid";
+import { fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFills } from "./hyperliquid";
 import { HlNoAnswerError, hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
 import { hlAddressOf } from "./hl-sign";
 
@@ -221,6 +221,19 @@ export async function cancelForRule(userId: number, tradeId: number): Promise<"c
   });
   await readBackFor(userId);
   return out;
+}
+
+/**
+ * Where an order stands at the venue, for a rule whose trade the journal no longer has (deleted once it filled and
+ * closed between two passes) or has not written yet: still resting, filled (in part or whole), or gone without a
+ * fill. Needs no key: the wallet's book and fills are public. Throws when the venue does not answer.
+ */
+export async function orderStateFor(userId: number, account: string, coin: string, oid: number): Promise<"resting" | "filled" | "gone"> {
+  const acct = (await storageFor(userId).listAccountSettings()).find((a) => a.name === account);
+  if (!acct?.wallet) throw httpError(400, `${account} names no Hyperliquid wallet.`);
+  const m = await hlMarket(coin);
+  if ((await openOrdersFor(acct.wallet, m.coin)).some((o) => o.oid === oid)) return "resting";
+  return (await fetchUserFills(acct.wallet)).some((f) => f.oid === oid) ? "filled" : "gone";
 }
 
 /**
