@@ -145,8 +145,8 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
   it("pulls a waiting order when price gets to the level before it fills", async () => {
     const { t, oid } = await waitingTrade(95_000, 94_000);
     expect(book.some((o) => o.oid === oid)).toBe(true);
-    const r = await rules.createRule(userId, { kind: "cancel_if", tradeId: t.id, price: 101_000, last: mid, confirm: true });
-    expect(r.params).toMatchObject({ price: 101_000, side: "above" });
+    const r = await rules.createRule(userId, { kind: "when", coin: "BTC", rules: [{ if: [{ price: 101_000 }], then: [{ cancel: t.id }] }], confirm: true });
+    expect(r.params.if).toEqual([{ price: 101_000, side: "above" }]);
 
     await rules.checkRules(start);
     expect(book.some((o) => o.oid === oid)).toBe(true);
@@ -156,8 +156,61 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     expect(book.some((o) => o.oid === oid)).toBe(false);
     expect((await store.getTrade(t.id)).status).toBe("cancelled");
     const list = await rules.listRules(userId);
-    expect(list.find((x) => x.id === r.id)).toMatchObject({ status: "done", note: "price up to 101,000", line: "BTC cancel if ↑ 101,000" });
+    expect(list.find((x) => x.id === r.id)).toMatchObject({ status: "done", note: "cancelled long 95,000", line: "BTC if up to 101,000 → cancel long 95,000" });
     mid = 100_000;
+  });
+
+  it("places a long and a short together, and when one fills pulls the other", async () => {
+    const plan = (long: boolean, entry: number, stop: number) => ({ account: ACCOUNT, coin: "BTC", long, entry, stop, target: null, risk: 100 });
+    const before = book.length;
+    const made = await rules.createWhen(userId, {
+      kind: "when",
+      coin: "BTC",
+      orders: [plan(true, 98_000, 97_000), plan(false, 102_000, 103_000)],
+      rules: [
+        { if: [{ trade: { order: 0 }, on: "filled" }], then: [{ cancel: { order: 1 } }] },
+        { if: [{ trade: { order: 1 }, on: "filled" }], then: [{ cancel: { order: 0 } }] },
+      ],
+    });
+    expect(book.length).toBe(before + 2);
+    const [longOrder, shortOrder] = book.slice(-2);
+    expect(made).toHaveLength(2);
+    // The tracker has not written them yet: the rules wait on the order ids, and nothing fires.
+    await rules.checkRules(start + 2 * M);
+    expect(book.slice(-2).map((o) => o.oid)).toEqual([longOrder.oid, shortOrder.oid]);
+    // The tracker's part: both become waiting trades, then the long fills.
+    const { hlPendingKey } = await import("../shared/hyperliquid");
+    const write = (o: typeof longOrder, direction: string, entryPrice: number, status: string) =>
+      store.createTrade({ symbol: "BTC", direction, size: 0.1, sizeUnit: "base", pointValue: 1, entryPrice, initialStop: direction === "long" ? 97_000 : 103_000, entryTime: new Date().toISOString(), status, account: ACCOUNT, externalId: hlPendingKey(ACCOUNT, o.oid) } as any);
+    const longTrade = await write(longOrder, "long", 98_000, "pending");
+    const shortTrade = await write(shortOrder, "short", 102_000, "pending");
+    await rules.checkRules(start + 3 * M);
+    expect(book.some((o) => o.oid === shortOrder.oid)).toBe(true);
+    book.splice(book.indexOf(longOrder), 1);
+    await store.updateTrade(longTrade.id, { status: "open" } as any);
+    await rules.checkRules(start + 4 * M);
+    expect(book.some((o) => o.oid === shortOrder.oid)).toBe(false);
+    expect((await store.getTrade(shortTrade.id)).status).toBe("cancelled");
+    const ended = (await rules.listRules(userId)).filter((x) => made.some((m) => m.id === x.id));
+    expect(ended.map((x) => [x.status, x.note])).toEqual([
+      ["done", "its condition can no longer happen"],
+      ["done", "cancelled short 102,000"],
+    ]);
+    longTradeId = longTrade.id;
+  });
+
+  let longTradeId = 0;
+  it("places the order armed for when the long fails, once it fails, and only once", async () => {
+    const r = await rules.createRule(userId, { kind: "when", coin: "BTC", rules: [{ if: [{ trade: longTradeId, on: "loss" }], then: [{ place: { account: ACCOUNT, coin: "BTC", long: false, entry: 99_000, stop: 100_000, risk: 100 } }] }], confirm: true });
+    const before = book.length;
+    await rules.checkRules(start + 5 * M);
+    expect(book.length).toBe(before);
+    await store.updateTrade(longTradeId, { status: "closed", exitPrice: 97_000, exitTime: new Date().toISOString() } as any);
+    await rules.checkRules(start + 6 * M);
+    await rules.checkRules(start + 7 * M);
+    expect(book.length).toBe(before + 1);
+    expect(book.at(-1)).toMatchObject({ side: "A", limitPx: "99000" });
+    expect((await rules.listRules(userId)).find((x) => x.id === r.id)).toMatchObject({ status: "done", note: "placed short 99,000 stop 100,000, size 0.1" });
   });
 
   it("will not arm a rule without the confirm", async () => {
@@ -180,8 +233,8 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     await store.createTrade({ symbol: "BTC", direction: "long", size: Number(placed.sz), sizeUnit: "base", pointValue: 1, entryPrice: 93_820, initialStop: 92_820, entryTime: new Date().toISOString(), status: "pending", account: ACCOUNT, externalId: hlPendingKey(ACCOUNT, placed.oid) } as any);
 
     // A new high in a closed minute: the Fib's high end moves to it, and the order with its level.
-    tape.set(start + 2 * M, { h: 101_000, l: 100_500 });
-    await rules.checkRules(start + 4 * M);
+    tape.set(start + 12 * M, { h: 101_000, l: 100_500 });
+    await rules.checkRules(start + 14 * M);
     const list = await rules.listRules(userId);
     expect(list.find((x) => x.id === fibId)).toMatchObject({ line: "BTC fib ↑ 90,000–101,000 · following" });
     expect(placed.limitPx).toBe("94202");
@@ -194,16 +247,16 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
 
   it("tells once when price first comes back to the Fib's level, wherever the Fib is by then", async () => {
     // 0.382 of 90,000 → 101,000 is 96,798.
-    tape.set(start + 5 * M, { h: 100_000, l: 96_700 });
-    await rules.checkRules(start + 7 * M);
+    tape.set(start + 15 * M, { h: 100_000, l: 96_700 });
+    await rules.checkRules(start + 17 * M);
     const alert = (await rules.listRules(userId)).find((x) => x.kind === "fib_alert")!;
     expect(alert).toMatchObject({ status: "done", note: "at 96798" });
   });
 
   it("leaves the order where it was when the venue refuses a re-price, and stops following it", async () => {
     refuseModify = true;
-    tape.set(start + 8 * M, { h: 102_000, l: 101_500 });
-    await rules.checkRules(start + 10 * M);
+    tape.set(start + 18 * M, { h: 102_000, l: 101_500 });
+    await rules.checkRules(start + 20 * M);
     const placed = book.at(-1)!;
     expect(placed.limitPx).toBe("94202");
     const peg = (await rules.listRules(userId)).find((x) => x.id === pegId)!;

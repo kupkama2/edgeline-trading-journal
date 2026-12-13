@@ -221,6 +221,23 @@ export async function cancelForRule(userId: number, tradeId: number): Promise<"c
 }
 
 /**
+ * A rule pulls an order the journal has not written yet, by the venue's order id. "gone" when it is not resting.
+ */
+export async function cancelOidFor(userId: number, account: string, coin: string, oid: number): Promise<"cancelled" | "gone"> {
+  return lockedFor(userId, async () => {
+    const s = storageFor(userId);
+    const a = await arm(s, account);
+    const m = await hlMarket(coin);
+    if (!(await openOrdersFor(a.wallet, m.coin)).some((o) => o.oid === oid)) return "gone" as const;
+    const action = hlCancelAction([{ asset: m.asset, oid }]);
+    const res = await logged(s, a.acct.name, "rule-cancel", null, action, () => hlExchange(a.key, action));
+    const word = hlStatusWord(res?.data?.statuses?.[0]);
+    if (!word.ok) throw httpError(400, `Hyperliquid refused the cancel: ${word.text}`);
+    return "cancelled" as const;
+  });
+}
+
+/**
  * A pegged order moved in place (batchModify): its entry, and the stop and target resting with it, to new
  * prices, sized again to the same dollars at risk. A refusal throws and leaves the order as it was on the book;
  * the journal is only written once the venue said yes. The venue may give the moved order a new id: the trade

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cancelDue, fibAlertText, fibAt, newFibState, pegDecision, pegPrices, ruleLine, stepFib, vwapBar, vwapOf, vwapStart, type FibState } from "../shared/terminal-rules";
+import { fibAlertText, whenDead, whenDue, whenLine, type WhenParams, fibAt, newFibState, pegDecision, pegPrices, ruleLine, stepFib, vwapBar, vwapOf, vwapStart, type FibState } from "../shared/terminal-rules";
 
 const M = 60_000;
 const T0 = Date.UTC(2026, 11, 7, 10, 0); // a Monday
@@ -97,14 +97,56 @@ describe("Fib alerts", () => {
   });
 });
 
-describe("conditional cancel", () => {
-  it("is due when price gets to the level from the side it was set, or the time passes", () => {
-    expect(cancelDue({ price: 105, side: "above", at: null }, 104.9, T0)).toBeNull();
-    expect(cancelDue({ price: 105, side: "above", at: null }, 105, T0)).toBe("price up to 105");
-    expect(cancelDue({ price: 95, side: "below", at: null }, 94, T0)).toBe("price down to 95");
-    expect(cancelDue({ price: null, side: null, at: new Date(T0 + M).toISOString() }, 100, T0)).toBeNull();
-    expect(cancelDue({ price: null, side: null, at: new Date(T0).toISOString() }, null, T0)).toBe("time 10:00 UTC passed");
-    expect(cancelDue({ price: 105, side: "above", at: null }, null, T0)).toBeNull();
+describe("conditional orders", () => {
+  const long = { id: 1, account: "HL", oid: 11, what: "long 95,000" };
+  const short = { id: 2, account: "HL", oid: 12, what: "short 101,000" };
+  const book: Record<number, any> = {};
+  const ctx = (mid: number | null, now = T0) => ({ mid, now, trade: (r: { id: number | null }) => (r.id != null ? book[r.id] ?? null : null) });
+  const pending = (direction: string, entryPrice: number) => ({ status: "pending", direction, entryPrice });
+
+  it("pulls an order when price gets there first, or the time passes", () => {
+    book[1] = pending("long", 95_000);
+    const p: WhenParams = { if: [{ price: 101_000, side: "above" }, { at: new Date(T0 + M).toISOString() }], then: [{ cancel: long }] };
+    expect(whenDue(p, ctx(100_900))).toBeNull();
+    expect(whenDue(p, ctx(101_000))).toBe("price up to 101,000");
+    expect(whenDue(p, ctx(100_000, T0 + M))).toBe("10:01 UTC passed");
+    expect(whenLine("BTC", p)).toBe("BTC if up to 101,000 or 10:01 UTC → cancel long 95,000");
+    // Filled first: nothing left to cancel, so the rule is over.
+    book[1] = { ...book[1], status: "open" };
+    expect(whenDead(p, ctx(100_000))).toBe("nothing left to cancel");
+  });
+
+  it("cancels the other side when one fills: a long and a short together", () => {
+    book[1] = pending("long", 95_000);
+    book[2] = pending("short", 101_000);
+    const oco: WhenParams = { if: [{ trade: long, on: "filled" }], then: [{ cancel: short }] };
+    expect(whenDue(oco, ctx(98_000))).toBeNull();
+    book[1] = { ...book[1], status: "open" };
+    expect(whenDue(oco, ctx(95_000))).toBe("long 95,000 fills");
+    expect(whenLine("BTC", oco)).toBe("BTC if long 95,000 fills → cancel short 101,000");
+    // Had the long been cancelled instead, it never fills: over.
+    book[1] = { ...book[1], status: "cancelled" };
+    expect(whenDead(oco, ctx(95_000))).toBe("its condition can no longer happen");
+  });
+
+  it("places the next order when the first long fails, and only then", () => {
+    const next: WhenParams = { if: [{ trade: long, on: "loss" }], then: [{ place: { account: "HL", coin: "BTC", long: false, entry: 94_000, stop: 95_500, target: null, risk: 100 } }] };
+    book[1] = { status: "open", direction: "long", entryPrice: 95_000 };
+    expect(whenDue(next, ctx(94_500))).toBeNull();
+    book[1] = { ...book[1], status: "closed", exitPrice: 94_000 };
+    expect(whenDue(next, ctx(94_000))).toBe("long 95,000 fails");
+    expect(whenLine("BTC", next)).toBe("BTC if long 95,000 fails → place short 94,000 stop 95,500");
+    // Ended in a win: the failure never comes.
+    book[1] = { ...book[1], exitPrice: 97_000 };
+    expect(whenDue(next, ctx(97_000))).toBeNull();
+    expect(whenDead(next, ctx(97_000))).toBe("its condition can no longer happen");
+  });
+
+  it("waits on an order the journal has not written yet", () => {
+    const p: WhenParams = { if: [{ price: 90_000, side: "below" }], then: [{ cancel: { id: null, account: "HL", oid: 99, what: "long 91,000" } }] };
+    expect(whenDead(p, ctx(95_000))).toBeNull();
+    const oco: WhenParams = { if: [{ trade: { id: null, account: "HL", oid: 98, what: "long 91,000" }, on: "filled" }], then: [{ cancel: { id: null, account: "HL", oid: 99, what: "short 99,000" } }] };
+    expect(whenDead(oco, ctx(95_000))).toBeNull();
   });
 });
 
@@ -162,7 +204,7 @@ describe("a rule in one line", () => {
     const fib = { kind: "fib" as const, coin: "BTC", params: { drawingId: "d1", follow: true, until: 0.618 }, state: up(), status: "live" as const };
     expect(ruleLine(fib)).toBe("BTC fib ↑ 100–200 · following");
     expect(ruleLine({ kind: "fib_alert", coin: "BTC", params: { fibId: 1, from: 0.66, to: 0.618, text: "" }, state: {}, status: "live" }, () => up())).toBe("BTC alert 0.618–0.66 · 138.2");
-    expect(ruleLine({ kind: "cancel_if", coin: "xyz:GOLD", params: { tradeId: 1, price: 2450, side: "above", at: null }, state: {}, status: "live" })).toBe("GOLD cancel if ↑ 2,450");
+    expect(ruleLine({ kind: "when", coin: "xyz:GOLD", params: { if: [{ price: 2450, side: "above" }], then: [{ cancel: { id: 1, account: "HL", oid: 1, what: "long 2,400" } }] }, state: {}, status: "live" })).toBe("GOLD if up to 2,450 → cancel long 2,400");
     expect(ruleLine({ kind: "pegged_order", coin: "ETH", params: { long: true, source: { vwap: "day" } }, state: { entry: 3012.5 }, status: "live" })).toBe("ETH long on VWAP · 3,012.5");
     expect(ruleLine({ kind: "pegged_order", coin: "ETH", params: { long: false, source: { fib: { fibId: 2, coeff: 0.618 } } }, state: {}, status: "live" })).toBe("ETH short on 0.618");
   });

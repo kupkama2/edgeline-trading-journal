@@ -18,8 +18,11 @@ import { and, desc, eq, gte, or } from "drizzle-orm";
 import { z } from "zod";
 import { terminalRules, type TerminalRuleRow } from "@shared/schema";
 import {
-  cancelDue,
-  cancelText,
+  planLine,
+  px,
+  whenDead,
+  whenDue,
+  whenText,
   fibAlertText,
   fibAt,
   newFibState,
@@ -31,7 +34,11 @@ import {
   vwapBar,
   vwapOf,
   vwapStart,
-  type CancelIfParams,
+  type Action,
+  type PlanSpec,
+  type TradeRef,
+  type Trigger,
+  type WhenParams,
   type FibAlertParams,
   type FibParams,
   type FibState,
@@ -48,7 +55,7 @@ import { db, storageFor } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { tellOwner, telegramOn } from "./telegram";
 import { hlMarket } from "./hl-trade";
-import { cancelForRule, repriceForRule, sendPlanFor } from "./terminal-hl";
+import { cancelForRule, cancelOidFor, repriceForRule, sendPlanFor } from "./terminal-hl";
 
 const said = (err: any) => String(err?.message ?? err).slice(0, 400);
 const iso = (t = Date.now()) => new Date(t).toISOString();
@@ -137,7 +144,7 @@ export async function checkRules(now = Date.now()): Promise<void> {
       });
       fibs.set(f.id, state);
     }
-    for (const r of rules.filter((x) => x.kind === "cancel_if")) await checkCancel(r, mid(r.coin), now).catch((err) => console.error(`[rules] cancel ${r.id}:`, said(err)));
+    for (const r of rules.filter((x) => x.kind === "when")) await checkWhen(r, mid(r.coin), now).catch((err) => console.error(`[rules] when ${r.id}:`, said(err)));
     for (const r of rules.filter((x) => x.kind === "pegged_order")) await checkPeg(r, fibs, mid(r.coin), now).catch((err) => console.error(`[rules] peg ${r.id}:`, said(err)));
   } catch (err: any) {
     console.error("[rules]", said(err));
@@ -175,29 +182,97 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
   return out.state;
 }
 
-async function checkCancel(r: Rule, mid: number | null, now: number) {
-  const p = r.params as CancelIfParams;
-  const t = await storageFor(r.userId).getTrade(p.tradeId);
-  if (!t || t.status !== "pending") {
-    await setRule(r.id, { status: "done", note: t?.status === "open" ? "filled first" : "no longer waiting" });
-    await logRule(r, "rule-ended", t?.status === "open" ? "the order filled before the condition" : "the order is no longer waiting");
+/** Trades the rule names, by id; one it knew only by order id is looked up, and kept once the tracker wrote it. */
+async function tradesOf(r: Rule): Promise<{ p: WhenParams; find: (ref: TradeRef) => any }> {
+  const s = storageFor(r.userId);
+  const p = r.params as WhenParams;
+  const refs: TradeRef[] = [...p.if.flatMap((t) => ("trade" in t ? [t.trade] : [])), ...p.then.flatMap((a) => ("cancel" in a ? [a.cancel] : []))];
+  if (refs.some((x) => x.id == null && x.oid != null)) {
+    const all = await s.listTrades();
+    let found = false;
+    for (const ref of refs) {
+      if (ref.id != null || ref.oid == null) continue;
+      const t = all.find((x) => x.externalId === hlPendingKey(ref.account, ref.oid!));
+      if (t) {
+        ref.id = t.id;
+        found = true;
+      }
+    }
+    if (found) await setRule(r.id, { params: p });
+  }
+  const byId = new Map<number, any>();
+  for (const id of Array.from(new Set(refs.map((x) => x.id).filter((x): x is number => x != null)))) {
+    const t = await s.getTrade(id);
+    if (t) byId.set(id, t);
+  }
+  return { p, find: (ref) => (ref.id != null ? byId.get(ref.id) ?? null : null) };
+}
+
+/**
+ * A conditional rule: once a condition fired, its actions are done in order and each is kept as done, so a pass
+ * that dies half way never repeats one (an order is never placed twice). A cancel the venue refused is tried again
+ * on the next two passes, then given up and told; a place is tried once, whatever it answered.
+ */
+async function checkWhen(r: Rule, mid: number | null, now: number) {
+  const { p, find } = await tradesOf(r);
+  const st = (r.state ?? {}) as { fired?: string; done?: number[]; did?: string[]; tries?: number };
+  const ctx = { mid, now, trade: find };
+  if (!st.fired) {
+    const dead = whenDead(p, ctx);
+    if (dead) {
+      await setRule(r.id, { status: "done", note: dead });
+      await logRule(r, "rule-ended", dead);
+      return;
+    }
+    const why = whenDue(p, ctx);
+    if (!why) return;
+    st.fired = why;
+    st.done = [];
+    st.did = [];
+    await setRule(r.id, { state: st, firedAt: iso() });
+    await logRule(r, "rule-fired", why);
+  }
+  const done = new Set(st.done ?? []);
+  const did = st.did ?? [];
+  let failed = false;
+  for (let i = 0; i < p.then.length; i++) {
+    if (done.has(i)) continue;
+    const a: Action = p.then[i];
+    if ("place" in a) {
+      // Marked before it is sent: an order whose answer was lost must not go twice.
+      done.add(i);
+      await setRule(r.id, { state: { ...st, done: Array.from(done), did } });
+      try {
+        const out = await sendPlanFor(r.userId, a.place);
+        did.push(`placed ${planLine({ long: a.place.long, entry: out.entry, stop: out.stop, target: out.target })}, size ${out.size}`);
+      } catch (err) {
+        did.push(`NOT placed ${planLine(a.place)}: ${said(err).slice(0, 200)}`);
+      }
+      continue;
+    }
+    const ref = a.cancel;
+    const t = find(ref);
+    try {
+      if (t && t.status !== "pending") did.push(`${ref.what} already ${t.status === "open" ? "filled" : t.status}`);
+      else {
+        const out = ref.id != null ? await cancelForRule(r.userId, ref.id) : ref.oid != null ? await cancelOidFor(r.userId, ref.account, r.coin, ref.oid) : "gone";
+        did.push(out === "cancelled" ? `cancelled ${ref.what}` : `${ref.what} was not on the book: it may have filled`);
+      }
+      done.add(i);
+    } catch (err) {
+      failed = true;
+      did.push(`cancel of ${ref.what} failed: ${said(err).slice(0, 200)}`);
+    }
+  }
+  const tries = (st.tries ?? 0) + (failed ? 1 : 0);
+  if (failed && tries < 3) {
+    // Only the failures' words are dropped: the next pass says them again, or what it did instead.
+    await setRule(r.id, { state: { ...st, done: Array.from(done), did: did.filter((x) => !/ failed: /.test(x)), tries } });
     return;
   }
-  const why = cancelDue(p, mid, now);
-  if (!why) return;
-  try {
-    const out = await cancelForRule(r.userId, p.tradeId);
-    await setRule(r.id, { status: "done", firedAt: iso(), note: out === "cancelled" ? why : `${why}; the order was not on the book` });
-    await logRule(r, "rule-fired", `${why}: ${out}`);
-    await tellOwner(r.userId, out === "cancelled" ? cancelText(r.coin, t, why) : `${cancelText(r.coin, t, why).replace("cancelled before the fill", "to cancel")}\nThe order was not on the book: it may have filled. Look at the venue.`);
-  } catch (err) {
-    // A refused or unanswered cancel is tried again on the next ticks; the third time it is given up and told.
-    const tries = Number(r.state?.tries ?? 0) + 1;
-    await logRule(r, tries >= 3 ? "rule-stopped" : "rule-fired", `${why}: cancel failed (${tries}): ${said(err)}`, false);
-    if (tries < 3) return setRule(r.id, { state: { ...r.state, tries } });
-    await setRule(r.id, { status: "stopped", note: `cancel failed: ${said(err).slice(0, 200)}`, state: { ...r.state, tries } });
-    await tellOwner(r.userId, `${cancelText(r.coin, t, why).replace("cancelled before the fill", "NOT cancelled")}\n${said(err).slice(0, 300)}\nLook at the venue.`);
-  }
+  await setRule(r.id, { status: failed ? "stopped" : "done", note: did.join("; ").slice(0, 500), state: { ...st, done: Array.from(done), did, tries } });
+  await logRule(r, failed ? "rule-stopped" : "rule-fired", did.join("; "), !failed);
+  await tellOwner(r.userId, whenText(r.coin, st.fired!, failed ? [...did, "Look at the venue."] : did));
 }
 
 async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null, now: number) {
@@ -268,12 +343,21 @@ const fibIn = z.object({
   alerts: z.array(z.object({ from: coeff, to: coeff, text: z.string().max(300).default("") })).max(8).default([]),
 });
 const alertIn = z.object({ kind: z.literal("fib_alert"), fibId: z.number().int().positive(), from: coeff, to: coeff, text: z.string().max(300).default("") });
-const cancelIn = z.object({
-  kind: z.literal("cancel_if"),
-  tradeId: z.number().int().positive(),
-  price: z.number().positive().nullable().optional(),
-  last: z.number().positive().nullable().optional(),
-  at: z.string().datetime().nullable().optional(),
+const planIn = z.object({ account: z.string().min(1), coin: coinSchema, long: z.boolean(), entry: z.number().positive(), stop: z.number().positive(), target: z.number().positive().nullable().optional(), risk: z.number().positive() });
+/** A trade by its journal id, or an order placed with the rules by its place in `orders`. */
+const refIn = z.union([z.number().int().positive(), z.object({ order: z.number().int().min(0).max(5) })]);
+const triggerIn = z.union([
+  z.object({ price: z.number().positive() }),
+  z.object({ at: z.string().datetime() }),
+  z.object({ trade: refIn, on: z.enum(["filled", "loss", "win", "closed"]) }),
+]);
+const actionIn = z.union([z.object({ cancel: refIn }), z.object({ place: planIn })]);
+const whenIn = z.object({
+  kind: z.literal("when"),
+  coin: coinSchema,
+  /** Orders placed now, from the same confirm, that the rules can name. */
+  orders: z.array(planIn).max(6).default([]),
+  rules: z.array(z.object({ if: z.array(triggerIn).min(1).max(4), then: z.array(actionIn).min(1).max(6) })).min(1).max(6),
 });
 const sourceIn = z.union([
   z.object({ fib: z.object({ fibId: z.number().int().positive(), coeff }) }),
@@ -293,7 +377,7 @@ const pegIn = z.object({
   targetCoeff: coeff.nullable().optional(),
   leverage: z.number().min(1).max(100).optional(),
 });
-const createIn = z.discriminatedUnion("kind", [fibIn, alertIn, cancelIn, pegIn]).and(z.object({ confirm: z.literal(true) }));
+const createIn = z.discriminatedUnion("kind", [fibIn, alertIn, whenIn, pegIn]).and(z.object({ confirm: z.literal(true) }));
 
 async function insertRule(userId: number, r: { kind: RuleKind; coin: string; tradeId?: number | null; params: unknown; state?: unknown }): Promise<Rule> {
   const at = iso();
@@ -328,6 +412,16 @@ export async function listRules(userId: number): Promise<(Rule & { line: string 
   return rows.map((r) => ({ ...r, line: ruleLine(r, fibOf) }));
 }
 
+/** A pegged order's level now: a watched Fib's level, or the VWAP. */
+async function levelNow(userId: number, coin: string, source: PegSource): Promise<{ level: number | null; fib: FibState | null }> {
+  if (!("fib" in source)) return { level: await vwapNow(coin, source, Date.now()), fib: null };
+  const f = await ownRule(userId, source.fib.fibId);
+  if (f.kind !== "fib" || f.status !== "live") throw httpError(400, "That fib is not watched.");
+  if (f.coin !== coin) throw httpError(400, "That fib is on another market.");
+  const fib = f.state as FibState;
+  return { level: fibAt(fib, source.fib.coeff), fib };
+}
+
 /** Arm a rule. A pegged order is placed here, once, from the confirm that armed it. */
 export async function createRule(userId: number, body: unknown): Promise<Rule> {
   const c = createIn.parse(body);
@@ -353,30 +447,11 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
     if (fib.kind !== "fib" || fib.status !== "live") throw httpError(400, "That fib is not watched.");
     return insertRule(userId, { kind: "fib_alert", coin: fib.coin, params: { fibId: fib.id, from: c.from, to: c.to, text: c.text.trim() } satisfies FibAlertParams });
   }
-  if (c.kind === "cancel_if") {
-    const t = await storageFor(userId).getTrade(c.tradeId);
-    if (!t || t.status !== "pending") throw httpError(400, "That trade is not waiting for a fill.");
-    const price = c.price ?? null;
-    if (price == null && !c.at) throw httpError(400, "A cancel needs a price or a time.");
-    if (price != null && c.last == null) throw httpError(400, "A cancel at a price needs the price now, to know which way.");
-    const { parsePricePair } = await import("@shared/price-pair");
-    const pair = parsePricePair((t as any).pricePair);
-    const coin = pair?.venue === "hyperliquid" ? pair.symbol : t.symbol;
-    const params: CancelIfParams = { tradeId: t.id, price, side: price != null ? alertSide(price, c.last!) : null, at: c.at ?? null };
-    return insertRule(userId, { kind: "cancel_if", coin, tradeId: t.id, params });
-  }
+  if (c.kind === "when") return (await createWhen(userId, c))[0];
   // A pegged order: where the level is now, placed there once.
   const params: PeggedParams = { account: c.account, long: c.long, risk: c.risk, source: c.source, stopOff: c.stopOff ?? null, targetOff: c.targetOff ?? null, stopCoeff: c.stopCoeff ?? null, targetCoeff: c.targetCoeff ?? null };
   const now = Date.now();
-  let fib: FibState | null = null;
-  let level: number | null;
-  if ("fib" in c.source) {
-    const f = await ownRule(userId, c.source.fib.fibId);
-    if (f.kind !== "fib" || f.status !== "live") throw httpError(400, "That fib is not watched.");
-    if (f.coin !== c.coin) throw httpError(400, "That fib is on another market.");
-    fib = f.state as FibState;
-    level = fibAt(fib, c.source.fib.coeff);
-  } else level = await vwapNow(c.coin, c.source, now);
+  const { level, fib } = await levelNow(userId, c.coin, c.source);
   if (level == null) throw httpError(502, "The level could not be read now.");
   const want = pegPrices(params, level, fib);
   if (!want) throw httpError(400, "The stop would be on the wrong side of the entry.");
@@ -387,6 +462,68 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
   const sent = await sendPlanFor(userId, { account: c.account, coin: m.coin, long: c.long, entry: d.to.entry, stop: d.to.stop, target: d.to.target, risk: c.risk, leverage: c.leverage });
   const state: PeggedState & { oid: number } = { tradeId: sent.tradeId, oid: sent.oid, entry: sent.entry, stop: sent.stop, target: sent.target, size: sent.size, movedAt: now, held: null };
   return insertRule(userId, { kind: "pegged_order", coin: m.coin, tradeId: sent.tradeId, params, state });
+}
+
+/**
+ * Conditional rules, armed together with the orders they name: the orders are placed first, from the same confirm;
+ * should one be refused, those already placed are pulled again and nothing is armed. An order a rule places later
+ * is checked now (the venue's rounding, the risk cap) so that a plan that could never go is refused at once.
+ */
+export async function createWhen(userId: number, c: z.infer<typeof whenIn>): Promise<Rule[]> {
+  const s = storageFor(userId);
+  const m = await hlMarket(c.coin);
+  const { sizeHlPlan } = await import("@shared/hl-orders");
+  for (const r of c.rules)
+    for (const a of r.then) {
+      if (!("place" in a)) continue;
+      const pm = await hlMarket(a.place.coin);
+      const sized = sizeHlPlan({ asset: pm.asset, szDecimals: pm.szDecimals, long: a.place.long, entry: a.place.entry, stop: a.place.stop, target: a.place.target ?? null, risk: a.place.risk });
+      if (sized.problems.length) throw httpError(400, `The order to place later could not go: ${sized.problems.join("; ")}.`);
+    }
+  const refs = new Map<number, TradeRef>();
+  const ref = async (x: z.infer<typeof refIn>): Promise<TradeRef> => {
+    if (typeof x !== "number") {
+      const r = refs.get(x.order);
+      if (!r) throw httpError(400, `There is no order ${x.order + 1} in this plan.`);
+      return r;
+    }
+    const t = await s.getTrade(x);
+    if (!t) throw httpError(404, "No such trade.");
+    const oid = /^hl-order:.*:(\d+)$/.exec(t.externalId ?? "")?.[1];
+    return { id: t.id, account: t.account ?? "", oid: oid ? Number(oid) : null, what: `${t.direction} ${px(t.entryPrice)}` };
+  };
+  // Every reference is checked before anything is sent.
+  for (const r of c.rules) for (const x of [...r.if.flatMap((t) => ("trade" in t ? [t.trade] : [])), ...r.then.flatMap((a) => ("cancel" in a ? [a.cancel] : []))]) if (typeof x !== "number" && x.order >= c.orders.length) throw httpError(400, `There is no order ${x.order + 1} in this plan.`);
+  const placed: { account: string; coin: string; oid: number }[] = [];
+  try {
+    for (let i = 0; i < c.orders.length; i++) {
+      const o = c.orders[i];
+      const out = await sendPlanFor(userId, { ...o, target: o.target ?? null });
+      placed.push({ account: o.account, coin: out.coin, oid: out.oid });
+      refs.set(i, { id: out.tradeId, account: o.account, oid: out.oid, what: `${o.long ? "long" : "short"} ${px(out.entry)}` });
+    }
+  } catch (err) {
+    for (const x of placed) await cancelOidFor(userId, x.account, x.coin, x.oid).catch((e) => console.error("[rules] undo:", said(e)));
+    throw httpError(400, `${said(err)}${placed.length ? ` The ${placed.length} order${placed.length > 1 ? "s" : ""} already placed ${placed.length > 1 ? "were" : "was"} pulled again.` : ""}`);
+  }
+  const mid = (await fetchAllMids(dexOf(m.coin) || undefined).catch(() => ({}) as Record<string, number>))[m.coin] ?? null;
+  const out: Rule[] = [];
+  for (const r of c.rules) {
+    const ifs: Trigger[] = [];
+    for (const t of r.if) {
+      if ("price" in t) {
+        if (mid == null) throw httpError(502, "The price now could not be read, to know which way the level is.");
+        ifs.push({ price: t.price, side: alertSide(t.price, mid) });
+      } else if ("at" in t) ifs.push({ at: t.at });
+      else ifs.push({ trade: await ref(t.trade), on: t.on });
+    }
+    const then: Action[] = [];
+    for (const a of r.then) then.push("cancel" in a ? { cancel: await ref(a.cancel) } : { place: { ...a.place, target: a.place.target ?? null } satisfies PlanSpec });
+    const params: WhenParams = { if: ifs, then };
+    const first = then.find((a): a is { cancel: TradeRef } => "cancel" in a)?.cancel.id ?? null;
+    out.push(await insertRule(userId, { kind: "when", coin: m.coin, tradeId: first, params }));
+  }
+  return out;
 }
 
 /** A Fib moved by hand, or set to follow or not: it starts afresh from now, at its new ends. */
@@ -438,11 +575,24 @@ export function registerRuleRoutes(app: Express): void {
     "/api/terminal/rules",
     wrap(async (req, res) => res.json({ telegram: telegramOn(), rules: await listRules(req.userId!) })),
   );
+  /** Where a level is now, for the ticket to show and size a pegged order on. Sends nothing. */
+  app.post(
+    "/api/terminal/rules/level",
+    wrap(async (req, res) => {
+      const { coin, source } = z.object({ coin: coinSchema, source: sourceIn }).parse(req.body);
+      res.json({ level: (await levelNow(req.userId!, coin, source)).level });
+    }),
+  );
   app.post(
     "/api/terminal/rules",
     wrap(async (req, res) => {
+      if (req.body?.kind === "when") {
+        const c = createIn.parse(req.body) as z.infer<typeof whenIn>;
+        const made = await createWhen(req.userId!, c);
+        return res.json({ id: made[0]?.id ?? null, ids: made.map((r) => r.id) });
+      }
       const r = await createRule(req.userId!, req.body);
-      res.json({ id: r.id });
+      res.json({ id: r.id, ids: [r.id] });
     }),
   );
   app.patch(

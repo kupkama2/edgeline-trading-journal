@@ -1,7 +1,9 @@
 /**
  * Terminal rules: what the server watches for the owner while the browser is closed.
  *
- *   cancel_if     a waiting order is pulled when the price gets to a level, or a time passes, before it fills
+ *   when          a conditional order: IF price gets to a level, a time passes, an order fills, or a trade ends
+ *                 (in a loss, a win, or at all), THEN cancel orders and/or place orders he armed with it. One
+ *                 cancels the other, "pull it if price gets there first", "short when the long fails" are all this.
  *   fib           the server's copy of a Fib drawing; when set to, its moving end follows each new high (low)
  *                 until price retraces to the level he chose
  *   fib_alert     a band of a Fib's levels (the golden pocket, 0.618 to 0.66): told once, the first time price
@@ -18,7 +20,7 @@
  */
 import { hlPrice } from "./hl-orders";
 
-export const RULE_KINDS = ["cancel_if", "fib", "fib_alert", "pegged_order"] as const;
+export const RULE_KINDS = ["when", "fib", "fib_alert", "pegged_order"] as const;
 export type RuleKind = (typeof RULE_KINDS)[number];
 /** live: watched. done: it did its one thing, or what it was about is over. stopped: by him, or by a refusal. */
 export type RuleStatus = "live" | "done" | "stopped";
@@ -54,13 +56,31 @@ export interface FibAlertParams {
   to: number;
   text: string;
 }
-export interface CancelIfParams {
-  tradeId: number;
-  /** A price, and which way it has to be reached (from where price was when the rule was made). */
-  price: number | null;
-  side: "above" | "below" | null;
-  /** ISO: pulled at this time if still waiting. */
-  at: string | null;
+/** A trade a condition is about: its journal id, or until the tracker has written it, the venue's order id. */
+export interface TradeRef {
+  id: number | null;
+  account: string;
+  oid: number | null;
+  /** "long 95,000", for the rule's line. */
+  what: string;
+}
+export type TradeEvent = "filled" | "loss" | "win" | "closed";
+export type Trigger = { price: number; side: "above" | "below" } | { at: string } | { trade: TradeRef; on: TradeEvent };
+/** An order armed with the rule: placed only when the rule fires. */
+export interface PlanSpec {
+  account: string;
+  coin: string;
+  long: boolean;
+  entry: number;
+  stop: number;
+  target: number | null;
+  risk: number;
+}
+export type Action = { cancel: TradeRef } | { place: PlanSpec };
+export interface WhenParams {
+  /** Any one of them fires the rule. */
+  if: Trigger[];
+  then: Action[];
 }
 export type PegSource = { fib: { fibId: number; coeff: number } } | { vwap: "day" | "week" | "month" } | { vwap: "anchored"; from: number };
 export interface PeggedParams {
@@ -217,19 +237,78 @@ export function vwapOf(bars: { t: number; h: number; l: number; c: number; v?: n
   return vol > 0 ? pv / vol : null;
 }
 
-/* ------------------------------ conditional cancel ------------------------------ */
+/* ------------------------------ conditional orders ------------------------------ */
 
-/** Why a waiting order is to be pulled now, in a few words; null while it waits on. */
-export function cancelDue(p: Pick<CancelIfParams, "price" | "side" | "at">, mid: number | null, now: number): string | null {
-  if (p.price != null && p.side && mid != null && Number.isFinite(mid)) {
-    if (p.side === "above" ? mid >= p.price : mid <= p.price) return `price ${p.side === "above" ? "up to" : "down to"} ${px(p.price)}`;
-  }
-  if (p.at) {
-    const t = Date.parse(p.at);
-    if (Number.isFinite(t) && now >= t) return `time ${new Date(t).toISOString().slice(11, 16)} UTC passed`;
+/** What a condition needs to know of a journal trade. */
+export interface TradeNow {
+  status: string;
+  direction: string;
+  entryPrice: number;
+  exitPrice?: number | null;
+}
+/** How a closed trade ended, by where it closed against its entry: a loss is "the long failed", whatever closed it. */
+export function endedAs(t: TradeNow): "loss" | "win" | null {
+  if (t.status !== "closed" || t.exitPrice == null || !Number.isFinite(t.exitPrice)) return null;
+  const r = (t.exitPrice - t.entryPrice) * (t.direction === "long" ? 1 : -1);
+  return r < 0 ? "loss" : "win";
+}
+const happened = (on: TradeEvent, t: TradeNow): boolean => {
+  if (on === "filled") return t.status === "open" || t.status === "closed";
+  if (on === "closed") return t.status === "closed";
+  return endedAs(t) === on;
+};
+/** Whether it can still happen: a cancelled order never fills, a trade that ended in a win never ends in a loss. */
+const possible = (on: TradeEvent, t: TradeNow | null): boolean => {
+  if (!t || t.status === "cancelled" || t.status === "missed") return false;
+  if (t.status !== "closed") return true;
+  return happened(on, t);
+};
+const label = (tr: Trigger): string => {
+  if ("price" in tr) return `${tr.side === "above" ? "up to" : "down to"} ${px(tr.price)}`;
+  if ("at" in tr) return `${new Date(tr.at).toISOString().slice(11, 16)} UTC`;
+  return `${tr.trade.what} ${tr.on === "filled" ? "fills" : tr.on === "loss" ? "fails" : tr.on === "win" ? "wins" : "ends"}`;
+};
+
+export interface WhenCtx {
+  mid: number | null;
+  now: number;
+  trade: (ref: TradeRef) => TradeNow | null;
+}
+/** Which condition fired, in a few words; null while none has. */
+export function whenDue(p: WhenParams, c: WhenCtx): string | null {
+  for (const tr of p.if) {
+    if ("price" in tr) {
+      if (c.mid != null && Number.isFinite(c.mid) && (tr.side === "above" ? c.mid >= tr.price : c.mid <= tr.price)) return `price ${label(tr)}`;
+    } else if ("at" in tr) {
+      const t = Date.parse(tr.at);
+      if (Number.isFinite(t) && c.now >= t) return `${label(tr)} passed`;
+    } else {
+      const t = c.trade(tr.trade);
+      if (t && happened(tr.on, t)) return label(tr);
+    }
   }
   return null;
 }
+/**
+ * Why the rule is over without firing, or null while it can still matter: every condition can no longer happen
+ * (the order it waited on was cancelled, the trade ended the other way), or there is nothing left to do (only
+ * cancels, and none of those orders is still waiting).
+ */
+export function whenDead(p: WhenParams, c: WhenCtx): string | null {
+  // An order the journal has not written yet (known only by its order id) can still fill.
+  const live = p.if.some((tr) => !("trade" in tr) || (tr.trade.id == null && c.trade(tr.trade) == null) || possible(tr.on, c.trade(tr.trade)));
+  if (!live) return "its condition can no longer happen";
+  const places = p.then.some((a) => "place" in a);
+  const waiting = p.then.some((a) => "cancel" in a && c.trade(a.cancel)?.status === "pending");
+  // An order not yet in the journal may still be waiting: only a known trade counts as not.
+  const unknown = p.then.some((a) => "cancel" in a && c.trade(a.cancel) == null && a.cancel.id == null);
+  if (!places && !waiting && !unknown) return "nothing left to cancel";
+  return null;
+}
+/** The plan of a place action as one line: "short 101,000 stop 102,000". */
+export const planLine = (p: Pick<PlanSpec, "long" | "entry" | "stop" | "target">) => `${p.long ? "long" : "short"} ${px(p.entry)} stop ${px(p.stop)}${p.target != null ? ` target ${px(p.target)}` : ""}`;
+export const whenLine = (coin: string, p: WhenParams) =>
+  `${market(coin)} if ${p.if.map(label).join(" or ")} → ${p.then.map((a) => ("cancel" in a ? `cancel ${a.cancel.what}` : `place ${planLine(a.place)}`)).join(", ")}`;
 
 /* ---------------------------------- pegged order ---------------------------------- */
 
@@ -302,11 +381,7 @@ export function ruleLine(r: Pick<RuleRow, "kind" | "coin" | "params" | "state" |
     const f = fibOf?.(p.fibId);
     return `${m} alert ${bandName(p.from, p.to)}${f ? ` · ${px(fibAt(f, Math.min(p.from, p.to)))}` : ""}`;
   }
-  if (r.kind === "cancel_if") {
-    const p = r.params as CancelIfParams;
-    const parts = [p.price != null && p.side ? `${p.side === "above" ? "↑" : "↓"} ${px(p.price)}` : null, p.at ? new Date(p.at).toISOString().slice(11, 16) + " UTC" : null].filter(Boolean);
-    return `${m} cancel if ${parts.join(" or ")}`;
-  }
+  if (r.kind === "when") return whenLine(r.coin, r.params as WhenParams);
   const p = r.params as PeggedParams;
   const s = (r.state ?? {}) as PeggedState;
   return `${m} ${p.long ? "long" : "short"} on ${sourceName(p.source)}${s.entry != null ? ` · ${px(s.entry)}` : ""}`;
@@ -317,5 +392,6 @@ export function fibAlertText(coin: string, p: FibAlertParams, price: number, at:
   const late = now - at > 3 * 60_000 ? ` at ${new Date(at).toISOString().slice(11, 16)} UTC` : "";
   return `${market(coin)} into the fib ${bandName(p.from, p.to)}: ${px(price)}${late}${p.text.trim() ? `\n${p.text.trim()}` : ""}${mid != null ? `\nnow ${px(mid)}` : ""}`;
 }
-export const cancelText = (coin: string, t: { direction: string; entryPrice: number }, why: string) => `${market(coin)} ${t.direction} ${px(t.entryPrice)} cancelled before the fill: ${why}`;
+/** Telegram, when a conditional rule fired: why, and what each action did. */
+export const whenText = (coin: string, why: string, did: string[]) => `${market(coin)}: ${why}\n${did.join("\n")}`;
 export const pegRefusedText = (coin: string, long: boolean, to: number, said: string) => `${market(coin)} ${long ? "long" : "short"}: the re-price to ${px(to)} was refused, the order stays where it was and no longer follows.\n${said.slice(0, 300)}`;
