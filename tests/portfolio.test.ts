@@ -379,7 +379,8 @@ describe("dust", () => {
     expect(isDust({ source: "hl-perp", value: 1 })).toBe(false);
   });
 
-  it("reads a chain's own node when the explorer turns the server away, and says what is missing", async () => {
+  // Needs the server the database block above starts.
+  it.skipIf(!DB)("reads a chain's own node when the explorer turns the server away, and says what is missing", async () => {
     expect((await send("POST", "/api/portfolio/addresses", { kind: "evm", address: EVM2, label: "Second" })).status).toBe(201);
     const p = await (await send("GET", "/api/portfolio?fresh=1")).json();
     const mine = p.positions.filter((x: any) => x.address === EVM2 && x.chain === "Base");
