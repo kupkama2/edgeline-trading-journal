@@ -77,11 +77,18 @@ export function useTerminalSymbols(account: string | null) {
   });
 }
 
+/**
+ * How often the Terminal reads its trades back: every 5 s while the page has the focus (he is looking at it),
+ * every 15 s while it is visible but another window has it. A hidden tab does not poll at all; on coming back
+ * it reads at once.
+ */
+const LOOKING = { refetchInterval: () => (typeof document !== "undefined" && document.hasFocus() ? 5_000 : 15_000), refetchOnWindowFocus: "always" as const };
+
 export function useTerminalBook(account: string | null) {
   return useQuery<Book>({
     queryKey: [`/api/terminal/book?account=${encodeURIComponent(account ?? "")}`],
     enabled: !!account,
-    refetchInterval: 15_000,
+    ...LOOKING,
   });
 }
 
@@ -141,7 +148,7 @@ const afterWrite = () => {
 /** The terminal's own trades, paper ones included: the journal's list leaves those out. */
 export function useTerminalTrades(enabled = true) {
   // Only what is on or waiting: the desk shows nothing else, and the closed ones would be sent again every few seconds.
-  return useQuery<TradeWithTags[]>({ queryKey: ["/api/terminal/trades"], queryFn: async () => (await apiRequest("GET", "/api/terminal/trades?open=1")).json(), enabled, refetchInterval: 15_000 });
+  return useQuery<TradeWithTags[]>({ queryKey: ["/api/terminal/trades"], queryFn: async () => (await apiRequest("GET", "/api/terminal/trades?open=1")).json(), enabled, ...LOOKING });
 }
 
 export function useAdoptPosition() {
@@ -260,7 +267,7 @@ export interface TerminalLogRow {
 }
 
 export function useTerminalLog(enabled: boolean) {
-  return useQuery<TerminalLogRow[]>({ queryKey: ["/api/terminal/log"], enabled, refetchInterval: 15_000 });
+  return useQuery<TerminalLogRow[]>({ queryKey: ["/api/terminal/log"], enabled, ...LOOKING });
 }
 
 /*
