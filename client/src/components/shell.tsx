@@ -475,7 +475,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+      <header className="pt-safe px-safe sticky top-0 z-40 border-b border-border/70 bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
         {/* On a phone or a tablet the tabs take a row of their own under the logo and the clocks: beside them there is not the room. */}
         {/* The header is as wide as the page under it, and the clocks only spell themselves out on a screen wide enough to widen it:
             written long at the page's own width, they pushed the last tabs out of sight. */}

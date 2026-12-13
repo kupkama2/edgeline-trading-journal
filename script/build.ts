@@ -2,6 +2,7 @@ import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
 import { rm, readFile, readdir, writeFile } from "node:fs/promises";
 import zlib, { brotliCompressSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { compressible } from "../server/precompressed";
 
 // server deps to bundle to reduce openat(2) syscalls
@@ -58,6 +59,14 @@ async function buildAll() {
     packed += br.length;
   }
   console.log(`brotli copies: ${(plain / 1024).toFixed(0)} kB -> ${(packed / 1024).toFixed(0)} kB`);
+
+  /*
+   * The service worker, stamped with this build: a new deploy is a new worker, which drops the old
+   * one's cache of the app's files (client/public/sw.js).
+   */
+  const sw = "dist/public/sw.js";
+  const stamp = createHash("sha256").update((await readdir(assets).catch(() => [] as string[])).sort().join()).digest("hex").slice(0, 12);
+  await writeFile(sw, (await readFile(sw, "utf-8")).replace("__BUILD__", stamp));
 
   console.log("building server...");
   const pkg = JSON.parse(await readFile("package.json", "utf-8"));
