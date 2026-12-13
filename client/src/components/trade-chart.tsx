@@ -987,6 +987,11 @@ export function TradeChart({
           entryMs={new Date(trade.entryTime).getTime()}
           exitMs={trade.exitTime ? new Date(trade.exitTime).getTime() : null}
           fills={fillMarks}
+          // Opened closed in on the trade, with the drawings made on this market in the Terminal.
+          startAt={new Date(trade.entryTime).getTime()}
+          endAt={trade.exitTime ? new Date(trade.exitTime).getTime() : null}
+          drawingsKey={data.pair ?? trade.symbol}
+          drawingsBar={false}
           visibleUntil={replaying ? replay.untilMs : null}
           events={replaying ? replay.shown : undefined}
         />
@@ -1207,6 +1212,8 @@ export function Candles({
   events,
   fills,
   drawingsKey,
+  drawingsBar = true,
+  endAt,
   context,
   contextMarks,
   onContextPick,
@@ -1296,6 +1303,10 @@ export function Candles({
   onPick?: ((time: number, price: number) => void) | null;
   /** Ms: a new set of bars opens with this instant at the left, not fitted whole. */
   startAt?: number | null;
+  /** Ms, with startAt: the view opens closed in on startAt..endAt (a trade from its entry to its exit), a few bars either side. */
+  endAt?: number | null;
+  /** With drawingsKey: false shows the drawings without the tool column beside the chart. */
+  drawingsBar?: boolean;
   /** The session VWAP (UTC day), dotted blue as on his TradingView; below the daily chart only. */
   vwap?: boolean;
   /** Where the VWAP starts again: each UTC day (the default), each week from Monday, or each month. */
@@ -1342,6 +1353,8 @@ export function Candles({
   onPickRef.current = onPick;
   const startAtRef = useRef(startAt);
   startAtRef.current = startAt;
+  const endAtRef = useRef(endAt);
+  endAtRef.current = endAt;
   /* Same reason: the pointer handlers are attached to a div that outlives any
      one render, and a stale handler would drag the level the trade had when
      the chart mounted. */
@@ -2629,7 +2642,23 @@ export function Candles({
       a.chart.timeScale().fitContent();
       // A trade's chart opens on the trade: from a few bars before it began to now.
       const from = startAtRef.current;
-      if (from != null) {
+      const until = endAtRef.current;
+      if (from != null && until !== undefined) {
+        // Closed in on the trade, as the Terminal opens: a few bars before the entry to a few after the exit (or
+        // now), never fewer than 60 bars wide nor more than 250.
+        const n = candles.length;
+        const i = Math.max(0, candles.findIndex((k) => k.t >= from));
+        const j = until == null ? n - 1 : (() => {
+          const at = candles.findIndex((k) => k.t >= until);
+          return at < 0 ? n - 1 : at;
+        })();
+        let hi = until == null ? n + 3 : Math.min(n + 3, j + 20);
+        let lo = Math.max(0, i - 20);
+        if (hi - lo < 60) lo = Math.max(0, hi - 60);
+        if (hi - lo < 60) hi = lo + 60;
+        if (hi - lo > 250) lo = hi - 250;
+        a.chart.timeScale().setVisibleLogicalRange({ from: lo, to: hi });
+      } else if (from != null) {
         const i = candles.findIndex((k) => k.t >= from);
         if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 });
       }
@@ -3196,7 +3225,7 @@ export function Candles({
       )}
     </div>
   );
-  if (!drawingsKey) return body;
+  if (!drawingsKey || !drawingsBar) return body;
   return (
     <div className="relative flex">
       <DrawingBar dm={drawings} />

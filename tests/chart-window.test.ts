@@ -43,4 +43,17 @@ describe("the chart window", () => {
     expect(page.to).toBe(before);
     expect(page.from).toBe(before - 600 * H);
   });
+
+  it("picks the finest timeframe that shows the trade in about 150 bars", async () => {
+    const { fitInterval } = await import("../server/chart-window");
+    expect(fitInterval(2 * H)).toBe("1m");
+    expect(fitInterval(5 * H)).toBe("5m");
+    expect(fitInterval(30 * H)).toBe("15m");
+    expect(fitInterval(2 * 24 * H)).toBe("1h");
+    expect(fitInterval(10 * 24 * H)).toBe("4h");
+    expect(fitInterval(60 * 24 * H)).toBe("1d");
+    // An open trade two days old is drawn on hourly bars.
+    const t = { entryTime: new Date(now - 48 * H).toISOString(), exitTime: null };
+    expect(chartWindow(t, undefined, undefined, now).interval).toBe("1h");
+  });
 });
