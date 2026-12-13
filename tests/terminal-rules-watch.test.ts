@@ -272,8 +272,9 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
   it("logs each firing and each venue call", async () => {
     const { db } = await import("../server/storage");
     const { terminalLog } = await import("../shared/schema");
-    const { eq } = await import("drizzle-orm");
-    const rows = await db.select().from(terminalLog).where(eq(terminalLog.userId, userId));
+    const { asc, eq } = await import("drizzle-orm");
+    // In the order they were written: without it Postgres may hand them back in any order.
+    const rows = await db.select().from(terminalLog).where(eq(terminalLog.userId, userId)).orderBy(asc(terminalLog.id));
     const actions = rows.map((r) => r.action);
     for (const a of ["rule-armed", "rule-cancel", "rule-fired", "rule-reprice", "rule-stopped"]) expect(actions).toContain(a);
     expect(rows.filter((r) => r.action === "rule-reprice").map((r) => r.ok)).toEqual([true, false]);
