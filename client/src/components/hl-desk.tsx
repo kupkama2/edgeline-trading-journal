@@ -15,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
-import { X } from "lucide-react";
+import { Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
 
@@ -426,7 +426,7 @@ export const HlDesk = forwardRef<
         <div className="bg-card py-1" data-testid="hl-desk-trades">
           {mine.map((t) => (
             <div key={t.id} className={`grid grid-cols-[auto_minmax(0,1fr)] items-center transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""}`} onMouseEnter={() => setHovered(t.id)} onMouseLeave={() => setHovered((h) => (h === t.id ? null : h))}>
-            {/* The side's marker is the chart switch: filled, drawn on the chart; hollow, off it. */}
+            {/* The chart switch: an eye in the side's colour, drawn on the chart; crossed out and grey, off it. */}
             <button
               type="button"
               onClick={() => toggleHidden(t.id)}
@@ -435,7 +435,7 @@ export const HlDesk = forwardRef<
               aria-pressed={!hidden.has(t.id)}
               data-testid={`hl-trade-show-${t.id}`}
             >
-              <span className={`block h-3.5 w-1.5 rounded-sm border ${t.direction === "long" ? "border-gain" : "border-loss"} ${hidden.has(t.id) ? "" : t.direction === "long" ? "bg-gain" : "bg-loss"}`} />
+              {hidden.has(t.id) ? <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" /> : <Eye className={`h-3.5 w-3.5 ${t.direction === "long" ? "text-gain" : "text-loss"}`} />}
             </button>
             <button
               type="button"
@@ -565,6 +565,9 @@ export const HlDesk = forwardRef<
   );
 });
 
+/** Each price's colour, as its zone is painted on the chart: the stop blue, the target grey, the entry plain. */
+const LEVEL_RGB = { entry: "hsl(var(--foreground) / 0.7)", stop: "rgb(37, 88, 214)", target: "rgb(140, 140, 140)" } as const;
+
 /** One waiting or running trade: its prices to move, and for a waiting one pause, put back and cancel. */
 function Manage({
   t,
@@ -586,7 +589,9 @@ function Manage({
   const waiting = t.status === "pending";
   const paused = !!(t as any).pausedAt;
   const now = { entry: t.entryPrice, stop: currentStop(t), target: t.initialTarget ?? null };
-  const [edit, setEdit] = useState<{ entry: string; stop: string; target: string }>({ entry: "", stop: "", target: "" });
+  // null: untouched, the field shows the price as it stands.
+  const [edit, setEdit] = useState<{ entry: string | null; stop: string | null; target: string | null }>({ entry: null, stop: null, target: null });
+  useEffect(() => setEdit({ entry: null, stop: null, target: null }), [t.id]);
   // A line dragged on the chart lands in its field, waiting for the confirm.
   useEffect(() => {
     if (drag) setEdit((e) => ({ ...e, [drag.kind]: String(Number(drag.price.toPrecision(6))) }));
@@ -611,7 +616,7 @@ function Manage({
   );
   const kinds = (waiting ? ["entry", "stop", "target"] : ["stop", "target"]) as ("entry" | "stop" | "target")[];
   return (
-    <div className="space-y-2 bg-card p-3" data-testid="hl-manage">
+    <div className="max-w-md space-y-2 bg-card p-3" data-testid="hl-manage">
       <div className="flex items-center gap-2 text-[12px]">
         <span className={`font-mono font-semibold ${t.direction === "long" ? "text-gain" : "text-loss"}`}>{t.direction}</span>
         <span className="font-medium">{t.symbol}</span>
@@ -621,15 +626,25 @@ function Manage({
         </button>
       </div>
       {kinds.map((k) => {
-        const v = n(edit[k]);
+        const typed = edit[k];
+        const v = typed == null ? null : n(typed);
         return (
-          <div key={k} className="grid grid-cols-[64px_minmax(0,1fr)_auto] items-center gap-2 text-[12px] text-muted-foreground">
+          <div key={k} className="grid grid-cols-[6px_56px_minmax(0,1fr)_auto] items-center gap-2 text-[12px] text-muted-foreground">
+            {/* The zone's colour on the chart: the stop blue, the target grey. */}
+            <span className="h-3.5 w-1.5 rounded-sm" style={{ background: LEVEL_RGB[k] }} />
             <span className="capitalize">{k}</span>
-            <input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} placeholder={now[k] != null ? String(now[k]) : "none"} inputMode="decimal" className={field} data-testid={`hl-move-${k}-input`} />
+            <input
+              value={typed ?? (now[k] != null ? String(now[k]) : "")}
+              onChange={(e) => setEdit({ ...edit, [k]: e.target.value })}
+              placeholder="none"
+              inputMode="decimal"
+              className={`${field} text-foreground`}
+              data-testid={`hl-move-${k}-input`}
+            />
             {v != null && v !== now[k]
               ? twice(`move-${k}`, `Move ${k} to ${v}`, () => {
                   onAct({ act: "move", tradeId: t.id, kind: k, price: v }, `${k[0].toUpperCase()}${k.slice(1)} moved`);
-                  setEdit((e) => ({ ...e, [k]: "" }));
+                  setEdit((e) => ({ ...e, [k]: null }));
                   clearDrag();
                 })
               : <span />}
@@ -716,8 +731,8 @@ function CancelIf({ t, coin, busy }: { t: TradeWithTags; coin: string; busy: boo
           {r.line}
         </div>
       ))}
-      <div className="grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5 text-muted-foreground">
-        <span>Cancel if</span>
+      <div className="grid grid-cols-[70px_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-1.5 text-muted-foreground" title="Cancel this order if price gets there, or the time comes, before it fills.">
+        <span>Cancel at</span>
         <input value={price} onChange={(e) => setPrice(e.target.value)} placeholder="price" inputMode="decimal" className={field} data-testid="hl-cancel-if-price" />
         <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} className="min-w-0 rounded border border-border/60 bg-background px-1 py-1 font-mono text-[11px]" aria-label="or at this time" data-testid="hl-cancel-if-at" />
         <button

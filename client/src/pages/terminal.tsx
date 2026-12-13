@@ -16,7 +16,7 @@
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, DollarSign, ExternalLink, Loader2, Maximize2, Minimize2, PanelRight, Star, X } from "lucide-react";
+import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, DollarSign, ExternalLink, Loader2, Maximize2, Minimize2, PanelBottom, Star, X } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
@@ -309,7 +309,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   };
   // The chart over the whole window, for drawing: Esc or the button again brings the page back.
   const [full, setFull] = useState(false);
-  // In full screen, the trades and the Call Sheet in a column on the right, for a look without leaving it. Remembered.
+  // In full screen, the trades and the positions in a drawer from the bottom, for a look without leaving it. Remembered.
   const [fullSide, setFullSide] = useState(() => {
     try {
       return localStorage.getItem("edgeline.terminal.full-side.v1") === "1";
@@ -865,7 +865,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
-        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background ${fullSide ? "pr-[340px]" : ""}` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
+        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background ${fullSide ? "pb-[34vh]" : ""}` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
           {coach.tickers.length > 0 && (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Call Sheet markets" data-testid="terminal-sheet-tickers">
@@ -1218,11 +1218,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   type="button"
                   onClick={toggleFullSide}
                   className={`order-last ml-auto flex shrink-0 items-center rounded p-1 transition-colors ${fullSide ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                  title={fullSide ? "Hide the trades and the Call Sheet" : "Show the trades and the Call Sheet beside the chart"}
+                  title={fullSide ? "Hide the trades" : "Show the trades below the chart"}
                   aria-pressed={fullSide}
                   data-testid="terminal-full-side"
                 >
-                  <PanelRight className="h-3.5 w-3.5" />
+                  <PanelBottom className="h-3.5 w-3.5" />
                 </button>
               )}
               <button
@@ -1334,16 +1334,24 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
           {/* A Hyperliquid market: the chart stays the whole width; its trades (and the ticket, once a trade is set up) sit under it. Alerts live on the chart (right-click). */}
           {/* Kept mounted in full screen (only hidden): the ticket's lines and box on the chart, and a drag of them, live here. */}
-          {/* In full screen these move to a column on the right (or out of sight), still mounted. */}
-          <div className={full ? (fullSide ? "fixed bottom-0 right-0 top-0 z-[51] grid w-[340px] content-start gap-px overflow-y-auto overflow-x-hidden border-l border-border/60 bg-border/50" : "hidden") : "contents"} data-testid="terminal-below">
+          {/* In full screen these move to a drawer from the bottom (or slide out of sight), still mounted. */}
+          <div
+            className={
+              full
+                ? `fixed inset-x-0 bottom-0 z-[51] grid h-[34vh] ${hlSymbol && !chartOnly ? "grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]" : "grid-cols-[minmax(0,1fr)]"} gap-px overflow-hidden border-t border-border/60 bg-border/50 transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${fullSide ? "" : "pointer-events-none translate-y-full"}`
+                : "contents"
+            }
+            aria-hidden={full && !fullSide ? true : undefined}
+            data-testid="terminal-below"
+          >
           {hlSymbol && (
-            <div className="grid min-w-0" data-testid="terminal-hl-below">
+            <div className={full ? "min-w-0 content-start overflow-y-auto bg-card" : "grid min-w-0"} data-testid="terminal-hl-below">
               <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
               <TerminalRules coin={hlSymbol} />
             </div>
           )}
           <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
-          {!chartOnly && <div className={full ? "min-w-0 overflow-x-auto bg-card" : "contents"}><BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} /></div>}
+          {!chartOnly && <div className={full ? "min-w-0 overflow-auto bg-card" : "contents"}><BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} /></div>}
           </div>
         </div>
 
