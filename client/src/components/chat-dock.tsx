@@ -43,30 +43,16 @@ export function ChatDock() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, show]);
-  /*
-   * A click anywhere outside the window folds it, as a popover does. What the chat opened itself (a menu, its
-   * notes, a confirm) lives in a portal outside the window and does not count as outside.
-   */
+  /* Folds only from its header (or Escape): a click on the page behind leaves it open. */
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Element | null;
-      if (!t || !t.isConnected || box.current?.contains(t)) return;
-      if (t.closest("[data-radix-popper-content-wrapper], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-sonner-toaster], [data-radix-toast-viewport], [data-testid=chat-open]")) return;
-      show(false);
-    };
-    document.addEventListener("pointerdown", onDown, true);
-    return () => document.removeEventListener("pointerdown", onDown, true);
-  }, [open, show]);
   if (isPublic) return null;
   return (
     <>
       {used && (
         <div
           ref={box}
-          className={`fixed bottom-3 right-3 z-50 flex h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))] origin-bottom-right flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-[opacity,transform,visibility] duration-200 ease-out motion-reduce:transition-none ${
-            open ? "visible translate-y-0 scale-100 opacity-100" : "pointer-events-none invisible translate-y-2 scale-95 opacity-0"
+          className={`fixed bottom-3 right-3 z-50 flex h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))] origin-bottom-right flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-[opacity,transform,visibility] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+            open ? "visible translate-y-0 scale-100 opacity-100" : "pointer-events-none invisible translate-y-3 scale-[0.97] opacity-0"
           }`}
           role="dialog"
           aria-label="Chat"
@@ -81,7 +67,7 @@ export function ChatDock() {
       <button
         type="button"
         onClick={() => show(true)}
-        className={`fixed bottom-3 right-3 z-50 flex h-11 items-center gap-2 rounded-full border bg-card px-4 text-sm font-medium shadow-lg transition-[opacity,transform,border-color] duration-200 ease-out hover:-translate-y-0.5 hover:border-primary/50 motion-reduce:transition-none ${
+        className={`fixed bottom-3 right-3 z-50 flex h-11 items-center gap-2 rounded-full border bg-card px-4 text-sm font-medium shadow-lg transition-[opacity,transform,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-primary/50 motion-reduce:transition-none ${
           busy ? "border-primary/40" : "border-border"
         } ${open ? "pointer-events-none translate-y-2 scale-90 opacity-0" : "translate-y-0 scale-100 opacity-100"}`}
         title="Open the chat"
