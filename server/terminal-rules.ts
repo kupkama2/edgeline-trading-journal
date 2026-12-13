@@ -143,18 +143,25 @@ async function vwapNow(coin: string, s: Extract<PegSource, { vwap: string }>, no
 
 let ticking = false;
 let noneLive = false;
+/** Bumped on every change, so a pass that read the table before a change never puts the watch to sleep. */
+let changes = 0;
 /** Something was armed or changed: the next tick reads the table again. */
 export const rulesChanged = () => {
+  changes++;
   noneLive = false;
 };
 
 export async function checkRules(now = Date.now()): Promise<void> {
   if (ticking || noneLive) return;
   ticking = true;
+  const seenChanges = changes;
+  const sleep = () => {
+    if (changes === seenChanges) noneLive = true;
+  };
   try {
     const rules = (await db.select().from(terminalRules).where(eq(terminalRules.status, "live"))).map(asRule);
     if (!rules.length) {
-      noneLive = true;
+      sleep();
       return;
     }
     const mids: Record<string, number> = {};
@@ -176,7 +183,7 @@ export async function checkRules(now = Date.now()): Promise<void> {
     const idleFib = (f: Rule) =>
       !((f.state as FibState).following && (f.params as FibParams).follow) &&
       !rules.some((x) => (x.kind === "fib_alert" && (x.params as FibAlertParams).fibId === f.id) || (x.kind === "pegged_order" && "fib" in (x.params as PeggedParams).source && (x.params as any).source.fib.fibId === f.id));
-    if (rules.every((x) => x.kind === "fib" && idleFib(x))) noneLive = true;
+    if (rules.every((x) => x.kind === "fib" && idleFib(x))) sleep();
   } catch (err: any) {
     console.error("[rules]", said(err));
   } finally {
@@ -233,7 +240,7 @@ async function tradesOf(r: Rule): Promise<{ p: WhenParams; find: (ref: TradeRef)
   const venue = async (ref: TradeRef, journalHadIt: boolean): Promise<Seen> => {
     const blank = { direction: "", entryPrice: NaN, gone: true };
     try {
-      const at = await orderStateFor(r.userId, ref.account, r.coin, ref.oid!);
+      const at = await orderStateFor(r.userId, ref.account, r.coin, ref.oid!, Date.parse(r.armedAt) - 60_000);
       if (at === "resting") return { ...blank, status: "pending" };
       if (at === "gone") return { ...blank, status: "cancelled" };
       // Filled: a trade deleted from the journal had also closed; one never written may still be open.
@@ -278,23 +285,36 @@ async function tradesOf(r: Rule): Promise<{ p: WhenParams; find: (ref: TradeRef)
  * on the next two passes, then given up and told; a place is tried once, whatever it answered.
  */
 async function checkWhen(r: Rule, mid: number | null, now: number) {
-  const { p, find } = await tradesOf(r);
+  const got = await tradesOf(r);
+  let p = got.p;
+  const find = got.find;
   const st = (r.state ?? {}) as { fired?: string; done?: number[]; did?: string[]; tries?: number };
   const ctx = { mid, now, trade: find };
   if (!st.fired) {
-    // A trade it waits on filled, but its end cannot be read (the journal has no row for it): say so, do nothing.
-    const blind = p.if.find((tr) => {
+    // A trade it waits on filled, but its end cannot be read (the journal has no row for it): that condition can no
+    // longer fire, so it is left out and he is told once. With no other condition left, the rule stops.
+    const isBlind = (tr: (typeof p.if)[number]) => {
       if (!("trade" in tr) || tr.on === "filled") return false;
       const t = find(tr.trade);
       return !!t?.gone && (t.status === "open" || (t.status === "closed" && tr.on !== "closed"));
-    });
-    if (blind) {
-      const note = `${(blind as any).trade.what} filled, but how it ended cannot be read: nothing done`;
-      if (await endIfLive(r.id, "stopped", note)) {
-        await logRule(r, "rule-stopped", note, false);
-        await tellOwner(r.userId, whenText(r.coin, note, ["Look at the venue and arm it again if it still matters."]));
+    };
+    const blind = p.if.filter(isBlind);
+    if (blind.length) {
+      const note = `${blind.map((b) => (b as any).trade.what).join(", ")} filled, but how it ended cannot be read`;
+      const rest = p.if.filter((tr) => !isBlind(tr));
+      if (!rest.length) {
+        if (await endIfLive(r.id, "stopped", `${note}: nothing done`)) {
+          await logRule(r, "rule-stopped", `${note}: nothing done`, false);
+          await tellOwner(r.userId, whenText(r.coin, `${note}: nothing done`, ["Look at the venue and arm it again if it still matters."]));
+        }
+        return;
       }
-      return;
+      if ((st as any).blindTold !== note) {
+        (st as any).blindTold = note;
+        await setRule(r.id, { state: st });
+        await tellOwner(r.userId, whenText(r.coin, `${note}: that condition is left out, the others still stand`, []));
+      }
+      p = { ...p, if: rest };
     }
     const dead = whenDead(p, ctx);
     if (dead) {
@@ -374,8 +394,7 @@ async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null
   const t = await s.getTrade(tradeId);
   if (!t || t.status !== "pending") {
     const why = t?.status === "open" ? "filled" : "no longer waiting";
-    await setRule(r.id, { status: "done", note: why, state: { ...st, tradeId } });
-    await logRule(r, "rule-ended", why);
+    if (await endIfLive(r.id, "done", why, { state: { ...st, tradeId } })) await logRule(r, "rule-ended", why);
     return;
   }
   const hold = async (why: string) => {
@@ -397,11 +416,13 @@ async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null
   const cur = { entry: st.entry ?? t.entryPrice, stop: st.stop ?? t.initialStop ?? want.stop, target: st.target ?? null };
   const d = pegDecision({ long: p.long, want, cur, mid, movedAt: st.movedAt, now, szDecimals: m.szDecimals });
   if (!d.move) return hold(d.why);
+  // Stopped while this pass was busy: the order is not moved again.
+  if (!(await stillLive(r.id))) return;
   try {
     const out = await repriceForRule(r.userId, tradeId, d.to, p.risk);
     await setRule(r.id, { state: { ...st, tradeId, entry: out.entry, stop: out.stop, target: out.target, size: out.size, movedAt: now, held: null } });
   } catch (err) {
-    await setRule(r.id, { status: "stopped", note: `re-price refused: ${said(err).slice(0, 200)}`, state: { ...st, tradeId } });
+    if (!(await endIfLive(r.id, "stopped", `re-price refused: ${said(err).slice(0, 200)}`, { state: { ...st, tradeId } }))) return;
     await logRule(r, "rule-stopped", `re-price to ${d.to.entry} refused: ${said(err)}`, false);
     await tellOwner(r.userId, pegRefusedText(r.coin, p.long, d.to.entry, said(err)));
   }

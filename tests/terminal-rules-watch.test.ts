@@ -70,7 +70,7 @@ function startVenue(): Promise<string> {
         if (b.type === "allMids") return json({ BTC: String(mid) });
         if (b.type === "meta") return json({ universe: [{ name: "BTC", szDecimals: 5, maxLeverage: 40 }] });
         if (b.type === "frontendOpenOrders") return json(book);
-        if (b.type === "userFills") return json(fills);
+        if (b.type === "userFills" || b.type === "userFillsByTime") return json(fills);
         if (b.type === "candleSnapshot") {
           const out: any[] = [];
           for (let t = Math.ceil(b.req.startTime / M) * M; t <= b.req.endTime; t += M) {

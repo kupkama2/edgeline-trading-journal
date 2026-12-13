@@ -802,6 +802,9 @@ function FibRuleSync({ dm, coin }: { dm: DrawingManager | null; coin: string }) 
   const patch = usePatchFib();
   const stop = useStopRule();
   const seen = useRef(new Map<number, string>());
+  // Drawings this browser has had on this chart: only one deleted here stops its server rules. A device whose
+  // drawings have not arrived yet must not end what another device armed.
+  const had = useRef(new Set<string>());
   const fibs = liveFibs(q.data?.rules, coin).filter((r) => r.params?.drawingId);
   const fibsRef = useRef(fibs);
   fibsRef.current = fibs;
@@ -809,6 +812,8 @@ function FibRuleSync({ dm, coin }: { dm: DrawingManager | null; coin: string }) 
   useEffect(() => {
     if (!dm) return;
     for (const r of fibs) {
+      // Noted as soon as the rules arrive, so a delete that is the next change still counts.
+      if (dm.drawings().some((x: any) => x.id === r.params.drawingId)) had.current.add(r.params.drawingId);
       const key = anchorKey(r.state.a, r.state.b);
       if (seen.current.get(r.id) === key) continue;
       seen.current.set(r.id, key);
@@ -821,16 +826,13 @@ function FibRuleSync({ dm, coin }: { dm: DrawingManager | null; coin: string }) 
     if (!dm) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const gone = new Map<number, ReturnType<typeof setTimeout>>();
-    // Drawings this browser has had on this chart: only one deleted here stops its server rules. A device whose
-    // drawings have not arrived yet must not end what another device armed.
-    const had = new Set<string>();
     const check = () => {
       const have = dm.drawings() as any[];
       for (const r of fibsRef.current) {
         const d = have.find((x) => x.id === r.params.drawingId);
-        if (d) had.add(r.params.drawingId);
+        if (d) had.current.add(r.params.drawingId);
         if (!d) {
-          if (!had.has(r.params.drawingId)) continue;
+          if (!had.current.has(r.params.drawingId)) continue;
           if (!gone.has(r.id))
             gone.set(
               r.id,
