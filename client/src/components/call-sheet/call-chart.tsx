@@ -756,13 +756,33 @@ function CallChartNow({
           });
       } else dragRef.current = null;
     };
+    /** A drag the browser took away (a touch turned into a scroll, a lost pointer): the line goes back, pan and zoom come back. */
+    const cancel = () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      dragRef.current = null;
+      if (gone()) return;
+      chart.applyOptions({ handleScroll: true, handleScale: true });
+      try {
+        if (d.l.price != null) d.pl.applyOptions({ price: d.l.price });
+      } catch {
+        /* the line was already redrawn */
+      }
+      paintRef.current();
+    };
     host.addEventListener("pointerdown", down, true);
     host.addEventListener("pointermove", move, true);
     window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", cancel, true);
     return () => {
       host.removeEventListener("pointerdown", down, true);
       host.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", cancel, true);
+      // Torn down mid-drag (the lines were redrawn under it): pan and zoom are not left off.
+      if (drag && chartRef.current === chart) chart.applyOptions({ handleScroll: true, handleScale: true });
+      drag = null;
       host.style.cursor = "";
       // A chart already removed takes its lines with it; touching them would queue a paint on a dead chart.
       if (chartRef.current !== chart) return;
