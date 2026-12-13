@@ -90,6 +90,11 @@ export async function readCandlesAt(
    * binance-archive.ts.
    */
   allowLateStart = false,
+  /**
+   * A chart running to now may be drawn from the last read of its window (up to STALE_MS old) while a fresh
+   * read runs behind it: the chart is there at once and catches up on the next ask. The settler never does.
+   */
+  staleOk = false,
 ): Promise<CandleRead> {
   const bar = BAR_MS[interval] ?? 60_000;
   // A window that ends in the past is the same bars every time it is asked
@@ -98,8 +103,12 @@ export async function readCandlesAt(
   const key = `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}:${Math.floor(startMs)}:${liveEnd ? Math.floor(endMs / bar) : Math.floor(endMs)}:${maxBars}:${allowLateStart ? 1 : 0}`;
   const held = candleCache.get(key);
   if (held && held.until > Date.now()) return held.read;
+  // The same window whatever minute it is: where the last read of a live window is kept.
+  const lastKey = `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}:${Math.floor(startMs)}:live:${maxBars}:${allowLateStart ? 1 : 0}`;
   const flying = inFlight.get(key);
-  if (flying) return flying;
+  const last = liveEnd ? lastLive.get(lastKey) : undefined;
+  const stale = staleOk && last && Date.now() - last.at < STALE_MS ? last.read : null;
+  if (flying) return stale ?? flying;
   const run = (async () => {
     // A window read by an earlier process: served from the table, remembered here.
     if (!liveEnd) {
@@ -122,14 +131,31 @@ export async function readCandlesAt(
     const complete = read.coveredTo >= endMs - bar;
     const ttl = liveEnd || !complete ? Math.min(bar, LIVE_TTL_MS) : CLOSED_TTL_MS;
     remember(key, read, ttl);
+    if (liveEnd && read.candles.length) keepLive(lastKey, read);
     if (!liveEnd && complete && read.candles.length) void candleStore.put(key, Date.now() + ttl, JSON.stringify(read)).catch(() => {});
     return read;
   })();
   inFlight.set(key, run);
-  try {
-    return await run;
-  } finally {
-    inFlight.delete(key);
+  const done = run.finally(() => inFlight.delete(key));
+  if (stale) {
+    // The fresh read lands in the cache for the next ask; its failure is the next ask's to report.
+    done.catch(() => {});
+    return stale;
+  }
+  return await done;
+}
+
+/** How old a live window's last read may be and still be drawn while the fresh one is read. */
+const STALE_MS = 10 * 60_000;
+const LIVE_MAX = 200;
+const lastLive = new Map<string, { read: CandleRead; at: number }>();
+function keepLive(key: string, read: CandleRead): void {
+  lastLive.delete(key);
+  lastLive.set(key, { read, at: Date.now() });
+  while (lastLive.size > LIVE_MAX) {
+    const oldest = lastLive.keys().next().value;
+    if (oldest == null) break;
+    lastLive.delete(oldest);
   }
 }
 
@@ -162,6 +188,7 @@ function remember(key: string, read: CandleRead, ttl: number): void {
 /** For tests and ?refresh=1: every held window forgotten. */
 export function forgetCandles(): void {
   candleCache.clear();
+  lastLive.clear();
 }
 
 /** Just the bars, for callers that do not care where they came from. */

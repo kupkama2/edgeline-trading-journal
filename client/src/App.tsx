@@ -1,4 +1,4 @@
-import { useChartPreload } from "@/lib/chart-preload";
+import { useChartPreload, useLiveTradeCharts } from "@/lib/chart-preload";
 import { useLiveUpdates } from "@/lib/live";
 import { Suspense, lazy, useEffect, useRef } from "react";
 import { Switch, Route, Router, useLocation } from "wouter";
@@ -82,6 +82,8 @@ function PageFallback() {
  */
 function AppRouter() {
   useChartPreload();
+  // The open and waiting trades' charts, read before one is opened.
+  useLiveTradeCharts();
   // Told when the record changes, so a position the tracker found or a stop it saw move appears without a refresh.
   useLiveUpdates();
   const [location] = useLocation();

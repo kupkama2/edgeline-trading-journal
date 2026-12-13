@@ -1561,7 +1561,8 @@ export async function registerRoutes(
          * answer" next to a P&L that had just been read from the same files.
          * Only the chart gets this: see the prefix rule in binance-archive.
          */
-        const read = await readCandlesAt(pair, interval, win.from, win.to, 1200, true);
+        // Its own window drawn at once from the last read while a fresh one runs (the warmer keeps that close); a page of history is read as asked.
+        const read = await readCandlesAt(pair, interval, win.from, win.to, 1200, true, !paging);
         candles = read.candles;
         source = read.source;
         coveredTo = read.coveredTo;

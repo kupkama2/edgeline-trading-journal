@@ -26,7 +26,7 @@ import {
   unpinCoin,
 } from "./screener";
 import { screenerStore } from "./storage";
-import { blockCandles, CHART_WINDOW_MS, exitPlan, NOT_AN_ALT, ratioSeries, readScreenerSettings, rebasedLine, TF_SPEC, TIMEFRAMES, type Timeframe } from "@shared/screener";
+import { blockCandles, CHART_SPANS, CHART_WINDOW_MS, exitPlan, NOT_AN_ALT, ratioSeries, readScreenerSettings, rebasedLine, TF_SPEC, TIMEFRAMES, type Timeframe } from "@shared/screener";
 
 const fmtUsd = (x: number | null | undefined) => {
   if (x == null || !Number.isFinite(x)) return "—";
@@ -150,7 +150,10 @@ export function registerScreenerRoutes(app: Express): void {
       .map((c) => c.trim())
       .filter((c) => COIN.test(c) && c !== "BTC")
       .slice(0, 40);
-    const base = TF_SPEC[tf].base;
+    // The chart's own span, when one is picked: what it shows, on the hourly bars. The table keeps the timeframe.
+    const span = CHART_SPANS.find((x) => x.id === req.query.span) ?? null;
+    const base = span ? "1h" : TF_SPEC[tf].base;
+    const windowMs = span ? span.ms : CHART_WINDOW_MS[tf];
     const run = await latestScreenerRun();
     const to = run?.barsTo ?? Date.now();
     const btc = measuredSeries(await storedSeries("BTC"), to);
@@ -167,9 +170,9 @@ export function registerScreenerRoutes(app: Express): void {
       const alt = measuredSeries(await storedSeries(coin), to);
       if (alt[base].length === 0) continue;
       const yard = await yardOf(run?.rows.find((r) => r.coin === coin)?.benchmark ?? "BTC");
-      lines[coin] = rebasedLine(ratioSeries(alt[base], yard[base]), CHART_WINDOW_MS[tf], now);
+      lines[coin] = rebasedLine(ratioSeries(alt[base], yard[base]), windowMs, now);
     }
-    res.json({ tf, now, lines });
+    res.json({ tf, span: span?.id ?? null, now, lines });
   });
 
   /** Why a coin is or is not in the table: typed into the search box and found nowhere. */

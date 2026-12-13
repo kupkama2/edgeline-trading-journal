@@ -12,6 +12,7 @@ import { PINNED_TICKERS, sheetTickers } from "@shared/terminal-levels";
 import type { CallCtx } from "@shared/call-sheet-view";
 import type { CallSheetData } from "@/lib/call-sheet";
 import { queryClient } from "@/lib/queryClient";
+import { prefetchTradeCandles } from "@/lib/data";
 import { candlesKey, sheetFeed, useHlSymbols } from "@/lib/terminal";
 
 /** How many markets after the pinned three are read ahead. */
@@ -62,4 +63,26 @@ export function useChartPreload() {
       window.clearTimeout(t);
     };
   }, [terminal, names.isLoading, names.data, list]);
+}
+
+/**
+ * The charts of the open and waiting trades, read into the page as soon as the trades are known and again every
+ * two minutes: they are the ones opened first, so they are there when one is.
+ */
+export function useLiveTradeCharts(): void {
+  const trades = useQuery<{ id: number; status: string }[]>({ queryKey: ["/api/trades"] }).data;
+  const ids = useMemo(() => (trades ?? []).filter((t) => t.status === "open" || t.status === "pending").map((t) => t.id).join(","), [trades]);
+  useEffect(() => {
+    if (!ids) return;
+    const run = () => {
+      for (const id of ids.split(",")) prefetchTradeCandles(Number(id), 90_000);
+    };
+    // After the page's own first requests, not among them.
+    const first = setTimeout(run, 1500);
+    const again = setInterval(run, 2 * 60_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(again);
+    };
+  }, [ids]);
 }

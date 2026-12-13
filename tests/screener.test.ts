@@ -575,6 +575,13 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect(lines.lines.SOL[0].pct).toBe(0);
     expect(lines.lines.SOL.length).toBeGreaterThan(80);
     expect(lines.lines.SOL.length).toBeLessThanOrEqual(92);
+    // The chart's own span, whatever the timeframe: a week of hourly points, rebased at its start.
+    const week = await get("/api/screener/series?tf=1D&span=7d&coins=SOL");
+    expect(week.span).toBe("7d");
+    expect(week.lines.SOL[0].pct).toBe(0);
+    expect(week.lines.SOL.length).toBeGreaterThan(160);
+    expect(week.lines.SOL.length).toBeLessThanOrEqual(169);
+    expect(week.lines.SOL[week.lines.SOL.length - 1].t - week.lines.SOL[0].t).toBeLessThanOrEqual(7 * 86400_000);
 
     const coin = await get("/api/screener/coin/SOL?tf=4h");
     expect(coin.row.coin).toBe("SOL");

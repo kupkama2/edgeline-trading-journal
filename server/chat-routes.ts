@@ -64,7 +64,7 @@ export function registerChatRoutes(app: Express): void {
         message: z.string().min(1).max(20_000),
         // What the Terminal shows: its facts as text and a picture of the chart, about 2 MB at most.
         screen: z
-          .object({ text: z.string().max(12_000), image: z.object({ media: z.enum(["image/jpeg", "image/png"]), data: z.string().max(2_800_000).regex(/^[A-Za-z0-9+/=]+$/) }).nullable().optional() })
+          .object({ text: z.string().max(20_000), image: z.object({ media: z.enum(["image/jpeg", "image/png"]), data: z.string().max(2_800_000).regex(/^[A-Za-z0-9+/=]+$/) }).nullable().optional() })
           .strict()
           .nullable()
           .optional(),

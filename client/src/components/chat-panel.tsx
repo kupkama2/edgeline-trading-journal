@@ -204,7 +204,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
     try {
-      await streamChat({ threadId, model: chosen, effort, message: question, screen: seen ? { text: seen.text, image: seen.image } : null, images: sending.map(({ media, data }) => ({ media, data })) }, (e) => {
+      await streamChat({ threadId, model: chosen, effort, message: question, screen: seen ? { text: seen.text.slice(0, 20_000), image: seen.image } : null, images: sending.map(({ media, data }) => ({ media, data })) }, (e) => {
         if (e.t === "thread") made = e.id;
         else if (e.t === "text") {
           answer += e.d;

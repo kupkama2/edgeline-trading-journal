@@ -15,8 +15,12 @@
  * with nobody at the page for most of a day. It now warms for the people
  * who are there: anyone with a tab open (the page's event stream says so)
  * or who asked for their trades in the last few minutes, the latter warmed
- * at once so the first chart of a visit is ready. With nobody there the
- * tick does nothing at all.
+ * at once so the first chart of a visit is ready.
+ *
+ * Except the open and waiting trades: their charts are the first ones opened,
+ * and a visit that has to wait for them is the slow visit. They are a handful,
+ * so they are read every tick whoever is there, and the chart route draws
+ * from that read at once while it reads again (server/candles.ts).
  */
 import { inArray, or, and, gt, eq } from "drizzle-orm";
 import { trades } from "@shared/schema";
@@ -31,9 +35,14 @@ import { replaySweep } from "./placement";
 
 const RECENT_MS = 24 * 60 * 60_000;
 
-export async function warmCharts(now = Date.now(), onlyUser?: number): Promise<{ users: number; warmed: number; failed: number }> {
+/**
+ * `which`: "live" the open and waiting trades only (warmed for everyone, all the time: their charts are the ones
+ * opened first, and their windows move with the clock), "all" those and the ones closed in the last day.
+ */
+export async function warmCharts(now = Date.now(), onlyUser?: number, which: "all" | "live" = "all"): Promise<{ users: number; warmed: number; failed: number }> {
   const since = new Date(now - RECENT_MS).toISOString();
-  const live = or(inArray(trades.status, ["open", "pending"]), and(eq(trades.status, "closed"), gt(trades.exitTime, since)));
+  const onNow = inArray(trades.status, ["open", "pending"]);
+  const live = which === "live" ? onNow : or(onNow, and(eq(trades.status, "closed"), gt(trades.exitTime, since)));
   const rows = await db
     .selectDistinct({ userId: trades.userId })
     .from(trades)
@@ -43,7 +52,7 @@ export async function warmCharts(now = Date.now(), onlyUser?: number): Promise<{
   let hlNames: Awaited<ReturnType<typeof hyperliquidAssets>> | null = null;
   for (const { userId } of rows) {
     const s = storageFor(userId);
-    const mine = (await s.listLiveTrades(since)).filter((t) => !t.scalp);
+    const mine = (await s.listLiveTrades(since)).filter((t) => !t.scalp && (which === "all" || t.status === "open" || t.status === "pending"));
     for (const t of mine) {
       try {
         if (venueOfAccount(t.account) === "hyperliquid" && !hlNames) hlNames = await hyperliquidAssets().catch(() => []);
@@ -110,6 +119,9 @@ export function startChartWarm(every = Number(process.env.CHART_WARM_MS ?? "6000
         if (now - i.seen <= INTEREST_MS) there.add(userId);
         else if (!there.has(userId)) interest.delete(userId);
       });
+      // Open and waiting trades, for everyone, every tick: the first chart of a visit is then already read.
+      await warmCharts(now, undefined, "live").catch((err: any) => console.error("[charts] warm live:", String(err?.message ?? err).slice(0, 200)));
+      // The day's closed ones too, for whoever is there.
       const users = Array.from(there);
       for (let i = 0; i < users.length; i++) await warmFor(users[i], now);
       // And a couple of trades not yet played again on the candles, for the Stats page's placement card.
