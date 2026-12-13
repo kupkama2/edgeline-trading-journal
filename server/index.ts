@@ -2,7 +2,7 @@ import "dotenv/config";
 import compression from "compression";
 import express, { Response, NextFunction } from 'express';
 import type { Request } from 'express';
-import { timingSafeEqual } from 'node:crypto';
+import { bearerMatches } from './bearer';
 import { registerRoutes } from "./routes";
 import { loggableError } from "./errors";
 import { setupAuth } from "./auth";
@@ -67,10 +67,7 @@ app.use((req, res, next) => {
   const cronToken = process.env.SCREENER_CRON_TOKEN;
   if (cronToken) {
     app.post("/api/screener/cron", async (req: Request, res: Response) => {
-      // The header only — a token in the query string ends up in access logs — and compared in constant time.
-      const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
-      const want = Buffer.from(cronToken);
-      if (given.length !== want.length || !timingSafeEqual(given, want)) return res.status(401).json({ message: "No" });
+      if (!bearerMatches(req, cronToken)) return res.status(401).json({ message: "No" });
       const { scheduledRun, screenerStatus } = await import("./screener");
       // A call from outside wakes the service and runs whatever is due: the hourly run, with the AI read at its slots.
       scheduledRun().catch(() => {});

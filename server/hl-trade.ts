@@ -9,6 +9,7 @@ import { fetch as undiciFetch } from "undici";
 import { egressFor } from "./egress";
 import { hlInfo } from "./hyperliquid";
 import { hlAddressOf, signHlAction } from "./hl-sign";
+import { splitHlAsset } from "@shared/hyperliquid";
 
 const BASE = (process.env.HYPERLIQUID_BASE || "https://api.hyperliquid.xyz").replace(/\/+$/, "");
 const MAINNET = !/testnet/i.test(BASE);
@@ -91,7 +92,7 @@ async function marketsOf(dex: string | null): Promise<HlMarket[]> {
 
 /** A market by the venue's own name ("BTC", "xyz:GOLD"), case as the venue writes it. */
 export async function hlMarket(coin: string): Promise<HlMarket> {
-  const dex = coin.includes(":") ? coin.slice(0, coin.indexOf(":")) : null;
+  const { dex } = splitHlAsset(coin);
   const list = await marketsOf(dex);
   const m = list.find((x) => x.coin === coin) ?? list.find((x) => x.coin.toUpperCase() === coin.toUpperCase());
   if (!m || !Number.isFinite(m.szDecimals)) throw new HlExchangeError(`Hyperliquid lists no market called ${coin}.`);

@@ -13,6 +13,7 @@ import { oneRTarget } from "@shared/default-target";
 import type { PositionRow } from "@shared/positions-read";
 import { maskIfQuote } from "@shared/redact";
 import { fmtAmount } from "@shared/metrics";
+import { rewardToRisk } from "@shared/missed";
 
 /**
  * A Positions tab, as the open trades it lists.
@@ -92,7 +93,7 @@ export function PositionsReview({
       target != null && (r.direction === "long" ? target <= r.entryPrice : target >= r.entryPrice);
     const fallback = oneRTarget({ direction: r.direction, entryPrice: r.entryPrice, initialStop: stop });
     const risk = riskDollars(r, wrongStop ? null : stop);
-    const rr = stop != null && target != null && !wrongStop ? Math.abs(target - r.entryPrice) / Math.abs(r.entryPrice - stop) : null;
+    const rr = wrongStop ? null : rewardToRisk(r.entryPrice, stop, target);
     return { stop, target, wrongStop, wrongTarget, fallback, risk, rr, ok: stop != null && !wrongStop && !wrongTarget };
   });
   const chosen = rows.map((r, i) => ({ r, x: read[i] })).filter(({ r }) => r.include);

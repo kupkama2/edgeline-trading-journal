@@ -39,6 +39,7 @@ import { alertProgress } from "./progress-alert";
 import { currentStop } from "@shared/stops";
 import { findClaim } from "@shared/claim";
 import { applySnapshot, newTag, noteFullRead, reconcileOne, refOf, restingOnStream, type PassMode } from "./terminal";
+import { said as saidIn } from "./words";
 
 /** How far back the fills are read to find a position's opening. Binance serves seven days of userTrades. */
 const WINDOW_MS = 7 * 24 * 60 * 60_000;
@@ -68,7 +69,7 @@ const TRACKED_THROUGH_EVERY_MS = 5 * 60_000;
 /** How far back a pass looks for fills before its own start, so a round trip that straddles it is read whole. */
 const CATCHUP_SLACK_MS = 6 * 60 * 60_000;
 
-const said = (err: any) => String(err?.message ?? err).slice(0, 300);
+const said = (err: unknown) => saidIn(err, 300);
 
 /** One person's watched accounts, read under the same lock as their terminal pass. */
 export async function trackUser(userId: number): Promise<TrackSummary[]> {

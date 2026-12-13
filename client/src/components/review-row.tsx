@@ -27,6 +27,7 @@ import { StyleChip } from "@/components/style-switcher";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { useToast } from "@/hooks/use-toast";
 import type { TradeWithTags, UpdateTrade } from "@shared/schema";
+import { rewardToRisk } from "@shared/missed";
 
 const TradeChart = lazy(() =>
   import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })),
@@ -85,10 +86,7 @@ export function ReviewRow({
   const miss = isMiss(t);
   const { data: shots = [] } = useTradeImages(miss ? t.id : null);
   const shot = shots[0]?.data ?? null;
-  const plannedR =
-    miss && t.initialStop != null && t.initialTarget != null && t.entryPrice > 0
-      ? Math.abs(t.initialTarget - t.entryPrice) / Math.abs(t.entryPrice - t.initialStop)
-      : null;
+  const plannedR = miss && t.entryPrice > 0 ? rewardToRisk(t.entryPrice, t.initialStop, t.initialTarget) : null;
 
   /*
    * What has been pressed and not yet come back from the server.

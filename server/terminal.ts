@@ -93,6 +93,7 @@ import { parseNoteRead } from "@shared/note-read";
 import { USD_COMMISSION } from "@shared/binance-account";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
 import { gateRecordSchema } from "@shared/gate";
+import { said as saidIn } from "./words";
 
 const TERMINAL_EMAILS = (process.env.TERMINAL_EMAILS ?? "")
   .split(",")
@@ -123,10 +124,7 @@ export function terminalAllowed(email: string | null | undefined): boolean {
   return Boolean(e) && TERMINAL_EMAILS.includes(e);
 }
 
-const store = (req: Request) => {
-  if (!req.userId) throw new Error("no account on request — auth middleware missing");
-  return storageFor(req.userId);
-};
+import { store } from "./request-store";
 
 const INTERVALS: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
 
@@ -225,7 +223,7 @@ function httpError(status: number, message: string): Error & { status: number } 
   return Object.assign(new Error(message), { status });
 }
 
-const said = (err: any) => String(err?.message ?? err).slice(0, 400);
+const said = (err: unknown) => saidIn(err, 400);
 
 /** Writes to the venue are logged whatever happens; `run` is the call itself. */
 async function logged<T>(
