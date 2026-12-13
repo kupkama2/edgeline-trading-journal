@@ -224,11 +224,11 @@ export function useTradeCandles(tradeId: number | null, interval?: string) {
  * pointer rests on — so the chart is there when it is. Cheap: a row the
  * pointer only crosses asks once, and a trade already held asks nothing.
  */
-export function prefetchTradeCandles(tradeId: number): void {
+export function prefetchTradeCandles(tradeId: number, staleMs = 5 * 60 * 1000): void {
   // The page the candles are for, too: a row under the pointer is a trade about to be opened.
   void import("@/lib/lazy-parts").then((m) => m.preloadTradeView()).catch(() => {});
   const path = `/api/trades/${tradeId}/candles`;
-  void queryClient.prefetchQuery({ queryKey: [path], queryFn: () => candlesFor(path), staleTime: 5 * 60 * 1000 });
+  void queryClient.prefetchQuery({ queryKey: [path], queryFn: () => candlesFor(path), staleTime: staleMs });
 }
 
 export async function fetchCandlePage(

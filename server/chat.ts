@@ -188,6 +188,9 @@ function rowBrief(x: ScreenerRow, tf: Timeframe) {
 }
 
 const tfEnum = z.enum(TIMEFRAMES as [Timeframe, ...Timeframe[]]);
+/** The chart timeframes the chat can read: the screener's, and the Terminal's short ones. */
+export const CANDLE_TFS = ["1m", "5m", "15m", ...TIMEFRAMES] as const;
+export type CandleTf = (typeof CANDLE_TFS)[number];
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}/, "an ISO date, like 2026-11-01");
 
 interface ChatTool<S extends z.ZodTypeAny> {
@@ -507,11 +510,11 @@ export const CHAT_TOOLS = [
   tool({
     name: "price_candles",
     description: "A market's own price candles on a timeframe, oldest first, as [time, open, high, low, close, volume]: what the chart shows, as numbers. Use it to read structure yourself — swing highs and lows, a range, where a level sits, how a move unfolded — before naming a level or a stop. Works for anything Hyperliquid lists, BTC included.",
-    schema: z.object({ coin: z.string().regex(/^[A-Za-z0-9:_-]{1,24}$/), timeframe: tfEnum.optional(), bars: z.number().int().min(10).max(150).optional() }),
+    schema: z.object({ coin: z.string().regex(/^[A-Za-z0-9:_-]{1,24}$/), timeframe: z.enum(CANDLE_TFS).optional(), bars: z.number().int().min(10).max(150).optional() }),
     input_schema: obj(
       {
         coin: { type: "string", description: "Hyperliquid's name for the market, e.g. SOL, kPEPE, xyz:XYZ100." },
-        timeframe: { type: "string", enum: TIMEFRAMES, description: "Default 4h." },
+        timeframe: { type: "string", enum: [...CANDLE_TFS], description: "Default 4h. 1m, 5m and 15m as the Terminal draws them." },
         bars: { type: "integer", minimum: 10, maximum: 150, description: "How many candles back from now. Default 60." },
       },
       ["coin"],
@@ -709,7 +712,10 @@ const webSearchFor = (model: string): Beta.BetaToolUnion =>
 const toolsFor = (model: string): Beta.BetaToolUnion[] => [...API_TOOLS, webSearchFor(model)];
 
 /** How the venue spells each timeframe, the hours in one bar of it, and how many bars to read. */
-const HL_TF: Record<Timeframe, { interval: string; ms: number }> = {
+const HL_TF: Record<CandleTf, { interval: string; ms: number }> = {
+  "1m": { interval: "1m", ms: 60_000 },
+  "5m": { interval: "5m", ms: 5 * 60_000 },
+  "15m": { interval: "15m", ms: 15 * 60_000 },
   "1h": { interval: "1h", ms: 3600_000 },
   "4h": { interval: "4h", ms: 4 * 3600_000 },
   "12h": { interval: "12h", ms: 12 * 3600_000 },
@@ -722,7 +728,7 @@ const HL_TF: Record<Timeframe, { interval: string; ms: number }> = {
  * A market's candles on a timeframe, straight from Hyperliquid: any market it lists, BTC included (the screener
  * itself measures only alts against BTC, so its copy is the fallback, not the source).
  */
-export async function candlesFor(coin: string, tf: Timeframe): Promise<ScreenerCandle[]> {
+export async function candlesFor(coin: string, tf: CandleTf): Promise<ScreenerCandle[]> {
   const { readHlCandles } = await import("./hyperliquid");
   const spec = HL_TF[tf];
   const now = Date.now();
@@ -732,12 +738,23 @@ export async function candlesFor(coin: string, tf: Timeframe): Promise<ScreenerC
   } catch {
     /* read from the screener's copy below */
   }
+  // What no crypto venue lists (the index futures the coaches quote): the Call Sheet's own source, as the Terminal draws it.
+  const sheetTf = tf === "1m" || tf === "5m" ? "5m" : tf === "15m" ? "15m" : tf === "1h" || tf === "4h" ? "1h" : tf === "1D" ? "1d" : null;
+  if (sheetTf && /^[A-Za-z0-9]{1,12}$/.test(coin)) {
+    const { keptCandles } = await import("./call-sheet-prices");
+    const doc = (await keptCandles(coin.toUpperCase(), sheetTf).catch(() => null))?.doc;
+    if (doc?.t?.length) {
+      const bars = doc.t.map((t, i) => ({ t: t * 1000, o: doc.o?.[i] ?? doc.c[i], h: doc.h?.[i] ?? doc.c[i], l: doc.l?.[i] ?? doc.c[i], c: doc.c[i], v: 0 }));
+      return tf === "4h" ? blockCandles(bars, "4h") : bars;
+    }
+  }
+  if (!(TIMEFRAMES as readonly string[]).includes(tf)) throw new Error(`No ${tf} candles for ${coin}.`);
   const { scanCoin, storedSeries, measuredSeries } = await import("./screener");
   const { TF_SPEC } = await import("@shared/screener");
   // The scan stores the series for a market outside the run, and gives the venue's own spelling of the name.
   const scan = await scanCoin(coin);
   const series = measuredSeries(await storedSeries(scan.coin), Date.now());
-  return blockCandles(series[TF_SPEC[tf].base], tf);
+  return blockCandles(series[TF_SPEC[tf as Timeframe].base], tf as Timeframe);
 }
 
 /** A tool result too large to be worth the reading it costs is refused, and the model asked to narrow it. */
@@ -891,7 +908,7 @@ export async function runChat(opts: {
   }
   const title = text.replace(/\s+/g, " ").slice(0, 60);
   const screen = opts.screen?.text?.trim() ? opts.screen : null;
-  const seen: Beta.BetaContentBlockParam[] = screen ? [{ type: "text", text: `What I am looking at on the Terminal right now:\n${screen.text.trim().slice(0, 12_000)}` }] : [];
+  const seen: Beta.BetaContentBlockParam[] = screen ? [{ type: "text", text: `What I am looking at on the Terminal right now:\n${screen.text.trim().slice(0, 20_000)}` }] : [];
   const picture: Beta.BetaContentBlockParam[] = screen?.image ? [{ type: "image", source: { type: "base64", media_type: screen.image.media, data: screen.image.data } }] : [];
   const pasted: Beta.BetaContentBlockParam[] = (opts.images ?? []).slice(0, 3).map((i) => ({ type: "image", source: { type: "base64", media_type: i.media, data: i.data } }));
   const sent: Beta.BetaContentBlockParam[] = pasted.length ? [{ type: "text", text: pasted.length === 1 ? "The picture I sent:" : `The ${pasted.length} pictures I sent:` }, ...pasted] : [];

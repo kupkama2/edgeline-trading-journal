@@ -57,6 +57,14 @@ export const CHART_WINDOW_MS: Record<Timeframe, number> = {
   "1M": Number.POSITIVE_INFINITY,
 };
 
+/** Spans the chart can show whatever the timeframe: the lines on the hourly bars over the last 4 hours, day or week. */
+export const CHART_SPANS = [
+  { id: "4h", label: "4h", ms: 4 * 3600_000 },
+  { id: "1d", label: "1D", ms: 86400_000 },
+  { id: "7d", label: "7D", ms: 7 * 86400_000 },
+] as const;
+export type ChartSpan = (typeof CHART_SPANS)[number]["id"];
+
 export const BREAKOUT_PERIODS = 20;
 export const RVOL_PERIODS = 20;
 /** Fewer prior blocks than this and the breakout and RVOL answer null. */

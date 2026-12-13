@@ -711,6 +711,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         return [`My drawn ${p.side}, measured:\n${(wrong.length ? wrong : setupFacts(setup, namedLevels(), atr?.atr ?? null, last)).map((x) => `- ${x}`).join("\n")}`];
       }),
       snap?.drawings.length ? `What I drew:\n${snap.drawings.map((d) => `- ${d.kind}: ${d.points.map((p) => `${px(p.price)} at ${day(p.time)}`).join(" → ")}${d.text ? ` "${d.text}"` : ""}`).join("\n")}` : "I drew nothing.",
+      // Last, so a long message is cut here first: the candles on screen, as the chart draws them.
+      screenCandles(candles, snap?.from ?? null, snap?.to ?? null, interval, px),
     ].filter(Boolean);
     const data = snap?.canvas ? canvasJpeg(snap.canvas) : null;
     return { title: `${charted} ${interval}`, text: lines.join("\n"), image: data ? { media: "image/jpeg", data } : null };
@@ -2142,4 +2144,23 @@ function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[];
       </tbody>
     </table>
   );
+}
+
+/**
+ * The candles on screen as numbers, for the chat: at most 80 rows, consecutive bars folded together when more
+ * are on screen, so a zoomed-out chart still reads as its whole swing. `from`/`to` in seconds; candles in ms.
+ */
+function screenCandles(candles: { t: number; o: number; h: number; l: number; c: number }[], from: number | null, to: number | null, interval: string, px: (v: number) => string): string {
+  const seen = from != null && to != null ? candles.filter((c) => c.t >= from * 1000 && c.t <= to * 1000) : candles.slice(-80);
+  const bars = seen.length ? seen : candles.slice(-80);
+  if (!bars.length) return "";
+  const per = Math.ceil(bars.length / 80);
+  const rows: string[] = [];
+  for (let i = 0; i < bars.length; i += per) {
+    const g = bars.slice(i, i + per);
+    const h = Math.max(...g.map((b) => b.h));
+    const l = Math.min(...g.map((b) => b.l));
+    rows.push(`${new Date(g[0].t).toISOString().slice(0, 16).replace("T", " ")} ${px(g[0].o)} ${px(h)} ${px(l)} ${px(g[g.length - 1].c)}`);
+  }
+  return `The candles on screen (${per > 1 ? `${per} ${interval} bars to a row` : interval}; time UTC, open, high, low, close):\n${rows.join("\n")}`;
 }

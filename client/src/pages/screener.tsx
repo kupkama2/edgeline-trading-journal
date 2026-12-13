@@ -19,10 +19,11 @@ import { Fold } from "@/components/fold";
 import { useIsDemo } from "@/components/admin-only";
 import { ASSET_CLASSES, ASSET_CLASS_LABEL, assetClassOf, benchmarkLabel, sectorOf, type AssetClass } from "@shared/sectors";
 import { fmtPct, fmtPrague, usePinScreenerCoin, useSaveScreenerSettings, useScreener, useScreenerLines, useScreenerLookup, useScreenerRefresh, useScreenerStatus } from "@/lib/screener";
-import { sectorTable, TIMEFRAMES, type ScreenerRow, type Timeframe } from "@shared/screener";
+import { CHART_SPANS, sectorTable, TIMEFRAMES, type ChartSpan, type ScreenerRow, type Timeframe } from "@shared/screener";
 import { parseLooseNumber } from "@shared/loose-number";
 
 const TF_KEY = "edgeline.screener.tf";
+const SPAN_KEY = "edgeline.screener.chart-span";
 // A new name for the key: crypto is now what the page opens on, whatever an earlier visit left behind.
 const UNIVERSE_KEY = "edgeline.screener.universe.v2";
 type Universe = "all" | AssetClass;
@@ -166,7 +167,24 @@ export default function ScreenerPage() {
     const missing = order.filter((c) => !base.includes(c) && !have.includes(c));
     if (missing.length || extra.tf !== tf) setExtra({ tf, coins: [...have, ...missing] });
   }, [order, rows, tf, extra]);
-  const lines = useScreenerLines(tf, loaded);
+  // The chart's own window, apart from the timeframe that ranks the table: "auto" follows the timeframe.
+  const [span, setSpan] = useState<ChartSpan | "auto">(() => {
+    try {
+      const v = localStorage.getItem(SPAN_KEY);
+      return CHART_SPANS.some((x) => x.id === v) ? (v as ChartSpan) : "auto";
+    } catch {
+      return "auto";
+    }
+  });
+  const pickSpan = (v: ChartSpan | "auto") => {
+    setSpan(v);
+    try {
+      localStorage.setItem(SPAN_KEY, v);
+    } catch {
+      /* this visit only */
+    }
+  };
+  const lines = useScreenerLines(tf, loaded, span === "auto" ? null : span);
   // What shows, in a stable order; memoized so the chart only hears about real changes.
   const drawn = useMemo(() => order.filter((c) => !!lines.data?.lines[c]), [order, lines.data]);
   const [resetCount, setResetCount] = useState(0);
@@ -434,10 +452,6 @@ export default function ScreenerPage() {
         </div>
       )}
 
-      <Fold id="screener.bias" title="Daily bias" hint="which way BTC, the indices and the metals lean today">
-        <BiasBoard />
-      </Fold>
-
       {yardNote && (
         <p className="text-[12px] text-muted-foreground" data-testid="screener-yardstick">
           {yardNote}
@@ -447,10 +461,13 @@ export default function ScreenerPage() {
       <Fold id="screener.chart" title="Chart" hint="relative strength against each market's benchmark">
       <Card className="border-card-border bg-card p-3 sm:p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold">Relative strength vs {yardstick} · {tf}{shownUniverse !== "all" ? ` · ${ASSET_CLASS_LABEL[shownUniverse]}` : ""}</h2>
+          <h2 className="text-sm font-semibold">Relative strength vs {yardstick} · {span === "auto" ? tf : CHART_SPANS.find((x) => x.id === span)!.label}{shownUniverse !== "all" ? ` · ${ASSET_CLASS_LABEL[shownUniverse]}` : ""}</h2>
+          <div className="ml-auto flex items-center gap-2">
+          <Segmented value={span} onChange={pickSpan} options={[{ id: "auto" as const, label: tf }, ...CHART_SPANS.map((x) => ({ id: x.id, label: x.label }))]} size="sm" ariaLabel="Chart span" testId="screener-chart-span" />
           <Button size="sm" variant="outline" className="h-7 px-2.5 text-[12px]" onClick={resetChart} title="Back to the top 8 and bottom 3, zoomed to fit" data-testid="screener-chart-reset">
             <RefreshCw className="mr-1 h-3 w-3" /> Reset
           </Button>
+          </div>
         </div>
         <div className="mt-2">
           <SpaghettiChart lines={lines.data?.lines ?? {}} order={drawn} colors={loaded} resetKey={resetCount} loading={lines.isLoading} onHide={toggle} onSolo={solo} />
@@ -540,6 +557,10 @@ export default function ScreenerPage() {
           )}
         </div>
       </Card>
+
+      <Fold id="screener.bias.below" title="Daily bias" hint="which way BTC, the indices and the metals lean today" defaultOpen={false}>
+        <BiasBoard />
+      </Fold>
 
       {/* Below the chart and the table: the AI's read of the run, whether the badges have worked, and the one-coin scan. */}
       {run && <ScreenerInsights run={run} onOpen={setOpen} viewOnly={viewOnly} />}

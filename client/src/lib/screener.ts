@@ -2,7 +2,7 @@ import type { CallStance, TrackCell, TrackKey, TrackedCall } from "@shared/ai-tr
 import { downRgba, upRgba } from "@/lib/chart-theme";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
-import type { ExitPlan, ScreenerCandle, ScreenerRow, ScreenerSettings, Timeframe } from "@shared/screener";
+import type { ChartSpan, ExitPlan, ScreenerCandle, ScreenerRow, ScreenerSettings, Timeframe } from "@shared/screener";
 import type { Anomaly } from "@shared/flow";
 import type { FlagTrack } from "@shared/flag-track";
 
@@ -77,19 +77,21 @@ export function useSaveScreenerSettings() {
 
 export interface ScreenerLines {
   tf: Timeframe;
+  span?: ChartSpan | null;
   now: number;
   lines: Record<string, { t: number; pct: number }[]>;
 }
 
-export function useScreenerLines(tf: Timeframe, coins: string[]) {
+/** `span`: the chart's own window (4h, 1D, 7D) instead of the timeframe's; null follows the timeframe. */
+export function useScreenerLines(tf: Timeframe, coins: string[], span: ChartSpan | null = null) {
   const key = coins.slice().sort().join(",");
   return useQuery<ScreenerLines>({
-    queryKey: ["/api/screener/series", tf, key],
-    queryFn: async () => (await apiRequest("GET", `/api/screener/series?tf=${tf}&coins=${encodeURIComponent(key)}`)).json(),
+    queryKey: ["/api/screener/series", tf, key, span],
+    queryFn: async () => (await apiRequest("GET", `/api/screener/series?tf=${tf}&coins=${encodeURIComponent(key)}${span ? `&span=${span}` : ""}`)).json(),
     enabled: coins.length > 0,
     staleTime: 60_000,
     // A coin added to the set refetches, but the lines already drawn stay up meanwhile instead of the chart going blank.
-    placeholderData: (prev) => (prev?.tf === tf ? prev : undefined),
+    placeholderData: (prev) => (prev?.tf === tf && (prev?.span ?? null) === span ? prev : undefined),
   });
 }
 

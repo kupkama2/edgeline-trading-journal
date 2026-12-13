@@ -129,4 +129,27 @@ describe("the candle cache", () => {
     await readCandlesAt(pair, "1m", from, Date.now() + 60_000, 1200, true);
     expect(hits).toBe(2);
   });
+
+  it("draws a chart running to now from its last read at once, while a fresh read runs behind it", async () => {
+    const { readCandlesAt, forgetCandles } = await import("../server/candles");
+    forgetCandles();
+    hits = 0;
+    const pair = { symbol: "BTCUSDT", market: "futures" as const };
+    const from = Date.now() - 3 * HOUR;
+    const first = await readCandlesAt(pair, "1m", from, Date.now(), 1200, true, true);
+    expect(hits).toBe(1);
+    // The next minute: a new key, but the chart is answered from the last read, with no wait on the venue.
+    const before = hits;
+    const quick = await readCandlesAt(pair, "1m", from, Date.now() + 60_000, 1200, true, true);
+    expect(quick).toBe(first);
+    // The fresh read was started behind it and lands in the cache.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(hits).toBe(before + 1);
+    // The settler never takes a stale read.
+    forgetCandles();
+    await readCandlesAt(pair, "1m", from, Date.now(), 1200, true);
+    const strict = await readCandlesAt(pair, "1m", from, Date.now() + 120_000, 1200, true);
+    expect(strict).not.toBeNull();
+    expect(hits).toBe(before + 3);
+  });
 });
