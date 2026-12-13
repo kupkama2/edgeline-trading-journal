@@ -17,8 +17,9 @@
  *   - a position that is gone closes the trade, and the plan watch and the
  *     review follow as for any trade.
  *
- * Read-only throughout. Binance needs a key with reading on; Hyperliquid
- * needs the wallet address and nothing else.
+ * Reading needs no more than a Binance key with reading on, or a Hyperliquid
+ * wallet address. The one thing a pass sends is the stop guard's stop
+ * (server/stop-guard.ts), for a Hyperliquid account with an API key saved.
  */
 import { entryTypeOf, type EntryType } from "@shared/entry-type";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
@@ -38,6 +39,7 @@ import { alertProgress } from "./progress-alert";
 import { currentStop } from "@shared/stops";
 import { findClaim } from "@shared/claim";
 import { applySnapshot, newTag, noteFullRead, reconcileOne, refOf, restingOnStream, type PassMode } from "./terminal";
+import { said as saidIn } from "./words";
 
 /** How far back the fills are read to find a position's opening. Binance serves seven days of userTrades. */
 const WINDOW_MS = 7 * 24 * 60 * 60_000;
@@ -67,7 +69,7 @@ const TRACKED_THROUGH_EVERY_MS = 5 * 60_000;
 /** How far back a pass looks for fills before its own start, so a round trip that straddles it is read whole. */
 const CATCHUP_SLACK_MS = 6 * 60 * 60_000;
 
-const said = (err: any) => String(err?.message ?? err).slice(0, 300);
+const said = (err: unknown) => saidIn(err, 300);
 
 /** One person's watched accounts, read under the same lock as their terminal pass. */
 export async function trackUser(userId: number): Promise<TrackSummary[]> {
@@ -821,6 +823,8 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
 
   // Entry orders resting on the book, written as trades waiting for a fill (see `syncPending` below).
   const waiting = await s.listPendingByExternal(`hl-order:${acct.name}:`);
+  // Every order id on the book: a waiting trade whose order is among them has not filled, whatever else is held.
+  const onBook = new Set(orders.map((o) => o.oid));
   const converted = new Set<number>();
 
   for (const p of held) {
@@ -845,7 +849,12 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
     };
     // A limit that was waiting here filled: that trade turns open, rather than a second one being written.
     const filled = waiting.find(
-      (w) => !converted.has(w.id) && (opening.entryOrderId != null ? w.externalId === hlPendingKey(acct.name, opening.entryOrderId) : w.symbol === opening.journalSymbol && w.direction === (long ? "long" : "short") && (w.pricePair ?? null) === (opening.pricePair ?? null)),
+      (w) =>
+        !converted.has(w.id) &&
+        (opening.entryOrderId != null
+          ? w.externalId === hlPendingKey(acct.name, opening.entryOrderId)
+          : // No fill names the order: one still resting on the book is not what filled.
+            !onBook.has(pendingOid(w)) && w.symbol === opening.journalSymbol && w.direction === (long ? "long" : "short") && (w.pricePair ?? null) === (opening.pricePair ?? null)),
     );
     const made = filled ? await fillPending(s, filled, opening) : await trackPosition(s, opening, Math.abs(p.szi));
     if (filled) converted.add(filled.id);
@@ -884,7 +893,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
   ).catch((err) => console.error("[progress-alert]", said(err)));
 
   // A book that could not be read says nothing about its orders: the waiting trades are left as they are this pass.
-  if (!unread.size) await syncPending(s, acct.name, hlPendingEntries(orders, held), waiting.filter((w) => !converted.has(w.id)), fills);
+  if (!unread.size) await syncPending(s, acct.name, hlPendingEntries(orders, held), waiting.filter((w) => !converted.has(w.id)), fills, onBook);
 
   /*
    * Where each tracked trade sits on its coin's timeline, as read this pass:
@@ -1016,7 +1025,10 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
  * risk on the table and the number of trades on. Written once per order (by its id), kept in step when the
  * order is moved, cancelled when it leaves the book unfilled. A fill turns it open (`fillPending`).
  */
-async function syncPending(s: DatabaseStorage, account: string, entries: HlPendingEntry[], waiting: TradeWithTags[], fills: HlFill[]): Promise<void> {
+/** The venue's order id a waiting trade was written for ("hl-order:<account>:<oid>"). */
+const pendingOid = (w: TradeWithTags): number => Number((w.externalId ?? "").split(":").pop());
+
+async function syncPending(s: DatabaseStorage, account: string, entries: HlPendingEntry[], waiting: TradeWithTags[], fills: HlFill[], onBook: Set<number>): Promise<void> {
   const resting = new Set<string>();
   for (const e of entries) {
     const key = hlPendingKey(account, e.oid);
@@ -1055,7 +1067,9 @@ async function syncPending(s: DatabaseStorage, account: string, entries: HlPendi
     if (resting.has(w.externalId ?? "")) continue;
     // Taken off the book on purpose from the Terminal: still a waiting trade, until it is put back or cancelled there.
     if ((w as any).pausedAt) continue;
-    const oid = Number((w.externalId ?? "").split(":").pop());
+    const oid = pendingOid(w);
+    // Still resting, though not listed as an entry (it sits beside a position on its coin): still waiting.
+    if (onBook.has(oid)) continue;
     // Filled and closed between two passes: the round trip is written from the fills, so this one goes.
     if (fills.some((f) => f.oid === oid)) await s.deleteTrade(w.id);
     else await s.updateTrade(w.id, { status: "cancelled" } as any);

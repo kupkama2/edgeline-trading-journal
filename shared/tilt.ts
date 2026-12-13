@@ -89,14 +89,6 @@ export type TiltSignal =
   | { kind: "loss-streak"; streak: number }
   | { kind: "daily-stop"; pnl: number };
 
-export const SIGNAL_LABELS: Record<TiltSignal["kind"], string> = {
-  "over-cap": "over this book's daily cap",
-  reentry: "back into a symbol minutes after losing on it",
-  "outside-window": "outside the session window",
-  "loss-streak": "after a losing streak",
-  "daily-stop": "after the daily stop",
-};
-
 export function signalSentence(s: TiltSignal): string {
   switch (s.kind) {
     case "over-cap":

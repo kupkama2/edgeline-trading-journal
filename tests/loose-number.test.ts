@@ -35,3 +35,11 @@ describe("a copied number", () => {
     expect(parseLooseNumber("12%")).toBe(12);
   });
 });
+
+describe("a quantity typed with a decimal comma", () => {
+  it("is the fraction it says, not ten times it", () => {
+    expect(parseLooseNumber("0,5")).toBe(0.5);
+    expect(parseLooseNumber("1,25")).toBe(1.25);
+    expect(parseLooseNumber("")).toBeNull();
+  });
+});

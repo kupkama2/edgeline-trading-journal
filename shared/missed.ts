@@ -28,10 +28,14 @@ export function missedTrades(trades: TradeWithTags[]): TradeWithTags[] {
  * stop and a target — without them there is no unit to price the miss in.
  */
 export function plannedR(t: TradeWithTags): number | null {
-  if (t.initialStop == null || t.initialTarget == null) return null;
-  const risk = Math.abs(t.entryPrice - t.initialStop);
-  if (risk <= 0) return null;
-  return Math.abs(t.initialTarget - t.entryPrice) / risk;
+  return rewardToRisk(t.entryPrice, t.initialStop, t.initialTarget);
+}
+
+/** The target's distance in R: reward over risk, both from the entry. Null without a stop or target, or with the stop at the entry. */
+export function rewardToRisk(entry: number, stop: number | null | undefined, target: number | null | undefined): number | null {
+  if (stop == null || target == null || !Number.isFinite(stop) || !Number.isFinite(target)) return null;
+  const risk = Math.abs(entry - stop);
+  return risk > 0 ? Math.abs(target - entry) / risk : null;
 }
 
 export interface MissedStats {

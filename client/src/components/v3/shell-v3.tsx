@@ -196,7 +196,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
 
   return (
     <div className="min-h-screen bg-background text-foreground" data-testid="shell-v3">
-      <header className="sticky top-0 z-30 border-b border-border/70 bg-background/95 backdrop-blur">
+      <header className="pt-safe px-safe sticky top-0 z-30 border-b border-border/70 bg-background/95 backdrop-blur">
         <div className="flex items-center gap-1 px-2 py-1.5 md:px-4">
           <button
             type="button"
@@ -353,7 +353,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         </div>
       </aside>
 
-      <main className="mx-auto max-w-5xl px-3 py-5 md:px-6 md:py-6">{children}</main>
+      <main className="mx-auto max-w-5xl px-3 py-5 max-sm:pb-24 md:px-6 md:py-6">{children}</main>
 
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (

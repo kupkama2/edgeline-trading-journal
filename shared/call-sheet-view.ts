@@ -124,8 +124,6 @@ export const instPriority = (k: string): number => (TOP.includes(k) ? 0 : CALL_C
 export const sortInstruments = (keys: string[]): string[] => keys.slice().sort((a, b) => instPriority(a) - instPriority(b) || a.localeCompare(b));
 export const INST_NAME: Record<string, string> = { ES: "ES · S&P 500", NQ: "NQ · Nasdaq 100", YM: "YM · Dow Jones", DXY: "Dollar index", BTC: "Bitcoin", ETH: "Ethereum", XAU: "Gold", XAG: "Silver", ZEC: "Zcash", HYPE: "Hyperliquid", INJ: "Injective", NVDA: "Nvidia", ELF: "e.l.f. Beauty", MRNA: "Moderna", AAPL: "Apple", SPCX: "SpaceX", TSLA: "Tesla", WTI: "Crude oil", PUMP: "Pump.fun", TRUMP: "Official Trump", ASML: "ASML", GOOGL: "Alphabet", INTC: "Intel", SNDK: "Sandisk", BAC: "Bank of America", QQQ: "Nasdaq 100 ETF", AVAX: "Avalanche", SOL: "Solana" };
 const DEC: Record<string, number> = { ES: 2, NQ: 2, YM: 0, DXY: 3, EURUSD: 4, XAU: 1, XAG: 2, BTC: 0, ETH: 1, ZEC: 1, HYPE: 2, AUDUSD: 4, AUDCAD: 4, INJ: 2, NVDA: 2, ELF: 2, MRNA: 2, AAPL: 2 };
-/** How far either side of price a chart looks for levels, as a fraction. */
-export const INST_BAND: Record<string, number> = { BTC: 0.06, ETH: 0.07, ZEC: 0.2, HYPE: 0.12, INJ: 0.15, NVDA: 0.12, ELF: 0.12, MRNA: 0.15, AAPL: 0.1 };
 export const CARRY_DAYS = 4;
 
 /** Decimals from the size of the price, so 0.002915 is not shown as 0. */

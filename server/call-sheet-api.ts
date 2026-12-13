@@ -13,8 +13,8 @@
  *     -H "Content-Type: application/json" -d '{"writes":[{"op":"set","collection":"calls","id":"2026-12-03__severin","data":{…}}]}'
  *   curl "https://<host>/api/call-sheet/pull?collection=meta&id=coachPrefs" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
  */
-import express, { type Express, type NextFunction, type Request, type Response } from "express";
-import { timingSafeEqual } from "node:crypto";
+import express, { type Express, type Request, type Response } from "express";
+import { bearerOnly } from "./bearer";
 import { z } from "zod";
 import { adminOnly } from "./admin";
 import { callSheetGen, callSheetStore } from "./storage";
@@ -128,14 +128,7 @@ function tellPage(prices: boolean): void {
 
 const fail = (res: Response, err: any) => res.status(Number(err?.status) || 500).json({ message: String(err?.message ?? "That could not be saved.").slice(0, 300) });
 
-export function tokenOnly(req: Request, res: Response, next: NextFunction): void {
-  const token = process.env.CALL_SHEET_TOKEN ?? "";
-  if (token.length < 24) return void res.status(404).json({ message: "Not found" });
-  const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
-  const want = Buffer.from(token);
-  if (given.length !== want.length || !timingSafeEqual(given, want)) return void res.status(401).json({ message: "Wrong token." });
-  next();
-}
+export const tokenOnly = bearerOnly("CALL_SHEET_TOKEN");
 
 /** The task's door, registered before the sign-in wall. The token is checked before a byte of the body is read. */
 export function registerCallSheetPush(app: Express): void {

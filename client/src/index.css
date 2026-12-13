@@ -610,3 +610,18 @@ html[data-scoped] body::after {
   height: 6px;
   animation-duration: 0.9s;
 }
+
+/*
+ * Opened from the home screen, the app runs under the phone's status bar and above its home indicator
+ * (viewport-fit=cover with a translucent status bar). The header keeps clear of the one, the pills on the
+ * bottom edge of the other. Anywhere else the insets are zero and nothing moves.
+ */
+@layer utilities {
+  .pt-safe {
+    padding-top: env(safe-area-inset-top);
+  }
+  .px-safe {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}

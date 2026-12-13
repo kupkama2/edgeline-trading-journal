@@ -21,7 +21,6 @@ import {
   parsePerpDexs,
   parseUserFills,
   perpsFromMids,
-  hlAsset,
   type HlFill,
   type HlOrder,
   type HyperliquidPerp,
@@ -159,12 +158,6 @@ async function take(w: number, lane: Lane): Promise<void> {
     await nap(Math.max(50, until + 60_000 - now + 10));
   }
 }
-
-/** The minute so far, for a status line. */
-export const hlBudget = () => {
-  const now = Date.now();
-  return { used: spent.filter((x) => now - x.at < 60_000).reduce((s, x) => s + x.w, 0), limit: LIMIT, standingBack: now < standBackUntil };
-};
 
 /** A refusal with its status, so a caller can tell a rate limit (429) from the rest. */
 export class HlHttpError extends Error {
@@ -345,15 +338,6 @@ export async function fetchHyperliquidPerps(): Promise<HyperliquidPerp[]> {
     status.lastError = String(err?.message ?? err);
     throw err;
   }
-}
-
-/**
- * The assets the venue lists, delisted included, from the cache — qualified
- * with their book where there is one, so "NVDA" on a builder DEX comes back
- * as "vntls:NVDA" and can never be read as the main universe's NVDA.
- */
-export async function hyperliquidNames(): Promise<string[]> {
-  return (await ensureHyperliquid()).map(hlAsset);
 }
 
 /**

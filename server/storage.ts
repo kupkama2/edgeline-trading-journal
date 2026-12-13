@@ -72,7 +72,12 @@ const tellTrade: TradeTold = (userId, what, row) => {
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
-const DATABASE_URL = process.env.DATABASE_URL;
+/*
+ * Under the tests with no database, a pure function imported from a server module must not need one: a placeholder
+ * that is never connected to (postgres.js connects on the first query), and every test that does query skips
+ * itself on the missing DATABASE_URL. Anywhere else, no database is a refusal to start.
+ */
+const DATABASE_URL = process.env.DATABASE_URL || (process.env.VITEST ? "postgres://no-database@127.0.0.1:1/none" : "");
 if (!DATABASE_URL) {
   throw new Error(
     "DATABASE_URL is not set. Copy .env.example to .env and add your Postgres connection string.",

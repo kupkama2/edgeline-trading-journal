@@ -16,7 +16,7 @@
 import type { Express, Request, Response } from "express";
 import express from "express";
 import { inflateRawSync } from "node:zlib";
-import { timingSafeEqual } from "node:crypto";
+import { bearerOnly } from "./bearer";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { adminOnly } from "./admin";
@@ -445,12 +445,8 @@ const refuse = (res: Response, err: any) => {
  *     -H "Authorization: Bearer $SIGIL_UPLOAD_TOKEN" -H "Content-Type: text/csv" --data-binary @export.csv
  */
 export function registerSigilPush(app: Express): void {
-  app.post("/api/sigil/push", express.text({ type: () => true, limit: MAX_UPLOAD_BYTES }), async (req: Request, res: Response) => {
-    const token = process.env.SIGIL_UPLOAD_TOKEN ?? "";
-    if (token.length < 24) return res.status(404).json({ message: "Not found" });
-    const given = Buffer.from(String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
-    const want = Buffer.from(token);
-    if (given.length !== want.length || !timingSafeEqual(given, want)) return res.status(401).json({ message: "Wrong token." });
+  // The token first: a stranger's body is never read.
+  app.post("/api/sigil/push", bearerOnly("SIGIL_UPLOAD_TOKEN"), express.text({ type: () => true, limit: MAX_UPLOAD_BYTES }), async (req: Request, res: Response) => {
     const filename = String(req.query.filename ?? "");
     if (typeof req.body !== "string" || !req.body) return res.status(400).json({ message: "Send the file as the request body." });
     try {

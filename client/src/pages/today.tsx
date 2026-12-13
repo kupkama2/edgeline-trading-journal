@@ -15,7 +15,7 @@ import type { SessionResponse } from "@/components/login-gate";
 import type { CalendarEvent } from "@shared/calendar";
 import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
-import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
+import { fmtAmount, fmtMoney, fmtR, positionQty } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
 import { planTickers } from "@shared/plan-tickers";
 import { parsePlanRead, type PlanItem, type PlanRead } from "@shared/plan-read";
@@ -489,7 +489,7 @@ export default function TodayPage() {
             {waitingIds
               .map((id) => (trades ?? []).find((x) => x.id === id)!)
               .filter(Boolean)
-              .map((t) => ({ t, w: waitingStanding(t, marks?.[t.id]?.price, marks?.[t.id]), r: t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * (t.size ?? 0) * (t.pointValue ?? 1) : null }))
+              .map((t) => ({ t, w: waitingStanding(t, marks?.[t.id]?.price, marks?.[t.id]), r: t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * positionQty(t) * (t.pointValue ?? 1) : null }))
               .map(({ t, w, r }) => (
                 <div key={t.id}>
                 <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>

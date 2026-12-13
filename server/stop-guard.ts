@@ -18,6 +18,7 @@ import type { DatabaseStorage } from "./storage";
 import { open } from "./secrets";
 import { hlExchange, hlMarket } from "./hl-trade";
 import { tellOwner } from "./telegram";
+import { fmtPrice, said as saidIn } from "./words";
 
 /** How long a position may sit without a stop before the guard acts. */
 export const STOP_GRACE_MS = 30_000;
@@ -44,8 +45,8 @@ const bare = new Map<string, Bare>();
 /** For tests. */
 export const resetStopGuard = () => bare.clear();
 
-const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(+n.toPrecision(6)));
-const said = (err: any) => String(err?.message ?? err).slice(0, 200);
+const fmt = fmtPrice;
+const said = (err: unknown) => saidIn(err, 200);
 
 export async function guardStops(s: DatabaseStorage, acct: AccountSettings, userId: number, positions: GuardPosition[], mids: Record<string, number>, now = Date.now()): Promise<void> {
   const prefix = `${userId}:${acct.name}:`;
@@ -70,7 +71,9 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
     const mid = Number.isFinite(mids[p.coin]) ? mids[p.coin] : null;
     let why: string | null = null;
     if (p.stop == null || !(p.stop > 0)) why = "no stop known for it";
-    else if (mid != null && (p.long ? p.stop >= mid : p.stop <= mid)) why = `price ${fmt(mid)} is already through the stop ${fmt(p.stop)}`;
+    // Without a price the stop cannot be checked, and one already through would close the position at market.
+    else if (mid == null) why = "the venue gave no price to check the stop against";
+    else if (p.long ? p.stop >= mid : p.stop <= mid) why = `price ${fmt(mid)} is already through the stop ${fmt(p.stop)}`;
     else if (!acct.hlAgentKey) why = "no API key saved";
     let placed: number | null = null;
     if (!why) {

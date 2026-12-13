@@ -1,7 +1,6 @@
 import type { Trade, TradeFill, TradeWithTags } from "./schema";
 import { totalPnLWithFills } from "./fills";
 import { maskAmount } from "./redact";
-import { DEFAULT_GUARDRAILS } from "./guardrails";
 
 export interface TradeMetrics {
   risk: number; // per-unit risk in price terms
@@ -296,11 +295,6 @@ export function exitTimingVerdict(
   return { verdict, giveBackR, leftBehindR };
 }
 
-export function rToDollars(r: number, t: Trade): number {
-  if (t.initialStop == null) return 0; // no stop yet ⇒ no defined 1R to scale by
-  return r * Math.abs(t.entryPrice - t.initialStop) * dollarsPerPoint(t);
-}
-
 /** $ cost attributable to poor management / left-on-table for a single trade. */
 export function tradeMistakeCost(t: Trade): number {
   const m = computeMetrics(t);
@@ -478,12 +472,6 @@ export const EXIT_REASON_LABELS: Record<string, string> = {
   manual_late: "Closed by hand",
 };
 
-/* ===== Risk-guardrail defaults: the person's own are in their prefs (shared/guardrails.ts) ===== */
-export const DAILY_LOSS_ALERT = DEFAULT_GUARDRAILS.dailyLossAlert;
-export const DAILY_LOSS_STOP = DEFAULT_GUARDRAILS.dailyLossStop;
-export const LOSS_STREAK_LIMIT = DEFAULT_GUARDRAILS.lossStreakLimit;
-export const COOLDOWN_SECONDS = DEFAULT_GUARDRAILS.cooldownSeconds;
-
 /* ===== Prestige tiers — now driven by mistake-tag hit counts ===== */
 export interface PrestigeTier {
   name: string;
@@ -535,6 +523,22 @@ export function fmtMoney(v: number | null | undefined): string {
   if (v == null || !isFinite(v)) return "—";
   const sign = v < 0 ? MINUS : v > 0 ? "+" : "";
   return `${sign}${fmtAmount(v)}`;
+}
+
+/**
+ * Signed dollars in a few characters, for a cell with no room for more (a calendar day on a phone):
+ * +$17k, −$1.1k, +$1.3M: six characters at most below a billion. Under a thousand it is whole dollars.
+ */
+export function fmtMoneyShort(v: number | null | undefined): string {
+  const masked = maskAmount();
+  if (masked) return masked;
+  if (v == null || !isFinite(v)) return "—";
+  const sign = v < 0 ? MINUS : v > 0 ? "+" : "";
+  const a = Math.abs(v);
+  const short = (n: number, unit: string) => `${n >= 9.95 ? Math.round(n) : Number(n.toFixed(1))}${unit}`;
+  if (a >= 999_500) return `${sign}$${short(a / 1_000_000, "M")}`;
+  if (a >= 999.5) return `${sign}$${short(a / 1000, "k")}`;
+  return `${sign}$${Math.round(a)}`;
 }
 
 /**

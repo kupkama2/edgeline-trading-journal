@@ -28,7 +28,7 @@ import {
   type Period,
   type PeriodMetric,
 } from "@shared/periods";
-import { computeMetrics, fmtMoney, fmtR } from "@shared/metrics";
+import { computeMetrics, fmtMoney, fmtMoneyShort, fmtR } from "@shared/metrics";
 
 /**
  * The day as the unit of review.
@@ -347,7 +347,7 @@ export default function Daily() {
                   key={k}
                   onClick={() => setSelected(k)}
                   data-testid={`cell-day-${k}`}
-                  className={`flex min-h-[52px] flex-col items-center justify-start rounded-md border p-1 text-center transition-colors ${
+                  className={`flex min-h-[52px] min-w-0 flex-col items-center justify-start overflow-hidden rounded-md border p-1 text-center transition-colors ${
                     active
                       ? "border-primary bg-primary/10"
                       : "border-transparent hover:border-border hover:bg-secondary/40"
@@ -385,7 +385,15 @@ export default function Daily() {
                                   : "text-muted-foreground"
                             }`}
                           >
-                            {shown}
+                            {/* A phone's day is too narrow for whole dollars: the short figure there. */}
+                            {metric === "pnl" ? (
+                              <>
+                                <span className="whitespace-nowrap text-[10px] sm:hidden">{fmtMoneyShort(s.totalPnL)}</span>
+                                <span className="max-sm:hidden">{shown}</span>
+                              </>
+                            ) : (
+                              shown
+                            )}
                           </span>
                           <span className="font-mono text-[11px] leading-tight text-muted-foreground">
                             {s.wins}W {s.losses}L

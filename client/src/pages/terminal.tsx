@@ -28,6 +28,7 @@ import { CoachPicker } from "@/components/coach-picker";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
 import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useFavourites } from "@/lib/favorites";
 import { baseOf, DEFAULT_TFS, foldBars, normTf, readTimeframes, saveTimeframes, sortTfs, tfMs } from "@/lib/timeframes";
 import { readTimeframe } from "@shared/market-read";
@@ -80,6 +81,7 @@ import {
   type VenueOrder,
 } from "@/lib/terminal";
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
+import { parseLooseNumber } from "@shared/loose-number";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { dailyAtrLevels, dailyLevels, h4Structure, type VwapFrom } from "@shared/indicators";
@@ -122,14 +124,13 @@ const readLook = (): IndicatorLook => {
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
+import { rewardToRisk } from "@shared/missed";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 
 
-const numOrNull = (s: string): number | null => {
-  const v = Number(String(s).replace(/,/g, "").trim());
-  return s.trim() !== "" && Number.isFinite(v) ? v : null;
-};
+/** A typed number, decimal comma or thousands separators and all ("0,5" is a half, not five). */
+const numOrNull = (s: string): number | null => parseLooseNumber(s);
 
 /**
  * The terminal, drawn again from what is saved when its charts changed on another device (drawings, indicators,
@@ -316,6 +317,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const [tradesOpen, setTradesOpen] = useDockOpen("terminal-trades");
   const [newsOpen, setNewsOpen] = useDockOpen("terminal-news");
   const [viewH, setViewH] = useState(() => window.innerHeight);
+  /*
+   * On a phone the chart is as tall as the screen has room for under the header and its own bar, above the
+   * pills: a finger on the chart moves the chart, not the page, so a chart taller than the screen could not
+   * be scrolled past. The height follows the screen as it turns.
+   */
+  const phone = useMediaQuery("(max-width: 639px)");
+  useEffect(() => {
+    if (!phone || full) return;
+    const size = () => setViewH(window.innerHeight);
+    size();
+    window.addEventListener("resize", size);
+    return () => window.removeEventListener("resize", size);
+  }, [phone, full]);
   useEffect(() => {
     if (!full) return;
     const size = () => setViewH(window.innerHeight);
@@ -1282,7 +1296,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     levels={hlSymbol ? hlLines : levels}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
-                    height={full ? Math.max(320, viewH - 150) : 500 + 110 * flowPanes}
+                    height={full ? Math.max(320, viewH - 150) : (phone ? Math.max(300, viewH - 270) : 500) + 110 * flowPanes}
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
@@ -1428,9 +1442,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     <span>Size</span><span className="text-right text-foreground">{sized.qty} {rule?.baseAsset}</span>
                     <span>Notional</span><span className="text-right text-foreground">{fmtAmount(sized.notional, 2)}</span>
                     <span>Risk</span><span className={`text-right ${DOWN}`}>{fmtAmount(sized.riskDollars, 2)}</span>
-                    {plan && plan.targets[0] != null && (
+                    {plan && rewardToRisk(plan.entryPrice, plan.stop, plan.targets[0]) != null && (
                       <>
-                        <span>To target</span><span className={`text-right ${UP}`}>{(Math.abs(plan.targets[0] - plan.entryPrice) / Math.abs(plan.entryPrice - plan.stop)).toFixed(2)}R</span>
+                        <span>To target</span><span className={`text-right ${UP}`}>{rewardToRisk(plan.entryPrice, plan.stop, plan.targets[0])!.toFixed(2)}R</span>
                       </>
                     )}
                   </div>

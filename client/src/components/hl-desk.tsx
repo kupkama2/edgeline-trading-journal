@@ -5,6 +5,7 @@
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
+import { parseLooseNumber } from "@shared/loose-number";
 import type { TradeWithTags } from "@shared/schema";
 import { currentStop } from "@shared/stops";
 import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
@@ -22,8 +23,8 @@ import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/li
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
 
 const n = (s: string): number | null => {
-  const v = Number(s);
-  return s.trim() !== "" && Number.isFinite(v) && v > 0 ? v : null;
+  const v = parseLooseNumber(s);
+  return v != null && v > 0 ? v : null;
 };
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";
@@ -402,20 +403,11 @@ export const HlDesk = forwardRef<
     if (!e) return;
     setConfirming(t.id);
     try {
-      // The stop first: a trade is never left with a target moved and its stop not.
-      for (const kind of ["stop", "target", "entry"] as const) {
-        const v = e[kind];
-        if (v == null) continue;
-        await act.mutateAsync({ act: "move", tradeId: t.id, kind, price: v } as any);
-        setEdits((was) => {
-          const left = { ...was[t.id] };
-          delete left[kind];
-          const next = { ...was };
-          if (Object.keys(left).length) next[t.id] = left;
-          else delete next[t.id];
-          return next;
-        });
-      }
+      // One request for every level: a waiting order is taken off and put back once, checked against the new
+      // entry, not the old one; a running trade's stop moves before its target.
+      const levels = Object.fromEntries((["entry", "stop", "target"] as const).filter((k) => e[k] != null).map((k) => [k, e[k]]));
+      await act.mutateAsync({ act: "move", tradeId: t.id, levels });
+      revertEdit(t.id);
       toast({ title: `${t.direction} ${t.entryPrice}: changed` });
     } catch (err) {
       toast({ title: "Not changed", description: said(err), variant: "destructive" });

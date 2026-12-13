@@ -2,26 +2,14 @@ import type { Express } from "express";
 import { readPlan } from "./plan-read";
 import { loggableError } from "./errors";
 import type { Server } from "node:http";
-import { accounts, storageFor } from "./storage";
+import { accounts } from "./storage";
 // Deliberately unscoped, and the one exception that proves the rule: the
 // allowlist is consulted before there is an account to scope to. It holds no
 // trade data, so the isolation guarantee is untouched.
 import { invitations } from "./storage";
 import { envAllowlist } from "./auth";
 
-/**
- * The account's storage for this request.
- *
- * Every handler goes through here rather than a module-level singleton, which
- * is what makes cross-account reads impossible to write: there is no storage
- * object in this file that isn't tied to the signed-in user. requireUser has
- * already run (see setupAuth), so a missing id is a wiring bug, not a request
- * a visitor can make — hence the throw rather than a 401.
- */
-function store(req: { userId?: number }) {
-  if (!req.userId) throw new Error("no account on request — auth middleware missing");
-  return storageFor(req.userId);
-}
+import { store } from "./request-store";
 import { ProxyAgent, fetch as undiciFetch } from "undici";
 import { CHECK_FIELDS, checkOutcomes, ensureCatalogue } from "./outcomes";
 import { backfillEntryTypes } from "./entry-backfill";
