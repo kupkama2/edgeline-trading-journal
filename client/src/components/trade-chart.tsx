@@ -3138,7 +3138,8 @@ export function Candles({
              writes on release would otherwise leave the line pinned where it
              started while the pointer walked away from it. */
           drag.moved = true;
-          drag.line?.applyOptions({ price });
+          /* A trade's own line is drawn by its box and kept invisible; while it is held it shows, or the stop or target would vanish under the pointer. */
+          drag.line?.applyOptions({ price, lineVisible: true, axisLabelVisible: true, lineWidth: 2, title: drag.field === "initialStop" ? "SL" : drag.field === "initialTarget" ? "TP" : "entry" });
           onLevelRef.current?.(drag.field, price, false, drag.tradeId);
         }}
         onPointerUp={(e) => {

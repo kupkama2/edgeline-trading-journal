@@ -919,6 +919,26 @@ UPDATE trades t
    AND t.entry_type IS NULL
    AND t.terminal IS NOT NULL
    AND substring(l.request from '"entryType":"(market|limit)"') IS NOT NULL;
+
+-- Every id counter at least past its table's highest id. A copied or restored
+-- database can carry counters behind its rows, and the next insert would then
+-- collide with a row already there. Only ever moved forward.
+DO $$
+DECLARE r record; hi bigint; cur bigint; called boolean;
+BEGIN
+  FOR r IN SELECT c.table_name, c.column_name, pg_get_serial_sequence(format('%I', c.table_name), c.column_name) AS seq
+             FROM information_schema.columns c
+             JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'
+            WHERE c.table_schema = 'public' AND pg_get_serial_sequence(format('%I', c.table_name), c.column_name) IS NOT NULL
+  LOOP
+    EXECUTE format('SELECT max(%I) FROM %I', r.column_name, r.table_name) INTO hi;
+    EXECUTE format('SELECT last_value, is_called FROM %s', r.seq) INTO cur, called;
+    -- The next id handed out is cur + 1 once called, cur before: moved only when that is not past hi.
+    IF hi IS NOT NULL AND (CASE WHEN called THEN cur ELSE cur - 1 END) < hi THEN
+      PERFORM setval(r.seq, hi, true);
+    END IF;
+  END LOOP;
+END $$;
 `;
 
 /** The script's own fingerprint: what the database is compared with. */

@@ -32,6 +32,8 @@ describe.skipIf(!DB)("copying the database", () => {
     for (let i = 0; i < 2500; i++) await from`INSERT INTO trades (symbol, direction, size, entry_price, entry_time) VALUES (${`C${i % 7}`}, 'long', 1, ${100 + i}, '2026-01-01T00:00:00Z')`;
     const [{ id }] = await from`SELECT min(id) AS id FROM trades`;
     await from`INSERT INTO trade_fills (trade_id, kind, price, size, time) VALUES (${id}, 'partial', 110, 0.5, '2026-01-01T01:00:00Z')`;
+    // Large rows, as screenshots are: fewer than one batch of them.
+    for (let i = 0; i < 150; i++) await from`INSERT INTO trade_images (trade_id, kind, data, created_at) VALUES (${id}, 'other', ${"x".repeat(30_000)}, '2026-01-01')`;
     await from`INSERT INTO liq_history (at, coin, mark, accounts, body_gz) VALUES ('2026-01-01', 'BTC', 1, 2, ${Buffer.from([0, 1, 2, 255])})`;
   }, 120_000);
 
@@ -44,8 +46,15 @@ describe.skipIf(!DB)("copying the database", () => {
   });
 
   it("copies every row, and the target's ids carry on from the source's", async () => {
-    const report = await copyDatabase();
+    const lines: string[] = [];
+    const report = await copyDatabase((l) => lines.push(l));
     expect(report.ok).toBe(true);
+    // The log counts what was written, the last partial batch too.
+    expect(lines).toContain("trades: 2500 rows");
+    expect(lines).toContain("trade_images: 150 rows");
+    const [{ max: img }] = await to`SELECT max(id) AS max FROM trade_images`;
+    const [{ id: next }] = await to`INSERT INTO trade_images (trade_id, kind, data, created_at) SELECT min(id), 'other', 'y', '2026' FROM trades RETURNING id`;
+    expect(next).toBeGreaterThan(img);
     expect(report.tables.find((t) => t.table === "trades")).toEqual({ table: "trades", source: 2500, target: 2500 });
     expect(report.tables.find((t) => t.table === "trade_fills")?.target).toBe(1);
     const [row] = await to`SELECT body_gz FROM liq_history`;
@@ -59,8 +68,19 @@ describe.skipIf(!DB)("copying the database", () => {
     await expect(copyDatabase()).rejects.toThrow(/already holds trades/);
   }, 60_000);
 
-  async function copyDatabase() {
+  it("the schema moves an id counter left behind its rows forward, and never back", async () => {
+    await to.unsafe(`SELECT setval(pg_get_serial_sequence('trade_images', 'id'), 1, false)`);
+    await to.unsafe(`SELECT setval(pg_get_serial_sequence('trades', 'id'), 1000000, true)`);
+    await to.unsafe(schemaSql);
+    const [{ max }] = await to`SELECT max(id) AS max FROM trade_images`;
+    const [{ id }] = await to`INSERT INTO trade_images (trade_id, kind, data, created_at) SELECT min(id), 'other', 'z', '2026' FROM trades RETURNING id`;
+    expect(id).toBe(max + 1);
+    const [{ id: t }] = await to`INSERT INTO trades (symbol, direction, size, entry_price, entry_time) VALUES ('AHEAD', 'long', 1, 1, '2026-01-03T00:00:00Z') RETURNING id`;
+    expect(t).toBe(1000001);
+  }, 60_000);
+
+  async function copyDatabase(log?: (line: string) => void) {
     const { copyDatabase: copy } = await import("../server/db-copy");
-    return copy(from, to, schemaSql);
+    return copy(from, to, schemaSql, { log });
   }
 });

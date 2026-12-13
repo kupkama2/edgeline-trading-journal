@@ -101,21 +101,6 @@ export class TradeBoxShade {
     const last = this.lastPrice();
     const up = last != null && (last - b.entry) * (b.side === "long" ? 1 : -1) >= 0;
     across(b.entry, up ? UP : DOWN, 0.95, false, 2);
-    // The open P&L: a band past the last candle, from the entry to the price.
-    const yE = s.priceToCoordinate(b.entry);
-    const yP = last != null ? s.priceToCoordinate(last) : null;
-    const xL = ts.logicalToCoordinate((this.lastBar() + 1) as any);
-    if (yE != null && yP != null && xL != null && xL * hr < W) {
-      const x0 = Math.round(xL * hr);
-      const top = Math.round(Math.min(yE, yP) * vr);
-      const h = Math.max(1, Math.round(Math.abs(yP - yE) * vr));
-      // Strongest by the candles, fading toward the scale.
-      const g = c.createLinearGradient(x0, 0, W, 0);
-      g.addColorStop(0, `rgba(${up ? UP : DOWN},${0.26 * k})`);
-      g.addColorStop(1, `rgba(${up ? UP : DOWN},${0.04 * k})`);
-      c.fillStyle = g;
-      c.fillRect(x0, top, W - x0, h);
-    }
   }
 
   /** The open position's tags, right-aligned by the price scale: SL and TP with what they pay, the entry with the size and P&L. */
