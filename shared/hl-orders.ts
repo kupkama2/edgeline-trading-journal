@@ -76,7 +76,7 @@ export function sizeHlPlan(p: HlPlan): HlSized {
   if (target != null && entry > 0 && (p.long ? target <= entry : target >= entry)) problems.push(`target is on the wrong side for a ${p.long ? "long" : "short"}`);
   if (!(p.risk > 0)) problems.push("risk is needed");
   else if (size === 0 && per > 0) problems.push("risk is too small for one step of size");
-  else if (size * entry < HL_MIN_NOTIONAL) problems.push(`order is under $${HL_MIN_NOTIONAL}`);
+  else if (size * entry < HL_MIN_NOTIONAL) problems.push(`order is under the ${HL_MIN_NOTIONAL} dollar minimum`);
   return { entry, stop, target, size, loss: size * per, gain: target == null ? null : size * Math.abs(target - entry), notional: size * entry, problems };
 }
 

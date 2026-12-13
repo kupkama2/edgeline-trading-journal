@@ -11,7 +11,7 @@ import { z } from "zod";
 import { fetch as undiciFetch } from "undici";
 import { priceAlerts } from "@shared/schema";
 import { alertHit, alertSide, alertText, closedText, openedText, type ToldTrade } from "@shared/telegram-text";
-import { accounts, db } from "./storage";
+import { accounts, db, onTradeTold } from "./storage";
 import { fetchAllMids } from "./hyperliquid";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
@@ -84,6 +84,7 @@ export function startAlertWatch(everyMs = 15_000): void {
 
 /** Under /api/terminal, so behind the Terminal's own guard. */
 export function registerAlertRoutes(app: Express): void {
+  onTradeTold(tellTrade);
   const mine = (req: Request) => eq(priceAlerts.userId, req.userId!);
   app.get("/api/terminal/alerts", async (req: Request, res: Response) => {
     const rows = await db.select().from(priceAlerts).where(and(mine(req), isNull(priceAlerts.firedAt)));

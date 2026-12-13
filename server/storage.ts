@@ -52,7 +52,23 @@ import postgres from "postgres";
 import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or, like } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { notify } from "./events";
-import { tellTrade } from "./telegram";
+
+/**
+ * Whoever wants to hear that a trade opened or ended (Telegram, server/telegram.ts) says so here. Storage
+ * does not import them: it is loaded by nearly everything, and a listener's own imports would come along.
+ */
+type TradeTold = (userId: number, what: "opened" | "closed", row: typeof trades.$inferSelect) => void;
+let tradeTold: TradeTold | null = null;
+export function onTradeTold(fn: TradeTold): void {
+  tradeTold = fn;
+}
+const tellTrade: TradeTold = (userId, what, row) => {
+  try {
+    tradeTold?.(userId, what, row);
+  } catch (err) {
+    console.error("[storage] trade listener failed", err);
+  }
+};
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 

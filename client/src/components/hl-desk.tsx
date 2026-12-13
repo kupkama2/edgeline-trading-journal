@@ -4,6 +4,7 @@
  * here); a send always takes two clicks, the second on a button that says exactly what goes.
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { fmtAmount } from "@shared/metrics";
 import type { TradeWithTags } from "@shared/schema";
 import { currentStop } from "@shared/stops";
 import { levelInstruments } from "@shared/terminal-levels";
@@ -17,7 +18,6 @@ const n = (s: string): number | null => {
   const v = Number(s);
   return s.trim() !== "" && Number.isFinite(v) && v > 0 ? v : null;
 };
-const money = (v: number) => `$${v.toLocaleString("en-US", { maximumFractionDigits: v >= 100 ? 0 : 2 })}`;
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";
 
@@ -200,8 +200,8 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
           {p && (
             <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono text-[12px]" data-testid="hl-preview">
               <span>{p.size}</span>
-              <span className="text-loss">−{money(p.loss)}</span>
-              <span className="text-gain">{p.gain != null ? `+${money(p.gain)} · ${(p.gain / (p.loss || 1)).toFixed(1)}R` : "no target"}</span>
+              <span className="text-loss">−{fmtAmount(p.loss)}</span>
+              <span className="text-gain">{p.gain != null ? `+${fmtAmount(p.gain)} · ${(p.gain / (p.loss || 1)).toFixed(1)}R` : "no target"}</span>
             </div>
           )}
           {p?.problems.length ? <p className="text-[12px] text-amber-500" data-testid="hl-problems">{p.problems.join(" · ")}</p> : null}
@@ -218,7 +218,7 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
             className={`w-full rounded px-3 py-1.5 text-[13px] font-semibold text-white transition-colors disabled:opacity-40 ${sure ? "bg-amber-600 hover:bg-amber-500" : "bg-primary hover:bg-primary/90"}`}
             data-testid="hl-send"
           >
-            {send.isPending ? "Sending…" : sure && p ? `Confirm: ${long ? "buy" : "sell"} ${p.size} ${coin} at ${p.entry}, risk ${money(p.loss)}` : "Send to Hyperliquid"}
+            {send.isPending ? "Sending…" : sure && p ? `Confirm: ${long ? "buy" : "sell"} ${p.size} ${coin} at ${p.entry}, risk ${fmtAmount(p.loss)}` : "Send to Hyperliquid"}
           </button>}
           <OwnitSend coin={coin} long={long} plan={plan} />
         </div>
@@ -276,7 +276,7 @@ function OwnitSend({ coin, long, plan }: { coin: string; long: boolean; plan: Hl
         className={`w-full rounded px-3 py-1.5 text-[13px] font-semibold transition-colors disabled:opacity-40 ${sure ? "bg-amber-600 text-white hover:bg-amber-500" : "bg-secondary hover:bg-secondary/70"}`}
         data-testid="ownit-go"
       >
-        {busy ? "Working on Ownit…" : sure && p ? `Confirm: ${bridge.submit ? "place" : "fill"} ${long ? "long" : "short"} ${p.size} ${coin} on Ownit, risk ${money(p.loss)}` : bridge.submit ? "Send to Ownit" : "Fill on Ownit"}
+        {busy ? "Working on Ownit…" : sure && p ? `Confirm: ${bridge.submit ? "place" : "fill"} ${long ? "long" : "short"} ${p.size} ${coin} on Ownit, risk ${fmtAmount(p.loss)}` : bridge.submit ? "Send to Ownit" : "Fill on Ownit"}
       </button>
     </div>
   );
