@@ -81,7 +81,7 @@ export function useTerminalBook(account: string | null) {
   return useQuery<Book>({
     queryKey: [`/api/terminal/book?account=${encodeURIComponent(account ?? "")}`],
     enabled: !!account,
-    refetchInterval: 5_000,
+    refetchInterval: 15_000,
   });
 }
 
@@ -141,7 +141,7 @@ const afterWrite = () => {
 /** The terminal's own trades, paper ones included: the journal's list leaves those out. */
 export function useTerminalTrades(enabled = true) {
   // Only what is on or waiting: the desk shows nothing else, and the closed ones would be sent again every few seconds.
-  return useQuery<TradeWithTags[]>({ queryKey: ["/api/terminal/trades"], queryFn: async () => (await apiRequest("GET", "/api/terminal/trades?open=1")).json(), enabled, refetchInterval: 5_000 });
+  return useQuery<TradeWithTags[]>({ queryKey: ["/api/terminal/trades"], queryFn: async () => (await apiRequest("GET", "/api/terminal/trades?open=1")).json(), enabled, refetchInterval: 15_000 });
 }
 
 export function useAdoptPosition() {
@@ -260,7 +260,7 @@ export interface TerminalLogRow {
 }
 
 export function useTerminalLog(enabled: boolean) {
-  return useQuery<TerminalLogRow[]>({ queryKey: ["/api/terminal/log"], enabled, refetchInterval: 5_000 });
+  return useQuery<TerminalLogRow[]>({ queryKey: ["/api/terminal/log"], enabled, refetchInterval: 15_000 });
 }
 
 /*

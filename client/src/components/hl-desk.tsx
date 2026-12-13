@@ -75,14 +75,20 @@ export const HlDesk = forwardRef<
   const acct = status.data?.accounts[0] ?? null;
   const journal = useAllTrades().data;
   const names = useMemo(() => levelInstruments("hyperliquid", coin), [coin]);
-  // This market's trades on this account that wait or run, newest first.
-  const mine = useMemo(
-    () => (journal ?? []).filter((t) => acct && t.account === acct.name && (t.status === "pending" || t.status === "open") && names.includes(t.symbol.toUpperCase())).sort((a, b) => b.entryTime.localeCompare(a.entryTime)),
-    [journal, acct, names],
-  );
+  // This market's trades on this account that wait or run, the entry nearest the price first.
+  const mine = useMemo(() => {
+    const all = (journal ?? []).filter((t) => acct && t.account === acct.name && (t.status === "pending" || t.status === "open") && names.includes(t.symbol.toUpperCase()));
+    return last != null ? all.sort((a, b) => Math.abs(a.entryPrice - last) - Math.abs(b.entryPrice - last)) : all.sort((a, b) => b.entryTime.localeCompare(a.entryTime));
+  }, [journal, acct, names, last]);
   const [picked, setPicked] = useState<number | null>(null);
   const live = mine.find((t) => t.id === picked) ?? null;
-  useEffect(() => setPicked(null), [coin]);
+  // A trade under the mouse in the list: drawn on the chart in place of the picked one, without a click.
+  const [hovered, setHovered] = useState<number | null>(null);
+  const shown = mine.find((t) => t.id === hovered) ?? live;
+  useEffect(() => {
+    setPicked(null);
+    setHovered(null);
+  }, [coin]);
 
   const [long, setLong] = useState(true);
   const [entry, setEntry] = useState("");
@@ -267,13 +273,13 @@ export const HlDesk = forwardRef<
 
   /* The chart's lines: the selected trade's when one is picked, else the ticket's. */
   const lines = useMemo<Level[]>(() => {
-    if (live) {
-      const paused = !!(live as any).pausedAt;
-      const waiting = live.status === "pending";
-      const out: Level[] = [{ price: live.entryPrice, label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined }];
-      const s = currentStop(live);
+    if (shown) {
+      const paused = !!(shown as any).pausedAt;
+      const waiting = shown.status === "pending";
+      const out: Level[] = [{ price: shown.entryPrice, label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined }];
+      const s = currentStop(shown);
       if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop" });
-      if (live.initialTarget != null) out.push({ price: live.initialTarget, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget" });
+      if (shown.initialTarget != null) out.push({ price: shown.initialTarget, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget" });
       return out;
     }
     const out: Level[] = [];
@@ -285,18 +291,18 @@ export const HlDesk = forwardRef<
     if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: true, field: "initialStop" });
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
-  }, [live, entry, stop, target, long, open]);
+  }, [shown, entry, stop, target, long, open]);
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
   const box = useMemo<PlanBox | null>(() => {
-    if (live) {
-      const s = currentStop(live);
-      return s != null ? { side: live.direction === "long" ? "long" : "short", entry: live.entryPrice, stop: s, target: live.initialTarget ?? null } : null;
+    if (shown) {
+      const s = currentStop(shown);
+      return s != null ? { side: shown.direction === "long" ? "long" : "short", entry: shown.entryPrice, stop: s, target: shown.initialTarget ?? null } : null;
     }
     const e = n(entry);
     const s = n(stop);
     if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
     return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
-  }, [live, entry, stop, target, long, open]);
+  }, [shown, entry, stop, target, long, open]);
   const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -343,6 +349,8 @@ export const HlDesk = forwardRef<
               key={t.id}
               type="button"
               onClick={() => setPicked(picked === t.id ? null : t.id)}
+              onMouseEnter={() => setHovered(t.id)}
+              onMouseLeave={() => setHovered((h) => (h === t.id ? null : h))}
               className={`grid w-full grid-cols-[3px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""}`}
               data-testid={`hl-trade-${t.id}`}
             >
