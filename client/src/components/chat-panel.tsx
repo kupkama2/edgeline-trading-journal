@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readChartScreen, useHasChartScreen } from "@/lib/chart-screen";
-import { ArrowUp, Check, ChevronDown, ImagePlus, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, DollarSign, ImagePlus, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PriceChart } from "@/components/screener/drawer";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { queryClient } from "@/lib/queryClient";
 import { saveAiSetup } from "@/lib/ai-setup";
+import { setUpTrade } from "@/lib/trade-setup";
+import { useLocation } from "wouter";
 import { addChatDrawings } from "@/lib/chat-drawings";
-import { chartOf, streamChat, useChatCandles, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
+import { chartOf, streamChat, useChatCandles, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatSetup, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
 
 const MODEL_KEY = "edgeline.chat.model";
 const CHART_KEY = "edgeline.chat.with-chart";
@@ -115,11 +117,43 @@ function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) =>
       {b.tools.length > 0 && <ToolChips tools={b.tools.map((name) => ({ name, done: true, ok: true }))} />}
       {b.charts?.map((c, i) => <ChartCard key={i} c={c} />)}
       <Markdown text={b.text} />
+      {b.setups?.map((s, i) => <SetUpRow key={i} s={s} />)}
       {b.usage && (
         <p className="text-[11px] text-muted-foreground" title="Tokens read (of which served from the cache) and written, across every step of this answer">
           {modelLabel(b.model)} · {k(b.usage.input + b.usage.cached)} read{b.usage.cached ? ` (${k(b.usage.cached)} cached)` : ""} · {k(b.usage.output)} written
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * One line per setup an answer ended with: the market, the side, and a dollar button for his version (when the chat
+ * read it off a picture) and for the chat's. A click opens the Terminal's order ticket filled in; nothing is sent.
+ */
+function SetUpRow({ s }: { s: ChatSetup }) {
+  const [, navigate] = useLocation();
+  const go = (v: { entry: number; stop: number; target: number | null }) => {
+    if (!setUpTrade({ coin: s.coin, side: s.side, ...v, from: "chat" })) return;
+    if (!window.location.pathname.startsWith("/terminal")) navigate("/terminal");
+  };
+  const btn = "inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 font-sans text-[11px] font-medium text-white hover:bg-primary/90";
+  return (
+    <div className="flex items-center gap-2 font-mono text-[12px]" data-testid="chat-set-up">
+      <span className={`h-4 w-[3px] rounded-sm ${s.side === "long" ? "bg-gain" : "bg-loss"}`} />
+      <span>
+        {s.coin.toUpperCase()} {s.side}
+      </span>
+      {s.mine && (
+        <button type="button" className={btn} onClick={() => go(s.mine!)} title={`Set up your trade as drawn: entry ${s.mine.entry}, stop ${s.mine.stop}${s.mine.target != null ? `, target ${s.mine.target}` : ""}`} data-testid="chat-set-up-mine">
+          <DollarSign className="h-3 w-3" />
+          mine
+        </button>
+      )}
+      <button type="button" className={btn} onClick={() => go(s.ai)} title={`Set up the AI's version: entry ${s.ai.entry}, stop ${s.ai.stop}${s.ai.target != null ? `, target ${s.ai.target}` : ""}`} data-testid="chat-set-up-ai">
+        <DollarSign className="h-3 w-3" />
+        AI
+      </button>
     </div>
   );
 }
@@ -201,6 +235,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     const used: string[] = [];
     const drawn: ChatChart[] = [];
     const toDraw: unknown[] = [];
+    const setups: ChatSetup[] = [];
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
     try {
@@ -213,7 +248,10 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
         else if (e.t === "tool") {
           used.push(e.name);
           // The chat's own version of a setup it rated: drawn next to the trader's on the Terminal chart.
-          if (e.name === "suggest_setup") saveAiSetup(e.input);
+          if (e.name === "suggest_setup") {
+            const made = saveAiSetup(e.input);
+            if (made) setups.push({ coin: made.coin, side: made.side, ai: { entry: made.entry, stop: made.stop, target: made.targets[0] ?? null }, mine: made.mine });
+          }
           // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
           if (e.name === "draw_on_chart") toDraw.push(e.input);
           const chart = chartOf(e.name, e.input);
@@ -232,7 +270,7 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           });
         }
         else if (e.t === "error") failed = e.message;
-        else if (e.t === "done") finished = { role: "assistant", text: answer.trim() + (e.note ? `\n\n_${e.note}_` : ""), tools: used, charts: drawn, at: new Date().toISOString(), model: e.model, usage: e.usage };
+        else if (e.t === "done") finished = { role: "assistant", text: answer.trim() + (e.note ? `\n\n_${e.note}_` : ""), tools: used, charts: drawn, setups, at: new Date().toISOString(), model: e.model, usage: e.usage };
       }, ctl.signal);
     } catch (err: any) {
       if (!ctl.signal.aborted) failed = String(err?.message ?? err);

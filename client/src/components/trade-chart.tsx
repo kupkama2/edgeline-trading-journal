@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
-import { AiSetupShade } from "@/components/ai-setup-shade";
+import { AiSetupShade, TICKET_LOOK } from "@/components/ai-setup-shade";
 import type { AiSetup } from "@/lib/ai-setup";
 import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
@@ -36,7 +36,7 @@ import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/com
 import { eventsInBar, levelsAt, replayEvents, type ReplayEvent } from "@shared/replay";
 import { parseTerminalRef } from "@shared/terminal";
 import { Pause, Play, SkipForward, StepForward, X } from "lucide-react";
-import { DrawingBar, drawingExtras, useChartDrawings } from "@/components/chart-drawings";
+import { DrawingBar, drawingExtras, useChartDrawings, type DrawnPosition } from "@/components/chart-drawings";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
@@ -1227,6 +1227,8 @@ export function Candles({
   structure,
   profile,
   aiSetup,
+  planBox,
+  onSetUp,
   coachDrawings,
   position,
   onPick,
@@ -1297,6 +1299,10 @@ export function Candles({
   profile?: boolean;
   /** The chat's version of the setup: a box beside the trader's drawn position, and the levels it named. */
   aiSetup?: AiSetup | null;
+  /** The order ticket's trade (or the trade picked to manage), drawn as a position box just past the last candle. */
+  planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null } | null;
+  /** The dollar button on a selected long or short: hand the drawn trade to the order ticket. */
+  onSetUp?: (p: DrawnPosition) => void;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
   coachDrawings?: ChartDrawing[];
   /** A trade as a box: entry to target and entry to stop, over the time it ran. Its prices are kept in view. */
@@ -1898,6 +1904,28 @@ export function Candles({
       for (const l of lines) a.series.removePriceLine(l);
     };
   }, [aiSetup, epoch, drawings]);
+
+  /* The ticket's trade as a box: the same primitive in the position tool's colours, standing past the last candle. */
+  const planShade = useRef<AiSetupShade | null>(null);
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const shade = new AiSetupShade(TICKET_LOOK);
+    a.series.attachPrimitive(shade as any);
+    planShade.current = shade;
+    return () => {
+      planShade.current = null;
+      try {
+        a.series.detachPrimitive(shade as any);
+      } catch {
+        /* the chart went first */
+      }
+    };
+  }, [epoch]);
+  const planSig = planBox ? `${planBox.side}|${planBox.entry}|${planBox.stop}|${planBox.target}` : "";
+  useEffect(() => {
+    planShade.current?.set(planBox ? { side: planBox.side, entry: planBox.entry, stop: planBox.stop, targets: planBox.target != null ? [planBox.target] : [] } : null, () => null, () => bars().length - 1);
+  }, [planSig, epoch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /*
    * The visible range's volume profile, worked out again whenever the view
@@ -3200,7 +3228,7 @@ export function Candles({
   if (!drawingsKey || !drawingsBar) return body;
   return (
     <div className="relative flex">
-      <DrawingBar dm={drawings} />
+      <DrawingBar dm={drawings} onSetUp={onSetUp} />
       {body}
     </div>
   );

@@ -13,6 +13,9 @@ import { useAllTrades } from "@/lib/data";
 import { useHlAct, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
 import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
+import type { TradeSetup } from "@/lib/trade-setup";
+import { scopedKey } from "@/lib/scoped-storage";
+import { X } from "lucide-react";
 
 const n = (s: string): number | null => {
   const v = Number(s);
@@ -20,6 +23,25 @@ const n = (s: string): number | null => {
 };
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";
+const OWNIT_RISK_KEY = "edgeline.terminal.ownit-risk.v1";
+const TICK_KEY = "edgeline.terminal.ticket-venues.v1";
+const LOG_KEY = "edgeline.terminal.send-log.v1";
+/** One press of Send: the trade, and what each ticked venue answered. */
+interface SendLog {
+  at: string;
+  coin: string;
+  long: boolean;
+  entry: number;
+  results: { venue: "HL" | "Ownit"; ok: boolean; text: string }[];
+}
+const readLog = (): SendLog[] => {
+  try {
+    const v = JSON.parse(localStorage.getItem(scopedKey(LOG_KEY)) ?? "[]");
+    return Array.isArray(v) ? v.filter((e) => e && typeof e.at === "string" && Array.isArray(e.results)) : [];
+  } catch {
+    return [];
+  }
+};
 
 export interface HlDeskHandle {
   /** A line dragged on the chart. */
@@ -34,7 +56,20 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
   </label>
 );
 
-export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | null; onLines: (l: Level[]) => void }>(function HlDesk({ coin, last, onLines }, ref) {
+export type PlanBox = { side: "long" | "short"; entry: number; stop: number; target: number | null };
+
+export const HlDesk = forwardRef<
+  HlDeskHandle,
+  {
+    coin: string;
+    last: number | null;
+    onLines: (l: Level[]) => void;
+    /** A trade handed over to be set up (a drawn long or short, the AI's version, one read off a pasted chart); n tells two hand-overs apart. */
+    setup: (TradeSetup & { n: number }) | null;
+    /** The trade to draw as a position box on the chart: the ticket's, or the one picked to manage. */
+    onBox: (b: PlanBox | null) => void;
+  }
+>(function HlDesk({ coin, last, onLines, setup, onBox }, ref) {
   const { toast } = useToast();
   const status = useHlStatus();
   const acct = status.data?.accounts[0] ?? null;
@@ -55,20 +90,30 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
   const [target, setTarget] = useState("");
   const [risk, setRisk] = useState(() => localStorage.getItem(RISK_KEY) ?? "100");
   const [sure, setSure] = useState(false);
+  // The ticket is out of sight until a trade is handed to it ("set it up"): it opens filled in, the risk left to choose.
+  const [open, setOpen] = useState(false);
+  // What a drawn position handed over: while the ticket still holds exactly that, the drawing is the box on the chart.
+  const drawn = useRef<string | null>(null);
   useEffect(() => {
     setEntry("");
     setStop("");
     setTarget("");
+    setOpen(false);
+    drawn.current = null;
   }, [coin]);
-  // The entry starts where the market is, once per market: a line to drag, not a blank to fill.
-  const seeded = useRef<string | null>(null);
   useEffect(() => {
-    if (last == null || seeded.current === coin) return;
-    seeded.current = coin;
-    setEntry(String(last));
-  }, [coin, last]);
+    if (!setup) return;
+    const v = (x: number) => String(Number(x.toPrecision(7)));
+    setLong(setup.side === "long");
+    setEntry(v(setup.entry));
+    setStop(v(setup.stop));
+    setTarget(setup.target != null ? v(setup.target) : "");
+    drawn.current = setup.from === "drawn" ? `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` : null;
+    setPicked(null);
+    setOpen(true);
+  }, [setup?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
-  useEffect(() => setSure(false), [long, entry, stop, target, risk, coin, picked]);
+  
   // The side follows the stop: under the entry is a long.
   useEffect(() => {
     const e = n(entry);
@@ -88,6 +133,99 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
   const act = useHlAct();
   const busy = send.isPending || act.isPending;
 
+  /* The same trade for Ownit at its own risk, through the add-on (Ownit has no API). */
+  const bridge = useOwnitBridge();
+  const [owRisk, setOwRisk] = useState(() => localStorage.getItem(OWNIT_RISK_KEY) ?? "700");
+  const owPlan = useMemo(() => (plan && n(owRisk) != null ? { ...plan, risk: n(owRisk)! } : null), [plan, owRisk]);
+  const owPreview = useHlPreview(owPlan);
+  const po = owPlan ? owPreview.data ?? null : null;
+  const [tick, setTick] = useState<{ hl: boolean; ownit: boolean }>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(TICK_KEY) ?? "{}");
+      return { hl: v.hl !== false, ownit: v.ownit !== false };
+    } catch {
+      return { hl: true, ownit: true };
+    }
+  });
+  const setTicked = (k: "hl" | "ownit", on: boolean) =>
+    setTick((t) => {
+      const next = { ...t, [k]: on };
+      localStorage.setItem(TICK_KEY, JSON.stringify(next));
+      return next;
+    });
+  const venues = [
+    {
+      id: "hl" as const,
+      name: "Hyperliquid",
+      can: !!acct?.canTrade,
+      why: acct?.canTrade ? "" : "No trading key saved for this account yet (the form below)",
+      on: tick.hl && !!acct?.canTrade,
+      tick: (on: boolean) => setTicked("hl", on),
+      risk,
+      setRisk: (v: string) => {
+        setRisk(v);
+        localStorage.setItem(RISK_KEY, v);
+      },
+      p,
+      wrong: p?.problems ?? [],
+      note: "",
+    },
+    {
+      id: "ownit" as const,
+      name: "Ownit",
+      can: !!bridge,
+      why: bridge ? (bridge.submit ? "The add-on fills Ownit's form and presses its button" : "The add-on fills Ownit's form; you press its button") : "Ownit has no API: it is filled by the Trade Ticket add-on, which is not on this page. The size is here to type in.",
+      on: tick.ownit && !!bridge,
+      tick: (on: boolean) => setTicked("ownit", on),
+      risk: owRisk,
+      setRisk: (v: string) => {
+        setOwRisk(v);
+        localStorage.setItem(OWNIT_RISK_KEY, v);
+      },
+      p: po,
+      // Hyperliquid's own cap is not Ownit's; Ownit's form needs a target.
+      wrong: [...(po?.problems ?? []).filter((x) => !/cap/.test(x)), ...(po && po.target == null ? ["Ownit needs a target"] : [])],
+      note: bridge && !bridge.submit ? "form only" : "",
+    },
+  ];
+  // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
+  useEffect(() => setSure(false), [long, entry, stop, target, risk, owRisk, tick, coin, picked, !!bridge]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Where the click will send it: ticked, reachable and sized. */
+  const going = venues.filter((v) => v.on && v.p);
+  const problems = Array.from(new Set(venues.filter((v) => v.on).flatMap((v) => v.wrong)));
+  const [sending, setSending] = useState(false);
+  const [log, setLog] = useState<SendLog[]>(readLog);
+  /** One venue after the other, each answer written down whether it worked or not; one failing does not stop the next. */
+  const sendAll = async () => {
+    if (!plan || sending) return;
+    const todo = going.map((v) => ({ id: v.id, name: v.name, p: v.p! }));
+    setSending(true);
+    const results: SendLog["results"] = [];
+    for (const v of todo) {
+      try {
+        if (v.id === "hl") {
+          const out: any = await send.mutateAsync({ ...plan, entry: v.p.entry, stop: v.p.stop, target: v.p.target });
+          // What the venue said about the entry: resting, or filled at once when the price was already there.
+          const said0 = Array.isArray(out?.statuses) && typeof out.statuses[0] === "string" ? out.statuses[0] : "sent";
+          results.push({ venue: "HL", ok: true, text: `${said0} ${v.p.size} at ${v.p.entry}` });
+        } else {
+          const res = await sendOwnitTicket({ symbol: coin, isLong: long, entry: String(v.p.entry), tp: String(v.p.target), sl: String(v.p.stop), size: String(v.p.size) });
+          results.push({ venue: "Ownit", ok: res.ok, text: res.ok ? (res.submitted ? `placed ${v.p.size}` : `form filled, ${v.p.size}: press its button`) : res.text });
+        }
+      } catch (err) {
+        results.push({ venue: v.id === "hl" ? "HL" : "Ownit", ok: false, text: said(err) });
+      }
+    }
+    setSending(false);
+    const entryAt = todo[0]?.p.entry ?? n(entry) ?? 0;
+    const row: SendLog = { at: new Date().toISOString(), coin, long, entry: entryAt, results };
+    const next = [row, ...readLog()].slice(0, 50);
+    localStorage.setItem(scopedKey(LOG_KEY), JSON.stringify(next));
+    setLog(next);
+    const failed = results.filter((r) => !r.ok);
+    toast({ title: failed.length ? `Not done: ${failed.map((r) => r.venue).join(", ")}` : `Sent: ${results.map((r) => r.venue).join(", ")}`, description: results.map((r) => `${r.venue}: ${r.text}`).join(" · "), variant: failed.length ? "destructive" : undefined });
+  };
+
   const run = (what: string, job: Promise<unknown>) =>
     job.then(() => toast({ title: what })).catch((err) => toast({ title: `Not done: ${what.toLowerCase()}`, description: said(err), variant: "destructive" }));
 
@@ -103,6 +241,7 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
       return out;
     }
     const out: Level[] = [];
+    if (!open) return out;
     const e = n(entry);
     const s = n(stop);
     const t = n(target);
@@ -110,7 +249,21 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
     if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: true, field: "initialStop" });
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
-  }, [live, entry, stop, target, long]);
+  }, [live, entry, stop, target, long, open]);
+  /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
+  const box = useMemo<PlanBox | null>(() => {
+    if (live) {
+      const s = currentStop(live);
+      return s != null ? { side: live.direction === "long" ? "long" : "short", entry: live.entryPrice, stop: s, target: live.initialTarget ?? null } : null;
+    }
+    const e = n(entry);
+    const s = n(stop);
+    if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
+    return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
+  }, [live, entry, stop, target, long, open]);
+  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}` : "";
+  useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}`).join(",");
   useEffect(() => onLines(lines), [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -169,12 +322,15 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
 
       {live ? (
         <Manage t={live} drag={drag} clearDrag={() => setDrag(null)} busy={busy} onAct={(v, what) => run(what, act.mutateAsync(v as any))} onNew={() => setPicked(null)} />
-      ) : (
+      ) : !open ? null : (
         <div className="space-y-2 bg-card p-3" data-testid="hl-ticket">
           <div className="flex items-center gap-2 text-[12px]">
             <span className="font-medium">{coin}</span>
-            <span className="text-muted-foreground">Hyperliquid · {acct.name}</span>
-            <span className={`ml-auto font-mono font-semibold ${long ? "text-gain" : "text-loss"}`}>{long ? "long" : "short"}</span>
+            <span className={`font-mono font-semibold ${long ? "text-gain" : "text-loss"}`}>{long ? "long" : "short"}</span>
+            {p?.gain != null && p.loss > 0 && <span className="font-mono text-muted-foreground" data-testid="hl-rr">{(p.gain / p.loss).toFixed(1)}R</span>}
+            <button type="button" onClick={() => setOpen(false)} className="ml-auto text-muted-foreground hover:text-foreground" title="Put the ticket away" aria-label="Close the ticket" data-testid="hl-ticket-close">
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
           <Row label="Entry">
             <input value={entry} onChange={(e) => setEntry(e.target.value)} inputMode="decimal" placeholder={last != null ? String(last) : ""} className={field} data-testid="hl-entry" />
@@ -185,102 +341,58 @@ export const HlDesk = forwardRef<HlDeskHandle, { coin: string; last: number | nu
           <Row label="Target">
             <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={field} data-testid="hl-target" />
           </Row>
-          <Row label="Risk $">
-            <input
-              value={risk}
-              onChange={(e) => {
-                setRisk(e.target.value);
-                localStorage.setItem(RISK_KEY, e.target.value);
-              }}
-              inputMode="decimal"
-              className={field}
-              data-testid="hl-risk"
-            />
-          </Row>
-          {p && (
-            <div className="grid grid-cols-3 gap-2 pt-1 text-center font-mono text-[12px]" data-testid="hl-preview">
-              <span>{p.size}</span>
-              <span className="text-loss">−{fmtAmount(p.loss)}</span>
-              <span className="text-gain">{p.gain != null ? `+${fmtAmount(p.gain)} · ${(p.gain / (p.loss || 1)).toFixed(1)}R` : "no target"}</span>
-            </div>
-          )}
-          {p?.problems.length ? <p className="text-[12px] text-amber-500" data-testid="hl-problems">{p.problems.join(" · ")}</p> : null}
+          {/* One trade, a risk for each venue: tick where it goes. */}
+          <div className="space-y-1.5 border-t border-border/40 pt-2" data-testid="ticket-venues">
+            {venues.map((v) => (
+              <div key={v.id} className="grid grid-cols-[minmax(0,1fr)_84px_72px] items-center gap-2 text-[12px]" title={v.why} data-testid={`venue-${v.id}`}>
+                <label className={`flex items-center gap-2 ${v.can ? "" : "text-muted-foreground"}`}>
+                  <input type="checkbox" checked={v.on} disabled={!v.can} onChange={(e) => v.tick(e.target.checked)} className="h-3.5 w-3.5 accent-[hsl(var(--primary))]" data-testid={`venue-${v.id}-on`} />
+                  {v.name}
+                </label>
+                <input value={v.risk} onChange={(e) => v.setRisk(e.target.value)} inputMode="decimal" aria-label={`${v.name} risk in dollars`} className={field} data-testid={`venue-${v.id}-risk`} />
+                <span className="truncate text-right font-mono text-muted-foreground" data-testid={`venue-${v.id}-size`}>{v.p ? v.p.size : ""}</span>
+              </div>
+            ))}
+          </div>
+          {problems.length > 0 && <p className="text-[12px] text-amber-500" data-testid="hl-problems">{problems.join(" · ")}</p>}
           {preview.isError && plan && <p className="text-[12px] text-amber-500">{said(preview.error)}</p>}
-          {acct.canTrade && <button
+          <button
             type="button"
-            disabled={!p || p.problems.length > 0 || busy || preview.isFetching}
+            disabled={going.length === 0 || problems.length > 0 || busy || sending || preview.isFetching || owPreview.isFetching}
             onClick={() => {
-              if (!plan || !p) return;
               if (!sure) return setSure(true);
               setSure(false);
-              void run("Order resting on Hyperliquid", send.mutateAsync({ ...plan, entry: p.entry, stop: p.stop, target: p.target }));
+              void sendAll();
             }}
             className={`w-full rounded px-3 py-1.5 text-[13px] font-semibold text-white transition-colors disabled:opacity-40 ${sure ? "bg-amber-600 hover:bg-amber-500" : "bg-primary hover:bg-primary/90"}`}
             data-testid="hl-send"
           >
-            {send.isPending ? "Sending…" : sure && p ? `Confirm: ${long ? "buy" : "sell"} ${p.size} ${coin} at ${p.entry}, risk ${fmtAmount(p.loss)}` : "Send to Hyperliquid"}
-          </button>}
-          <OwnitSend coin={coin} long={long} plan={plan} />
+            {sending ? "Sending…" : sure ? `Confirm: ${long ? "long" : "short"} ${coin} at ${going[0]?.p?.entry ?? entry} · ${going.map((v) => `${v.name} ${v.p!.size}, ${fmtAmount(v.p!.loss)}${v.note ? ` (${v.note})` : ""}`).join(" · ")}` : "Send"}
+          </button>
         </div>
       )}
-      {!acct.canTrade && <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />}
+      {log.length > 0 && (
+        <div className="bg-card py-1" data-testid="send-log">
+          {log.slice(0, 5).map((e) => (
+            <div key={e.at} className="flex items-baseline gap-2 px-3 py-0.5 font-mono text-[11px]" title={e.results.map((r) => `${r.venue}: ${r.text}`).join("\n")} data-testid="send-log-row">
+              <span className="whitespace-nowrap text-muted-foreground">{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+              <span className={`whitespace-nowrap ${e.long ? "text-gain" : "text-loss"}`}>{e.coin.replace(/^.*:/, "")} {e.long ? "long" : "short"}</span>
+              <span>{e.entry}</span>
+              <span className="ml-auto flex min-w-0 gap-2">
+                {e.results.map((r) => (
+                  <span key={r.venue} className={`truncate ${r.ok ? "text-gain" : "text-loss"}`}>
+                    {r.venue} {r.ok ? "✓" : `✗ ${r.text}`}
+                  </span>
+                ))}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {!acct.canTrade && open && !live && <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />}
     </div>
   );
 });
-
-const OWNIT_RISK_KEY = "edgeline.terminal.ownit-risk.v1";
-/**
- * The same plan to Ownit, at its own risk, through the add-on. Shown only where the add-on is on the page; the
- * second click says whether Ownit's own button will be pressed too (the add-on's setting) or the form only filled.
- */
-function OwnitSend({ coin, long, plan }: { coin: string; long: boolean; plan: HlPlanIn | null }) {
-  const { toast } = useToast();
-  const bridge = useOwnitBridge();
-  const [risk, setRisk] = useState(() => localStorage.getItem(OWNIT_RISK_KEY) ?? "700");
-  const r = n(risk);
-  const mine = useMemo(() => (plan && r != null ? { ...plan, risk: r } : null), [plan, r]);
-  const preview = useHlPreview(bridge ? mine : null);
-  const p = mine ? preview.data ?? null : null;
-  const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setSure(false), [mine]);
-  if (!bridge) return null;
-  const blocked = !p || p.problems.filter((x) => !/cap/.test(x)).length > 0 || p.target == null;
-  return (
-    <div className="space-y-2 border-t border-border/40 pt-2" data-testid="ownit-send">
-      <Row label="Ownit $">
-        <input
-          value={risk}
-          onChange={(e) => {
-            setRisk(e.target.value);
-            localStorage.setItem(OWNIT_RISK_KEY, e.target.value);
-          }}
-          inputMode="decimal"
-          className={field}
-          data-testid="ownit-risk"
-        />
-      </Row>
-      {p && p.target == null && <p className="text-[12px] text-amber-500">Ownit needs a target.</p>}
-      <button
-        type="button"
-        disabled={blocked || busy || preview.isFetching}
-        onClick={() => {
-          if (!p || p.target == null) return;
-          if (!sure) return setSure(true);
-          setSure(false);
-          setBusy(true);
-          void sendOwnitTicket({ symbol: coin, isLong: long, entry: String(p.entry), tp: String(p.target), sl: String(p.stop), size: String(p.size) })
-            .then((res) => toast({ title: res.ok ? (res.submitted ? "Ownit: order placed" : "Ownit: form filled") : "Ownit: not done", description: res.text, variant: res.ok ? undefined : "destructive" }))
-            .finally(() => setBusy(false));
-        }}
-        className={`w-full rounded px-3 py-1.5 text-[13px] font-semibold transition-colors disabled:opacity-40 ${sure ? "bg-amber-600 text-white hover:bg-amber-500" : "bg-secondary hover:bg-secondary/70"}`}
-        data-testid="ownit-go"
-      >
-        {busy ? "Working on Ownit…" : sure && p ? `Confirm: ${bridge.submit ? "place" : "fill"} ${long ? "long" : "short"} ${p.size} ${coin} on Ownit, risk ${fmtAmount(p.loss)}` : bridge.submit ? "Send to Ownit" : "Fill on Ownit"}
-      </button>
-    </div>
-  );
-}
 
 /** One waiting or running trade: its prices to move, and for a waiting one pause, put back and cancel. */
 function Manage({
@@ -331,8 +443,8 @@ function Manage({
         <span className={`font-mono font-semibold ${t.direction === "long" ? "text-gain" : "text-loss"}`}>{t.direction}</span>
         <span className="font-medium">{t.symbol}</span>
         <span className="text-muted-foreground">{paused ? "paused" : waiting ? "resting" : "on"}</span>
-        <button type="button" onClick={onNew} className="ml-auto text-sky-400 hover:underline" data-testid="hl-new">
-          new order
+        <button type="button" onClick={onNew} className="ml-auto text-muted-foreground hover:text-foreground" title="Close" aria-label="Close" data-testid="hl-new">
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
       {kinds.map((k) => {

@@ -17,7 +17,9 @@ import { CrosshairMode, LineStyle, type IChartApi, type ISeriesApi } from "light
 // journal's other trade charts, which share this file, never download it.
 import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
 type DrawingLib = typeof import("lightweight-charts-drawing");
-import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Star, Trash2, TrendingUp } from "lucide-react";
+import { positionOf } from "@shared/setup-facts";
+import { POS_BLUE, POS_GREY, swapOldPositionColours } from "@/lib/position-colours";
+import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, DollarSign, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Star, Trash2, TrendingUp } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 import { DRAWINGS_EVENT } from "@/lib/chat-drawings";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
@@ -110,15 +112,13 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
       return { ...base, color: "#2962FF", width: 2, lineStyle: "dotted", vwapSource: "hlc3", fillBackground: false, vwapUpper: off, vwapLower: off, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, visible: false })) };
     }
     if (kind === "long-position" || kind === "short-position") {
-      // His position tool on TradingView: zones by which way price goes, as his candles: up grey, down blue,
-      // at transparency 80; grey line, white text. A long's target is up (grey), a short's is down (blue).
+      // His position tool: two zones at transparency 80, grey line, white text. A long's target is blue and its
+      // stop grey; a short's the other way round (swapped on 13 Dec at his word: "what I'm used to").
       // No price-axis tags: the library paints those green and red whatever the zones are; the tool's own
       // labels still give the prices.
       const base = factoryStyleFor(kind);
-      const grey = "#636363";
-      const blue = "#0C3299";
       const long = kind === "long-position";
-      return { ...base, color: "#787B86", textColor: "#ffffff", targetColor: long ? grey : blue, stopColor: long ? blue : grey, targetTransparency: 80, stopTransparency: 80, showPriceLabels: false };
+      return { ...base, color: "#787B86", textColor: "#ffffff", targetColor: long ? POS_BLUE : POS_GREY, stopColor: long ? POS_GREY : POS_BLUE, targetTransparency: 80, stopTransparency: 80, showPriceLabels: false };
     }
     if (kind === "rectangle") {
       // A grey box, see-through, no outline, with a dotted middle line.
@@ -312,7 +312,7 @@ export function useChartDrawings(
       try {
         // Drawings kept before markets shared one key are under the symbol as it was written.
         const saved = localStorage.getItem(storeKey(symbol)) ?? localStorage.getItem(rawKey(symbol));
-        if (saved) m.importJSON(saved);
+        if (saved) m.importJSON(swapOldPositionColours(saved));
       } catch {
         /* A broken entry is dropped rather than blocking the chart. */
       }
@@ -349,7 +349,7 @@ export function useChartDrawings(
         try {
           m.clear();
           canon.clear();
-          m.importJSON(to);
+          m.importJSON(swapOldPositionColours(to));
         } finally {
           quiet = false;
         }
@@ -373,7 +373,7 @@ export function useChartDrawings(
         try {
           m.clear();
           canon.clear();
-          m.importJSON(prev);
+          m.importJSON(swapOldPositionColours(prev));
         } finally {
           quiet = false;
         }
@@ -462,7 +462,10 @@ export function useChartDrawings(
 }
 
 /** The tool column beside the chart. */
-export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
+/** A drawn long or short handed to the order ticket ("set it up"). */
+export type DrawnPosition = { side: "long" | "short"; entry: number; stop: number; target: number };
+
+export function DrawingBar({ dm, onSetUp }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void }) {
   const [tool, setTool] = useState<DrawingKind | null>(null);
   const [magnet, setMagnet] = useState(true);
   const [hidden, setHidden] = useState(false);
@@ -538,7 +541,7 @@ export function DrawingBar({ dm }: { dm: DrawingManager | null }) {
 
   return (
     <div className="flex w-8 flex-col items-center gap-0.5 py-1" data-testid="drawing-bar">
-      <DrawingSettings dm={dm} />
+      <DrawingSettings dm={dm} onSetUp={onSetUp} />
       <button type="button" title="Cursor" className={btn(tool == null)} onClick={() => dm?.setTool(null)} data-testid="draw-cursor">
         <MousePointer2 className="h-4 w-4" />
       </button>
@@ -595,7 +598,7 @@ const KIND_NAME: Record<string, string> = { "fib-retracement": "Fib", "trend-lin
  * The selected drawing's panel, as TradingView's: its template (his Bull and Bear fibs, "auto" by the way it was
  * drawn, and any saved), save the drawing's style as a template, and for a fib whether its far levels fade.
  */
-function DrawingSettings({ dm }: { dm: DrawingManager | null }) {
+function DrawingSettings({ dm, onSetUp }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void }) {
   const [id, setId] = useState<string | null>(null);
   const [, bump] = useState(0);
   const templates = useTemplates();
@@ -628,10 +631,23 @@ function DrawingSettings({ dm }: { dm: DrawingManager | null }) {
     if (t) ex.setStyle(d.id, { ...t.style, ...keep, edgelineTemplate: name });
   };
   const isOwn = own.some((t) => t.name === current);
+  const pos = positionOf({ kind, points: (d.points ?? []).map((p: any) => ({ time: Number(p.time), price: Number(p.price) })), style: base });
   const field = "h-6 rounded border border-border bg-background px-1 text-[11px]";
   return (
     <div className="absolute left-10 top-5 z-30 flex items-center gap-1.5 rounded-md border border-border bg-popover/95 px-2 py-1 text-[11px] shadow-md backdrop-blur" onPointerDown={(e) => e.stopPropagation()} data-testid="drawing-settings">
       <span className="font-medium">{KIND_NAME[kind] ?? kind}</span>
+      {pos && onSetUp && (
+        <button
+          type="button"
+          onClick={() => onSetUp({ side: pos.side, entry: pos.entry, stop: pos.stop, target: pos.target })}
+          className="flex h-6 w-6 items-center justify-center rounded bg-primary text-white hover:bg-primary/90"
+          title="Set it up: open the order ticket filled in with this trade"
+          aria-label="Set up this trade"
+          data-testid="drawing-set-up"
+        >
+          <DollarSign className="h-3.5 w-3.5" />
+        </button>
+      )}
       <select value={current} onChange={(e) => apply(e.target.value)} className={field} aria-label="Template" data-testid="drawing-template">
         {fib && <option value="auto">Auto (by direction)</option>}
         {!fib && current === "" && <option value="">Template…</option>}
