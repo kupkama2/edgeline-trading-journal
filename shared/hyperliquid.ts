@@ -849,15 +849,17 @@ export interface HlPendingEntry {
   kind: "limit" | "stop";
 }
 /**
- * The resting orders that would open a trade: not reduce-only, not a stop or target on a position,
- * and on a coin where nothing is held (an order beside a position adds to it or closes it, and that
- * position's trade already follows it). The stop and targets are those placed with the order.
+ * The resting orders that would open a trade: not reduce-only, not a stop or target on a position.
+ * On a coin where something is held, a bare order adds to that position or closes it, and that
+ * position's trade already follows it; one placed with its own stop or target is a trade of its own
+ * (a short planned above a running long) and is listed too. The stop and targets are those placed
+ * with the order.
  */
 export function hlPendingEntries(orders: HlOpenOrder[], held: Pick<HlPosition, "coin" | "szi">[]): HlPendingEntry[] {
   const out: HlPendingEntry[] = [];
   for (const o of orders) {
     if (o.reduceOnly || o.isPositionTpsl) continue;
-    if (held.some((p) => p.coin === o.coin && p.szi !== 0)) continue;
+    if (!o.children?.length && held.some((p) => p.coin === o.coin && p.szi !== 0)) continue;
     const type = o.orderType.toLowerCase();
     if (type.includes("take profit")) continue;
     const price = o.isTrigger ? (o.triggerPx ?? o.limitPx) : o.limitPx;
