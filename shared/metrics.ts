@@ -538,6 +538,22 @@ export function fmtMoney(v: number | null | undefined): string {
 }
 
 /**
+ * Signed dollars in a few characters, for a cell with no room for more (a calendar day on a phone):
+ * +$17k, −$1.1k, +$1.3M: six characters at most below a billion. Under a thousand it is whole dollars.
+ */
+export function fmtMoneyShort(v: number | null | undefined): string {
+  const masked = maskAmount();
+  if (masked) return masked;
+  if (v == null || !isFinite(v)) return "—";
+  const sign = v < 0 ? MINUS : v > 0 ? "+" : "";
+  const a = Math.abs(v);
+  const short = (n: number, unit: string) => `${n >= 9.95 ? Math.round(n) : Number(n.toFixed(1))}${unit}`;
+  if (a >= 999_500) return `${sign}$${short(a / 1_000_000, "M")}`;
+  if (a >= 999.5) return `${sign}$${short(a / 1000, "k")}`;
+  return `${sign}$${Math.round(a)}`;
+}
+
+/**
  * The same dollars without a sign, for figures whose direction is already in
  * the words around them — "$310 lost" must not render as "+$310 lost".
  */

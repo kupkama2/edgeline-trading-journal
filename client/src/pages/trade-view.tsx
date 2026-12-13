@@ -455,6 +455,10 @@ function Fig({
 /** More fills than this and the list starts folded; the ledger line still says what they add up to. */
 const FOLD_FILLS_OVER = 4;
 
+/** The trade on a phone: edge to edge and the screen's full height, clear of the status bar and the home indicator. */
+const PHONE_SHEET =
+  "max-sm:left-0 max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:border-0 max-sm:px-4 max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-sm:pt-[max(1.5rem,env(safe-area-inset-top))] max-sm:data-[state=open]:zoom-in-100 max-sm:data-[state=open]:slide-in-from-top-0 max-sm:data-[state=open]:slide-in-from-left-0";
+
 export default function TradeView({ under = "/" }: { under?: string }) {
   const [isNew] = useRoute("/trade/new");
   const [, params] = useRoute("/trade/:id");
@@ -594,7 +598,8 @@ export default function TradeView({ under = "/" }: { under?: string }) {
         <DialogContent
           /* Narrower while a form is open: four columns of prices at the
              reading width made every box twice the width of its number. */
-          className={`max-h-[90vh] overflow-y-auto ${isNew || editing ? "max-w-3xl" : "max-w-4xl"} ${editing ? "pb-0" : ""}`}
+          /* On a phone, the whole screen: a card a few pixels short of it only showed the page underneath at its edges. */
+          className={`max-h-[90vh] overflow-y-auto ${isNew || editing ? "max-w-3xl" : "max-w-4xl"} ${editing ? "pb-0" : ""} ${PHONE_SHEET}`}
           onInteractOutside={(e) => innerOpen && e.preventDefault()}
           /* Always declined here; the listener below owns Escape. Sharing the
              key with the primitive lost a race: closing a stacked dialog
