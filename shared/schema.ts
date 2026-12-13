@@ -440,6 +440,11 @@ export const trades = pgTable("trades", {
    */
   externalId: text("external_id"),
   /**
+   * When a waiting trade's entry order was taken off the venue on purpose (ISO): the trade stays among the
+   * waiting ones, risk and all, and one click rests the same order again. The tracker leaves it alone meanwhile.
+   */
+  pausedAt: text("paused_at"),
+  /**
    * The orders behind a trade the terminal sent — JSON, see
    * shared/terminal.ts. Only the terminal writes it, and only trades that
    * carry it are read back from the venue by it.
@@ -802,6 +807,12 @@ export const accountSettings = pgTable("account_settings", {
   kind: text("kind").notNull().default("live"), // 'live' | 'evaluation'
   /** Hyperliquid wallet address, when this account IS one. Fills sync from it. */
   wallet: text("wallet"),
+  /**
+   * The private key of a Hyperliquid API (agent) wallet the account's wallet approved, sealed like the Binance
+   * secret (server/secrets.ts). It can place and cancel orders for that wallet and cannot withdraw. Never sent
+   * to the browser: the client is told only that there is one and the address it signs as.
+   */
+  hlAgentKey: text("hl_agent_key"),
   /**
    * A Binance API key, when this account is one. Read-only by rule — the
    * server refuses to store a key that can withdraw or trade — and the secret

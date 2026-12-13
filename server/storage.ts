@@ -284,6 +284,8 @@ ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS binance_ip_locked BOOLEAN;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS track BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS relay_token TEXT;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS tracked_through TEXT;
+ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS hl_agent_key TEXT;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS paused_at TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS terminal TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS paper BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS gate TEXT;
@@ -1095,6 +1097,12 @@ export async function accountByRelayToken(token: string): Promise<AccountSetting
   if (!token) return undefined;
   const [row] = await db.select().from(accountSettings).where(eq(accountSettings.relayToken, token));
   return row;
+}
+
+/** Keep (sealed by the caller) or clear an account's Hyperliquid API wallet key. */
+export async function setHlAgentKey(id: number, sealed: string | null): Promise<void> {
+  await db.update(accountSettings).set({ hlAgentKey: sealed }).where(eq(accountSettings.id, id));
+  forgetAccountSettings();
 }
 
 /** What the relay learned about its key on arrival: which venue it is for, and whether it may trade. */
