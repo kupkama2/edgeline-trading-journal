@@ -75,7 +75,7 @@ import {
   type Candle,
 } from "@shared/binance";
 import Anthropic from "@anthropic-ai/sdk";
-import type { AccountSettings, TradeWithTags, UpdateTrade } from "@shared/schema";
+import type { AccountSettings, InsertTrade, TradeWithTags, UpdateTrade } from "@shared/schema";
 import {
   insertTradeSchema,
   updateTradeSchema,
@@ -349,6 +349,9 @@ const tradeUpdateBodySchema = z.object({
 });
 
 /** Confirmed import candidates. Stop and target stay optional — these land as pending. */
+/** Two prices or sizes that are the same number once read back from the database. */
+const sameNumber = (a: number | null | undefined, b: number | null | undefined) => a != null && b != null && Math.abs(a - b) <= Math.abs(b) * 1e-9;
+
 const importBodySchema = z.object({
   styleId: z.number().int().nullable().optional(),
   trades: z
@@ -841,28 +844,25 @@ export async function registerRoutes(
       return res.status(400).json({ message: "Invalid import", issues: parsed.error.issues });
 
     const now = new Date().toISOString();
-    const created = [];
-    for (const c of parsed.data.trades) {
-      created.push(
-        await store(req).createTrade(
-          {
-            styleId: parsed.data.styleId ?? null,
-            symbol: normalizeSymbol(c.symbol),
-            pointValue: pointValueFor(c.symbol),
-            direction: c.direction,
-            size: c.size,
-            sizeUnit: c.sizeUnit ?? "base",
-            entryPrice: c.entryPrice,
-            initialStop: c.initialStop ?? null,
-            initialTarget: c.initialTarget ?? null,
-            entryTime: c.entryTime ?? now,
-            status: "pending",
-          },
-          [],
-        ),
-      );
-    }
-    res.status(201).json({ imported: created.length, trades: created });
+    // An order already waiting in the journal (same instrument, side, entry and size) is not written again: pasting
+    // the same orders twice does not double them.
+    const waiting = (await store(req).listOnOrWaiting()).filter((t) => t.status === "pending");
+    const rows = parsed.data.trades.map((c) => ({
+      styleId: parsed.data.styleId ?? null,
+      symbol: normalizeSymbol(c.symbol),
+      pointValue: pointValueFor(c.symbol),
+      direction: c.direction,
+      size: c.size,
+      sizeUnit: c.sizeUnit ?? "base",
+      entryPrice: c.entryPrice,
+      initialStop: c.initialStop ?? null,
+      initialTarget: c.initialTarget ?? null,
+      entryTime: c.entryTime ?? now,
+      status: "pending" as const,
+    }));
+    const fresh = rows.filter((r) => !waiting.some((t) => t.symbol === r.symbol && t.direction === r.direction && sameNumber(t.entryPrice, r.entryPrice) && sameNumber(t.size, r.size) && (t.sizeUnit ?? "base") === r.sizeUnit));
+    const created = await store(req).createTrades(fresh);
+    res.status(201).json({ imported: created.length, skipped: rows.length - fresh.length, trades: created });
   });
 
   /*
@@ -886,7 +886,7 @@ export async function registerRoutes(
     const cat = await ensureCatalogue().catch(() => []);
     const existing = await store(req).listOpenTrades();
     const entryTime = body.entryTime ?? new Date().toISOString();
-    const created = [];
+    const rows: InsertTrade[] = [];
     const skipped: string[] = [];
     for (const p of body.positions) {
       const typed = p.symbol.toUpperCase().replace(/\s*PERP$/, "").trim();
@@ -904,28 +904,24 @@ export async function registerRoutes(
       // Only a book the ticker would not lead to by itself: BTC reads the
       // USDT perp by default, so a USDC position names its own.
       const isPair = /(USDC|BUSD|FDUSD)$/.test(typed);
-      created.push(
-        await store(req).createTrade(
-          {
-            styleId: body.styleId ?? null,
-            symbol,
-            pointValue: pointValueFor(typed),
-            direction: p.direction,
-            size: p.size,
-            sizeUnit: p.sizeUnit ?? "quote",
-            entryPrice: p.entryPrice,
-            initialStop: p.initialStop,
-            initialTarget: p.initialTarget ?? null,
-            entryTime,
-            status: "open",
-            account: body.account || null,
-            rationale: body.rationale || null,
-            pricePair: isPair ? formatPricePair({ venue: "binance", market: "futures", symbol: typed }) : null,
-          } as any,
-          [],
-        ),
-      );
+      rows.push({
+        styleId: body.styleId ?? null,
+        symbol,
+        pointValue: pointValueFor(typed),
+        direction: p.direction,
+        size: p.size,
+        sizeUnit: p.sizeUnit ?? "quote",
+        entryPrice: p.entryPrice,
+        initialStop: p.initialStop,
+        initialTarget: p.initialTarget ?? null,
+        entryTime,
+        status: "open",
+        account: body.account || null,
+        rationale: body.rationale || null,
+        pricePair: isPair ? formatPricePair({ venue: "binance", market: "futures", symbol: typed }) : null,
+      } as any);
     }
+    const created = await store(req).createTrades(rows);
     res.status(201).json({ imported: created.length, skipped, trades: created });
   });
 
@@ -1776,36 +1772,35 @@ export async function registerRoutes(
     if (!parsed.success)
       return res.status(400).json({ message: "Invalid import", issues: parsed.error.issues });
 
-    const created = [];
-    for (const c of parsed.data.trades) {
+    const rows = parsed.data.trades.map((c) => {
       const closed = c.exitPrice != null;
-      created.push(
-        await store(req).createTrade(
-          {
-            styleId: parsed.data.styleId ?? null,
-            symbol: normalizeSymbol(c.symbol),
-            pointValue: pointValueFor(c.symbol),
-            direction: c.direction,
-            size: c.size,
-            sizeUnit: c.sizeUnit ?? "base",
-            entryPrice: c.entryPrice,
-            initialStop: c.initialStop ?? null,
-            initialTarget: c.initialTarget ?? null,
-            entryTime: c.entryTime,
-            exitPrice: c.exitPrice ?? null,
-            exitTime: c.exitTime ?? c.entryTime,
-            // An imported row has no stop unless the broker exported one, and
-            // R is undefined without it. That is recorded honestly as an
-            // "other" exit rather than guessed at from the P&L sign.
-            status: closed ? "closed" : "open",
-            exitReason: closed ? "other" : null,
-            notes: c.notes ?? null,
-          },
-          [],
-        ),
-      );
-    }
-    res.status(201).json({ imported: created.length });
+      return {
+        styleId: parsed.data.styleId ?? null,
+        symbol: normalizeSymbol(c.symbol),
+        pointValue: pointValueFor(c.symbol),
+        direction: c.direction,
+        size: c.size,
+        sizeUnit: c.sizeUnit ?? "base",
+        entryPrice: c.entryPrice,
+        initialStop: c.initialStop ?? null,
+        initialTarget: c.initialTarget ?? null,
+        entryTime: c.entryTime,
+        exitPrice: c.exitPrice ?? null,
+        exitTime: c.exitTime ?? c.entryTime,
+        // An imported row has no stop unless the broker exported one, and
+        // R is undefined without it. That is recorded honestly as an
+        // "other" exit rather than guessed at from the P&L sign.
+        status: closed ? ("closed" as const) : ("open" as const),
+        exitReason: closed ? ("other" as const) : null,
+        notes: c.notes ?? null,
+      };
+    });
+    // A row already in the journal (same instrument, side, entry time, entry price and size) is skipped: the same
+    // export uploaded twice, or a retry after a failure, does not double the history.
+    const have = await store(req).listTrades(true);
+    const fresh = rows.filter((r) => !have.some((t) => t.symbol === r.symbol && t.direction === r.direction && Date.parse(t.entryTime) === Date.parse(r.entryTime) && sameNumber(t.entryPrice, r.entryPrice) && sameNumber(t.size, r.size)));
+    const created = await store(req).createTrades(fresh as InsertTrade[]);
+    res.status(201).json({ imported: created.length, skipped: rows.length - fresh.length });
   });
 
   /* --------------------------- trading styles --------------------------- */

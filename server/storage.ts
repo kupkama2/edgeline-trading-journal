@@ -849,6 +849,15 @@ CREATE INDEX IF NOT EXISTS trade_mistakes_trade_id ON trade_mistakes (trade_id);
 CREATE INDEX IF NOT EXISTS trades_live ON trades (user_id) WHERE status IN ('open', 'pending');
 -- The tracker and the syncs find a trade by the venue's id for it, once per position.
 CREATE INDEX IF NOT EXISTS trades_external_id ON trades (external_id) WHERE external_id IS NOT NULL;
+-- One live trade per venue id: two passes (or two servers during a deploy) that both
+-- miss the other's row cannot write the same order or fill twice. Cancelled rows are
+-- history and left out. Should a duplicate already exist the index waits, and the
+-- server still starts.
+DO $$ BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS trades_user_external_id_live ON trades (user_id, external_id) WHERE external_id IS NOT NULL AND status <> 'cancelled';
+EXCEPTION WHEN unique_violation THEN
+  RAISE NOTICE 'trades_user_external_id_live not made: two live trades share a venue id';
+END $$;
 -- A coin's own history, newest first: the key is (at, coin), which serves a moment across coins and not this.
 CREATE INDEX IF NOT EXISTS screener_snapshots_coin_at ON screener_snapshots (coin, at);
 
@@ -2469,17 +2478,35 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async createTrade(t: InsertTrade, tagIds: number[] = []): Promise<TradeWithTags> {
-    // Every writer comes through here — the form, an import, a sync — so the
-    // 1R default is applied once, here, for all of them.
+  /** A trade as it is written: every writer comes through here — the form, an import, a sync — so the 1R default is applied once, here, for all of them. */
+  private tradeRow(t: InsertTrade) {
     const withTarget = { ...(t as any), ...targetFields(t as any), ...noteFields(t as any) };
     if (withTarget.terminal) forgetTerminalUsers();
     // A finished trade logged with its note has been gone over in the logging.
     if (withTarget.status === "closed" && String(withTarget.notes ?? "").trim() && !withTarget.reviewedAt) withTarget.reviewedAt = new Date().toISOString();
-    const [row] = await db
-      .insert(trades)
-      .values({ ...withTarget, userId: this.userId })
-      .returning();
+    return { ...withTarget, userId: this.userId };
+  }
+
+  /**
+   * Many trades at once, all or none: an import that fails part-way writes nothing, so trying it again cannot
+   * double the rows that did go in.
+   */
+  async createTrades(ts: InsertTrade[]): Promise<TradeWithTags[]> {
+    if (!ts.length) return [];
+    const values = ts.map((t) => this.tradeRow(t));
+    const rows = await db.transaction(async (tx) => {
+      const out: (typeof trades.$inferSelect)[] = [];
+      // In pieces: one insert carries at most 65,534 values.
+      for (let i = 0; i < values.length; i += 200) out.push(...(await tx.insert(trades).values(values.slice(i, i + 200)).returning()));
+      return out;
+    });
+    notify(this.userId, "trades");
+    for (const row of rows) if (row.status === "open" && Date.now() - Date.parse(row.entryTime) < 15 * 60_000) tellTrade(this.userId, "opened", row);
+    return rows.map((row) => ({ ...row, mistakeTagIds: [], imageCount: 0, fills: [] }));
+  }
+
+  async createTrade(t: InsertTrade, tagIds: number[] = []): Promise<TradeWithTags> {
+    const [row] = await db.insert(trades).values(this.tradeRow(t)).returning();
     if (tagIds.length) await this.setTags(row.id, tagIds);
     notify(this.userId, "trades", { id: row.id });
     // A position met on the venue just now, not an old trade being logged or imported.
@@ -2606,6 +2633,29 @@ export class DatabaseStorage implements IStorage {
     if (!fill || !(await this.ownsTrade(fill.tradeId))) return;
     await db.delete(tradeFills).where(eq(tradeFills.id, id));
     notify(this.userId, "trades", { id: fill.tradeId });
+  }
+
+  /**
+   * A trade logged in dollars put in coins, its fills with it, in one transaction: a restart part-way cannot leave
+   * some fills in coins under a trade still marked as dollars, which the next pass would divide again.
+   * Does nothing to a trade already in coins.
+   */
+  async sizeInCoins(tradeId: number): Promise<void> {
+    const changed = await db.transaction(async (tx) => {
+      const [t] = await tx
+        .select()
+        .from(trades)
+        .where(and(eq(trades.id, tradeId), this.owns(trades)))
+        .for("update");
+      if (!t || t.sizeUnit !== "quote" || !(t.entryPrice > 0)) return false;
+      await tx
+        .update(tradeFills)
+        .set({ size: sqlx`${tradeFills.size} / ${tradeFills.price}` })
+        .where(and(eq(tradeFills.tradeId, tradeId), gt(tradeFills.price, 0)));
+      await tx.update(trades).set({ size: t.size / t.entryPrice, sizeUnit: "base" }).where(eq(trades.id, tradeId));
+      return true;
+    });
+    if (changed) notify(this.userId, "trades", { id: tradeId });
   }
 
   /* --------------------------- account settings -------------------------- */
