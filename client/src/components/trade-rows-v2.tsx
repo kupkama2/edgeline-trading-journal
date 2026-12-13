@@ -426,7 +426,7 @@ export function OpenTradeRowV2({
           onSelect();
         }
       }}
-      className={`group flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-card px-3 py-2 transition-colors hover:border-primary/40 ${
+      className={`group flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md border bg-card px-3 py-2 max-sm:gap-x-2 transition-colors hover:border-primary/40 ${
         expanded ? "border-primary/40 bg-secondary/30" : "border-card-border"
       }`}
       data-testid={`row-v2-open-${t.id}`}
@@ -443,7 +443,7 @@ export function OpenTradeRowV2({
       </span>
       <span className="min-w-[3.25rem] shrink-0 font-mono text-sm font-semibold">{t.symbol}</span>
       <span
-        className="font-mono text-[12px] text-muted-foreground"
+        className="font-mono text-[12px] text-muted-foreground max-sm:hidden"
         data-testid={`row-v2-size-${t.id}`}
       >
         {maskIfQuote(t.sizeUnit, num(t.size))}
@@ -526,7 +526,8 @@ export function OpenTradeRowV2({
         className={`flex shrink-0 items-center gap-1.5 sm:gap-1 ${
           expanded
             ? "hidden"
-            : "sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+            : // A phone has no hover to bring them up: the row stays one line, and a tap opens it with the same buttons in its header.
+              "max-sm:hidden sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
         }`}
       >
         <Button
