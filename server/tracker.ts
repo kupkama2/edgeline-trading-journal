@@ -367,13 +367,8 @@ async function adoptExisting(s: DatabaseStorage, tIn: TradeWithTags, o: Opening)
    */
   let t = tIn;
   if (t.sizeUnit === "quote" && t.entryPrice > 0) {
-    for (const f of t.fills ?? []) {
-      if (!(f.price > 0)) continue;
-      await s.addFill(t.id, { kind: f.kind as "add" | "partial", price: f.price, size: f.size / f.price, time: f.time, note: f.note ?? undefined });
-      await s.deleteFill(f.id);
-    }
-    await s.updateTrade(t.id, { size: t.size / t.entryPrice, sizeUnit: "base" } as any);
-    t = (await s.getTrade(t.id)) ?? { ...t, size: t.size / t.entryPrice, sizeUnit: "base" };
+    await s.sizeInCoins(t.id);
+    t = (await s.getTrade(t.id)) ?? t;
   }
   const first = ideaFromFirst(o);
   const ref: TerminalRef = {
