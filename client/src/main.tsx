@@ -2,6 +2,12 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
 import { queryClient } from "./lib/queryClient";
+import { reloadForNewBuild } from "./lib/new-build";
+
+// A script of an older build that is gone after a deploy: the page reloads for the new one, once (lib/new-build.ts).
+window.addEventListener("vite:preloadError", (e) => {
+  if (reloadForNewBuild()) e.preventDefault();
+});
 
 if (!window.location.hash) {
   window.location.hash = "#/";
