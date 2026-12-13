@@ -63,7 +63,7 @@ export function ChatDock() {
           data-testid="chat-dock"
         >
           <Suspense fallback={<p className="flex flex-1 items-center justify-center text-xs text-muted-foreground">Loading the chat…</p>}>
-            <ChatPanel onFold={() => show(false)} onBusy={setBusy} />
+            <ChatPanel onFold={() => show(false)} onBusy={setBusy} headExtra={fl.dockButton} />
           </Suspense>
           {fl.extras}
         </div>

@@ -451,12 +451,21 @@ export function registerTerminalHlRoutes(app: Express): void {
       const t0 = await s.getTrade(tradeId);
       if (!t0 || !t0.account) throw httpError(404, "No such trade.");
       const long = t0.direction === "long";
+      /** The change as it was made, for the log: what it was and what it is now. */
+      const changed = (from: number | null, to: number) =>
+        s
+          .logTerminal({ at: new Date().toISOString(), account: t0.account!, action: "trade-changed", tradeId: t0.id, request: JSON.stringify({ coin: coinOf(t0), side: t0.direction, entry: t0.entryPrice, kind, from, to }), response: null, ok: true })
+          .catch(() => {});
       if (t0.status === "pending") {
+        let before: number | null = null;
+        let after = price;
         const out = await locked(req, async () => {
           const x = await waiting(req, tradeId);
+          before = kind === "entry" ? x.t.entryPrice : kind === "stop" ? (x.t.initialStop ?? null) : (x.t.initialTarget ?? null);
           const levels = { entry: x.t.entryPrice, stop: x.t.initialStop ?? null, target: x.t.initialTarget ?? null, [kind]: hlPrice(price, x.m.szDecimals) };
           if (levels.stop != null && (long ? levels.stop >= levels.entry : levels.stop <= levels.entry)) throw httpError(400, "The stop would be on the wrong side of the entry.");
           if (levels.target != null && (long ? levels.target <= levels.entry : levels.target >= levels.entry)) throw httpError(400, "The target would be on the wrong side of the entry.");
+          after = levels[kind]!;
           if ((x.t as any).pausedAt) {
             await x.s.updateTrade(x.t.id, { entryPrice: levels.entry, initialStop: levels.stop, initialTarget: levels.target } as any);
             return { paused: true };
@@ -475,6 +484,7 @@ export function registerTerminalHlRoutes(app: Express): void {
             throw httpError(400, `The old order is off the book and the new one was refused, so the trade is paused: ${said(err)}`);
           }
         });
+        await changed(before, after);
         await readBack(req);
         return res.json({ ok: true, ...out });
       }
@@ -500,8 +510,9 @@ export function registerTerminalHlRoutes(app: Express): void {
         if (statuses.length < Math.max(1, have.length)) throw httpError(502, "Hyperliquid answered without saying whether the order moved. Look at the venue.");
         const bad = statuses.map(hlStatusWord).find((w) => !w.ok);
         if (bad) throw httpError(400, `Hyperliquid refused: ${bad.text}`);
-        return { price: px, replaced: have.length > 0 };
+        return { price: px, replaced: have.length > 0, was: have[0]?.triggerPx ?? null };
       });
+      await changed(out.was ?? (kind === "stop" ? (t0.initialStop ?? null) : (t0.initialTarget ?? null)), out.price);
       await readBack(req);
       res.json({ ok: true, ...out });
     }),

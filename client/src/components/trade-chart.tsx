@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
-import { AiSetupShade, KEPT_LOOK, TICKET_LOOK } from "@/components/ai-setup-shade";
+import { AiSetupShade } from "@/components/ai-setup-shade";
+import { rowBars, TradeBoxShade, type TradeBox } from "@/components/trade-box-shade";
 import type { AiSetup } from "@/lib/ai-setup";
 import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
@@ -1323,9 +1324,9 @@ export function Candles({
   /** The chat's version of the setup: a box beside the trader's drawn position, and the levels it named. */
   aiSetup?: AiSetup | null;
   /** The order ticket's trade (or the trade picked to manage), drawn as a position box just past the last candle. */
-  planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null } | null;
+  planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number } | null } | null;
   /** The other trades kept on the chart (their eye on): each its own lighter box. */
-  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null }[];
+  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: { size: number } | null }[];
   /** The dollar button on a selected long or short: hand the drawn trade to the order ticket. */
   onSetUp?: (p: DrawnPosition) => void;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
@@ -1935,16 +1936,19 @@ export function Candles({
     };
   }, [aiSetup, epoch, drawings]);
 
-  /* The ticket's trade as a box: the same primitive in the position tool's colours, standing past the last candle. */
-  const planShade = useRef<AiSetupShade | null>(null);
+  /*
+   * The trades as his position tool draws them, side by side past the last candle: the one in focus (the ticket's,
+   * or the trade under the mouse or opened) full, the others kept on the chart dimmer.
+   */
+  const boxShade = useRef<TradeBoxShade | null>(null);
   useEffect(() => {
     const a = api.current;
     if (!a) return;
-    const shade = new AiSetupShade(TICKET_LOOK);
+    const shade = new TradeBoxShade();
     a.series.attachPrimitive(shade as any);
-    planShade.current = shade;
+    boxShade.current = shade;
     return () => {
-      planShade.current = null;
+      boxShade.current = null;
       try {
         a.series.detachPrimitive(shade as any);
       } catch {
@@ -1952,29 +1956,26 @@ export function Candles({
       }
     };
   }, [epoch]);
-  const planSig = planBox ? `${planBox.side}|${planBox.entry}|${planBox.stop}|${planBox.target}` : "";
+  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}` : "")).join(",");
   useEffect(() => {
-    planShade.current?.set(planBox ? { side: planBox.side, entry: planBox.entry, stop: planBox.stop, targets: planBox.target != null ? [planBox.target] : [] } : null, () => null, () => bars().length - 1);
-  }, [planSig, epoch]); // eslint-disable-line react-hooks/exhaustive-deps
-  const keptSig = (keptBoxes ?? []).map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}`).join(",");
-  useEffect(() => {
-    const a = api.current;
-    if (!a || !keptBoxes?.length) return;
-    const shades = keptBoxes.map((b) => {
-      const shade = new AiSetupShade(KEPT_LOOK);
-      a.series.attachPrimitive(shade as any);
-      shade.set({ side: b.side, entry: b.entry, stop: b.stop, targets: b.target != null ? [b.target] : [] }, () => null, () => bars().length - 1);
-      return shade;
+    const list = bars();
+    const price = list.length ? list[list.length - 1].c : null;
+    // Side by side past the last candle: the entry nearest the price next to the candles.
+    const every: TradeBox[] = [...(keptBoxes ?? []).map((b) => ({ ...b, dim: true })), ...(planBox ? [{ ...planBox, dim: false }] : [])];
+    // A position on is drawn across the pane, not as a box: only the waiting ones take a place in the row.
+    const waiting = every
+      .filter((b) => !b.open)
+      .sort((x, y) => (price == null ? 0 : Math.abs(x.entry - price) - Math.abs(y.entry - price)))
+      .map((b, col) => ({ ...b, col }));
+    const all = [...every.filter((b) => b.open), ...waiting];
+    boxShade.current?.set(all, () => bars().length - 1, () => {
+      const l = bars();
+      return l.length ? l[l.length - 1].c : null;
     });
-    return () => {
-      for (const shade of shades)
-        try {
-          a.series.detachPrimitive(shade as any);
-        } catch {
-          /* the chart went first */
-        }
-    };
-  }, [keptSig, epoch]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Room for the row past the last candle, so no box stands off the edge.
+    const ts = api.current?.chart.timeScale();
+    if (ts && ts.options().rightOffset < rowBars(waiting.length)) ts.applyOptions({ rightOffset: rowBars(waiting.length) });
+  }, [boxSig, epoch, candles.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /*
    * The visible range's volume profile, worked out again whenever the view
