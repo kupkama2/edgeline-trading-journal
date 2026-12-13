@@ -88,7 +88,7 @@ export function useDeleteChatThread() {
  * it arrives. Resolves when the stream ends; aborting the signal stops the
  * model too.
  */
-export async function streamChat(body: { threadId: number | null; model: string; effort: ChatEffort; message: string; screen?: { text: string; image: { media: "image/jpeg" | "image/png"; data: string } | null } | null }, onEvent: (e: ChatEvent) => void, signal: AbortSignal): Promise<void> {
+export async function streamChat(body: { threadId: number | null; model: string; effort: ChatEffort; message: string; screen?: { text: string; image: { media: "image/jpeg" | "image/png"; data: string } | null } | null; images?: { media: "image/jpeg" | "image/png"; data: string }[] }, onEvent: (e: ChatEvent) => void, signal: AbortSignal): Promise<void> {
   const res = await fetch(apiUrl("/api/chat"), {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
@@ -143,6 +143,7 @@ export const TOOL_LABEL: Record<string, string> = {
   show_chart: "Drawing a chart",
   coach_rules: "Reading the coaches' rules",
   suggest_setup: "Drawing its version on the chart",
+  draw_on_chart: "Drawing on your chart",
   web_search: "Searching the web",
   trading_brain_search: "Searching the trading brain",
   trading_brain_read: "Reading the trading brain",

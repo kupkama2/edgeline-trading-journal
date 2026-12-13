@@ -596,6 +596,57 @@ export const CHAT_TOOLS = [
     },
   }),
   tool({
+    name: "draw_on_chart",
+    description:
+      "Draw on the trader's own chart of a market: horizontal lines, boxes (a zone between two prices, over a span of dates) and short notes. They become his drawings, which he can move or delete, on every device. Use it when he asks to mark, draw or put something on the chart: levels from a picture he sent (a coach's chart, a screenshot), a price on a date, what a search found, the levels you are talking about. Check you know the market first: when the picture or the message does not say which one, or could be two (a stock and a coin of one name, a future and the index), ask which before drawing. Copy prices exactly as written on the picture; mark a price you worked out rather than read as inferred. Set coach on what a coach marked (his levels drawn orange, his boxes magenta). Labels: 1-4 words, no price (the axis shows it).",
+    schema: z.object({
+      coin: z.string().regex(/^[A-Za-z0-9:_.-]{1,24}$/),
+      items: z
+        .array(
+          z.object({
+            kind: z.enum(["line", "box", "note"]),
+            price: z.number().positive(),
+            priceTo: z.number().positive().optional(),
+            from: z.string().max(40).optional(),
+            to: z.string().max(40).optional(),
+            label: z.string().max(40).optional(),
+            coach: z.boolean().optional(),
+            inferred: z.boolean().optional(),
+          }),
+        )
+        .min(1)
+        .max(30),
+    }),
+    input_schema: obj(
+      {
+        coin: { type: "string", description: "The market, as the Terminal names it: BTC, ETH, HYPE, ES, NQ, GOLD, EURUSD, a stock's ticker." },
+        items: {
+          type: "array",
+          maxItems: 30,
+          items: obj(
+            {
+              kind: { type: "string", enum: ["line", "box", "note"] },
+              price: { type: "number", description: "The line's price; a box's one edge; where a note sits." },
+              priceTo: { type: "number", description: "A box's other edge." },
+              from: { type: "string", description: "ISO date or time: where a box starts or a note sits. A box without it starts a week back." },
+              to: { type: "string", description: "ISO date or time: where a box ends. Without it, two days ahead." },
+              label: { type: "string", description: "1-4 words; a note's text." },
+              coach: { type: "boolean", description: "A coach marked it." },
+              inferred: { type: "boolean", description: "You worked the price out; it was not given. Drawn dashed." },
+            },
+            ["kind", "price"],
+          ),
+        },
+      },
+      ["coin", "items"],
+    ),
+    run: async (_userId, input) => {
+      const bad = input.items.findIndex((i) => (i.kind === "box" && (i.priceTo == null || i.priceTo === i.price)) || (i.kind === "note" && !i.label?.trim()));
+      if (bad >= 0) return { error: `Item ${bad + 1}: a box needs priceTo, a note needs a label.` };
+      return { drawn: input.items.length, market: input.coin.toUpperCase() };
+    },
+  }),
+  tool({
     name: "trading_brain_search",
     description:
       "The trader's own trading brain: what his coaches teach, from their lessons, playbooks and topic pages. Search it before judging a setup, to hold it to his coaches' rules (entries, stops, which levels they trade, what they avoid), and for any question on how a coach trades. Answers with the brain's rules on which source to trust and the files that match, each with its summary; read the ones you need with trading_brain_read. Name which coach says what, and where they disagree.",
@@ -728,6 +779,7 @@ Suggesting a setup:
 
 The chart in front of them:
 - A message may come with what the trader is looking at on the Terminal: the market, the timeframe, the price, the Market Read, the coaches' levels and running trades on it, what the trader drew and the order ticket (entry, stop, target), and a picture of the chart. Treat it as what they mean by "this", "here" or "my setup".
+- When the trader asks to mark, draw or put something on a chart (levels from a picture he sent, a price on a date, what you found), draw it with draw_on_chart on his chart of that market. If you are not sure which market it is, ask before drawing. Say in one line what you drew.
 - When it holds a setup (a drawn position, an order ticket, or a box or line they marked), review it without being asked twice: rate it out of 10 in the first line ("Setup 6/10"), then the few reasons. Check it against the trader's standing instructions and his trading brain (trading_brain_search): the coaches' rules on entries, stops and the levels they trade. Read the coaches' rule cards (coach_rules) and say, one line each, which coaches would take it and which would be against it, with their own rule. When the snapshot has the setup measured (risk, R to each target, the levels inside the risk or in the way, in R), trust those numbers over your reading of the picture. End every review with suggest_setup: your version of the trade (entry, stop, targets) and the levels you named, so it is drawn next to his. Look at the stop (beyond the structure that defines the idea, not inside the noise; ATR is in the read), the reward to risk to the next real level (a coach's level, the value area, the prior day), the higher timeframes (a long into a falling 4h and 1D needs a reason), the coaches' levels and trades on this market (with them or against them), and events inside the trade's horizon (upcoming_events).
 - Say plainly when something is dumb: a stop a wick would take, a target past a level price has to break first, a trade against every timeframe, size that breaks his rules, a fresh entry right into a coach's level from the wrong side. Lead with that, before anything else.
 - Prices in the snapshot are what the chart shows; do not invent levels that are not there or in the tools.
@@ -796,6 +848,8 @@ export async function runChat(opts: {
   text: string;
   /** What the trader is looking at on the Terminal, as text, and a picture of the chart (a base64 JPEG or PNG). */
   screen?: { text: string; image?: { media: "image/jpeg" | "image/png"; data: string } | null } | null;
+  /** Pictures pasted into the message. */
+  images?: { media: "image/jpeg" | "image/png"; data: string }[];
   emit: (e: ChatEvent) => void;
   signal: AbortSignal;
 }): Promise<void> {
@@ -817,10 +871,13 @@ export async function runChat(opts: {
   const screen = opts.screen?.text?.trim() ? opts.screen : null;
   const seen: Beta.BetaContentBlockParam[] = screen ? [{ type: "text", text: `What I am looking at on the Terminal right now:\n${screen.text.trim().slice(0, 12_000)}` }] : [];
   const picture: Beta.BetaContentBlockParam[] = screen?.image ? [{ type: "image", source: { type: "base64", media_type: screen.image.media, data: screen.image.data } }] : [];
-  const question: Beta.BetaMessageParam = { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, ...picture, { type: "text", text }] };
+  const pasted: Beta.BetaContentBlockParam[] = (opts.images ?? []).slice(0, 3).map((i) => ({ type: "image", source: { type: "base64", media_type: i.media, data: i.data } }));
+  const sent: Beta.BetaContentBlockParam[] = pasted.length ? [{ type: "text", text: pasted.length === 1 ? "The picture I sent:" : `The ${pasted.length} pictures I sent:` }, ...pasted] : [];
+  const question: Beta.BetaMessageParam = { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, ...picture, ...sent, { type: "text", text }] };
   messages.push(question);
-  // Stored without the picture: it is seen in this turn, and the conversation stays small.
-  const kept: Beta.BetaMessageParam = picture.length ? { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, { type: "text", text: "[A picture of the chart was attached.]" }, { type: "text", text }] } : question;
+  // Stored without the pictures: they are seen in this turn, and the conversation stays small.
+  const said = [picture.length ? "[A picture of the chart was attached.]" : "", pasted.length ? `[${pasted.length === 1 ? "A picture was" : `${pasted.length} pictures were`} sent with this message.]` : ""].filter(Boolean).join(" ");
+  const kept: Beta.BetaMessageParam = said ? { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, { type: "text", text: said }, { type: "text", text }] } : question;
   const fresh: Beta.BetaMessageParam[] = [kept];
   // What the trader wrote about themselves, after the fixed prompt: it changes only when they edit it.
   const notes = (await chatStore.notes(userId)).trim();

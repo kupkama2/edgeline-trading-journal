@@ -56,6 +56,11 @@ export function registerChatRoutes(app: Express): void {
           .strict()
           .nullable()
           .optional(),
+        // Pictures pasted into the message: a coach's chart, a screenshot. Three at most, about 2 MB each.
+        images: z
+          .array(z.object({ media: z.enum(["image/jpeg", "image/png"]), data: z.string().max(2_800_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict())
+          .max(3)
+          .optional(),
       })
       .strict()
       .safeParse(req.body);
@@ -85,7 +90,7 @@ export function registerChatRoutes(app: Express): void {
     });
     try {
       start();
-      await runChat({ userId, threadId: body.data.threadId ?? null, model: body.data.model, effort: body.data.effort ?? "medium", text: body.data.message, screen: body.data.screen ?? null, emit, signal: stop.signal });
+      await runChat({ userId, threadId: body.data.threadId ?? null, model: body.data.model, effort: body.data.effort ?? "medium", text: body.data.message, screen: body.data.screen ?? null, images: body.data.images ?? [], emit, signal: stop.signal });
     } catch (err: any) {
       emit({ t: "error", message: err instanceof ChatRefused ? err.message : "The chat failed. Try again." });
       if (!(err instanceof ChatRefused)) console.error(`[chat] ${String(err?.message ?? err).slice(0, 300)}`);
