@@ -1020,6 +1020,8 @@ async function syncPending(s: DatabaseStorage, account: string, entries: HlPendi
   }
   for (const w of waiting) {
     if (resting.has(w.externalId ?? "")) continue;
+    // Taken off the book on purpose from the Terminal: still a waiting trade, until it is put back or cancelled there.
+    if ((w as any).pausedAt) continue;
     const oid = Number((w.externalId ?? "").split(":").pop());
     // Filled and closed between two passes: the round trip is written from the fills, so this one goes.
     if (fills.some((f) => f.oid === oid)) await s.deleteTrade(w.id);

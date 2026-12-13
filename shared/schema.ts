@@ -440,6 +440,11 @@ export const trades = pgTable("trades", {
    */
   externalId: text("external_id"),
   /**
+   * When a waiting trade's entry order was taken off the venue on purpose (ISO): the trade stays among the
+   * waiting ones, risk and all, and one click rests the same order again. The tracker leaves it alone meanwhile.
+   */
+  pausedAt: text("paused_at"),
+  /**
    * The orders behind a trade the terminal sent — JSON, see
    * shared/terminal.ts. Only the terminal writes it, and only trades that
    * carry it are read back from the venue by it.
@@ -803,6 +808,12 @@ export const accountSettings = pgTable("account_settings", {
   /** Hyperliquid wallet address, when this account IS one. Fills sync from it. */
   wallet: text("wallet"),
   /**
+   * The private key of a Hyperliquid API (agent) wallet the account's wallet approved, sealed like the Binance
+   * secret (server/secrets.ts). It can place and cancel orders for that wallet and cannot withdraw. Never sent
+   * to the browser: the client is told only that there is one and the address it signs as.
+   */
+  hlAgentKey: text("hl_agent_key"),
+  /**
    * A Binance API key, when this account is one. Read-only by rule — the
    * server refuses to store a key that can withdraw or trade — and the secret
    * is sealed before it is written (server/secrets.ts). The GET route never
@@ -877,6 +888,21 @@ export type TerminalLogRow = typeof terminalLog.$inferSelect;
  * snapshot, and the equity behind any trade is the latest snapshot taken
  * before it — which is why a row's date matters as much as its number.
  */
+/**
+ * A price the reader asked to be told about, with their own words. Told once (Telegram), then kept as fired.
+ * `coin` is the venue's name of a Hyperliquid market; `side` is which way the price has to come from.
+ */
+export const priceAlerts = pgTable("price_alerts", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  coin: text("coin").notNull(),
+  price: doublePrecision("price").notNull(),
+  side: text("side").notNull(), // 'above' | 'below'
+  text: text("text").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  firedAt: text("fired_at"),
+});
+
 export const accountBalances = pgTable("account_balances", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull(),

@@ -1,0 +1,110 @@
+/**
+ * Orders to Hyperliquid.
+ *
+ * The one place a signed action leaves for the venue's /exchange. What is sent is written in shared/hl-orders.ts
+ * and signed in server/hl-sign.ts with the account's API (agent) wallet key, opened from its seal for the length
+ * of the call. Reading the book back stays where it was (server/hyperliquid.ts): that needs no key.
+ */
+import { fetch as undiciFetch } from "undici";
+import { egressFor } from "./egress";
+import { hlInfo } from "./hyperliquid";
+import { hlAddressOf, signHlAction } from "./hl-sign";
+
+const BASE = (process.env.HYPERLIQUID_BASE || "https://api.hyperliquid.xyz").replace(/\/+$/, "");
+const MAINNET = !/testnet/i.test(BASE);
+
+let lastNonce = 0;
+/** The venue wants each signer's nonces to rise: the clock, nudged when two calls share a millisecond. */
+const nonce = () => (lastNonce = Math.max(Date.now(), lastNonce + 1));
+
+export class HlExchangeError extends Error {}
+/** The request left and no answer came back in time: the venue may have acted on it. */
+export class HlNoAnswerError extends HlExchangeError {}
+
+/** Sign and send one action. Returns the venue's `response` (its `data.statuses` for orders). Throws on a refusal. */
+export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 12_000): Promise<any> {
+  const n = nonce();
+  const signature = await signHlAction(agentKey, action, n, MAINNET);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await undiciFetch(`${BASE}/exchange`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ action, nonce: n, signature, vaultAddress: null }),
+      signal: ctl.signal,
+      dispatcher: egressFor(BASE),
+    } as any);
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* not JSON: said below */
+    }
+    if (!res.ok) throw new HlExchangeError(`Hyperliquid answered HTTP ${res.status}: ${text.slice(0, 300)}`);
+    if (json?.status !== "ok") throw new HlExchangeError(`Hyperliquid refused: ${typeof json?.response === "string" ? json.response : text.slice(0, 300)}`);
+    return json.response;
+  } catch (err: any) {
+    if (ctl.signal.aborted || err?.name === "AbortError") throw new HlNoAnswerError(`Hyperliquid did not answer within ${Math.round(timeoutMs / 1000)} s.`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export interface HlMarket {
+  coin: string;
+  asset: number;
+  szDecimals: number;
+  maxLeverage: number;
+  onlyIsolated: boolean;
+}
+
+const markets = new Map<string, { at: number; list: HlMarket[] }>();
+const HOUR = 3_600_000;
+
+/** Every market of one book (the venue's own, or a builder's by name) with the number an order names it by. */
+async function marketsOf(dex: string | null): Promise<HlMarket[]> {
+  const key = dex ?? "";
+  const have = markets.get(key);
+  if (have && Date.now() - have.at < HOUR) return have.list;
+  let base = 0;
+  if (dex) {
+    const dexs = (await hlInfo({ type: "perpDexs" })) as any[];
+    const i = Array.isArray(dexs) ? dexs.findIndex((d) => d?.name === dex) : -1;
+    if (i < 1) throw new HlExchangeError(`Hyperliquid lists no book called ${dex}.`);
+    // A builder's markets are numbered from 100000 + 10000 for each book before it.
+    base = 100_000 + i * 10_000;
+  }
+  const meta = (await hlInfo(dex ? { type: "meta", dex } : { type: "meta" })) as any;
+  const list: HlMarket[] = (Array.isArray(meta?.universe) ? meta.universe : []).map((u: any, i: number) => ({
+    coin: String(u.name),
+    asset: base + i,
+    szDecimals: Number(u.szDecimals),
+    maxLeverage: Number(u.maxLeverage) || 1,
+    onlyIsolated: u.onlyIsolated === true,
+  }));
+  markets.set(key, { at: Date.now(), list });
+  return list;
+}
+
+/** A market by the venue's own name ("BTC", "xyz:GOLD"), case as the venue writes it. */
+export async function hlMarket(coin: string): Promise<HlMarket> {
+  const dex = coin.includes(":") ? coin.slice(0, coin.indexOf(":")) : null;
+  const list = await marketsOf(dex);
+  const m = list.find((x) => x.coin === coin) ?? list.find((x) => x.coin.toUpperCase() === coin.toUpperCase());
+  if (!m || !Number.isFinite(m.szDecimals)) throw new HlExchangeError(`Hyperliquid lists no market called ${coin}.`);
+  return m;
+}
+
+/**
+ * Whether `wallet` has approved the address this key signs as. A key the wallet does not know would be refused
+ * on the first order with a message about a wallet that does not exist; asked here, it is refused on saving.
+ */
+export async function hlAgentApproved(wallet: string, agentKey: string): Promise<{ ok: boolean; address: string; validUntil: number | null }> {
+  const address = hlAddressOf(agentKey);
+  const agents = (await hlInfo({ type: "extraAgents", user: wallet })) as any[];
+  const hit = Array.isArray(agents) ? agents.find((a) => String(a?.address ?? "").toLowerCase() === address.toLowerCase()) : null;
+  return { ok: !!hit, address, validUntil: hit && Number.isFinite(Number(hit.validUntil)) ? Number(hit.validUntil) : null };
+}

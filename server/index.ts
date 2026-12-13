@@ -96,6 +96,8 @@ app.use((req, res, next) => {
    * and the screener's catch-up waits two minutes.
    */
   startTerminalWatch(20_000, Number(process.env.TERMINAL_FIRST_PASS_MS ?? "6000"));
+  // Price alerts against Hyperliquid's mids, told on Telegram (server/telegram.ts). Idle while none wait.
+  (await import("./telegram")).startAlertWatch();
   // The charts of what is on, and of what just closed, read for whoever is at the page.
   const { startChartWarm } = await import("./chart-warm");
   startChartWarm();
