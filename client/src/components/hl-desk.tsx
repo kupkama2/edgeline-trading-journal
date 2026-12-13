@@ -4,6 +4,7 @@
  * here); a send always takes two clicks, the second on a button that says exactly what goes.
  */
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
 import { parseLooseNumber } from "@shared/loose-number";
 import type { TradeWithTags } from "@shared/schema";
@@ -18,7 +19,7 @@ import { useToast } from "@/hooks/use-toast";
 import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
-import { Eye, EyeOff, X } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
 
@@ -66,6 +67,8 @@ export interface HlDeskHandle {
   hover: (id: number | null) => void;
   /** A trade clicked in another list: kept on the chart with its settings open; clicked again, let go. */
   pick: (id: number) => void;
+  /** A double click on the chart at a price: the running trade's exits offered there. False when no trade is running here. */
+  manageAt: (price: number, clientX: number, clientY: number) => boolean;
 }
 
 const field = "w-full rounded border border-border/60 bg-background px-2 py-1 text-right font-mono text-[13px] outline-none focus:border-primary";
@@ -217,7 +220,7 @@ export const HlDesk = forwardRef<
   const anyOpen = (journal ?? []).some((t) => acct && t.account === acct.name && t.status === "open");
   const exits = useHlExits(acct?.name ?? null, coin, anyOpen).data;
   const openOf = (t: TradeWithTags) =>
-    t.status === "open" ? { size: Number(positionLedger(t).openQty.toPrecision(8)), booked: bookedSoFar(t)?.booked ?? null, initialStop: t.initialStop ?? null, taken: takenParts(t).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), partials: exits && exits.size > 0 && exits.long === (t.direction === "long") ? exits.partials.map((p) => ({ price: p.price, pct: p.pct })) : [] } : null;
+    t.status === "open" ? { size: Number(positionLedger(t).openQty.toPrecision(8)), booked: bookedSoFar(t)?.booked ?? null, initialStop: t.initialStop ?? null, taken: takenParts(t).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), partials: exits && exits.size > 0 && exits.long === (t.direction === "long") ? exits.partials.map((p) => ({ price: p.price, pct: p.pct })) : [], stops: exits && exits.size > 0 && exits.long === (t.direction === "long") ? (exits.stops ?? []).map((p) => ({ price: p.price, pct: p.pct })) : [] } : null;
   const busy = send.isPending || act.isPending || createRule.isPending;
 
   /* The same trade for Ownit at its own risk, through the add-on (Ownit has no API). */
@@ -474,7 +477,7 @@ export const HlDesk = forwardRef<
       }),
     [kept, edits, peek, exits, held],
   );
-  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}`).join(",");
+  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}`).join(",");
   useEffect(() => onKept?.(keptBoxes), [keptSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onKept?.([]), []); // eslint-disable-line react-hooks/exhaustive-deps
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
@@ -488,13 +491,16 @@ export const HlDesk = forwardRef<
     if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
     return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
   }, [shown, entry, stop, target, long, open, edits, peek, exits, held]);
-  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
+  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${JSON.stringify(box.open?.stops ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}`).join(",");
   useEffect(() => onLines(lines), [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Exits offered at a price double-clicked on the chart. */
+  const [managing, setManaging] = useState<{ id: number; price: number; x: number; y: number } | null>(null);
+  const managed = managing ? mine.find((t) => t.id === managing.id && t.status === "open") ?? null : null;
   // A drag on a managed trade is held here until its own confirm click; on the ticket it only fills the field.
   const [drag, setDrag] = useState<{ kind: "entry" | "stop" | "target"; price: number } | null>(null);
   useEffect(() => setDrag(null), [picked]);
@@ -521,8 +527,15 @@ export const HlDesk = forwardRef<
       },
       hover: (id) => setHovered(id),
       pick: (id) => setPicked((p) => (p === id ? null : id)),
+      manageAt: (price, x, y) => {
+        // The trade on show when it runs, else the running one nearest the price.
+        const t = shown?.status === "open" ? shown : mine.find((x2) => x2.status === "open");
+        if (!t) return false;
+        setManaging({ id: t.id, price: Number(price.toPrecision(6)), x, y });
+        return true;
+      },
     }),
-    [mine],
+    [mine, shown],
   );
 
   if (status.isLoading) return null;
@@ -535,6 +548,11 @@ export const HlDesk = forwardRef<
 
   return (
     <div className="grid content-start gap-px" data-testid="hl-desk">
+      {managing && managed &&
+        createPortal(
+          <ManageAt t={managed} price={managing.price} last={last} x={managing.x} y={managing.y} busy={busy} onClose={() => setManaging(null)} onAct={(v, what) => run(what, act.mutateAsync(v as any))} />,
+          document.body,
+        )}
       {/* A change dragged on the chart: what moved, and confirm it on the venue or put it back. */}
       {pending.map((t) => {
         const e = edits[t.id];
@@ -837,11 +855,14 @@ function Manage({
 function TakeProfits({ t, coin, busy, onAct }: { t: TradeWithTags; coin: string; busy: boolean; onAct: (v: Record<string, unknown>, what: string) => void }) {
   const exits = useHlExits(t.account ?? null, coin, true).data;
   const partials = exits?.partials ?? [];
+  const stopParts = exits?.stops ?? [];
   const [sure, setSure] = useState<string | null>(null);
+  const [slRows, setSlRows] = useState<Record<number, { price: string; pct: string }>>({});
+  const [addSl, setAddSl] = useState({ price: "", pct: "50" });
   const [rows, setRows] = useState<Record<number, { price: string; pct: string }>>({});
   const [add, setAdd] = useState({ price: "", pct: "25" });
   const [closePct, setClosePct] = useState("50");
-  useEffect(() => setSure(null), [rows, add, closePct, t.id]);
+  useEffect(() => setSure(null), [rows, add, slRows, addSl, closePct, t.id]);
   /** First click arms the button and says what goes; the second sends it. */
   const twice = (id: string, label: string, go: () => void, quiet?: boolean) => (
     <button
@@ -858,6 +879,8 @@ function TakeProfits({ t, coin, busy, onAct }: { t: TradeWithTags; coin: string;
       {sure === id ? `Confirm: ${label.toLowerCase()}` : label}
     </button>
   );
+  const sp = n(addSl.price);
+  const spc = n(addSl.pct);
   const cp = n(closePct);
   const ap = n(add.price);
   const apc = n(add.pct);
@@ -909,6 +932,45 @@ function TakeProfits({ t, coin, busy, onAct }: { t: TradeWithTags; coin: string;
           ? twice("tp-add", `Add ${apc}% at ${ap}`, () => {
               onAct({ act: "tp", tradeId: t.id, price: ap, pct: apc }, "Take-profit added");
               setAdd({ price: "", pct: add.pct });
+            })
+          : <span />}
+      </div>
+      {/* Partial stops: a share secured at its own price while the rest stays on the main stop and trails. */}
+      {stopParts.map((p, i) => {
+        const r = slRows[p.oid];
+        const price = r ? n(r.price) : p.price;
+        const pct = r ? n(r.pct) : p.pct;
+        const changed = r && price != null && pct != null && (price !== p.price || pct !== p.pct);
+        return (
+          <div key={p.oid} className="grid grid-cols-[6px_56px_minmax(0,1fr)_64px_auto] items-center gap-2 text-muted-foreground" data-testid={`hl-sl-${p.oid}`}>
+            <span className="h-3.5 w-1.5 rounded-sm" style={{ background: LEVEL_RGB.stop }} />
+            <span>sl {i + 1}</span>
+            <input value={r?.price ?? String(p.price)} onChange={(e) => setSlRows({ ...slRows, [p.oid]: { price: e.target.value, pct: r?.pct ?? String(p.pct) } })} inputMode="decimal" className={`${field} text-foreground`} data-testid={`hl-sl-${p.oid}-price`} />
+            <label className="relative">
+              <input value={r?.pct ?? String(p.pct)} onChange={(e) => setSlRows({ ...slRows, [p.oid]: { price: r?.price ?? String(p.price), pct: e.target.value } })} inputMode="decimal" className={`${field} pr-5 text-foreground`} data-testid={`hl-sl-${p.oid}-pct`} />
+              <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px]">%</span>
+            </label>
+            {changed
+              ? twice(`sl-save-${p.oid}`, `Set ${pct}% at ${price}`, () => {
+                  onAct({ act: "sl", tradeId: t.id, oid: p.oid, price, pct }, "Stop changed");
+                  setSlRows(({ [p.oid]: _, ...rest }) => rest);
+                })
+              : twice(`sl-remove-${p.oid}`, "Remove", () => onAct({ act: "sl-cancel", tradeId: t.id, oid: p.oid }, "Stop removed"), true)}
+          </div>
+        );
+      })}
+      <div className="grid grid-cols-[6px_56px_minmax(0,1fr)_64px_auto] items-center gap-2 text-muted-foreground">
+        <span />
+        <span>+ sl</span>
+        <input value={addSl.price} onChange={(e) => setAddSl({ ...addSl, price: e.target.value })} placeholder="price" inputMode="decimal" className={`${field} text-foreground`} data-testid="hl-sl-add-price" />
+        <label className="relative">
+          <input value={addSl.pct} onChange={(e) => setAddSl({ ...addSl, pct: e.target.value })} inputMode="decimal" className={`${field} pr-5 text-foreground`} data-testid="hl-sl-add-pct" />
+          <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px]">%</span>
+        </label>
+        {sp != null && spc != null && spc > 0 && spc < 100
+          ? twice("sl-add", `Stop ${spc}% at ${sp}`, () => {
+              onAct({ act: "sl", tradeId: t.id, price: sp, pct: spc }, "Stop added");
+              setAddSl({ price: "", pct: addSl.pct });
             })
           : <span />}
       </div>
@@ -1015,6 +1077,69 @@ function CancelIf({ t, coin, busy }: { t: TradeWithTags; coin: string; busy: boo
           {sure ? "Confirm" : "Arm"}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * A running trade managed at a price double-clicked on the chart: on the profit side, take a share there; on the
+ * other side, stop a share there (half secured while the rest trails on the main stop); or close a share now.
+ * 100% moves the main target or stop. Every button asks once more before it goes.
+ */
+function ManageAt({ t, price, last, x, y, busy, onClose, onAct }: { t: TradeWithTags; price: number; last: number | null; x: number; y: number; busy: boolean; onClose: () => void; onAct: (v: Record<string, unknown>, what: string) => void }) {
+  const [pct, setPct] = useState(50);
+  const [sure, setSure] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => setSure(null), [pct]);
+  useEffect(() => {
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && onClose();
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("pointerdown", away);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", away);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [onClose]);
+  const long = t.direction === "long";
+  // Which side of the price it is on decides what it can be: past the price in profit is a target, behind it a stop.
+  const profitSide = last == null ? null : long ? price > last : price < last;
+  const go = (id: string, v: Record<string, unknown>, what: string) => {
+    if (sure !== id) return setSure(id);
+    onAct(v, what);
+    onClose();
+  };
+  const btn = (id: string, label: string, v: Record<string, unknown>, what: string) => (
+    <button type="button" disabled={busy} onClick={() => go(id, v, what)} className={`w-full rounded px-2 py-1 text-left text-[12px] font-medium transition-colors disabled:opacity-40 ${sure === id ? "bg-amber-600 text-white" : "bg-secondary hover:bg-secondary/70"}`} data-testid={`hl-at-${id}`}>
+      {sure === id ? `Confirm: ${label.toLowerCase()}` : label}
+    </button>
+  );
+  const px = price.toLocaleString("en-US", { maximumFractionDigits: 6 });
+  const left = Math.min(x + 8, window.innerWidth - 216);
+  const top = Math.min(y + 8, window.innerHeight - 190);
+  return (
+    <div ref={box} style={{ left, top }} className="fixed z-50 w-52 space-y-1.5 rounded-md border border-border bg-card p-2 shadow-xl" data-testid="hl-manage-at">
+      <div className="flex items-center gap-1.5 font-mono text-[12px]">
+        {long ? <ArrowUpRight className="h-3.5 w-3.5 text-gain" /> : <ArrowDownRight className="h-3.5 w-3.5 text-loss" />}
+        <span className="font-semibold">{t.symbol}</span>
+        <span className="ml-auto text-muted-foreground">{px}</span>
+      </div>
+      <div className="grid grid-cols-4 gap-1">
+        {[25, 50, 75, 100].map((q) => (
+          <button key={q} type="button" onClick={() => setPct(q)} className={`rounded py-0.5 font-mono text-[11px] ${pct === q ? "bg-sky-600 text-white" : "bg-secondary/60 text-muted-foreground hover:text-foreground"}`} data-testid={`hl-at-pct-${q}`}>
+            {q}%
+          </button>
+        ))}
+      </div>
+      {profitSide !== false &&
+        (pct >= 100
+          ? btn("tp", `Target at ${px}`, { act: "move", tradeId: t.id, kind: "target", price }, "Target moved")
+          : btn("tp", `Take ${pct}% at ${px}`, { act: "tp", tradeId: t.id, price, pct }, "Take-profit added"))}
+      {profitSide !== true &&
+        (pct >= 100
+          ? btn("sl", `Stop at ${px}`, { act: "move", tradeId: t.id, kind: "stop", price }, "Stop moved")
+          : btn("sl", `Stop ${pct}% at ${px}`, { act: "sl", tradeId: t.id, price, pct }, "Stop added"))}
+      {btn("close", pct >= 100 ? "Close all now" : `Close ${pct}% now`, { act: "close", tradeId: t.id, pct }, pct >= 100 ? "Closed at market" : `${pct}% closed at market`)}
     </div>
   );
 }

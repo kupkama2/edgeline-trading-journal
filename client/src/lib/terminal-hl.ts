@@ -43,6 +43,8 @@ export interface HlExits {
   long?: boolean;
   master: number | null;
   partials: { oid: number; price: number; size: number; pct: number }[];
+  /** Partial stops: each closes a share at its own price. */
+  stops?: { oid: number; price: number; size: number; pct: number }[];
 }
 export const useHlExits = (account: string | null, coin: string, on: boolean) =>
   useQuery<HlExits>({
@@ -76,7 +78,9 @@ export const useHlAct = () =>
         | { act: "move"; tradeId: number; levels: Partial<Record<"entry" | "stop" | "target", number>> }
         | { act: "close"; tradeId: number; pct: number }
         | { act: "tp"; tradeId: number; price: number; pct: number; oid?: number }
-        | { act: "tp-cancel"; tradeId: number; oid: number },
+        | { act: "tp-cancel"; tradeId: number; oid: number }
+        | { act: "sl"; tradeId: number; price: number; pct: number; oid?: number }
+        | { act: "sl-cancel"; tradeId: number; oid: number },
     ) => {
       const { act, ...body } = v;
       return post(act, { ...body, confirm: true });

@@ -94,7 +94,7 @@ describe("the master and the partials", () => {
 describe("over the routes", () => {
   it("lists the master and each partial with its share of the size now", async () => {
     const r = await (await fetch(`${base}/api/terminal/hl/exits?account=Main&coin=BTC`)).json();
-    expect(r).toEqual({ long: true, size: 1, master: 55000, partials: [{ oid: 2, price: 52000, size: 0.25, pct: 25 }] });
+    expect(r).toEqual({ long: true, size: 1, master: 55000, partials: [{ oid: 2, price: 52000, size: 0.25, pct: 25 }], stops: [] });
   });
 
   it("adds a partial as a share of the size now, leaving the master alone", async () => {

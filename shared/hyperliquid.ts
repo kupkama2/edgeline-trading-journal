@@ -807,6 +807,16 @@ export function splitTakeProfits(orders: HlOpenOrder[], coin: string, long: bool
   return { master: tps.filter(isMaster), partials: tps.filter((o) => !isMaster(o)).sort((a, b) => ((a.triggerPx ?? 0) - (b.triggerPx ?? 0)) * (long ? 1 : -1)) };
 }
 
+/**
+ * A position's stops split the same way: the master protects whatever is left, and each partial stop closes a
+ * share of it (half kept tight while the other half trails). Moving the stop moves the master only.
+ */
+export function splitStops(orders: HlOpenOrder[], coin: string, long: boolean, positionSize: number): { master: HlOpenOrder[]; partials: HlOpenOrder[] } {
+  const sls = exitTriggersFor(orders, coin, long, "sl");
+  const isMaster = (o: HlOpenOrder) => o.isPositionTpsl || !(o.sz > 0) || o.sz >= positionSize * (1 - 1e-6);
+  return { master: sls.filter(isMaster), partials: sls.filter((o) => !isMaster(o)).sort((a, b) => ((b.triggerPx ?? 0) - (a.triggerPx ?? 0)) * (long ? 1 : -1)) };
+}
+
 export function parseFrontendOpenOrders(json: unknown): HlOpenOrder[] {
   if (!Array.isArray(json)) return [];
   const out: HlOpenOrder[] = [];

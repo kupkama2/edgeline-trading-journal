@@ -14,3 +14,14 @@ describe("resting orders on a coin where a position is held", () => {
     expect(hlPendingEntries([order({})], held)).toEqual([]);
   });
 });
+
+describe("a position's stops", () => {
+  it("keeps the whole-position stop as the master and a share's stop as a partial", async () => {
+    const { splitStops } = await import("@shared/hyperliquid");
+    const stop = (oid: number, px: number, sz: number) => order({ oid, side: "A", isTrigger: true, triggerPx: px, orderType: "Stop Market", reduceOnly: true, sz });
+    const { master, partials } = splitStops([stop(1, 90, 2), stop(2, 104, 1), stop(3, 101, 0.5)], "ZZZ", true, 2);
+    expect(master.map((o) => o.oid)).toEqual([1]);
+    // Nearest the price first: the tightest share's stop leads.
+    expect(partials.map((o) => o.oid)).toEqual([2, 3]);
+  });
+});

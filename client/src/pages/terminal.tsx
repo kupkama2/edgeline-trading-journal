@@ -1299,6 +1299,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     candles={chartCandles}
                     levels={hlSymbol ? hlLines : levels}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
+                    onManage={hlSymbol ? (price, x, y) => void hlDesk.current?.manageAt(price, x, y) : null}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
                     height={full ? Math.max(320, viewH - 150) : (phone ? Math.max(300, viewH - 270) : 500) + 110 * flowPanes}
                     entryActions={entryActions}
