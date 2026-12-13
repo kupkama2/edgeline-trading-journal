@@ -6,13 +6,13 @@
  * delivered is logged and dropped, never retried into a burst and never an error for whoever wrote the trade.
  */
 import type { Express, Request, Response } from "express";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { fetch as undiciFetch } from "undici";
-import { priceAlerts } from "@shared/schema";
-import { alertHit, alertSide, alertText, closedText, openedText, type ToldTrade } from "@shared/telegram-text";
+import { priceAlerts, trades } from "@shared/schema";
+import { TF_MS, alertHit, alertSide, alertText, closeHit, closedText, openedText, type AlertCloseTf, type ToldTrade } from "@shared/telegram-text";
 import { accounts, db, onTradeTold } from "./storage";
-import { fetchAllMids } from "./hyperliquid";
+import { fetchAllMids, readHlCandles } from "./hyperliquid";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
 const CHAT = process.env.TELEGRAM_CHAT_ID?.trim() || "";
@@ -62,26 +62,59 @@ export function tellTrade(userId: number, what: "opened" | "closed", t: ToldTrad
 
 let ticking = false;
 let noneWaiting = false;
+/** Per market and timeframe, the candle boundary last checked: a close alert asks the venue once per candle. */
+const closeSeen = new Map<string, number>();
+
 /** Every waiting alert against the venue's mids; one that is reached is told once and kept as fired. */
-async function checkAlerts(): Promise<void> {
+export async function checkAlerts(now = Date.now()): Promise<void> {
   if (ticking) return;
   ticking = true;
   try {
     // None waiting: the database is not asked again until one is made (it can then sleep).
     if (noneWaiting) return;
-    const waiting = await db.select().from(priceAlerts).where(isNull(priceAlerts.firedAt));
+    let waiting = await db.select().from(priceAlerts).where(isNull(priceAlerts.firedAt));
     if (!waiting.length) {
       noneWaiting = true;
       return;
     }
+    // A trade's alerts go with the trade: once it is no longer open or waiting, they are dropped unsaid.
+    const tradeIds = Array.from(new Set(waiting.map((a) => a.tradeId).filter((x): x is number => x != null)));
+    if (tradeIds.length) {
+      const live = new Set((await db.select({ id: trades.id }).from(trades).where(and(inArray(trades.id, tradeIds), inArray(trades.status, ["open", "pending"])))).map((t) => t.id));
+      const gone = waiting.filter((a) => a.tradeId != null && !live.has(a.tradeId)).map((a) => a.id);
+      if (gone.length) await db.delete(priceAlerts).where(inArray(priceAlerts.id, gone));
+      waiting = waiting.filter((a) => a.tradeId == null || live.has(a.tradeId));
+    }
     const books = Array.from(new Set(waiting.map((a) => (a.coin.includes(":") ? a.coin.slice(0, a.coin.indexOf(":")) : ""))));
     const mids: Record<string, number> = {};
     for (const dex of books) Object.assign(mids, await fetchAllMids(dex || undefined).catch(() => ({})));
+    // Close alerts: each market and timeframe read once, and only when a candle has closed since the last look.
+    const candles = new Map<string, { t: number; c: number }[]>();
+    for (const a of waiting) {
+      const tf = a.closeTf as AlertCloseTf | null;
+      if (!tf || !(tf in TF_MS)) continue;
+      const key = `${a.coin}|${tf}`;
+      const boundary = Math.floor(now / TF_MS[tf]);
+      if (candles.has(key) || closeSeen.get(key) === boundary) continue;
+      try {
+        const read = await readHlCandles(a.coin, tf as any, now - TF_MS[tf] * 3, now, 5);
+        candles.set(key, read.candles.map((k) => ({ t: k.t, c: k.c })));
+        closeSeen.set(key, boundary);
+      } catch {
+        /* asked again on the next tick */
+      }
+    }
     for (const a of waiting) {
       const mid = mids[a.coin];
-      if (!Number.isFinite(mid) || !alertHit({ price: a.price, side: a.side as "above" | "below" }, mid)) continue;
-      await db.update(priceAlerts).set({ firedAt: new Date().toISOString() }).where(eq(priceAlerts.id, a.id));
-      await sendTelegram(alertText({ id: a.id, coin: a.coin, price: a.price, side: a.side as "above" | "below", text: a.text }, mid));
+      const side = a.side as "above" | "below";
+      let at: number | null = null;
+      if (a.closeTf) {
+        const ks = candles.get(`${a.coin}|${a.closeTf}`);
+        if (ks) at = closeHit({ price: a.price, side }, a.closeTf as AlertCloseTf, ks, Date.parse(a.createdAt) || 0, now);
+      } else if (Number.isFinite(mid) && alertHit({ price: a.price, side }, mid)) at = mid;
+      if (at == null) continue;
+      await db.update(priceAlerts).set({ firedAt: new Date(now).toISOString() }).where(eq(priceAlerts.id, a.id));
+      await sendTelegram(alertText({ id: a.id, coin: a.coin, price: a.price, side, text: a.text, closeTf: a.closeTf }, Number.isFinite(mid) ? mid : at));
     }
   } catch (err: any) {
     console.error("[alerts]", String(err?.message ?? err).slice(0, 200));
@@ -94,26 +127,52 @@ export function startAlertWatch(everyMs = 15_000): void {
   setInterval(() => void checkAlerts(), everyMs).unref();
 }
 
+export interface AlertRow {
+  id: number;
+  coin: string;
+  price: number;
+  side: "above" | "below";
+  text: string;
+  tradeId: number | null;
+  closeTf: string | null;
+  by: string;
+}
+const rowOf = (a: typeof priceAlerts.$inferSelect): AlertRow => ({ id: a.id, coin: a.coin, price: a.price, side: a.side as "above" | "below", text: a.text, tradeId: a.tradeId ?? null, closeTf: a.closeTf ?? null, by: a.madeBy });
+
+/** The alerts still waiting, the owner's own. */
+export async function listAlerts(userId: number): Promise<AlertRow[]> {
+  return (await db.select().from(priceAlerts).where(and(eq(priceAlerts.userId, userId), isNull(priceAlerts.firedAt)))).map(rowOf);
+}
+
+/** A new alert: its side set from where the price is now, so it fires on the way there. */
+export async function addAlert(userId: number, a: { coin: string; price: number; last: number; text?: string; tradeId?: number | null; closeTf?: AlertCloseTf | null; by?: string }): Promise<AlertRow> {
+  const [row] = await db
+    .insert(priceAlerts)
+    .values({ userId, coin: a.coin, price: a.price, side: alertSide(a.price, a.last), text: (a.text ?? "").trim(), createdAt: new Date().toISOString(), tradeId: a.tradeId ?? null, closeTf: a.closeTf ?? null, madeBy: a.by ?? "" })
+    .returning();
+  noneWaiting = false;
+  return rowOf(row);
+}
+
+export async function removeAlerts(userId: number, ids: number[]): Promise<number> {
+  if (!ids.length) return 0;
+  return (await db.delete(priceAlerts).where(and(eq(priceAlerts.userId, userId), inArray(priceAlerts.id, ids))).returning({ id: priceAlerts.id })).length;
+}
+
 /** Under /api/terminal, so behind the Terminal's own guard. */
 export function registerAlertRoutes(app: Express): void {
   onTradeTold(tellTrade);
-  const mine = (req: Request) => eq(priceAlerts.userId, req.userId!);
   app.get("/api/terminal/alerts", async (req: Request, res: Response) => {
-    const rows = await db.select().from(priceAlerts).where(and(mine(req), isNull(priceAlerts.firedAt)));
-    res.json({ telegram: telegramOn(), alerts: rows.map((a) => ({ id: a.id, coin: a.coin, price: a.price, side: a.side, text: a.text })) });
+    res.json({ telegram: telegramOn(), alerts: await listAlerts(req.userId!) });
   });
   app.post("/api/terminal/alerts", async (req: Request, res: Response) => {
     const p = z.object({ coin: z.string().min(1).max(40), price: z.number().positive(), last: z.number().positive(), text: z.string().max(300).default("") }).safeParse(req.body);
     if (!p.success) return res.status(400).json({ message: "An alert needs a market and a price." });
-    const [row] = await db
-      .insert(priceAlerts)
-      .values({ userId: req.userId!, coin: p.data.coin, price: p.data.price, side: alertSide(p.data.price, p.data.last), text: p.data.text.trim(), createdAt: new Date().toISOString() })
-      .returning();
-    noneWaiting = false;
+    const row = await addAlert(req.userId!, { coin: p.data.coin, price: p.data.price, last: p.data.last, text: p.data.text });
     res.json({ id: row.id, telegram: telegramOn() });
   });
   app.delete("/api/terminal/alerts/:id", async (req: Request, res: Response) => {
-    await db.delete(priceAlerts).where(and(mine(req), eq(priceAlerts.id, Number(req.params.id))));
+    await removeAlerts(req.userId!, [Number(req.params.id)]);
     res.json({ ok: true });
   });
   /** A message to the chat on demand: the way to see that the bot and the chat id are right. */

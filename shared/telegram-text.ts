@@ -52,8 +52,24 @@ export interface PriceAlert {
   /** Fires when the price is at or above (`above`) or at or below the level: set from where the price was when it was made. */
   side: "above" | "below";
   text: string;
+  /** Waits for a candle of this timeframe to close past the price. */
+  closeTf?: string | null;
 }
+
+/** The timeframes a close can be waited for on, as Hyperliquid names them. */
+export const ALERT_CLOSE_TFS = ["5m", "15m", "1h", "4h", "1d"] as const;
+export type AlertCloseTf = (typeof ALERT_CLOSE_TFS)[number];
+export const TF_MS: Record<AlertCloseTf, number> = { "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
 
 export const alertSide = (price: number, last: number): "above" | "below" => (price >= last ? "above" : "below");
 export const alertHit = (a: Pick<PriceAlert, "price" | "side">, mid: number): boolean => (a.side === "above" ? mid >= a.price : mid <= a.price);
-export const alertText = (a: PriceAlert, mid: number): string => `${a.coin} ${a.side === "above" ? "up to" : "down to"} ${px(a.price)}${a.text.trim() ? `\n${a.text.trim()}` : ""}\nnow ${px(mid)}`;
+/**
+ * The latest candle of the alert's timeframe that has closed, made after the alert: did it close past the price?
+ * Candles from before the alert do not count, so an alert set under a candle that already closed past does not fire at once.
+ */
+export function closeHit(a: Pick<PriceAlert, "price" | "side">, tf: AlertCloseTf, candles: { t: number; c: number }[], createdAt: number, now: number): number | null {
+  const done = candles.filter((k) => k.t + TF_MS[tf] <= now && k.t + TF_MS[tf] > createdAt);
+  const k = done[done.length - 1];
+  return k && alertHit(a, k.c) ? k.c : null;
+}
+export const alertText = (a: PriceAlert, mid: number): string => `${a.coin} ${a.closeTf ? `${a.closeTf} close ${a.side}` : a.side === "above" ? "up to" : "down to"} ${px(a.price)}${a.text.trim() ? `\n${a.text.trim()}` : ""}\nnow ${px(mid)}`;

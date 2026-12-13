@@ -93,6 +93,9 @@ export interface PriceAlertRow {
   price: number;
   side: "above" | "below";
   text: string;
+  /** Waits for a candle of this timeframe to close past the price. */
+  closeTf?: string | null;
+  tradeId?: number | null;
 }
 const ALERTS = ["/api/terminal/alerts"];
 export const usePriceAlerts = () => useQuery<{ telegram: boolean; alerts: PriceAlertRow[] }>({ queryKey: ALERTS, refetchInterval: 60_000 });

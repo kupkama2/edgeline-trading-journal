@@ -23,9 +23,9 @@ export function usePriceAlertsOnChart(coin: string | null, last: number | null, 
   const add = useAddAlert();
   const remove = useRemoveAlert();
   const mine = useMemo(() => (coin ? (q.data?.alerts ?? []).filter((a) => a.coin === coin) : []), [q.data, coin]);
-  const sig = mine.map((a) => `${a.id}|${a.price}|${a.text}`).join(",");
+  const sig = mine.map((a) => `${a.id}|${a.price}|${a.text}|${a.closeTf ?? ""}`).join(",");
   useEffect(
-    () => onLines(mine.map((a) => ({ price: a.price, priceHigh: null, title: a.text ? `alert · ${a.text.slice(0, 24)}` : "alert", color: "#B2B5BE", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: ALERT_SRC }))),
+    () => onLines(mine.map((a) => ({ price: a.price, priceHigh: null, title: [a.closeTf ? `alert ${a.closeTf} close` : "alert", a.text.slice(0, 24)].filter(Boolean).join(" · "), color: "#B2B5BE", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: ALERT_SRC }))),
     [sig], // eslint-disable-line react-hooks/exhaustive-deps
   );
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps

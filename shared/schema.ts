@@ -901,6 +901,12 @@ export const priceAlerts = pgTable("price_alerts", {
   text: text("text").notNull().default(""),
   createdAt: text("created_at").notNull(),
   firedAt: text("fired_at"),
+  /** The trade it belongs to: dropped when that trade ends. */
+  tradeId: integer("trade_id"),
+  /** Fires on a candle of this timeframe closing past the price, not on a touch. */
+  closeTf: text("close_tf"),
+  /** 'ai' when the chat set it. */
+  madeBy: text("made_by").notNull().default(""),
 });
 
 /**

@@ -721,6 +721,108 @@ export const CHAT_TOOLS = [
     },
   }),
   tool({
+    name: "alerts",
+    description: "The owner's Telegram alerts still waiting: each one's id, market, price, which way it fires (above/below), whether it waits for a candle close (closeTf), the trade it belongs to and its note. Read it before changing or removing alerts.",
+    schema: z.object({}),
+    input_schema: obj({}),
+    run: async (userId) => {
+      if (!(await isOwnerUser(userId))) return { error: "Telegram alerts go to the owner's chat only." };
+      const { listAlerts, telegramOn } = await import("./telegram");
+      return { telegram: telegramOn(), alerts: await listAlerts(userId) };
+    },
+  }),
+  tool({
+    name: "set_alerts",
+    description:
+      "Set Telegram alerts for the owner, sent to his phone when the condition is met (checked every 15 seconds, each fires once). " +
+      "An alert is a price on a market; it fires when the price reaches it from where it is now (above or below is worked out). " +
+      "Conditions you can write: a touch of a price; a candle of a timeframe closing past the price (closeTf); for a trade, a multiple of its risk (r: 1 = one R in profit, -0.5 = half way to the stop), turned into a price from its entry and stop. " +
+      "An alert with a tradeId belongs to that trade and is dropped when the trade ends. " +
+      "Use it when he asks to be told, pinged or alerted about a price or a trade, or agrees to an alert you suggested. Say what you set, one line each. " +
+      "Note: 1-8 words on why (his reason, the level's name), never the price (the message carries it).",
+    schema: z.object({
+      items: z
+        .array(
+          z.object({
+            coin: z.string().regex(/^[A-Za-z0-9:_.-]{1,24}$/).optional(),
+            price: z.number().positive().optional(),
+            r: z.number().min(-1).max(20).optional(),
+            tradeId: z.number().int().positive().optional(),
+            closeTf: z.enum(["5m", "15m", "1h", "4h", "1d"]).optional(),
+            note: z.string().max(120).optional(),
+          }),
+        )
+        .min(1)
+        .max(20),
+    }),
+    input_schema: obj(
+      {
+        items: {
+          type: "array",
+          maxItems: 20,
+          items: obj({
+            coin: { type: "string", description: "The market as Hyperliquid names it (BTC, ETH, HYPE, xyz:GOLD). Taken from the trade when tradeId is given." },
+            price: { type: "number", description: "The price that fires it. Not with r." },
+            r: { type: "number", description: "For a trade: the multiple of its risk that fires it (2 = two R in profit, -0.5 = half way to the stop). Needs tradeId." },
+            tradeId: { type: "number", description: "The journal trade it belongs to (from open_positions or trades): dropped when the trade ends." },
+            closeTf: { type: "string", enum: ["5m", "15m", "1h", "4h", "1d"], description: "Fire only when a candle of this timeframe closes past the price, not on a touch." },
+            note: { type: "string", description: "1-8 words: why." },
+          }),
+        },
+      },
+      ["items"],
+    ),
+    run: async (userId, input) => {
+      if (!(await isOwnerUser(userId))) return { error: "Telegram alerts go to the owner's chat only." };
+      const { addAlert, telegramOn } = await import("./telegram");
+      const { fetchAllMids } = await import("./hyperliquid");
+      const s = storageFor(userId);
+      const mids = new Map<string, Record<string, number>>();
+      const midOf = async (coin: string) => {
+        const dex = coin.includes(":") ? coin.slice(0, coin.indexOf(":")) : "";
+        if (!mids.has(dex)) mids.set(dex, await fetchAllMids(dex || undefined).catch(() => ({})));
+        return mids.get(dex)![coin];
+      };
+      const set: unknown[] = [];
+      const errors: string[] = [];
+      for (let i = 0; i < input.items.length; i++) {
+        const it = input.items[i];
+        const n = `Alert ${i + 1}`;
+        const t = it.tradeId != null ? await s.getTrade(it.tradeId) : null;
+        if (it.tradeId != null && !t) { errors.push(`${n}: no trade ${it.tradeId}.`); continue; }
+        if (t && t.status !== "open" && t.status !== "pending") { errors.push(`${n}: trade ${t.id} has ended.`); continue; }
+        const coin = it.coin ?? (t ? (parseTerminalRef(t.terminal)?.symbol ?? t.symbol) : undefined);
+        if (!coin) { errors.push(`${n}: which market?`); continue; }
+        let price = it.price;
+        let note = it.note?.trim() ?? "";
+        if (it.r != null) {
+          if (!t) { errors.push(`${n}: an R alert needs tradeId.`); continue; }
+          const stop = t.initialStop;
+          if (stop == null || stop === t.entryPrice) { errors.push(`${n}: trade ${t.id} has no stop to measure R from.`); continue; }
+          const dir = t.direction === "short" ? -1 : 1;
+          price = Number((t.entryPrice + dir * it.r * Math.abs(t.entryPrice - stop)).toPrecision(6));
+          note = note || `${t.symbol} ${t.direction} ${it.r > 0 ? "+" : ""}${it.r}R`;
+        }
+        if (price == null || !(price > 0)) { errors.push(`${n}: a price or an R is needed.`); continue; }
+        const mid = await midOf(coin);
+        if (!Number.isFinite(mid)) { errors.push(`${n}: no live price for ${coin} on Hyperliquid.`); continue; }
+        set.push(await addAlert(userId, { coin, price, last: mid, text: note, tradeId: t?.id ?? null, closeTf: it.closeTf ?? null, by: "ai" }));
+      }
+      return { set, ...(errors.length ? { errors } : {}), ...(telegramOn() ? {} : { warning: "Telegram is not set up on the server: nothing will be sent until it is." }) };
+    },
+  }),
+  tool({
+    name: "remove_alerts",
+    description: "Remove waiting Telegram alerts by id (from alerts). To change one, remove it and set the new one.",
+    schema: z.object({ ids: z.array(z.number().int().positive()).min(1).max(50) }),
+    input_schema: obj({ ids: { type: "array", items: { type: "number" }, maxItems: 50 } }, ["ids"]),
+    run: async (userId, input) => {
+      if (!(await isOwnerUser(userId))) return { error: "Telegram alerts go to the owner's chat only." };
+      const { removeAlerts } = await import("./telegram");
+      return { removed: await removeAlerts(userId, input.ids) };
+    },
+  }),
+  tool({
     name: "trading_brain_search",
     description:
       "The trader's own trading brain: what his coaches teach, from their lessons, playbooks and topic pages. Search it before judging a setup, to hold it to his coaches' rules (entries, stops, which levels they trade, what they avoid), and for any question on how a coach trades. Answers with the brain's rules on which source to trust and the files that match, each with its summary; read the ones you need with trading_brain_read. Name which coach says what, and where they disagree.",
