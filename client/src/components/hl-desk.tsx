@@ -12,7 +12,7 @@ import type { Level, LevelField } from "@/components/chart-levels";
 import { useAllTrades } from "@/lib/data";
 import { useHlAct, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
-import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
+import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
 import { X } from "lucide-react";
@@ -26,6 +26,16 @@ const n = (s: string): number | null => {
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";
 const OWNIT_RISK_KEY = "edgeline.terminal.ownit-risk.v1";
+/** The trades he took off the chart (their ids); the rest are drawn faintly behind the one in focus. */
+const HIDDEN_KEY = "edgeline.terminal.hl-hidden-trades.v1";
+const readHidden = (): Set<number> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(scopedKey(HIDDEN_KEY)) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "number") : []);
+  } catch {
+    return new Set();
+  }
+};
 const TICK_KEY = "edgeline.terminal.ticket-venues.v1";
 const LOG_KEY = "edgeline.terminal.send-log.v1";
 /** One press of Send: the trade, and what each ticked venue answered. */
@@ -77,14 +87,33 @@ export const HlDesk = forwardRef<
   const acct = status.data?.accounts[0] ?? null;
   const journal = useAllTrades().data;
   const names = useMemo(() => levelInstruments("hyperliquid", coin), [coin]);
-  // This market's trades on this account that wait or run, newest first.
-  const mine = useMemo(
-    () => (journal ?? []).filter((t) => acct && t.account === acct.name && (t.status === "pending" || t.status === "open") && names.includes(t.symbol.toUpperCase())).sort((a, b) => b.entryTime.localeCompare(a.entryTime)),
-    [journal, acct, names],
-  );
+  // This market's trades on this account that wait or run, the entry nearest the price first.
+  const mine = useMemo(() => {
+    const all = (journal ?? []).filter((t) => acct && t.account === acct.name && (t.status === "pending" || t.status === "open") && names.includes(t.symbol.toUpperCase()));
+    return last != null ? all.sort((a, b) => Math.abs(a.entryPrice - last) - Math.abs(b.entryPrice - last)) : all.sort((a, b) => b.entryTime.localeCompare(a.entryTime));
+  }, [journal, acct, names, last]);
   const [picked, setPicked] = useState<number | null>(null);
   const live = mine.find((t) => t.id === picked) ?? null;
-  useEffect(() => setPicked(null), [coin]);
+  // A trade under the mouse in the list: drawn on the chart in place of the picked one, without a click.
+  const [hovered, setHovered] = useState<number | null>(null);
+  const shown = mine.find((t) => t.id === hovered) ?? live;
+  const [hidden, setHidden] = useState<Set<number>>(readHidden);
+  const toggleHidden = (id: number) =>
+    setHidden((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      try {
+        // Only ids of trades still on: a closed one's switch goes with it.
+        localStorage.setItem(scopedKey(HIDDEN_KEY), JSON.stringify(Array.from(next).filter((x) => (journal ?? []).some((t) => t.id === x && (t.status === "pending" || t.status === "open")))));
+      } catch {
+        /* private mode: kept for this visit only */
+      }
+      return next;
+    });
+  useEffect(() => {
+    setPicked(null);
+    setHovered(null);
+  }, [coin]);
 
   const [long, setLong] = useState(true);
   const [entry, setEntry] = useState("");
@@ -134,9 +163,22 @@ export const HlDesk = forwardRef<
     setStop(v(setup.stop));
     setTarget(setup.target != null ? v(setup.target) : "");
     drawn.current = setup.from === "drawn" ? `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` : null;
+    // The risks he named (through the chat), and those venues ticked.
+    if (setup.risk?.hl != null) {
+      setRisk(String(setup.risk.hl));
+      localStorage.setItem(RISK_KEY, String(setup.risk.hl));
+    }
+    if (setup.risk?.ownit != null) {
+      setOwRisk(String(setup.risk.ownit));
+      localStorage.setItem(OWNIT_RISK_KEY, String(setup.risk.ownit));
+    }
+    if (setup.risk && (setup.risk.hl != null || setup.risk.ownit != null)) setTick((t) => ({ hl: setup.risk!.hl != null || t.hl, ownit: setup.risk!.ownit != null || t.ownit }));
+    arm.current = setup.arm ? Date.now() : 0;
     setPicked(null);
     setOpen(true);
   }, [setup?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** When a hand-over asked for it: the moment the ticket is sized and clean, the Send button waits for the one confirm. */
+  const arm = useRef(0);
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
   
   // The side follows the stop: under the entry is a long.
@@ -215,8 +257,15 @@ export const HlDesk = forwardRef<
   ];
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
   useEffect(() => setSure(false), [long, entry, stop, target, risk, owRisk, tick, coin, picked, !!bridge, peg, pegFib]); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Where the click will send it: ticked, reachable and sized. */
-  const going = venues.filter((v) => v.on && v.p);
+  /*
+   * What already went through for these prices: a second press (after another venue failed) sends only to the
+   * venues still missing, never the same order twice. New prices or another market start afresh.
+   */
+  const planSig = `${coin}|${long}|${n(entry)}|${n(stop)}|${n(target)}|${peg}|${pegFib}`;
+  const [sent, setSent] = useState<{ sig: string; ids: ("hl" | "ownit")[] }>({ sig: "", ids: [] });
+  const sentHere = sent.sig === planSig ? sent.ids : [];
+  /** Where the click will send it: ticked, reachable, sized, and not already sent. */
+  const going = venues.filter((v) => v.on && v.p && !sentHere.includes(v.id));
   const problems = Array.from(new Set(venues.filter((v) => v.on).flatMap((v) => v.wrong)));
   const [sending, setSending] = useState(false);
   const [log, setLog] = useState<SendLog[]>(readLog);
@@ -261,6 +310,8 @@ export const HlDesk = forwardRef<
       }
     }
     setSending(false);
+    const okIds = todo.filter((v, i) => results[i]?.ok).map((v) => v.id);
+    setSent((was) => ({ sig: planSig, ids: Array.from(new Set([...(was.sig === planSig ? was.ids : []), ...okIds])) }));
     const entryAt = todo[0]?.p.entry ?? n(entry) ?? 0;
     const row: SendLog = { at: new Date().toISOString(), coin, long, entry: entryAt, results };
     const next = [row, ...readLog()].slice(0, 50);
@@ -270,18 +321,32 @@ export const HlDesk = forwardRef<
     toast({ title: failed.length ? `Not done: ${failed.map((r) => r.venue).join(", ")}` : `Sent: ${results.map((r) => r.venue).join(", ")}`, description: results.map((r) => `${r.venue}: ${r.text}`).join(" · "), variant: failed.length ? "destructive" : undefined });
   };
 
+  // Armed by a hand-over: once both previews are in and nothing is wrong, the button asks for the confirm. Given up after 30 s.
+  useEffect(() => {
+    if (!arm.current) return;
+    if (Date.now() - arm.current > 30_000) {
+      arm.current = 0;
+      return;
+    }
+    if (preview.isFetching || owPreview.isFetching || !open) return;
+    if (going.length > 0 && problems.length === 0) {
+      arm.current = 0;
+      setSure(true);
+    }
+  });
+
   const run = (what: string, job: Promise<unknown>) =>
     job.then(() => toast({ title: what })).catch((err) => toast({ title: `Not done: ${what.toLowerCase()}`, description: said(err), variant: "destructive" }));
 
   /* The chart's lines: the selected trade's when one is picked, else the ticket's. */
-  const lines = useMemo<Level[]>(() => {
-    if (live) {
-      const paused = !!(live as any).pausedAt;
-      const waiting = live.status === "pending";
-      const out: Level[] = [{ price: live.entryPrice, label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined }];
-      const s = currentStop(live);
+  const focusLines = useMemo<Level[]>(() => {
+    if (shown) {
+      const paused = !!(shown as any).pausedAt;
+      const waiting = shown.status === "pending";
+      const out: Level[] = [{ price: shown.entryPrice, label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined }];
+      const s = currentStop(shown);
       if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop" });
-      if (live.initialTarget != null) out.push({ price: live.initialTarget, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget" });
+      if (shown.initialTarget != null) out.push({ price: shown.initialTarget, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget" });
       return out;
     }
     const out: Level[] = [];
@@ -293,18 +358,31 @@ export const HlDesk = forwardRef<
     if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: true, field: "initialStop" });
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
-  }, [live, entry, stop, target, long, open]);
+  }, [shown, entry, stop, target, long, open]);
+  /* The other trades he keeps on the chart: quiet lines behind the one in focus, no axis labels. */
+  const lines = useMemo<Level[]>(() => {
+    const out = [...focusLines];
+    for (const t of mine) {
+      if (t.id === shown?.id || hidden.has(t.id)) continue;
+      const q = (c: string) => `${c}@0.45`;
+      out.push({ price: t.entryPrice, label: t.direction, color: q("entry"), dashed: true, faint: true });
+      const s = currentStop(t);
+      if (s != null) out.push({ price: s, label: "", color: q("stop"), dashed: true, faint: true });
+      if (t.initialTarget != null) out.push({ price: t.initialTarget, label: "", color: q("target"), dashed: true, faint: true });
+    }
+    return out;
+  }, [focusLines, mine, shown, hidden]);
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
   const box = useMemo<PlanBox | null>(() => {
-    if (live) {
-      const s = currentStop(live);
-      return s != null ? { side: live.direction === "long" ? "long" : "short", entry: live.entryPrice, stop: s, target: live.initialTarget ?? null } : null;
+    if (shown) {
+      const s = currentStop(shown);
+      return s != null ? { side: shown.direction === "long" ? "long" : "short", entry: shown.entryPrice, stop: s, target: shown.initialTarget ?? null } : null;
     }
     const e = n(entry);
     const s = n(stop);
     if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
     return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
-  }, [live, entry, stop, target, long, open]);
+  }, [shown, entry, stop, target, long, open]);
   const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -347,19 +425,30 @@ export const HlDesk = forwardRef<
       {mine.length > 0 && (
         <div className="bg-card py-1" data-testid="hl-desk-trades">
           {mine.map((t) => (
+            <div key={t.id} className={`grid grid-cols-[auto_minmax(0,1fr)] items-center transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""}`} onMouseEnter={() => setHovered(t.id)} onMouseLeave={() => setHovered((h) => (h === t.id ? null : h))}>
+            {/* The side's marker is the chart switch: filled, drawn on the chart; hollow, off it. */}
             <button
-              key={t.id}
+              type="button"
+              onClick={() => toggleHidden(t.id)}
+              className="flex h-full items-center py-1 pl-3 pr-1"
+              title={hidden.has(t.id) ? "Show on the chart" : "Hide from the chart"}
+              aria-pressed={!hidden.has(t.id)}
+              data-testid={`hl-trade-show-${t.id}`}
+            >
+              <span className={`block h-3.5 w-1.5 rounded-sm border ${t.direction === "long" ? "border-gain" : "border-loss"} ${hidden.has(t.id) ? "" : t.direction === "long" ? "bg-gain" : "bg-loss"}`} />
+            </button>
+            <button
               type="button"
               onClick={() => setPicked(picked === t.id ? null : t.id)}
-              className={`grid w-full grid-cols-[3px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""}`}
+              className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1 pl-1.5 pr-3 text-left font-mono text-[12px] ${hidden.has(t.id) && picked !== t.id ? "text-muted-foreground" : ""}`}
               data-testid={`hl-trade-${t.id}`}
             >
-              <span className={`h-4 rounded-sm ${t.direction === "long" ? "bg-gain" : "bg-loss"}`} />
               <span className="truncate">
                 {t.direction} {t.entryPrice}
               </span>
               <span className="text-muted-foreground">{(t as any).pausedAt ? "paused" : t.status === "pending" ? "resting" : "on"}</span>
             </button>
+            </div>
           ))}
         </div>
       )}
@@ -422,11 +511,21 @@ export const HlDesk = forwardRef<
                   {v.name}
                 </label>
                 <input value={v.risk} onChange={(e) => v.setRisk(e.target.value)} inputMode="decimal" aria-label={`${v.name} risk in dollars`} className={field} data-testid={`venue-${v.id}-risk`} />
-                <span className="truncate text-right font-mono text-muted-foreground" data-testid={`venue-${v.id}-size`}>{v.p ? v.p.size : ""}</span>
+                <span className={`truncate text-right font-mono ${sentHere.includes(v.id) ? "text-gain" : "text-muted-foreground"}`} title={sentHere.includes(v.id) ? "Sent already: a second press does not send it again" : undefined} data-testid={`venue-${v.id}-size`}>{sentHere.includes(v.id) ? "✓ sent" : v.p ? v.p.size : ""}</span>
               </div>
             ))}
           </div>
           {problems.length > 0 && <p className="text-[12px] text-amber-500" data-testid="hl-problems">{problems.join(" · ")}</p>}
+          {bridge && log[0]?.results.some((r) => r.venue === "Ownit" && !r.ok) && (
+            <button
+              type="button"
+              onClick={() => void reloadOwnitTab().then((r) => toast({ title: r.ok ? "Ownit reloaded" : "Ownit not reloaded", description: r.text, variant: r.ok ? undefined : "destructive" }))}
+              className="text-[12px] text-primary hover:underline"
+              data-testid="ownit-reload"
+            >
+              Reload the Ownit tab
+            </button>
+          )}
           {preview.isError && plan && <p className="text-[12px] text-amber-500">{said(preview.error)}</p>}
           <button
             type="button"

@@ -114,13 +114,12 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
       return { ...base, color: "#2962FF", width: 2, lineStyle: "dotted", vwapSource: "hlc3", fillBackground: false, vwapUpper: off, vwapLower: off, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, visible: false })) };
     }
     if (kind === "long-position" || kind === "short-position") {
-      // His position tool: two zones at transparency 80, grey line, white text. A long's target is blue and its
-      // stop grey; a short's the other way round (swapped on 13 Dec at his word: "what I'm used to").
+      // His position tool: two zones at transparency 80, grey line, white text. The target zone grey, the stop
+      // zone blue, on a long and a short alike (his word: grey is where the trade should go, blue the stop).
       // No price-axis tags: the library paints those green and red whatever the zones are; the tool's own
       // labels still give the prices.
       const base = factoryStyleFor(kind);
-      const long = kind === "long-position";
-      return { ...base, color: "#787B86", textColor: "#ffffff", targetColor: long ? POS_BLUE : POS_GREY, stopColor: long ? POS_GREY : POS_BLUE, targetTransparency: 80, stopTransparency: 80, showPriceLabels: false };
+      return { ...base, color: "#787B86", textColor: "#ffffff", targetColor: POS_GREY, stopColor: POS_BLUE, targetTransparency: 80, stopTransparency: 80, showPriceLabels: false };
     }
     if (kind === "rectangle") {
       // A grey box, see-through, no outline, with a dotted middle line.

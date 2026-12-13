@@ -349,8 +349,14 @@ export function MarketRead({
           ? { band: null, lines: withAtr([...line(ma.at.w20, "W 20", "#B2B5BE"), ...line(ma.at.w21, "W 21", "#B2B5BE", true), ...(crypto ? line(ma.at.w200, "200W", "#B2B5BE") : []), ...line(ma.at.weekOpen, "wO", "#868993", true), ...line(ma.at.monthOpen, "mO", "#868993", true)]) }
           : NO_OVERLAY;
       if (what === "atr") return atr ? { band: null, lines: [...line(atr.hi, "ATR hi", atr.reachedHi ? "#B39DDB" : "#7F8FA6", true), ...line(atr.lo, "ATR lo", atr.reachedLo ? "#B39DDB" : "#7F8FA6", true)] } : NO_OVERLAY;
-      // Scalp, Intraday and Swing lean 60% on their higher timeframe: that one is drawn.
-      const tf = what === "Scalp" ? "1h" : what === "Intraday" ? "4h" : what === "Swing" ? "1D" : what;
+      // Scalp, Intraday and Swing are two timeframes each: the higher one's band (it carries 60%), and both ones' swings and structure MAs.
+      const pair = what === "Scalp" ? ["15m", "1h"] : what === "Intraday" ? ["1h", "4h"] : what === "Swing" ? ["4h", "1D"] : null;
+      if (pair) {
+        const hi = forWhat(pair[1]);
+        const lo = forWhat(pair[0]);
+        return { band: hi.band, lines: [...lo.lines, ...hi.lines] };
+      }
+      const tf = what;
       if (!(tf in TF_MS)) return NO_OVERLAY;
       const bars = barsOf(tf);
       const read = named[tf];

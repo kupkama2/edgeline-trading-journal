@@ -41,7 +41,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
 import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
-import { PriceAlerts } from "@/components/price-alerts";
+import { usePriceAlertsOnChart } from "@/components/price-alerts";
 import { TerminalRules } from "@/components/terminal-rules";
 import { Segmented, num } from "@/components/trade-shared";
 import type { SessionResponse } from "@/components/login-gate";
@@ -457,7 +457,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
   // Price alerts of this market: lines on the chart, and the price last picked there for a new one.
   const [alertLines, setAlertLines] = useState<ContextLevel[]>([]);
-  const [alertAt, setAlertAt] = useState<{ price: number; n: number } | null>(null);
+  const chartAlerts = usePriceAlertsOnChart(hlSymbol, last, setAlertLines);
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
     const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title: reached ? `${title} ✓` : title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
@@ -844,7 +844,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
-      <div className={`grid gap-px ${chartOnly && !hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
+      <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
         <div className={full ? "fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background" : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
@@ -1290,7 +1290,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     vwapFrom={look.vwapFrom}
                     candleStyle={look.candleStyle}
                     indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
-                    onAlertAt={hlSymbol ? (price) => setAlertAt((was) => ({ price, n: (was?.n ?? 0) + 1 })) : undefined}
+                    alerts={chartAlerts}
                     rulesCoin={hlSymbol || undefined}
                     snapRef={snapRef}
                     flow={flow}
@@ -1300,19 +1300,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </div>
           </div>
 
+          {/* A Hyperliquid market: the chart stays the whole width; its trades (and the ticket, once a trade is set up) sit under it. Alerts live on the chart (right-click). */}
+          {/* Kept mounted in full screen (only hidden): the ticket's lines and box on the chart, and a drag of them, live here. */}
+          {hlSymbol && (
+            <div className={`min-w-0 ${full ? "hidden" : "grid"}`} data-testid="terminal-hl-below">
+              <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
+              <TerminalRules coin={hlSymbol} />
+            </div>
+          )}
           {!full && <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />}
           {!chartOnly && !full && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
-        {/* A Hyperliquid market: its own ticket and its trades, whatever else this account can do. */}
-        {hlSymbol && (
-          <div className="grid min-w-0 content-start gap-px overflow-hidden">
-            <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} />
-            <PriceAlerts coin={hlSymbol} last={last} at={alertAt} onLines={setAlertLines} />
-            <TerminalRules coin={hlSymbol} />
-          </div>
-        )}
         <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly || hlSymbol ? "hidden" : "grid"}`}>
           {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (

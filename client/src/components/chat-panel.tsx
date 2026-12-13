@@ -13,6 +13,7 @@ import { addChatDrawings } from "@/lib/chat-drawings";
 import { checkProposal, proposalLines, proposalRequests, type Proposal } from "@shared/terminal-proposal";
 import { apiRequest } from "@/lib/queryClient";
 import { fmtAmount } from "@shared/metrics";
+import { ThinkingDots } from "@/components/thinking-dots";
 import { chartOf, streamChat, useChatCandles, TOOL_LABEL, useChatHome, useChatThread, useDeleteChatThread, useSaveChatNotes, type ChatBubble, type ChatSetup, type ChatChart, type ChatEffort, type ChatThread } from "@/lib/chat";
 
 const MODEL_KEY = "edgeline.chat.model";
@@ -110,7 +111,7 @@ function NotesButton({ notes }: { notes: string }) {
 function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) => string }) {
   if (b.role === "user") {
     return (
-      <div className="flex justify-end" data-testid="chat-user">
+      <div className="flex justify-end animate-in fade-in slide-in-from-bottom-2 duration-300" data-testid="chat-user">
         <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary/15 px-3 py-2 text-sm">{b.text}</div>
       </div>
     );
@@ -139,7 +140,7 @@ function SetUpRow({ s }: { s: ChatSetup }) {
   const [, navigate] = useLocation();
   const go = (v: { entry: number; stop: number; target: number | null }) => {
     if (!setUpTrade({ coin: s.coin, side: s.side, ...v, from: "chat" })) return;
-    if (!window.location.pathname.startsWith("/terminal")) navigate("/terminal");
+    if (!/^#\/terminal/.test(window.location.hash)) navigate("/terminal");
   };
   const btn = "inline-flex items-center gap-1 rounded bg-primary px-1.5 py-0.5 font-sans text-[11px] font-medium text-white hover:bg-primary/90";
   return (
@@ -233,6 +234,7 @@ function ToolChips({ tools }: { tools: { name: string; done: boolean; ok: boolea
  * window is folded, so an answer being written carries on.
  */
 export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBusy?: (busy: boolean) => void }) {
+  const [, navigate] = useLocation();
   const home = useChatHome();
   const [threadId, setThreadId] = useState<number | null>(null);
   const thread = useChatThread(threadId);
@@ -307,6 +309,13 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
           if (e.name === "suggest_setup") {
             const made = saveAiSetup(e.input);
             if (made) setups.push({ coin: made.coin, side: made.side, ai: { entry: made.entry, stop: made.stop, target: made.targets[0] ?? null }, mine: made.mine });
+            // Asked to set it up: the Terminal's ticket opens filled (and the risks he named), armed for his one confirm click.
+            const fill = (e.input as any)?.fill;
+            if (made && fill) {
+              const v = fill.version === "mine" && made.mine ? made.mine : { entry: made.entry, stop: made.stop, target: made.targets[0] ?? null };
+              const risk = { hl: typeof fill.hyperliquid === "number" ? fill.hyperliquid : undefined, ownit: typeof fill.ownit === "number" ? fill.ownit : undefined };
+              if (setUpTrade({ coin: made.coin, side: made.side, ...v, from: "chat", risk, arm: true }) && !/^#\/terminal/.test(window.location.hash)) navigate("/terminal");
+            }
           }
           // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
           if (e.name === "draw_on_chart") toDraw.push(e.input);
@@ -372,9 +381,19 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="chat-panel">
-      <div className="flex items-center justify-between gap-1 border-b border-border/60 px-2 py-1.5">
-        <span className="pl-1 text-sm font-semibold" title="Reads your screener, positions, journal and charts, and can search the web. It cannot place or change a trade. Billed to the server's Anthropic key per message.">
+      {/* The header folds the chat on a click anywhere but its own controls. */}
+      <div
+        className="flex cursor-pointer select-none items-center justify-between gap-1 border-b border-border/60 px-2 py-1.5 transition-colors hover:bg-secondary/40"
+        onClick={(e) => {
+          if ((e.target as Element).closest("button, select, input, a, [role=button]")) return;
+          onFold();
+        }}
+        title="Fold the chat away"
+        data-testid="chat-head"
+      >
+        <span className="flex items-center gap-2 pl-1 text-sm font-semibold" title="Reads your screener, positions, journal and charts, and can search the web. It cannot place or change a trade. Billed to the server's Anthropic key per message.">
           Chat
+          {answering && <ThinkingDots />}
         </span>
         <div className="flex min-w-0 items-center gap-0.5">
           <select className={`${select} min-w-0 max-w-[9.5rem]`} value={threadId ?? ""} onChange={(e) => (e.target.value ? (stop.current?.abort(), setLive(null), setThreadId(Number(e.target.value))) : fresh())} aria-label="Conversation" data-testid="chat-thread">
@@ -450,12 +469,19 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
                 {live.charts.map((c, i) => (
                   <ChartCard key={i} c={c} />
                 ))}
-                {live.text && <Markdown text={live.text} />}
+                {live.text && (
+                  <div className="animate-in fade-in duration-300">
+                    <Markdown text={live.text} />
+                    {!live.error && <ThinkingDots className="mt-1 opacity-70" />}
+                  </div>
+                )}
                 {!live.error && !live.text && (
-                  <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                    <Loader2 className="mt-0.5 h-3 w-3 shrink-0 animate-spin" />
-                    <span className="line-clamp-2">{live.thinking ? live.thinking.split("\n").filter(Boolean).pop() : live.tools.length ? "Reading the data…" : "Thinking…"}</span>
-                  </p>
+                  <div className="flex items-start gap-2 rounded-lg bg-secondary/40 px-3 py-2 text-xs animate-in fade-in slide-in-from-bottom-1 duration-300" data-testid="chat-thinking">
+                    <ThinkingDots className="mt-1 shrink-0" />
+                    <span className="line-clamp-2 bg-[linear-gradient(90deg,hsl(var(--muted-foreground))_0%,hsl(var(--muted-foreground))_40%,hsl(var(--foreground))_50%,hsl(var(--muted-foreground))_60%,hsl(var(--muted-foreground))_100%)] bg-[length:200%_100%] bg-clip-text text-transparent animate-chat-shimmer motion-reduce:animate-none">
+                      {live.thinking ? live.thinking.split("\n").filter(Boolean).pop() : live.tools.length ? "Reading the data…" : "Thinking…"}
+                    </span>
+                  </div>
                 )}
                 {live.error && (
                   <p className="text-xs text-amber-500" data-testid="chat-error">

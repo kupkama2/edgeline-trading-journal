@@ -745,6 +745,21 @@ const toBar = (k: Candle) => ({
  * switch moves the chart with everything else instead of leaving one dark
  * rectangle in the middle of a light page.
  */
+/** A colour made see-through by a factor: hsl() with or without its own alpha, #rrggbb, or rgb(). */
+export function withAlpha(c: string, a: number): string {
+  if (!(a < 1)) return c;
+  const hsl = /^hsl\(([^/)]+?)(?:\s*\/\s*([\d.]+))?\)$/.exec(c);
+  if (hsl) return `hsl(${hsl[1].trim()} / ${+(Number(hsl[2] ?? 1) * a).toFixed(3)})`;
+  const hex = /^#([0-9a-f]{6})$/i.exec(c);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+  const rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(c);
+  if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${+(Number(rgb[4] ?? 1) * a).toFixed(3)})`;
+  return c;
+}
+
 function palette(host: HTMLElement) {
   const cs = getComputedStyle(host);
   const tok = (name: string, alpha?: number, fallback = "#888888") => {
@@ -1238,7 +1253,7 @@ export function Candles({
   vwapFrom = "day",
   candleStyle = "normal",
   indicatorsMenu,
-  onAlertAt,
+  alerts,
   rulesCoin,
   snapRef,
   flow,
@@ -1325,8 +1340,8 @@ export function Candles({
   candleStyle?: CandleStyle;
   /** The right-click menu's "Hide indicators": whether they are hidden, and the switch. */
   indicatorsMenu?: { hidden: boolean; toggle: () => void };
-  /** The right-click menu's "Alert at": a price to be told about. Offered only where this is given. */
-  onAlertAt?: (price: number) => void;
+  /** Price alerts from the right-click menu: "Add alert" asks what it is for, "Remove alert" on an alert's line. Offered only where this is given. */
+  alerts?: { add: (price: number, text: string) => Promise<void>; remove: (price: number) => void };
   /** A Hyperliquid market: a Fib on it can follow the high and alert, from its panel or the right-click menu. */
   rulesCoin?: string;
   /** Filled with a function that takes a picture of the chart and lists what was drawn on it, for the chat. */
@@ -2379,7 +2394,8 @@ export function Candles({
       series.createPriceLine({
         price: l.price,
         // One of the trade's own colours by name, or a colour given outright.
-        color: (colors as any)[l.color] ?? (/^(#|rgb|hsl)/.test(l.color) ? l.color : colors.entry),
+        // "stop@0.45": that colour, see-through.
+        color: withAlpha((colors as any)[l.color.split("@")[0]] ?? (/^(#|rgb|hsl)/.test(l.color) ? l.color.split("@")[0] : colors.entry), l.color.includes("@") ? Number(l.color.split("@")[1]) : 1),
         lineWidth: 1,
         // A level kept for context rather than one in force — the stop a
         // trade started with, once it has been moved. Dotted and unlabelled
@@ -2828,8 +2844,10 @@ export function Candles({
   };
   const setFreeScale = (_: null) => requestAnimationFrame(readFree);
   /* The right-click menu, and what it switches. */
-  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; fib?: string | null } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null; fib?: string | null } | null>(null);
   const fibActs = useFibActions(drawings, rulesCoin);
+  /* A new alert being written: where, at what price, and the words. */
+  const [alertDraft, setAlertDraft] = useState<{ x: number; y: number; price: number; text: string; busy: boolean } | null>(null);
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -3139,7 +3157,19 @@ export function Candles({
           const hov = drawings?.hoveredId?.() ?? null;
           const fib = hov && fibActs && (drawings!.drawings().find((d) => d.id === hov) as any)?.kind === "fib-retracement" ? hov : null;
           if (fib) drawings!.select([fib]);
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, fib });
+                    // Right-clicked on an alert's line: the menu offers to remove it.
+          let alert: number | null = null;
+          let ad = 7;
+          for (const l of contextRef.current ?? []) {
+            if (l.src !== "alert") continue;
+            const c = a.series.priceToCoordinate(l.price);
+            if (c != null && Math.abs(c - (e.clientY - r.top)) < ad) {
+              ad = Math.abs(c - (e.clientY - r.top));
+              alert = l.price;
+            }
+          }
+          setAlertDraft(null);
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib });
         }}
       />
       {menu && (
@@ -3152,7 +3182,8 @@ export function Candles({
           {(
             [
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
-              menu.price != null && onAlertAt && ["alert", `Alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => onAlertAt(Number(menu.price!.toFixed(digitsFor(menu.price!))))],
+              menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
+              menu.price != null && alerts && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
               ...(menu.fib && fibActs
                 ? (() => {
                     const id = menu.fib;
@@ -3184,6 +3215,41 @@ export function Candles({
             </button>
           ))}
         </div>
+      )}
+      {alertDraft && alerts && (
+        <form
+          className="absolute z-30 flex w-[260px] items-center gap-1.5 rounded-md border border-border bg-popover p-1.5 shadow-lg"
+          style={{ left: Math.max(0, Math.min(alertDraft.x, (hostRef.current?.clientWidth ?? 9999) - 266)), top: Math.max(0, Math.min(alertDraft.y, (hostRef.current?.clientHeight ?? 9999) - 44)) }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (alertDraft.busy) return;
+            setAlertDraft({ ...alertDraft, busy: true });
+            alerts.add(alertDraft.price, alertDraft.text.trim()).then(
+              () => setAlertDraft(null),
+              () => setAlertDraft((d) => (d ? { ...d, busy: false } : d)),
+            );
+          }}
+          data-testid="chart-alert-draft"
+        >
+          <span className="shrink-0 font-mono text-[12px]">{alertDraft.price}</span>
+          <input
+            autoFocus
+            value={alertDraft.text}
+            onChange={(e) => setAlertDraft({ ...alertDraft, text: e.target.value })}
+            onKeyDown={(e) => e.key === "Escape" && setAlertDraft(null)}
+            onBlur={(e) => {
+              if (!e.currentTarget.form?.contains(e.relatedTarget as Node | null) && !alertDraft.text.trim() && !alertDraft.busy) setAlertDraft(null);
+            }}
+            placeholder="what is it for"
+            maxLength={300}
+            className="min-w-0 flex-1 rounded border border-border/60 bg-background px-2 py-1 text-[12px] outline-none focus:border-primary"
+            data-testid="chart-alert-text"
+          />
+          <button type="submit" disabled={alertDraft.busy} className="shrink-0 rounded bg-primary px-2 py-1 text-[12px] font-medium text-primary-foreground disabled:opacity-40" data-testid="chart-alert-save">
+            Set
+          </button>
+        </form>
       )}
       {scaleBox && (
         <button
