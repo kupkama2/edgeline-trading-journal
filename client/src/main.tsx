@@ -13,3 +13,13 @@ void queryClient.prefetchQuery({ queryKey: ["/api/session"] });
 void queryClient.prefetchQuery({ queryKey: ["/api/trades"] }).catch(() => {});
 
 createRoot(document.getElementById("root")!).render(<App />);
+
+// Installable as an app: the worker keeps the app's own files (never its data, see public/sw.js) so the
+// home-screen icon opens at once. Only in a build: in development it would serve yesterday's code.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
+      /* without it the app works as before, from the network */
+    });
+  });
+}

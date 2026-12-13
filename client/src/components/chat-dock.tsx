@@ -54,7 +54,7 @@ export function ChatDock() {
         <div
           ref={box}
           {...fl.card}
-          className={`fixed z-50 flex ${fl.floating ? "" : "bottom-3 right-3 h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))]"} origin-bottom-right flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-[opacity,transform,visibility] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+          className={`fixed z-50 flex ${fl.floating ? "" : "bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))]"} origin-bottom-right flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-[opacity,transform,visibility] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
             open ? "visible translate-y-0 scale-100 opacity-100" : "pointer-events-none invisible translate-y-3 scale-[0.97] opacity-0"
           }`}
           role="dialog"
@@ -71,7 +71,7 @@ export function ChatDock() {
       <button
         type="button"
         onClick={() => show(true)}
-        className={`fixed bottom-3 right-3 z-50 flex h-11 items-center gap-2 rounded-full border bg-card px-4 text-sm font-medium shadow-lg transition-[opacity,transform,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-primary/50 motion-reduce:transition-none ${
+        className={`fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] right-3 z-50 flex h-11 items-center gap-2 rounded-full border bg-card px-4 text-sm font-medium shadow-lg transition-[opacity,transform,border-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-primary/50 motion-reduce:transition-none ${
           busy ? "border-primary/40" : "border-border"
         } ${open ? "pointer-events-none translate-y-2 scale-90 opacity-0" : "translate-y-0 scale-100 opacity-100"}`}
         title="Open the chat"

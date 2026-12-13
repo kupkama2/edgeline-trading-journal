@@ -67,7 +67,7 @@ export function BottomDock({
     <>
       <div
         {...fl.card}
-        className={`fixed z-[55] flex origin-bottom-left flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl ${fl.floating ? "" : `bottom-3 max-h-[min(560px,calc(100dvh-6rem))] w-[min(440px,calc(100vw-1.5rem))] max-sm:left-3 ${at}`} ${ease} ${
+        className={`fixed z-[55] flex origin-bottom-left flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl ${fl.floating ? "" : `bottom-[calc(0.75rem+env(safe-area-inset-bottom))] max-h-[min(560px,calc(100dvh-6rem))] w-[min(440px,calc(100vw-1.5rem))] max-sm:left-3 ${at}`} ${ease} ${
           open ? "visible translate-y-0 scale-100 opacity-100" : "pointer-events-none invisible translate-y-3 scale-[0.97] opacity-0"
         }`}
         role="dialog"
@@ -89,7 +89,7 @@ export function BottomDock({
       <button
         type="button"
         onClick={() => onOpen(true)}
-        className={`fixed bottom-3 z-[55] flex h-11 items-center gap-2 rounded-full border border-border bg-card px-4 text-sm font-medium shadow-lg hover:-translate-y-0.5 hover:border-primary/50 ${at} ${atPhone} ${ease} ${open ? "pointer-events-none translate-y-2 scale-90 opacity-0" : "translate-y-0 scale-100 opacity-100"}`}
+        className={`fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-[55] flex h-11 items-center gap-2 rounded-full border border-border bg-card px-4 text-sm font-medium shadow-lg hover:-translate-y-0.5 hover:border-primary/50 ${at} ${atPhone} ${ease} ${open ? "pointer-events-none translate-y-2 scale-90 opacity-0" : "translate-y-0 scale-100 opacity-100"}`}
         tabIndex={open ? -1 : 0}
         aria-hidden={open}
         data-testid={`dock-${id}-open`}
