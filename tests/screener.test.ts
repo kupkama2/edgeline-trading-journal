@@ -404,6 +404,7 @@ function candles(coin: string, iv: "1h" | "1d", start: number, end: number) {
   return out;
 }
 
+let leaderboardAsks = 0;
 function startVenue(): Promise<string> {
   return new Promise((resolve) => {
     venue = createServer((req, res) => {
@@ -412,6 +413,7 @@ function startVenue(): Promise<string> {
       req.on("end", () => {
         // The liquidation map's leaderboard, answered empty and not counted among the venue's info calls.
         if (req.url?.includes("/leaderboard")) {
+          leaderboardAsks++;
           res.writeHead(200, { "content-type": "application/json" });
           return res.end(JSON.stringify({ leaderboardRows: [] }));
         }
@@ -494,8 +496,13 @@ describe.skipIf(!DB)("the screener's run", () => {
   it("reads the universe, filters it, measures every coin, keeps the snapshot, and records how long it took", async () => {
     const { runScreener } = await import("../server/screener");
     fail = new Set(["DOGE"]);
+    const asksBefore = leaderboardAsks;
     const run = await runScreener({ force: true });
     expect(run.tookMs).toBeGreaterThanOrEqual(0);
+    // The liquidation map is off by default: no leaderboard, no account read.
+    expect(run.liqStatus).toMatchObject({ off: true, accounts: 0 });
+    expect(leaderboardAsks).toBe(asksBefore);
+    expect(calls.some((c) => c.startsWith("clearinghouseState"))).toBe(false);
     // BTC, the stable, the delisted and the thin one are out; DOGE is in with its error.
     expect(run.rows.map((r) => r.coin).sort()).toEqual(["DOGE", "ETH", "SOL"]);
     expect(run.errors).toBe(1);
