@@ -353,7 +353,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         </div>
       </aside>
 
-      <main className="mx-auto max-w-5xl px-3 py-5 md:px-6 md:py-6">{children}</main>
+      <main className="mx-auto max-w-5xl px-3 py-5 max-sm:pb-24 md:px-6 md:py-6">{children}</main>
 
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (
