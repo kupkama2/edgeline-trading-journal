@@ -29,6 +29,7 @@ import { BAR_MS } from "./binance";
 import { candleStore } from "./storage";
 import { publicRelayFor, relayPublic } from "./relay";
 import { registerCache } from "./meter";
+import { forgetBars, liveBars, type BarRead } from "./bar-store";
 
 /** The pair a trade is read against, on the venue its account names. */
 export function pairForTradeAt(
@@ -101,6 +102,11 @@ export async function readCandlesAt(
   // A window that ends in the past is the same bars every time it is asked
   // for; one that runs to now is the same bars until the current bar closes.
   const liveEnd = endMs > Date.now() - bar;
+  // A window that runs to now is cut from the market's series in memory, topped up rather than read again (server/bar-store.ts).
+  if (liveEnd) {
+    const kept = await liveBars(seriesKey(pair, interval), interval, startMs, endMs, maxBars, venueRead(pair, interval), { staleOk, allowLateStart });
+    if (kept) return kept;
+  }
   const key = `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}:${Math.floor(startMs)}:${liveEnd ? Math.floor(endMs / bar) : Math.floor(endMs)}:${maxBars}:${allowLateStart ? 1 : 0}`;
   const held = candleCache.get(key);
   if (held && held.until > Date.now()) return held.read;
@@ -192,7 +198,17 @@ function remember(key: string, read: CandleRead, ttl: number): void {
 export function forgetCandles(): void {
   candleCache.clear();
   lastLive.clear();
+  forgetBars();
 }
+
+/** The one name a market's series goes by, whoever asks: the trade charts, the terminal, the plan watch. */
+export const seriesKey = (pair: { symbol: string; market: string; venue?: string | null }, interval: Interval): string => `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}`;
+
+/** How a series is read from its venue. */
+const venueRead =
+  (pair: PairRef, interval: Interval): BarRead =>
+  (from, to, allowLateStart, maxBars) =>
+    pair.venue === "hyperliquid" ? readHlCandles(pair.symbol, interval, from, to, maxBars) : readCandles(pair, interval, from, to, maxBars, allowLateStart);
 
 /** Just the bars, for callers that do not care where they came from. */
 export async function fetchCandlesAt(
