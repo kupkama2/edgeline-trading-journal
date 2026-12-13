@@ -661,6 +661,10 @@ class VolumeProfileShade {
   }
 }
 
+/** The indicators whose lines a right-click can find and hide. */
+export type ChartIndicator = "band" | "ma" | "vwap";
+const CHART_INDICATOR_NAMES: Record<ChartIndicator, string> = { band: "trend band", ma: "structure MAs", vwap: "VWAP" };
+
 export type { LevelDraft, LevelField } from "@/components/chart-levels";
 
 /**
@@ -1254,6 +1258,7 @@ export function Candles({
   vwapFrom = "day",
   candleStyle = "normal",
   indicatorsMenu,
+  onHideIndicator,
   alerts,
   rulesCoin,
   snapRef,
@@ -1343,6 +1348,8 @@ export function Candles({
   candleStyle?: CandleStyle;
   /** The right-click menu's "Hide indicators": whether they are hidden, and the switch. */
   indicatorsMenu?: { hidden: boolean; toggle: () => void };
+  /** Right-clicked on an indicator's line: the menu offers to hide that one indicator. */
+  onHideIndicator?: (k: ChartIndicator) => void;
   /** Price alerts from the right-click menu: "Add alert" asks what it is for, "Remove alert" on an alert's line. Offered only where this is given. */
   alerts?: { add: (price: number, text: string) => Promise<void>; remove: (price: number) => void };
   /** A Hyperliquid market: a Fib on it can follow the high and alert, from its panel or the right-click menu. */
@@ -2867,7 +2874,33 @@ export function Candles({
   };
   const setFreeScale = (_: null) => requestAnimationFrame(readFree);
   /* The right-click menu, and what it switches. */
-  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null; fib?: string | null } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null; fib?: string | null; ind?: ChartIndicator | null } | null>(null);
+  /** The indicator whose line is under the pointer (within a few pixels), on the price pane. */
+  function indicatorAt(x: number, y: number): ChartIndicator | null {
+    const a = api.current;
+    if (!a) return null;
+    const logical = a.chart.timeScale().coordinateToLogical(x);
+    if (logical == null) return null;
+    const i = Math.round(logical);
+    const groups: [ChartIndicator, ISeriesApi<"Line">[]][] = [
+      ["band", a.bandLines],
+      ["ma", (structSeries.current?.lines ?? []) as ISeriesApi<"Line">[]],
+      ["vwap", vwapSeries.current ? [vwapSeries.current as ISeriesApi<"Line">] : []],
+    ];
+    let best: ChartIndicator | null = null;
+    let bd = 7;
+    for (const [k, list] of groups)
+      for (const s of list) {
+        const d = s.dataByIndex(i, MismatchDirection.None) as { value?: number } | null;
+        if (d?.value == null) continue;
+        const c = s.priceToCoordinate(d.value);
+        if (c != null && Math.abs(c - y) < bd) {
+          bd = Math.abs(c - y);
+          best = k;
+        }
+      }
+    return best;
+  }
   const fibActs = useFibActions(drawings, rulesCoin);
   /* A new alert being written: where, at what price, and the words. */
   const [alertDraft, setAlertDraft] = useState<{ x: number; y: number; price: number; text: string; busy: boolean } | null>(null);
@@ -3192,7 +3225,7 @@ export function Candles({
             }
           }
           setAlertDraft(null);
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib });
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib, ind: onHideIndicator ? indicatorAt(e.clientX - r.left, e.clientY - r.top) : null });
         }}
       />
       {menu && (
@@ -3204,6 +3237,7 @@ export function Candles({
         >
           {(
             [
+              menu.ind && onHideIndicator && ["hide-ind", `Hide ${CHART_INDICATOR_NAMES[menu.ind]}`, () => onHideIndicator(menu.ind!)],
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
               menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
               menu.price != null && alerts && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],

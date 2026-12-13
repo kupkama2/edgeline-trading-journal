@@ -1305,6 +1305,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     vwapFrom={look.vwapFrom}
                     candleStyle={look.candleStyle}
                     indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
+                    onHideIndicator={(k) => ind[k] && flip(k)}
                     alerts={chartAlerts}
                     rulesCoin={hlSymbol || undefined}
                     snapRef={snapRef}

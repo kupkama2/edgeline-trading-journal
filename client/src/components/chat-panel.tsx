@@ -397,12 +397,13 @@ export default function ChatPanel({ onFold, onBusy }: { onFold: () => void; onBu
     <div className="flex h-full min-h-0 flex-col" data-testid="chat-panel">
       {/* The header folds the chat on a click anywhere but its own controls. */}
       <div
+        data-drag-handle
         className="flex cursor-pointer select-none items-center justify-between gap-1 border-b border-border/60 px-2 py-1.5 transition-colors hover:bg-secondary/40"
         onClick={(e) => {
           if ((e.target as Element).closest("button, select, input, a, [role=button]")) return;
           onFold();
         }}
-        title="Fold the chat away"
+        title="Click to fold · drag to move, drop on the bottom edge to dock"
         data-testid="chat-head"
       >
         <span className="flex items-center gap-2 pl-1 text-sm font-semibold" title="Reads your screener, positions, journal and charts, and can search the web. It cannot place or change a trade. Billed to the server's Anthropic key per message.">

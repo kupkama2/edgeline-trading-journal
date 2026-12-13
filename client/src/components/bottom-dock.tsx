@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
+import { useFloating } from "@/components/floating-window";
 
 export function useDockOpen(id: string): [boolean, (v: boolean) => void] {
   const key = scopedKey(`edgeline.dock.${id}.v1`);
@@ -60,11 +61,13 @@ export function BottomDock({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onOpen]);
+  const fl = useFloating(id);
   const ease = "transition-[opacity,transform,visibility] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none";
   return (
     <>
       <div
-        className={`fixed bottom-3 z-[55] flex max-h-[min(560px,calc(100dvh-6rem))] w-[min(440px,calc(100vw-1.5rem))] origin-bottom-left flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl max-sm:left-3 ${at} ${ease} ${
+        {...fl.card}
+        className={`fixed z-[55] flex origin-bottom-left flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl ${fl.floating ? "" : `bottom-3 max-h-[min(560px,calc(100dvh-6rem))] w-[min(440px,calc(100vw-1.5rem))] max-sm:left-3 ${at}`} ${ease} ${
           open ? "visible translate-y-0 scale-100 opacity-100" : "pointer-events-none invisible translate-y-3 scale-[0.97] opacity-0"
         }`}
         role="dialog"
@@ -72,12 +75,13 @@ export function BottomDock({
         aria-hidden={!open}
         data-testid={`dock-${id}`}
       >
-        <button type="button" onClick={() => onOpen(false)} className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-2 text-left text-[13px] font-medium" title="Fold" data-testid={`dock-${id}-fold`}>
+        <button type="button" onClick={() => onOpen(false)} data-drag-handle className="flex shrink-0 cursor-grab items-center gap-2 border-b border-border/60 px-3 py-2 text-left text-[13px] font-medium active:cursor-grabbing" title="Click to fold · drag to move, drop on the bottom edge to dock" data-testid={`dock-${id}-fold`}>
           {icon}
           {label}
           <ChevronDown className="ml-auto h-4 w-4 text-muted-foreground" />
         </button>
         <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        {fl.extras}
       </div>
       <button
         type="button"
