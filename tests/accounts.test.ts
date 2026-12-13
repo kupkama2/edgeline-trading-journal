@@ -366,10 +366,13 @@ describe.skipIf(!DB)("the owner adopts a journal without duplicating it", () => 
  * route file would reopen every hole the tests above just closed.
  */
 describe("the routes cannot reach the database directly", () => {
-  const src = readFileSync(new URL("../server/routes.ts", import.meta.url), "utf8");
+  // The journal's routes, registered by server/routes.ts and kept by subject beside it, and the AI helpers they share.
+  const files = ["routes.ts", "trade-routes.ts", "market-routes.ts", "account-routes.ts", "review-routes.ts", "note-routes.ts", "llm.ts"];
+  const src = files.map((f) => readFileSync(new URL(`../server/${f}`, import.meta.url), "utf8")).join("\n");
 
   it("imports no unscoped storage handle", () => {
-    expect(src).not.toMatch(/import\s*\{[^}]*\bdb\b[^}]*\}\s*from\s*["']\.\/storage["']/);
+    expect(src).not.toMatch(/import\s*\{[^}]*\bdb\b[^}]*\}\s*from\s*["']\.\/(storage|db)["']/);
+    expect(src).not.toMatch(/import\s*\{[^}]*\bsql\b[^}]*\}\s*from\s*["']\.\/db["']/);
     expect(src).not.toMatch(/import\s*\{[^}]*\bstorage\b[^}]*\}\s*from\s*["']\.\/storage["']/);
   });
 
