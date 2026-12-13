@@ -53,20 +53,23 @@ export async function copyDatabase(from: Sql, to: Sql, schemaSql: string, opts: 
     if (!cols.length) continue;
     const list = cols.map((c) => `"${c}"`).join(", ");
     let n = 0;
-    // A cursor, so a large table never sits in memory whole.
-    await from.unsafe(`SELECT ${list} FROM "${table}"`).cursor(BATCH, async (rows: Record<string, unknown>[]) => {
+    // A cursor, so a large table never sits in memory whole; read as an iterator, so each batch is written before the next is asked for.
+    for await (const rows of from.unsafe(`SELECT ${list} FROM "${table}"`).cursor(BATCH) as AsyncIterable<Record<string, unknown>[]>) {
       // An insert carries at most 65,534 values: wide tables go in smaller pieces.
       const per = Math.max(1, Math.floor(60_000 / cols.length));
       for (let i = 0; i < rows.length; i += per) await (to as any)`INSERT INTO ${to(table)} ${(to as any)(rows.slice(i, i + per), ...cols)}`;
       n += rows.length;
-    });
-    // Each serial column's sequence past its highest value.
+    }
+    log(`${table}: ${n} rows`);
+  }
+
+  // Each serial column's sequence past its highest value, once every row is in.
+  for (const table of order) {
     const serials = await to<{ column_name: string; seq: string }[]>`
       SELECT column_name, pg_get_serial_sequence(${`"${table}"`}, column_name) AS seq
         FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = ${table} AND pg_get_serial_sequence(${`"${table}"`}, column_name) IS NOT NULL`;
     for (const s of serials) await to.unsafe(`SELECT setval('${s.seq}', COALESCE((SELECT max("${s.column_name}") FROM "${table}"), 0) + 1, false)`);
-    log(`${table}: ${n} rows`);
   }
 
   const tables: CopyReport["tables"] = [];
