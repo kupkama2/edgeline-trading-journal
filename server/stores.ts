@@ -172,6 +172,21 @@ export const screenerStore = {
   async pruneLiqHistory(before: string): Promise<void> {
     await sql`DELETE FROM liq_history WHERE at < ${before}`;
   },
+  /**
+   * Snapshots older than `before` thinned to one per `stepMs` (the first of each step kept). The table grows by a
+   * few hundred rows an hour and is the largest there is; what reads the older part of it (the week-ago volume,
+   * the coin's 60-day chart, the track record, which fills gaps from the hourly candles) does not need every hour.
+   * Returns how many snapshots were dropped.
+   */
+  async thinSnapshots(before: string, stepMs: number): Promise<number> {
+    const rows = await sql<{ at: string }[]>`SELECT DISTINCT at FROM screener_snapshots WHERE at < ${before} ORDER BY at`;
+    const drop = thinStamps(
+      rows.map((r) => r.at),
+      stepMs,
+    );
+    for (let i = 0; i < drop.length; i += 200) await sql`DELETE FROM screener_snapshots WHERE at IN ${sql(drop.slice(i, i + 200))}`;
+    return drop.length;
+  },
   /** Snapshots and runs older than their windows, gone. Series are one row per coin and replace themselves. */
   async prune(before: string, runsBefore = before): Promise<void> {
     await sql`DELETE FROM screener_snapshots WHERE at < ${before}`;
@@ -179,6 +194,20 @@ export const screenerStore = {
     await sql`DELETE FROM screener_runs WHERE at < ${runsBefore}`;
   },
 };
+
+/** The stamps to drop so that one is left per `stepMs`: the first of each step stays. In order. */
+export function thinStamps(stamps: string[], stepMs: number): string[] {
+  const kept = new Set<number>();
+  const drop: string[] = [];
+  for (const at of stamps.slice().sort()) {
+    const ms = Date.parse(at);
+    if (!Number.isFinite(ms)) continue;
+    const step = Math.floor(ms / stepMs);
+    if (kept.has(step)) drop.push(at);
+    else kept.add(step);
+  }
+  return drop;
+}
 
 export const calendarStore = {
   /** A source's events from `from` on replaced by what it just gave: a release moved or dropped is not kept. */

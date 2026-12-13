@@ -15,6 +15,8 @@ import { queryClient } from "@/lib/queryClient";
 import { prefetchTradeCandles } from "@/lib/data";
 import { candlesKey, sheetFeed, useHlSymbols } from "@/lib/terminal";
 
+/** How often the live trades' charts are read again. */
+const AGAIN_MS = 10 * 60_000;
 /** How many markets after the pinned three are read ahead. */
 const AHEAD = 6;
 /** The timeframe every Call Sheet chart opens on. */
@@ -67,7 +69,9 @@ export function useChartPreload() {
 
 /**
  * The charts of the open and waiting trades, read into the page as soon as the trades are known and again every
- * two minutes: they are the ones opened first, so they are there when one is.
+ * ten minutes: they are the ones opened first, so they are there when one is. A chart opened between two reads is
+ * drawn at once from the last one and brought up to date behind it, from the server's memory; reading every open
+ * trade's whole window every two minutes, in every tab, bought nothing anyone could see.
  */
 export function useLiveTradeCharts(): void {
   const trades = useQuery<{ id: number; status: string }[]>({ queryKey: ["/api/trades"] }).data;
@@ -75,11 +79,11 @@ export function useLiveTradeCharts(): void {
   useEffect(() => {
     if (!ids) return;
     const run = () => {
-      for (const id of ids.split(",")) prefetchTradeCandles(Number(id), 90_000);
+      for (const id of ids.split(",")) prefetchTradeCandles(Number(id), AGAIN_MS - 60_000);
     };
     // After the page's own first requests, not among them.
     const first = setTimeout(run, 1500);
-    const again = setInterval(run, 2 * 60_000);
+    const again = setInterval(run, AGAIN_MS);
     return () => {
       clearTimeout(first);
       clearInterval(again);
