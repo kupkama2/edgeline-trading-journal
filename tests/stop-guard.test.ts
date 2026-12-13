@@ -1,0 +1,95 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const sent: unknown[] = [];
+const told: string[] = [];
+let answer: any = { status: "ok", response: { type: "order", data: { statuses: ["waitingForTrigger"] } } };
+
+vi.mock("../server/hl-trade", () => ({
+  hlMarket: async (coin: string) => ({ coin, asset: 3, szDecimals: 3 }),
+  hlExchange: async (_key: string, action: unknown) => {
+    sent.push(action);
+    if (answer instanceof Error) throw answer;
+    return answer.response;
+  },
+}));
+vi.mock("../server/telegram", () => ({ tellOwner: async (_u: number, text: string) => (told.push(text), true) }));
+vi.mock("../server/secrets", () => ({ open: (x: string) => (x === "sealed" ? "0xkey" : null) }));
+
+const { guardStops, resetStopGuard, STOP_GRACE_MS } = await import("../server/stop-guard");
+
+const logs: any[] = [];
+const s = { logTerminal: async (row: any) => logs.push(row) } as any;
+const acct = { name: "Main", hlAgentKey: "sealed" } as any;
+const pos = (over: Partial<Parameters<typeof guardStops>[3][number]> = {}) => ({ coin: "ETH", long: true, size: 2, hasStop: false, stop: 3000, tradeId: 7, ...over });
+
+beforeEach(() => {
+  resetStopGuard();
+  sent.length = 0;
+  told.length = 0;
+  logs.length = 0;
+  answer = { response: { type: "order", data: { statuses: ["waitingForTrigger"] } } };
+});
+
+describe("stop guard", () => {
+  it("waits out the grace, then places the journal's stop for the whole position and says so", async () => {
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, 0);
+    expect(sent).toHaveLength(0);
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, STOP_GRACE_MS);
+    expect(sent).toHaveLength(1);
+    const a: any = sent[0];
+    expect(a.grouping).toBe("positionTpsl");
+    expect(a.orders[0]).toMatchObject({ a: 3, b: false, r: true, s: "2" });
+    expect(a.orders[0].t.trigger).toMatchObject({ tpsl: "sl", triggerPx: "3000" });
+    expect(told[0]).toMatch(/ETH long had no stop.*Stop placed at 3,000/);
+    expect(logs[0]).toMatchObject({ action: "stop-guard", tradeId: 7, ok: true });
+  });
+
+  it("does nothing while a stop rests", async () => {
+    await guardStops(s, acct, 1, [pos({ hasStop: true })], { ETH: 3100 }, 0);
+    await guardStops(s, acct, 1, [pos({ hasStop: true })], { ETH: 3100 }, STOP_GRACE_MS * 10);
+    expect(sent).toHaveLength(0);
+    expect(told).toHaveLength(0);
+  });
+
+  it("does not place a stop price has already gone through, and alerts", async () => {
+    await guardStops(s, acct, 1, [pos({ long: false, stop: 3000 })], { ETH: 3100 }, 0);
+    await guardStops(s, acct, 1, [pos({ long: false, stop: 3000 })], { ETH: 3100 }, STOP_GRACE_MS);
+    expect(sent).toHaveLength(0);
+    expect(told[0]).toMatch(/ETH short has NO STOP.*already through the stop 3,000/);
+  });
+
+  it("alerts once when no stop is known or no key is saved, and says when one is back", async () => {
+    const p = pos({ stop: null });
+    await guardStops(s, acct, 1, [p], {}, 0);
+    await guardStops(s, acct, 1, [p], {}, STOP_GRACE_MS);
+    await guardStops(s, acct, 1, [p], {}, STOP_GRACE_MS + 10 * 60_000);
+    expect(told.filter((x) => /NO STOP.*no stop known/.test(x))).toHaveLength(1);
+    await guardStops(s, acct, 1, [pos({ hasStop: true })], {}, STOP_GRACE_MS + 11 * 60_000);
+    expect(told.at(-1)).toMatch(/stop back on/);
+
+    resetStopGuard();
+    told.length = 0;
+    await guardStops(s, { name: "Main" } as any, 1, [pos()], { ETH: 3100 }, 0);
+    await guardStops(s, { name: "Main" } as any, 1, [pos()], { ETH: 3100 }, STOP_GRACE_MS);
+    expect(sent).toHaveLength(0);
+    expect(told[0]).toMatch(/no API key saved/);
+  });
+
+  it("tells a refusal, and tries again only after a while", async () => {
+    answer = { response: { type: "order", data: { statuses: [{ error: "Insufficient margin" }] } } };
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, 0);
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, STOP_GRACE_MS);
+    expect(told[0]).toMatch(/NO STOP.*placing it failed: refused/);
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, STOP_GRACE_MS + 60_000);
+    expect(sent).toHaveLength(1);
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, STOP_GRACE_MS + 6 * 60_000);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("forgets a position once it is closed: a new one gets its own grace", async () => {
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, 0);
+    await guardStops(s, acct, 1, [], { ETH: 3100 }, 10_000);
+    await guardStops(s, acct, 1, [pos()], { ETH: 3100 }, STOP_GRACE_MS);
+    expect(sent).toHaveLength(0);
+  });
+});

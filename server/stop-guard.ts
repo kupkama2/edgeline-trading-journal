@@ -1,0 +1,113 @@
+/**
+ * No open position is left without a stop.
+ *
+ * Each tracker pass hands over the Hyperliquid positions it read and whether a
+ * stop rests on the book for each. One without a stop for longer than a short
+ * grace (an order and its stop go out a moment apart) is put right: the stop
+ * the journal holds for that trade is placed, reduce-only, for the whole
+ * position. The owner is told on Telegram either way: what was placed, or why
+ * nothing could be (no key, no stop known, price already through it, the venue
+ * refused). Told once per bare spell, and again when a stop is back.
+ *
+ * Runs inside the tracker's pass, which already holds the terminal lock, so it
+ * never races a stop being moved by hand.
+ */
+import type { AccountSettings } from "@shared/schema";
+import { hlExitOrder, hlOrderAction, hlPrice, hlStatusWord } from "@shared/hl-orders";
+import type { DatabaseStorage } from "./storage";
+import { open } from "./secrets";
+import { hlExchange, hlMarket } from "./hl-trade";
+import { tellOwner } from "./telegram";
+
+/** How long a position may sit without a stop before the guard acts. */
+export const STOP_GRACE_MS = 30_000;
+/** After a placement that did not hold, how long before it is tried again. */
+const RETRY_MS = 5 * 60_000;
+
+export interface GuardPosition {
+  coin: string;
+  long: boolean;
+  size: number;
+  hasStop: boolean;
+  /** The journal's stop for this trade (its current one), when the trade is tracked. */
+  stop: number | null;
+  tradeId: number | null;
+}
+
+interface Bare {
+  since: number;
+  told: boolean;
+  triedAt: number | null;
+}
+const bare = new Map<string, Bare>();
+
+/** For tests. */
+export const resetStopGuard = () => bare.clear();
+
+const fmt = (n: number) => (Math.abs(n) >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : String(+n.toPrecision(6)));
+const said = (err: any) => String(err?.message ?? err).slice(0, 200);
+
+export async function guardStops(s: DatabaseStorage, acct: AccountSettings, userId: number, positions: GuardPosition[], mids: Record<string, number>, now = Date.now()): Promise<void> {
+  const prefix = `${userId}:${acct.name}:`;
+  const live = new Set<string>();
+  for (const p of positions) {
+    if (!(p.size > 0)) continue;
+    const key = `${prefix}${p.coin}:${p.long ? "L" : "S"}`;
+    live.add(key);
+    const name = `${p.coin.replace(/^[^:]+:/, "")} ${p.long ? "long" : "short"}`;
+    const was = bare.get(key);
+    if (p.hasStop) {
+      if (was?.told) await tellOwner(userId, `✅ ${name}: stop back on (${acct.name}).`).catch(() => false);
+      bare.delete(key);
+      continue;
+    }
+    const b: Bare = was ?? { since: now, told: false, triedAt: null };
+    bare.set(key, b);
+    if (now - b.since < STOP_GRACE_MS) continue;
+    if (b.triedAt != null && now - b.triedAt < RETRY_MS) continue;
+    b.triedAt = now;
+
+    const mid = Number.isFinite(mids[p.coin]) ? mids[p.coin] : null;
+    let why: string | null = null;
+    if (p.stop == null || !(p.stop > 0)) why = "no stop known for it";
+    else if (mid != null && (p.long ? p.stop >= mid : p.stop <= mid)) why = `price ${fmt(mid)} is already through the stop ${fmt(p.stop)}`;
+    else if (!acct.hlAgentKey) why = "no API key saved";
+    let placed: number | null = null;
+    if (!why) {
+      try {
+        const key2 = open(acct.hlAgentKey!);
+        if (!key2) throw new Error("the stored key could not be opened");
+        const m = await hlMarket(p.coin);
+        const px = hlPrice(p.stop!, m.szDecimals);
+        const action = hlOrderAction([hlExitOrder(m.asset, p.long, px, p.size, "sl")], "positionTpsl");
+        const at = new Date(now).toISOString();
+        let res: any;
+        try {
+          res = await hlExchange(key2, action);
+          await s.logTerminal({ at, account: acct.name, action: "stop-guard", tradeId: p.tradeId, request: JSON.stringify(action), response: JSON.stringify(res ?? null).slice(0, 4000), ok: true });
+        } catch (err) {
+          await s.logTerminal({ at, account: acct.name, action: "stop-guard", tradeId: p.tradeId, request: JSON.stringify(action), response: said(err), ok: false });
+          throw err;
+        }
+        const st: unknown[] = Array.isArray(res?.data?.statuses) ? res.data.statuses : [];
+        const bad = st.map(hlStatusWord).find((w) => !w.ok);
+        if (!st.length) throw new Error("the venue did not say whether it took it");
+        if (bad) throw new Error(`refused: ${bad.text}`);
+        placed = px;
+      } catch (err) {
+        why = `placing it failed: ${said(err)}`;
+      }
+    }
+    const mins = Math.max(1, Math.round((now - b.since) / 60_000));
+    const text =
+      placed != null
+        ? `🛑 ${name} had no stop (${acct.name}, ${mins}m). Stop placed at ${fmt(placed)}.`
+        : `🚨 ${name} has NO STOP (${acct.name}, ${mins}m): ${why}. Set one now.`;
+    // Told once a spell, unless placing just failed again or it was placed: each of those is news.
+    if (!b.told || placed != null || why?.startsWith("placing")) await tellOwner(userId, text).catch(() => false);
+    b.told = placed == null;
+    console.error(`[stop-guard] ${text}`);
+  }
+  // Positions gone: forgotten.
+  for (const k of Array.from(bare.keys())) if (k.startsWith(prefix) && !live.has(k)) bare.delete(k);
+}

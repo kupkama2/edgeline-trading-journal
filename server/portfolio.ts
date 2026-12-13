@@ -42,6 +42,7 @@ import {
   parseHexAmount,
   parseLlamaCoins,
   parseDexPrices,
+  poolPrice,
 } from "@shared/portfolio";
 import { parseClearinghouseState } from "@shared/hyperliquid";
 
@@ -232,7 +233,7 @@ async function readEvm(a: PortfolioAddress, costs: Map<string, number>): Promise
         const unpriced = rows.filter((r) => r.price == null && r.id !== "native");
         if (unpriced.length) {
           const found = await dexPrices(chain.dex, unpriced.map((r) => r.id));
-          for (const r of unpriced) r.price = found.get(r.id.toLowerCase())?.price ?? null;
+          for (const r of unpriced) r.price = poolPrice(r.amount, found.get(r.id.toLowerCase()));
         }
         for (const r of rows) {
           const key = positionKey("evm", a.address, chain.id, r.id);
@@ -272,8 +273,8 @@ async function readEvm(a: PortfolioAddress, costs: Map<string, number>): Promise
  * stays without a price, and a request that fails leaves things as they
  * were: this only ever adds.
  */
-async function dexPrices(chain: string, addresses: string[]): Promise<Map<string, { price: number; symbol: string | null }>> {
-  const out = new Map<string, { price: number; symbol: string | null }>();
+async function dexPrices(chain: string, addresses: string[]): Promise<Map<string, { price: number; symbol: string | null; liquidityUsd: number }>> {
+  const out = new Map<string, { price: number; symbol: string | null; liquidityUsd: number }>();
   for (let i = 0; i < addresses.length && i < 150; i += 30) {
     const batch = addresses.slice(i, i + 30);
     const raw = await getJson(`${DEX}/tokens/v1/${chain}/${batch.join(",")}`).catch(() => null);
@@ -327,8 +328,16 @@ async function readSolana(a: PortfolioAddress, costs: Map<string, number>): Prom
       parseLlamaPrices(raw).forEach((v, k) => prices.set(k, v));
     }
     // Mints the first source has no price for, asked of the pools they trade in.
-    const missing = tokens.filter((t) => !prices.has(`solana:${t.mint}`)).map((t) => t.mint);
-    if (missing.length) (await dexPrices("solana", missing)).forEach((v, k) => prices.set(`solana:${k}`, v));
+    const missing = tokens.filter((t) => !prices.has(`solana:${t.mint}`));
+    if (missing.length) {
+      const found = await dexPrices("solana", missing.map((t) => t.mint));
+      // A pool price only for what that pool could pay for.
+      for (const t of missing) {
+        const f = found.get(t.mint);
+        const px = poolPrice(t.amount, f);
+        if (f && px != null) prices.set(`solana:${t.mint}`, { price: px, symbol: f.symbol });
+      }
+    }
     const rows = [
       ...(sol > 0 ? [{ id: "native", asset: "SOL", amount: sol, price: prices.get("coingecko:solana")?.price ?? null }] : []),
       ...tokens.map((t) => {

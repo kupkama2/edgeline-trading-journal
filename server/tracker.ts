@@ -33,6 +33,8 @@ import { relayConnected } from "./relay";
 import { fillsSince, positions, rulesFor, type Venue } from "./binance-trade";
 import { fetchAllMids, fetchClearinghouseState, fetchFrontendOpenOrders, fetchUserFillsSince } from "./hyperliquid";
 import { asInsert, oneAtATime } from "./venue-sync";
+import { guardStops } from "./stop-guard";
+import { currentStop } from "@shared/stops";
 import { findClaim } from "@shared/claim";
 import { applySnapshot, newTag, noteFullRead, reconcileOne, refOf, restingOnStream, type PassMode } from "./terminal";
 
@@ -849,6 +851,22 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
     out.opened.push(made.id);
     tracked.push({ t: made, ref: refOf(made) });
   }
+
+  // No position is left without a stop: one bare past a short grace gets the journal's stop, and the owner is told.
+  await guardStops(
+    s,
+    acct,
+    acct.userId,
+    held
+      .filter((p) => !unread.has(splitHlAsset(p.coin).dex ?? ""))
+      .map((p) => {
+        const long = p.szi > 0;
+        const t = tracked.find((x) => x.ref.symbol === p.coin && x.ref.positionSide === (long ? "LONG" : "SHORT"))?.t ?? null;
+        return { coin: p.coin, long, size: Math.abs(p.szi), hasStop: bracketsOnHl(orders, p.coin, long).stopId != null, stop: t ? currentStop(t) : null, tradeId: t?.id ?? null };
+      }),
+    mids,
+    now,
+  ).catch((err) => console.error("[stop-guard]", said(err)));
 
   // A book that could not be read says nothing about its orders: the waiting trades are left as they are this pass.
   if (!unread.size) await syncPending(s, acct.name, hlPendingEntries(orders, held), waiting.filter((w) => !converted.has(w.id)), fills);
