@@ -73,6 +73,7 @@ export const useHlAct = () =>
       v:
         | { act: "cancel" | "pause" | "resume"; tradeId: number }
         | { act: "move"; tradeId: number; kind: "entry" | "stop" | "target"; price: number }
+        | { act: "move"; tradeId: number; levels: Partial<Record<"entry" | "stop" | "target", number>> }
         | { act: "close"; tradeId: number; pct: number }
         | { act: "tp"; tradeId: number; price: number; pct: number; oid?: number }
         | { act: "tp-cancel"; tradeId: number; oid: number },
