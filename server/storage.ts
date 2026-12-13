@@ -95,7 +95,7 @@ if (!DATABASE_URL) {
  */
 const LIBPQ_ONLY_PARAMS = ["channel_binding"];
 
-function stripLibpqOnlyParams(url: string): string {
+export function stripLibpqOnlyParams(url: string): string {
   const q = url.indexOf("?");
   if (q === -1) return url;
   const kept = url
@@ -127,7 +127,7 @@ export const db = drizzle(sql);
  * version, or another one, gets the whole script as before. To run it
  * regardless (a table dropped by hand, say), start once with SCHEMA_FORCE=1.
  */
-const SCHEMA_SQL = `
+export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS trading_styles (
   id SERIAL PRIMARY KEY,
   name TEXT NOT NULL,

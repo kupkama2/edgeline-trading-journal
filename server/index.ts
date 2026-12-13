@@ -52,6 +52,9 @@ app.use((req, res, next) => {
 
 
 (async () => {
+  // The one-time move to another database: nothing else starts while it runs (server/db-copy.ts).
+  if (process.env.DB_COPY === "1") return (await import("./db-copy")).runCopyOnBoot();
+
   // Tables must exist before any route can serve a query.
   const { initSchema } = await import("./storage");
   await initSchema();
