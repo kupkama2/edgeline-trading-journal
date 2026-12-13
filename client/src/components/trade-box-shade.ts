@@ -35,6 +35,9 @@ const LINE = "120,123,134"; // #787B86, the tool's line colour
 /** Money up and down. */
 const UP = "8,153,129";
 const DOWN = "242,54,69";
+/** The open position's stop and target lines: the zone colours, lifted so they read on a dark chart. */
+const STOP_LINE = "41,98,255";
+const TARGET_LINE = "160,163,172";
 /** Each box's width and the gap between two, in bars. */
 const WIDTH = 14;
 const GAP = 2;
@@ -78,12 +81,13 @@ export class TradeBoxShade {
     const ts = this.chart?.timeScale();
     if (!s || !ts) return;
     const k = b.dim ? 0.6 : 1;
-    const across = (price: number, col: string, alpha: number, dash: boolean) => {
+    const across = (price: number, col: string, alpha: number, dash: boolean, width = 1) => {
       const y = s.priceToCoordinate(price);
       if (y == null) return;
-      const py = Math.round(y * vr) + 0.5;
+      const lw = Math.max(1, Math.round(width * hr));
+      const py = Math.round(y * vr) + (lw % 2 ? 0.5 : 0);
       c.strokeStyle = `rgba(${col},${alpha * k})`;
-      c.lineWidth = Math.max(1, Math.round(hr));
+      c.lineWidth = lw;
       c.setLineDash(dash ? [5 * hr, 4 * hr] : []);
       c.beginPath();
       c.moveTo(0, py);
@@ -91,11 +95,11 @@ export class TradeBoxShade {
       c.stroke();
       c.setLineDash([]);
     };
-    across(b.stop, STOP, 0.9, true);
-    if (b.target != null) across(b.target, TARGET, 0.9, true);
+    across(b.stop, STOP_LINE, 0.95, true, 1.5);
+    if (b.target != null) across(b.target, TARGET_LINE, 0.95, true, 1.5);
     const last = this.lastPrice();
     const up = last != null && (last - b.entry) * (b.side === "long" ? 1 : -1) >= 0;
-    across(b.entry, up ? UP : DOWN, 0.85, false);
+    across(b.entry, up ? UP : DOWN, 0.95, false, 2);
     // The open P&L: a band past the last candle, from the entry to the price.
     const yE = s.priceToCoordinate(b.entry);
     const yP = last != null ? s.priceToCoordinate(last) : null;
@@ -104,7 +108,11 @@ export class TradeBoxShade {
       const x0 = Math.round(xL * hr);
       const top = Math.round(Math.min(yE, yP) * vr);
       const h = Math.max(1, Math.round(Math.abs(yP - yE) * vr));
-      c.fillStyle = `rgba(${up ? UP : DOWN},${0.14 * k})`;
+      // Strongest by the candles, fading toward the scale.
+      const g = c.createLinearGradient(x0, 0, W, 0);
+      g.addColorStop(0, `rgba(${up ? UP : DOWN},${0.26 * k})`);
+      g.addColorStop(1, `rgba(${up ? UP : DOWN},${0.04 * k})`);
+      c.fillStyle = g;
       c.fillRect(x0, top, W - x0, h);
     }
   }
@@ -118,9 +126,9 @@ export class TradeBoxShade {
     const last = this.lastPrice();
     const risk = Math.abs(b.entry - b.stop);
     const pnlAt = (p: number) => (p - b.entry) * dir * size;
-    const h = Math.round(20 * vr);
-    const pad = 7 * hr;
-    const radius = 4 * hr;
+    const h = Math.round(22 * vr);
+    const pad = 8 * hr;
+    const radius = 5 * hr;
     c.font = `600 ${Math.round(11 * vr)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     c.textBaseline = "middle";
     c.textAlign = "left";
@@ -134,6 +142,16 @@ export class TradeBoxShade {
       let x = Math.min(left, W - total - 6 * hr);
       const top = Math.round(y - h / 2);
       const x0 = x;
+      // A soft shadow lifts the tag off whatever is under it.
+      c.save();
+      c.shadowColor = `rgba(0,0,0,${0.55 * k})`;
+      c.shadowBlur = 8 * hr;
+      c.shadowOffsetY = 2 * vr;
+      c.fillStyle = "rgba(0,0,0,1)";
+      c.beginPath();
+      c.roundRect(x, top, total, h, radius);
+      c.fill();
+      c.restore();
       c.save();
       c.beginPath();
       c.roundRect(x, top, total, h, radius);
@@ -188,10 +206,7 @@ export class TradeBoxShade {
               const last = this.lastBar();
               // The dim ones first, so the one in focus lies on top.
               for (const b of [...this.boxes].sort((x, y) => Number(!!y.dim) - Number(!!x.dim))) {
-                if (b.open) {
-                  this.drawOpen(c, b, bitmapSize.width, hr, vr);
-                  continue;
-                }
+                if (b.open) continue; // drawn on top, below
                 const i0 = last + 2 + this.skip + (b.col ?? 0) * (WIDTH + GAP);
                 const i1 = i0 + WIDTH;
                 const xa = ts.logicalToCoordinate(i0 as any);
@@ -274,16 +289,24 @@ export class TradeBoxShade {
             }),
         }),
       },
+    ];
+  }
+
+  /** The open positions' layer: attach it after every other drawing, so nothing on the chart lies over it. */
+  readonly top = {
+    paneViews: () => [
       {
-        // An open position's tags lie over the candles, as TradingView's do.
+        // An open position lies over the candles and every other level, as TradingView's does: always in sight.
         zOrder: () => "top" as const,
         renderer: () => ({
           draw: (target: any) =>
             target.useBitmapCoordinateSpace(({ context: c, bitmapSize, horizontalPixelRatio: hr, verticalPixelRatio: vr }: { context: CanvasRenderingContext2D; bitmapSize: { width: number; height: number }; horizontalPixelRatio: number; verticalPixelRatio: number }) => {
-              for (const b of [...this.boxes].sort((x, y) => Number(!!y.dim) - Number(!!x.dim))) if (b.open) this.drawOpenTags(c, b, b.open.size, bitmapSize.width, hr, vr);
+              const open = [...this.boxes].filter((b) => b.open).sort((x, y) => Number(!!y.dim) - Number(!!x.dim));
+              for (const b of open) this.drawOpen(c, b, bitmapSize.width, hr, vr);
+              for (const b of open) this.drawOpenTags(c, b, b.open!.size, bitmapSize.width, hr, vr);
             }),
         }),
       },
-    ];
-  }
+    ],
+  };
 }

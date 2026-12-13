@@ -432,10 +432,11 @@ export const HlDesk = forwardRef<
     if (shown) {
       const paused = !!(shown as any).pausedAt;
       const waiting = shown.status === "pending";
-      const out: Level[] = [{ price: entryOf(shown), label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id }];
+      const on = shown.status === "open";
+      const out: Level[] = [{ price: entryOf(shown), label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id, hidden: on }];
       const s = stopOf(shown);
-      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", tradeId: shown.id });
-      if (targetOf(shown) != null) out.push({ price: targetOf(shown)!, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id });
+      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", tradeId: shown.id, hidden: on });
+      if (targetOf(shown) != null) out.push({ price: targetOf(shown)!, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id, hidden: on });
       return out;
     }
     const out: Level[] = [];
@@ -454,11 +455,13 @@ export const HlDesk = forwardRef<
     const out = [...focusLines];
     for (const t of kept) {
       const waiting = t.status === "pending";
+      // An open one is drawn as a position; its lines stay for dragging and its prices on the scale.
+      const on = t.status === "open";
       // Each line can be dragged: let go, the trade moves there on the venue.
-      out.push({ price: entryOf(t), label: waiting ? `${t.direction} · resting` : t.direction, color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id });
+      out.push({ price: entryOf(t), label: waiting ? `${t.direction} · resting` : t.direction, color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id, hidden: on });
       const s = stopOf(t);
-      if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: true, field: "initialStop", tradeId: t.id });
-      if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: true, field: "initialTarget", tradeId: t.id });
+      if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: !on, field: "initialStop", tradeId: t.id, hidden: on });
+      if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: !on, field: "initialTarget", tradeId: t.id, hidden: on });
     }
     return out;
   }, [focusLines, kept, edits, peek]);
@@ -487,7 +490,7 @@ export const HlDesk = forwardRef<
   const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}`).join(",");
+  const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}`).join(",");
   useEffect(() => onLines(lines), [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps
 

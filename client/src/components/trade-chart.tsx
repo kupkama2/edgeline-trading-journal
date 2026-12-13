@@ -2245,6 +2245,24 @@ export function Candles({
       }
     };
   }, [epoch]);
+
+  /*
+   * An open position over everything else: attached after every other drawing, so no level, zone or coach box
+   * lies on it.
+   */
+  useEffect(() => {
+    const a = api.current;
+    const shade = boxShade.current;
+    if (!a || !shade) return;
+    a.series.attachPrimitive(shade.top as any);
+    return () => {
+      try {
+        a.series.detachPrimitive(shade.top as any);
+      } catch {
+        /* the chart went first */
+      }
+    };
+  }, [epoch]);
   useEffect(() => {
     const a = api.current;
     if (!a || (!oiOn && !cvdOn)) return;
@@ -2439,9 +2457,9 @@ export function Candles({
         // trade started with, once it has been moved. Dotted and unlabelled
         // on the axis so it never competes with the live one.
         lineStyle: l.faint ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid,
-        lineVisible: true,
-        axisLabelVisible: !l.faint,
-        title: l.label,
+        lineVisible: !l.hidden,
+        axisLabelVisible: !l.faint || !!l.hidden,
+        title: l.hidden ? "" : l.label,
       }),
     );
     askThin();
