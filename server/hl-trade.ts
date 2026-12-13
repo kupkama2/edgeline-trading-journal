@@ -18,6 +18,8 @@ let lastNonce = 0;
 const nonce = () => (lastNonce = Math.max(Date.now(), lastNonce + 1));
 
 export class HlExchangeError extends Error {}
+/** The request left and no answer came back in time: the venue may have acted on it. */
+export class HlNoAnswerError extends HlExchangeError {}
 
 /** Sign and send one action. Returns the venue's `response` (its `data.statuses` for orders). Throws on a refusal. */
 export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 12_000): Promise<any> {
@@ -43,6 +45,9 @@ export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 
     if (!res.ok) throw new HlExchangeError(`Hyperliquid answered HTTP ${res.status}: ${text.slice(0, 300)}`);
     if (json?.status !== "ok") throw new HlExchangeError(`Hyperliquid refused: ${typeof json?.response === "string" ? json.response : text.slice(0, 300)}`);
     return json.response;
+  } catch (err: any) {
+    if (ctl.signal.aborted || err?.name === "AbortError") throw new HlNoAnswerError(`Hyperliquid did not answer within ${Math.round(timeoutMs / 1000)} s.`);
+    throw err;
   } finally {
     clearTimeout(timer);
   }

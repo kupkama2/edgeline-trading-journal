@@ -55,13 +55,19 @@ export function tellTrade(userId: number, what: "opened" | "closed", t: ToldTrad
 /* ------------------------------ price alerts ------------------------------ */
 
 let ticking = false;
+let noneWaiting = false;
 /** Every waiting alert against the venue's mids; one that is reached is told once and kept as fired. */
 async function checkAlerts(): Promise<void> {
   if (ticking) return;
   ticking = true;
   try {
+    // None waiting: the database is not asked again until one is made (it can then sleep).
+    if (noneWaiting) return;
     const waiting = await db.select().from(priceAlerts).where(isNull(priceAlerts.firedAt));
-    if (!waiting.length) return;
+    if (!waiting.length) {
+      noneWaiting = true;
+      return;
+    }
     const books = Array.from(new Set(waiting.map((a) => (a.coin.includes(":") ? a.coin.slice(0, a.coin.indexOf(":")) : ""))));
     const mids: Record<string, number> = {};
     for (const dex of books) Object.assign(mids, await fetchAllMids(dex || undefined).catch(() => ({})));
@@ -97,6 +103,7 @@ export function registerAlertRoutes(app: Express): void {
       .insert(priceAlerts)
       .values({ userId: req.userId!, coin: p.data.coin, price: p.data.price, side: alertSide(p.data.price, p.data.last), text: p.data.text.trim(), createdAt: new Date().toISOString() })
       .returning();
+    noneWaiting = false;
     res.json({ id: row.id, telegram: telegramOn() });
   });
   app.delete("/api/terminal/alerts/:id", async (req: Request, res: Response) => {

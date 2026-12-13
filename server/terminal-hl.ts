@@ -24,7 +24,7 @@ import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
 import { trackUser } from "./tracker";
 import { fetchClearinghouseState, fetchFrontendOpenOrders } from "./hyperliquid";
-import { hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
+import { HlNoAnswerError, hlAgentApproved, hlExchange, hlMarket, type HlMarket } from "./hl-trade";
 import { hlAddressOf } from "./hl-sign";
 
 const MAX_RISK = Number(process.env.HL_MAX_RISK_USD ?? "2000") || 2000;
@@ -80,9 +80,46 @@ const oidOf = (t: TradeWithTags): number | null => {
 const openOrdersFor = (wallet: string, coin: string): Promise<HlOpenOrder[]> => fetchFrontendOpenOrders(wallet, coin.includes(":") ? coin.slice(0, coin.indexOf(":")) : null);
 
 /** Send entry, target and stop together; refuse the whole thing in words when any part was refused. */
+/**
+ * A send that got no answer may still have been placed. Until the book has been read back, the same market takes
+ * no second order: a click on "send" again must not double the position.
+ */
+const unsure = new Map<string, number>();
+const UNSURE_MS = 2 * 60_000;
+const unsureKey = (a: Armed, coin: string) => `${a.wallet.toLowerCase()}:${coin}`;
+
+/** The entry order a send that got no answer may have left: resting at its price, its side and size. */
+async function sentAnyway(a: Armed, m: HlMarket, long: boolean, sized: Pick<HlSized, "entry" | "size">): Promise<number | null> {
+  const book = await openOrdersFor(a.wallet, m.coin).catch(() => null);
+  if (!book) return null;
+  const hit = book.find((o) => o.coin === m.coin && !o.isTrigger && o.side === (long ? "B" : "A") && o.limitPx != null && Math.abs(o.limitPx - sized.entry) <= sized.entry * 1e-9 + 1e-12 && Math.abs(o.sz - sized.size) <= sized.size * 1e-6);
+  return hit ? hit.oid : null;
+}
+
 async function placePlan(a: Armed, s: DatabaseStorage, m: HlMarket, long: boolean, sized: Pick<HlSized, "entry" | "stop" | "target" | "size">, tradeId: number | null): Promise<{ oid: number; statuses: string[] }> {
+  const key = unsureKey(a, m.coin);
+  const since = unsure.get(key);
+  if (since && Date.now() - since < UNSURE_MS) {
+    const oid = await sentAnyway(a, m, long, sized);
+    if (oid != null) {
+      unsure.delete(key);
+      return { oid, statuses: ["resting"] };
+    }
+    throw httpError(409, `The last ${m.coin} order got no answer from Hyperliquid and may have filled. Look at the venue; another can be sent in ${Math.ceil((UNSURE_MS - (Date.now() - since)) / 1000)} s.`);
+  }
   const action = hlOrderAction(hlPlanOrders(m.asset, long, sized), "normalTpsl");
-  const res = await logged(s, a.acct.name, "hl-order", tradeId, action, () => hlExchange(a.key, action));
+  let res: any;
+  try {
+    res = await logged(s, a.acct.name, "hl-order", tradeId, action, () => hlExchange(a.key, action));
+  } catch (err) {
+    if (!(err instanceof HlNoAnswerError)) throw err;
+    // Placed or not? The book says: a resting entry at these prices is this order.
+    const oid = await sentAnyway(a, m, long, sized);
+    if (oid != null) return { oid, statuses: ["resting"] };
+    unsure.set(key, Date.now());
+    throw httpError(504, `Hyperliquid did not answer, and the order is not resting on the book. It may have filled at once: look at the venue before sending again.`);
+  }
+  unsure.delete(key);
   const words = ((res?.data?.statuses ?? []) as unknown[]).map(hlStatusWord);
   const bad = words.find((w) => !w.ok);
   if (bad) throw httpError(400, `Hyperliquid refused: ${bad.text}`);
@@ -329,11 +366,15 @@ export function registerTerminalHlRoutes(app: Express): void {
         const want = kind === "stop" ? "sl" : "tp";
         const isIt = (o: HlOpenOrder) => o.coin === m.coin && o.isTrigger && o.reduceOnly && (want === "sl" ? /stop/i.test(o.orderType) : /take profit/i.test(o.orderType));
         const have = (await openOrdersFor(a.wallet, m.coin)).filter(isIt);
-        const wire = hlExitOrder(m.asset, long, px, have[0]?.sz || size, want);
-        const action = have.length ? hlModifyAction([{ oid: have[0].oid, order: wire }]) : hlOrderAction([wire], "positionTpsl");
+        // Every stop (or every target) the position has moves, each keeping its own size: none is left at the old price.
+        const action = have.length
+          ? hlModifyAction(have.map((o) => ({ oid: o.oid, order: hlExitOrder(m.asset, long, px, o.sz || size, want) })))
+          : hlOrderAction([hlExitOrder(m.asset, long, px, size, want)], "positionTpsl");
         const res2 = await logged(s, a.acct.name, have.length ? "hl-modify" : "hl-exit-order", t0.id, action, () => hlExchange(a.key, action));
-        const word = hlStatusWord(res2?.data?.statuses?.[0] ?? "success");
-        if (!word.ok) throw httpError(400, `Hyperliquid refused: ${word.text}`);
+        const statuses: unknown[] = Array.isArray(res2?.data?.statuses) ? res2.data.statuses : [];
+        if (statuses.length < Math.max(1, have.length)) throw httpError(502, "Hyperliquid answered without saying whether the order moved. Look at the venue.");
+        const bad = statuses.map(hlStatusWord).find((w) => !w.ok);
+        if (bad) throw httpError(400, `Hyperliquid refused: ${bad.text}`);
         return { price: px, replaced: have.length > 0 };
       });
       await readBack(req);
