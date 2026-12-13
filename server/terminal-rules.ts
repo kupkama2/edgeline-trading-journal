@@ -42,6 +42,7 @@ import {
   type FibAlertParams,
   type FibParams,
   type FibState,
+  type Pt,
   type PegSource,
   type PeggedParams,
   type PeggedState,
@@ -123,6 +124,30 @@ async function barsAfter(coin: string, after: number, now: number) {
   const from = Math.max(after + 1, now - DAY);
   const read = await readHlCandles(coin, "1m" as any, from, now, 1500);
   return read.candles.map((k) => ({ t: k.t, h: k.h, l: k.l }));
+}
+
+/** Bar sizes by how far back they have to reach, so a long leg is still read in one go (at most 1500 bars). */
+const SPAN_BARS: [number, string][] = [
+  [DAY, "1m"],
+  [5 * DAY, "5m"],
+  [15 * DAY, "15m"],
+  [60 * DAY, "1h"],
+  [240 * DAY, "4h"],
+];
+/**
+ * Where a following Fib's moving end belongs when it is armed: the highest high since its start (the lowest low,
+ * drawn downward), not the latest high, nor where it happened to be drawn if price went further. Unread, as drawn.
+ */
+export async function extremeSince(coin: string, a: Pt, b: Pt, now: number): Promise<Pt> {
+  const iv = (SPAN_BARS.find(([span]) => now - a.t <= span) ?? [0, "1d"])[1];
+  const read = await readHlCandles(coin, iv as any, a.t, now, 1500).catch(() => null);
+  const up = b.p > a.p;
+  let best = b;
+  for (const k of read?.candles ?? []) {
+    if (k.t < a.t) continue;
+    if (up ? k.h > best.p : k.l < best.p) best = { t: k.t, p: up ? k.h : k.l };
+  }
+  return best;
 }
 
 const vwaps = new Map<string, { at: number; v: number | null }>();
@@ -210,7 +235,17 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
   );
   if (JSON.stringify(out.state) !== JSON.stringify(s)) await setRule(f.id, { state: out.state });
   for (const e of out.events) {
-    if (e.kind === "retraced") await logRule(f, "rule-fired", `retraced to ${(f.params as FibParams).until} at ${e.price}; no longer following`);
+    if (e.kind === "retraced") await logRule(f, "rule-fired", `retraced to ${(f.params as FibParams).until} at ${e.price}`);
+    if (e.kind === "turned") {
+      await logRule(f, "rule-fired", `turned: from ${e.a.p}, following the ${e.b.p > e.a.p ? "highs" : "lows"}`);
+      // The old leg's alerts and the orders pegged to it end here: their levels are gone. A pegged order stays where it is.
+      for (const r of rules.filter((x) => x.status === "live" && ((x.kind === "fib_alert" && (x.params as FibAlertParams).fibId === f.id) || (x.kind === "pegged_order" && "fib" in (x.params as PeggedParams).source && (x.params as any).source.fib.fibId === f.id)))) {
+        if (await endIfLive(r.id, "done", "the fib turned")) {
+          await logRule(r, "rule-ended", "the fib turned");
+          if (r.kind === "pegged_order") await tellOwner(r.userId, `${r.coin}: the fib turned, so the order pegged to it stopped following. It stays at its price.`);
+        }
+      }
+    }
     if (e.kind !== "alert") continue;
     const a = alerts.find((x) => x.id === e.id)!;
     await setRule(a.id, { status: "done", firedAt: iso(), note: `at ${e.price}`, state: { price: e.price, at: e.at } });
@@ -544,7 +579,8 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
       }
     }
     const params: FibParams = { drawingId: c.drawingId ?? null, follow: c.follow, until: c.until };
-    const fib = await insertRule(userId, { kind: "fib", coin: c.coin, params, state: newFibState(c.a, c.b, c.follow, Date.now()) });
+    const b = c.follow ? await extremeSince(c.coin, c.a, c.b, Date.now()) : c.b;
+    const fib = await insertRule(userId, { kind: "fib", coin: c.coin, params, state: newFibState(c.a, b, c.follow, Date.now()) });
     for (const al of c.alerts) await insertRule(userId, { kind: "fib_alert", coin: c.coin, params: { fibId: fib.id, from: al.from, to: al.to, text: al.text.trim() } satisfies FibAlertParams });
     return fib;
   }
@@ -663,7 +699,8 @@ export async function patchFib(userId: number, id: number, body: unknown): Promi
   if (a.p === b.p) throw httpError(400, "A fib needs two different prices.");
   const moved = a.p !== s.a.p || b.p !== s.b.p || a.t !== s.a.t || b.t !== s.b.t;
   const turnedOn = v.follow === true && !(r.params as FibParams).follow;
-  const state: FibState = moved || turnedOn ? newFibState(a, b, params.follow, Date.now()) : { ...s, following: s.following && params.follow };
+  const fresh = moved || turnedOn;
+  const state: FibState = fresh ? newFibState(a, params.follow ? await extremeSince(r.coin, a, b, Date.now()) : b, params.follow, Date.now()) : { ...s, following: s.following && params.follow };
   await setRule(id, { params, state });
   rulesChanged();
   await logRule({ ...r, params, state }, "rule-armed", moved ? "moved by hand" : "settings changed");

@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
-import { AiSetupShade, TICKET_LOOK } from "@/components/ai-setup-shade";
+import { AiSetupShade, KEPT_LOOK, TICKET_LOOK } from "@/components/ai-setup-shade";
 import type { AiSetup } from "@/lib/ai-setup";
 import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
@@ -661,6 +661,10 @@ class VolumeProfileShade {
   }
 }
 
+/** The indicators whose lines a right-click can find and hide. */
+export type ChartIndicator = "band" | "ma" | "vwap";
+const CHART_INDICATOR_NAMES: Record<ChartIndicator, string> = { band: "trend band", ma: "structure MAs", vwap: "VWAP" };
+
 export type { LevelDraft, LevelField } from "@/components/chart-levels";
 
 /**
@@ -808,7 +812,7 @@ export function TradeChart({
    * once with `done: true` on release, so a caller can preview cheaply and
    * write once. Omit it and the lines are drawings rather than handles.
    */
-  onLevel?: (field: LevelField, price: number, done: boolean) => void;
+  onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
 }) {
   const [tf, setTf] = useState<Timeframe>("auto");
   const { data, isLoading, isFetching } = useTradeCandles(
@@ -1244,6 +1248,7 @@ export function Candles({
   profile,
   aiSetup,
   planBox,
+  keptBoxes,
   onSetUp,
   coachDrawings,
   position,
@@ -1253,6 +1258,7 @@ export function Candles({
   vwapFrom = "day",
   candleStyle = "normal",
   indicatorsMenu,
+  onHideIndicator,
   alerts,
   rulesCoin,
   snapRef,
@@ -1263,7 +1269,7 @@ export function Candles({
   interval: string;
   candles: Candle[];
   levels: Level[];
-  onLevel?: (field: LevelField, price: number, done: boolean) => void;
+  onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
   direction?: string;
   /** Where to mark the entry and exit. Omitted, nothing is marked. */
   entryMs?: number | null;
@@ -1318,6 +1324,8 @@ export function Candles({
   aiSetup?: AiSetup | null;
   /** The order ticket's trade (or the trade picked to manage), drawn as a position box just past the last candle. */
   planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null } | null;
+  /** The other trades kept on the chart (their eye on): each its own lighter box. */
+  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null }[];
   /** The dollar button on a selected long or short: hand the drawn trade to the order ticket. */
   onSetUp?: (p: DrawnPosition) => void;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
@@ -1340,6 +1348,8 @@ export function Candles({
   candleStyle?: CandleStyle;
   /** The right-click menu's "Hide indicators": whether they are hidden, and the switch. */
   indicatorsMenu?: { hidden: boolean; toggle: () => void };
+  /** Right-clicked on an indicator's line: the menu offers to hide that one indicator. */
+  onHideIndicator?: (k: ChartIndicator) => void;
   /** Price alerts from the right-click menu: "Add alert" asks what it is for, "Remove alert" on an alert's line. Offered only where this is given. */
   alerts?: { add: (price: number, text: string) => Promise<void>; remove: (price: number) => void };
   /** A Hyperliquid market: a Fib on it can follow the high and alert, from its panel or the right-click menu. */
@@ -1392,6 +1402,7 @@ export function Candles({
   /** Which line is under the pointer, while a drag is in flight. */
   const dragRef = useRef<{
     field: LevelField;
+    tradeId?: number;
     line: IPriceLine | null;
     /** Set once the pointer has travelled DRAG_SLOP, so a press-and-release writes nothing. */
     moved: boolean;
@@ -1945,6 +1956,25 @@ export function Candles({
   useEffect(() => {
     planShade.current?.set(planBox ? { side: planBox.side, entry: planBox.entry, stop: planBox.stop, targets: planBox.target != null ? [planBox.target] : [] } : null, () => null, () => bars().length - 1);
   }, [planSig, epoch]); // eslint-disable-line react-hooks/exhaustive-deps
+  const keptSig = (keptBoxes ?? []).map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}`).join(",");
+  useEffect(() => {
+    const a = api.current;
+    if (!a || !keptBoxes?.length) return;
+    const shades = keptBoxes.map((b) => {
+      const shade = new AiSetupShade(KEPT_LOOK);
+      a.series.attachPrimitive(shade as any);
+      shade.set({ side: b.side, entry: b.entry, stop: b.stop, targets: b.target != null ? [b.target] : [] }, () => null, () => bars().length - 1);
+      return shade;
+    });
+    return () => {
+      for (const shade of shades)
+        try {
+          a.series.detachPrimitive(shade as any);
+        } catch {
+          /* the chart went first */
+        }
+    };
+  }, [keptSig, epoch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /*
    * The visible range's volume profile, worked out again whenever the view
@@ -2844,7 +2874,33 @@ export function Candles({
   };
   const setFreeScale = (_: null) => requestAnimationFrame(readFree);
   /* The right-click menu, and what it switches. */
-  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null; fib?: string | null } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; price: number | null; alert: number | null; fib?: string | null; ind?: ChartIndicator | null } | null>(null);
+  /** The indicator whose line is under the pointer (within a few pixels), on the price pane. */
+  function indicatorAt(x: number, y: number): ChartIndicator | null {
+    const a = api.current;
+    if (!a) return null;
+    const logical = a.chart.timeScale().coordinateToLogical(x);
+    if (logical == null) return null;
+    const i = Math.round(logical);
+    const groups: [ChartIndicator, ISeriesApi<"Line">[]][] = [
+      ["band", a.bandLines],
+      ["ma", (structSeries.current?.lines ?? []) as ISeriesApi<"Line">[]],
+      ["vwap", vwapSeries.current ? [vwapSeries.current as ISeriesApi<"Line">] : []],
+    ];
+    let best: ChartIndicator | null = null;
+    let bd = 7;
+    for (const [k, list] of groups)
+      for (const s of list) {
+        const d = s.dataByIndex(i, MismatchDirection.None) as { value?: number } | null;
+        if (d?.value == null) continue;
+        const c = s.priceToCoordinate(d.value);
+        if (c != null && Math.abs(c - y) < bd) {
+          bd = Math.abs(c - y);
+          best = k;
+        }
+      }
+    return best;
+  }
   const fibActs = useFibActions(drawings, rulesCoin);
   /* A new alert being written: where, at what price, and the words. */
   const [alertDraft, setAlertDraft] = useState<{ x: number; y: number; price: number; text: string; busy: boolean } | null>(null);
@@ -2948,7 +3004,7 @@ export function Candles({
     setFreeScale(null);
   }, [seriesKey, tradeId, interval, epoch]);
 
-  function grabAt(y: number): { field: LevelField; index: number } | null {
+  function grabAt(y: number): { field: LevelField; index: number; tradeId?: number } | null {
     const a = api.current;
     if (!a || !onLevelRef.current) return null;
     let field: LevelField | null = null;
@@ -2967,7 +3023,7 @@ export function Candles({
         index = i;
       }
     }
-    return field ? { field, index } : null;
+    return field ? { field, index, tradeId: all[index].tradeId } : null;
   }
 
   /**
@@ -3033,7 +3089,7 @@ export function Candles({
           if (!hit || y == null) return;
           e.preventDefault();
           const a = api.current;
-          dragRef.current = { field: hit.field, line: a?.lines[hit.index] ?? null, moved: false, startY: y };
+          dragRef.current = { field: hit.field, tradeId: hit.tradeId, line: a?.lines[hit.index] ?? null, moved: false, startY: y };
           e.currentTarget.setPointerCapture(e.pointerId);
           /* Nothing is reported yet. The price under a pointer NEAR a line is
              not that line's price, so emitting here would let a stray click
@@ -3057,7 +3113,7 @@ export function Candles({
              started while the pointer walked away from it. */
           drag.moved = true;
           drag.line?.applyOptions({ price });
-          onLevelRef.current?.(drag.field, price, false);
+          onLevelRef.current?.(drag.field, price, false, drag.tradeId);
         }}
         onPointerUp={(e) => {
           const drag = dragRef.current;
@@ -3069,7 +3125,7 @@ export function Candles({
           const price = y == null ? null : priceAt(y);
           // Only where the pointer actually went somewhere. A press and a
           // release on the same pixel is a click, and a click is not an edit.
-          if (price != null && drag.moved) onLevelRef.current?.(drag.field, price, true);
+          if (price != null && drag.moved) onLevelRef.current?.(drag.field, price, true, drag.tradeId);
           armFor(y);
         }}
         /* A cancelled gesture — the browser took the pointer, or the window
@@ -3169,7 +3225,7 @@ export function Candles({
             }
           }
           setAlertDraft(null);
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib });
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib, ind: onHideIndicator ? indicatorAt(e.clientX - r.left, e.clientY - r.top) : null });
         }}
       />
       {menu && (
@@ -3181,6 +3237,7 @@ export function Candles({
         >
           {(
             [
+              menu.ind && onHideIndicator && ["hide-ind", `Hide ${CHART_INDICATOR_NAMES[menu.ind]}`, () => onHideIndicator(menu.ind!)],
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
               menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
               menu.price != null && alerts && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],

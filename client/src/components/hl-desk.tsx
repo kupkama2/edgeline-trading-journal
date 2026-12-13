@@ -57,7 +57,8 @@ const readLog = (): SendLog[] => {
 
 export interface HlDeskHandle {
   /** A line dragged on the chart. */
-  onLevel: (field: LevelField, price: number, done: boolean) => void;
+  /** A line dragged on the chart: a trade's (tradeId) is moved on the venue when let go; the ticket's fills its field. */
+  onLevel: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
   /** A trade of this market under the mouse in another list: drawn on the chart while it stays there. */
   hover: (id: number | null) => void;
   /** A trade clicked in another list: kept on the chart with its settings open; clicked again, let go. */
@@ -84,8 +85,10 @@ export const HlDesk = forwardRef<
     setup: (TradeSetup & { n: number }) | null;
     /** The trade to draw as a position box on the chart: the ticket's, or the one picked to manage. */
     onBox: (b: PlanBox | null) => void;
+    /** The other trades with their eye on, each drawn as its own lighter box. */
+    onKept?: (b: PlanBox[]) => void;
   }
->(function HlDesk({ coin, last, onLines, setup, onBox }, ref) {
+>(function HlDesk({ coin, last, onLines, setup, onBox, onKept }, ref) {
   const { toast } = useToast();
   const status = useHlStatus();
   const acct = status.data?.accounts[0] ?? null;
@@ -349,10 +352,10 @@ export const HlDesk = forwardRef<
     if (shown) {
       const paused = !!(shown as any).pausedAt;
       const waiting = shown.status === "pending";
-      const out: Level[] = [{ price: shown.entryPrice, label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined }];
+      const out: Level[] = [{ price: shown.entryPrice, label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id }];
       const s = currentStop(shown);
-      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop" });
-      if (shown.initialTarget != null) out.push({ price: shown.initialTarget, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget" });
+      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", tradeId: shown.id });
+      if (shown.initialTarget != null) out.push({ price: shown.initialTarget, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id });
       return out;
     }
     const out: Level[] = [];
@@ -365,19 +368,31 @@ export const HlDesk = forwardRef<
     if (t != null) out.push({ price: t, label: "target", color: "target", dashed: true, field: "initialTarget" });
     return out;
   }, [shown, entry, stop, target, long, open]);
-  /* The other trades he keeps on the chart: quiet lines behind the one in focus, no axis labels. */
+  /* The other trades he keeps on the chart (eye on): a box each, the entry labelled on the price scale. */
+  const kept = useMemo(() => mine.filter((t) => t.id !== shown?.id && !hidden.has(t.id)), [mine, shown, hidden]);
   const lines = useMemo<Level[]>(() => {
     const out = [...focusLines];
-    for (const t of mine) {
-      if (t.id === shown?.id || hidden.has(t.id)) continue;
-      const q = (c: string) => `${c}@0.45`;
-      out.push({ price: t.entryPrice, label: t.direction, color: q("entry"), dashed: true, faint: true });
+    for (const t of kept) {
+      const waiting = t.status === "pending";
+      // Each line can be dragged: let go, the trade moves there on the venue.
+      out.push({ price: t.entryPrice, label: waiting ? `${t.direction} · resting` : t.direction, color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id });
       const s = currentStop(t);
-      if (s != null) out.push({ price: s, label: "", color: q("stop"), dashed: true, faint: true });
-      if (t.initialTarget != null) out.push({ price: t.initialTarget, label: "", color: q("target"), dashed: true, faint: true });
+      if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: true, field: "initialStop", tradeId: t.id });
+      if (t.initialTarget != null) out.push({ price: t.initialTarget, label: "", color: "target@0.6", dashed: true, faint: true, field: "initialTarget", tradeId: t.id });
     }
     return out;
-  }, [focusLines, mine, shown, hidden]);
+  }, [focusLines, kept]);
+  const keptBoxes = useMemo<PlanBox[]>(
+    () =>
+      kept.flatMap((t) => {
+        const s = currentStop(t);
+        return s != null && s !== t.entryPrice ? [{ side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: t.entryPrice, stop: s, target: t.initialTarget ?? null }] : [];
+      }),
+    [kept],
+  );
+  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}`).join(",");
+  useEffect(() => onKept?.(keptBoxes), [keptSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onKept?.([]), []); // eslint-disable-line react-hooks/exhaustive-deps
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
   const box = useMemo<PlanBox | null>(() => {
     if (shown) {
@@ -402,11 +417,16 @@ export const HlDesk = forwardRef<
   useImperativeHandle(
     ref,
     () => ({
-      onLevel: (f, price, done) => {
+      onLevel: (f, price, done, tradeId) => {
         const kind = f === "entryPrice" ? "entry" : f === "initialStop" ? "stop" : f === "initialTarget" ? "target" : null;
         if (!kind) return;
-        if (live) {
-          if (done) setDrag({ kind, price });
+        // A trade's line, let go: moved on the venue there and then, no confirm (the drag is the decision).
+        const t = tradeId != null ? mine.find((x) => x.id === tradeId) : null;
+        if (t) {
+          if (done) {
+            const v = Number(price.toPrecision(6));
+            run(`${t.direction} ${t.entryPrice}: ${kind} moved to ${v}`, act.mutateAsync({ act: "move", tradeId: t.id, kind, price: v } as any));
+          }
           return;
         }
         const v = String(Number(price.toPrecision(6)));
@@ -417,7 +437,7 @@ export const HlDesk = forwardRef<
       hover: (id) => setHovered(id),
       pick: (id) => setPicked((p) => (p === id ? null : id)),
     }),
-    [live],
+    [mine, act],
   );
 
   if (status.isLoading) return null;
@@ -433,30 +453,25 @@ export const HlDesk = forwardRef<
       {mine.length > 0 && (
         <div className="bg-card py-1" data-testid="hl-desk-trades">
           {mine.map((t) => (
-            <div key={t.id} className={`grid grid-cols-[auto_minmax(0,1fr)] items-center transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""}`} onMouseEnter={() => setHovered(t.id)} onMouseLeave={() => setHovered((h) => (h === t.id ? null : h))}>
-            {/* The chart switch: an eye in the side's colour, drawn on the chart; crossed out and grey, off it. */}
+            /* One row: hover shows the trade on the chart, a click switches its eye (kept on the chart or not), a double-click opens its settings. */
             <button
+              key={t.id}
               type="button"
+              onMouseEnter={() => setHovered(t.id)}
+              onMouseLeave={() => setHovered((h) => (h === t.id ? null : h))}
               onClick={() => toggleHidden(t.id)}
-              className="flex h-full items-center py-1 pl-3 pr-1"
-              title={hidden.has(t.id) ? "Show on the chart" : "Hide from the chart"}
+              onDoubleClick={() => setPicked(picked === t.id ? null : t.id)}
+              title="Click: keep on the chart or not · Double-click: settings"
               aria-pressed={!hidden.has(t.id)}
-              data-testid={`hl-trade-show-${t.id}`}
-            >
-              {hidden.has(t.id) ? <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" /> : <Eye className={`h-3.5 w-3.5 ${t.direction === "long" ? "text-gain" : "text-loss"}`} />}
-            </button>
-            <button
-              type="button"
-              onClick={() => setPicked(picked === t.id ? null : t.id)}
-              className={`grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-1 pl-1.5 pr-3 text-left font-mono text-[12px] ${hidden.has(t.id) && picked !== t.id ? "text-muted-foreground" : ""}`}
+              className={`grid w-full select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 py-1 pl-3 pr-3 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""} ${hidden.has(t.id) && picked !== t.id ? "text-muted-foreground" : ""}`}
               data-testid={`hl-trade-${t.id}`}
             >
+              <span data-testid={`hl-trade-show-${t.id}`}>{hidden.has(t.id) ? <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" /> : <Eye className={`h-3.5 w-3.5 ${t.direction === "long" ? "text-gain" : "text-loss"}`} />}</span>
               <span className="truncate">
                 {t.direction} {t.entryPrice}
               </span>
               <span className="text-muted-foreground">{(t as any).pausedAt ? "paused" : t.status === "pending" ? "resting" : "on"}</span>
             </button>
-            </div>
           ))}
         </div>
       )}

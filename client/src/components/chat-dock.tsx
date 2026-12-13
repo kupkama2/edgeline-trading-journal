@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { MessagesSquare } from "lucide-react";
 import { ThinkingDots } from "@/components/thinking-dots";
 import { usePublicMode } from "@/lib/public-mode";
+import { useFloating } from "@/components/floating-window";
 
 // The panel brings the charts with it; it is fetched the first time the window is opened.
 const ChatPanel = lazy(() => import("@/components/chat-panel"));
@@ -45,13 +46,15 @@ export function ChatDock() {
   }, [open, show]);
   /* Folds only from its header (or Escape): a click on the page behind leaves it open. */
   const box = useRef<HTMLDivElement>(null);
+  const fl = useFloating("chat");
   if (isPublic) return null;
   return (
     <>
       {used && (
         <div
           ref={box}
-          className={`fixed bottom-3 right-3 z-50 flex h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))] origin-bottom-right flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-[opacity,transform,visibility] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+          {...fl.card}
+          className={`fixed z-50 flex ${fl.floating ? "" : "bottom-3 right-3 h-[min(640px,calc(100dvh-5rem))] w-[min(440px,calc(100vw-1.5rem))]"} origin-bottom-right flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl transition-[opacity,transform,visibility] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
             open ? "visible translate-y-0 scale-100 opacity-100" : "pointer-events-none invisible translate-y-3 scale-[0.97] opacity-0"
           }`}
           role="dialog"
@@ -62,6 +65,7 @@ export function ChatDock() {
           <Suspense fallback={<p className="flex flex-1 items-center justify-center text-xs text-muted-foreground">Loading the chat…</p>}>
             <ChatPanel onFold={() => show(false)} onBusy={setBusy} />
           </Suspense>
+          {fl.extras}
         </div>
       )}
       <button
