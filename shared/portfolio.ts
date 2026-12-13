@@ -268,6 +268,17 @@ export function fromUnits(raw: bigint, decimals: number): number {
 export const DEX_MIN_LIQUIDITY_USD = 10_000;
 
 /**
+ * A pool price for a holding, or null when the holding could not be sold at it: worth more than half of
+ * everything in the token's deepest pool. An airdropped token of two million at a pool price is "worth" ten
+ * times the pool, and was the largest line on the page.
+ */
+export function poolPrice(amount: number, found: { price: number; liquidityUsd?: number } | null | undefined): number | null {
+  if (!found || !(found.price > 0)) return null;
+  const liq = found.liquidityUsd ?? 0;
+  return Math.abs(amount) * found.price <= liq / 2 ? found.price : null;
+}
+
+/**
  * DexScreener's `/tokens/v1/{chain}/{addresses}`: the pools each token
  * trades in. A token's price is the one in its deepest pool, and only when
  * that pool holds real money. Keyed by the address as given and in lower

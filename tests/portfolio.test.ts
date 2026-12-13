@@ -406,6 +406,11 @@ describe("dust", () => {
     expect(got.has("0xdead")).toBe(false);
     expect(DEX_MIN_LIQUIDITY_USD).toBe(10_000);
     expect(parseDexPrices({ pairs: null }).size).toBe(0);
+    // An airdrop "worth" more than its pool holds is not priced: two million at 0.17 against a 31k pool.
+    const { poolPrice } = await import("../shared/portfolio");
+    expect(poolPrice(2_000_000, { price: 0.1736, liquidityUsd: 31_000 })).toBeNull();
+    expect(poolPrice(20, { price: 0.05, liquidityUsd: 23_000 })).toBe(0.05);
+    expect(poolPrice(3, undefined)).toBeNull();
     if (!DB) return;
     with22 = true;
     await send("POST", "/api/portfolio/addresses", { kind: "solana", address: MINT, label: "Phantom" });
