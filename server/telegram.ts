@@ -64,6 +64,8 @@ let ticking = false;
 let noneWaiting = false;
 /** Per market and timeframe, the candle boundary last checked: a close alert asks the venue once per candle. */
 const closeSeen = new Map<string, number>();
+/** Counts alerts made: a tick that found none sleeps only if none was made while it looked. */
+let made = 0;
 
 /** Every waiting alert against the venue's mids; one that is reached is told once and kept as fired. */
 export async function checkAlerts(now = Date.now()): Promise<void> {
@@ -72,9 +74,10 @@ export async function checkAlerts(now = Date.now()): Promise<void> {
   try {
     // None waiting: the database is not asked again until one is made (it can then sleep).
     if (noneWaiting) return;
+    const before = made;
     let waiting = await db.select().from(priceAlerts).where(isNull(priceAlerts.firedAt));
     if (!waiting.length) {
-      noneWaiting = true;
+      if (made === before) noneWaiting = true;
       return;
     }
     // A trade's alerts go with the trade: once it is no longer open or waiting, they are dropped unsaid.
@@ -114,7 +117,8 @@ export async function checkAlerts(now = Date.now()): Promise<void> {
       } else if (Number.isFinite(mid) && alertHit({ price: a.price, side }, mid)) at = mid;
       if (at == null) continue;
       await db.update(priceAlerts).set({ firedAt: new Date(now).toISOString() }).where(eq(priceAlerts.id, a.id));
-      await sendTelegram(alertText({ id: a.id, coin: a.coin, price: a.price, side, text: a.text, closeTf: a.closeTf }, Number.isFinite(mid) ? mid : at));
+      // The chat is the owner's: another member's alert is marked reached, never sent there.
+      await tellOwner(a.userId, alertText({ id: a.id, coin: a.coin, price: a.price, side, text: a.text, closeTf: a.closeTf }, Number.isFinite(mid) ? mid : at));
     }
   } catch (err: any) {
     console.error("[alerts]", String(err?.message ?? err).slice(0, 200));
@@ -150,6 +154,7 @@ export async function addAlert(userId: number, a: { coin: string; price: number;
     .insert(priceAlerts)
     .values({ userId, coin: a.coin, price: a.price, side: alertSide(a.price, a.last), text: (a.text ?? "").trim(), createdAt: new Date().toISOString(), tradeId: a.tradeId ?? null, closeTf: a.closeTf ?? null, madeBy: a.by ?? "" })
     .returning();
+  made++;
   noneWaiting = false;
   return rowOf(row);
 }
@@ -176,8 +181,9 @@ export function registerAlertRoutes(app: Express): void {
     res.json({ ok: true });
   });
   /** A message to the chat on demand: the way to see that the bot and the chat id are right. */
-  app.post("/api/terminal/alerts/test", async (_req: Request, res: Response) => {
+  app.post("/api/terminal/alerts/test", async (req: Request, res: Response) => {
     if (!telegramOn()) return res.status(400).json({ message: "Telegram is not set up on the server: TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID." });
+    if ((await ownerId()) !== req.userId) return res.status(403).json({ message: "The Telegram chat is the owner's." });
     res.json({ ok: await sendTelegram("Edgeline can reach you here.") });
   });
 }
