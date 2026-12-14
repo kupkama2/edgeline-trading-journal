@@ -13,7 +13,7 @@
  * order is capped (HL_MAX_RISK_USD, 2000 unless set), and every call to the venue is written to the terminal
  * log with what was asked and what came back. The key is an API wallet's: it cannot withdraw.
  */
-import { ladder, LADDER_MAX_BITS } from "@shared/ladder";
+import { ladder, LADDER_MAX_BITS, LADDER_MAX_FIRST, LADDER_MAX_RATIO } from "@shared/ladder";
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
@@ -554,6 +554,8 @@ export function registerTerminalHlRoutes(app: Express): void {
     bits: z.number().int().min(1).max(LADDER_MAX_BITS),
     mode: z.enum(["equal", "skewed"]),
     risk: z.number().positive(),
+    first: z.number().min(0).max(LADDER_MAX_FIRST).nullable().optional(),
+    ratio: z.number().min(1).max(LADDER_MAX_RATIO).nullable().optional(),
   });
   const ladderPlan = async (p: z.infer<typeof ladderBody>) => {
     const m = await hlMarket(p.coin);
