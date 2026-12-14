@@ -90,7 +90,7 @@ const toNum = (v: unknown): number | null => {
  * A call as the generator should read it, so the indicator draws what the Call Sheet shows.
  *
  * The generator (meta/pinegen) skips a level whose price is not a JSON number, and on ES, NQ and BTC the indicator
- * shows Severin's and Igor's levels only when they are "boxed": a zone, a level inside one, or `chartBox`. The Call
+ * shows the main coaches' levels only when they are "boxed": a zone, a level inside one, or `chartBox`. The Call
  * Sheet's own rule for a box is wider (levelSort: `tradable`, two prices, or a label starting "Box"), so a level the
  * card draws as a box was left off TradingView. Here:
  *  - prices written as text ("7,195") become numbers, and a zone's two prices are put low to high;
