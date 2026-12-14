@@ -100,3 +100,38 @@ describe("the indicator's hash", () => {
     expect(pineHash(a)).toBe(createHash("sha256").update('//@version=6\nindicator("Levels")\n').digest("hex"));
   });
 });
+
+import { callForPine, callsUpTo } from "../server/call-sheet-pine";
+describe("a call as the indicator's generator reads it", () => {
+  const lv = (call: Record<string, any>) => callForPine(call).items[0].levels as Record<string, any>[];
+  it("turns prices written as text into numbers and puts a zone low to high", () => {
+    const out = lv({ items: [{ instrument: "ES", levels: [{ label: "nVAH", price: "7,195", tradable: true }, { label: "pwPOC", price: 7255, priceHigh: 7249.89 }] }] });
+    expect(out[0].price).toBe(7195);
+    expect(out[1]).toMatchObject({ price: 7249.89, priceHigh: 7255 });
+  });
+  it("marks a one-price level the Call Sheet draws as a box, and leaves the others", () => {
+    const out = lv({ items: [{ instrument: "ES", levels: [
+      { label: "nVAH", price: 7195, tradable: true },
+      { label: "Box: pwVAH (short)", price: 7305 },
+      { label: "Key", price: 7248, tradable: false },
+      { label: "Scalp line", price: 7100, tradable: true, horizon: "scalp" },
+    ] }] });
+    expect(out.map((l) => !!l.chartBox)).toEqual([true, true, false, false]);
+  });
+  it("gives a zone with nothing inside its two edges as levels, and leaves a zone that has its own", () => {
+    const out = lv({ items: [{ instrument: "ES", levels: [
+      { label: "Box: nwVAL (short)", price: 7341, priceHigh: 7347, kind: "resistance", tradable: true },
+      { label: "Box: SFP of the lows (long)", price: 6973.75, priceHigh: 6982.5, kind: "support" },
+      { label: "SFP (in box)", price: 6982.5, kind: "support" },
+    ] }] });
+    const edges = out.slice(3);
+    expect(edges).toEqual([
+      { label: "nwVAL (short) (in box)", price: 7347, kind: "resistance", tradable: true },
+      { label: "nwVAL (short) (in box)", price: 7341, kind: "resistance", tradable: true },
+    ]);
+  });
+  it("reads the newest call date from the stamp", () => {
+    expect(callsUpTo("// Generated from the Call Sheet on 2026-12-14: 80 levels and 3 trades on 9 symbols, calls up to 2026-12-14.")).toBe("2026-12-14");
+    expect(callsUpTo("no stamp")).toBeNull();
+  });
+});
