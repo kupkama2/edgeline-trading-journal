@@ -176,11 +176,24 @@ export async function handleUpdate(u: any): Promise<void> {
   else if (/^(help|start)\b/.test(text)) await say(HELP);
 }
 
+/** Its name and its command menu, set once a start: "Edgeline", and /positions under the menu button. */
+async function setUpProfile(): Promise<void> {
+  try {
+    await api("setMyCommands", { commands: [{ command: "positions", description: "Open trades: chart and close" }] });
+    // Renaming is rate-limited: only when it differs.
+    const now = await api("getMyName", {}).catch(() => null);
+    if (now?.name !== "Edgeline") await api("setMyName", { name: "Edgeline" });
+  } catch (err: any) {
+    console.error("[telegram-bot] profile:", String(err?.message ?? err).slice(0, 200));
+  }
+}
+
 let running = false;
 /** Long polling until the process ends. A webhook set on the bot, or another reader, is logged and waited out. */
 export function startTelegramBot(): void {
   if (running || !telegramOn() || process.env.VITEST) return;
   running = true;
+  void setUpProfile();
   void (async () => {
     let offset = 0;
     let quietUntil = 0;
