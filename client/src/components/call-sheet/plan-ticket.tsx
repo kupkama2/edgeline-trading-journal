@@ -101,6 +101,32 @@ function useLadderPreview(plan: object | null) {
 }
 
 type Result = { venue: VenueId; ok: boolean; text: string };
+type Sent = { sent: unknown[]; of: number; failed: string | null };
+
+/** The ladder sent with a line back per order placed: `onStep` hears "3 of 15" as each goes. */
+async function sendLadder(body: object, onStep: (placed: number, of: number) => void): Promise<Sent> {
+  const res = await apiRequest("POST", "/api/terminal/hl/ladder-send", { ...body, stream: true });
+  const reader = res.body?.getReader();
+  if (!reader) return res.json();
+  const dec = new TextDecoder();
+  let buf = "";
+  let last: Sent | null = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = done ? "" : (lines.pop() ?? "");
+    for (const line of done ? lines.concat(buf) : lines) {
+      if (!line.trim()) continue;
+      const x = JSON.parse(line);
+      if (x.done) last = x;
+      else if (typeof x.placed === "number") onStep(x.placed, x.of);
+    }
+    if (done) break;
+  }
+  if (!last) throw new Error("The answer was cut off: look at the venue for what was placed.");
+  return last;
+}
 
 export function PlanTicket({ instrument, trades, last, coach, onClose }: { instrument: string; trades: TicketTrade[]; last: number | null; coach: string; onClose: () => void }) {
   const names = useHlSymbols(true);
@@ -180,6 +206,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
 
   const [sending, setSending] = useState(false);
   const [results, setResults] = useState<Result[] | null>(null);
+  const [progress, setProgress] = useState<{ venue: VenueId; placed: number; of: number } | null>(null);
   /** One venue after the other, every answer kept; one failing does not stop the next. */
   const sendAll = async () => {
     if (!base || sending) return;
@@ -189,12 +216,14 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
       const p = pv[v]!;
       try {
         if (v === "hl") {
-          const r = (await (await apiRequest("POST", "/api/terminal/hl/ladder-send", { ...base, account, risk: num(risks.hl), confirm: true })).json()) as { sent: unknown[]; of: number; failed: string | null };
+          setProgress({ venue: v, placed: 0, of: p.bits.length });
+          const r = await sendLadder({ ...base, account, risk: num(risks.hl), confirm: true }, (placed, of) => setProgress({ venue: v, placed, of }));
           out.push({ venue: v, ok: !r.failed, text: r.failed ? `${r.sent.length} of ${r.of} placed, then: ${r.failed}` : `${r.of} placed` });
         } else {
           let done = 0;
           let failed: string | null = null;
           let formOnly = false;
+          setProgress({ venue: v, placed: 0, of: p.bits.length });
           for (const b of p.bits) {
             const res = await sendOwnitTicket({ symbol: coin!, isLong: base.long, entry: String(b.entry), tp: String(base.target), sl: String(base.stop), size: String(b.size) });
             if (!res.ok) {
@@ -203,6 +232,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
             }
             formOnly = formOnly || !res.submitted;
             done++;
+            setProgress({ venue: v, placed: done, of: p.bits.length });
           }
           out.push({ venue: v, ok: !failed, text: failed ? `${done} of ${p.bits.length} placed, then: ${failed}` : formOnly ? `${done} filled in: press Ownit's button` : `${done} placed` });
         }
@@ -211,6 +241,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
       }
     }
     setSending(false);
+    setProgress(null);
     setArmed(false);
     setResults(out);
     void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
@@ -417,7 +448,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
             {armed ? (
               <>
                 <button type="button" disabled={sending} onClick={() => void sendAll()} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-ticket-confirm">
-                  {sending ? "Placing…" : `Confirm ${n} ${long ? "long" : "short"} ${n === 1 ? "limit" : "limits"} on ${where}`}
+                  {sending ? (progress ? `${VENUE_NAME[progress.venue]}: ${progress.placed} of ${progress.of} placed…` : "Placing…") : `Confirm ${n} ${long ? "long" : "short"} ${n === 1 ? "limit" : "limits"} on ${where}`}
                 </button>
                 <button type="button" onClick={() => setArmed(false)} className="text-muted-foreground hover:text-foreground">
                   Back

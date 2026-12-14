@@ -595,15 +595,24 @@ export function registerTerminalHlRoutes(app: Express): void {
   app.post(
     "/api/terminal/hl/ladder-send",
     wrap(async (req, res) => {
-      const { confirm: _c, ...p } = ladderBody.extend({ confirm: z.literal(true) }).parse(req.body);
+      const { confirm: _c, stream, ...p } = ladderBody.extend({ confirm: z.literal(true), stream: z.boolean().optional() }).parse(req.body);
       const plan = await ladderPlan(p);
       if (plan.problems.length) throw httpError(400, `Not sent: ${plan.problems.join("; ")}.`);
+      // Asked to: a line per order placed ("3 of 15"), then the answer, so the page can show it going.
+      const tell = (x: object) => {
+        if (!stream) return;
+        res.write(`${JSON.stringify(x)}\n`);
+        (res as any).flush?.();
+      };
+      if (stream) res.status(200).type("application/x-ndjson");
+      tell({ placed: 0, of: plan.bits.length });
       const sent: { entry: number; size: number; tradeId: number | null; oid: number }[] = [];
       let failed: string | null = null;
       for (const b of plan.bits) {
         try {
           const r = await sendPlanFor(req.userId!, { account: p.account, coin: p.coin, long: p.long, entry: b.entry, stop: p.stop, target: p.target ?? null, risk: b.loss });
           sent.push({ entry: r.entry, size: r.size, tradeId: r.tradeId, oid: r.oid });
+          tell({ placed: sent.length, of: plan.bits.length });
         } catch (err: any) {
           // The ones placed stay placed, as one trade; the rest are not sent.
           failed = String(err?.message ?? err).slice(0, 300);
@@ -611,8 +620,12 @@ export function registerTerminalHlRoutes(app: Express): void {
         }
       }
       // Placed together, they are one trade: waiting, they are listed as one, and filled they build one position.
-      if (sent.length > 1) await stampSet(req.userId!, p.account, sent);
-      res.json({ sent: sent.map(({ oid: _o, ...x }) => x), of: plan.bits.length, failed });
+      if (sent.length > 1) await stampSet(req.userId!, p.account, sent).catch((err) => console.error("[ladder-set]", err?.message ?? err));
+      const out = { sent: sent.map(({ oid: _o, ...x }) => x), of: plan.bits.length, failed };
+      if (stream) {
+        tell({ done: true, ...out });
+        res.end();
+      } else res.json(out);
     }),
   );
 
