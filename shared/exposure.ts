@@ -179,9 +179,15 @@ export interface RestingRisk {
  */
 export function restingRisk(trades: Trade[]): RestingRisk {
   const out: RestingRisk = { trades: 0, dollars: 0, r: 0, unpriced: 0 };
+  // Limits placed together as one trade (a set) count once: one trade, 1R, their dollars added up.
+  const sets = new Set<string>();
+  const counted = new Set<string>();
   for (const t of trades) {
     if (t.status !== "pending") continue;
-    out.trades++;
+    const set = (t as { setId?: string | null }).setId;
+    const first = !set || !sets.has(set);
+    if (set) sets.add(set);
+    if (first) out.trades++;
     // In coins or contracts, whatever unit the size was typed in: a size in USDT is not a quantity.
     const perPoint = positionQty(t) * (t.pointValue ?? 1);
     const d = t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * perPoint : 0;
@@ -190,7 +196,8 @@ export function restingRisk(trades: Trade[]): RestingRisk {
       continue;
     }
     out.dollars += d;
-    out.r += 1;
+    if (!set || !counted.has(set)) out.r += 1;
+    if (set) counted.add(set);
   }
   return out;
 }

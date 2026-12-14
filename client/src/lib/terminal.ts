@@ -111,7 +111,10 @@ export const SHEET_FUTURES = ["ES", "NQ", "YM"];
  */
 export function sheetFeed(sym: string, hlNames: string[] | undefined, hlPending: boolean): { feed: Feed; symbol: string } | null {
   if (SHEET_FUTURES.includes(sym)) return { feed: "sheet", symbol: sym };
-  const hl = HL_TRADFI[sym] ?? (hlNames ?? []).find((n) => n.toUpperCase() === sym) ?? null;
+  const names = hlNames ?? [];
+  // Its own name on the main book, else on a builder book ("xyz:ANT"), the xyz book first.
+  const builder = names.filter((n) => n.includes(":") && n.split(":").pop()!.toUpperCase() === sym).sort((a, b) => Number(!a.startsWith("xyz:")) - Number(!b.startsWith("xyz:")))[0];
+  const hl = HL_TRADFI[sym] ?? names.find((n) => n.toUpperCase() === sym) ?? builder ?? null;
   if (hl) return { feed: "hyperliquid", symbol: hl };
   return hlPending ? null : { feed: "binance", symbol: `${sym}USDT` };
 }
