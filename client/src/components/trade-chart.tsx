@@ -458,6 +458,7 @@ export function Candles({
   bandMarkSize = 1,
   overBand,
   labelAll,
+  rOnly,
   squeeze,
   volume,
   structure,
@@ -470,6 +471,7 @@ export function Candles({
   position,
   onPick,
   onManage,
+  onBoxClick,
   startAt,
   vwap,
   vwapFrom = "day",
@@ -526,6 +528,8 @@ export function Candles({
   overBand?: { ms: number; points: BandPoint[]; label?: string } | null;
   /** Name every level at the right edge, the far and faint ones too. */
   labelAll?: boolean;
+  /** An open position's figures in R, no dollars: managed on R and structure. */
+  rOnly?: boolean;
   /** Tint the stretches where the 100, 200 and 300 averages have come together (Haven compression) and mark the way out. */
   squeeze?: boolean;
   /** Volume under the candles, coloured by the candle, where the feed gives it. */
@@ -552,7 +556,9 @@ export function Candles({
   /** While given, a click on the chart hands back its time (seconds) and price: a partial profit being placed. */
   onPick?: ((time: number, price: number) => void) | null;
   /** A double click on the chart's pane: its price and where on the screen, to manage a running trade there. */
-  onManage?: ((price: number, clientX: number, clientY: number) => void) | null;
+  onManage?: ((price: number, clientX: number, clientY: number, boxId: number | null) => void) | null;
+  /** A click on a trade waiting to fill: pick it. */
+  onBoxClick?: ((id: number) => void) | null;
   /** Ms: a new set of bars opens with this instant at the left, not fitted whole. */
   startAt?: number | null;
   /** Ms, with startAt: the view opens closed in on startAt..endAt (a trade from its entry to its exit), a few bars either side. */
@@ -611,6 +617,8 @@ export function Candles({
   onPickRef.current = onPick;
   const onManageRef = useRef(onManage);
   onManageRef.current = onManage;
+  const onBoxClickRef = useRef(onBoxClick);
+  onBoxClickRef.current = onBoxClick;
   const startAtRef = useRef(startAt);
   startAtRef.current = startAt;
   const endAtRef = useRef(endAt);
@@ -1171,6 +1179,7 @@ export function Candles({
    * or the trade under the mouse or opened) full, the others kept on the chart dimmer.
    */
   const boxShade = useRef<TradeBoxShade | null>(null);
+  useEffect(() => boxShade.current?.setROnly(!!rOnly), [rOnly, epoch]);
   useEffect(() => {
     const a = api.current;
     if (!a) return;
@@ -2431,7 +2440,8 @@ export function Candles({
           if (e.clientX - host.getBoundingClientRect().left > a.chart.timeScale().width()) return;
           const y = yOf(e);
           const price = y == null ? null : priceAt(y);
-          if (price != null) onManageRef.current(price, e.clientX, e.clientY);
+          const boxId = y == null ? null : boxShade.current?.boxAt(e.clientX - host.getBoundingClientRect().left, y) ?? null;
+          if (price != null) onManageRef.current(price, e.clientX, e.clientY, boxId);
         }}
         onClick={(e) => {
           // A click on a coach's level (or inside its zone) says what it is; a level being dragged or a drawing tool keeps the click.
@@ -2444,6 +2454,12 @@ export function Candles({
             const price = py == null ? null : priceAt(py);
             if (typeof at === "number" && price != null) picking(at, price);
             return;
+          }
+          // A click on a trade waiting to fill picks it (its lines then drag).
+          if (onBoxClickRef.current && a && hostRef.current && !drawingsRef.current?.tool()) {
+            const by = yOf(e);
+            const id = by == null || grabAt(by) != null ? null : boxShade.current?.boxAt(e.clientX - hostRef.current.getBoundingClientRect().left, by) ?? null;
+            if (id != null) return onBoxClickRef.current(id);
           }
           const list = contextRef.current ?? [];
           if (!onContextPick || !a || drawingsRef.current?.tool()) return;

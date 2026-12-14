@@ -75,7 +75,9 @@ export interface HlDeskHandle {
   /** A trade clicked in another list: kept on the chart with its settings open; clicked again, let go. */
   pick: (id: number) => void;
   /** A double click on the chart at a price: the running trade's exits offered there. False when no trade is running here. */
-  manageAt: (price: number, clientX: number, clientY: number) => boolean;
+  manageAt: (price: number, clientX: number, clientY: number, boxId?: number | null) => boolean;
+  /** A trade waiting to fill, clicked on the chart: picked (not let go when clicked again). */
+  select: (id: number) => void;
 }
 
 const field = "w-full rounded border border-border/60 bg-background px-2 py-1 text-right font-mono text-[13px] outline-none focus:border-primary";
@@ -87,7 +89,7 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
 );
 
 /** A trade as a position box; `from`: when it was placed (ms), none for the ticket not sent yet. */
-export type PlanBox = { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"] };
+export type PlanBox = { id?: number; side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"] };
 
 export const HlDesk = forwardRef<
   HlDeskHandle,
@@ -483,7 +485,7 @@ export const HlDesk = forwardRef<
     () =>
       kept.flatMap((t) => {
         const s = stopOf(t);
-        return s != null && s !== entryOf(t) ? [{ side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: entryOf(t), stop: s, target: targetOf(t), from: Date.parse(t.entryTime) || null, was: wasOf(t), open: openOf(t) }] : [];
+        return s != null && s !== entryOf(t) ? [{ id: t.id, side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: entryOf(t), stop: s, target: targetOf(t), from: Date.parse(t.entryTime) || null, was: wasOf(t), open: openOf(t) }] : [];
       }),
     [kept, edits, peek, exits, held],
   );
@@ -494,7 +496,7 @@ export const HlDesk = forwardRef<
   const box = useMemo<PlanBox | null>(() => {
     if (shown) {
       const s = stopOf(shown);
-      return s != null ? { side: shown.direction === "long" ? "long" : "short", entry: entryOf(shown), stop: s, target: targetOf(shown), from: Date.parse(shown.entryTime) || null, was: wasOf(shown), open: openOf(shown) } : null;
+      return s != null ? { id: shown.id, side: shown.direction === "long" ? "long" : "short", entry: entryOf(shown), stop: s, target: targetOf(shown), from: Date.parse(shown.entryTime) || null, was: wasOf(shown), open: openOf(shown) } : null;
     }
     const e = n(entry);
     const s = n(stop);
@@ -537,7 +539,14 @@ export const HlDesk = forwardRef<
       },
       hover: (id) => setHovered(id),
       pick: (id) => setPicked((p) => (p === id ? null : id)),
-      manageAt: (price, x, y) => {
+      select: (id) => setPicked(id),
+      manageAt: (price, x, y, boxId) => {
+        // A waiting trade's box: picked, so its entry, stop and target are lines to drag; the changes wait for one confirm.
+        const box = boxId != null ? mine.find((x2) => x2.id === boxId && x2.status === "pending") : null;
+        if (box) {
+          setPicked(box.id);
+          return true;
+        }
         // The trade on show when it runs, else the running one nearest the price.
         const t = shown?.status === "open" ? shown : mine.find((x2) => x2.status === "open");
         if (!t) return false;
@@ -570,6 +579,17 @@ export const HlDesk = forwardRef<
         return (
           <div key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-card px-3 py-2 font-mono text-[12px]" data-testid={`hl-edit-${t.id}`}>
             <span className={t.direction === "long" ? "text-gain" : "text-loss"}>{t.direction}</span>
+            {(() => {
+              // Reward to risk as it stands and as it would be: the one figure the levels are moved for.
+              const rr = (l: { entry: number; stop: number | null; target: number | null }) => (l.stop != null && l.target != null && l.stop !== l.entry ? Math.abs(l.target - l.entry) / Math.abs(l.entry - l.stop) : null);
+              const before = rr(was);
+              const after = rr({ entry: e.entry ?? was.entry, stop: e.stop ?? was.stop, target: e.target ?? was.target });
+              return after != null ? (
+                <span data-testid={`hl-edit-r-${t.id}`}>
+                  {before != null && <span className="text-muted-foreground line-through">{before.toFixed(1)}R</span>} {after.toFixed(1)}R
+                </span>
+              ) : null;
+            })()}
             {(["entry", "stop", "target"] as const).map((k) =>
               e[k] != null ? (
                 <span key={k}>
