@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { levelSort } from "@shared/call-sheet-desk";
 import { callSheetGen, callSheetStore } from "./storage";
 
 export interface PineBuild {
@@ -22,6 +23,8 @@ export interface PineBuild {
   bytes: number;
   levels: number | null;
   trades: number | null;
+  /** The date of the newest call the build read ("calls up to" in its stamp): says at once when today's calls are missing. */
+  callsUpTo: string | null;
   build: "compact" | "lite";
   /** The code's fingerprint without its "Generated from the Call Sheet on" stamp: unchanged levels, same hash. */
   hash: string;
@@ -72,6 +75,74 @@ function python(args: string[], cwd: string, env: Record<string, string> = {}): 
       resolve({ code: code ?? 1, out, err });
     });
   });
+}
+
+const toNum = (v: unknown): number | null => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim()) {
+    const n = Number(v.replace(/[,\s]/g, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+};
+
+/**
+ * A call as the generator should read it, so the indicator draws what the Call Sheet shows.
+ *
+ * The generator (meta/pinegen) skips a level whose price is not a JSON number, and on ES, NQ and BTC the indicator
+ * shows Severin's and Igor's levels only when they are "boxed": a zone, a level inside one, or `chartBox`. The Call
+ * Sheet's own rule for a box is wider (levelSort: `tradable`, two prices, or a label starting "Box"), so a level the
+ * card draws as a box was left off TradingView. Here:
+ *  - prices written as text ("7,195") become numbers, and a zone's two prices are put low to high;
+ *  - a one-price level the Call Sheet counts as a box gets `chartBox: true`, so the indicator keeps it;
+ *  - a zone with no level of its own inside gets its two edges as levels "(in box)": the indicator draws a box with no
+ *    label and names only the levels inside it, so without them the zone showed as a bare rectangle.
+ */
+export function callForPine(call: Record<string, any>): Record<string, any> {
+  if (!Array.isArray(call.items)) return call;
+  const items = call.items.map((it: any) => {
+    if (!it || typeof it !== "object" || !Array.isArray(it.levels)) return it;
+    const levels: Record<string, any>[] = [];
+    for (const raw of it.levels) {
+      if (!raw || typeof raw !== "object") continue;
+      const l: Record<string, any> = { ...raw };
+      const p = toNum(l.price);
+      if (p == null) {
+        levels.push(l);
+        continue;
+      }
+      l.price = p;
+      const box = levelSort({ ...l, priceHigh: toNum(l.priceHigh) }) === "box";
+      const h = toNum(l.priceHigh);
+      if (h == null || h === p) delete l.priceHigh;
+      else {
+        l.price = Math.min(p, h);
+        l.priceHigh = Math.max(p, h);
+      }
+      if (l.horizon !== "scalp" && l.priceHigh == null && box) l.chartBox = true;
+      levels.push(l);
+    }
+    const singles = levels.filter((l) => typeof l.price === "number" && l.priceHigh == null && l.horizon !== "scalp").map((l) => l.price as number);
+    const edges: Record<string, any>[] = [];
+    for (const z of levels) {
+      if (typeof z.price !== "number" || typeof z.priceHigh !== "number" || z.horizon === "scalp") continue;
+      const lo = z.price;
+      const hi = z.priceHigh;
+      if (singles.some((p) => p >= lo - 1e-9 && p <= hi + 1e-9)) continue;
+      const name = String(z.label ?? "").replace(/^box\b\s*:?\s*/i, "").trim() || "Level";
+      for (const price of [hi, lo]) {
+        const { priceHigh: _h, chartBox: _b, ...rest } = z;
+        edges.push({ ...rest, price, label: `${name} (in box)` });
+      }
+    }
+    return { ...it, levels: [...levels, ...edges] };
+  });
+  return { ...call, items };
+}
+
+/** "calls up to 2026-12-14" from the generator's stamp: the newest call the build read. */
+export function callsUpTo(code: string): string | null {
+  return /calls up to (\d{4}-\d{2}-\d{2})/.exec(code)?.[1] ?? null;
 }
 
 let built: { gen: number; result: PineBuild } | null = null;
@@ -151,7 +222,7 @@ async function buildPine(now: number): Promise<PineBuild> {
     const file = (d: { id: string; version: number; updatedAt: string }, data: unknown) => JSON.stringify({ id: d.id, version: d.version, updatedAt: d.updatedAt, data });
     for (const c of calls) {
       const data = parse(c.body);
-      if (String(data.date ?? "") >= from) await writeFile(join(dir, "calls", `${c.id}.json`), file(c, data));
+      if (String(data.date ?? "") >= from) await writeFile(join(dir, "calls", `${c.id}.json`), file(c, callForPine(data)));
     }
     for (const t of trades) {
       const data = parse(t.body);
@@ -213,6 +284,7 @@ async function buildPine(now: number): Promise<PineBuild> {
       bytes: Buffer.byteLength(code),
       levels: m ? Number(m[1]) : null,
       trades: m ? Number(m[2]) : null,
+      callsUpTo: callsUpTo(code),
       build,
       notes,
       versions: { pinegen: gen?.version ?? null, pinepost: post?.version ?? null, pinepatch: patch?.version ?? null },

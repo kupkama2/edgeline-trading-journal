@@ -10,6 +10,7 @@ import VideosSection from "@/components/call-sheet/videos";
 import TradersSection from "@/components/call-sheet/traders";
 import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-sheet-intake";
 import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/components/call-sheet/chrome";
+import { fmtDay } from "@/components/call-sheet/bits";
 
 const TABS = [
   { id: "desk", label: "Desk" },
@@ -109,7 +110,7 @@ function CopyIndicator() {
     const job = fetch(`${API_BASE}/api/call-sheet/pine`, { credentials: "include" }).then(async (r) => {
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body?.message ?? `The indicator could not be built (${r.status}).`);
-      return body as { code: string; bytes: number; levels: number | null; trades: number | null; build: string; notes: string[]; generatedAt: string };
+      return body as { code: string; bytes: number; levels: number | null; trades: number | null; callsUpTo?: string | null; build: string; notes: string[]; generatedAt: string };
     });
     try {
       // Handed to the clipboard while it is still being built, so the click still counts as the reader's own.
@@ -123,7 +124,7 @@ function CopyIndicator() {
       setState({
         busy: false,
         error: j.notes.length > 0,
-        message: `Copied · ${kb} · ${j.levels ?? "?"} levels · ${j.trades ?? "?"} trades${j.notes.length ? ` · ${j.notes.join("; ")}` : ""}`,
+        message: `Copied · ${kb} · ${j.levels ?? "?"} levels · ${j.trades ?? "?"} trades${j.callsUpTo ? ` · calls to ${fmtDay(j.callsUpTo)}` : ""}${j.notes.length ? ` · ${j.notes.join("; ")}` : ""}`,
         title: `Built ${new Date(j.generatedAt).toLocaleTimeString()} (${j.build}). Paste it into TradingView's Pine editor over the Levels script and save.`,
       });
     } catch (err: any) {
