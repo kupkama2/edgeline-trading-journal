@@ -144,11 +144,13 @@ export function callForPine(call: Record<string, any>): Record<string, any> {
  * Scalp-only levels kept on ES, NQ and BTC. There the indicator shows the main coaches' levels only when boxed or
  * traded ("only boxed" filters), and a scalp-only level is never boxed, so it was never drawn. It stays told apart:
  * dashed grey, labelled "SCALP ONLY", and the indicator's own "Scalp-only levels" switch hides them all.
- * Null when the filters are not found (the patch changed): the build says so rather than guessing.
+ * Null when the filters are there but not as expected (the patch changed): the build says so rather than guessing.
  */
 export function letScalpThrough(code: string): string | null {
   const scalp = "array.get(aSty, q0) == 2 or ";
   const gates = ["(not (esnqBox and isEsNq) or ", "(not sigBox or not (isEsNq or isBtc) or "];
+  // No such filters at all: nothing to let through.
+  if (!/\b(esnqBox|sigBox)\b/.test(code)) return code;
   if (!gates.every((g) => code.includes(g))) return null;
   return gates.reduce((c, g) => c.split(g).join(g + scalp), code);
 }

@@ -146,7 +146,8 @@ describe("scalp-only levels on ES, NQ and BTC", () => {
     expect(out).toContain("(not sigBox or not (isEsNq or isBtc) or array.get(aSty, q0) == 2 or ");
     expect(out).toContain("(showScalp or array.get(aSty, q0) != 2)");
   });
-  it("leaves code it does not recognise alone and says so", () => {
-    expect(letScalpThrough("indicator(\"Levels\")")).toBeNull();
+  it("leaves code without the filters as it is, and says so when they changed shape", () => {
+    expect(letScalpThrough("indicator(\"Levels\")")).toBe("indicator(\"Levels\")");
+    expect(letScalpThrough("esnqBox = input.bool(true)\nif esnqBox and isEsNq")).toBeNull();
   });
 });
