@@ -5,6 +5,9 @@
  * "equal": every bit is the same size. "skewed": the size grows bit by bit toward the better price (deeper in the
  * zone, nearer the stop), so the average entry is better and less is filled if price only tags the near edge.
  * Either way the bits' losses at the stop add up to the total risk.
+ *
+ * `first`: the near edge's bit as a share of the whole size (0.33 is a third), the rest spread over the others as
+ * the mode says. Price that only tags the zone then still fills that much of the position.
  */
 export type LadderMode = "equal" | "skewed";
 export interface LadderIn {
@@ -13,11 +16,18 @@ export interface LadderIn {
   lo: number;
   hi: number;
   stop: number;
-  /** How many orders: 1 to 10. */
+  /** How many orders: 1 to LADDER_MAX_BITS. */
   bits: number;
   mode: LadderMode;
   /** Dollars lost if every bit fills and the stop is hit. */
   risk: number;
+  /** The first (near) bit's share of the whole size, 0 to 0.95; null or 0 for none set. */
+  first?: number | null;
+  /**
+   * How much bigger the last (best) bit is than the first of those the mode spreads: 1 is equal, 3 is three times.
+   * Sizes grow in a straight line between. Set, it stands in for the mode.
+   */
+  ratio?: number | null;
 }
 export interface LadderBit {
   entry: number;
@@ -26,7 +36,9 @@ export interface LadderBit {
   /** Units, before the venue's rounding. */
   size: number;
 }
-export const LADDER_MAX_BITS = 10;
+export const LADDER_MAX_BITS = 25;
+export const LADDER_MAX_FIRST = 0.95;
+export const LADDER_MAX_RATIO = 10;
 
 export function ladder(p: LadderIn): { bits: LadderBit[]; avg: number | null; problems: string[] } {
   const problems: string[] = [];
@@ -41,7 +53,15 @@ export function ladder(p: LadderIn): { bits: LadderBit[]; avg: number | null; pr
   const near = p.long ? hi : lo;
   const far = p.long ? lo : hi;
   const prices = n === 1 || lo === hi ? [near] : Array.from({ length: n }, (_, i) => near + ((far - near) * i) / (n - 1));
-  const weights = prices.map((_, i) => (p.mode === "skewed" ? i + 1 : 1));
+  const ratio = p.ratio != null && p.ratio >= 1 ? Math.min(p.ratio, LADDER_MAX_RATIO) : null;
+  // The bits the mode spreads: from the first (or the second, behind a set first) to the last.
+  const from = p.first != null && p.first > 0 && prices.length > 1 ? 1 : 0;
+  const span = Math.max(1, prices.length - 1 - from);
+  const raw = prices.map((_, i) => (ratio != null ? 1 + ((ratio - 1) * Math.max(0, i - from)) / span : p.mode === "skewed" ? i + 1 : 1));
+  // Each bit's share of the whole size: the first one's as set, the rest shared out by the mode's weights.
+  const first = prices.length > 1 && p.first != null && p.first > 0 ? Math.min(p.first, LADDER_MAX_FIRST) : null;
+  const restSum = raw.slice(1).reduce((a, w) => a + w, 0);
+  const weights = first == null ? raw : raw.map((w, i) => (i === 0 ? first : ((1 - first) * w) / restSum));
   // Size k·w at each price; the losses k·w·|entry − stop| add up to the risk.
   const perUnit = prices.reduce((a, x, i) => a + weights[i] * Math.abs(x - p.stop), 0);
   const k = p.risk / perUnit;

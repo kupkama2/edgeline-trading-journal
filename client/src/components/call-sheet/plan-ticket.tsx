@@ -11,11 +11,37 @@ import { sheetFeed, useHlSymbols } from "@/lib/terminal";
 import { useAddAlert, useHlStatus } from "@/lib/terminal-hl";
 import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import { VENUE_NAME, readRisk, readTicks, saveRisk, saveTicks, type VenueId } from "@/lib/venues";
-import { LADDER_MAX_BITS, type LadderMode } from "@shared/ladder";
+import { ladder, LADDER_MAX_BITS, LADDER_MAX_RATIO } from "@shared/ladder";
 import type { PlanTrade } from "@shared/terminal-levels";
 import { fmtMoney } from "@shared/metrics";
 
-const MODE_KEY = "edgeline.callSheet.ladderMode";
+const SKEW_KEY = "edgeline.callSheet.ladderSkew";
+const FIRST_KEY = "edgeline.callSheet.ladderFirst";
+const readKept = (key: string, fallback: string) => {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const keep = (key: string, v: string) => {
+  try {
+    localStorage.setItem(key, v);
+  } catch {
+    /* not kept */
+  }
+};
+
+/** The value once it has stopped changing for a moment: a slider dragged asks the venue once, not at every step. */
+function useSettled<T>(v: T, ms = 250): T {
+  const [x, setX] = useState(v);
+  const key = JSON.stringify(v);
+  useEffect(() => {
+    const id = setTimeout(() => setX(v), ms);
+    return () => clearTimeout(id);
+  }, [key]);
+  return x;
+}
 
 export interface TicketTrade {
   side: "long" | "short";
@@ -112,15 +138,18 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
   };
   const zone = num(lo) != null && num(hi) != null && num(lo) !== num(hi);
   const [bits, setBits] = useState(3);
-  const [mode, setMode] = useState<LadderMode>(() => {
-    try {
-      return localStorage.getItem(MODE_KEY) === "skewed" ? "skewed" : "equal";
-    } catch {
-      return "equal";
-    }
+  // How much bigger the best bit is than the first spread one (1 is equal), and the first bit's share of the whole.
+  const [skew, setSkew] = useState(() => {
+    const x = Number(readKept(SKEW_KEY, "1"));
+    return Number.isFinite(x) && x >= 1 && x <= LADDER_MAX_RATIO ? x : 1;
   });
+  const [firstPct, setFirstPct] = useState(() => readKept(FIRST_KEY, ""));
+  const firstShare = (() => {
+    const x = Number(firstPct.replace("%", "").trim());
+    return firstPct.trim() && Number.isFinite(x) && x > 0 ? Math.min(95, x) / 100 : null;
+  })();
   const n = zone ? bits : 1;
-  const base = t && coin && num(lo) && num(stop) ? { coin, long: t.side === "long", lo: num(lo)!, hi: num(hi) ?? num(lo)!, stop: num(stop)!, target: num(target), bits: n, mode } : null;
+  const base = t && coin && num(lo) && num(stop) ? { coin, long: t.side === "long", lo: num(lo)!, hi: num(hi) ?? num(lo)!, stop: num(stop)!, target: num(target), bits: n, mode: skew > 1 ? ("skewed" as const) : ("equal" as const), ratio: skew, first: n > 1 ? firstShare : null } : null;
   const can: Record<VenueId, boolean> = { hl: accounts.length > 0, ownit: !!bridge };
   const why: Record<VenueId, string> = {
     hl: status.isLoading ? "" : "no account with a trading key",
@@ -128,8 +157,10 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
   };
   const on = (v: VenueId) => ticks[v] && can[v];
   // Ownit is sized on the same book; the account only names one for the preview.
-  const hlQ = useLadderPreview(base && can.hl && account && num(risks.hl) ? { ...base, account, risk: num(risks.hl)! } : null);
-  const owQ = useLadderPreview(base && num(risks.ownit) ? { ...base, account: account ?? "ownit", risk: num(risks.ownit)! } : null);
+  const hlQ = useLadderPreview(useSettled(base && can.hl && account && num(risks.hl) ? { ...base, account, risk: num(risks.hl)! } : null));
+  const owQ = useLadderPreview(useSettled(base && num(risks.ownit) ? { ...base, account: account ?? "ownit", risk: num(risks.ownit)! } : null));
+  // The shape at once, while the controls move: the venues' rounded sizes follow.
+  const local = useMemo(() => (base ? ladder({ ...base, risk: 1 }) : null), [JSON.stringify(base)]);
   const pv: Record<VenueId, LadderPreview | undefined> = { hl: hlQ.data, ownit: owQ.data };
   const problemsOf = (v: VenueId): string[] => {
     const p = pv[v];
@@ -190,8 +221,8 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     return Math.abs(a - last) < Math.abs(b - last) ? a : b;
   }, [lo, hi, last]);
   const shown = going.length ? going : (["hl"] as VenueId[]);
-  const lead = pv[shown[0]];
-  const r = lead && lead.gain != null && lead.loss > 0 ? lead.gain / lead.loss : null;
+  // Reward to risk from the average entry, at once as the controls move.
+  const r = local?.avg != null && base?.target != null ? Math.abs(base.target - local.avg) / Math.abs(local.avg - base.stop) : null;
   const long = t?.side === "long";
   const where = going.map((v) => VENUE_NAME[v]).join(" + ");
 
@@ -244,28 +275,40 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
                 <input type="range" min={1} max={LADDER_MAX_BITS} value={bits} onChange={(e) => setBits(Number(e.target.value))} className="w-28 accent-primary" data-testid="input-ticket-bits" />
                 <b className="w-4 font-mono">{bits}</b>
               </span>
-              <span className="flex overflow-hidden rounded border border-border">
-                {(["equal", "skewed"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setMode(m);
-                      try {
-                        localStorage.setItem(MODE_KEY, m);
-                      } catch {
-                        /* not kept */
-                      }
-                    }}
-                    aria-pressed={mode === m}
-                    title={m === "equal" ? "The same size at every price" : "More size at the better price, nearer the stop"}
-                    className={`px-2 py-0.5 text-[11px] font-medium ${mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                    data-testid={`button-ticket-${m}`}
-                  >
-                    {m === "equal" ? "Equal" : "Skewed"}
-                  </button>
-                ))}
+              <span className="flex items-center gap-1.5" title="How much bigger the best entry is than the first: ×1 is equal">
+                <span className="text-muted-foreground">Skew</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={LADDER_MAX_RATIO}
+                  step={0.25}
+                  value={skew}
+                  onChange={(e) => {
+                    setSkew(Number(e.target.value));
+                    keep(SKEW_KEY, e.target.value);
+                  }}
+                  className="w-24 accent-primary"
+                  data-testid="input-ticket-skew"
+                />
+                <b className="w-10 font-mono">×{skew % 1 ? skew.toFixed(2).replace(/0$/, "") : skew}</b>
               </span>
+              {bits > 1 && (
+                <label className="flex items-center gap-1.5" title="The first entry's share of the whole position, so a tag of the zone still fills that much">
+                  <span className="text-muted-foreground">1st</span>
+                  <input
+                    className={`${field} w-12`}
+                    value={firstPct}
+                    placeholder="—"
+                    onChange={(e) => {
+                      setFirstPct(e.target.value);
+                      keep(FIRST_KEY, e.target.value);
+                    }}
+                    inputMode="decimal"
+                    data-testid="input-ticket-first"
+                  />
+                  <span className="text-muted-foreground">%</span>
+                </label>
+              )}
             </div>
           )}
           {/* One line per venue: ticked, its own risk, what it loses and makes. */}
@@ -304,7 +347,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
               );
             })}
           </div>
-          {lead && lead.bits.length > 0 && (
+          {local && local.bits.length > 0 && (
             <div className="flex flex-col gap-0.5 font-mono tabular-nums" data-testid="ticket-bits">
               {shown.length > 1 && (
                 <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
@@ -318,23 +361,38 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
                 </div>
               )}
               {(() => {
-                const most = Math.max(...lead.bits.map((b) => b.size));
-                return lead.bits.map((b, i) => (
+                const most = Math.max(...local.bits.map((b) => b.size));
+                const total = local.bits.reduce((a, b) => a + b.size, 0);
+                // The average entry, as a row where it falls among the entries.
+                const avg = local.avg;
+                const at = avg == null ? -1 : local.bits.filter((b) => Math.abs(b.entry - local.bits[0].entry) <= Math.abs(avg - local.bits[0].entry) + 1e-12).length;
+                const avgRow =
+                  avg != null && local.bits.length > 1 ? (
+                    <div key="avg" className="flex items-center gap-2 text-primary" data-testid="ticket-avg">
+                      <span className="w-20 text-right font-semibold">{fmt(avg)}</span>
+                      <span className="w-24 border-t border-dashed border-primary/70" />
+                      <span className="text-[10px]">avg</span>
+                    </div>
+                  ) : null;
+                const rows = local.bits.map((b, i) => (
                   <div key={i} className="flex items-center gap-2">
                     <span className="w-20 text-right">{fmt(b.entry)}</span>
                     <span className="w-24">
                       <span className="block h-1.5 rounded-sm bg-primary/60" style={{ width: `${Math.max(4, (b.size / most) * 96)}px` }} />
                     </span>
+                    {shown.length < 2 && <span className="w-8 text-right text-[10px] text-muted-foreground">{Math.round((b.size / total) * 100)}%</span>}
                     {shown.map((v) => (
                       <span key={v} className="w-16 text-right text-muted-foreground">
-                        {pv[v]?.bits[i] ? fmt(pv[v]!.bits[i].size) : "—"}
+                        {pv[v]?.bits.length === local.bits.length ? fmt(pv[v]!.bits[i].size) : "—"}
                       </span>
                     ))}
                   </div>
                 ));
+                if (avgRow) rows.splice(at, 0, avgRow);
+                return rows;
               })()}
               <div className="flex flex-wrap items-center gap-x-3 border-t border-border/50 pt-1">
-                {lead.avg != null && <span>avg {fmt(lead.avg)}</span>}
+                {local.bits.length === 1 && local.avg != null && <span>avg {fmt(local.avg)}</span>}
                 {r != null && <b>{r.toFixed(1)}R</b>}
               </div>
             </div>
