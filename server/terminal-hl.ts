@@ -283,6 +283,23 @@ async function moveRunning(userId: number, t0: TradeWithTags, kind: "stop" | "ta
     const size = Math.abs(pos.szi);
     const want = kind === "stop" ? "sl" : "tp";
     const book = await openOrdersFor(a.wallet, m.coin);
+    // A set (limits placed together) keeps one stop and one target: whatever its fills brought becomes one
+    // whole-position order at the new price. That one goes on (or is moved) first, then the rest come off.
+    if ((t0 as any).setId) {
+      const all = exitTriggersFor(book, m.coin, long, want);
+      const whole = all.filter((o) => o.isPositionTpsl).pop() ?? null;
+      const put = whole
+        ? hlModifyAction([{ oid: whole.oid, order: hlExitOrder(m.asset, long, px, whole.sz || size, want) }])
+        : hlOrderAction([hlExitOrder(m.asset, long, px, size, want)], "positionTpsl");
+      statusesOf(await logged(s, a.acct.name, whole ? "hl-modify" : "hl-exit-order", t0.id, put, () => hlExchange(a.key, put)), 1);
+      const rest = all.filter((o) => o.oid !== whole?.oid);
+      if (rest.length) {
+        const off = hlCancelAction(rest.map((o) => ({ asset: m.asset, oid: o.oid })));
+        // The new one holds the position already: one that would not come off is merged on the next pass.
+        await logged(s, a.acct.name, "hl-cancel", t0.id, off, () => hlExchange(a.key, off)).catch((err) => console.error("[one-exit]", err?.message ?? err));
+      }
+      return { price: px, replaced: all.length > 0, was: (whole ?? all[0])?.triggerPx ?? null };
+    }
     // The stop or target moves the master only: partial stops and partial targets keep their own prices.
     const have = want === "sl" ? splitStops(book, m.coin, long, size).master : splitTakeProfits(book, m.coin, long, size).master;
     // Every master stop (or target) moves, each keeping its own size: none is left at the old price.
@@ -316,6 +333,22 @@ export async function moveFor(userId: number, tradeId: number, change: LevelChan
   if (t0.status === "pending") {
     const r = await moveWaiting(userId, tradeId, change);
     for (const k of kinds) await logChanged(k, r.was[k], r.now[k]!);
+    // A set's stop and target are the set's: the other limits waiting with it move too (each its own entry).
+    const setId = (t0 as any).setId as string | null;
+    if (setId && change.entry == null) {
+      const others = (await s.listTrades()).filter((t) => t.id !== t0.id && (t as any).setId === setId && t.status === "pending");
+      const failed: string[] = [];
+      for (const o of others) {
+        try {
+          const ro = await moveWaiting(userId, o.id, change);
+          for (const k of kinds) await logChange(s, o, coinOf(o), k, ro.was[k], ro.now[k]!);
+        } catch (err: any) {
+          failed.push(`${o.entryPrice}: ${String(err?.message ?? err).slice(0, 120)}`);
+        }
+      }
+      if (failed.length) throw httpError(400, `Moved on ${others.length - failed.length + 1} of ${others.length + 1} limits. Not moved: ${failed.join("; ")}`);
+      return { ...r.out, set: others.length + 1 };
+    }
     return r.out;
   }
   if (t0.status !== "open") throw httpError(400, "That trade is not on.");

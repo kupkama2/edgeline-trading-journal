@@ -23,7 +23,7 @@
  */
 import { entryTypeOf, type EntryType } from "@shared/entry-type";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
-import { hlPendingEntries, hlPendingKey, splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPendingEntry, type HlPosition, type HlTrade } from "@shared/hyperliquid";
+import { exitTriggersFor, hlPendingEntries, hlPendingKey, splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPendingEntry, type HlPosition, type HlTrade } from "@shared/hyperliquid";
 import { formatPricePair } from "@shared/price-pair";
 import { addNote, cutAtVenueFlat, formatTerminalRef, parseTerminalRef, partialNote, stopIsRisk, type Brackets, type TerminalMove, type TerminalRef, type VenueSnapshot } from "@shared/terminal";
 import { USD_COMMISSION, type BinanceUserTrade } from "@shared/binance-account";
@@ -886,7 +886,16 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
       .map((p) => {
         const long = p.szi > 0;
         const t = tracked.find((x) => x.ref.symbol === p.coin && x.ref.positionSide === (long ? "LONG" : "SHORT"))?.t ?? null;
-        return { coin: p.coin, long, size: Math.abs(p.szi), hasStop: bracketsOnHl(orders, p.coin, long, Math.abs(p.szi)).stopId != null, stop: t ? currentStop(t) : null, tradeId: t?.id ?? null };
+        const inSet = !!(t as any)?.setId;
+        return {
+          coin: p.coin,
+          long,
+          size: Math.abs(p.szi),
+          hasStop: bracketsOnHl(orders, p.coin, long, Math.abs(p.szi)).stopId != null,
+          stop: t ? currentStop(t) : null,
+          tradeId: t?.id ?? null,
+          ...(inSet ? { inSet, stops: exitTriggersFor(orders, p.coin, long, "sl"), targets: exitTriggersFor(orders, p.coin, long, "tp") } : {}),
+        };
       }),
     mids,
     now,

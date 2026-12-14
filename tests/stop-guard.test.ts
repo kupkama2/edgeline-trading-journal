@@ -100,3 +100,43 @@ describe("stop guard", () => {
     expect(sent).toHaveLength(0);
   });
 });
+
+describe("a set keeps one stop and one target", () => {
+  const ord = (oid: number, px: number, over: Record<string, unknown> = {}) =>
+    ({ coin: "ETH", oid, side: "A", limitPx: px, sz: 1, isTrigger: true, triggerPx: px, orderType: "Stop Market", reduceOnly: true, isPositionTpsl: false, timestamp: oid, ...over }) as any;
+
+  it("plans nothing for one order, the tightest stop or nearest target otherwise, and keeps a whole-position one", async () => {
+    const { oneExitFor } = await import("../shared/hyperliquid");
+    expect(oneExitFor([ord(1, 3000)], true, "sl")).toBeNull();
+    expect(oneExitFor([ord(1, 3000), ord(2, 2950)], true, "sl")).toEqual({ px: 3000, keep: null, cancel: [1, 2] });
+    expect(oneExitFor([ord(1, 3000), ord(2, 3050)], false, "sl")).toEqual({ px: 3000, keep: null, cancel: [1, 2] });
+    expect(oneExitFor([ord(1, 3500), ord(2, 3400)], true, "tp")).toEqual({ px: 3400, keep: null, cancel: [1, 2] });
+    // Moved by hand to 3050 as a whole-position stop; a later fill brought one at the old 3000.
+    expect(oneExitFor([ord(1, 3050, { isPositionTpsl: true, sz: 0 }), ord(2, 3000)], true, "sl")).toEqual({ px: 3050, keep: 1, cancel: [2] });
+  });
+
+  it("puts one whole-position stop on first, then takes the fills' own off, without telling anyone", async () => {
+    await guardStops(s, acct, 1, [pos({ hasStop: true, inSet: true, stops: [ord(11, 3000), ord(12, 3000)], targets: [] })], { ETH: 3100 }, 0);
+    expect(sent).toHaveLength(2);
+    expect((sent[0] as any).grouping).toBe("positionTpsl");
+    expect((sent[0] as any).orders[0].t.trigger).toMatchObject({ tpsl: "sl", triggerPx: "3000" });
+    expect(sent[1]).toEqual({ type: "cancel", cancels: [{ a: 3, o: 11 }, { a: 3, o: 12 }] });
+    expect(told).toHaveLength(0);
+  });
+
+  it("cancels nothing when the whole-position stop was refused", async () => {
+    answer = { response: { type: "order", data: { statuses: [{ error: "nope" }] } } };
+    await guardStops(s, acct, 1, [pos({ hasStop: true, inSet: true, stops: [ord(11, 3000), ord(12, 3000)] })], { ETH: 3100 }, 0);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("merges the targets the same way, and leaves trades that are not a set alone", async () => {
+    const tp = (oid: number) => ord(oid, 3500, { orderType: "Take Profit Market" });
+    await guardStops(s, acct, 1, [pos({ hasStop: true, inSet: true, stops: [ord(11, 3000)], targets: [tp(21), tp(22)] })], { ETH: 3100 }, 0);
+    expect((sent[0] as any).orders[0].t.trigger).toMatchObject({ tpsl: "tp", triggerPx: "3500" });
+    expect(sent[1]).toEqual({ type: "cancel", cancels: [{ a: 3, o: 21 }, { a: 3, o: 22 }] });
+    sent.length = 0;
+    await guardStops(s, acct, 1, [pos({ hasStop: true, stops: [ord(11, 3000), ord(12, 3000)] })], { ETH: 3100 }, 0);
+    expect(sent).toHaveLength(0);
+  });
+});
