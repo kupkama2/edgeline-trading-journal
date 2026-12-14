@@ -210,3 +210,65 @@ describe("the edge cases of a stop and a target", () => {
     expect(orderStory(trade, trailOnly).steps.some((s) => s.kind === "stop" && s.px === 101)).toBe(true);
   });
 });
+
+describe("the entry ladder", () => {
+  /*
+   * A made-up long on "LAD": three buy limits at 100, 98 and 96, placed together. Two fill, the third is pulled
+   * after the bounce; a stop at 94; out at 104. Around it, a buy limit from an earlier idea, gone before this
+   * ladder was placed, and one for the next trade, placed after this one ended.
+   */
+  const L0 = 1_900_000_000_000;
+  const f = (i: number, side: "B" | "A", px: number, sz: number, start: number, oid: number, time: number): HlFill => ({ coin: "LAD", px, sz, side, time, startPosition: start, dir: "", closedPnl: 0, fee: 0, tid: 500 + i, oid, maker: true });
+  const ladFills = [f(0, "B", 100, 1, 0, 1, L0 + 10 * min), f(1, "B", 98, 0.5, 1, 2, L0 + 20 * min), f(2, "B", 98, 0.5, 1.5, 2, L0 + 21 * min), f(3, "A", 104, 2, 2, 9, L0 + 60 * min)];
+  const o = (oid: number, px: number, ts: number, status: string, statusTs: number, extra: Partial<HlOrder> = {}): HlOrder => ({ coin: "LAD", oid, side: "B", isTrigger: false, triggerPx: null, limitPx: px, origSz: 1, orderType: "Limit", reduceOnly: false, isPositionTpsl: false, timestamp: ts, status, statusTimestamp: statusTs, ...extra });
+  const ladOrders: HlOrder[] = [
+    o(50, 90, L0 - 60 * min, "canceled", L0 - 30 * min),
+    o(1, 100, L0, "filled", L0 + 10 * min),
+    o(2, 98, L0, "filled", L0 + 21 * min),
+    o(3, 96, L0, "canceled", L0 + 40 * min),
+    { ...o(7, 94, L0 + 11 * min, "canceled", L0 + 60 * min), side: "A", isTrigger: true, triggerPx: 94, orderType: "Stop Market", reduceOnly: true },
+    { ...o(9, 104, L0 + 30 * min, "filled", L0 + 60 * min), side: "A", reduceOnly: true, origSz: 2 },
+    o(60, 99, L0 + 70 * min, "open", L0 + 70 * min),
+  ];
+  const lad = tradesFromFills(ladFills, "hl").trades[0];
+
+  it("lists each rung: placed, filled with what it got, or pulled", () => {
+    const story = orderStory(lad, ladOrders);
+    expect(story.steps.filter((s) => s.kind === "entry").map(stepText)).toEqual(["In 100", "In 98", "In 96", "In 100 filled 1", "In 98 filled 1", "In 96 pulled"]);
+    expect(story.ladder).toEqual({ rungs: 3, filled: 2, planned: 3, got: 2 });
+  });
+
+  it("leaves out orders from an earlier idea and from the next trade", () => {
+    const pxs = orderStory(lad, ladOrders).steps.filter((s) => s.kind === "entry").map((s) => s.px);
+    expect(pxs).not.toContain(90);
+    expect(pxs).not.toContain(99);
+  });
+
+  it("keeps the stop and the target apart from the ladder", () => {
+    const story = orderStory(lad, ladOrders);
+    expect(story.steps.filter((s) => s.kind !== "entry").map(stepText)).toEqual(["SL 94", "TP 104", "TP 104 filled 2"]);
+    expect(levelsFromOrders(lad, ladOrders)).toEqual({ initialStop: 94, initialTarget: 104 });
+    // R is measured from the average of what filled: 99, a stop at 94, 5 a unit.
+    expect(lad.entryPrice).toBe(99);
+  });
+
+  it("tells nothing for a single entry: the chart already shows it", () => {
+    const one = tradesFromFills([ladFills[0], { ...ladFills[3], sz: 1, startPosition: 1 }], "hl").trades[0];
+    const story = orderStory(one, ladOrders.filter((x) => x.oid !== 2 && x.oid !== 3));
+    expect(story.ladder).toBeUndefined();
+    expect(story.steps.some((s) => s.kind === "entry")).toBe(false);
+  });
+
+  it("gives a market order no placed line, and the price it got rather than its slippage bound", () => {
+    const market = o(1, 105, L0 + 10 * min, "filled", L0 + 10 * min, { orderType: "Market", tif: "FrontendMarket" });
+    const story = orderStory(lad, [...ladOrders.filter((x) => x.oid !== 1), market]);
+    const entries = story.steps.filter((s) => s.kind === "entry").map(stepText);
+    expect(entries).toContain("In 100 filled 1");
+    expect(entries).not.toContain("In 105");
+  });
+
+  it("is stored and read back", () => {
+    const story = orderStory(lad, ladOrders);
+    expect(parseOrderStory(formatOrderStory(story))).toEqual(story);
+  });
+});

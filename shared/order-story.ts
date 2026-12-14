@@ -24,7 +24,8 @@ import type { StopMove } from "./stops";
 export interface StoryStep {
   /** Epoch ms. */
   at: number;
-  kind: "stop" | "target";
+  /** entry: a rung of the entry ladder; stop, target: the orders that would take the position off. */
+  kind: "entry" | "stop" | "target";
   /** placed: the first stop, or a target; moved: a later stop at a new price; filled: it took size off; cancelled: pulled by hand. */
   what: "placed" | "moved" | "filled" | "cancelled";
   px: number;
@@ -48,6 +49,8 @@ export interface OrderStory {
   closedBy: { how: ClosedHow; px: number; at: number } | null;
   /** Fills out before the last one, counted by order: the partial take-profits. */
   partials: number;
+  /** The entry ladder, when the trade was entered with two or more orders: rungs placed, rungs that filled, size planned and got. */
+  ladder?: { rungs: number; filled: number; planned: number; got: number };
 }
 
 interface StoryTrade {
@@ -57,6 +60,72 @@ interface StoryTrade {
   entryTime: number;
   exitTime: number | null;
   closes: HlLeg[];
+  /** The fills in: what says which entry orders filled. Without them there is no ladder to read. */
+  opens?: HlLeg[];
+}
+
+/** An unfilled rung placed this long before the first filled one still belongs to the same ladder. */
+const LADDER_LEAD_MS = 5 * 60_000;
+
+/**
+ * The orders the position was entered with: every opening-side order that
+ * filled into it, and the rungs placed with them that did not. A rung that
+ * never filled belongs to this trade if it was placed no earlier than a few
+ * minutes before the first rung that did, before the trade ended, and was
+ * still resting when the ladder began. Only a ladder (two orders or more) is
+ * told: a single entry is the entry, already on the chart.
+ */
+function entryLadder(t: StoryTrade, orders: HlOrder[]): { steps: StoryStep[]; ladder: OrderStory["ladder"] } | null {
+  const opens = t.opens ?? [];
+  if (!opens.length) return null;
+  const long = t.direction === "long";
+  const openSide = long ? "B" : "A";
+  const end = t.exitTime ?? Number.POSITIVE_INFINITY;
+  const got = new Map<number, { size: number; at: number }>();
+  for (const f of opens) {
+    if (f.oid == null) continue;
+    const had = got.get(f.oid);
+    got.set(f.oid, { size: (had?.size ?? 0) + f.sz, at: had?.at ?? f.time });
+  }
+  const filled = orders.filter((o) => o.coin === t.coin && got.has(o.oid));
+  const anchor = Math.min(t.entryTime, ...filled.map((o) => o.timestamp));
+  const unfilled = orders.filter(
+    (o) =>
+      o.coin === t.coin &&
+      !got.has(o.oid) &&
+      o.side === openSide &&
+      !o.reduceOnly &&
+      !o.isPositionTpsl &&
+      o.timestamp >= anchor - LADDER_LEAD_MS &&
+      o.timestamp <= end &&
+      (o.status === "open" || (o.statusTimestamp ?? Number.POSITIVE_INFINITY) >= anchor),
+  );
+  const rungs = [...filled, ...unfilled];
+  if (rungs.length < 2) return null;
+
+  const steps: StoryStep[] = [];
+  let planned = 0;
+  for (const o of rungs) {
+    const px = placedPrice(o);
+    const fill = got.get(o.oid);
+    const size = o.origSz ?? fill?.size ?? null;
+    planned += size ?? 0;
+    // A market order, or one that filled within a second, did not rest: no "placed" line, only what it got.
+    const market = o.orderType.toLowerCase().includes("market") && !o.isTrigger;
+    const rested = !market && (!fill || fill.at - o.timestamp >= 1000);
+    if (px != null && rested) steps.push({ at: o.timestamp, kind: "entry", what: "placed", px, size });
+    if (fill) {
+      // What it actually got, at the price it got it: a market order's listed price is only its slippage bound.
+      const avg = opens.filter((f) => f.oid === o.oid).reduce((a, f) => a + f.px * f.sz, 0) / fill.size;
+      steps.push({ at: fill.at, kind: "entry", what: "filled", px: +avg.toPrecision(10), size: fill.size });
+    } else if (px != null && /cancel|reject/i.test(o.status)) {
+      steps.push({ at: Math.min(o.statusTimestamp ?? end, end), kind: "entry", what: "cancelled", px, size });
+    }
+  }
+  const gotSize = opens.reduce((a, f) => a + f.sz, 0);
+  // Summed fills drift in the last float digits (399.99999…): kept to twelve significant figures.
+  const tidy = (x: number) => +x.toPrecision(12);
+  return { steps, ladder: { rungs: rungs.length, filled: filled.length, planned: tidy(Math.max(planned, gotSize)), got: tidy(gotSize) } };
 }
 
 const AUTO_CANCEL = new Set(["reduceOnlyCanceled", "reduceOnlyRejected", "marginCanceled", "siblingFilledCanceled", "openInterestCapCanceled", "selfTradeCanceled", "liquidatedCanceled"]);
@@ -127,7 +196,12 @@ export function orderStory(t: StoryTrade, orders: HlOrder[]): OrderStory {
     }
     closedBy = { how, px: last.px, at: last.time };
   }
-  return { steps, closedBy, partials: Math.max(0, outOids.length - (t.exitTime != null ? 1 : 0)) };
+  const ladder = entryLadder(t, orders);
+  if (ladder) {
+    steps.push(...ladder.steps);
+    steps.sort((a, b) => a.at - b.at);
+  }
+  return { steps, closedBy, partials: Math.max(0, outOids.length - (t.exitTime != null ? 1 : 0)), ...(ladder ? { ladder: ladder.ladder } : {}) };
 }
 
 /* ---------------------------- into the journal ---------------------------- */
@@ -167,7 +241,7 @@ export function parseOrderStory(raw: string | null | undefined): OrderStory | nu
     const v = JSON.parse(raw);
     if (!v || !Array.isArray(v.steps)) return null;
     const steps: StoryStep[] = v.steps.filter(
-      (s: any) => Number.isFinite(s?.at) && Number.isFinite(s?.px) && ["stop", "target"].includes(s?.kind) && ["placed", "moved", "filled", "cancelled"].includes(s?.what),
+      (s: any) => Number.isFinite(s?.at) && Number.isFinite(s?.px) && ["entry", "stop", "target"].includes(s?.kind) && ["placed", "moved", "filled", "cancelled"].includes(s?.what),
     );
     for (const st of steps as any[]) {
       if (st.late != null && !Number.isFinite(st.late)) delete st.late;
@@ -175,7 +249,9 @@ export function parseOrderStory(raw: string | null | undefined): OrderStory | nu
     }
     const c = v.closedBy;
     const closedBy = c && Number.isFinite(c.px) && Number.isFinite(c.at) && typeof c.how === "string" ? { how: c.how as ClosedHow, px: c.px, at: c.at } : null;
-    return { steps, closedBy, partials: Number.isFinite(v.partials) ? v.partials : 0 };
+    const l = v.ladder;
+    const ladder = l && [l.rungs, l.filled, l.planned, l.got].every(Number.isFinite) ? { rungs: l.rungs, filled: l.filled, planned: l.planned, got: l.got } : undefined;
+    return { steps, closedBy, partials: Number.isFinite(v.partials) ? v.partials : 0, ...(ladder ? { ladder } : {}) };
   } catch {
     return null;
   }
@@ -194,7 +270,7 @@ export function laterBy(ms: number): string {
 
 /** One line of the story, short: "SL 129.07", "SL 129.07 +40m" (placed 40 minutes in), "SL → 131", "TP 140 filled 0.5". */
 export function stepText(s: StoryStep): string {
-  const tag = s.kind === "stop" ? "SL" : "TP";
+  const tag = s.kind === "stop" ? "SL" : s.kind === "target" ? "TP" : "In";
   if (s.what === "moved") return `${tag} → ${s.px}`;
   if (s.what === "placed" && s.late) return `${tag} ${s.px} +${laterBy(s.late)}`;
   if (s.what === "filled") return `${tag} ${s.px} filled${s.size != null ? ` ${+s.size.toFixed(6)}` : ""}`;

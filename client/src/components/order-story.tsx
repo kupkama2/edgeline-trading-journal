@@ -13,6 +13,12 @@ export function OrderStoryList({ raw }: { raw: string | null | undefined }) {
   if (!story || (!story.steps.length && !story.closedBy)) return null;
   return (
     <ul className="space-y-0.5 font-mono text-[12px]" data-testid="order-story">
+      {story.ladder && (
+        // The ladder in two numbers: rungs filled of placed, size got of planned.
+        <li className="mb-1 text-muted-foreground" data-testid="order-story-ladder">
+          Ladder {story.ladder.filled}/{story.ladder.rungs} · {+story.ladder.got.toFixed(6)}/{+story.ladder.planned.toFixed(6)}
+        </li>
+      )}
       {story.steps.map((s, i) => (
         <li key={i} className={`flex gap-3 border-l-2 pl-2 ${s.what === "filled" ? "border-foreground/60" : "border-border"}`}>
           {/* A move made by modifying the order is dated by when the venue next listed it: "≤" that time. */}
