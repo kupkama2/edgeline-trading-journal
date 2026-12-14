@@ -10,6 +10,7 @@ import { sheetFeed, useHlSymbols } from "@/lib/terminal";
 import { useAddAlert, useHlStatus } from "@/lib/terminal-hl";
 import { LADDER_MAX_BITS, type LadderMode } from "@shared/ladder";
 import type { PlanTrade } from "@shared/terminal-levels";
+import { fmtMoney } from "@shared/metrics";
 
 /** The same risk the Terminal's ticket starts from. */
 const RISK_KEY = "edgeline.terminal.hl-risk.v1";
@@ -52,7 +53,8 @@ const num = (s: string) => {
   return Number.isFinite(x) && x > 0 ? x : null;
 };
 const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 2 : x >= 1 ? 4 : 6 });
-const money = (x: number) => `$${Math.round(x).toLocaleString("en-US")}`;
+/** Signed dollars through the shared formatter, so a masked page masks them too. */
+const money = (x: number) => fmtMoney(Math.round(x));
 const field = "w-full rounded border border-border/60 bg-background px-1.5 py-1 text-right font-mono text-[12px] outline-none focus:border-primary";
 
 export function PlanTicket({ instrument, trades, last, coach, onClose }: { instrument: string; trades: TicketTrade[]; last: number | null; coach: string; onClose: () => void }) {
@@ -232,7 +234,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
                         <span className="w-20 text-right">{fmt(b.entry)}</span>
                         <span className="h-1.5 rounded-sm bg-primary/60" style={{ width: `${Math.max(4, (b.size / most) * 96)}px` }} />
                         <span className="text-muted-foreground">{fmt(b.size)}</span>
-                        <span className="ml-auto text-bear">−{money(b.loss)}</span>
+                        <span className="ml-auto text-bear">{money(-b.loss)}</span>
                       </div>
                     ));
                   })()}
@@ -240,8 +242,8 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
               )}
               <div className="flex flex-wrap items-center gap-x-3 border-t border-border/50 pt-1 font-mono tabular-nums">
                 {p.avg != null && <span>avg {fmt(p.avg)}</span>}
-                <span className="text-bear">−{money(p.loss)}</span>
-                {p.gain != null && <span className="text-bull">+{money(p.gain)}</span>}
+                <span className="text-bear">{money(-p.loss)}</span>
+                {p.gain != null && <span className="text-bull">{money(p.gain)}</span>}
                 {r != null && <b>{r.toFixed(1)}R</b>}
               </div>
               {p.problems.length > 0 && <p className="text-bear">{p.problems.join("; ")}</p>}
@@ -260,7 +262,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
             {armed ? (
               <>
                 <button type="button" disabled={send.isPending} onClick={() => send.mutate()} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-ticket-confirm">
-                  {send.isPending ? "Placing…" : `Confirm ${n} ${long ? "long" : "short"} ${n === 1 ? "limit" : "limits"} on ${coin} · −${money(p?.loss ?? 0)}`}
+                  {send.isPending ? "Placing…" : `Confirm ${n} ${long ? "long" : "short"} ${n === 1 ? "limit" : "limits"} on ${coin} · ${money(-(p?.loss ?? 0))}`}
                 </button>
                 <button type="button" onClick={() => setArmed(false)} className="text-muted-foreground hover:text-foreground">
                   Back
