@@ -26,8 +26,33 @@ import { entryTypeOf } from "@shared/entry-type";
 import type { HlTrade, MarketSeen } from "@shared/hyperliquid";
 import type { InsertTrade, TradeWithTags } from "@shared/schema";
 import type { storageFor } from "./storage";
+import { exitReasonOf, extraTargetsOf, formatOrderStory, stopMovesOf, type OrderStory } from "@shared/order-story";
+import { formatStopMoves } from "@shared/stops";
 
-export type Levels = { initialStop: number | null; initialTarget: number | null };
+/** What the orders add to a trade written from them: the story, and what it proves. */
+function storyFields(t: HlTrade, levels: Levels, initialStop = levels.initialStop, initialTarget = levels.initialTarget) {
+  const story = levels.story;
+  if (!story) return null;
+  const extra = extraTargetsOf(story, t.entryPrice, initialTarget);
+  return {
+    orderStory: formatOrderStory(story),
+    stopMoves: formatStopMoves(stopMovesOf(story)),
+    extraTargets: extra.length ? JSON.stringify(extra) : null,
+    exitReason: t.status === "closed" ? exitReasonOf(story, t.entryPrice, initialStop) : null,
+  };
+}
+
+export type Levels = {
+  initialStop: number | null;
+  initialTarget: number | null;
+  /**
+   * How the orders say the trade was managed, where the venue keeps them
+   * (Hyperliquid): written onto the trade as its order story, its stop
+   * moves, its extra targets and, where a stop or a take-profit took it
+   * out, its exit reason.
+   */
+  story?: OrderStory | null;
+};
 type Store = ReturnType<typeof storageFor>;
 
 /**
@@ -136,6 +161,31 @@ export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return mine;
 }
 
+function storyOnInsert(t: HlTrade, levels: Levels): Record<string, unknown> {
+  const f = storyFields(t, levels);
+  if (!f) return {};
+  const out: Record<string, unknown> = { orderStory: f.orderStory, stopMoves: f.stopMoves, extraTargets: f.extraTargets };
+  if (f.exitReason) out.exitReason = f.exitReason;
+  return out;
+}
+
+/**
+ * The story on a trade found again: always the venue's latest (nobody types
+ * it), and from it the stop moves, extra targets and exit reason — each only
+ * where the trade has none of its own.
+ */
+function storyPatch(existing: TradeWithTags, t: HlTrade, levels: Levels): Record<string, unknown> {
+  const f = storyFields(t, levels, existing.initialStop ?? levels.initialStop, existing.initialTarget ?? levels.initialTarget);
+  if (!f) return {};
+  const patch: Record<string, unknown> = {};
+  if (f.orderStory && f.orderStory !== (existing as any).orderStory) patch.orderStory = f.orderStory;
+  if (!existing.stopMoves && f.stopMoves) patch.stopMoves = f.stopMoves;
+  if (!existing.extraTargets && f.extraTargets) patch.extraTargets = f.extraTargets;
+  const reasonUnset = existing.exitReason == null || existing.exitReason === "other";
+  if (f.exitReason && reasonUnset && (existing.status === "closed" || t.status === "closed")) patch.exitReason = f.exitReason;
+  return patch;
+}
+
 /** What a venue-written trade looks like in the journal's own terms. */
 export function asInsert(
   t: HlTrade,
@@ -170,6 +220,7 @@ export function asInsert(
     account,
     externalId: t.externalId,
     entryType: entryTypeOf(t.opens),
+    ...storyOnInsert(t, levels),
   } as InsertTrade;
 }
 
@@ -218,6 +269,7 @@ export function closingPatch(existing: TradeWithTags, t: HlTrade, levels: Levels
   // How it was entered, where nothing says yet: the trades written before the fills were read for it get it on the next sync.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;
   if (entryType) patch.entryType = entryType;
+  Object.assign(patch, storyPatch(existing, t, levels));
   return Object.keys(patch).length ? (patch as Partial<InsertTrade>) : null;
 }
 
@@ -255,6 +307,7 @@ export function claimPatch(
   // Not something a person types often; the venue knows it exactly. Theirs stands if they gave one.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;
   if (entryType) patch.entryType = entryType;
+  Object.assign(patch, storyPatch({ ...existing, ...(patch as any) }, t, levels));
   return patch as Partial<InsertTrade>;
 }
 

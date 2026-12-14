@@ -8,6 +8,8 @@ import { ProxyAgent, fetch as undiciFetch } from "undici";
 import { accounts, invitations, storageFor } from "./storage";
 import type { SessionUser, User } from "@shared/schema";
 import { demoEnabled, demoReadOnly, isDemoEmail, registerDemoDoor } from "./demo";
+import { TRIAL_KEEP_DAYS, TRIAL_TRADES, registerTrialDoor, trialEnabled } from "./trial";
+import { adoptGuest, isGuest } from "./trial-store";
 import { registerSigilPush } from "./sigil";
 import { registerCallSheetPush } from "./call-sheet-api";
 import { registerCallSheetIntake } from "./call-sheet-intake";
@@ -178,7 +180,13 @@ async function resolveAccount(profile: {
   email: string;
   name?: string | null;
   picture?: string | null;
-}): Promise<User | null> {
+}, trialSignup = false): Promise<User | null> {
+  /*
+   * A visitor who tried the journal on their wallet and signs up to keep it
+   * is let in whoever they are, and from then on as an invited member: the
+   * owner sees them in the members panel and can remove them like anyone.
+   */
+  if (trialSignup && !(await mayEnter(profile.email))) await invitations.add(profile.email.trim().toLowerCase(), null);
   // The allowlist is checked for EVERY sign-in, not only the first.
   //
   // This used to return early for an existing account, which meant removing
@@ -368,13 +376,22 @@ export function setupAuth(app: Express) {
       // a suggestion rather than a control.
       if (info.email_verified === false) return fail("email not verified");
 
+      // A trial journal on this session is the visitor's to keep: read before the session is replaced.
+      const guestId = req.session.guest && trialEnabled() ? req.session.userId : undefined;
       const user = await resolveAccount({
         sub: info.sub,
         email: info.email,
         name: info.name,
         picture: info.picture,
-      });
+      }, guestId != null);
       if (!user) return fail(`${info.email} is not on the allowlist`);
+      if (guestId != null && !isGuest(user)) {
+        const kept = await adoptGuest(guestId, user.id).catch((err) => {
+          console.error(`[trial] keeping the trial journal failed: ${String(err?.message ?? err).slice(0, 200)}`);
+          return null;
+        });
+        if (kept) console.log(`[trial] signed up: ${kept.trades} trades kept on "${kept.account}"`);
+      }
 
       // New session id on privilege change — a cookie handed out before
       // sign-in must not become an authenticated one.
@@ -390,6 +407,8 @@ export function setupAuth(app: Express) {
 
   // The demo's door, before the wall: a visitor with no account is let into the sample journal, read-only.
   registerDemoDoor(app);
+  // The trial's door: a wallet pasted in, a read-only journal read from it.
+  registerTrialDoor(app);
   // Sigil Core's push door takes a personal token in place of a session, so it too stands before the wall.
   registerSigilPush(app);
   // The Call Sheet's task door, the same way.
@@ -405,10 +424,14 @@ export function setupAuth(app: Express) {
       terminal: Boolean(user?.isOwner) && terminalAllowed(user?.email),
       admin: Boolean(user?.isOwner),
       // The chat: the owner's, and lent to the emails in CHAT_EMAILS; never to a demo visit.
-      chat: Boolean(user) && !req.session?.demo && chatAllowedFor(user),
+      chat: Boolean(user) && !req.session?.demo && !req.session?.guest && chatAllowedFor(user),
       demo: Boolean(user && req.session?.demo),
       // The owner's own link, and never the demo's.
       demoOffered: demoEnabled(),
+      trialOffered: trialEnabled(),
+      trialTrades: TRIAL_TRADES,
+      trialDays: TRIAL_KEEP_DAYS,
+      guest: user && req.session?.guest && isGuest(user) ? { wallet: user.guestWallet, until: user.guestUntil } : null,
     });
   });
 
@@ -420,7 +443,7 @@ export function setupAuth(app: Express) {
   });
 
   app.use("/api", requireUser);
-  // A demo visitor reads; nothing they send is written.
+  // A demo visitor reads; nothing they send is written. A trial guest the same: and so no AI is spent on them.
   app.use("/api", demoReadOnly);
 }
 
@@ -441,7 +464,13 @@ async function requireUser(req: Request, res: Response, next: NextFunction) {
     req.session?.destroy(() => {});
     return res.status(401).json({ message: "Not signed in" });
   }
-  if (authEnabled && !demo && !(await mayEnter(user.email))) {
+  // A trial journal: entered only through its door, on a session marked as a guest, and never once the trial is off.
+  const guest = isGuest(user);
+  if (guest && (req.session?.guest !== true || !trialEnabled())) {
+    if (req.session?.guest) req.session.destroy(() => {});
+    return res.status(401).json({ message: "Not signed in" });
+  }
+  if (authEnabled && !demo && !guest && !(await mayEnter(user.email))) {
     req.session?.destroy(() => {});
     return res.status(401).json({ message: "Access removed" });
   }

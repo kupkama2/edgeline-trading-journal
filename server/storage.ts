@@ -253,6 +253,11 @@ const userMemo = new Map<number, { at: number; row: User }>();
 const forgetUser = (id?: number) => (id == null ? userMemo.clear() : void userMemo.delete(id));
 
 export const accounts = {
+  /** A row changed outside this object (server/trial-store.ts): read again next time. */
+  forget(id?: number): void {
+    forgetUser(id);
+  },
+
   async byGoogleSub(sub: string): Promise<User | undefined> {
     const [row] = await db.select().from(users).where(eq(users.googleSub, sub));
     return row;

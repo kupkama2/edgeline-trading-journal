@@ -1,4 +1,5 @@
 import { ConfirmButton } from "@/components/confirm-button";
+import { OrderStoryList } from "@/components/order-story";
 import { ErrorBoundary, QueryError } from "@/components/error-boundary";
 import { said } from "@/lib/format";
 import { fmtWindow } from "@/lib/format";
@@ -1884,7 +1885,7 @@ export function TradeBody({
         </Card>
 
         {/* --------------------------- how it went -------------------------- */}
-        <Card className={`border-card-border bg-card p-4 ${trade.fills.length ? "" : "py-2.5"}`}>
+        <Card className={`border-card-border bg-card p-4 ${trade.fills.length || trade.orderStory ? "" : "py-2.5"}`}>
           {trade.fills.length > 0 && (
             <h2 className="mb-3 text-sm font-semibold tracking-tight">
               How it was worked
@@ -1892,7 +1893,13 @@ export function TradeBody({
             </h2>
           )}
 
-          {trade.fills.length === 0 ? (
+          {/* Read off the venue's orders: the stop placed and moved, the take-profits, what closed it. */}
+          {trade.orderStory && trade.fills.length === 0 ? (
+            <>
+              <h2 className="mb-2 text-sm font-semibold tracking-tight">How it was managed</h2>
+              <OrderStoryList raw={trade.orderStory} />
+            </>
+          ) : trade.fills.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               One entry, one exit — no scaling logged.
               {trade.status === "open" && " Use Take or Add above to record a partial."}
@@ -1952,6 +1959,11 @@ export function TradeBody({
                   ))}
               </ul>
               </details>
+              {trade.orderStory && (
+                <div className="mb-2">
+                  <OrderStoryList raw={trade.orderStory} />
+                </div>
+              )}
               <p className="mt-2 font-mono text-[12px] text-muted-foreground" data-testid="view-ledger">
                 avg entry {num(led.avgEntry)}
                 {trade.status === "open" && ` · ${maskIfQuote(trade.sizeUnit, num(led.openQty))} still on`} ·{" "}

@@ -21,13 +21,15 @@ import { loggableError } from "./errors";
 import {
   levelsFromOrders,
   marketsSeen,
+  mergeOrderHistory,
   splitHlAsset,
   tradesFromFills,
   type HlFill,
   type HlOrder,
 } from "@shared/hyperliquid";
 import { formatPricePair } from "@shared/price-pair";
-import { fetchHistoricalOrders, fetchUserFills } from "./hyperliquid";
+import { fetchHistoricalOrders, fetchUserFills, type AskOpts } from "./hyperliquid";
+import { orderStory } from "@shared/order-story";
 import { storageFor } from "./storage";
 import { emptySync, writeVenueTrades, type AccountSync, type SyncSummary } from "./venue-sync";
 
@@ -48,17 +50,59 @@ const shortAddress = (w: string) => `${w.slice(0, 6)}…${w.slice(-4)}`;
  * redundant request per book traded, and one that did not would otherwise
  * leave every builder-book trade without the stop it was placed with.
  */
-async function ordersAcross(wallet: string, fills: HlFill[]): Promise<HlOrder[]> {
+async function ordersAcross(wallet: string, fills: HlFill[], ask: AskOpts = {}): Promise<HlOrder[]> {
   const dexes = Array.from(
     new Set(fills.map((f) => splitHlAsset(f.coin).dex).filter((d): d is string => !!d)),
   );
   const batches = await Promise.all([
-    fetchHistoricalOrders(wallet).catch(() => [] as HlOrder[]),
-    ...dexes.map((dex) => fetchHistoricalOrders(wallet, dex).catch(() => [] as HlOrder[])),
+    fetchHistoricalOrders(wallet, undefined, ask).catch(() => [] as HlOrder[]),
+    ...dexes.map((dex) => fetchHistoricalOrders(wallet, dex, ask).catch(() => [] as HlOrder[])),
   ]);
-  const byOid = new Map<number, HlOrder>();
-  for (const o of batches.flat()) if (!byOid.has(o.oid)) byOid.set(o.oid, o);
-  return Array.from(byOid.values()).sort((a, b) => a.timestamp - b.timestamp);
+  /*
+   * One record per order. The venue lists an order once per status it
+   * reached, and a fired stop's last row has no trigger price: keeping the
+   * first row met could keep that one and lose the stop.
+   */
+  return mergeOrderHistory(batches.flat());
+}
+
+/**
+ * One account's wallet into the journal: the fills, the orders, and what
+ * they say. `maxTrades` keeps only the latest positions (a trial reads its
+ * last few dozen, not the venue's whole memory); `ask` is who is asking, for
+ * the weight budget and the meter.
+ */
+export async function syncWallet(
+  store: ReturnType<typeof storageFor>,
+  row: AccountSync,
+  wallet: string,
+  opts: { maxTrades?: number; ask?: AskOpts } = {},
+): Promise<void> {
+  row.source = shortAddress(wallet);
+  const fills = await fetchUserFills(wallet, opts.ask);
+  row.fills = fills.length;
+  const read = tradesFromFills(fills, "hl");
+  row.unreconstructed = read.unreconstructed.reduce((n, u) => n + u.fills, 0);
+  row.markets = marketsSeen(fills, read);
+  const trades = opts.maxTrades != null ? [...read.trades].sort((a, b) => a.entryTime - b.entryTime).slice(-opts.maxTrades) : read.trades;
+  // The order history is a nicety: a trade without a stop is still a trade.
+  const orders = await ordersAcross(wallet, fills, opts.ask);
+  await writeVenueTrades(store, row, trades, {
+    /*
+     * A builder-book coin arrives as "xyz:WTIOIL". The journal's symbol is
+     * WTIOIL — upper-casing the whole thing wrote "XYZ:WTIOIL", a name no
+     * chart could resolve and no hand-logged WTIOIL would ever match —
+     * and the book it trades on is kept, in the venue's own spelling, as
+     * the trade's price pair, which is where the chart and the mark look
+     * first. The venue's own coins have no dex and get no pair.
+     */
+    symbolOf: (coin) => splitHlAsset(coin).coin.toUpperCase(),
+    levelsFor: (t) => ({ ...levelsFromOrders(t, orders), story: orderStory(t, orders) }),
+    pairFor: (t) =>
+      splitHlAsset(t.coin).dex
+        ? formatPricePair({ venue: "hyperliquid", market: "futures", symbol: t.coin })
+        : null,
+  });
 }
 
 /**
@@ -84,30 +128,7 @@ export async function syncHyperliquid(userId: number, onlyAccount?: string): Pro
   for (const acct of accounts) {
     const row = emptySync(acct.name);
     try {
-      row.source = shortAddress(acct.wallet!);
-      const fills = await fetchUserFills(acct.wallet!);
-      row.fills = fills.length;
-      const read = tradesFromFills(fills, "hl");
-      row.unreconstructed = read.unreconstructed.reduce((n, u) => n + u.fills, 0);
-      row.markets = marketsSeen(fills, read);
-      // The order history is a nicety: a trade without a stop is still a trade.
-      const orders = await ordersAcross(acct.wallet!, fills);
-      await writeVenueTrades(store, row, read.trades, {
-        /*
-         * A builder-book coin arrives as "xyz:WTIOIL". The journal's symbol is
-         * WTIOIL — upper-casing the whole thing wrote "XYZ:WTIOIL", a name no
-         * chart could resolve and no hand-logged WTIOIL would ever match —
-         * and the book it trades on is kept, in the venue's own spelling, as
-         * the trade's price pair, which is where the chart and the mark look
-         * first. The venue's own coins have no dex and get no pair.
-         */
-        symbolOf: (coin) => splitHlAsset(coin).coin.toUpperCase(),
-        levelsFor: (t) => levelsFromOrders(t, orders),
-        pairFor: (t) =>
-          splitHlAsset(t.coin).dex
-            ? formatPricePair({ venue: "hyperliquid", market: "futures", symbol: t.coin })
-            : null,
-      });
+      await syncWallet(store, row, acct.wallet!);
     } catch (err: any) {
       row.error = loggableError(err);
     }

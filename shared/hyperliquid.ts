@@ -611,6 +611,14 @@ export interface HlOrder {
   isPositionTpsl: boolean;
   timestamp: number;
   status: string;
+  /** The limit price; for a market or stop-market order, the venue's slippage bound. */
+  limitPx?: number | null;
+  /** The size the order was placed with. */
+  origSz?: number | null;
+  /** When `status` was reached. */
+  statusTimestamp?: number | null;
+  /** "Gtc", "Alo", "Ioc", "LiquidationMarket"… null on a trigger still waiting. */
+  tif?: string | null;
 }
 
 /** Read `historicalOrders`: `[{ order: {…}, status, statusTimestamp }]`. */
@@ -629,15 +637,61 @@ export function parseHistoricalOrders(json: unknown): HlOrder[] {
       oid,
       side: o.side,
       isTrigger: o.isTrigger === true,
-      triggerPx: num(o.triggerPx),
+      // A fired trigger is listed again with a trigger price of 0: no price, not a price of nothing.
+      triggerPx: num(o.triggerPx) || null,
       orderType: typeof o.orderType === "string" ? o.orderType : "",
       reduceOnly: o.reduceOnly === true,
       isPositionTpsl: o.isPositionTpsl === true,
       timestamp: ts,
       status: typeof row.status === "string" ? row.status : "",
+      limitPx: num(o.limitPx),
+      origSz: num(o.origSz),
+      statusTimestamp: num(row.statusTimestamp),
+      tif: typeof o.tif === "string" ? o.tif : null,
     });
   }
   return out.sort((a, b) => a.timestamp - b.timestamp);
+}
+
+/**
+ * One record per order, out of the venue's several.
+ *
+ * `historicalOrders` lists an order once per status it reached: a stop that
+ * fired is there as "open", as "triggered" (still a trigger, with its price)
+ * and as "filled" — by then no longer a trigger, its trigger price 0 and its
+ * placement time moved to the moment it fired. Keeping whichever row came
+ * first could keep the last one and lose the stop. Merged: the trigger and
+ * its price from any row that had them, placed at the earliest time seen,
+ * and the status the order ended in.
+ */
+export function mergeOrderHistory(orders: HlOrder[]): HlOrder[] {
+  const byOid = new Map<number, HlOrder>();
+  const endOf = (o: HlOrder) => o.statusTimestamp ?? o.timestamp;
+  // A status reached at the same moment as another is ranked by how final it is.
+  const rank = (s: string) => (s === "open" ? 0 : s === "triggered" ? 1 : 2);
+  for (const o of orders) {
+    const had = byOid.get(o.oid);
+    if (!had) {
+      byOid.set(o.oid, { ...o });
+      continue;
+    }
+    const trigger = had.isTrigger && had.triggerPx ? had : o.isTrigger && o.triggerPx ? o : null;
+    const later = endOf(o) > endOf(had) || (endOf(o) === endOf(had) && rank(o.status) > rank(had.status)) ? o : had;
+    byOid.set(o.oid, {
+      ...had,
+      isTrigger: had.isTrigger || o.isTrigger,
+      triggerPx: trigger?.triggerPx ?? null,
+      reduceOnly: had.reduceOnly || o.reduceOnly,
+      isPositionTpsl: had.isPositionTpsl || o.isPositionTpsl,
+      timestamp: Math.min(had.timestamp, o.timestamp),
+      status: later.status,
+      statusTimestamp: endOf(later),
+      limitPx: had.limitPx ?? o.limitPx,
+      origSz: had.origSz ?? o.origSz,
+      tif: later.tif ?? had.tif ?? o.tif,
+    });
+  }
+  return Array.from(byOid.values()).sort((a, b) => a.timestamp - b.timestamp || a.oid - b.oid);
 }
 
 /**
@@ -668,6 +722,8 @@ export function levelsFromOrders(
       o.triggerPx != null &&
       o.timestamp >= from &&
       o.timestamp <= to &&
+      // Gone before the position opened: an earlier position's stop, not this one's.
+      (o.statusTimestamp == null || o.status === "open" || o.statusTimestamp >= t.entryTime) &&
       (o.reduceOnly || o.isPositionTpsl || (long ? o.side === "A" : o.side === "B")),
   );
   const type = (o: HlOrder) => o.orderType.toLowerCase();

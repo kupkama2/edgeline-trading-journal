@@ -18,6 +18,13 @@ export interface SessionResponse {
   demo?: boolean;
   /** Whether the server has a demo to offer. */
   demoOffered?: boolean;
+  /** Whether a visitor may paste a wallet for a trial journal. */
+  trialOffered?: boolean;
+  /** How many of a wallet's latest trades a trial reads, and how many days it is kept. */
+  trialTrades?: number;
+  trialDays?: number;
+  /** This visit is a trial journal read from a wallet: read-only, deleted unless kept. */
+  guest?: { wallet: string; until: string | null } | null;
 }
 
 /** Google's mark, inlined — a CDN request just to draw a logo is a tracker. */
@@ -65,6 +72,7 @@ const DENIED = typeof window !== "undefined" && window.location.href.includes("a
 
 import { setStorageScope } from "@/lib/scoped-storage";
 import { startChartSync } from "@/lib/chart-sync";
+import { TrialForm, TrialWait } from "@/components/trial";
 
 export function LoginGate({ children }: { children: React.ReactNode }) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
@@ -83,13 +91,16 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
      resolved, so every key read downstream is already scoped. */
   if (session.data?.user) {
     setStorageScope(session.data.user.id);
-    startChartSync(session.data.user.id, !!session.data.demo);
+    // A guest's chart drawings are not saved anywhere: the journal is read-only, like the demo's.
+    startChartSync(session.data.user.id, !!session.data.demo || !!session.data.guest);
+    if (session.data.guest) return <TrialWait>{children}</TrialWait>;
     return <>{children}</>;
   }
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <Card className="w-full max-w-sm border-card-border bg-card p-6" data-testid="card-login">
+        {/* The public start page: a wallet pasted in is a journal, before any account. */}
         <div className="mb-5 flex items-center gap-2">
           <Logo className="h-6 w-6 text-primary" />
           <span className="text-sm font-bold tracking-tight">Edgeline</span>
@@ -121,6 +132,11 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
             Continue with Google
           </a>
         </Button>
+        {session.data?.trialOffered && (
+          <div className="mt-5 border-t border-border/60 pt-4">
+            <TrialForm trades={session.data.trialTrades ?? 25} days={session.data.trialDays ?? 7} />
+          </div>
+        )}
         {session.data?.demoOffered && (
           <>
             <Button asChild variant="outline" className="mt-2 h-10 w-full text-xs font-semibold">
