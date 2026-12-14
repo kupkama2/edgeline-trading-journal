@@ -5,6 +5,7 @@
  * its weight): the terminal has its own tape. An account without the Call
  * Sheet gets no levels and no switches, and nothing else changes for it.
  */
+import { dayLeans, type DayMark } from "@shared/chart-events";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isInferred, withOwn } from "@shared/call-sheet-trades";
@@ -69,6 +70,8 @@ export interface CoachLevels {
   tickers: { instrument: string; at: string | null }[];
   /** What the coaches on the chart drew on their own charts of this market. */
   drawings: ChartDrawing[];
+  /** Each day's lean the coaches on the chart called on this market, for the strip above the dates. */
+  days: DayMark[];
   toggle: (id: string) => void;
   /** Exactly these coaches on, every other off. */
   only: (ids: string[]) => void;
@@ -162,7 +165,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   );
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], all: [], groupOrder, move, swap, levels: [], said: [], marks: [], tickers, drawings: [], toggle, only: showOnly };
+    if (!ctx || !symbol) return { coaches: [], all: [], groupOrder, move, swap, levels: [], said: [], marks: [], tickers, drawings: [], days: [], toggle, only: showOnly };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -234,6 +237,12 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             ];
           });
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
-    return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
+    const word = { bullish: "Bullish", bearish: "Bearish", "two-sided": "Two-sided" } as const;
+    const days: DayMark[] = dayLeans(ctx.calls as any[], insts, (src) => hide.has(src) || isHidden(ctx, src)).map((d) => ({
+      date: d.date,
+      side: d.side,
+      title: `${new Date(`${d.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} · ${word[d.side]} · ${d.who.map((w) => `${coachShort(ctx, w.src)}${w.side !== d.side ? ` ${word[w.side].toLowerCase()}` : ""}`).join(", ")}`,
+    }));
+    return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, days, toggle, only: showOnly };
   }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, swap, showOnly, groupOrder]);
 }

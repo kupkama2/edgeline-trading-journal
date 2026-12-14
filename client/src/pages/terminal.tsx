@@ -83,6 +83,7 @@ import {
 import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { parseLooseNumber } from "@shared/loose-number";
 import { useCoachLevels } from "@/lib/coach-levels";
+import { tradeEvents } from "@shared/chart-events";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { dailyAtrLevels, dailyLevels, h4Structure, type VwapFrom } from "@shared/indicators";
 import { MarketRead, MarketScan, readLine, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
@@ -424,6 +425,22 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   /* Renko bricks replace the bars on the chart only; the read, ATR and levels stay on the real bars. */
   const renkoOn = look.candleStyle === "renko";
   const chartCandles = useMemo(() => (renkoOn ? renko(candles) : candles), [candles, renkoOn]);
+  // The changes made to this market's trades (stop, target, entry moved, part closed): a small grey mark over the
+  // bar each was made in, with the coaches' own marks.
+  const venueLog = useTerminalLog(true).data;
+  const eventMarks = useMemo(() => {
+    if (!charted || !venueLog?.length || !chartCandles.length) return [];
+    const bars = chartCandles;
+    return tradeEvents(venueLog, [charted]).flatMap((e) => {
+      let bar = null as (typeof bars)[number] | null;
+      for (const k of bars) {
+        if (k.t > e.at) break;
+        bar = k;
+      }
+      return bar ? [{ at: e.at, price: bar.h, long: false, text: e.text, color: "#9ca3af" }] : [];
+    });
+  }, [charted, venueLog, chartCandles]);
+  const allMarks = useMemo(() => [...coach.marks, ...eventMarks], [coach.marks, eventMarks]);
   const setLook = (change: Partial<IndicatorLook>) =>
     setLookState((was) => {
       const next = { ...was, ...change };
@@ -1316,7 +1333,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
-                    contextMarks={coach.marks}
+                    contextMarks={allMarks}
+                    days={coach.days}
                     onContextPick={(l, at) => l.src !== "atr" && l.src !== "alert" && setPicked(l, at)}
                     band={ind.band}
                     bandMarkSize={look.markSize}

@@ -52,6 +52,8 @@ import { styleCandles, type CandleStyle } from "@/lib/candle-style";
 import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lineOpts, PositionShade, SQUEEZE, VolumeProfileShade, ZoneShade, type Seg } from "@/components/chart/shades";
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
+import { DayStrip } from "@/components/chart/day-strip";
+import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
 
@@ -482,6 +484,7 @@ export function Candles({
   rulesCoin,
   snapRef,
   flow,
+  days,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -587,6 +590,8 @@ export function Candles({
    * as faint bands on the price. Omitted, none drawn.
    */
   flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean; est?: boolean } | null;
+  /** Each day's lean the coaches called: a strip just above the dates. */
+  days?: DayMark[];
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -2349,6 +2354,7 @@ export function Candles({
 
   const body = (
     <div className="relative min-w-0 flex-1">
+      {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
       <div
         ref={hostRef}
         style={{ height }}
