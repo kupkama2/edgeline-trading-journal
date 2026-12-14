@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { inflateSync } from "node:zlib";
+import { tradeChartPng } from "../server/chart-png";
+import { handleUpdate, standingR, tradeLines } from "../server/telegram-bot";
+
+describe("a trade's chart for Telegram", () => {
+  it("is a PNG of the size asked for", () => {
+    const candles = Array.from({ length: 50 }, (_, i) => ({ t: i * 9e5, o: 40 + i * 0.01, c: 40.1 + i * 0.01, h: 40.3 + i * 0.01, l: 39.9 + i * 0.01 }));
+    const png = tradeChartPng({ title: "AAA short · 15m · +0.4R", candles, entryAt: 20 * 9e5, lines: [{ price: 41, color: "#e5e7eb", label: "ENTRY" }, { price: 43.5, color: "#ef4444", label: "STOP" }] , width: 400, height: 300 });
+    expect(png.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    expect(png.readUInt32BE(16)).toBe(400);
+    expect(png.readUInt32BE(20)).toBe(300);
+    // The pixels inflate back to a row of three bytes a pixel, plus the filter byte, per row.
+    const idat = png.indexOf("IDAT");
+    const len = png.readUInt32BE(idat - 4);
+    expect(inflateSync(png.subarray(idat + 4, idat + 4 + len)).length).toBe((400 * 3 + 1) * 300);
+  });
+  it("draws the entry, the stop as it stands, the targets and the limits still waiting with it", () => {
+    const t: any = { id: 1, direction: "short", entryPrice: 41, initialStop: 43.5, initialTarget: 36, extraTargets: "[34]", stopMoves: null, setId: "set:a" };
+    const lines = tradeLines(t, [{ id: 2, entryPrice: 42, setId: "set:a" } as any, { id: 3, entryPrice: 50, setId: "set:b" } as any]);
+    expect(lines.map((l) => `${l.label} ${l.price}`)).toEqual(["ENTRY 41", "STOP 43.5", "TARGET 36", "TP2 34", "LIMIT 42"]);
+  });
+});
+
+describe("the chat answering", () => {
+  it("reads where a trade stands in R", () => {
+    expect(standingR({ direction: "short", entryPrice: 41, initialStop: 43.5 }, 40)).toBeCloseTo(0.4, 9);
+    expect(standingR({ direction: "long", entryPrice: 100, initialStop: 90 }, 95)).toBeCloseTo(-0.5, 9);
+    expect(standingR({ direction: "long", entryPrice: 100, initialStop: null }, 95)).toBeNull();
+  });
+  it("does nothing without its chat set, whoever writes", async () => {
+    await expect(handleUpdate({ message: { chat: { id: "" }, text: "positions" } })).resolves.toBeUndefined();
+    await expect(handleUpdate({ callback_query: { id: "1", data: "y:5", message: { chat: { id: "" }, message_id: 1 } } })).resolves.toBeUndefined();
+  });
+});
