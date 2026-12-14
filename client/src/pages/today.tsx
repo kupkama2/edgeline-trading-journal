@@ -19,6 +19,7 @@ import { fmtAmount, fmtMoney, fmtR, positionQty } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
 import { planTickers } from "@shared/plan-tickers";
 import { waitingSets } from "@shared/trade-sets";
+import { TodayEditBar } from "@/components/today-edit";
 import { parsePlanRead, type PlanItem, type PlanRead } from "@shared/plan-read";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { PlanFocus } from "@/components/plan-chart";
@@ -360,7 +361,25 @@ export default function TodayPage() {
   const [expanded, setExpanded] = useState(false);
   const selected = picked != null && rows.includes(picked) ? picked : (rows[0] ?? null);
   const shown = expanded ? selected : null;
+  // Edit: rows are picked instead of opened, and the picked ones merged, paused or pulled together.
+  const [editing, setEditing] = useState(false);
+  const [chosen, setChosen] = useState<Set<number>>(new Set());
+  const idsOf = (row: number) => waitingRows.find((x) => x.lead.id === row)?.set.trades.map((t) => t.id) ?? [row];
+  const pickedTrades = (trades ?? []).filter((t) => Array.from(chosen).some((row) => idsOf(row).includes(t.id)));
+  const stopEditing = () => {
+    setEditing(false);
+    setChosen(new Set());
+  };
   const toggle = (id: number) => {
+    if (editing) {
+      setChosen((x) => {
+        const next = new Set(x);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+      return;
+    }
     if (id === shown) setExpanded(false);
     else {
       setPicked(id);
@@ -401,7 +420,9 @@ export default function TodayPage() {
   }, [rows, selected, navigate]);
   /* In profit reads green at a glance, a loser faintly red; the picked one keeps its blue edge. */
   const rowCls = (id: number, r?: number | null) =>
-    `w-full rounded-md border text-left transition-colors ${id === selected ? "border-sky-500/60" : r != null && r > 0 ? "border-gain/30 hover:border-gain/60" : r != null && r < 0 ? "border-loss/20 hover:border-loss/40" : "border-border/60 hover:border-border"} ${r != null && r > 0 ? "bg-gain/10" : r != null && r < 0 ? "bg-loss/5" : id === selected ? "bg-sky-500/10" : ""}`;
+    editing
+      ? `w-full rounded-md border text-left transition-colors ${chosen.has(id) ? "border-sky-500 bg-sky-500/15" : "border-border/60 hover:border-border"}`
+      : `w-full rounded-md border text-left transition-colors ${id === selected ? "border-sky-500/60" : r != null && r > 0 ? "border-gain/30 hover:border-gain/60" : r != null && r < 0 ? "border-loss/20 hover:border-loss/40" : "border-border/60 hover:border-border"} ${r != null && r > 0 ? "bg-gain/10" : r != null && r < 0 ? "bg-loss/5" : id === selected ? "bg-sky-500/10" : ""}`;
   /** The side as an arrow: up for a long, down for a short. */
   const Side = ({ d }: { d: string }) => (d === "short" ? <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" aria-label="short" /> : <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" aria-label="long" />);
 
@@ -415,7 +436,14 @@ export default function TodayPage() {
       {/* ---------------------------- open trades ---------------------------- */}
       <Card className="space-y-2.5 border-card-border bg-card p-4" data-testid="today-open">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <H2>Open trades</H2>
+          <span className="flex items-baseline gap-3">
+            <H2>Open trades</H2>
+            {b && (b.open.length > 0 || b.waiting.trades > 0) && (
+              <button type="button" onClick={() => (editing ? stopEditing() : setEditing(true))} className="text-[11px] text-sky-400 hover:underline" data-testid="button-today-edit">
+                {editing ? "Done" : "Edit"}
+              </button>
+            )}
+          </span>
           {b && b.open.length > 0 && (
             <span className="font-mono text-xs">
               open <span className={tone(b.openR)}>{b.openR == null ? "no live price" : fmtR(b.openR, 1)}</span>
@@ -426,6 +454,7 @@ export default function TodayPage() {
             </span>
           )}
         </div>
+        {editing && <TodayEditBar picked={pickedTrades} onDone={() => setChosen(new Set())} />}
         {isLoading && <p className="py-3 text-xs text-muted-foreground">Reading the journal…</p>}
         {isError && !trades && <p className="py-3 text-xs text-amber-500">The journal could not be read just now.</p>}
         {b && b.open.length === 0 && (
@@ -440,7 +469,7 @@ export default function TodayPage() {
           <div className="space-y-1">
             {b.open.map((t) => (
               <div key={t.id}>
-              <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id, t.openR)} data-testid={`today-open-${t.id}`}>
+              <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => !editing && navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id, t.openR)} data-testid={`today-open-${t.id}`}>
                 <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
                   <span className="flex min-w-0 items-center gap-1.5 text-sm">
                     <Side d={t.direction} />
@@ -474,15 +503,16 @@ export default function TodayPage() {
               </span>
             </div>
             {waitingRows
-              .map(({ set, lead: t, away }) => ({ t, n: set.trades.length, w: { ...waitingStanding({ ...t, entryPrice: set.entry }, marks?.[t.id]?.price, marks?.[t.id]), away }, r: set.risk }))
-              .map(({ t, n, w, r }) => (
+              .map(({ set, lead: t, away }) => ({ t, n: set.trades.length, paused: set.trades.every((x) => !!(x as any).pausedAt), w: { ...waitingStanding({ ...t, entryPrice: set.entry }, marks?.[t.id]?.price, marks?.[t.id]), away }, r: set.risk }))
+              .map(({ t, n, paused, w, r }) => (
                 <div key={t.id}>
-                <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>
+                <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => !editing && navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>
                   <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
                     <span className="flex min-w-0 items-center gap-1.5 text-sm" title={`at ${t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}`}>
                       <Side d={t.direction} />
                       <span className="truncate font-semibold">{t.symbol}</span>
                       {n > 1 && <span className="font-mono text-[11px] text-muted-foreground" title={`${n} limits placed as one trade`}>×{n}</span>}
+                      {paused && <span className="text-[11px] text-muted-foreground">paused</span>}
                     </span>
                     <WaitingBar bar={w.bar} />
                     <span className="whitespace-nowrap text-right font-mono text-sm" title="to entry">
