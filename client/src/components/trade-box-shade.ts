@@ -87,12 +87,12 @@ export class TradeBoxShade {
     this.redraw?.();
   }
   /** A dollar figure, or in R mode the same figure in R of the trade's planned risk on its opened size. */
-  private moneyOf(b: TradeBox, size: number) {
+  private moneyOf(b: TradeBox, size: number, always = false) {
     const risk0 = b.open?.initialStop != null && b.open.initialStop !== b.entry ? Math.abs(b.entry - b.open.initialStop) : Math.abs(b.entry - b.stop);
     const base = b.open?.initial && b.open.initial > 0 ? b.open.initial : size;
     const riskUsd = risk0 * base;
     return (m: number) => {
-      if (!this.rOnly) return fmtMoney(m);
+      if (!this.rOnly && !always) return fmtMoney(m);
       if (!(riskUsd > 0)) return "—";
       const r = m / riskUsd;
       return `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(1)}R`;
@@ -279,20 +279,23 @@ export class TradeBoxShade {
     const rest = leftOf(parts);
     const restPnl = (price: number, r: { size: number | null; pct: number }, any: boolean) => (!any ? pnlAt(price) : r.size != null ? (price - b.entry) * dir * r.size : (pnlAt(price) * r.pct) / 100);
     const tags: { y: number; cells: [string, string][] }[] = [];
+    // The stop and target say what they come to in R of the planned risk, not dollars: a stop moved wider reads
+    // past −1R, one at breakeven 0R. The dollars are the same R at whatever size the trade was.
+    const inR = this.moneyOf(b, size, true);
     const sparts = b.open?.stops ?? [];
     const srest = leftOf(sparts);
     const ys = yOf(b.stop);
-    if (ys != null) tags.push({ y: ys, cells: [["SL", `rgba(${STOP},${k})`], ...(sparts.length ? ([[`${Math.round(srest.pct)}%`, dark]] as [string, string][]) : []), [fmtMoney(restPnl(b.stop, srest, sparts.length > 0)), dark]] });
+    if (ys != null) tags.push({ y: ys, cells: [["SL", `rgba(${STOP},${k})`], ...(sparts.length ? ([[`${Math.round(srest.pct)}%`, dark]] as [string, string][]) : []), [inR(restPnl(b.stop, srest, sparts.length > 0)), dark]] });
     for (const p of sparts) {
       const y = yOf(p.price);
-      if (y != null) tags.push({ y, cells: [["SL", `rgba(${STOP},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney(partPnl(p)), dark]] });
+      if (y != null) tags.push({ y, cells: [["SL", `rgba(${STOP},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [inR(partPnl(p)), dark]] });
     }
     // With partials, the target takes what they leave: its tag says how much, and each partial pays its share.
     const yt = b.target != null ? yOf(b.target) : null;
-    if (yt != null) tags.push({ y: yt, cells: [["TP", `rgba(${TARGET},${k})`], ...(parts.length ? ([[`${Math.round(rest.pct)}%`, dark]] as [string, string][]) : []), [fmtMoney(restPnl(b.target!, rest, parts.length > 0)), dark]] });
+    if (yt != null) tags.push({ y: yt, cells: [["TP", `rgba(${TARGET},${k})`], ...(parts.length ? ([[`${Math.round(rest.pct)}%`, dark]] as [string, string][]) : []), [inR(restPnl(b.target!, rest, parts.length > 0)), dark]] });
     for (const p of parts) {
       const y = yOf(p.price);
-      if (y != null) tags.push({ y, cells: [["TP", `rgba(${TARGET},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [fmtMoney(partPnl(p)), dark]] });
+      if (y != null) tags.push({ y, cells: [["TP", `rgba(${TARGET},${0.8 * k})`], [`${Math.round(p.pct)}%`, dark], [inR(partPnl(p)), dark]] });
     }
     const above = tags.filter((t) => t.y < ye).sort((a, b2) => b2.y - a.y);
     const below = tags.filter((t) => t.y >= ye).sort((a, b2) => a.y - b2.y);
