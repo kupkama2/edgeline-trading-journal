@@ -512,12 +512,18 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   useEffect(() => {
     if (chartOnly) return;
     const tick = () => {
+      // Not while the tab is out of sight (the server's own watcher keeps the journal right); at once on return.
+      if (document.visibilityState !== "visible") return;
       // Read as it is now, not as it was when the timer was set: one check at a time.
       if (!reconcileRef.current.isPending) reconcileRef.current.mutate();
     };
     tick();
     const id = window.setInterval(tick, 15_000);
-    return () => window.clearInterval(id);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account]);
 

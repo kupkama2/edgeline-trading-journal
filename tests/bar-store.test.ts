@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { BARS_MAX, PER_SERIES, SERIES_MAX, barStoreSize, forgetBars, liveBars, mergeBars, type BarRead } from "../server/bar-store";
+import { BARS_MAX, PER_SERIES, SERIES_MAX, barStoreSize, forgetBars, liveBars, mergeBars, restoreSeries, snapshotSeries, type BarRead } from "../server/bar-store";
 import type { CandleRead } from "../server/binance";
 
 const MIN = 60_000;
@@ -117,5 +117,25 @@ describe("the bar store", () => {
     const r = await liveBars("k", "1m", T0, T0 + 30 * MIN, 5000, v.read, { now: T0 + 30 * MIN });
     expect(r!.candles.at(-1)!.t).toBe(T0 + 30 * MIN);
     expect(barStoreSize().bars).toBe(PER_SERIES);
+  });
+
+  it("is saved and put back after a restart: drawn at once, only the bars since the save read again", async () => {
+    const v = venue();
+    const from = T0 - 100 * MIN;
+    await liveBars("k", "1m", from, T0, 1200, v.read, { now: T0 });
+    const saved = JSON.parse(JSON.stringify(snapshotSeries()));
+    expect(saved).toHaveLength(1);
+    expect(saved[0].bars).toHaveLength(101);
+    forgetBars();
+    expect(restoreSeries(saved, T0 + 2 * MIN)).toBe(1);
+    // Two minutes on: drawn from what was saved, the new bars read behind it, from the last bar held.
+    const w = venue();
+    const r = await liveBars("k", "1m", from + 2 * MIN, T0 + 2 * MIN, 1200, w.read, { now: T0 + 2 * MIN, staleOk: true });
+    expect(r!.candles[0].t).toBe(from + 2 * MIN);
+    await new Promise((res) => setTimeout(res, 20));
+    expect(w.asked).toEqual([{ from: T0, to: T0 + 2 * MIN }]);
+    // Bad rows are skipped, and a key already held is left alone.
+    expect(restoreSeries([{ key: "k", interval: "1m", syncedAt: T0, bars: [[T0, 1, 1, 1, 1]] }])).toBe(0);
+    expect(restoreSeries([{ key: "z", interval: "1m", syncedAt: T0, bars: [[T0, NaN, 1, 1, 1]] }])).toBe(0);
   });
 });

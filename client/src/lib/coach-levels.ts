@@ -169,7 +169,9 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
     const hide = only ? new Set(all.sources.filter((s) => s !== only)) : off;
     const read0 = only ? terminalLevels(ctx, levelInstruments(feed, symbol), hide, near, (src) => coachColor(ctx, src)) : terminalLevels(ctx, levelInstruments(feed, symbol), off, near, (src) => coachColor(ctx, src));
     const dayOf = (d?: string) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : "");
-    const read = only ? { ...read0, levels: read0.levels.map((l) => (l.title && l.about?.date ? { ...l, title: `${l.title} · ${dayOf(l.about.date)}` } : l)) } : read0;
+    // His newest post's levels are plain; an older one's say their day.
+    const newest = read0.levels.reduce((m, l) => (l.about?.date && l.about.date > m ? l.about.date : m), "");
+    const read = only ? { ...read0, levels: read0.levels.map((l) => (l.title && l.about?.date && l.about.date < newest ? { ...l, title: `${l.title} · ${dayOf(l.about.date)}` } : l)) } : read0;
     const sw = (id: string) => ({ id, short: coachShort(ctx, id), name: coachName(ctx, id), color: coachColor(ctx, id), on: !hide.has(id) });
     const coaches = inOrder(read.sources.map(sw), everyone);
     const everyCoach = everyone.map((id) => ({ ...sw(id), group: String(ctx.sources[id]?.group ?? ""), here: read.sources.includes(id), tier: tierOf(ctx, id) }));
@@ -218,9 +220,18 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             const at = String(t.postedAt ?? t.openedAt ?? "") || null;
             const about = (label: string) => ({ label: `${t.side ?? ""} ${label}`.trim(), note: typeof t.note === "string" ? t.note : "", idea: typeof t.headline === "string" ? t.headline : "", date: String(t.date ?? ""), at, instrument: String(t.instrument ?? "") });
             const line = (price: unknown, title: string, color: string, dashed: boolean): ContextLevel[] =>
-              typeof price === "number" && Number.isFinite(price) ? [{ price, priceHigh: null, title, color, fade: 1, dashed, dotted: false, zone: false, box: false, src: only, about: about(title) }] : [];
+              typeof price === "number" && Number.isFinite(price) ? [{ price, priceHigh: null, title, color, fade: 1, dashed, dotted: false, zone: false, box: false, trade: true, src: only, about: about(title) }] : [];
             const wait = t.status === "planned";
-            return [...line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")), ...line(t.stop, "stop", "#ef4444", true), ...line(t.target, "target", "#22c55e", true)];
+            // What his plan already draws (its entry zone, stop and target) is not drawn again; an entry only inferred
+            // gives way to the one he wrote.
+            const fromPlan = read.levels.filter((l) => l.src === only && l.trade === t.side && /\b(entry|stop|target)$/.test(l.about?.label ?? ""));
+            const has = (price: unknown) => typeof price === "number" && fromPlan.some((l) => Math.abs(l.price - price) <= Math.abs(price) * 1e-4 || (l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)));
+            const planEntry = fromPlan.some((l) => /entry$/.test(l.about?.label ?? ""));
+            return [
+              ...(has(t.entry) || (planEntry && isInferred(t, "entry")) ? [] : line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry"))),
+              ...(has(t.stop) ? [] : line(t.stop, "stop", "#ef4444", true)),
+              ...(has(t.target) ? [] : line(t.target, "target", "#22c55e", true)),
+            ];
           });
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
     return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
