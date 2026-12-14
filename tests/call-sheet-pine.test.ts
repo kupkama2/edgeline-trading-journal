@@ -135,3 +135,19 @@ describe("a call as the indicator's generator reads it", () => {
     expect(callsUpTo("no stamp")).toBeNull();
   });
 });
+
+import { letScalpThrough } from "../server/call-sheet-pine";
+describe("scalp-only levels on ES, NQ and BTC", () => {
+  const filter =
+    "if array.get(keep, q0) and kOn0 and nr0 and (showScalp or array.get(aSty, q0) != 2) and (array.get(aBoxed, q0) or not onlyBox) and (not (esnqBox and isEsNq) or (onlyCo != \"All\" and onlyCo != \"ONE\") or array.get(aBoxRaw, q0)) and (not sigBox or not (isEsNq or isBtc) or array.get(aBoxed, q0) or sigKw(array.get(aTxt, q0)))";
+  it("pass the boxed-only filters there, still behind the indicator's own scalp switch", () => {
+    const out = letScalpThrough(filter)!;
+    expect(out).toContain("(not (esnqBox and isEsNq) or array.get(aSty, q0) == 2 or ");
+    expect(out).toContain("(not sigBox or not (isEsNq or isBtc) or array.get(aSty, q0) == 2 or ");
+    expect(out).toContain("(showScalp or array.get(aSty, q0) != 2)");
+  });
+  it("leaves code without the filters as it is, and says so when they changed shape", () => {
+    expect(letScalpThrough("indicator(\"Levels\")")).toBe("indicator(\"Levels\")");
+    expect(letScalpThrough("esnqBox = input.bool(true)\nif esnqBox and isEsNq")).toBeNull();
+  });
+});
