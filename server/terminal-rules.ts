@@ -14,7 +14,7 @@
  * where it left off (up to a day), so following and alerts catch up; a cancel or a re-price acts on price now.
  */
 import type { Express, NextFunction, Request, Response } from "express";
-import { and, desc, eq, gte, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { terminalRules, type TerminalRuleRow } from "@shared/schema";
 import {
@@ -184,7 +184,9 @@ export async function checkRules(now = Date.now()): Promise<void> {
     if (changes === seenChanges) noneLive = true;
   };
   try {
-    const rules = (await db.select().from(terminalRules).where(eq(terminalRules.status, "live"))).map(asRule);
+    // In the order they were armed: when two rules end in one pass, the earlier one acts first, so the reason each
+    // ends with does not depend on the order Postgres happens to hand rows back in.
+    const rules = (await db.select().from(terminalRules).where(eq(terminalRules.status, "live")).orderBy(asc(terminalRules.id))).map(asRule);
     if (!rules.length) {
       sleep();
       return;
