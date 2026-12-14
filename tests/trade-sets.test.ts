@@ -40,3 +40,16 @@ describe("a Call Sheet market on a builder book", () => {
     expect(sheetFeed("BTC", ["BTC", "xyz:BTC"], false)).toEqual({ feed: "hyperliquid", symbol: "BTC" });
   });
 });
+
+import { editable } from "../client/src/components/today-edit";
+describe("editing several trades at once on Today", () => {
+  const w = (x: Record<string, unknown>) => t({ account: "main", ...x });
+  it("merges only the same market and side, and pauses, resumes or pulls only waiting limits", () => {
+    expect(editable([w({ id: 1 }), w({ id: 2 }), w({ id: 3 })])).toEqual({ merge: 3, pause: 3, resume: 0, pull: 3 });
+    expect(editable([w({ id: 1 }), w({ id: 2, direction: "long" })]).merge).toBe(0);
+    expect(editable([w({ id: 1 }), w({ id: 2, symbol: "BBB" })]).merge).toBe(0);
+    // Already one set: nothing to merge.
+    expect(editable([w({ id: 1, setId: "set:a" }), w({ id: 2, setId: "set:a" })]).merge).toBe(0);
+    expect(editable([w({ id: 1, pausedAt: "2026-12-14T10:00:00Z" }), w({ id: 2, status: "open" })])).toEqual({ merge: 2, pause: 0, resume: 1, pull: 1 });
+  });
+});
