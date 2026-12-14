@@ -1,3 +1,4 @@
+import AddonUpdate from "@/components/addon-update";
 import { useChartPreload, useLiveTradeCharts } from "@/lib/chart-preload";
 import { useLiveUpdates } from "@/lib/live";
 import { Suspense, lazy, useEffect, useRef } from "react";
@@ -172,6 +173,7 @@ function App() {
                     <Suspense fallback={null}>
                       <CallAlerts />
                     </Suspense>
+                    <AddonUpdate />
                   </Shell>
                 </Router>
               </GuardrailProvider>

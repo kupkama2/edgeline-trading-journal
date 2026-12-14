@@ -202,7 +202,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon"];
 let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
 let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
 let sheetBuildingGen = 0;
@@ -268,6 +268,27 @@ export function registerCallSheetRoutes(app: Express): void {
     res.setHeader("ETag", tagOf(docs.gen));
     const copy = { ...copyNow, ...docs.copy };
     res.type("application/json").send(`{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
+  });
+
+  /**
+   * The Trade Ticket add-on's newest version, kept in the sheet's meta ("addon": {version, zip as base64}) by a push
+   * with the task's token. Its code holds the owner's own rules, so it lives here and not in the repository. The
+   * page compares it with the add-on that said hello and offers the download.
+   */
+  const addonDoc = async (): Promise<{ version: string; zip: string } | null> => {
+    const d = (await callSheetStore.list("meta")).find((x) => x.id === "addon");
+    const v = d ? parse(d.body) : null;
+    return v && typeof v.version === "string" && typeof v.zip === "string" ? { version: v.version, zip: v.zip } : null;
+  };
+  app.get("/api/call-sheet/addon", async (_req: Request, res: Response) => {
+    const a = await addonDoc();
+    res.json({ version: a?.version ?? null });
+  });
+  app.get("/api/call-sheet/addon.zip", async (_req: Request, res: Response) => {
+    const a = await addonDoc();
+    if (!a) return res.status(404).json({ message: "No add-on stored." });
+    res.setHeader("Content-Disposition", `attachment; filename="trade-ticket-${a.version.replace(/[^0-9.]/g, "")}.zip"`);
+    res.type("application/zip").send(Buffer.from(a.zip, "base64"));
   });
 
   /** The "Levels" indicator built from the sheet as it is now, to paste into TradingView's Pine editor. */
