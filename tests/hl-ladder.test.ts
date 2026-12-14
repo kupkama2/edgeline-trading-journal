@@ -86,6 +86,13 @@ describe("entries spread across a zone", () => {
     const orders = sent.filter((a) => a.type === "order");
     expect(orders).toHaveLength(3);
   });
+  it("asked to, tells each order as it is placed, then the answer", async () => {
+    const r = await fetch(`${base}/api/terminal/hl/ladder-send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...zone, mode: "equal", confirm: true, stream: true }) });
+    const lines = (await r.text()).trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.slice(0, 4)).toEqual([0, 1, 2, 3].map((placed) => ({ placed, of: 3 })));
+    expect(lines[4]).toMatchObject({ done: true, of: 3, failed: null });
+    expect(lines[4].sent).toHaveLength(3);
+  });
   it("refuses a stop inside the zone", async () => {
     const r = await post("ladder-preview", { ...zone, stop: 51000, mode: "equal" });
     expect(r.body.problems[0]).toMatch(/above the whole zone/);
