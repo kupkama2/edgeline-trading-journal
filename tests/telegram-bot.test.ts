@@ -15,10 +15,22 @@ describe("a trade's chart for Telegram", () => {
     const len = png.readUInt32BE(idat - 4);
     expect(inflateSync(png.subarray(idat + 4, idat + 4 + len)).length).toBe((400 * 3 + 1) * 300);
   });
-  it("draws the entry, the stop as it stands, the targets and the limits still waiting with it", () => {
-    const t: any = { id: 1, direction: "short", entryPrice: 41, initialStop: 43.5, initialTarget: 36, extraTargets: "[34]", stopMoves: null, setId: "set:a" };
-    const lines = tradeLines(t, [{ id: 2, entryPrice: 42, setId: "set:a" } as any, { id: 3, entryPrice: 50, setId: "set:b" } as any]);
-    expect(lines.map((l) => `${l.label} ${l.price}`)).toEqual(["ENTRY 41", "STOP 43.5", "TARGET 36", "TP2 34", "LIMIT 42"]);
+  it("draws an open trade's entry, its stop as it stands, its targets and the limits still waiting with it", () => {
+    const t: any = { id: 1, status: "open", direction: "short", entryPrice: 41, initialStop: 43.5, initialTarget: 36, extraTargets: "[34]", stopMoves: null, setId: "set:a", entryTime: "2026-12-14T08:00:00Z" };
+    const { lines, boxes } = tradeLines(t, [{ id: 2, status: "pending", entryPrice: 42, size: 1, setId: "set:a", entryTime: "2026-12-14T07:00:00Z" } as any, { id: 3, status: "pending", entryPrice: 50, size: 1, setId: "set:b", entryTime: "2026-12-14T07:00:00Z" } as any]);
+    expect(lines.map((l) => `${l.label} ${l.price}`)).toEqual(["ENTRY 41", "LIMIT 42", "STOP 43.5", "TARGET 36", "TP2 34"]);
+    expect(boxes).toEqual([{ from: Date.parse("2026-12-14T07:00:00Z"), entry: 41, stop: 43.5, target: 36, waiting: false }]);
+  });
+  it("draws a waiting ladder as its limits, nearest first, and the box from their average entry", () => {
+    const w = (id: number, entryPrice: number, size: number) => ({ id, status: "pending", direction: "short", entryPrice, size, initialStop: 43.5, initialTarget: 36, stopMoves: null, setId: "set:a", entryTime: "2026-12-14T07:00:00Z" }) as any;
+    const all = [w(1, 41, 2), w(2, 40, 1), w(3, 42, 3)];
+    const { lines, boxes } = tradeLines(all[0], all);
+    const avg = (41 * 2 + 40 + 42 * 3) / 6;
+    expect(lines.map((l) => l.label)).toEqual(["AVG", "1", "2", "3", "STOP", "TARGET"]);
+    expect(lines.slice(1, 4).map((l) => l.price)).toEqual([40, 41, 42]);
+    expect(lines[0].price).toBeCloseTo(avg, 9);
+    expect(boxes[0]).toMatchObject({ stop: 43.5, target: 36, waiting: true });
+    expect(boxes[0].entry).toBeCloseTo(avg, 9);
   });
 });
 

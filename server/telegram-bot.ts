@@ -14,7 +14,9 @@ import { BAR_MS, type Interval } from "./binance";
 import { accounts, storageFor } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { closeFor, coinOf } from "./terminal-hl";
-import { fmtPx, tradeChartPng, type PngLine } from "./chart-png";
+import { fmtPx, tradeChartPng, type PngBox, type PngLine } from "./chart-png";
+import { fmtMoney, positionQty } from "@shared/metrics";
+import { waitingSets } from "@shared/trade-sets";
 import { telegramOn } from "./telegram";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
@@ -65,8 +67,8 @@ async function midsFor(coins: string[]): Promise<Record<string, number>> {
 async function sendPositions(): Promise<void> {
   const mine = await ownerTrades();
   if (!mine) return void (await say("No owner account."));
-  if (!mine.open.length) return void (await say(`Nothing open.${mine.waiting.length ? ` ${mine.waiting.length} waiting for a fill.` : ""}`));
-  const mids = await midsFor(mine.open.map(coinOf));
+  if (!mine.open.length && !mine.waiting.length) return void (await say("Nothing open, nothing waiting."));
+  const mids = await midsFor([...mine.open, ...mine.waiting].map(coinOf));
   const lines: string[] = [];
   const keyboard: { text: string; callback_data: string }[][] = [];
   for (const t of mine.open) {
@@ -76,7 +78,18 @@ async function sendPositions(): Promise<void> {
     if (t.account && mine.hlAccounts.has(t.account)) row.push({ text: `✖ Close ${t.symbol}`, callback_data: `c:${t.id}` });
     keyboard.push(row);
   }
-  if (mine.waiting.length) lines.push(`${mine.waiting.length} waiting for a fill`);
+  if (!mine.open.length) lines.push("Nothing open.");
+  // Waiting: a ladder is one line, its limits counted, how far price is from the nearest.
+  const sets = waitingSets(mine.waiting);
+  if (sets.length) lines.push("", `Waiting · ${sets.length}`);
+  for (const set of sets) {
+    const mid = mids[coinOf(set.trades[0])];
+    const near = [...set.trades].sort((a, b) => (mid == null ? 0 : Math.abs(a.entryPrice - mid) - Math.abs(b.entryPrice - mid)))[0];
+    const away = mid != null && mid > 0 ? (Math.abs(near.entryPrice - mid) / mid) * 100 : null;
+    const n = set.trades.length;
+    lines.push(`${near.direction === "short" ? "▼" : "▲"} ${near.symbol}${n > 1 ? ` ×${n}` : ""} ${away == null ? "—" : `${away.toFixed(away < 1 ? 2 : 1)}%`}${set.risk != null ? ` · ${fmtMoney(Math.round(set.risk))}` : ""}`);
+    keyboard.push([{ text: `📈 ${near.symbol}${n > 1 ? ` ×${n}` : ""} (waiting)`, callback_data: `g:${near.id}` }]);
+  }
   await say(lines.join("\n"), keyboard);
 }
 
@@ -88,16 +101,29 @@ function intervalFor(entryAt: number, now: number): Interval {
   return "1d";
 }
 
-/** Its entry, its stop as it stands, its targets, and the limits still waiting with it. */
-export function tradeLines(t: TradeWithTags, waiting: TradeWithTags[]): PngLine[] {
-  const out: PngLine[] = [{ price: t.entryPrice, color: "#e5e7eb", label: "ENTRY" }];
-  const stop = currentStop(t);
-  if (stop != null) out.push({ price: stop, color: "#ef4444", label: "STOP" });
-  if (t.initialTarget != null) out.push({ price: t.initialTarget, color: "#22c55e", label: "TARGET" });
-  parseExtraTargets(t.extraTargets).forEach((p, i) => out.push({ price: p, color: "#22c55e", label: `TP${i + 2}`, dashed: true }));
+/**
+ * What the chart draws, as the Terminal does: the trade's box (red to the stop, green to the target) from where it
+ * began, its stop as it stands and its targets; for a ladder, each limit still waiting and the average entry.
+ */
+export function tradeLines(t: TradeWithTags, waiting: TradeWithTags[]): { lines: PngLine[]; boxes: PngBox[] } {
   const set = (t as any).setId;
-  if (set) for (const w of waiting.filter((x) => (x as any).setId === set)) out.push({ price: w.entryPrice, color: "#9ca3af", label: "LIMIT" });
-  return out;
+  const limits = waiting.filter((w) => w.id === t.id || (set && (w as any).setId === set)).sort((a, b) => (t.direction === "short" ? a.entryPrice - b.entryPrice : b.entryPrice - a.entryPrice));
+  const open = t.status === "open";
+  const sizes = limits.map((w) => positionQty(w as any));
+  const units = sizes.reduce((a, x) => a + x, 0);
+  const avg = !open && limits.length > 1 && units > 0 ? limits.reduce((a, w, i) => a + w.entryPrice * sizes[i], 0) / units : null;
+  const entry = open ? t.entryPrice : (avg ?? t.entryPrice);
+  const stop = currentStop(t);
+  const lines: PngLine[] = [];
+  if (open) lines.push({ price: t.entryPrice, color: "#e5e7eb", label: "ENTRY" });
+  else if (avg != null) lines.push({ price: avg, color: "#e5e7eb", label: "AVG" });
+  limits.filter((w) => w.id !== t.id || !open).forEach((w, i) => lines.push({ price: w.entryPrice, color: "#9ca3af", label: limits.length > 1 && !open ? String(i + 1) : open ? "LIMIT" : "ENTRY", dashed: open || limits.length > 1 }));
+  if (stop != null) lines.push({ price: stop, color: "#ef4444", label: "STOP" });
+  if (t.initialTarget != null) lines.push({ price: t.initialTarget, color: "#22c55e", label: "TARGET" });
+  parseExtraTargets(t.extraTargets).forEach((p, i) => lines.push({ price: p, color: "#22c55e", label: `TP${i + 2}`, dashed: true }));
+  const from = Math.min(...[t, ...limits].map((x) => new Date(x.entryTime).getTime()).filter(Number.isFinite));
+  const boxes: PngBox[] = [{ from, entry, stop, target: t.initialTarget ?? null, waiting: !open }];
+  return { lines, boxes };
 }
 
 async function sendChart(tradeId: number): Promise<void> {
@@ -112,7 +138,7 @@ async function sendChart(tradeId: number): Promise<void> {
   const mid = (await midsFor([coin]))[coin];
   const r = standingR(t, mid);
   const title = `${t.symbol} ${t.direction} · ${tf}${r != null ? ` · ${fmtR(r)}` : ""}`;
-  const png = tradeChartPng({ title, candles: read?.candles ?? [], lines: tradeLines(t, mine.waiting), entryAt });
+  const png = tradeChartPng({ title, candles: read?.candles ?? [], ...tradeLines(t, mine.waiting), entryAt: t.status === "open" ? entryAt : null });
   const form = new FormData();
   form.set("chat_id", CHAT);
   form.set("caption", `${t.symbol} ${t.direction} · entry ${fmtPx(t.entryPrice)}${mid != null ? ` · now ${fmtPx(mid)}` : ""}`);
@@ -149,7 +175,7 @@ async function doClose(tradeId: number): Promise<void> {
 
 /* ---------------------------------- listening -------------------------------- */
 
-const HELP = "positions: what is open, with a chart and a close button for each";
+const HELP = "/positions: what is open (a chart and a close button each) and what is waiting for a fill (a chart each)";
 
 /** One update from the chat. Anything not from the owner's chat is dropped. */
 export async function handleUpdate(u: any): Promise<void> {
@@ -179,7 +205,7 @@ export async function handleUpdate(u: any): Promise<void> {
 /** Its name and its command menu, set once a start: "Edgeline", and /positions under the menu button. */
 async function setUpProfile(): Promise<void> {
   try {
-    await api("setMyCommands", { commands: [{ command: "positions", description: "Open trades: chart and close" }] });
+    await api("setMyCommands", { commands: [{ command: "positions", description: "Open and waiting trades: chart and close" }] });
     // Renaming is rate-limited: only when it differs.
     const now = await api("getMyName", {}).catch(() => null);
     if (now?.name !== "Edgeline") await api("setMyName", { name: "Edgeline" });
