@@ -16,6 +16,8 @@ import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLin
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
+import { PlanTicket, ticketTrades } from "./plan-ticket";
+import { planSides } from "@shared/terminal-levels";
 import { useUnfold } from "./unfold";
 
 export interface SectionProps {
@@ -172,6 +174,9 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
   const parts = splitPlan(inst.item?.plan, inst.item?.context, inst.item?.lead);
   const ideas = priced.filter((l) => typeof l.idea === "string" && l.idea.trim() && !l.from);
   const old = inst.date && inst.date < day;
+  // His trades here, ready to place: the plan's lines with a stop, then his logged ones.
+  const tickets = useMemo(() => (terminalChart ? ticketTrades(planSides(inst.item?.plan), trades as any[]) : []), [terminalChart, inst.item?.plan, trades]);
+  const [ticket, setTicket] = useState(false);
   return (
     <section className={`flex flex-col gap-3 rounded-lg border bg-card p-3 sm:p-4 ${isNew ? "border-primary/60" : "border-border"}`} data-testid={`coach-inst-${k}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -197,9 +202,15 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
         )}
         {isNew && <NewDot />}
         <span className="ml-auto text-[11px] text-muted-foreground">{inst.date ? `${old ? "from " : ""}${whenText(inst.at, inst.date)}` : "no post lately"}</span>
+        {tickets.length > 0 && (
+          <button type="button" onClick={() => setTicket((x) => !x)} aria-pressed={ticket} className={MINI} title="Place his trade, or an alert at his entry" data-testid={`button-plan-ticket-${k}`}>
+            Trade it
+          </button>
+        )}
         <CopyForTv ctx={ctx} symbol={k} levels={priced} trades={trades} title={coachName(ctx, id)} />
         <TerminalLink symbol={k} />
       </div>
+      {ticket && <PlanTicket instrument={k} trades={tickets} last={last} coach={coachName(ctx, id)} onClose={() => setTicket(false)} />}
       <WatchLines lines={parts.watch} />
       {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
       {(parts.plan.length > 0 || ideas.length > 0) && (

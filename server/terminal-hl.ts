@@ -13,6 +13,7 @@
  * order is capped (HL_MAX_RISK_USD, 2000 unless set), and every call to the venue is written to the terminal
  * log with what was asked and what came back. The key is an API wallet's: it cannot withdraw.
  */
+import { ladder, LADDER_MAX_BITS } from "@shared/ladder";
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
@@ -535,6 +536,65 @@ export function registerTerminalHlRoutes(app: Express): void {
     wrap(async (req, res) => {
       const { confirm: _c, ...p } = planBody.extend({ confirm: z.literal(true) }).parse(req.body);
       res.json(await sendPlanFor(req.userId!, p));
+    }),
+  );
+
+  /*
+   * Entries spread across a zone (shared/ladder.ts): one total risk split over several limits, each with the same
+   * stop and target. Preview sends nothing; send places them one after another and says how far it got.
+   */
+  const ladderBody = z.object({
+    account: z.string().min(1),
+    coin: z.string().min(1).max(40),
+    long: z.boolean(),
+    lo: z.number().positive(),
+    hi: z.number().positive(),
+    stop: z.number().positive(),
+    target: z.number().positive().nullable().optional(),
+    bits: z.number().int().min(1).max(LADDER_MAX_BITS),
+    mode: z.enum(["equal", "skewed"]),
+    risk: z.number().positive(),
+  });
+  const ladderPlan = async (p: z.infer<typeof ladderBody>) => {
+    const m = await hlMarket(p.coin);
+    const lad = ladder(p);
+    const bits = lad.bits.map((b) => sizeHlPlan({ asset: m.asset, szDecimals: m.szDecimals, long: p.long, entry: b.entry, stop: p.stop, target: p.target ?? null, risk: b.risk }));
+    const problems = [...lad.problems, ...Array.from(new Set(bits.flatMap((b) => b.problems)))];
+    if (p.risk > MAX_RISK) problems.push(`risk is over the $${MAX_RISK} cap`);
+    const units = bits.reduce((a, b) => a + b.size, 0);
+    return {
+      m,
+      bits,
+      problems,
+      loss: bits.reduce((a, b) => a + b.loss, 0),
+      gain: p.target == null ? null : bits.reduce((a, b) => a + (b.gain ?? 0), 0),
+      avg: units > 0 ? bits.reduce((a, b) => a + b.entry * b.size, 0) / units : null,
+    };
+  };
+  app.post(
+    "/api/terminal/hl/ladder-preview",
+    wrap(async (req, res) => {
+      const { m, ...out } = await ladderPlan(ladderBody.parse(req.body));
+      res.json({ coin: m.coin, ...out });
+    }),
+  );
+  app.post(
+    "/api/terminal/hl/ladder-send",
+    wrap(async (req, res) => {
+      const { confirm: _c, ...p } = ladderBody.extend({ confirm: z.literal(true) }).parse(req.body);
+      const plan = await ladderPlan(p);
+      if (plan.problems.length) throw httpError(400, `Not sent: ${plan.problems.join("; ")}.`);
+      const sent: { entry: number; size: number; tradeId: number | null }[] = [];
+      for (const b of plan.bits) {
+        try {
+          const r = await sendPlanFor(req.userId!, { account: p.account, coin: p.coin, long: p.long, entry: b.entry, stop: p.stop, target: p.target ?? null, risk: b.loss });
+          sent.push({ entry: r.entry, size: r.size, tradeId: r.tradeId });
+        } catch (err: any) {
+          // The ones placed stay placed (each is a trade of its own, cancelled like any other); the rest are not sent.
+          return res.json({ sent, of: plan.bits.length, failed: String(err?.message ?? err).slice(0, 300) });
+        }
+      }
+      res.json({ sent, of: plan.bits.length, failed: null });
     }),
   );
 
