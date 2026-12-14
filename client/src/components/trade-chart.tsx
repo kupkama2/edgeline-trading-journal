@@ -1795,11 +1795,14 @@ export function Candles({
       const color = faded(l.color, l.fade * (l.box ? 0.5 : 0.85));
       const coachLevel = !!l.src && !["atr", "daily", "read"].includes(l.src);
       const glow = coachLevel && seen.init && !seen.keys[levelKey(l)] ? l.color : null;
-      if (glow) glowing.push({ key: levelKey(l), prices: l.priceHigh != null ? [l.price, l.priceHigh] : [l.price] });
+      if (glow && !l.zone) glowing.push({ key: levelKey(l), prices: l.priceHigh != null ? [l.price, l.priceHigh] : [l.price] });
       // Named once, over the top of a zone; the faintest levels unnamed unless every level is asked to be.
-      const named = !l.box && !!l.title && (labelAll || l.fade >= 0.65);
-      (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow, ...(named && price === hi ? { label: l.title, rank: l.fade } : {}) }));
-      if (l.zone && l.priceHigh != null) shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.22 : 0.1) * l.fade) });
+      const named = !!l.title && (l.box || labelAll || l.fade >= 0.65);
+      if (l.zone && l.priceHigh != null) {
+        // A zone is its shading alone, faint, with no edges: its name sits inside it.
+        shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.16 : 0.12) * l.fade) });
+        if (named) segs.push({ price: (lo + hi) / 2, color: faded(l.color, Math.max(0.6, l.fade)), from, touch, dash, glow: null, label: l.title, rank: l.fade, inside: true });
+      } else (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow, ...(named && price === hi ? { label: l.title, rank: l.fade } : {}) }));
     }
     const marks = (contextMarks ?? []).flatMap((m) => {
       const i = barAt(m.at);

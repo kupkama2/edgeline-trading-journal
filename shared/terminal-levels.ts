@@ -95,6 +95,7 @@ export function planSides(plan: unknown): { side: "long" | "short"; prices: numb
 }
 /** Whether a price is one the plan names: within a hundredth of a percent, so a rounded quote still counts. */
 const named = (price: number, prices: number[]) => prices.some((p) => Math.abs(p - price) <= Math.max(1e-9, Math.abs(price) * 1e-4));
+const span = (a: number, b: number) => `${Math.min(a, b).toLocaleString("en-US", { maximumFractionDigits: 2 })}–${Math.max(a, b).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 /** "Level 7,220.50" says nothing the price scale does not. */
 const bare = (label: string) => /^level\s*[\d.,\s-]*$/i.test(label.trim());
 
@@ -176,7 +177,8 @@ export function terminalLevels(ctx: CallCtx, inst: string | string[], off: Reado
     return {
       price: l.price as number,
       priceHigh: isZone(l) ? (l.priceHigh as number) : null,
-      title: box ? "" : [single ? "" : coachShort(ctx, l.src), `${side === "short" ? "▼ " : side === "long" ? "▲ " : ""}${name}`.trim()].filter(Boolean).join(" · "),
+      // A box says what it is, or, named only "Box", its two prices: the scale does not show a box's.
+      title: [single ? "" : coachShort(ctx, l.src), `${side === "short" ? "▼ " : side === "long" ? "▲ " : ""}${box && /^box\b/i.test(name) ? span(l.price as number, l.priceHigh as number) : name}`.trim()].filter(Boolean).join(" · "),
       ...(trade ? { trade } : {}),
       // One coach: the colour says what kind of level it is. Several: whose it is.
       color: box ? CHART_BOX_COLOR : single ? LEVEL_KIND_COLOR[levelSort(l)] : colorOf(l.src),

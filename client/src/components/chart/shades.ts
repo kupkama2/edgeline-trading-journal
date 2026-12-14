@@ -170,6 +170,8 @@ export interface Seg {
   /** Its name, small, just above the line at the right; the nearer levels (higher `rank`) win where names would touch. */
   label?: string;
   rank?: number;
+  /** A zone's name only: no line drawn, the name set inside the shading, at this (middle) price. */
+  inside?: boolean;
 }
 /** A coach's trade entry: a small arrow at the bar it was opened in, with whose it is. */
 interface Mark {
@@ -225,6 +227,7 @@ export class ZoneShade {
               }
               context.lineWidth = Math.max(1, Math.round(vr));
               for (const g of this.segs) {
+                if (g.inside) continue;
                 const yc = s.priceToCoordinate(g.price);
                 if (yc == null) continue;
                 const y = Math.round(yc * vr) + 0.5;
@@ -279,7 +282,8 @@ export class ZoneShade {
               for (const g of this.segs.filter((x) => x.label).sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0))) {
                 const yc = s.priceToCoordinate(g.price);
                 if (yc == null) continue;
-                const y = yc * vr - 2 * vr;
+                // Above a line; inside a zone, its middle.
+                const y = g.inside ? yc * vr + 5 * vr : yc * vr - 2 * vr;
                 if (taken.some((t) => Math.abs(t - y) < 11 * vr)) continue;
                 taken.push(y);
                 context.fillStyle = g.color;

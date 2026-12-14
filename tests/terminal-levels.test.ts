@@ -41,9 +41,9 @@ describe("the coaches' levels on the terminal's chart", () => {
     expect(r.levels[3].title).toBe("TWO · Range high");
     expect(r.levels[3].color).toBe("#222222");
   });
-  it("draws a box as shading without a label", () => {
+  it("draws a box as shading, named by its two prices when he called it just a box", () => {
     const box = terminalLevels(ctx, "BTC", new Set(), 46500, colorOf).levels[0];
-    expect(box).toMatchObject({ title: "", box: true, zone: true, priceHigh: 46200, color: CHART_BOX_COLOR });
+    expect(box).toMatchObject({ title: "ONE · 46,000–46,200", box: true, zone: true, priceHigh: 46200, color: CHART_BOX_COLOR });
   });
   it("colours one coach's levels by kind and drops the name", () => {
     const r = terminalLevels(ctx, "BTC", new Set(["grp-two"]), 46500, colorOf);
