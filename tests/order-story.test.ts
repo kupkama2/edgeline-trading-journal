@@ -155,3 +155,58 @@ describe("the sync writes it", () => {
     expect(closingPatch({ ...existing, ...patch }, trade, levels)).toBeNull();
   });
 });
+
+describe("the edge cases of a stop and a target", () => {
+  const base = { coin: "TST", side: "A" as const, isPositionTpsl: false, reduceOnly: true };
+
+  it("takes a resting reduce-only limit as the target the trade was placed with", () => {
+    // The fixture's only take-profits are limits: the first placed, 110, is the plan's.
+    expect(levelsFromOrders(trade, orders).initialTarget).toBe(110);
+    expect(asInsert(trade, "Hyperliquid", { ...levelsFromOrders(trade, orders), story: orderStory(trade, orders) }).extraTargets).toBe("[120]");
+  });
+
+  it("does not take a limit that filled at once for a target: that was a way out", () => {
+    const quick: HlOrder = { ...base, oid: 23, isTrigger: false, triggerPx: null, limitPx: 101, orderType: "Limit", timestamp: T0 + 90 * min - 20_000, status: "filled", statusTimestamp: T0 + 90 * min };
+    const story = orderStory(trade, [...orders.filter((o) => o.oid !== 23), quick]);
+    expect(story.closedBy?.how).toBe("limit");
+    expect(exitReasonOf(story, 100, 95)).toBeNull();
+    // And a profit-side limit that was never reduce-only is not one either.
+    const plain: HlOrder = { ...quick, oid: 99, reduceOnly: false, timestamp: T0 + 5 * min, status: "canceled", statusTimestamp: T0 + 30 * min, limitPx: 130 };
+    expect(orderStory(trade, [...orders, plain]).steps.some((s) => s.px === 130)).toBe(false);
+  });
+
+  it("keeps a stop modified in place: placed at one price, moved to another under the same order", () => {
+    // As the venue lists a modified stop: open at the price it was placed at, cancelled at the price it was moved to.
+    const rows = [
+      { order: { coin: "TST", side: "A", oid: 70, timestamp: T0 + min, isTrigger: true, triggerPx: "94", orderType: "Stop Market", reduceOnly: true, limitPx: "93", origSz: "2" }, status: "open", statusTimestamp: T0 + min },
+      { order: { coin: "TST", side: "A", oid: 70, timestamp: T0 + min, isTrigger: true, triggerPx: "97", orderType: "Stop Market", reduceOnly: true, limitPx: "96", origSz: "2" }, status: "reduceOnlyCanceled", statusTimestamp: T0 + 90 * min },
+    ];
+    const merged = mergeOrderHistory(parseHistoricalOrders(rows));
+    expect(merged).toHaveLength(1);
+    expect(merged[0].triggerPx).toBe(94);
+    expect(merged[0].moves).toEqual([{ px: 97, by: T0 + 90 * min }]);
+    expect(levelsFromOrders(trade, merged).initialStop).toBe(94);
+    const story = orderStory(trade, merged);
+    expect(story.steps.map(stepText)).toEqual(["SL 94", "SL → 97"]);
+    expect(story.steps[1].by).toBe(true);
+    // Rounding of the slippage bound alone is not a move.
+    const rounding = mergeOrderHistory(parseHistoricalOrders([rows[0], { ...rows[1], order: { ...rows[1].order, triggerPx: "94", limitPx: "92.9" } }]));
+    expect(rounding[0].moves).toBeUndefined();
+  });
+
+  it("keeps a stop placed late as the 1R, and marks it", () => {
+    const late: HlOrder = { ...base, oid: 80, isTrigger: true, triggerPx: 96, limitPx: 95, orderType: "Stop Market", timestamp: T0 + 40 * min, status: "canceled", statusTimestamp: T0 + 89 * min };
+    const noEarlyStop = orders.filter((o) => o.oid !== 21 && o.oid !== 22 && o.oid !== 23);
+    expect(levelsFromOrders(trade, [...noEarlyStop, late]).initialStop).toBe(96);
+    const story = orderStory(trade, [...noEarlyStop, late]);
+    expect(stepText(story.steps.find((s) => s.kind === "stop")!)).toBe("SL 96 +40m");
+    // Within five minutes of the entry it is the plan, unmarked.
+    expect(orderStory(trade, orders).steps[0].late).toBeUndefined();
+  });
+
+  it("never takes a stop already past the entry as the risk, but lists it as a move", () => {
+    const trailOnly = orders.filter((o) => o.oid !== 21 && o.oid !== 22);
+    expect(levelsFromOrders(trade, trailOnly).initialStop).toBeNull();
+    expect(orderStory(trade, trailOnly).steps.some((s) => s.kind === "stop" && s.px === 101)).toBe(true);
+  });
+});

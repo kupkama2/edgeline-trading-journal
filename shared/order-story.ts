@@ -18,7 +18,7 @@
  * because the position was gone is housekeeping, not a decision, and is not
  * listed.
  */
-import type { HlLeg, HlOrder } from "./hyperliquid";
+import { exitRole, placedPrice, type HlLeg, type HlOrder } from "./hyperliquid";
 import type { StopMove } from "./stops";
 
 export interface StoryStep {
@@ -30,7 +30,14 @@ export interface StoryStep {
   px: number;
   /** Base units: what the order was for, or what of it filled. Null when the venue did not say. */
   size: number | null;
+  /** The first stop, placed this long after the entry (ms): set when it came more than LATE_STOP_MS after. */
+  late?: number;
+  /** A move made by modifying the order: the venue says by when, not when. */
+  by?: true;
 }
+
+/** A first stop placed later than this after the entry is marked: its 1R was set with the trade already on. */
+export const LATE_STOP_MS = 5 * 60_000;
 
 export type ClosedHow = "stop" | "target" | "limit" | "market" | "liquidation" | "unknown";
 
@@ -52,25 +59,7 @@ interface StoryTrade {
   closes: HlLeg[];
 }
 
-const type = (o: HlOrder) => o.orderType.toLowerCase();
-/** The price an order works at: its trigger, else its limit. */
-const priceOf = (o: HlOrder): number | null => (o.isTrigger && o.triggerPx ? o.triggerPx : o.limitPx ?? null);
 const AUTO_CANCEL = new Set(["reduceOnlyCanceled", "reduceOnlyRejected", "marginCanceled", "siblingFilledCanceled", "openInterestCapCanceled", "selfTradeCanceled", "liquidatedCanceled"]);
-
-function role(o: HlOrder, t: StoryTrade): "stop" | "target" | null {
-  const px = priceOf(o);
-  if (px == null) return null;
-  const long = t.direction === "long";
-  const losing = long ? px < t.entryPrice : px > t.entryPrice;
-  if (o.isTrigger) {
-    if (type(o).includes("take profit")) return "target";
-    if (type(o).includes("stop")) return "stop";
-    return losing ? "stop" : "target";
-  }
-  // A resting reduce-only limit on the profit side is a take-profit; anywhere else it is just how they got out.
-  if (type(o).includes("limit") && (o.reduceOnly || o.isPositionTpsl) && !losing) return "target";
-  return null;
-}
 
 export function orderStory(t: StoryTrade, orders: HlOrder[]): OrderStory {
   const long = t.direction === "long";
@@ -95,21 +84,30 @@ export function orderStory(t: StoryTrade, orders: HlOrder[]): OrderStory {
   const steps: StoryStep[] = [];
   let lastStop: number | null = null;
   for (const o of mine) {
-    const kind = role(o, t);
+    const kind = exitRole(o, t);
     if (!kind) continue;
-    const px = priceOf(o)!;
+    const px = placedPrice(o)!;
     const placedAt = Math.max(o.timestamp, Math.min(t.entryTime, o.statusTimestamp ?? t.entryTime));
     if (kind === "stop") {
-      if (lastStop == null) steps.push({ at: placedAt, kind, what: "placed", px, size: o.origSz ?? null });
-      else if (Math.abs(px - lastStop) > 1e-12) steps.push({ at: o.timestamp, kind, what: "moved", px, size: o.origSz ?? null });
+      if (lastStop == null) {
+        const step: StoryStep = { at: placedAt, kind, what: "placed", px, size: o.origSz ?? null };
+        if (o.timestamp - t.entryTime > LATE_STOP_MS) step.late = o.timestamp - t.entryTime;
+        steps.push(step);
+      } else if (Math.abs(px - lastStop) > 1e-12) steps.push({ at: o.timestamp, kind, what: "moved", px, size: o.origSz ?? null });
       lastStop = px;
     } else {
       steps.push({ at: placedAt, kind, what: "placed", px, size: o.origSz ?? null });
     }
+    // Modified in place: the same order at a new price.
+    for (const m of o.moves ?? []) {
+      steps.push({ at: m.by, kind, what: "moved", px: m.px, size: o.origSz ?? null, by: true });
+      if (kind === "stop") lastStop = m.px;
+    }
+    const finalPx = o.moves?.length ? o.moves[o.moves.length - 1].px : px;
     const filled = filledBy.get(o.oid);
-    if (filled) steps.push({ at: filled.at, kind, what: "filled", px, size: filled.size });
+    if (filled) steps.push({ at: filled.at, kind, what: "filled", px: finalPx, size: filled.size });
     else if (kind === "target" && /cancel/i.test(o.status) && !AUTO_CANCEL.has(o.status) && (o.statusTimestamp ?? end) < end) {
-      steps.push({ at: o.statusTimestamp!, kind, what: "cancelled", px, size: o.origSz ?? null });
+      steps.push({ at: o.statusTimestamp!, kind, what: "cancelled", px: finalPx, size: o.origSz ?? null });
     }
   }
   steps.sort((a, b) => a.at - b.at);
@@ -123,8 +121,8 @@ export function orderStory(t: StoryTrade, orders: HlOrder[]): OrderStory {
     if (o) {
       if (o.tif === "LiquidationMarket") how = "liquidation";
       else {
-        const r = role(o, t);
-        how = r === "stop" ? "stop" : r === "target" ? "target" : type(o).includes("market") ? "market" : "limit";
+        const r = exitRole(o, t);
+        how = r === "stop" ? "stop" : r === "target" ? "target" : o.orderType.toLowerCase().includes("market") ? "market" : "limit";
       }
     }
     closedBy = { how, px: last.px, at: last.time };
@@ -171,6 +169,10 @@ export function parseOrderStory(raw: string | null | undefined): OrderStory | nu
     const steps: StoryStep[] = v.steps.filter(
       (s: any) => Number.isFinite(s?.at) && Number.isFinite(s?.px) && ["stop", "target"].includes(s?.kind) && ["placed", "moved", "filled", "cancelled"].includes(s?.what),
     );
+    for (const st of steps as any[]) {
+      if (st.late != null && !Number.isFinite(st.late)) delete st.late;
+      if (st.by != null && st.by !== true) delete st.by;
+    }
     const c = v.closedBy;
     const closedBy = c && Number.isFinite(c.px) && Number.isFinite(c.at) && typeof c.how === "string" ? { how: c.how as ClosedHow, px: c.px, at: c.at } : null;
     return { steps, closedBy, partials: Number.isFinite(v.partials) ? v.partials : 0 };
@@ -182,10 +184,19 @@ export function parseOrderStory(raw: string | null | undefined): OrderStory | nu
 /** A story worth keeping: one with something in it. */
 export const formatOrderStory = (s: OrderStory): string | null => (s.steps.length || s.closedBy ? JSON.stringify(s) : null);
 
-/** One line of the story, short: "SL 129.07", "SL → 131", "TP 140 filled 0.5", "Out 131 · stop". */
+/** "40m", "3h", "2d": how long after the entry. */
+export function laterBy(ms: number): string {
+  const m = Math.round(ms / 60_000);
+  if (m < 90) return `${m}m`;
+  const h = Math.round(m / 60);
+  return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`;
+}
+
+/** One line of the story, short: "SL 129.07", "SL 129.07 +40m" (placed 40 minutes in), "SL → 131", "TP 140 filled 0.5". */
 export function stepText(s: StoryStep): string {
   const tag = s.kind === "stop" ? "SL" : "TP";
   if (s.what === "moved") return `${tag} → ${s.px}`;
+  if (s.what === "placed" && s.late) return `${tag} ${s.px} +${laterBy(s.late)}`;
   if (s.what === "filled") return `${tag} ${s.px} filled${s.size != null ? ` ${+s.size.toFixed(6)}` : ""}`;
   if (s.what === "cancelled") return `${tag} ${s.px} pulled`;
   return `${tag} ${s.px}`;

@@ -619,6 +619,14 @@ export interface HlOrder {
   statusTimestamp?: number | null;
   /** "Gtc", "Alo", "Ioc", "LiquidationMarket"… null on a trigger still waiting. */
   tif?: string | null;
+  /**
+   * Prices the order was modified to after it was placed, oldest first
+   * (mergeOrderHistory). A modify keeps the order id, and the venue lists
+   * only where an order started and where it ended, so a move is dated BY
+   * when it was next seen, not when it was made. `triggerPx` (`limitPx` for
+   * a plain limit) stays the price it was placed at.
+   */
+  moves?: { px: number; by: number }[];
 }
 
 /** Read `historicalOrders`: `[{ order: {…}, status, statusTimestamp }]`. */
@@ -665,33 +673,44 @@ export function parseHistoricalOrders(json: unknown): HlOrder[] {
  * and the status the order ended in.
  */
 export function mergeOrderHistory(orders: HlOrder[]): HlOrder[] {
-  const byOid = new Map<number, HlOrder>();
-  const endOf = (o: HlOrder) => o.statusTimestamp ?? o.timestamp;
   // A status reached at the same moment as another is ranked by how final it is.
-  const rank = (s: string) => (s === "open" ? 0 : s === "triggered" ? 1 : 2);
-  for (const o of orders) {
-    const had = byOid.get(o.oid);
-    if (!had) {
-      byOid.set(o.oid, { ...o });
-      continue;
+  const rank = (st: string) => (st === "open" ? 0 : st === "triggered" ? 1 : 2);
+  const seen = (o: HlOrder) => o.statusTimestamp ?? o.timestamp;
+  const byOid = new Map<number, HlOrder[]>();
+  for (const o of orders) byOid.set(o.oid, [...(byOid.get(o.oid) ?? []), o]);
+  const out: HlOrder[] = [];
+  for (const rows of Array.from(byOid.values())) {
+    rows.sort((x, y) => seen(x) - seen(y) || rank(x.status) - rank(y.status));
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    const isTrigger = rows.some((r) => r.isTrigger);
+    // The price the order works at in each listing: its trigger, or for a plain limit its limit.
+    const priced = rows
+      .map((r) => ({ px: isTrigger ? (r.isTrigger ? r.triggerPx : null) : r.limitPx ?? null, by: seen(r) }))
+      .filter((r): r is { px: number; by: number } => r.px != null && r.px > 0);
+    const moves: { px: number; by: number }[] = [];
+    for (let i = 1; i < priced.length; i++) {
+      const prev = moves.length ? moves[moves.length - 1].px : priced[0].px;
+      if (Math.abs(priced[i].px - prev) > 1e-12) moves.push(priced[i]);
     }
-    const trigger = had.isTrigger && had.triggerPx ? had : o.isTrigger && o.triggerPx ? o : null;
-    const later = endOf(o) > endOf(had) || (endOf(o) === endOf(had) && rank(o.status) > rank(had.status)) ? o : had;
-    byOid.set(o.oid, {
-      ...had,
-      isTrigger: had.isTrigger || o.isTrigger,
-      triggerPx: trigger?.triggerPx ?? null,
-      reduceOnly: had.reduceOnly || o.reduceOnly,
-      isPositionTpsl: had.isPositionTpsl || o.isPositionTpsl,
-      timestamp: Math.min(had.timestamp, o.timestamp),
-      status: later.status,
-      statusTimestamp: endOf(later),
-      limitPx: had.limitPx ?? o.limitPx,
-      origSz: had.origSz ?? o.origSz,
-      tif: later.tif ?? had.tif ?? o.tif,
+    const placedPx = priced[0]?.px ?? null;
+    out.push({
+      ...first,
+      isTrigger,
+      triggerPx: isTrigger ? placedPx : null,
+      limitPx: isTrigger ? (rows.find((r) => r.limitPx != null)?.limitPx ?? null) : (placedPx ?? first.limitPx ?? null),
+      reduceOnly: rows.some((r) => r.reduceOnly),
+      isPositionTpsl: rows.some((r) => r.isPositionTpsl),
+      orderType: rows.find((r) => r.orderType)?.orderType ?? first.orderType,
+      origSz: rows.find((r) => r.origSz)?.origSz ?? first.origSz,
+      timestamp: Math.min(...rows.map((r) => r.timestamp)),
+      status: last.status,
+      statusTimestamp: seen(last),
+      tif: [...rows].reverse().find((r) => r.tif)?.tif ?? null,
+      ...(moves.length ? { moves } : {}),
     });
   }
-  return Array.from(byOid.values()).sort((a, b) => a.timestamp - b.timestamp || a.oid - b.oid);
+  return out.sort((x, y) => x.timestamp - y.timestamp || x.oid - y.oid);
 }
 
 /**
@@ -712,30 +731,68 @@ export function levelsFromOrders(
   t: Pick<HlTrade, "coin" | "direction" | "entryPrice" | "entryTime" | "exitTime">,
   orders: HlOrder[],
 ): { initialStop: number | null; initialTarget: number | null } {
-  const long = t.direction === "long";
   const from = t.entryTime - 2 * 60 * 60 * 1000;
   const to = t.exitTime ?? Number.POSITIVE_INFINITY;
   const mine = orders.filter(
     (o) =>
       o.coin === t.coin &&
-      o.isTrigger &&
-      o.triggerPx != null &&
       o.timestamp >= from &&
       o.timestamp <= to &&
-      // Gone before the position opened: an earlier position's stop, not this one's.
-      (o.statusTimestamp == null || o.status === "open" || o.statusTimestamp >= t.entryTime) &&
-      (o.reduceOnly || o.isPositionTpsl || (long ? o.side === "A" : o.side === "B")),
+      // Gone before the position opened: an earlier position's, not this one's.
+      (o.statusTimestamp == null || o.status === "open" || o.statusTimestamp >= t.entryTime),
   );
-  const type = (o: HlOrder) => o.orderType.toLowerCase();
-  const stop = mine.find(
-    (o) => type(o).includes("stop") && (long ? o.triggerPx! < t.entryPrice : o.triggerPx! > t.entryPrice),
-  );
-  const target = mine.find(
-    (o) =>
-      type(o).includes("take profit") &&
-      (long ? o.triggerPx! > t.entryPrice : o.triggerPx! < t.entryPrice),
-  );
-  return { initialStop: stop?.triggerPx ?? null, initialTarget: target?.triggerPx ?? null };
+  // The earliest placed of each; two placed together, the nearer the entry.
+  const long = t.direction === "long";
+  // The plan's stop is on the losing side of the entry and its target on the winning side: a stop already past the entry is a trail, not the risk taken.
+  const onSide = (o: HlOrder, role: "stop" | "target") => {
+    const px = placedPrice(o)!;
+    return (role === "stop") === (long ? px < t.entryPrice : px > t.entryPrice);
+  };
+  const first = (role: "stop" | "target") =>
+    mine
+      .filter((o) => exitRole(o, t) === role && onSide(o, role))
+      .sort((a, b) => a.timestamp - b.timestamp || Math.abs(placedPrice(a)! - t.entryPrice) - Math.abs(placedPrice(b)! - t.entryPrice))[0];
+  const stop = first("stop");
+  const target = first("target");
+  return { initialStop: stop ? placedPrice(stop) : null, initialTarget: target ? placedPrice(target) : null };
+}
+
+/** The price an order was placed to work at: its trigger, else its limit. */
+export const placedPrice = (o: HlOrder): number | null => (o.isTrigger ? o.triggerPx : o.limitPx ?? null) || null;
+
+/** A limit that filled within this long of being placed was a way out, not a target that was waiting. */
+export const RESTED_MS = 60_000;
+
+/**
+ * What an order was to a position: its stop, its take-profit, or neither.
+ *
+ * Only orders on the closing side count: reduce-only, a position TP/SL, or a
+ * trigger on the opposite side. A trigger is a stop or a take-profit by its
+ * type wherever it sits (a stop trailed past the entry is still the stop),
+ * and by the side of the entry when the type does not say.
+ * A plain limit is a take-profit when it is reduce-only, on the profit side,
+ * and RESTED: one placed and filled within a minute was the trader getting
+ * out at the market's price, not a target the market came to.
+ */
+export function exitRole(
+  o: HlOrder,
+  t: Pick<HlTrade, "direction" | "entryPrice">,
+): "stop" | "target" | null {
+  const px = placedPrice(o);
+  if (px == null) return null;
+  const long = t.direction === "long";
+  const losing = long ? px < t.entryPrice : px > t.entryPrice;
+  const type = o.orderType.toLowerCase();
+  if (o.isTrigger) {
+    if (!(o.reduceOnly || o.isPositionTpsl || (long ? o.side === "A" : o.side === "B"))) return null;
+    // Named by its type wherever it sits: a stop trailed past the entry is still the stop.
+    if (type.includes("take profit")) return "target";
+    if (type.includes("stop")) return "stop";
+    return losing ? "stop" : "target";
+  }
+  if (!type.includes("limit") || !(o.reduceOnly || o.isPositionTpsl) || losing) return null;
+  const quick = o.status === "filled" && o.statusTimestamp != null && o.statusTimestamp - o.timestamp < RESTED_MS;
+  return quick ? null : "target";
 }
 
 /* ------------------------------- prices ------------------------------- */

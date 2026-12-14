@@ -15,13 +15,14 @@ export function OrderStoryList({ raw }: { raw: string | null | undefined }) {
     <ul className="space-y-0.5 font-mono text-[12px]" data-testid="order-story">
       {story.steps.map((s, i) => (
         <li key={i} className={`flex gap-3 border-l-2 pl-2 ${s.what === "filled" ? "border-foreground/60" : "border-border"}`}>
-          <span className="w-24 shrink-0 text-muted-foreground">{when(s.at)}</span>
+          {/* A move made by modifying the order is dated by when the venue next listed it: "≤" that time. */}
+          <span className="w-28 shrink-0 text-muted-foreground">{s.by ? "≤ " : ""}{when(s.at)}</span>
           <span className={s.what === "filled" ? "font-semibold" : s.what === "cancelled" ? "text-muted-foreground line-through" : ""}>{stepText(s)}</span>
         </li>
       ))}
       {story.closedBy && (
         <li className="flex gap-3 border-l-2 border-foreground pl-2" data-testid="order-story-out">
-          <span className="w-24 shrink-0 text-muted-foreground">{when(story.closedBy.at)}</span>
+          <span className="w-28 shrink-0 text-muted-foreground">{when(story.closedBy.at)}</span>
           <span className="font-semibold">
             Out {story.closedBy.px}
             {OUT[story.closedBy.how] ? ` · ${OUT[story.closedBy.how]}` : ""}
