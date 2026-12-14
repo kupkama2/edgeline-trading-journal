@@ -314,6 +314,114 @@ export class TradeBoxShade {
     ]);
   }
 
+  /** A trade waiting to fill, in the space to the right of the last candle; the picked one gets handles on what can be dragged. */
+  private drawWaiting(c: CanvasRenderingContext2D, b: TradeBox, W: number, hr: number, vr: number, last: number, fade: number) {
+    const s = this.series;
+    const ts = this.chart?.timeScale();
+    if (!s || !ts) return;
+    const i0 = last + LEAD + this.skip + (b.col ?? 0) * (WIDTH + GAP);
+    const i1 = i0 + WIDTH;
+    const xa = ts.logicalToCoordinate(i0 as any);
+    const xb = ts.logicalToCoordinate(i1 as any);
+    const yE = s.priceToCoordinate(b.entry);
+    const yS = s.priceToCoordinate(b.stop);
+    if (xa == null || xb == null || yE == null || yS == null) return;
+    const x0 = Math.max(0, Math.round(xa * hr));
+    const x1 = Math.min(W, Math.round(xb * hr));
+    if (x1 - x0 < 2) return;
+    const k = b.dim ? fade : 1;
+    const zone = (ya: number, yb: number, col: string) => {
+      const top = Math.round(Math.min(ya, yb) * vr);
+      const h = Math.max(1, Math.round(Math.abs(yb - ya) * vr));
+      c.fillStyle = `rgba(${col},${0.2 * k})`;
+      c.fillRect(x0, top, x1 - x0, h);
+    };
+    const line = (y: number, col: string, a: number) => {
+      const py = Math.round(y * vr) + 0.5;
+      c.strokeStyle = `rgba(${col},${a * k})`;
+      c.lineWidth = Math.max(1, Math.round(hr));
+      c.setLineDash([]);
+      c.beginPath();
+      c.moveTo(x0, py);
+      c.lineTo(x1, py);
+      c.stroke();
+    };
+    // The trade as it stands, under the change: its zones outlined, dashed, barely filled.
+    if (b.was) {
+      const ghost = (pa: number | null, pb: number | null, col: string) => {
+        const ya = pa != null ? s.priceToCoordinate(pa) : null;
+        const yb = pb != null ? s.priceToCoordinate(pb) : null;
+        if (ya == null || yb == null) return;
+        const top = Math.round(Math.min(ya, yb) * vr);
+        const h = Math.max(1, Math.round(Math.abs(yb - ya) * vr));
+        c.fillStyle = `rgba(${col},0.06)`;
+        c.fillRect(x0, top, x1 - x0, h);
+        c.strokeStyle = `rgba(${col},0.9)`;
+        c.lineWidth = Math.max(1, Math.round(hr));
+        c.setLineDash([4 * hr, 3 * hr]);
+        c.strokeRect(x0 + 0.5, top + 0.5, x1 - x0 - 1, h - 1);
+        c.setLineDash([]);
+      };
+      ghost(b.was.entry, b.was.stop, STOP);
+      ghost(b.was.entry, b.was.target, LINE);
+    }
+    const yT = b.target != null ? s.priceToCoordinate(b.target) : null;
+    zone(yE, yS, STOP);
+    if (yT != null) zone(yE, yT, TARGET);
+    line(yS, STOP, 1);
+    if (yT != null) line(yT, TARGET, 1);
+    line(yE, LINE, 1);
+    // Just the box until the pointer is on it (or it is the one being set up): then the tool's labels.
+    const yAll = [yE, yS, ...(yT != null ? [yT] : [])];
+    this.rects.push({ id: b.id, x0: x0 / hr, x1: x1 / hr, top: Math.min(...yAll), bottom: Math.max(...yAll) });
+    const h = this.hoverAt;
+    const over = !!h && h.x * hr >= x0 && h.x * hr <= x1 && h.y >= Math.min(...yAll) - 4 && h.y <= Math.max(...yAll) + 4;
+    if (b.dim && !over) return;
+    // The tool's labels, centred on the part of the box on screen.
+    const cx = (x0 + x1) / 2;
+    const risk = Math.abs(b.entry - b.stop);
+    const pct = (p: number) => `${((Math.abs(p - b.entry) / b.entry) * 100).toFixed(2)}%`;
+    const tag = (y: number, text: string, bg: string, where: "above" | "below" | "middle") => {
+      c.font = `${Math.round(11 * vr)}px sans-serif`;
+      const w = c.measureText(text).width + 8 * hr;
+      const h = 16 * vr;
+      const py = y * vr;
+      // Kept whole inside the pane, however little of the box is on screen.
+      const lx = Math.max(w / 2 + 2, Math.min(cx, W - w / 2 - 2));
+      const top = where === "above" ? py - h - 3 * vr : where === "below" ? py + 3 * vr : py - h / 2;
+      c.fillStyle = `rgba(${bg},${k})`;
+      c.beginPath();
+      c.roundRect(lx - w / 2, top, w, h, 3 * hr);
+      c.fill();
+      c.fillStyle = `rgba(255,255,255,${k === 1 ? 1 : 0.75})`;
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.fillText(text, lx, top + h / 2);
+    };
+    const up = (y: number) => y < yE;
+    if (yT != null && b.target != null) tag(yT, `${b.target} (${pct(b.target)})`, TARGET, up(yT) ? "above" : "below");
+    tag(yS, `${b.stop} (${pct(b.stop)})`, STOP, up(yS) ? "above" : "below");
+    const rr = b.target != null && risk > 0 ? ` ${(Math.abs(b.target - b.entry) / risk).toFixed(1)}R` : "";
+    tag(yE, `${b.side}${rr}`, LINE, "middle");
+    if (b.dim) return;
+    // Handles: a white square ringed in the line's colour, at the box's edge, on each price that can be dragged.
+    const hx = x1 < W - 6 * hr ? x1 : x0;
+    const handle = (y: number, col: string) => {
+      const sz = 9 * hr;
+      const py = Math.round(y * vr);
+      c.fillStyle = "#fff";
+      c.strokeStyle = `rgb(${col})`;
+      c.lineWidth = 2 * hr;
+      c.beginPath();
+      c.roundRect(hx - sz / 2, py - sz / 2, sz, sz, 2 * hr);
+      c.fill();
+      c.stroke();
+    };
+    handle(yS, STOP);
+    if (yT != null) handle(yT, TARGET);
+    handle(yE, LINE);
+  }
+
   paneViews() {
     return [
       {
@@ -326,94 +434,9 @@ export class TradeBoxShade {
               if (!s || !ts || !this.boxes.length) return;
               const last = this.lastBar();
               this.rects = [];
-              // The dim ones first, so the one in focus lies on top.
-              for (const b of [...this.boxes].sort((x, y) => Number(!!y.dim) - Number(!!x.dim))) {
-                if (b.open) continue; // drawn on top, below
-                const i0 = last + LEAD + this.skip + (b.col ?? 0) * (WIDTH + GAP);
-                const i1 = i0 + WIDTH;
-                const xa = ts.logicalToCoordinate(i0 as any);
-                const xb = ts.logicalToCoordinate(i1 as any);
-                const yE = s.priceToCoordinate(b.entry);
-                const yS = s.priceToCoordinate(b.stop);
-                if (xa == null || xb == null || yE == null || yS == null) continue;
-                const x0 = Math.max(0, Math.round(xa * hr));
-                const x1 = Math.min(bitmapSize.width, Math.round(xb * hr));
-                if (x1 - x0 < 2) continue;
-                const k = b.dim ? 0.5 : 1;
-                const zone = (ya: number, yb: number, col: string) => {
-                  const top = Math.round(Math.min(ya, yb) * vr);
-                  const h = Math.max(1, Math.round(Math.abs(yb - ya) * vr));
-                  c.fillStyle = `rgba(${col},${0.2 * k})`;
-                  c.fillRect(x0, top, x1 - x0, h);
-                };
-                const line = (y: number, col: string, a: number) => {
-                  const py = Math.round(y * vr) + 0.5;
-                  c.strokeStyle = `rgba(${col},${a * k})`;
-                  c.lineWidth = Math.max(1, Math.round(hr));
-                  c.setLineDash([]);
-                  c.beginPath();
-                  c.moveTo(x0, py);
-                  c.lineTo(x1, py);
-                  c.stroke();
-                };
-                // The trade as it stands, under the change: its zones outlined, dashed, barely filled.
-                if (b.was) {
-                  const ghost = (pa: number | null, pb: number | null, col: string) => {
-                    const ya = pa != null ? s.priceToCoordinate(pa) : null;
-                    const yb = pb != null ? s.priceToCoordinate(pb) : null;
-                    if (ya == null || yb == null) return;
-                    const top = Math.round(Math.min(ya, yb) * vr);
-                    const h = Math.max(1, Math.round(Math.abs(yb - ya) * vr));
-                    c.fillStyle = `rgba(${col},0.06)`;
-                    c.fillRect(x0, top, x1 - x0, h);
-                    c.strokeStyle = `rgba(${col},0.9)`;
-                    c.lineWidth = Math.max(1, Math.round(hr));
-                    c.setLineDash([4 * hr, 3 * hr]);
-                    c.strokeRect(x0 + 0.5, top + 0.5, x1 - x0 - 1, h - 1);
-                    c.setLineDash([]);
-                  };
-                  ghost(b.was.entry, b.was.stop, STOP);
-                  ghost(b.was.entry, b.was.target, LINE);
-                }
-                const yT = b.target != null ? s.priceToCoordinate(b.target) : null;
-                zone(yE, yS, STOP);
-                if (yT != null) zone(yE, yT, TARGET);
-                line(yS, STOP, 1);
-                if (yT != null) line(yT, TARGET, 1);
-                line(yE, LINE, 1);
-                // Just the box until the pointer is on it (or it is the one being set up): then the tool's labels.
-                const yAll = [yE, yS, ...(yT != null ? [yT] : [])];
-                this.rects.push({ id: b.id, x0: x0 / hr, x1: x1 / hr, top: Math.min(...yAll), bottom: Math.max(...yAll) });
-                const h = this.hoverAt;
-                const over = !!h && h.x * hr >= x0 && h.x * hr <= x1 && h.y >= Math.min(...yAll) - 4 && h.y <= Math.max(...yAll) + 4;
-                if (b.dim && !over) continue;
-                // The tool's labels, centred on the part of the box on screen.
-                const cx = (x0 + x1) / 2;
-                const risk = Math.abs(b.entry - b.stop);
-                const pct = (p: number) => `${((Math.abs(p - b.entry) / b.entry) * 100).toFixed(2)}%`;
-                const tag = (y: number, text: string, bg: string, where: "above" | "below" | "middle") => {
-                  c.font = `${Math.round(11 * vr)}px sans-serif`;
-                  const w = c.measureText(text).width + 8 * hr;
-                  const h = 16 * vr;
-                  const py = y * vr;
-                  // Kept whole inside the pane, however little of the box is on screen.
-                  const lx = Math.max(w / 2 + 2, Math.min(cx, bitmapSize.width - w / 2 - 2));
-                  const top = where === "above" ? py - h - 3 * vr : where === "below" ? py + 3 * vr : py - h / 2;
-                  c.fillStyle = `rgba(${bg},${k})`;
-                  c.beginPath();
-                  c.roundRect(lx - w / 2, top, w, h, 3 * hr);
-                  c.fill();
-                  c.fillStyle = `rgba(255,255,255,${k === 1 ? 1 : 0.75})`;
-                  c.textAlign = "center";
-                  c.textBaseline = "middle";
-                  c.fillText(text, lx, top + h / 2);
-                };
-                const up = (y: number) => y < yE;
-                if (yT != null && b.target != null) tag(yT, `${b.target} (${pct(b.target)})`, TARGET, up(yT) ? "above" : "below");
-                tag(yS, `${b.stop} (${pct(b.stop)})`, STOP, up(yS) ? "above" : "below");
-                const rr = b.target != null && risk > 0 ? ` ${(Math.abs(b.target - b.entry) / risk).toFixed(1)}R` : "";
-                tag(yE, `${b.side}${rr}`, LINE, "middle");
-              }
+              // With one trade picked, the rest step back: it alone is drawn in full, on top.
+              const picked = this.boxes.some((b) => !b.open && !b.dim);
+              for (const b of this.boxes) if (!b.open && b.dim) this.drawWaiting(c, b, bitmapSize.width, hr, vr, last, picked ? 0.25 : 0.5);
             }),
         }),
       },
@@ -433,6 +456,9 @@ export class TradeBoxShade {
               for (const b of open) this.drawOpen(c, b, bitmapSize.width, hr, vr);
               for (const b of open) this.drawTaken(c, b, hr, vr);
               for (const b of open) this.drawOpenTags(c, b, b.open!.size, bitmapSize.width, hr, vr);
+              // The picked trade waiting to fill: over everything, open positions included.
+              const last = this.lastBar();
+              for (const b of this.boxes) if (!b.open && !b.dim) this.drawWaiting(c, b, bitmapSize.width, hr, vr, last, 1);
             }),
         }),
       },

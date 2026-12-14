@@ -76,6 +76,8 @@ export interface HlDeskHandle {
   pick: (id: number) => void;
   /** A double click on the chart at a price: the running trade's exits offered there. False when no trade is running here. */
   manageAt: (price: number, clientX: number, clientY: number, boxId?: number | null) => boolean;
+  /** A trade waiting to fill, clicked on the chart: picked (not let go when clicked again). */
+  select: (id: number) => void;
 }
 
 const field = "w-full rounded border border-border/60 bg-background px-2 py-1 text-right font-mono text-[13px] outline-none focus:border-primary";
@@ -537,6 +539,7 @@ export const HlDesk = forwardRef<
       },
       hover: (id) => setHovered(id),
       pick: (id) => setPicked((p) => (p === id ? null : id)),
+      select: (id) => setPicked(id),
       manageAt: (price, x, y, boxId) => {
         // A waiting trade's box: picked, so its entry, stop and target are lines to drag; the changes wait for one confirm.
         const box = boxId != null ? mine.find((x2) => x2.id === boxId && x2.status === "pending") : null;
