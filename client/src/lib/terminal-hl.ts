@@ -1,6 +1,8 @@
 /** The Terminal on Hyperliquid: what the page asks the server (server/terminal-hl.ts). */
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
+import { toast } from "@/hooks/use-toast";
+import { ownitMovesExits, sendOwnitExits } from "./ownit-bridge";
 
 export interface HlStatus {
   maxRisk: number;
@@ -53,6 +55,19 @@ export const useHlExits = (account: string | null, coin: string, on: boolean) =>
     enabled: on && !!account,
     refetchInterval: 15_000,
   });
+/**
+ * A stop or target moved on Hyperliquid moves on Ownit too, when the add-on that can do it (0.18) is on the page:
+ * every Ownit order of that market and side. What happened there is said in a toast.
+ */
+function mirrorOnOwnit(out: { coin?: string; long?: boolean } | undefined, levels: Partial<Record<"entry" | "stop" | "target", number>>) {
+  if (!ownitMovesExits() || !out?.coin || typeof out.long !== "boolean") return;
+  if (levels.stop == null && levels.target == null) return;
+  const sl = levels.stop != null ? String(levels.stop) : null;
+  const tp = levels.target != null ? String(levels.target) : null;
+  void sendOwnitExits({ symbol: out.coin, isLong: out.long, sl, tp }).then((r) =>
+    toast({ title: r.ok ? "Ownit" : "Ownit: not all moved", description: r.text, variant: r.ok ? undefined : "destructive" }),
+  );
+}
 const post = async (path: string, body: unknown) => (await apiRequest("POST", `/api/terminal/hl/${path}`, body)).json();
 
 /** What the plan would send, at the venue's rounding. Asked again whenever a number changes; sends nothing. */
@@ -85,7 +100,10 @@ export const useHlAct = () =>
       const { act, ...body } = v;
       return post(act, { ...body, confirm: true });
     },
-    onSuccess: after,
+    onSuccess: (out: any, v) => {
+      after();
+      if (v.act === "move") mirrorOnOwnit(out, "levels" in v ? v.levels : { [v.kind]: v.price });
+    },
     // A refused move can still have changed the trade (left paused): read it again either way.
     onError: after,
   });

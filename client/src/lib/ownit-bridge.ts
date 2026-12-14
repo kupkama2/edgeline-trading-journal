@@ -21,13 +21,30 @@ export interface OwnitResult {
   text: string;
 }
 
+export interface OwnitBridge {
+  version: string;
+  submit: boolean;
+  /** 0.18 or later: it can move an Ownit stop or target. */
+  exits: boolean;
+}
+/** Whether an add-on that moves Ownit's exits has said hello on this page (for code outside a component). */
+let bridgeExits = false;
+export const ownitMovesExits = () => bridgeExits;
+// Listened for on every page, not only where the ticket is: a stop is moved from many places.
+if (typeof window !== "undefined") {
+  window.addEventListener("message", (ev) => {
+    if (ev.source === window && ev.origin === location.origin && ev.data?.source === "trade-ticket" && ev.data.type === "ready") bridgeExits = ev.data.exits === true;
+  });
+  window.postMessage({ source: "edgeline", type: "hello" }, location.origin);
+}
+
 /** Whether the add-on is on this page, its version, and whether it submits on its own. Null while there is none. */
-export function useOwnitBridge(): { version: string; submit: boolean } | null {
-  const [ready, setReady] = useState<{ version: string; submit: boolean } | null>(null);
+export function useOwnitBridge(): OwnitBridge | null {
+  const [ready, setReady] = useState<OwnitBridge | null>(null);
   useEffect(() => {
     const on = (ev: MessageEvent) => {
       if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "trade-ticket" || ev.data.type !== "ready") return;
-      setReady({ version: String(ev.data.version ?? ""), submit: ev.data.submit !== false });
+      setReady({ version: String(ev.data.version ?? ""), submit: ev.data.submit !== false, exits: ev.data.exits === true });
     };
     window.addEventListener("message", on);
     // The add-on says hello when it loads; asked again here in case it did so before this page listened, and when the tab is looked at again (its setting may have changed).
@@ -86,5 +103,27 @@ export function reloadOwnitTab(heardMs = 4_000, doneMs = 25_000): Promise<OwnitR
     let timer = setTimeout(() => done({ ok: false, text: "The add-on did not answer: it needs the update that can reload Ownit (0.17). Reload the Ownit tab by hand." }), heardMs);
     window.addEventListener("message", on);
     window.postMessage({ source: "edgeline", type: "ownit-reload", id }, location.origin);
+  });
+}
+
+/**
+ * Move the stop and/or target on Ownit for one market and side (add-on 0.18): every order of it there, the open
+ * position's exits and the limits waiting, is set to the new price and read back.
+ */
+export function sendOwnitExits(exits: { symbol: string; isLong: boolean; sl?: string | null; tp?: string | null }, timeoutMs = 90_000): Promise<OwnitResult> {
+  const id = `${Date.now()}-${++seq}`;
+  return new Promise((resolve) => {
+    const done = (r: OwnitResult) => {
+      window.removeEventListener("message", on);
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const on = (ev: MessageEvent) => {
+      if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "trade-ticket" || ev.data.type !== "ownit-exits-result" || ev.data.id !== id) return;
+      done(ev.data.result ?? { ok: false, text: "The add-on answered nothing." });
+    };
+    const timer = setTimeout(() => done({ ok: false, text: "The add-on did not answer in time. Look at Ownit." }), timeoutMs);
+    window.addEventListener("message", on);
+    window.postMessage({ source: "edgeline", type: "ownit-exits", id, exits }, location.origin);
   });
 }
