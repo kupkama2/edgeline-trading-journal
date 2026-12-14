@@ -1,19 +1,20 @@
 /**
  * A coach's trade, taken from where it was read: his entry (a price, or a zone to spread entries across), his stop
- * and target, a total risk, and how the bits are sized. Previewed at the venue's rounding before anything is sent;
+ * and target, and how the bits are sized; sent to Hyperliquid and Ownit as the Terminal's ticket does, each venue
+ * ticked or not and at its own risk. Previewed at the venue's rounding before anything is sent;
  * nothing leaves without the second click. An alert at the near edge of his entry is one click too.
  */
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { sheetFeed, useHlSymbols } from "@/lib/terminal";
 import { useAddAlert, useHlStatus } from "@/lib/terminal-hl";
+import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
+import { VENUE_NAME, readRisk, readTicks, saveRisk, saveTicks, type VenueId } from "@/lib/venues";
 import { LADDER_MAX_BITS, type LadderMode } from "@shared/ladder";
 import type { PlanTrade } from "@shared/terminal-levels";
 import { fmtMoney } from "@shared/metrics";
 
-/** The same risk the Terminal's ticket starts from. */
-const RISK_KEY = "edgeline.terminal.hl-risk.v1";
 const MODE_KEY = "edgeline.callSheet.ladderMode";
 
 export interface TicketTrade {
@@ -57,6 +58,20 @@ const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: x 
 const money = (x: number) => fmtMoney(Math.round(x));
 const field = "w-full rounded border border-border/60 bg-background px-1.5 py-1 text-right font-mono text-[12px] outline-none focus:border-primary";
 
+/** What a ladder comes to at one risk, previewed at Hyperliquid's rounding (Ownit is sized on the same book). */
+function useLadderPreview(plan: object | null) {
+  return useQuery<LadderPreview>({
+    queryKey: ["/api/terminal/hl/ladder-preview", plan],
+    enabled: !!plan,
+    retry: false,
+    staleTime: 30_000,
+    placeholderData: (prev: unknown) => prev as any,
+    queryFn: async () => (await apiRequest("POST", "/api/terminal/hl/ladder-preview", plan)).json(),
+  });
+}
+
+type Result = { venue: VenueId; ok: boolean; text: string };
+
 export function PlanTicket({ instrument, trades, last, coach, onClose }: { instrument: string; trades: TicketTrade[]; last: number | null; coach: string; onClose: () => void }) {
   const names = useHlSymbols(true);
   const at = sheetFeed(instrument, names.data, names.isLoading);
@@ -67,6 +82,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
   useEffect(() => {
     if (!account && accounts[0]) setAccount(accounts[0].name);
   }, [account, accounts]);
+  const bridge = useOwnitBridge();
 
   const [pick, setPick] = useState(0);
   const t = trades[Math.min(pick, trades.length - 1)];
@@ -81,13 +97,19 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     setStop(String(t.stop));
     setTarget(t.target != null ? String(t.target) : "");
   }, [t?.from, t?.lo, t?.hi, t?.stop, t?.target]);
-  const [risk, setRisk] = useState(() => {
-    try {
-      return localStorage.getItem(RISK_KEY) ?? "100";
-    } catch {
-      return "100";
-    }
-  });
+  // The Terminal's ticket's venues and risks: the same ones, ticked and set in either place.
+  const [ticks, setTicks] = useState(readTicks);
+  const tick = (v: VenueId, on: boolean) =>
+    setTicks((x) => {
+      const next = { ...x, [v]: on };
+      saveTicks(next);
+      return next;
+    });
+  const [risks, setRisks] = useState<Record<VenueId, string>>(() => ({ hl: readRisk("hl"), ownit: readRisk("ownit") }));
+  const setRiskOf = (v: VenueId, r: string) => {
+    setRisks((x) => ({ ...x, [v]: r }));
+    if (num(r)) saveRisk(v, r);
+  };
   const zone = num(lo) != null && num(hi) != null && num(lo) !== num(hi);
   const [bits, setBits] = useState(3);
   const [mode, setMode] = useState<LadderMode>(() => {
@@ -98,28 +120,67 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     }
   });
   const n = zone ? bits : 1;
-  const plan =
-    t && coin && account && num(lo) && num(stop) && num(risk)
-      ? { account, coin, long: t.side === "long", lo: num(lo)!, hi: num(hi) ?? num(lo)!, stop: num(stop)!, target: num(target), bits: n, mode, risk: num(risk)! }
-      : null;
-  const preview = useQuery<LadderPreview>({
-    queryKey: ["/api/terminal/hl/ladder-preview", plan],
-    enabled: !!plan,
-    retry: false,
-    staleTime: 30_000,
-    placeholderData: (prev: unknown) => prev as any,
-    queryFn: async () => (await apiRequest("POST", "/api/terminal/hl/ladder-preview", plan)).json(),
-  });
+  const base = t && coin && num(lo) && num(stop) ? { coin, long: t.side === "long", lo: num(lo)!, hi: num(hi) ?? num(lo)!, stop: num(stop)!, target: num(target), bits: n, mode } : null;
+  const can: Record<VenueId, boolean> = { hl: accounts.length > 0, ownit: !!bridge };
+  const why: Record<VenueId, string> = {
+    hl: status.isLoading ? "" : "no account with a trading key",
+    ownit: "the Trade Ticket add-on is not on this page",
+  };
+  const on = (v: VenueId) => ticks[v] && can[v];
+  // Ownit is sized on the same book; the account only names one for the preview.
+  const hlQ = useLadderPreview(base && can.hl && account && num(risks.hl) ? { ...base, account, risk: num(risks.hl)! } : null);
+  const owQ = useLadderPreview(base && num(risks.ownit) ? { ...base, account: account ?? "ownit", risk: num(risks.ownit)! } : null);
+  const pv: Record<VenueId, LadderPreview | undefined> = { hl: hlQ.data, ownit: owQ.data };
+  const problemsOf = (v: VenueId): string[] => {
+    const p = pv[v];
+    if (!p) return [];
+    // Hyperliquid's cap is not Ownit's; Ownit's form needs a target.
+    return v === "hl" ? p.problems : [...p.problems.filter((x) => !/cap/.test(x)), ...(base && base.target == null ? ["Ownit needs a target"] : [])];
+  };
+  const going = (["hl", "ownit"] as const).filter((v) => on(v) && pv[v]);
+  const problems = Array.from(new Set(going.flatMap(problemsOf)));
+  const ready = going.length > 0 && !problems.length && !hlQ.isFetching && !owQ.isFetching;
   const [armed, setArmed] = useState(false);
-  useEffect(() => setArmed(false), [JSON.stringify(plan)]);
-  const send = useMutation({
-    mutationFn: async () => (await apiRequest("POST", "/api/terminal/hl/ladder-send", { ...plan, confirm: true })).json() as Promise<{ sent: unknown[]; of: number; failed: string | null }>,
-    onSuccess: () => {
-      setArmed(false);
-      void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
-      void queryClient.invalidateQueries({ queryKey: ["/api/terminal/log"] });
-    },
-  });
+  useEffect(() => setArmed(false), [JSON.stringify(base), risks.hl, risks.ownit, ticks.hl, ticks.ownit]);
+
+  const [sending, setSending] = useState(false);
+  const [results, setResults] = useState<Result[] | null>(null);
+  /** One venue after the other, every answer kept; one failing does not stop the next. */
+  const sendAll = async () => {
+    if (!base || sending) return;
+    setSending(true);
+    const out: Result[] = [];
+    for (const v of going) {
+      const p = pv[v]!;
+      try {
+        if (v === "hl") {
+          const r = (await (await apiRequest("POST", "/api/terminal/hl/ladder-send", { ...base, account, risk: num(risks.hl), confirm: true })).json()) as { sent: unknown[]; of: number; failed: string | null };
+          out.push({ venue: v, ok: !r.failed, text: r.failed ? `${r.sent.length} of ${r.of} placed, then: ${r.failed}` : `${r.of} placed` });
+        } else {
+          let done = 0;
+          let failed: string | null = null;
+          let formOnly = false;
+          for (const b of p.bits) {
+            const res = await sendOwnitTicket({ symbol: coin!, isLong: base.long, entry: String(b.entry), tp: String(base.target), sl: String(base.stop), size: String(b.size) });
+            if (!res.ok) {
+              failed = res.text;
+              break;
+            }
+            formOnly = formOnly || !res.submitted;
+            done++;
+          }
+          out.push({ venue: v, ok: !failed, text: failed ? `${done} of ${p.bits.length} placed, then: ${failed}` : formOnly ? `${done} filled in: press Ownit's button` : `${done} placed` });
+        }
+      } catch (err: any) {
+        out.push({ venue: v, ok: false, text: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 200) });
+      }
+    }
+    setSending(false);
+    setArmed(false);
+    setResults(out);
+    void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
+    void queryClient.invalidateQueries({ queryKey: ["/api/terminal/log"] });
+  };
   const alert = useAddAlert();
   // The edge price reaches first: the near end of his zone.
   const edge = useMemo(() => {
@@ -128,10 +189,11 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     if (a == null || b == null || last == null) return null;
     return Math.abs(a - last) < Math.abs(b - last) ? a : b;
   }, [lo, hi, last]);
-  const p = preview.data;
-  const ok = !!p && !p.problems.length && !preview.isPlaceholderData;
-  const r = p && p.gain != null && p.loss > 0 ? p.gain / p.loss : null;
+  const shown = going.length ? going : (["hl"] as VenueId[]);
+  const lead = pv[shown[0]];
+  const r = lead && lead.gain != null && lead.loss > 0 ? lead.gain / lead.loss : null;
   const long = t?.side === "long";
+  const where = going.map((v) => VENUE_NAME[v]).join(" + ");
 
   if (!trades.length) return null;
   return (
@@ -157,7 +219,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
         <p className="text-muted-foreground">{names.isLoading ? "Reading Hyperliquid's markets…" : `${instrument} is not traded on Hyperliquid here.`}</p>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <label className="flex flex-col gap-0.5">
               <span className="text-muted-foreground">Entry from</span>
               <input className={field} value={lo} onChange={(e) => setLo(e.target.value)} inputMode="decimal" data-testid="input-ticket-lo" />
@@ -173,23 +235,6 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
             <label className="flex flex-col gap-0.5">
               <span className="text-bull">Target</span>
               <input className={field} value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" data-testid="input-ticket-target" />
-            </label>
-            <label className="flex flex-col gap-0.5">
-              <span className="text-muted-foreground">Risk $</span>
-              <input
-                className={field}
-                value={risk}
-                onChange={(e) => {
-                  setRisk(e.target.value);
-                  try {
-                    if (num(e.target.value)) localStorage.setItem(RISK_KEY, e.target.value);
-                  } catch {
-                    /* not kept */
-                  }
-                }}
-                inputMode="decimal"
-                data-testid="input-ticket-risk"
-              />
             </label>
           </div>
           {zone && (
@@ -223,54 +268,93 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
               </span>
             </div>
           )}
-          {p && (
-            <div className={`flex flex-col gap-1 ${preview.isFetching ? "opacity-60" : ""}`}>
-              {p.bits.length > 0 && (
-                <div className="flex flex-col gap-0.5 font-mono tabular-nums" data-testid="ticket-bits">
-                  {(() => {
-                    const most = Math.max(...p.bits.map((b) => b.size));
-                    return p.bits.map((b, i) => (
-                      <div key={i} className="flex items-center gap-2">
-                        <span className="w-20 text-right">{fmt(b.entry)}</span>
-                        <span className="h-1.5 rounded-sm bg-primary/60" style={{ width: `${Math.max(4, (b.size / most) * 96)}px` }} />
-                        <span className="text-muted-foreground">{fmt(b.size)}</span>
-                        <span className="ml-auto text-bear">{money(-b.loss)}</span>
-                      </div>
-                    ));
-                  })()}
+          {/* One line per venue: ticked, its own risk, what it loses and makes. */}
+          <div className="flex flex-col gap-1">
+            {(["hl", "ownit"] as const).map((v) => {
+              const p = pv[v];
+              return (
+                <div key={v} className={`flex flex-wrap items-center gap-2 ${can[v] ? "" : "opacity-50"}`} data-testid={`ticket-venue-${v}`}>
+                  <label className="flex w-28 items-center gap-1.5">
+                    <input type="checkbox" checked={on(v)} disabled={!can[v]} onChange={(e) => tick(v, e.target.checked)} className="accent-primary" data-testid={`check-ticket-${v}`} />
+                    <span className="font-medium">{VENUE_NAME[v]}</span>
+                  </label>
+                  <span className="flex items-center gap-1">
+                    <span className="text-muted-foreground">$</span>
+                    <input className={`${field} w-20`} value={risks[v]} onChange={(e) => setRiskOf(v, e.target.value)} inputMode="decimal" disabled={!can[v]} data-testid={`input-ticket-risk-${v}`} />
+                  </span>
+                  {!can[v] ? (
+                    <span className="text-muted-foreground">{why[v]}</span>
+                  ) : (
+                    p && (
+                      <span className={`flex gap-2 font-mono tabular-nums ${(v === "hl" ? hlQ : owQ).isFetching ? "opacity-60" : ""}`}>
+                        <span className="text-bear">{money(-p.loss)}</span>
+                        {p.gain != null && <span className="text-bull">{money(p.gain)}</span>}
+                      </span>
+                    )
+                  )}
+                  {v === "hl" && accounts.length > 1 && (
+                    <select value={account ?? ""} onChange={(e) => setAccount(e.target.value)} className="rounded border border-border bg-background px-1 py-0.5 text-[11px]" data-testid="select-ticket-account">
+                      {accounts.map((a) => (
+                        <option key={a.name}>{a.name}</option>
+                      ))}
+                    </select>
+                  )}
+                  {v === "ownit" && bridge && !bridge.submit && <span className="text-muted-foreground">form only</span>}
+                </div>
+              );
+            })}
+          </div>
+          {lead && lead.bits.length > 0 && (
+            <div className="flex flex-col gap-0.5 font-mono tabular-nums" data-testid="ticket-bits">
+              {shown.length > 1 && (
+                <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                  <span className="w-20" />
+                  <span className="w-24" />
+                  {shown.map((v) => (
+                    <span key={v} className="w-16 text-right">
+                      {VENUE_NAME[v]}
+                    </span>
+                  ))}
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-x-3 border-t border-border/50 pt-1 font-mono tabular-nums">
-                {p.avg != null && <span>avg {fmt(p.avg)}</span>}
-                <span className="text-bear">{money(-p.loss)}</span>
-                {p.gain != null && <span className="text-bull">{money(p.gain)}</span>}
+              {(() => {
+                const most = Math.max(...lead.bits.map((b) => b.size));
+                return lead.bits.map((b, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <span className="w-20 text-right">{fmt(b.entry)}</span>
+                    <span className="w-24">
+                      <span className="block h-1.5 rounded-sm bg-primary/60" style={{ width: `${Math.max(4, (b.size / most) * 96)}px` }} />
+                    </span>
+                    {shown.map((v) => (
+                      <span key={v} className="w-16 text-right text-muted-foreground">
+                        {pv[v]?.bits[i] ? fmt(pv[v]!.bits[i].size) : "—"}
+                      </span>
+                    ))}
+                  </div>
+                ));
+              })()}
+              <div className="flex flex-wrap items-center gap-x-3 border-t border-border/50 pt-1">
+                {lead.avg != null && <span>avg {fmt(lead.avg)}</span>}
                 {r != null && <b>{r.toFixed(1)}R</b>}
               </div>
-              {p.problems.length > 0 && <p className="text-bear">{p.problems.join("; ")}</p>}
             </div>
           )}
-          {preview.isError && <p className="text-bear">{String((preview.error as Error)?.message ?? "").replace(/^\d+:\s*/, "")}</p>}
+          {problems.length > 0 && <p className="text-bear">{problems.join("; ")}</p>}
+          {(hlQ.isError || owQ.isError) && <p className="text-bear">{String(((hlQ.error ?? owQ.error) as Error)?.message ?? "").replace(/^\d+:\s*/, "")}</p>}
           <div className="flex flex-wrap items-center gap-2">
-            {accounts.length > 1 && (
-              <select value={account ?? ""} onChange={(e) => setAccount(e.target.value)} className="rounded border border-border bg-background px-1 py-0.5 text-[11px]" data-testid="select-ticket-account">
-                {accounts.map((a) => (
-                  <option key={a.name}>{a.name}</option>
-                ))}
-              </select>
-            )}
-            {!accounts.length && !status.isLoading && <span className="text-muted-foreground">No Hyperliquid account can trade here.</span>}
             {armed ? (
               <>
-                <button type="button" disabled={send.isPending} onClick={() => send.mutate()} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-ticket-confirm">
-                  {send.isPending ? "Placing…" : `Confirm ${n} ${long ? "long" : "short"} ${n === 1 ? "limit" : "limits"} on ${coin} · ${money(-(p?.loss ?? 0))}`}
+                <button type="button" disabled={sending} onClick={() => void sendAll()} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-ticket-confirm">
+                  {sending ? "Placing…" : `Confirm ${n} ${long ? "long" : "short"} ${n === 1 ? "limit" : "limits"} on ${where}`}
                 </button>
                 <button type="button" onClick={() => setArmed(false)} className="text-muted-foreground hover:text-foreground">
                   Back
                 </button>
               </>
             ) : (
-              <button type="button" disabled={!ok || !accounts.length} onClick={() => setArmed(true)} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-40" data-testid="button-ticket-place">
+              <button type="button" disabled={!ready} onClick={() => setArmed(true)} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-40" data-testid="button-ticket-place">
                 Place {n === 1 ? "order" : `${n} orders`}
+                {going.length > 1 ? " on both" : ""}
               </button>
             )}
             <button
@@ -284,12 +368,15 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
               {alert.isSuccess ? `Alert set at ${fmt(edge ?? 0)}` : `Alert at ${edge != null ? fmt(edge) : "entry"}`}
             </button>
           </div>
-          {send.data && (
-            <p className={send.data.failed ? "text-bear" : "text-bull"} data-testid="ticket-sent">
-              {send.data.failed ? `${send.data.sent.length} of ${send.data.of} placed, then: ${send.data.failed}` : `${send.data.of} ${send.data.of === 1 ? "order" : "orders"} placed.`}
-            </p>
+          {results && (
+            <div className="flex flex-col gap-0.5" data-testid="ticket-sent">
+              {results.map((x) => (
+                <p key={x.venue} className={x.ok ? "text-bull" : "text-bear"}>
+                  {VENUE_NAME[x.venue]}: {x.text}
+                </p>
+              ))}
+            </div>
           )}
-          {send.isError && <p className="text-bear">{String((send.error as Error)?.message ?? "").replace(/^\d+:\s*/, "")}</p>}
           {alert.isError && <p className="text-bear">{String((alert.error as Error)?.message ?? "").replace(/^\d+:\s*/, "")}</p>}
         </>
       )}

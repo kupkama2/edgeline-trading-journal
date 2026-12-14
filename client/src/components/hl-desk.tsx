@@ -17,6 +17,7 @@ import { useTerminalLog } from "@/lib/terminal";
 import { useHlAct, useHlExits, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlExits, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
 import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
+import { HL_RISK_KEY, OWNIT_RISK_KEY, VENUE_TICK_KEY } from "@/lib/venues";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
@@ -35,8 +36,7 @@ function ofOpened(t: TradeWithTags, e: HlExits) {
   return { ...e, base, partials: e.partials.map(share), stops: (e.stops ?? []).map(share) };
 }
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
-const RISK_KEY = "edgeline.terminal.hl-risk.v1";
-const OWNIT_RISK_KEY = "edgeline.terminal.ownit-risk.v1";
+const RISK_KEY = HL_RISK_KEY;
 /** The trades he took off the chart (their ids); the rest are drawn faintly behind the one in focus. */
 const HIDDEN_KEY = "edgeline.terminal.hl-hidden-trades.v1";
 const readHidden = (): Set<number> => {
@@ -47,7 +47,7 @@ const readHidden = (): Set<number> => {
     return new Set();
   }
 };
-const TICK_KEY = "edgeline.terminal.ticket-venues.v1";
+const TICK_KEY = VENUE_TICK_KEY;
 const LOG_KEY = "edgeline.terminal.send-log.v1";
 /** One press of Send: the trade, and what each ticked venue answered. */
 interface SendLog {
