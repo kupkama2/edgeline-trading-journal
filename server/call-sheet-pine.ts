@@ -140,6 +140,19 @@ export function callForPine(call: Record<string, any>): Record<string, any> {
   return { ...call, items };
 }
 
+/**
+ * Scalp-only levels kept on ES, NQ and BTC. There the indicator shows the main coaches' levels only when boxed or
+ * traded ("only boxed" filters), and a scalp-only level is never boxed, so it was never drawn. It stays told apart:
+ * dashed grey, labelled "SCALP ONLY", and the indicator's own "Scalp-only levels" switch hides them all.
+ * Null when the filters are not found (the patch changed): the build says so rather than guessing.
+ */
+export function letScalpThrough(code: string): string | null {
+  const scalp = "array.get(aSty, q0) == 2 or ";
+  const gates = ["(not (esnqBox and isEsNq) or ", "(not sigBox or not (isEsNq or isBtc) or "];
+  if (!gates.every((g) => code.includes(g))) return null;
+  return gates.reduce((c, g) => c.split(g).join(g + scalp), code);
+}
+
 /** "calls up to 2026-12-14" from the generator's stamp: the newest call the build read. */
 export function callsUpTo(code: string): string | null {
   return /calls up to (\d{4}-\d{2}-\d{2})/.exec(code)?.[1] ?? null;
@@ -274,6 +287,10 @@ async function buildPine(now: number): Promise<PineBuild> {
       if (p.code === 0 && p.out) code = p.out;
       else throw new PineError(`The indicator's style patch (levels_patch) failed, so nothing was built: ${p.err.trim().slice(-200) || `exit ${p.code}`}`);
     } else notes.push("No levels_patch in Edgeline (meta/pinepatch): built without it.");
+
+    const withScalp = letScalpThrough(code);
+    if (withScalp) code = withScalp;
+    else notes.push("Scalp-only levels may be hidden on ES/NQ/BTC: the filter to change was not found.");
 
     const m = /(\d+) levels, (\d+) trades/.exec(stats);
     return {
