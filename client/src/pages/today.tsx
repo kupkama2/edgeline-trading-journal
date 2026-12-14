@@ -18,6 +18,7 @@ import { edgeScore } from "@shared/edge-score";
 import { fmtAmount, fmtMoney, fmtR, positionQty } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
 import { planTickers } from "@shared/plan-tickers";
+import { waitingSets } from "@shared/trade-sets";
 import { parsePlanRead, type PlanItem, type PlanRead } from "@shared/plan-read";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { PlanFocus } from "@/components/plan-chart";
@@ -340,15 +341,20 @@ export default function TodayPage() {
    * selection (an open chart follows it), Escape closes it, Enter opens the trade's page.
    */
   const [, navigate] = useLocation();
-  const waitingIds = useMemo(
+  // Limits placed together are one trade: one row, led by the limit nearest the price.
+  const waitingRows = useMemo(
     () =>
-      (trades ?? [])
-        .filter((t) => t.status === "pending")
-        .map((t) => ({ id: t.id, away: waitingStanding(t, marks?.[t.id]?.price).away }))
-        .sort((a, x) => (a.away ?? Infinity) - (x.away ?? Infinity))
-        .map((x) => x.id),
+      waitingSets(trades ?? [])
+        .map((set) => {
+          const near = set.trades
+            .map((t) => ({ t, away: waitingStanding(t, marks?.[t.id]?.price).away }))
+            .sort((a, x) => (a.away ?? Infinity) - (x.away ?? Infinity));
+          return { set, lead: near[0].t, away: near[0].away };
+        })
+        .sort((a, x) => (a.away ?? Infinity) - (x.away ?? Infinity)),
     [trades, marks],
   );
+  const waitingIds = useMemo(() => waitingRows.map((x) => x.lead.id), [waitingRows]);
   const rows = useMemo(() => (b ? [...b.open.map((t) => t.id), ...waitingIds, ...b.lastClosed.map((t) => t.id)] : []), [b, waitingIds]);
   const [picked, setPicked] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
@@ -467,17 +473,16 @@ export default function TodayPage() {
                 {b.waiting.unpriced > 0 && <span className="text-amber-500"> · {b.waiting.unpriced} with no stop</span>}
               </span>
             </div>
-            {waitingIds
-              .map((id) => (trades ?? []).find((x) => x.id === id)!)
-              .filter(Boolean)
-              .map((t) => ({ t, w: waitingStanding(t, marks?.[t.id]?.price, marks?.[t.id]), r: t.initialStop != null ? Math.abs(t.entryPrice - t.initialStop) * positionQty(t) * (t.pointValue ?? 1) : null }))
-              .map(({ t, w, r }) => (
+            {waitingRows
+              .map(({ set, lead: t, away }) => ({ t, n: set.trades.length, w: { ...waitingStanding({ ...t, entryPrice: set.entry }, marks?.[t.id]?.price, marks?.[t.id]), away }, r: set.risk }))
+              .map(({ t, n, w, r }) => (
                 <div key={t.id}>
                 <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={`block ${rowCls(t.id)}`} data-testid={`today-waiting-${t.id}`}>
                   <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
                     <span className="flex min-w-0 items-center gap-1.5 text-sm" title={`at ${t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}`}>
                       <Side d={t.direction} />
                       <span className="truncate font-semibold">{t.symbol}</span>
+                      {n > 1 && <span className="font-mono text-[11px] text-muted-foreground" title={`${n} limits placed as one trade`}>×{n}</span>}
                     </span>
                     <WaitingBar bar={w.bar} />
                     <span className="whitespace-nowrap text-right font-mono text-sm" title="to entry">

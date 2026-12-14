@@ -99,6 +99,7 @@ import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { maskIfQuote } from "@shared/redact";
 import { PlanHitPrompt } from "@/components/plan-hit";
 import { ManagementCard } from "@/components/management-card";
+import { TradeSetCard } from "@/components/trade-set";
 import { TradeGateCard } from "@/components/gate-card";
 
 /** A figure the page will let you correct without opening the editor. */
@@ -1621,6 +1622,9 @@ export function TradeBody({
           more. Once it is over: while it is on, the stop card above is the
           live view, and the verdict has no answer yet. */}
       {trade.status !== "open" && trade.status !== "pending" && <ManagementCard trade={trade} />}
+
+      {/* Orders placed as one trade: the ones it is made of, split off or joined. */}
+      {(trade.status === "open" || trade.status === "pending") && <TradeSetCard trade={trade} />}
 
       {/* The pre-trade gate: asked here too for a tracked position still
           without one, and shown as answered once it has it. */}

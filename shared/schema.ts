@@ -445,6 +445,12 @@ export const trades = pgTable("trades", {
    */
   pausedAt: text("paused_at"),
   /**
+   * Limits placed together as one trade (a ladder across a zone, sent in one click) share this. Waiting, they are
+   * listed as one; filled, the position they build is that one trade. A set whose trade closed before a limit
+   * filled gives that limit, and those still waiting, a set of their own: the next fill is a new trade.
+   */
+  setId: text("set_id"),
+  /**
    * The orders behind a trade the terminal sent — JSON, see
    * shared/terminal.ts. Only the terminal writes it, and only trades that
    * carry it are read back from the venue by it.

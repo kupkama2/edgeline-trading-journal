@@ -1093,6 +1093,7 @@ async function syncPending(s: DatabaseStorage, account: string, entries: HlPendi
 /** A waiting trade whose order filled: open from the fill, then followed like any tracked position. */
 async function fillPending(s: DatabaseStorage, w: TradeWithTags, o: Opening): Promise<TradeWithTags> {
   const stop = w.initialStop ?? null;
+  await splitIfDone(s, w);
   const opened =
     (await s.updateTrade(w.id, {
       status: "open",
@@ -1104,4 +1105,18 @@ async function fillPending(s: DatabaseStorage, w: TradeWithTags, o: Opening): Pr
       riskAmount: stop != null ? Math.abs(o.entryPrice - stop) * o.size : w.riskAmount,
     } as any)) ?? w;
   return adoptExisting(s, opened, o);
+}
+
+/**
+ * A limit of a set fills after the set's trade was already closed (stopped before this one filled): it starts a
+ * new trade. It, and the set's limits still waiting, become a set of their own.
+ */
+export async function splitIfDone(s: DatabaseStorage, w: { id: number; setId?: string | null }): Promise<string | null> {
+  const old = w.setId ?? null;
+  if (!old) return null;
+  const all = await s.listTrades();
+  if (!all.some((t) => t.id !== w.id && (t as any).setId === old && t.status === "closed")) return null;
+  const next = `${old.split("~")[0]}~${Date.now().toString(36)}`;
+  for (const t of all) if (t.id === w.id || ((t as any).setId === old && t.status === "pending")) await s.updateTrade(t.id, { setId: next } as any);
+  return next;
 }

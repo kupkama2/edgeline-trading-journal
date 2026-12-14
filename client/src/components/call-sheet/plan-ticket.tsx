@@ -4,7 +4,7 @@
  * ticked or not and at its own risk. Previewed at the venue's rounding before anything is sent;
  * nothing leaves without the second click. An alert at the near edge of his entry is one click too.
  */
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { sheetFeed, useHlSymbols } from "@/lib/terminal";
@@ -14,6 +14,10 @@ import { VENUE_NAME, readRisk, readTicks, saveRisk, saveTicks, type VenueId } fr
 import { ladder, LADDER_MAX_BITS, LADDER_MAX_RATIO } from "@shared/ladder";
 import type { PlanTrade } from "@shared/terminal-levels";
 import { fmtMoney } from "@shared/metrics";
+import { downColor, upColor } from "@/lib/chart-theme";
+import type { ChartLevel } from "./call-chart";
+
+const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 
 const SKEW_KEY = "edgeline.callSheet.ladderSkew";
 const FIRST_KEY = "edgeline.callSheet.ladderFirst";
@@ -225,6 +229,16 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
   const r = local?.avg != null && base?.target != null ? Math.abs(base.target - local.avg) / Math.abs(local.avg - base.stop) : null;
   const long = t?.side === "long";
   const where = going.map((v) => VENUE_NAME[v]).join(" + ");
+  // The orders as they would rest: each limit, the stop, the target and the average entry, drawn as the controls move.
+  const plotted = useMemo<ChartLevel[]>(() => {
+    if (!base || !local?.bits.length) return [];
+    const out: ChartLevel[] = local.bits.map((b, i) => ({ price: b.entry, title: local.bits.length > 1 ? `${i + 1}` : "entry", color: "#9ca3af", fade: 0.9 }));
+    if (local.bits.length > 1 && local.avg != null) out.push({ price: local.avg, title: "avg", color: "#e5e7eb", keep: true, strong: true });
+    if (local.bits.length === 1) out[0] = { ...out[0], keep: true, color: "#e5e7eb" };
+    out.push({ price: base.stop, title: "stop", color: downColor(), keep: true });
+    if (base.target != null) out.push({ price: base.target, title: "target", color: upColor(), keep: true });
+    return out;
+  }, [JSON.stringify(base), local]);
 
   if (!trades.length) return null;
   return (
@@ -436,6 +450,11 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
             </div>
           )}
           {alert.isError && <p className="text-bear">{String((alert.error as Error)?.message ?? "").replace(/^\d+:\s*/, "")}</p>}
+          {plotted.length > 0 && (
+            <Suspense fallback={<div style={{ height: 360 }} className="animate-pulse rounded-md bg-secondary/30" />}>
+              <TradeTerminalChart symbol={instrument} levels={plotted} height={360} testId="chart-plan-ticket" />
+            </Suspense>
+          )}
         </>
       )}
     </div>
