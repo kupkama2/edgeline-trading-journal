@@ -13,7 +13,8 @@
  * never races a stop being moved by hand.
  */
 import type { AccountSettings } from "@shared/schema";
-import { hlExitOrder, hlOrderAction, hlPrice, hlStatusWord } from "@shared/hl-orders";
+import { hlCancelAction, hlExitOrder, hlOrderAction, hlPrice, hlStatusWord } from "@shared/hl-orders";
+import { oneExitFor, type HlOpenOrder } from "@shared/hyperliquid";
 import type { DatabaseStorage } from "./storage";
 import { open } from "./secrets";
 import { hlExchange, hlMarket } from "./hl-trade";
@@ -33,6 +34,11 @@ export interface GuardPosition {
   /** The journal's stop for this trade (its current one), when the trade is tracked. */
   stop: number | null;
   tradeId: number | null;
+  /** The trade is a set (limits placed together): it keeps one stop and one target for the whole position. */
+  inSet?: boolean;
+  /** Its stops and targets on the book, for merging a set's. */
+  stops?: HlOpenOrder[];
+  targets?: HlOpenOrder[];
 }
 
 interface Bare {
@@ -58,6 +64,7 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
     const name = `${p.coin.replace(/^[^:]+:/, "")} ${p.long ? "long" : "short"}`;
     const was = bare.get(key);
     if (p.hasStop) {
+      if (p.inSet) for (const want of ["sl", "tp"] as const) await mergeExits(s, acct, p, want, mids[p.coin], now).catch((err) => console.error(`[stop-guard] merging ${name} ${want}: ${said(err)}`));
       if (was?.told) await tellOwner(userId, `✅ ${name}: stop back on (${acct.name}).`).catch(() => false);
       bare.delete(key);
       continue;
@@ -113,4 +120,40 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
   }
   // Positions gone: forgotten.
   for (const k of Array.from(bare.keys())) if (k.startsWith(prefix) && !live.has(k)) bare.delete(k);
+}
+
+const exchangeLogged = async (s: DatabaseStorage, acct: AccountSettings, key: string, tradeId: number | null, action: object, now: number) => {
+  const at = new Date(now).toISOString();
+  try {
+    const res: any = await hlExchange(key, action as any);
+    await s.logTerminal({ at, account: acct.name, action: "one-stop", tradeId, request: JSON.stringify(action), response: JSON.stringify(res ?? null).slice(0, 4000), ok: true });
+    const st: unknown[] = Array.isArray(res?.data?.statuses) ? res.data.statuses : [];
+    if (!st.length) throw new Error("the venue did not say whether it took it");
+    const bad = st.map(hlStatusWord).find((w) => !w.ok);
+    if (bad) throw new Error(`refused: ${bad.text}`);
+  } catch (err) {
+    await s.logTerminal({ at, account: acct.name, action: "one-stop", tradeId, request: JSON.stringify(action), response: said(err), ok: false }).catch(() => {});
+    throw err;
+  }
+};
+
+/**
+ * A set's fills each brought their own stop and target: each kind becomes one order for the whole position. The
+ * whole-position order goes on first and only then are the others cancelled, so the position is never bare.
+ * Quiet: nothing is sent to the owner, the prices are the same.
+ */
+async function mergeExits(s: DatabaseStorage, acct: AccountSettings, p: GuardPosition, want: "sl" | "tp", mid: number | undefined, now: number) {
+  const plan = oneExitFor((want === "sl" ? p.stops : p.targets) ?? [], p.long, want);
+  if (!plan || !acct.hlAgentKey) return;
+  const key = open(acct.hlAgentKey);
+  if (!key) return;
+  const m = await hlMarket(p.coin);
+  if (plan.keep == null) {
+    // One already through the price would close the position at once: those are left as they are.
+    if (mid == null || !Number.isFinite(mid)) return;
+    const through = want === "sl" ? (p.long ? plan.px >= mid : plan.px <= mid) : p.long ? plan.px <= mid : plan.px >= mid;
+    if (through) return;
+    await exchangeLogged(s, acct, key, p.tradeId, hlOrderAction([hlExitOrder(m.asset, p.long, plan.px, p.size, want)], "positionTpsl"), now);
+  }
+  if (plan.cancel.length) await exchangeLogged(s, acct, key, p.tradeId, hlCancelAction(plan.cancel.map((oid) => ({ asset: m.asset, oid }))), now);
 }

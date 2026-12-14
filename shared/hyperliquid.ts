@@ -888,3 +888,20 @@ export function hlPendingEntries(orders: HlOpenOrder[], held: Pick<HlPosition, "
 }
 /** What a pending trade is remembered by: the account and the venue's order id. */
 export const hlPendingKey = (account: string, oid: number): string => `hl-order:${account}:${oid}`;
+
+/**
+ * A set's position keeps one stop and one target (limits placed together are one trade). Each limit carries its
+ * own, so each fill leaves one more: they become one whole-position order. Its price: the whole-position order's
+ * when there is one (the one moved by hand), else the nearest to price (the tightest stop, the first target).
+ * Null when there is nothing to merge.
+ */
+export function oneExitFor(exits: HlOpenOrder[], long: boolean, want: "sl" | "tp"): { px: number; keep: number | null; cancel: number[] } | null {
+  const priced = exits.filter((o) => o.triggerPx != null && Number.isFinite(o.triggerPx));
+  if (priced.length < 2) return null;
+  const whole = priced.filter((o) => o.isPositionTpsl);
+  const kept = whole.length ? whole[whole.length - 1] : null;
+  const pxs = priced.map((o) => o.triggerPx!);
+  const high = want === "sl" ? long : !long;
+  const px = kept ? kept.triggerPx! : high ? Math.max(...pxs) : Math.min(...pxs);
+  return { px, keep: kept?.oid ?? null, cancel: priced.filter((o) => o.oid !== kept?.oid).map((o) => o.oid) };
+}
