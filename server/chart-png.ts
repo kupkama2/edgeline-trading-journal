@@ -165,7 +165,18 @@ export const fmtPx = (x: number) => x.toLocaleString("en-US", { maximumFractionD
  * Candles with the trade's lines, the latest bar at the right. `entryAt` (ms) marks where the trade began.
  * The price range takes in the candles and every line, so the stop and target are always on the picture.
  */
-export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: PngLine[]; entryAt?: number | null; width?: number; height?: number }): Buffer {
+/** A trade's box as the Terminal draws it: red from the entry to the stop, green to the target, from when it began. */
+export interface PngBox {
+  /** Ms: the bar it starts at. */
+  from: number;
+  entry: number;
+  stop: number | null;
+  target: number | null;
+  /** Fainter: an order still waiting for its fill. */
+  waiting?: boolean;
+}
+
+export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: PngLine[]; boxes?: PngBox[]; entryAt?: number | null; width?: number; height?: number }): Buffer {
   const W = p.width ?? 960;
   const H = p.height ?? 540;
   const bg = rgb("#0f1117");
@@ -209,6 +220,14 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
     const i = bars.findIndex((b) => b.t >= p.entryAt!);
     if (i >= 0) for (let yy = top; yy < bottom; yy += 6) c.rect(xOf(i), yy, xOf(i), yy + 2, dim);
   }
+  // The boxes behind the candles, from their bar to the right edge.
+  for (const box of p.boxes ?? []) {
+    const i = bars.findIndex((b) => b.t >= box.from);
+    const x0 = i >= 0 ? xOf(i) - slot / 2 : left;
+    const a = box.waiting ? 0.1 : 0.16;
+    if (box.stop != null) c.rect(x0, y(box.entry), right, y(box.stop), rgb("#ef4444"), a);
+    if (box.target != null) c.rect(x0, y(box.entry), right, y(box.target), rgb("#22c55e"), a);
+  }
   bars.forEach((b, i) => {
     const col = b.c >= b.o ? up : down;
     const x = xOf(i);
@@ -218,6 +237,8 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
 
   // The trade's lines across, their price on the scale and their name at the left end of the scale.
   const placed: number[] = [];
+  // The names over the lines: one too near another already drawn goes to its left.
+  const named: { y: number; x0: number }[] = [];
   for (const l of [...p.lines].sort((a, b) => b.price - a.price)) {
     const col = rgb(l.color);
     const yy = Math.round(y(l.price));
@@ -230,8 +251,11 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
     c.text(tag, right + 6, ty + 2, bg, 2);
     if (l.label) {
       const w = textWidth(l.label, 2);
-      c.rect(right - w - 10, yy - 18, right - 4, yy - 3, bg, 0.75);
-      c.text(l.label, right - w - 7, yy - 16, col, 2);
+      let x1 = right - 4;
+      for (const q of named) if (Math.abs(q.y - yy) < 16) x1 = Math.min(x1, q.x0 - 6);
+      c.rect(x1 - w - 6, yy - 18, x1, yy - 3, bg, 0.75);
+      c.text(l.label, x1 - w - 3, yy - 16, col, 2);
+      named.push({ y: yy, x0: x1 - w - 6 });
     }
   }
   return png(c);
