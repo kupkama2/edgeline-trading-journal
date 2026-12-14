@@ -133,10 +133,23 @@ describe("the coaches' drawings on the terminal's chart", () => {
 import { planSides } from "../shared/terminal-levels";
 describe("the levels a coach trades from", () => {
   it("reads the prices of each long and short line of his plan", () => {
-    expect(planSides(["Short at nVAH 7,195 (first resistance)", "Short at nwVAL 7,341-7,347", "Long only at the SFP of the lows 6,982.50-6,973.75", "wait for NY open"])).toEqual([
-      { side: "short", prices: [7195] },
-      { side: "short", prices: [7341, 7347] },
-      { side: "long", prices: [6982.5, 6973.75] },
+    expect(planSides(["Short at nVAH 7,195 (first resistance)", "Short at nwVAL 7,341-7,347", "Long only at the SFP of the lows 6,982.50-6,973.75", "wait for NY open"]).map((t) => [t.side, t.prices, t.stop, t.targets])).toEqual([
+      ["short", [7195], null, []],
+      ["short", [7341, 7347], null, []],
+      ["long", [6982.5, 6973.75], null, []],
+    ]);
+  });
+  it("reads a whole trade: the entry zone, the stop and the target, not the H4 in the stop's words", () => {
+    expect(planSides(["Short 40-42, stop H4 close above 43.50 → 36"]).map((t) => [t.side, t.prices, t.stop, t.targets])).toEqual([["short", [40, 42], 43.5, [36]]]);
+    expect(planSides(["Long 2.10, target 2.60, stop 1.95"]).map((t) => [t.prices, t.stop, t.targets])).toEqual([[[2.1], 1.95, [2.6]]]);
+  });
+  it("draws a plan's whole trade: the entry zone shaded, the stop and target as lines", () => {
+    const ltc: CallCtx = { ...ctx, calls: [{ id: "d", date: "2026-03-10", source: "grp-one", items: [{ instrument: "LTC", plan: ["Short 40-42, stop H4 close above 43.50 → 36"], levels: [] }] }] } as CallCtx;
+    const r = terminalLevels(ltc, "LTC", new Set(), 40, colorOf).levels;
+    expect(r.map((l) => [l.title, l.price, l.priceHigh, l.zone, l.trade])).toEqual([
+      ["▼ entry", 40, 42, true, "short"],
+      ["stop", 43.5, null, false, "short"],
+      ["target", 36, null, false, "short"],
     ]);
   });
   it("marks the levels his plan names with their side, and only those", () => {

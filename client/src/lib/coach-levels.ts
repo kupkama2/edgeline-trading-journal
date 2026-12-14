@@ -222,7 +222,16 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             const line = (price: unknown, title: string, color: string, dashed: boolean): ContextLevel[] =>
               typeof price === "number" && Number.isFinite(price) ? [{ price, priceHigh: null, title, color, fade: 1, dashed, dotted: false, zone: false, box: false, trade: true, src: only, about: about(title) }] : [];
             const wait = t.status === "planned";
-            return [...line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")), ...line(t.stop, "stop", "#ef4444", true), ...line(t.target, "target", "#22c55e", true)];
+            // What his plan already draws (its entry zone, stop and target) is not drawn again; an entry only inferred
+            // gives way to the one he wrote.
+            const fromPlan = read.levels.filter((l) => l.src === only && l.trade === t.side && /\b(entry|stop|target)$/.test(l.about?.label ?? ""));
+            const has = (price: unknown) => typeof price === "number" && fromPlan.some((l) => Math.abs(l.price - price) <= Math.abs(price) * 1e-4 || (l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)));
+            const planEntry = fromPlan.some((l) => /entry$/.test(l.about?.label ?? ""));
+            return [
+              ...(has(t.entry) || (planEntry && isInferred(t, "entry")) ? [] : line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry"))),
+              ...(has(t.stop) ? [] : line(t.stop, "stop", "#ef4444", true)),
+              ...(has(t.target) ? [] : line(t.target, "target", "#22c55e", true)),
+            ];
           });
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
     return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, toggle, only: showOnly };
