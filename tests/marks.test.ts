@@ -62,8 +62,8 @@ describe("where a long stands", () => {
     expect(s.pnl).toBeCloseTo(banked + open, 6);
     expect(s.pnl).toBeLessThan(0);
     expect(s.pnl).toBeCloseTo(-162.95, 1);
-    // R against the original risk: entry to stop on the opening size.
-    expect(s.currentR).toBeCloseTo((banked + open) / (0.131 * (75954.8 - 73019.9)), 6);
+    // 1R is everything that went on, each from its own price to the original stop.
+    expect(s.currentR).toBeCloseTo((banked + open) / (0.131 * (75954.8 - 73019.9) + 0.328 * (76020.9 - 73019.9)), 6);
     // The opening fill alone, against the mark, would have said +43: that number is gone.
     expect(standingOf({ ...t, fills: [] }, 76285.1).pnl).toBeCloseTo(0.131 * (76285.1 - 75954.8), 6);
     expect(standingOf(long, 129.99).crossedTarget).toBe(false);

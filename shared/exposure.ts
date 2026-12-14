@@ -22,7 +22,7 @@
  * single move, since whatever stops one side is paying the other.
  */
 import type { Trade, TradeFill } from "./schema";
-import { positionLedger } from "./fills";
+import { plannedRisk, positionLedger } from "./fills";
 import { currentStop } from "./stops";
 import { positionQty } from "./metrics";
 
@@ -99,14 +99,9 @@ export function riskOnTrade(t: Trade & { fills?: TradeFill[] }): number | null {
   return points > 0 ? points * perPoint : 0;
 }
 
-/** What the trade risked when it was opened — the denominator of its R. */
+/** What the trade was planned to risk — the denominator of its R (see `plannedRisk`). */
 export function initialRiskOnTrade(t: Trade & { fills?: TradeFill[] }): number | null {
-  if (t.initialStop == null) return null;
-  const led = positionLedger(t);
-  const perPoint = led.initialQty * (t.pointValue ?? 1);
-  const distance = Math.abs(t.entryPrice - t.initialStop);
-  if (!(distance > 0) || !(perPoint > 0)) return null;
-  return distance * perPoint;
+  return plannedRisk(t);
 }
 
 /**
