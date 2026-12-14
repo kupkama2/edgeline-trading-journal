@@ -326,6 +326,8 @@ export async function moveFor(userId: number, tradeId: number, change: LevelChan
   if (!t0 || !t0.account) throw httpError(404, "No such trade.");
   const kinds = (["stop", "target", "entry"] as const).filter((k) => change[k] != null);
   if (!kinds.length) throw httpError(400, "Nothing to move.");
+  // Which market and side, so the page can make the same change on Ownit.
+  const who = { coin: coinOf(t0), long: t0.direction === "long" };
   const logChanged = (kind: string, from: number | null, to: number) =>
     s
       .logTerminal({ at: new Date().toISOString(), account: t0.account!, action: "trade-changed", tradeId: t0.id, request: JSON.stringify({ coin: coinOf(t0), side: t0.direction, entry: t0.entryPrice, kind, from, to }), response: null, ok: true })
@@ -347,9 +349,9 @@ export async function moveFor(userId: number, tradeId: number, change: LevelChan
         }
       }
       if (failed.length) throw httpError(400, `Moved on ${others.length - failed.length + 1} of ${others.length + 1} limits. Not moved: ${failed.join("; ")}`);
-      return { ...r.out, set: others.length + 1 };
+      return { ...r.out, ...who, set: others.length + 1 };
     }
-    return r.out;
+    return { ...r.out, ...who };
   }
   if (t0.status !== "open") throw httpError(400, "That trade is not on.");
   if (change.entry != null) throw httpError(400, "A running trade's entry cannot be moved.");
@@ -360,7 +362,7 @@ export async function moveFor(userId: number, tradeId: number, change: LevelChan
     out[k] = r.price;
     Object.assign(out, { price: r.price, replaced: r.replaced, was: r.was });
   }
-  return out;
+  return { ...out, ...who };
 }
 
 export interface PlanIn {
