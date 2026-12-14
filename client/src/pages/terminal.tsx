@@ -113,13 +113,13 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
 ];
 
 /** How the indicators are drawn, kept in this browser per account. */
-type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean; vwapFrom: VwapFrom; candleStyle: CandleStyle };
+type IndicatorLook = { markSize: number; readHidden: ReadRow[]; readAlerts: boolean; labelAll: boolean; vwapFrom: VwapFrom; candleStyle: CandleStyle; rOnly: boolean };
 const readLook = (): IndicatorLook => {
   try {
     const v = JSON.parse(localStorage.getItem(LOOK_KEY()) ?? "{}");
-    return { markSize: markSizeOf(v), readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true, vwapFrom: vwapFromOf(v), candleStyle: candleStyleOf(v.candleStyle) };
+    return { markSize: markSizeOf(v), readHidden: Array.isArray(v.readHidden) ? v.readHidden.filter((r: unknown) => READ_ROWS.some(([k]) => k === r)) : [], readAlerts: v.readAlerts === true, labelAll: v.labelAll === true, vwapFrom: vwapFromOf(v), candleStyle: candleStyleOf(v.candleStyle), rOnly: v.rOnly === true };
   } catch {
-    return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false, vwapFrom: "day", candleStyle: "normal" };
+    return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false, vwapFrom: "day", candleStyle: "normal", rOnly: false };
   }
 };
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
@@ -1133,6 +1133,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                       <input type="checkbox" checked={look.labelAll} onChange={(e) => setLook({ labelAll: e.target.checked })} data-testid="check-label-all" />
                       Label every level at the right edge
                     </label>
+                    <label className="flex cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground" title="An open trade's tags show R, not dollars: managed on R and structure.">
+                      <input type="checkbox" checked={look.rOnly} onChange={(e) => setLook({ rOnly: e.target.checked })} data-testid="check-r-only" />
+                      Open trades in R, no dollars
+                    </label>
                     <LineStyles />
                     <div>
                       <div className="mb-1 font-medium">Market Read rows</div>
@@ -1299,7 +1303,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     candles={chartCandles}
                     levels={hlSymbol ? hlLines : levels}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
-                    onManage={hlSymbol ? (price, x, y) => void hlDesk.current?.manageAt(price, x, y) : null}
+                    onManage={hlSymbol ? (price, x, y, boxId) => void hlDesk.current?.manageAt(price, x, y, boxId) : null}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
                     height={full ? Math.max(320, viewH - 150) : (phone ? Math.max(300, viewH - 270) : 500) + 110 * flowPanes}
                     entryActions={entryActions}
@@ -1311,6 +1315,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     bandMarkSize={look.markSize}
                     overBand={track.band}
                     labelAll={look.labelAll}
+                    rOnly={look.rOnly}
                     squeeze={ind.squeeze}
                     volume={ind.vol}
                     structure={structure}

@@ -10,6 +10,8 @@ import { POS_BLUE, POS_GREY } from "@/lib/position-colours";
  * last. One in focus is drawn full; the others kept on the chart are dimmer.
  */
 export interface TradeBox {
+  /** The trade it draws, when it is one: a double click on its box picks it. */
+  id?: number;
   side: "long" | "short";
   entry: number;
   stop: number;
@@ -77,8 +79,34 @@ export class TradeBoxShade {
     this.redraw = null;
   }
   private lastPrice: () => number | null = () => null;
+  /** Managed on R and structure: every dollar figure on an open position is shown in R instead. */
+  private rOnly = false;
+  setROnly(on: boolean) {
+    if (on === this.rOnly) return;
+    this.rOnly = on;
+    this.redraw?.();
+  }
+  /** A dollar figure, or in R mode the same figure in R of the trade's planned risk on its opened size. */
+  private moneyOf(b: TradeBox, size: number) {
+    const risk0 = b.open?.initialStop != null && b.open.initialStop !== b.entry ? Math.abs(b.entry - b.open.initialStop) : Math.abs(b.entry - b.stop);
+    const base = b.open?.initial && b.open.initial > 0 ? b.open.initial : size;
+    const riskUsd = risk0 * base;
+    return (m: number) => {
+      if (!this.rOnly) return fmtMoney(m);
+      if (!(riskUsd > 0)) return "—";
+      const r = m / riskUsd;
+      return `${r >= 0 ? "+" : "−"}${Math.abs(r).toFixed(1)}R`;
+    };
+  }
   /** The pointer over the pane, in CSS pixels: a waiting box under it shows its prices, R and distances. */
   private hoverAt: { x: number; y: number } | null = null;
+  /** Where each waiting box was last drawn, in CSS pixels. */
+  private rects: { id?: number; x0: number; x1: number; top: number; bottom: number }[] = [];
+  /** The trade whose waiting box is under a point, if any. */
+  boxAt(x: number, y: number): number | null {
+    for (const r of this.rects) if (r.id != null && x >= r.x0 && x <= r.x1 && y >= r.top - 4 && y <= r.bottom + 4) return r.id;
+    return null;
+  }
   hover(at: { x: number; y: number } | null) {
     const same = at && this.hoverAt ? Math.abs(at.x - this.hoverAt.x) < 1 && Math.abs(at.y - this.hoverAt.y) < 1 : at === this.hoverAt;
     if (same) return;
@@ -159,7 +187,7 @@ export class TradeBoxShade {
       c.lineWidth = Math.max(1, Math.round(1.5 * hr));
       c.strokeStyle = `rgba(255,255,255,${0.9 * k})`;
       c.stroke();
-      const text = `${Math.round(p.pct)}%  ${fmtMoney(p.pnl)}`;
+      const text = `${Math.round(p.pct)}%  ${this.moneyOf(b, b.open?.size ?? 0)(p.pnl)}`;
       const pad = 6 * hr;
       const w = c.measureText(text).width + 2 * pad;
       const h = Math.round(18 * vr);
@@ -185,6 +213,7 @@ export class TradeBoxShade {
     const last = this.lastPrice();
     const risk = Math.abs(b.entry - b.stop);
     const pnlAt = (p: number) => (p - b.entry) * dir * size;
+    const fmtMoney = this.moneyOf(b, size);
     const h = Math.round(22 * vr);
     const pad = 8 * hr;
     const radius = 5 * hr;
@@ -277,9 +306,9 @@ export class TradeBoxShade {
     // R as planned: against the first stop, not the one it has been moved to.
     const risk0 = b.open?.initialStop != null && b.open.initialStop !== b.entry ? Math.abs(b.entry - b.open.initialStop) : risk;
     const r = pnl != null && risk0 > 0 ? `${(((last! - b.entry) * dir) / risk0).toFixed(1)}R` : null;
+    // The side and size are plain from the chart: the entry's tag is what it stands at, in dollars and R, or R alone.
     tag(ye, [
-      [`${b.side === "long" ? "LONG" : "SHORT"} ${size}`, dark],
-      [pnl == null ? "—" : r ? `${fmtMoney(pnl)}  ${r}` : fmtMoney(pnl), `rgba(${up ? UP : DOWN},${k})`],
+      [pnl == null ? "—" : this.rOnly ? (r ? (r.startsWith("-") ? `−${r.slice(1)}` : `+${r}`) : "—") : r ? `${fmtMoney(pnl)}  ${r}` : fmtMoney(pnl), `rgba(${up ? UP : DOWN},${k})`],
       // Banked by partials already taken, here or on the venue.
       ...(b.open?.booked != null ? ([[`✓ ${fmtMoney(b.open.booked)}`, dark]] as [string, string][]) : []),
     ]);
@@ -296,6 +325,7 @@ export class TradeBoxShade {
               const ts = this.chart?.timeScale();
               if (!s || !ts || !this.boxes.length) return;
               const last = this.lastBar();
+              this.rects = [];
               // The dim ones first, so the one in focus lies on top.
               for (const b of [...this.boxes].sort((x, y) => Number(!!y.dim) - Number(!!x.dim))) {
                 if (b.open) continue; // drawn on top, below
@@ -353,6 +383,7 @@ export class TradeBoxShade {
                 line(yE, LINE, 1);
                 // Just the box until the pointer is on it (or it is the one being set up): then the tool's labels.
                 const yAll = [yE, yS, ...(yT != null ? [yT] : [])];
+                this.rects.push({ id: b.id, x0: x0 / hr, x1: x1 / hr, top: Math.min(...yAll), bottom: Math.max(...yAll) });
                 const h = this.hoverAt;
                 const over = !!h && h.x * hr >= x0 && h.x * hr <= x1 && h.y >= Math.min(...yAll) - 4 && h.y <= Math.max(...yAll) + 4;
                 if (b.dim && !over) continue;
