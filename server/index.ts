@@ -157,4 +157,5 @@ app.use((req, res, next) => {
   });
   // The bars held before the last restart, back in memory for the first charts asked for.
   void (await import("./bar-persist")).startBarPersistence();
+  (await import("./telegram-bot")).startTelegramBot();
 })();
