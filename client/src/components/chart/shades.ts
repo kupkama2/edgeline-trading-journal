@@ -167,6 +167,9 @@ export interface Seg {
   dash: number[];
   /** New since the trader last looked: drawn with a glow until the mouse passes over it. */
   glow?: string | null;
+  /** Its name, small, just above the line at the right; the nearer levels (higher `rank`) win where names would touch. */
+  label?: string;
+  rank?: number;
 }
 /** A coach's trade entry: a small arrow at the bar it was opened in, with whose it is. */
 interface Mark {
@@ -268,7 +271,23 @@ export class ZoneShade {
               }
               context.globalAlpha = 1;
               context.setLineDash([]);
+              // The levels' names: small, above their lines, right-aligned; one that would touch a nearer one is left off.
               context.font = `${Math.round(10 * vr)}px sans-serif`;
+              context.textAlign = "right";
+              context.textBaseline = "bottom";
+              const taken: number[] = [];
+              for (const g of this.segs.filter((x) => x.label).sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0))) {
+                const yc = s.priceToCoordinate(g.price);
+                if (yc == null) continue;
+                const y = yc * vr - 2 * vr;
+                if (taken.some((t) => Math.abs(t - y) < 11 * vr)) continue;
+                taken.push(y);
+                context.fillStyle = g.color;
+                context.globalAlpha = 1;
+                context.fillText(g.label!, W - 6 * hr, y);
+              }
+              context.textAlign = "left";
+              context.textBaseline = "alphabetic";
               for (const m of this.marks) {
                 const yc = s.priceToCoordinate(m.price);
                 const xc = ts.timeToCoordinate(m.time);

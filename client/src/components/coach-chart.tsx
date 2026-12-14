@@ -19,6 +19,7 @@ import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKline
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 export { SHEET_FUTURES };
 const TFS = ["5m", "15m", "1h", "4h", "1d"] as const;
+const TRADES_ONLY_KEY = "edgeline.coachChart.tradesOnly";
 type Tf = (typeof TFS)[number];
 
 /**
@@ -189,9 +190,42 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
   const levels = useCoachLevels(charted, last, feed, coach);
   const [picked, setPicked] = useState<ContextLevel | null>(null);
   const setup = useChartSetup(charted, tf, feed);
+  // Only the levels he trades from (his longs and shorts, his boxes), or every level he marked.
+  const [tradesOnly, setTradesOnly] = useState(() => {
+    try {
+      return localStorage.getItem(TRADES_ONLY_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  // A handful of levels: each at full strength, each named.
+  const trading = useMemo(() => levels.levels.filter((l) => l.trade).map((l) => ({ ...l, fade: Math.max(l.fade, 0.8) })), [levels.levels]);
+  const shown = tradesOnly && trading.length ? trading : levels.levels;
+  const flip = () => {
+    const next = !tradesOnly;
+    setTradesOnly(next);
+    try {
+      localStorage.setItem(TRADES_ONLY_KEY, next ? "1" : "0");
+    } catch {
+      /* not kept */
+    }
+  };
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={`coach-chart-${sym}`}>
-      <TfBar tf={tf} setTf={setTf} />
+      <TfBar tf={tf} setTf={setTf}>
+        {trading.length > 0 && trading.length < levels.levels.length && (
+          <button
+            type="button"
+            onClick={flip}
+            aria-pressed={tradesOnly}
+            title={tradesOnly ? `Showing the ${trading.length} levels he trades from: click for all ${levels.levels.length}` : "Show only the levels he trades from"}
+            className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tradesOnly ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+            data-testid="button-trades-only"
+          >
+            {tradesOnly ? `Trades only · ${trading.length}` : `All levels · ${levels.levels.length}`}
+          </button>
+        )}
+      </TfBar>
       <div className="p-1.5">
         {candles.length === 0 ? (
           <p className="text-center text-[12px] text-muted-foreground" style={{ lineHeight: `${height}px` }}>
@@ -199,7 +233,7 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
           </p>
         ) : (
           <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
-            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={levels.levels} contextMarks={levels.marks} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} />
+            <Candles seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={shown} contextMarks={levels.marks} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} />
           </Suspense>
         )}
       </div>

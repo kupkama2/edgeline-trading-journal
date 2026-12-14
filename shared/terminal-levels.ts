@@ -34,6 +34,11 @@ export interface ContextLevel {
   zone: boolean;
   /** A box the coach drew: shaded stronger. */
   box: boolean;
+  /**
+   * A level he trades from, not one he only marks: named in a long or short line of his plan (with the side), or,
+   * when his plan names none, a box or a level he calls tradable.
+   */
+  trade?: "long" | "short" | true;
   src: string;
   /** What the level is, for the reader who clicks it: its full name, the coach's words on it, and when he gave it. */
   about?: {
@@ -72,6 +77,26 @@ export interface CoachContext {
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const isZone = (l: BoardLevel): boolean => isNum(l.priceHigh) && l.priceHigh !== l.price;
 const isBox = (l: BoardLevel): boolean => isZone(l) && (l.chartBox === true || /^box\b/i.test(String(l.label ?? "")));
+
+/**
+ * The prices a coach's plan trades from, by side: each line that says long or short (buy, sell) and the prices in
+ * it. "Short at nwVAL 7,341-7,347" gives short at 7341 and 7347.
+ */
+export function planSides(plan: unknown): { side: "long" | "short"; prices: number[] }[] {
+  const lines = (Array.isArray(plan) ? plan.map(String) : typeof plan === "string" ? plan.split(/\n|;|•/) : []).map((x) => x.trim()).filter(Boolean);
+  const out: { side: "long" | "short"; prices: number[] }[] = [];
+  for (const line of lines) {
+    const m = /\b(short|long|sell|buy)s?\b/i.exec(line);
+    if (!m) continue;
+    const prices = (line.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? []).map((x) => Number(x.replace(/,/g, ""))).filter((x) => Number.isFinite(x) && x > 0);
+    if (prices.length) out.push({ side: /short|sell/i.test(m[1]) ? "short" : "long", prices });
+  }
+  return out;
+}
+/** Whether a price is one the plan names: within a hundredth of a percent, so a rounded quote still counts. */
+const named = (price: number, prices: number[]) => prices.some((p) => Math.abs(p - price) <= Math.max(1e-9, Math.abs(price) * 1e-4));
+/** "Level 7,220.50" says nothing the price scale does not. */
+const bare = (label: string) => /^level\s*[\d.,\s-]*$/i.test(label.trim());
 
 /**
  * The Call Sheet's instruments a charted market answers to.
@@ -137,14 +162,22 @@ export function terminalLevels(ctx: CallCtx, inst: string | string[], off: Reado
   const shown = priced.filter((l) => !off.has(l.src));
   const single = new Set(shown.map((l) => l.src)).size === 1;
   const fades = levelFades(shown, last);
+  // Each coach's plan, read once: the prices he trades from, by side.
+  const sides = new Map(rows.map((r) => [r.src, planSides(r.it.plan)] as const));
   const levels = shown.map((l, i): ContextLevel => {
     const box = isBox(l);
     const scalp = l.horizon === "scalp";
     const row = rows.find((r) => r.src === l.src && r.levels.some((x) => x.price === l.price && x.label === l.label));
+    const plan = sides.get(l.src) ?? [];
+    const ends = isZone(l) ? [l.price as number, l.priceHigh as number] : [l.price as number];
+    const side = plan.find((p) => ends.some((x) => named(x, p.prices)))?.side;
+    const trade: ContextLevel["trade"] = side ?? (plan.length ? (l.chartBox === true ? true : undefined) : box || levelSort(l) === "box" || (typeof l.idea === "string" && l.idea.trim()) ? true : undefined);
+    const name = bare(shortLabel(l.label)) ? "" : shortLabel(l.label);
     return {
       price: l.price as number,
       priceHigh: isZone(l) ? (l.priceHigh as number) : null,
-      title: box ? "" : `${single ? "" : `${coachShort(ctx, l.src)} · `}${shortLabel(l.label)}`,
+      title: box ? "" : [single ? "" : coachShort(ctx, l.src), `${side === "short" ? "▼ " : side === "long" ? "▲ " : ""}${name}`.trim()].filter(Boolean).join(" · "),
+      ...(trade ? { trade } : {}),
       // One coach: the colour says what kind of level it is. Several: whose it is.
       color: box ? CHART_BOX_COLOR : single ? LEVEL_KIND_COLOR[levelSort(l)] : colorOf(l.src),
       // A drawn box stays visible however far it is: it is where he trades from.

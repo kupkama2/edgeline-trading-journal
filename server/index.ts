@@ -155,4 +155,6 @@ app.use((req, res, next) => {
   httpServer.listen({ port, host: "0.0.0.0" }, () => {
     log(`serving on port ${port}`);
   });
+  // The bars held before the last restart, back in memory for the first charts asked for.
+  void (await import("./bar-persist")).startBarPersistence();
 })();

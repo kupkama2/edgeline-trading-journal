@@ -129,3 +129,49 @@ describe("the coaches' drawings on the terminal's chart", () => {
     expect(terminalDrawings(c, "ES", new Set())).toEqual([]);
   });
 });
+
+import { planSides } from "../shared/terminal-levels";
+describe("the levels a coach trades from", () => {
+  it("reads the prices of each long and short line of his plan", () => {
+    expect(planSides(["Short at nVAH 7,195 (first resistance)", "Short at nwVAL 7,341-7,347", "Long only at the SFP of the lows 6,982.50-6,973.75", "wait for NY open"])).toEqual([
+      { side: "short", prices: [7195] },
+      { side: "short", prices: [7341, 7347] },
+      { side: "long", prices: [6982.5, 6973.75] },
+    ]);
+  });
+  it("marks the levels his plan names with their side, and only those", () => {
+    const es: CallCtx = {
+      ...ctx,
+      calls: [
+        {
+          id: "c",
+          date: "2026-03-10",
+          source: "grp-one",
+          items: [
+            {
+              instrument: "ES",
+              plan: ["Short at nVAH 7,195", "Long at the lows 6,982.50-6,973.75"],
+              levels: [
+                { label: "nVAH", price: 7195 },
+                { label: "SFP of the lows", price: 6973.75, priceHigh: 6982.5 },
+                { label: "Level 7,220.50", price: 7220.5 },
+                { label: "Key", price: 7053.75, tradable: true },
+              ],
+            },
+          ],
+        },
+      ],
+    } as CallCtx;
+    const r = terminalLevels(es, "ES", new Set(), 7100, colorOf).levels;
+    expect(r.map((l) => [l.title, l.trade ?? null])).toEqual([
+      ["▼ nVAH", "short"],
+      ["▲ SFP of the lows", "long"],
+      ["", null],
+      ["Key", null],
+    ]);
+  });
+  it("falls back to his boxes and tradable levels when his plan names no side", () => {
+    const r = terminalLevels(ctx, "BTC", new Set(["grp-two"]), 46500, colorOf).levels;
+    expect(r.map((l) => l.trade ?? null)).toEqual([true, null, null]);
+  });
+});

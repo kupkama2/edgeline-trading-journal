@@ -212,6 +212,54 @@ function run(key: string, s: Series, from: number, now: number, read: BarRead, a
   return p;
 }
 
+/** A series as saved across a restart: bars as [t, o, h, l, c, v?, tb?]. */
+export interface SavedSeries {
+  key: string;
+  interval: Interval;
+  syncedAt: number;
+  bars: number[][];
+}
+/** The series read most recently, their latest `per` bars each: what a restart reloads. */
+export function snapshotSeries(max = 30, per = 700): SavedSeries[] {
+  return Array.from(store.entries())
+    .filter(([, s]) => s.syncedAt > 0 && s.bars.length)
+    .sort((a, b) => b[1].usedAt - a[1].usedAt)
+    .slice(0, max)
+    .map(([key, s]) => ({
+      key,
+      interval: s.interval,
+      syncedAt: s.syncedAt,
+      bars: s.bars.slice(-per).map((k) => {
+        const row = [k.t, k.o, k.h, k.l, k.c];
+        if (k.v != null || k.tb != null) row.push(k.v ?? 0);
+        if (k.tb != null) row.push(k.tb);
+        return row;
+      }),
+    }));
+}
+/**
+ * Series saved before a restart, put back where none is held yet. Kept as synced when they were saved: a chart
+ * asked for soon after is drawn from them at once and the bars since are read behind it; an older one reads only
+ * the bars it is missing, never the whole window again.
+ */
+export function restoreSeries(list: SavedSeries[], now = Date.now()): number {
+  let n = 0;
+  for (const x of list) {
+    if (!x?.key || store.has(x.key) || !Array.isArray(x.bars) || !x.bars.length || !(x.interval in BAR_MS)) continue;
+    const bars: Candle[] = x.bars
+      .filter((r) => Array.isArray(r) && r.length >= 5 && r.every((v) => typeof v === "number" && Number.isFinite(v)))
+      .map((r) => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4], ...(r.length > 5 ? { v: r[5] } : {}), ...(r.length > 6 ? { tb: r[6] } : {}) }));
+    if (!bars.length) continue;
+    const s: Series = { interval: x.interval, bars: [], from: bars[0].t, syncedAt: Math.min(Number(x.syncedAt) || 0, now), usedAt: Math.min(Number(x.syncedAt) || 0, now), busy: null };
+    if (!s.syncedAt) continue;
+    store.set(x.key, s);
+    setBars(s, bars);
+    n++;
+  }
+  evict("");
+  return n;
+}
+
 /** For tests and ?refresh=1: every series let go. */
 export function forgetBars(): void {
   store.clear();

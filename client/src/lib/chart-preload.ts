@@ -79,6 +79,8 @@ export function useLiveTradeCharts(): void {
   useEffect(() => {
     if (!ids) return;
     const run = () => {
+      // A tab out of sight reads nothing ahead; the chart opened on return reads its own.
+      if (document.visibilityState !== "visible") return;
       for (const id of ids.split(",")) prefetchTradeCandles(Number(id), AGAIN_MS - 60_000);
     };
     // After the page's own first requests, not among them.

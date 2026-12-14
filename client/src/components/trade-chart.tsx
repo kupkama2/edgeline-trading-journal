@@ -1735,7 +1735,8 @@ export function Candles({
             // The line itself is drawn from where the level was posted (below); this keeps its label on the scale.
             lineVisible: false,
             axisLabelVisible: !l.box && (labelAllRef.current || l.fade >= 0.45),
-            title: i || (!labelAllRef.current && l.fade < 0.65) ? "" : l.title,
+            // The name is drawn small above the line (below); the scale keeps only the price.
+            title: "",
           }),
         );
       });
@@ -1795,7 +1796,9 @@ export function Candles({
       const coachLevel = !!l.src && !["atr", "daily", "read"].includes(l.src);
       const glow = coachLevel && seen.init && !seen.keys[levelKey(l)] ? l.color : null;
       if (glow) glowing.push({ key: levelKey(l), prices: l.priceHigh != null ? [l.price, l.priceHigh] : [l.price] });
-      (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow }));
+      // Named once, over the top of a zone; the faintest levels unnamed unless every level is asked to be.
+      const named = !l.box && !!l.title && (labelAll || l.fade >= 0.65);
+      (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow, ...(named && price === hi ? { label: l.title, rank: l.fade } : {}) }));
       if (l.zone && l.priceHigh != null) shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.22 : 0.1) * l.fade) });
     }
     const marks = (contextMarks ?? []).flatMap((m) => {
@@ -1806,7 +1809,7 @@ export function Candles({
     a.zones.set(shade, segs, marks);
     glowRef.current = glowing;
     // The last bar's time and range are all a tick can change here.
-  }, [context, contextMarks, epoch, candles.length, candles[candles.length - 1]?.h, candles[candles.length - 1]?.l, seen]);
+  }, [context, contextMarks, epoch, candles.length, candles[candles.length - 1]?.h, candles[candles.length - 1]?.l, seen, labelAll]);
   /* A glowing level loses its glow once the mouse passes within a few pixels of it. */
   useEffect(() => {
     const a = api.current;

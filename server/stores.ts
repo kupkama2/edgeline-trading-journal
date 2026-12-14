@@ -409,6 +409,8 @@ export const chartStateStore = {
  */
 export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date.now() };
 const bumpGen = (collection: string) => {
+  // The server's own saved bars are not the Call Sheet's: no page holds them.
+  if (collection === "bars") return;
   if (collection === "candles") callSheetGen.candles++;
   // The posts waiting to be read are not on the page: storing one leaves what the page holds current.
   else if (collection === "posts") callSheetGen.posts++;
