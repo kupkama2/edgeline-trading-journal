@@ -118,9 +118,9 @@ export function tradeLines(t: TradeWithTags, waiting: TradeWithTags[]): { lines:
   if (open) lines.push({ price: t.entryPrice, color: "#e5e7eb", label: "ENTRY" });
   else if (avg != null) lines.push({ price: avg, color: "#e5e7eb", label: "AVG" });
   limits.filter((w) => w.id !== t.id || !open).forEach((w, i) => lines.push({ price: w.entryPrice, color: "#9ca3af", label: limits.length > 1 && !open ? String(i + 1) : open ? "LIMIT" : "ENTRY", dashed: open || limits.length > 1 }));
-  if (stop != null) lines.push({ price: stop, color: "#ef4444", label: "STOP" });
-  if (t.initialTarget != null) lines.push({ price: t.initialTarget, color: "#10b981", label: "TARGET" });
-  parseExtraTargets(t.extraTargets).forEach((p, i) => lines.push({ price: p, color: "#10b981", label: `TP${i + 2}`, dashed: true }));
+  if (stop != null) lines.push({ price: stop, color: "#2962ff", label: "STOP" });
+  if (t.initialTarget != null) lines.push({ price: t.initialTarget, color: "#f5c542", label: "TARGET" });
+  parseExtraTargets(t.extraTargets).forEach((p, i) => lines.push({ price: p, color: "#f5c542", label: `TP${i + 2}`, dashed: true }));
   const from = Math.min(...[t, ...limits].map((x) => new Date(x.entryTime).getTime()).filter(Number.isFinite));
   const boxes: PngBox[] = [{ from, entry, stop, target: t.initialTarget ?? null, waiting: !open }];
   return { lines, boxes };

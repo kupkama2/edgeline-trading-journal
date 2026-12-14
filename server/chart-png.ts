@@ -182,7 +182,7 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
   const bg = rgb("#0f121a");
   const grid = rgb("#212531");
   const dim = rgb("#8b93a7");
-  // The owner's candles, as on Edgeline's charts and his TradingView: light grey up, blue down.
+  // Edgeline's chart palette: candles light grey up and blue down, the stop blue, the target gold.
   const up = rgb("#b2b5be");
   const down = rgb("#2962ff");
   const c = new Canvas(W, H, bg);
@@ -226,8 +226,8 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
     const i = bars.findIndex((b) => b.t >= box.from);
     const x0 = i >= 0 ? xOf(i) - slot / 2 : left;
     const a = box.waiting ? 0.1 : 0.16;
-    if (box.stop != null) c.rect(x0, y(box.entry), right, y(box.stop), rgb("#ef4444"), a);
-    if (box.target != null) c.rect(x0, y(box.entry), right, y(box.target), rgb("#10b981"), a);
+    if (box.stop != null) c.rect(x0, y(box.entry), right, y(box.stop), rgb("#2962ff"), a);
+    if (box.target != null) c.rect(x0, y(box.entry), right, y(box.target), rgb("#f5c542"), a);
   }
   bars.forEach((b, i) => {
     const col = b.c >= b.o ? up : down;
