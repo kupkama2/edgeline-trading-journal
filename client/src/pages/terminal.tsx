@@ -293,6 +293,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     saveTimeframes(v);
   };
   const [tfDraft, setTfDraft] = useState("");
+  // A letter typed on the chart lands here, as on TradingView.
+  const symbolInput = useRef<HTMLInputElement>(null);
   const fav = useFavourites();
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
   const [, routed] = useRoute("/terminal/:symbol");
@@ -943,6 +945,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           {/* ticker strip */}
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 overflow-hidden bg-card px-3 py-1.5" data-testid="bar-terminal-ticker">
             <Input
+              ref={symbolInput}
               list="terminal-symbols"
               value={symbol}
               onChange={(e) => setSymbol(e.target.value.toUpperCase().trim())}
@@ -1321,6 +1324,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               ) : (
                 <Suspense fallback={<div className="h-[500px] animate-pulse rounded-md bg-secondary/30" />}>
                   <Candles
+                    keys={{ timeframes: tfs.all, onTimeframe: setInterval_, onLetter: () => {
+                      symbolInput.current?.focus();
+                      symbolInput.current?.select();
+                    } }}
                     seriesKey={charted ?? symbol}
                     interval={interval}
                     candles={chartCandles}
