@@ -53,6 +53,7 @@ import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lin
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
+import { Measure } from "@/components/chart/measure";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
@@ -2355,6 +2356,7 @@ export function Candles({
   const body = (
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
+      <Measure api={api as any} host={hostRef} candles={candles} />
       <div
         ref={hostRef}
         style={{ height }}
