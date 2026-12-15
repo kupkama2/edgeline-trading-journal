@@ -171,12 +171,12 @@ export class HlHttpError extends Error {
   }
 }
 
-async function info(body: Record<string, unknown>, timeoutMs = 12_000, lane: Lane = "now"): Promise<unknown> {
+async function info(body: Record<string, unknown>, timeoutMs = 12_000, lane: Lane = "now", meter = "hl"): Promise<unknown> {
   const w = weightOf(body);
   for (let attempt = 0; ; attempt++) {
     await take(w, lane);
     try {
-      return await infoOnce(body, timeoutMs);
+      return await infoOnce(body, timeoutMs, meter);
     } catch (err) {
       if (!(err instanceof HlHttpError && err.status === 429)) throw err;
       standBackUntil = Math.max(standBackUntil, Date.now() + BACKOFF_MS);
@@ -187,11 +187,11 @@ async function info(body: Record<string, unknown>, timeoutMs = 12_000, lane: Lan
   }
 }
 
-async function infoOnce(body: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+async function infoOnce(body: Record<string, unknown>, timeoutMs: number, meter = "hl"): Promise<unknown> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = metered(`hl:${String(body.type)}`, await undiciFetch(`${BASE}/info`, {
+    const res = metered(`${meter}:${String(body.type)}`, await undiciFetch(`${BASE}/info`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify(body),
@@ -374,8 +374,15 @@ export async function hyperliquidFetchedAt(): Promise<string | null> {
 /* ------------------------------ a wallet ------------------------------ */
 
 /** The most recent fills of a wallet — the venue keeps the last two thousand. */
-export async function fetchUserFills(address: string): Promise<HlFill[]> {
-  return parseUserFills(await info({ type: "userFills", user: address }, 20_000));
+export async function fetchUserFills(address: string, opts: AskOpts = {}): Promise<HlFill[]> {
+  return parseUserFills(await info({ type: "userFills", user: address }, 20_000, opts.lane ?? "now", opts.meter));
+}
+
+/** Who is asking: the lane in the weight budget, and the name the [meter] line counts the bytes under. */
+export interface AskOpts {
+  lane?: Lane;
+  /** "trial" counts as "trial:userFills" rather than "hl:userFills". */
+  meter?: string;
 }
 
 /** The most the venue answers `userFillsByTime` with at once; a full page means there may be more. */
@@ -494,9 +501,9 @@ export async function fetchFrontendOpenOrders(address: string, dex?: string | nu
  * The wallet's order history, trigger orders included — for the venue's own
  * book when `dex` is not given, or for one builder-deployed book by name.
  */
-export async function fetchHistoricalOrders(address: string, dex?: string): Promise<HlOrder[]> {
+export async function fetchHistoricalOrders(address: string, dex?: string, opts: AskOpts = {}): Promise<HlOrder[]> {
   return parseHistoricalOrders(
-    await info(dex ? { type: "historicalOrders", user: address, dex } : { type: "historicalOrders", user: address }, 20_000),
+    await info(dex ? { type: "historicalOrders", user: address, dex } : { type: "historicalOrders", user: address }, 20_000, opts.lane ?? "now", opts.meter),
   );
 }
 

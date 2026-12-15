@@ -26,6 +26,7 @@ import { registerAccountRoutes } from "./account-routes";
 import { registerReviewRoutes } from "./review-routes";
 import { registerNoteRoutes } from "./note-routes";
 import { callLLM } from "./llm";
+import { registerTrialRoutes } from "./trial";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -41,6 +42,8 @@ export async function registerRoutes(
   // The relay's socket: a trader's own machine asking Binance for the server (server/relay.ts).
   attachRelay(httpServer);
 
+  // A trial guest's import, where it stands (server/trial.ts).
+  registerTrialRoutes(app);
   // The relative-strength screener (server/screener-routes.ts).
   registerScreenerRoutes(app);
   // The owner's portfolio: vaults, Hyperliquid accounts, wallets (server/portfolio.ts).

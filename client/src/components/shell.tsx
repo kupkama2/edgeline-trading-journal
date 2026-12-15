@@ -1,4 +1,5 @@
 import { forgetKeptQueries } from "@/lib/kept-queries";
+import { GuestBanner } from "@/components/trial";
 import { hexToHsl } from "@/lib/chart-theme";
 import { EdgeScoreChip } from "@/components/edge-score";
 import { useEffect, useState, createContext, useContext } from "react";
@@ -467,6 +468,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         }
       >
         {session.data?.demo && <DemoBanner />}
+        {session.data?.guest && <GuestBanner wallet={session.data.guest.wallet} until={session.data.guest.until} />}
         <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>
         {(session.data?.chat ?? session.data?.admin) && <ChatDock />}
         <XpToaster />
@@ -538,6 +540,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </header>
 
       {session.data?.demo && <DemoBanner />}
+      {session.data?.guest && <GuestBanner wallet={session.data.guest.wallet} until={session.data.guest.until} />}
       <main className="mx-auto max-w-6xl px-4 py-6 max-sm:pb-24 sm:px-6 sm:py-8">
         {/* A page that throws stops here: the header and the tabs stay, and another page is a fresh start. */}
         <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>

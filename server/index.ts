@@ -109,6 +109,8 @@ app.use((req, res, next) => {
   startScreenerClock();
   // A line every ten minutes: what was fetched from outside, by kind, and the memory held (server/meter.ts).
   (await import("./meter")).startMeterLog();
+  // Trial journals nobody signed up to keep, deleted when their days are up (server/trial.ts).
+  (await import("./trial")).startTrialSweep();
 
   app.use((err: any, req: Request, res: Response, next: NextFunction) => {
     const status = err.status || err.statusCode || 500;
