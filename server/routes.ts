@@ -2,6 +2,7 @@ import type { Express } from "express";
 import type { Server } from "node:http";
 import { registerTerminalRoutes } from "./terminal";
 import { registerTerminalFlowRoutes } from "./terminal-flow";
+import { registerCoinalyzeRoutes } from "./coinalyze";
 import { registerTerminalHlRoutes } from "./terminal-hl";
 import { registerAlertRoutes } from "./telegram";
 import { registerRuleRoutes } from "./terminal-rules";
@@ -36,6 +37,8 @@ export async function registerRoutes(
   registerTerminalRoutes(app, { llm: (prompt) => callLLM(prompt) });
   // Open interest, funding and the liquidation map under the Terminal's chart (behind the same allowlist).
   registerTerminalFlowRoutes(app);
+  // Positioning summed across exchanges, from Coinalyze (owner only; off without COINALYZE_API_KEY).
+  registerCoinalyzeRoutes(app);
   registerTerminalHlRoutes(app);
   registerAlertRoutes(app);
   registerRuleRoutes(app);

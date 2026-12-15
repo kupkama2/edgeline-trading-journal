@@ -11,8 +11,8 @@ import type { ChartEdit, ChartLevel, ChartMark, ChartPosition } from "@/componen
 import type { Level, LevelField } from "@/components/chart-levels";
 import { Plan } from "@/components/call-sheet/bits";
 import { useCoachLevels, type CoachLevels } from "@/lib/coach-levels";
-import { readChartLook, readIndicators } from "@/lib/chart-setup";
-import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
+import { POS_PANES, readChartLook, readIndicators } from "@/lib/chart-setup";
+import { useLiveLiquidations, usePositioning, useTerminalFlow } from "@/lib/terminal-flow";
 import { h4Structure } from "@shared/indicators";
 import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 
@@ -56,9 +56,13 @@ function useChartSetup(charted: string | null, tf: Tf, feed: Feed) {
   const flowQ = useTerminalFlow(flowOn ? charted : null, tf, feed);
   const liqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
   const flow = useMemo(() => (flowOn ? { data: flowQ.data ?? null, liqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null), [flowOn, flowQ.data, liqs, ind, feed]);
+  const posWanted = POS_PANES.some((k) => ind[k]) && feed !== "sheet";
+  const posQ = usePositioning(posWanted ? charted : null, tf, feed, posWanted);
+  const positioning = useMemo(() => (posWanted && posQ.data?.on !== false ? { data: posQ.data ?? null, panes: { acvd: ind.acvd, tdelta: ind.tdelta, lsr: ind.lsr, netpos: ind.netpos } } : null), [posWanted, posQ.data, ind]);
+  const posPanes = positioning ? POS_PANES.filter((k) => positioning.panes[k]).length : 0;
   return {
-    tall: 110 * ((flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0)),
-    props: { band: ind.band, bandMarkSize: look.markSize, labelAll: look.labelAll, squeeze: ind.squeeze, volume: ind.vol, structure, profile: ind.vp, vwap: ind.vwap, vwapFrom: look.vwapFrom, flow },
+    tall: 110 * ((flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0) + posPanes),
+    props: { band: ind.band, bandMarkSize: look.markSize, labelAll: look.labelAll, squeeze: ind.squeeze, volume: ind.vol, structure, profile: ind.vp, vwap: ind.vwap, vwapFrom: look.vwapFrom, flow, positioning },
   };
 }
 

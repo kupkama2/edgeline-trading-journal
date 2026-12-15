@@ -84,7 +84,7 @@ import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { parseLooseNumber } from "@shared/loose-number";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { tradeEvents } from "@shared/chart-events";
-import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
+import { useLiveLiquidations, usePositioning, useTerminalFlow } from "@/lib/terminal-flow";
 import { dailyAtrLevels, dailyLevels, h4Structure, type VwapFrom } from "@shared/indicators";
 import { MarketRead, MarketScan, readLine, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -94,7 +94,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 import { extraPanes, readLayout, saveLayout, type LayoutState } from "@/lib/chart-layout";
 import { LayoutSwitch } from "@/components/terminal/layout-switch";
 import { ChartPane } from "@/components/terminal/chart-pane";
-import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, SETUP_VERSION, markSizeOf, readIndicators, vwapFromOf, type Indicators } from "@/lib/chart-setup";
+import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, POS_PANES, SETUP_VERSION, markSizeOf, readIndicators, vwapFromOf, type Indicators } from "@/lib/chart-setup";
 
 /** The height of a pane's market and timeframe bar, taken from its chart so the row lines up with the main chart. */
 const PANE_BAR = 28;
@@ -118,6 +118,10 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
   ["cvd", "CVD", "In a pane under the chart: cumulative volume delta (Binance only) with liquidations as they happen"],
   ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
   ["liqest", "Liquidation estimate", "Where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
+  ["acvd", "Agg CVD", "In a pane under the chart: taker buys minus sells in dollars, summed across Binance, Bybit and OKX (Coinalyze)"],
+  ["tdelta", "Taker delta", "In a pane under the chart: each bar's taker buys minus sells across Binance, Bybit and OKX (Coinalyze)"],
+  ["lsr", "Long/short ratio", "In a pane under the chart: the exchanges' account long/short ratios, weighted by their open interest (Coinalyze)"],
+  ["netpos", "Net longs/shorts", "In a pane under the chart: each bar's OI change counted to longs or shorts by the aggressive side, summed (Coinalyze)"],
 ];
 
 /** How the indicators are drawn, kept in this browser per account. */
@@ -493,7 +497,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   // The liquidation map is a switch in the screener's settings, off by default: while it is off it is neither offered nor drawn.
   const liqMapOn = useScreenerSettings().data?.liqMap === true;
-  const shownIndicators = useMemo(() => INDICATORS.filter(([k]) => k !== "liqmap" || liqMapOn), [liqMapOn]);
+  // Coinalyze's free API is for personal use: its panes are offered to the owner only.
+  const isOwner = useQuery<SessionResponse>({ queryKey: ["/api/session"] }).data?.user?.isOwner === true;
+  const shownIndicators = useMemo(() => INDICATORS.filter(([k]) => (k !== "liqmap" || liqMapOn) && (isOwner || !(POS_PANES as readonly string[]).includes(k))), [liqMapOn, isOwner]);
   // Market flow: OI, funding and the liquidation map from the server; Binance's liquidations live from its stream.
   const flowOn = (ind.oi || ind.cvd || (ind.liqmap && liqMapOn) || ind.liqest) && feed !== "sheet";
   const flowQ = useTerminalFlow(flowOn ? charted : null, baseTf, feed);
@@ -502,7 +508,15 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     () => (flowOn ? { data: flowQ.data ?? null, liqs: liveLiqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap && liqMapOn, est: ind.liqest } : null),
     [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, ind.liqest, feed, liqMapOn],
   );
-  const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0);
+  // Positioning across exchanges (Coinalyze): asked only while a pane is on; a server without the key draws none.
+  const posWanted = isOwner && POS_PANES.some((k) => ind[k]) && feed !== "sheet";
+  const posQ = usePositioning(posWanted ? charted : null, interval, feed, posWanted);
+  const positioning = useMemo(() => {
+    if (!posWanted || posQ.data?.on === false) return null;
+    return { data: posQ.data ?? null, panes: { acvd: ind.acvd, tdelta: ind.tdelta, lsr: ind.lsr, netpos: ind.netpos } };
+  }, [posWanted, posQ.data, ind.acvd, ind.tdelta, ind.lsr, ind.netpos]);
+  const posPanes = positioning ? POS_PANES.filter((k) => positioning.panes[k]).length : 0;
+  const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0) + posPanes;
   // One row of charts, or two (stacked, or the grid of four): a row is half the height then.
   const rowH = twoRows ? (full ? Math.max(200, (viewH - 190) / 2) : 340) : full ? Math.max(320, viewH - 150) : phone ? Math.max(300, viewH - 270) : 500;
   const mainH = rowH + 110 * flowPanes;
@@ -1398,6 +1412,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     rulesCoin={hlSymbol || undefined}
                     snapRef={snapRef}
                     flow={flow}
+                    positioning={positioning}
                     link={panesShown ? "terminal" : undefined}
                   />
                 </Suspense>
