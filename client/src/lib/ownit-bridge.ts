@@ -27,13 +27,36 @@ export interface OwnitBridge {
   /** 0.18 or later: it can move an Ownit stop or target. */
   exits: boolean;
 }
+/** What the add-on on this page said it can do, for code outside a component. */
+const can = { exits: false, reduce: false, entry: false };
 /** Whether an add-on that moves Ownit's exits has said hello on this page (for code outside a component). */
-let bridgeExits = false;
-export const ownitMovesExits = () => bridgeExits;
+export const ownitMovesExits = () => can.exits;
+/** 0.19 or later: it can take a share of an Ownit position off (at a price, or now). */
+export const ownitReduces = () => can.reduce;
+/** 0.19 or later: it can move a waiting Ownit entry (cancel and place again). */
+export const ownitMovesEntry = () => can.entry;
+
+/**
+ * The add-on was reloaded or updated while this page stayed open: its script here has lost its link and nothing
+ * sent to Ownit from this page arrives until the page is reloaded. The add-on (0.19) says so once.
+ */
+let lost = false;
+const lostHeard = new Set<() => void>();
+export const ownitLinkLost = () => lost;
+export function onOwnitLinkLost(fn: () => void): () => void {
+  lostHeard.add(fn);
+  return () => void lostHeard.delete(fn);
+}
 // Listened for on every page, not only where the ticket is: a stop is moved from many places.
 if (typeof window !== "undefined") {
   window.addEventListener("message", (ev) => {
-    if (ev.source === window && ev.origin === location.origin && ev.data?.source === "trade-ticket" && ev.data.type === "ready") bridgeExits = ev.data.exits === true;
+    if (!(ev.source === window && ev.origin === location.origin && ev.data?.source === "trade-ticket")) return;
+    if (ev.data.type === "ready") Object.assign(can, { exits: ev.data.exits === true, reduce: ev.data.reduce === true, entry: ev.data.entry === true });
+    else if (ev.data.type === "gone" && !lost) {
+      lost = true;
+      Object.assign(can, { exits: false, reduce: false, entry: false });
+      lostHeard.forEach((fn) => fn());
+    }
   });
   window.postMessage({ source: "edgeline", type: "hello" }, location.origin);
 }
@@ -47,6 +70,7 @@ export function useOwnitBridge(): OwnitBridge | null {
       setReady({ version: String(ev.data.version ?? ""), submit: ev.data.submit !== false, exits: ev.data.exits === true });
     };
     window.addEventListener("message", on);
+    const off = onOwnitLinkLost(() => setReady(null));
     // The add-on says hello when it loads; asked again here in case it did so before this page listened, and when the tab is looked at again (its setting may have changed).
     const ask = () => window.postMessage({ source: "edgeline", type: "hello" }, location.origin);
     ask();
@@ -54,6 +78,7 @@ export function useOwnitBridge(): OwnitBridge | null {
     return () => {
       window.removeEventListener("message", on);
       window.removeEventListener("focus", ask);
+      off();
     };
   }, []);
   return ready;
@@ -127,3 +152,36 @@ export function sendOwnitExits(exits: { symbol: string; isLong: boolean; sl?: st
     window.postMessage({ source: "edgeline", type: "ownit-exits", id, exits }, location.origin);
   });
 }
+
+/** One question to the add-on and its one answer. */
+function askAddOn(type: string, answer: string, body: Record<string, unknown>, timeoutMs: number): Promise<OwnitResult & { none?: boolean }> {
+  const id = `${Date.now()}-${++seq}`;
+  return new Promise((resolve) => {
+    const done = (r: OwnitResult) => {
+      window.removeEventListener("message", on);
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const on = (ev: MessageEvent) => {
+      if (ev.source !== window || ev.origin !== location.origin || ev.data?.source !== "trade-ticket" || ev.data.type !== answer || ev.data.id !== id) return;
+      done(ev.data.result ?? { ok: false, text: "The add-on answered nothing." });
+    };
+    const timer = setTimeout(() => done({ ok: false, text: "The add-on did not answer in time. Look at Ownit before trying again." }), timeoutMs);
+    window.addEventListener("message", on);
+    window.postMessage({ source: "edgeline", type, id, ...body }, location.origin);
+  });
+}
+
+/**
+ * Take a share of an open Ownit position off (add-on 0.19): a reduce-only limit at `price`, or with no price a
+ * reduce-only market order now. The share is of the position as Ownit shows it. `none`: no such position there.
+ */
+export const sendOwnitReduce = (reduce: { symbol: string; isLong: boolean; pct: number; price?: string | null }, timeoutMs = 60_000) =>
+  askAddOn("ownit-reduce", "ownit-reduce-result", { reduce }, timeoutMs);
+
+/**
+ * Move a waiting Ownit limit from one entry price to another (add-on 0.19). Ownit cannot edit a limit's price, so
+ * the add-on cancels it and places it again with the same size, stop and target. `none`: no such limit there.
+ */
+export const sendOwnitEntry = (move: { symbol: string; isLong: boolean; from: string; to: string }, timeoutMs = 90_000) =>
+  askAddOn("ownit-entry", "ownit-entry-result", { move }, timeoutMs);

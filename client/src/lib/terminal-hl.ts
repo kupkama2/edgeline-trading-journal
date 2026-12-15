@@ -2,7 +2,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { toast } from "@/hooks/use-toast";
-import { ownitMovesExits, sendOwnitExits } from "./ownit-bridge";
+import { onOwnitLinkLost, ownitMovesEntry, ownitMovesExits, ownitReduces, sendOwnitEntry, sendOwnitExits, sendOwnitReduce, type OwnitResult } from "./ownit-bridge";
 
 export interface HlStatus {
   maxRisk: number;
@@ -55,19 +55,32 @@ export const useHlExits = (account: string | null, coin: string, on: boolean) =>
     enabled: on && !!account,
     refetchInterval: 15_000,
   });
+/** What Ownit did with a change made here. Nothing is said when Ownit has no such trade. */
+const said = (r: OwnitResult & { none?: boolean }) => {
+  if (r.none) return;
+  toast({ title: r.ok ? "Ownit" : "Ownit: not done", description: r.text, variant: r.ok ? undefined : "destructive" });
+};
+type OnVenue = { coin?: string; long?: boolean; wasEntry?: number | null } | undefined;
 /**
- * A stop or target moved on Hyperliquid moves on Ownit too, when the add-on that can do it (0.18) is on the page:
- * every Ownit order of that market and side. What happened there is said in a toast.
+ * A change made on Hyperliquid is made on Ownit too, when the add-on that can do it is on the page: a stop or
+ * target (0.18) on every Ownit order of that market and side, a waiting entry (0.19) by cancel and place again.
+ * The entry goes first, one at a time: both work the same Ownit page. What happened there is said in a toast.
  */
-function mirrorOnOwnit(out: { coin?: string; long?: boolean } | undefined, levels: Partial<Record<"entry" | "stop" | "target", number>>) {
-  if (!ownitMovesExits() || !out?.coin || typeof out.long !== "boolean") return;
-  if (levels.stop == null && levels.target == null) return;
+export async function mirrorOnOwnit(out: OnVenue, levels: Partial<Record<"entry" | "stop" | "target", number>>) {
+  if (!out?.coin || typeof out.long !== "boolean") return;
+  if (levels.entry != null && out.wasEntry != null && ownitMovesEntry()) said(await sendOwnitEntry({ symbol: out.coin, isLong: out.long, from: String(out.wasEntry), to: String(levels.entry) }));
+  if (!ownitMovesExits() || (levels.stop == null && levels.target == null)) return;
   const sl = levels.stop != null ? String(levels.stop) : null;
   const tp = levels.target != null ? String(levels.target) : null;
-  void sendOwnitExits({ symbol: out.coin, isLong: out.long, sl, tp }).then((r) =>
-    toast({ title: r.ok ? "Ownit" : "Ownit: not all moved", description: r.text, variant: r.ok ? undefined : "destructive" }),
-  );
+  said(await sendOwnitExits({ symbol: out.coin, isLong: out.long, sl, tp }));
 }
+/** A share closed now, or a new partial take-profit, taken off the Ownit position too (0.19). */
+export async function reduceOnOwnit(out: OnVenue, pct: number, price: number | null) {
+  if (!ownitReduces() || !out?.coin || typeof out.long !== "boolean") return;
+  said(await sendOwnitReduce({ symbol: out.coin, isLong: out.long, pct, price: price != null ? String(price) : null }));
+}
+// Until the page is reloaded nothing reaches Ownit, and a change made here would be made on Hyperliquid alone.
+onOwnitLinkLost(() => toast({ title: "Ownit add-on reloaded", description: "Reload this page to reach Ownit again.", variant: "destructive", duration: 60_000 }));
 const post = async (path: string, body: unknown) => (await apiRequest("POST", `/api/terminal/hl/${path}`, body)).json();
 
 /** What the plan would send, at the venue's rounding. Asked again whenever a number changes; sends nothing. */
@@ -102,7 +115,10 @@ export const useHlAct = () =>
     },
     onSuccess: (out: any, v) => {
       after();
-      if (v.act === "move") mirrorOnOwnit(out, "levels" in v ? v.levels : { [v.kind]: v.price });
+      if (v.act === "move") void mirrorOnOwnit(out, "levels" in v ? v.levels : { [v.kind]: v.price });
+      else if (v.act === "close") void reduceOnOwnit(out, v.pct, null);
+      // A new partial only: one changed here (with its id) has no twin that could be found on Ownit.
+      else if (v.act === "tp" && v.oid == null) void reduceOnOwnit(out, v.pct, out?.price ?? v.price);
     },
     // A refused move can still have changed the trade (left paused): read it again either way.
     onError: after,

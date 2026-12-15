@@ -351,7 +351,8 @@ export async function moveFor(userId: number, tradeId: number, change: LevelChan
       if (failed.length) throw httpError(400, `Moved on ${others.length - failed.length + 1} of ${others.length + 1} limits. Not moved: ${failed.join("; ")}`);
       return { ...r.out, ...who, set: others.length + 1 };
     }
-    return { ...r.out, ...who };
+    // The entry it had, so the page can find the same limit on Ownit.
+    return { ...r.out, ...who, ...(change.entry != null ? { wasEntry: r.was.entry } : {}) };
   }
   if (t0.status !== "open") throw httpError(400, "That trade is not on.");
   if (change.entry != null) throw httpError(400, "A running trade's entry cannot be moved.");
@@ -451,7 +452,8 @@ export async function closeFor(userId: number, tradeId: number, pct: number, rea
     if (!/filled/.test(w.text)) throw httpError(400, `Hyperliquid did not fill it: ${w.text}.`);
     const px = Number(w.text.replace(/^filled at /, ""));
     await logChange(v.s, v.t, v.m.coin, `closed ${pct >= 100 ? 100 : Math.round(pct)}%`, null, Number.isFinite(px) ? px : v.mid);
-    return { size: sz, price: Number.isFinite(px) ? px : null };
+    // Which market and side, so the page can take the same share off on Ownit.
+    return { size: sz, price: Number.isFinite(px) ? px : null, coin: coinOf(v.t), long: v.long };
     });
   if (readBack) await readBackFor(userId);
   return out;
@@ -847,7 +849,7 @@ export function registerTerminalHlRoutes(app: Express): void {
         const res2 = await logged(v.s, v.a.acct.name, oid != null ? "hl-modify" : "hl-exit-order", v.t.id, action, () => hlExchange(v.a.key, action as any));
         statusesOf(res2, 1);
         await logChange(v.s, v.t, v.m.coin, `tp ${Math.round(pct)}%`, was, px);
-        return { price: px, size: sz };
+        return { price: px, size: sz, coin: coinOf(v.t), long: v.long };
       });
       await readBack(req);
       res.json({ ok: true, ...out });
