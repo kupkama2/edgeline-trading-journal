@@ -168,6 +168,10 @@ type Extras = { chart: IChartApi; undo: () => boolean; redo: () => boolean; styl
 const extras = new WeakMap<object, Extras>();
 export const drawingExtras = (dm: DrawingManager | null): Extras | null => (dm ? extras.get(dm) ?? null : null);
 
+/* The magnet button's state per chart, for what snaps beside the drawings (the measure). On until turned off, as the layer starts. */
+const magnets = new WeakMap<object, boolean>();
+export const magnetOn = (dm: DrawingManager | null): boolean => (dm ? magnets.get(dm) ?? true : false);
+
 /** A fib's level price: 1 where it was drawn from, 0 where it was drawn to, as on TradingView. */
 const fibPrice = (d: { points: { price: number }[] }, coeff: number) => d.points[1].price + (d.points[0].price - d.points[1].price) * coeff;
 /** A colour's alpha times k ("rgba(…,a)" or "#rrggbb"). */
@@ -511,6 +515,9 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
      with Ctrl only while it is off, so the magnet steps aside while the key is down. */
   const magnetRef = useRef(magnet);
   magnetRef.current = magnet;
+  useEffect(() => {
+    if (dm) magnets.set(dm, magnet);
+  }, [dm, magnet]);
   useEffect(() => {
     let held = false;
     const down = (e: KeyboardEvent) => {

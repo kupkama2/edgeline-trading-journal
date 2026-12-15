@@ -38,7 +38,8 @@ import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
 import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/components/chart-levels";
 import { type ReplayEvent } from "@shared/replay";
 import { Play } from "lucide-react";
-import { DrawingBar, drawingExtras, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
+import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
+import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
 import { FIB_BANDS, sameBand } from "@/lib/terminal-rules";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
@@ -211,6 +212,7 @@ export function TradeChart({
     tf === "auto" ? undefined : tf,
   );
   const replay = useReplay(trade, data?.candles ?? []);
+  const chartKeys = useMemo<ChartKeysOpts>(() => ({ timeframes: TIMEFRAMES.map((f) => f.id).filter((f) => f !== "auto"), onTimeframe: (f) => setTf(f as Timeframe) }), []);
 
   /* Spread into the deps rather than the object itself: a caller that builds
      its draft inline hands us a new object on every keystroke, and a memo
@@ -418,6 +420,7 @@ export function TradeChart({
           fills={fillMarks}
           // Opened closed in on the trade, with the drawings made on this market in the Terminal.
           startAt={new Date(trade.entryTime).getTime()}
+          keys={chartKeys}
           endAt={trade.exitTime ? new Date(trade.exitTime).getTime() : null}
           drawingsKey={bare ? undefined : data.pair ?? trade.symbol}
           drawingsBar={false}
@@ -486,6 +489,7 @@ export function Candles({
   snapRef,
   flow,
   days,
+  keys,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -593,6 +597,8 @@ export function Candles({
   flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean; est?: boolean } | null;
   /** Each day's lean the coaches called: a strip just above the dates. */
   days?: DayMark[];
+  /** The keys' timeframes and symbol search (typed "15" then Enter; a letter). */
+  keys?: ChartKeysOpts;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -2356,7 +2362,8 @@ export function Candles({
   const body = (
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
-      <Measure api={api as any} host={hostRef} candles={candles} />
+      <Measure api={api as any} host={hostRef} candles={candles} magnet={() => magnetOn(drawingsRef.current)} />
+      <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       <div
         ref={hostRef}
         style={{ height }}

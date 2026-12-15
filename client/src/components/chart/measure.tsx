@@ -1,11 +1,13 @@
 /**
  * Measure, as on TradingView: hold Shift and drag (or Shift-click, move, click) to see the move between two points:
  * the price change, the change in percent, the bars and the time between them. Green up, red down. It stays until
- * the next click or Escape, pinned to its bars and prices while the chart is scrolled or zoomed.
+ * the next click or Escape, pinned to its bars and prices while the chart is scrolled or zoomed. With the drawings'
+ * magnet on, a point near a bar's open, high, low or close snaps to it; with Ctrl (Cmd) held, it always does.
  */
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { IChartApi, ISeriesApi, Logical } from "lightweight-charts";
 import type { Candle } from "@/components/chart/bits";
+import { snapPoint } from "@/lib/chart-keys";
 
 type Pt = { l: number; p: number };
 type Mode = "drag" | "follow" | "done";
@@ -26,11 +28,16 @@ export function measureOf(a: Pt, b: Pt, barMs: number): { change: number; pct: n
   return { change: b.p - a.p, pct: a.p !== 0 ? ((b.p - a.p) / Math.abs(a.p)) * 100 : null, bars, ms: bars * barMs };
 }
 
-export function Measure({ api, host, candles }: { api: MutableRefObject<{ chart: IChartApi; series: ISeriesApi<"Candlestick"> } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[] }) {
+/** How far the magnet reaches when it is on but Ctrl is not held, in pixels. */
+const WEAK_PX = 24;
+
+export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<{ chart: IChartApi; series: ISeriesApi<"Candlestick"> } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[]; /** The drawings' magnet is on. */ magnet?: () => boolean }) {
   const [m, setM] = useState<{ a: Pt; b: Pt; mode: Mode } | null>(null);
   const state = useRef(m);
   state.current = m;
   const [, redraw] = useState(0);
+  const snap = useRef({ candles, magnet });
+  snap.current = { candles, magnet };
   const n = candles.length;
   const barMs = n >= 2 ? candles[n - 1].t - candles[n - 2].t : 0;
 
@@ -47,7 +54,12 @@ export function Measure({ api, host, candles }: { api: MutableRefObject<{ chart:
       const y = e.clientY - r.top;
       const l = a.chart.timeScale().coordinateToLogical(x);
       const p = a.series.coordinateToPrice(y);
-      return l == null || p == null ? null : { l: Number(l), p: Number(p) };
+      if (l == null || p == null) return null;
+      const pt = { l: Number(l), p: Number(p) };
+      if (e.ctrlKey || e.metaKey) return snapPoint(snap.current.candles, pt);
+      if (!snap.current.magnet?.()) return pt;
+      const near = a.series.coordinateToPrice(y + WEAK_PX);
+      return snapPoint(snap.current.candles, pt, near == null ? 0 : Math.abs(Number(near) - pt.p));
     };
     const stop = (e: Event) => {
       e.preventDefault();
