@@ -59,6 +59,7 @@ import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert
 import { Sessions } from "@/components/chart/sessions";
 import { ScaleModes } from "@/components/chart/scale-modes";
 import { Compare } from "@/components/chart/compare";
+import { CrosshairLink } from "@/components/chart/crosshair-link";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
@@ -494,6 +495,7 @@ export function Candles({
   flow,
   days,
   keys,
+  link,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -603,6 +605,8 @@ export function Candles({
   days?: DayMark[];
   /** The keys' timeframes and symbol search (typed "15" then Enter; a letter). */
   keys?: ChartKeysOpts;
+  /** Charts of one group show each other's crosshair time (the terminal's multi-chart layout). */
+  link?: string;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -2371,6 +2375,7 @@ export function Candles({
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
       <Sessions api={api as any} host={hostRef} candles={candles} interval={interval} symbol={seriesKey} epoch={epoch} />
       {drawingsKey && <Compare api={api as any} host={hostRef} candles={candles} symbol={drawingsKey} interval={interval} epoch={epoch} />}
+      {link && <CrosshairLink api={api as any} host={hostRef} group={link} epoch={epoch} />}
       <div
         ref={hostRef}
         style={{ height }}
