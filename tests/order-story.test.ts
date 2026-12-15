@@ -154,6 +154,21 @@ describe("the sync writes it", () => {
     // Written once, the same story is not written again.
     expect(closingPatch({ ...existing, ...patch }, trade, levels)).toBeNull();
   });
+
+  it("replaces a default 1R target with the take-profit the orders show, and counts the extras again", () => {
+    const fresh = asInsert(trade, "Hyperliquid", levels) as any;
+    const existing = { ...fresh, id: 1, fills: [], initialTarget: 105, targetSource: "default", extraTargets: JSON.stringify([110, 120]) };
+    const patch = closingPatch(existing, trade, levels) as any;
+    expect(patch.initialTarget).toBe(110);
+    expect(patch.extraTargets).toBe(fresh.extraTargets);
+    expect(JSON.parse(patch.extraTargets)).not.toContain(110);
+  });
+
+  it("leaves a target the trader typed alone", () => {
+    const existing = { ...(asInsert(trade, "Hyperliquid", levels) as any), id: 1, fills: [], initialTarget: 115, targetSource: null };
+    const patch = (closingPatch(existing, trade, levels) ?? {}) as any;
+    expect(patch.initialTarget).toBeUndefined();
+  });
 });
 
 describe("the edge cases of a stop and a target", () => {
@@ -242,6 +257,14 @@ describe("the entry ladder", () => {
     const pxs = orderStory(lad, ladOrders).steps.filter((s) => s.kind === "entry").map((s) => s.px);
     expect(pxs).not.toContain(90);
     expect(pxs).not.toContain(99);
+  });
+
+  it("leaves out a buy placed during this trade that filled into the next one", () => {
+    // Rested at 99 while this trade was on, filled after it ended: it opened the next trade.
+    const next = o(61, 97, L0 + 50 * min, "filled", L0 + 80 * min);
+    const story = orderStory(lad, [...ladOrders, next]);
+    expect(story.steps.some((s) => s.kind === "entry" && s.px === 97)).toBe(false);
+    expect(story.ladder).toEqual({ rungs: 3, filled: 2, planned: 3, got: 2 });
   });
 
   it("keeps the stop and the target apart from the ladder", () => {

@@ -96,6 +96,9 @@ function entryLadder(t: StoryTrade, orders: HlOrder[]): { steps: StoryStep[]; la
       o.side === openSide &&
       !o.reduceOnly &&
       !o.isPositionTpsl &&
+      // Filled, but not into this trade: it opened another one.
+      o.status !== "filled" &&
+      o.status !== "triggered" &&
       o.timestamp >= anchor - LADDER_LEAD_MS &&
       o.timestamp <= end &&
       (o.status === "open" || (o.statusTimestamp ?? Number.POSITIVE_INFINITY) >= anchor),

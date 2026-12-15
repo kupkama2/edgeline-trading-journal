@@ -100,6 +100,11 @@ export class ImportQueue<R> {
     return this.running.has(key) || this.waiting.some((w) => w.key === key);
   }
 
+  /** Would a new key be turned away? */
+  get full(): boolean {
+    return this.waiting.length >= this.maxWaiting;
+  }
+
   get size(): { running: number; waiting: number } {
     return { running: this.running.size, waiting: this.waiting.length };
   }

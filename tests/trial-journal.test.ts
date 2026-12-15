@@ -114,6 +114,30 @@ describe.skipIf(!DB)("a trial journal", () => {
     expect(await s.listMistakeTags()).toHaveLength(0);
   });
 
+  it("is deleted only after an import that is writing it has finished: no trades are left behind", async () => {
+    const W3 = `0x${"6".repeat(28)}${stamp}`;
+    const g = await mod.store.guestFor(W3, new Date(Date.now() + 24 * H));
+    const s = mod.storage.storageFor(g.id);
+    const importing = mod.venue.oneAtATime(`hl:${g.id}`, async () => {
+      await new Promise((r) => setTimeout(r, 50));
+      await mod.sync.syncWallet(s, mod.venue.emptySync("Hyperliquid"), W3, { maxTrades: 3 });
+    });
+    const deleting = mod.store.deleteGuest(g.id);
+    await Promise.all([importing, deleting]);
+    const { sql } = await import("../server/db");
+    const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM trades WHERE user_id = ${g.id}`;
+    expect(n).toBe(0);
+    expect(await mod.store.guestStillThere(g.id)).toBe(false);
+  });
+
+  it("knows who had an account before, by Google id or email: a trial sign-up admits newcomers only", async () => {
+    const had = await mod.storage.accounts.create({ googleSub: `trial-had-${stamp}`, email: `Had-${stamp}@x.test` });
+    expect(await mod.store.hadAccount(`trial-had-${stamp}`, "someone@else.test")).toBe(true);
+    expect(await mod.store.hadAccount("another-sub", `had-${stamp}@x.test`)).toBe(true);
+    expect(await mod.store.hadAccount(`new-${stamp}`, `new-${stamp}@x.test`)).toBe(false);
+    expect(had.id).toBeGreaterThan(0);
+  });
+
   it("never deletes a real account, whatever it is asked", async () => {
     const real = await mod.storage.accounts.create({ googleSub: `trial-real-${stamp}`, email: `real-${stamp}@x.test` });
     await mod.storage.storageFor(real.id).createTrade({ symbol: "TST", direction: "long", size: 1, sizeUnit: "base", pointValue: 1, entryPrice: 10, initialStop: 9, initialTarget: 12, entryTime: new Date(T0).toISOString(), status: "open" } as any);
@@ -154,5 +178,8 @@ describe.skipIf(!DB)("the trial's door", () => {
     const third = await post(w(5));
     expect(third.status).toBe(429);
     expect((await third.json()).message).toMatch(/2 wallets today/);
+    // Turned away, it leaves nothing behind: no journal is made for a wallet over the cap.
+    const { guestByWallet } = await import("../server/trial-store");
+    expect(await guestByWallet(w(5))).toBeUndefined();
   });
 });

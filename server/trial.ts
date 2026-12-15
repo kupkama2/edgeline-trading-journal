@@ -32,7 +32,7 @@ import { loggableError } from "./errors";
 import { syncWallet } from "./hl-sync";
 import { emptySync, oneAtATime } from "./venue-sync";
 import { accounts, storageFor } from "./storage";
-import { TRIAL_ACCOUNT, deleteGuest, expiredGuests, guestFor, isGuest, markGuestSynced } from "./trial-store";
+import { TRIAL_ACCOUNT, deleteGuest, expiredGuests, guestByWallet, guestFor, guestStillThere, isGuest, markGuestSynced } from "./trial-store";
 
 declare module "express-session" {
   interface SessionData {
@@ -70,8 +70,14 @@ const perIp = new WindowCap(PER_IP_PER_DAY, DAY);
 async function importWallet(userId: number, wallet: string): Promise<ImportResult> {
   const t0 = Date.now();
   const row = emptySync(TRIAL_ACCOUNT);
-  await oneAtATime(`hl:${userId}`, () => syncWallet(storageFor(userId), row, wallet, { maxTrades: TRIAL_TRADES, ask: { lane: "background", meter: "trial" } }));
-  await markGuestSynced(userId);
+  const wrote = await oneAtATime(`hl:${userId}`, async () => {
+    // Signed up or swept while it waited in line: the journal is gone, and nothing is written for it.
+    if (!(await guestStillThere(userId))) return false;
+    await syncWallet(storageFor(userId), row, wallet, { maxTrades: TRIAL_TRADES, ask: { lane: "background", meter: "trial" } });
+    await markGuestSynced(userId);
+    return true;
+  });
+  if (!wrote) return { trades: 0, fills: 0, ms: Date.now() - t0 };
   const ms = Date.now() - t0;
   const trades = row.created + row.updated + row.unchanged + row.claimed;
   console.log(`[trial] ${shortWallet(wallet)}: ${trades} trades (${row.created} new) from ${row.fills} fills in ${ms} ms`);
@@ -119,6 +125,8 @@ export async function trialStatus(userId: number): Promise<TrialStatus | null> {
   };
 }
 
+const BUSY = "Many wallets are being read right now. Try again in a minute.";
+
 /** Whose IP: behind Render's proxy, the one it forwarded (trust proxy is set in production). */
 const ipOf = (req: Request) => req.ip || req.socket.remoteAddress || "unknown";
 
@@ -139,15 +147,21 @@ export function registerTrialDoor(app: Express): void {
     }
 
     try {
-      const until = new Date(Date.now() + TRIAL_KEEP_DAYS * DAY);
-      const user = await guestFor(wallet, until);
-      if (!fresh(user.guestSyncedAt) && !queue.busy(wallet)) {
-        const ip = ipOf(req);
+      // The limits first, from what is already there: a visitor turned away leaves nothing behind.
+      const known = await guestByWallet(wallet);
+      const needsImport = !fresh(known?.guestSyncedAt) && !queue.busy(wallet);
+      const ip = ipOf(req);
+      if (needsImport) {
         if (!perIp.allows(ip)) {
           const mins = Math.ceil((perIp.freeAt(ip) - Date.now()) / 60_000);
           return res.status(429).json({ message: `That is ${PER_IP_PER_DAY} wallets today from here. Try again in ${mins > 90 ? `${Math.ceil(mins / 60)} hours` : `${mins} minutes`}.` });
         }
-        if (!enqueue(user.id, wallet)) return res.status(503).json({ message: "Many wallets are being read right now. Try again in a minute." });
+        if (queue.full) return res.status(503).json({ message: BUSY });
+      }
+      const until = new Date(Date.now() + TRIAL_KEEP_DAYS * DAY);
+      const user = await guestFor(wallet, until);
+      if (needsImport && !queue.busy(wallet)) {
+        if (!enqueue(user.id, wallet)) return res.status(503).json({ message: BUSY });
         perIp.take(ip);
       }
       req.session.regenerate((err) => {

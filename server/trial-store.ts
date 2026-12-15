@@ -13,6 +13,7 @@ import { and, eq, inArray, isNotNull, lt, sql as sqlx } from "drizzle-orm";
 import { accountSettings, trades, users, type User } from "@shared/schema";
 import { db, sql } from "./db";
 import { accounts, forgetAccountSettings, storageFor } from "./storage";
+import { oneAtATime } from "./venue-sync";
 
 /** The name of the account a trial's trades are written under. Names "Hyperliquid", so the journal knows its venue. */
 export const TRIAL_ACCOUNT = "Hyperliquid";
@@ -42,6 +43,27 @@ export async function guestFor(wallet: string, until: Date): Promise<User> {
   return (await accounts.byId(user.id))!;
 }
 
+/**
+ * Has this person had an account here before? A trial sign-up lets in
+ * newcomers only: someone the owner removed keeps their users row, and must
+ * not be able to invite themselves back through a trial.
+ */
+export async function hadAccount(googleSub: string, email: string): Promise<boolean> {
+  const e = email.trim().toLowerCase();
+  const [u] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(sqlx`${users.googleSub} = ${googleSub} OR lower(${users.email}) = ${e}`)
+    .limit(1);
+  return Boolean(u);
+}
+
+/** Is this still a trial journal? Read from the table, not the cache: a sign-up may have just deleted it. */
+export async function guestStillThere(id: number): Promise<boolean> {
+  const [u] = await db.select({ w: users.guestWallet }).from(users).where(eq(users.id, id));
+  return Boolean(u?.w);
+}
+
 export async function markGuestSynced(id: number, at = new Date()): Promise<void> {
   await db.update(users).set({ guestSyncedAt: at.toISOString() }).where(eq(users.id, id));
   accounts.forget(id);
@@ -61,7 +83,12 @@ async function ownedTables(): Promise<string[]> {
  * journal: refuses any account that is not one, so a slip elsewhere cannot
  * turn it on a real journal.
  */
-export async function deleteGuest(id: number): Promise<void> {
+export function deleteGuest(id: number): Promise<void> {
+  // Under the import's own lock: an import running for it finishes first, and one queued behind finds it gone.
+  return oneAtATime(`hl:${id}`, () => deleteGuestNow(id));
+}
+
+async function deleteGuestNow(id: number): Promise<void> {
   const [u] = await db.select().from(users).where(eq(users.id, id));
   if (!u || !isGuest(u)) return;
   // Trades first: their fills, images and tags go with them (ON DELETE CASCADE).
@@ -90,8 +117,13 @@ export async function expiredGuests(now = new Date()): Promise<number[]> {
  * any they already have (by the venue's id) are not doubled. Then the trial
  * journal is deleted.
  */
-export async function adoptGuest(guestId: number, userId: number): Promise<{ trades: number; account: string } | null> {
-  if (guestId === userId) return null;
+export function adoptGuest(guestId: number, userId: number): Promise<{ trades: number; account: string } | null> {
+  if (guestId === userId) return Promise.resolve(null);
+  // Under the trial's import lock, as deleteGuest: nothing is written to it after its trades have moved.
+  return oneAtATime(`hl:${guestId}`, () => adoptGuestNow(guestId, userId));
+}
+
+async function adoptGuestNow(guestId: number, userId: number): Promise<{ trades: number; account: string } | null> {
   const [g] = await db.select().from(users).where(eq(users.id, guestId));
   if (!g || !isGuest(g)) return null;
   const wallet = g.guestWallet!;
@@ -112,7 +144,7 @@ export async function adoptGuest(guestId: number, userId: number): Promise<{ tra
   const guestTrades = await db.select({ id: trades.id, ext: trades.externalId }).from(trades).where(eq(trades.userId, guestId));
   const moving = guestTrades.filter((t) => !t.ext || !have.has(t.ext)).map((t) => t.id);
   if (moving.length) await db.update(trades).set({ userId, account: name, styleId: null }).where(inArray(trades.id, moving));
-  await deleteGuest(guestId);
+  await deleteGuestNow(guestId);
   return { trades: moving.length, account: name };
 }
 

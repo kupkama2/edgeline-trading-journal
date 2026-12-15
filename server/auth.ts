@@ -9,7 +9,7 @@ import { accounts, invitations, storageFor } from "./storage";
 import type { SessionUser, User } from "@shared/schema";
 import { demoEnabled, demoReadOnly, isDemoEmail, registerDemoDoor } from "./demo";
 import { TRIAL_KEEP_DAYS, TRIAL_TRADES, registerTrialDoor, trialEnabled } from "./trial";
-import { adoptGuest, isGuest } from "./trial-store";
+import { adoptGuest, hadAccount, isGuest } from "./trial-store";
 import { registerSigilPush } from "./sigil";
 import { registerCallSheetPush } from "./call-sheet-api";
 import { registerCallSheetIntake } from "./call-sheet-intake";
@@ -185,8 +185,12 @@ async function resolveAccount(profile: {
    * A visitor who tried the journal on their wallet and signs up to keep it
    * is let in whoever they are, and from then on as an invited member: the
    * owner sees them in the members panel and can remove them like anyone.
+   * Newcomers only: someone who had an account and is no longer let in was
+   * removed, and a trial is no way back.
    */
-  if (trialSignup && !(await mayEnter(profile.email))) await invitations.add(profile.email.trim().toLowerCase(), null);
+  if (trialSignup && !(await mayEnter(profile.email)) && !(await hadAccount(profile.sub, profile.email))) {
+    await invitations.add(profile.email.trim().toLowerCase(), null);
+  }
   // The allowlist is checked for EVERY sign-in, not only the first.
   //
   // This used to return early for an existing account, which meant removing

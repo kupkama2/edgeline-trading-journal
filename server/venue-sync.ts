@@ -174,13 +174,24 @@ function storyOnInsert(t: HlTrade, levels: Levels): Record<string, unknown> {
  * it), and from it the stop moves, extra targets and exit reason — each only
  * where the trade has none of its own.
  */
+/**
+ * The trade's own target: a default 1R one (targetSource "default") is a
+ * stand-in nobody placed, so the venue's real one replaces it.
+ */
+const targetOf = (t: Pick<TradeWithTags, "initialTarget"> & { targetSource?: string | null }): number | null =>
+  t.targetSource === "default" ? null : t.initialTarget;
+
 function storyPatch(existing: TradeWithTags, t: HlTrade, levels: Levels): Record<string, unknown> {
-  const f = storyFields(t, levels, existing.initialStop ?? levels.initialStop, existing.initialTarget ?? levels.initialTarget);
+  const own = targetOf(existing);
+  const f = storyFields(t, levels, existing.initialStop ?? levels.initialStop, own ?? levels.initialTarget);
   if (!f) return {};
   const patch: Record<string, unknown> = {};
   if (f.orderStory && f.orderStory !== (existing as any).orderStory) patch.orderStory = f.orderStory;
   if (!existing.stopMoves && f.stopMoves) patch.stopMoves = f.stopMoves;
+  // Extra targets counted against a default target counted the real first one as extra: counted again.
+  const againstDefault = own == null && existing.targetSource === "default" && levels.initialTarget != null;
   if (!existing.extraTargets && f.extraTargets) patch.extraTargets = f.extraTargets;
+  else if (againstDefault && f.extraTargets !== existing.extraTargets) patch.extraTargets = f.extraTargets;
   const reasonUnset = existing.exitReason == null || existing.exitReason === "other";
   if (f.exitReason && reasonUnset && (existing.status === "closed" || t.status === "closed")) patch.exitReason = f.exitReason;
   return patch;
@@ -265,7 +276,7 @@ export function closingPatch(existing: TradeWithTags, t: HlTrade, levels: Levels
     }
   }
   if (existing.initialStop == null && levels.initialStop != null) patch.initialStop = levels.initialStop;
-  if (existing.initialTarget == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
+  if (targetOf(existing) == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
   // How it was entered, where nothing says yet: the trades written before the fills were read for it get it on the next sync.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;
   if (entryType) patch.entryType = entryType;
@@ -303,7 +314,7 @@ export function claimPatch(
     patch.exitReason = existing.exitReason ?? "other";
   }
   if (existing.initialStop == null && levels.initialStop != null) patch.initialStop = levels.initialStop;
-  if (existing.initialTarget == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
+  if (targetOf(existing) == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
   // Not something a person types often; the venue knows it exactly. Theirs stands if they gave one.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;
   if (entryType) patch.entryType = entryType;
