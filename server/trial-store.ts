@@ -191,7 +191,7 @@ export function adoptPatch(mine: TradeWithTags, g: TradeWithTags): Record<string
   if (!mine.stopMoves && g.stopMoves) p.stopMoves = g.stopMoves;
   if (!mine.extraTargets && g.extraTargets) p.extraTargets = g.extraTargets;
   const closed = (p.status ?? mine.status) === "closed";
-  if (closed && (mine.exitReason == null || mine.exitReason === "other") && g.exitReason && g.exitReason !== "other") p.exitReason = g.exitReason;
+  if (closed && mine.exitReason == null && g.exitReason && g.exitReason !== "other") p.exitReason = g.exitReason;
   return p;
 }
 

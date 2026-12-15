@@ -199,7 +199,7 @@ const targetOf = (t: Pick<TradeWithTags, "initialTarget"> & { targetSource?: str
 
 function storyPatch(existing: TradeWithTags, t: HlTrade, levels: Levels): Record<string, unknown> {
   const own = targetOf(existing);
-  const stop = tookStaleStop(existing, levels) ? levels.initialStop : existing.initialStop ?? levels.initialStop;
+  const stop = levels.initialStop != null && tookStaleStop(existing, levels) ? levels.initialStop : existing.initialStop ?? levels.initialStop;
   const f = storyFields(t, levels, stop, own ?? levels.initialTarget);
   if (!f) return {};
   const patch: Record<string, unknown> = {};
@@ -208,8 +208,9 @@ function storyPatch(existing: TradeWithTags, t: HlTrade, levels: Levels): Record
   // Extra targets counted against a default target counted the real first one as extra: counted again.
   const againstDefault = own == null && existing.targetSource === "default" && levels.initialTarget != null;
   if (!existing.extraTargets && f.extraTargets) patch.extraTargets = f.extraTargets;
-  else if (againstDefault && f.extraTargets !== existing.extraTargets) patch.extraTargets = f.extraTargets;
-  const reasonUnset = existing.exitReason == null || existing.exitReason === "other";
+  else if (againstDefault && !existing.claimedAt && f.extraTargets !== existing.extraTargets) patch.extraTargets = f.extraTargets;
+  // "other" is the form's default, but on a trade you claimed it is still what you saved.
+  const reasonUnset = existing.exitReason == null || (existing.exitReason === "other" && !existing.claimedAt);
   if (f.exitReason && reasonUnset && (existing.status === "closed" || t.status === "closed")) patch.exitReason = f.exitReason;
   return patch;
 }
@@ -293,7 +294,7 @@ export function closingPatch(existing: TradeWithTags, t: HlTrade, levels: Levels
     }
   }
   if (existing.initialStop == null && levels.initialStop != null) patch.initialStop = levels.initialStop;
-  else if (tookStaleStop(existing, levels)) patch.initialStop = levels.initialStop;
+  else if (levels.initialStop != null && tookStaleStop(existing, levels)) patch.initialStop = levels.initialStop;
   if (targetOf(existing) == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
   // How it was entered, where nothing says yet: the trades written before the fills were read for it get it on the next sync.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;

@@ -382,6 +382,9 @@ export function setupAuth(app: Express) {
 
       // A trial journal on this session is the visitor's to keep: read before the session is replaced.
       const guestId = req.session.guest && trialEnabled() ? req.session.userId : undefined;
+      // Kept only by an account this sign-in creates: a guest session left in a browser must not pour a stranger's
+      // wallet into a journal that already exists (the owner's included).
+      const newcomer = guestId != null && !(await hadAccount(info.sub, info.email));
       const user = await resolveAccount({
         sub: info.sub,
         email: info.email,
@@ -389,7 +392,7 @@ export function setupAuth(app: Express) {
         picture: info.picture,
       }, guestId != null);
       if (!user) return fail(`${info.email} is not on the allowlist`);
-      if (guestId != null && !isGuest(user)) {
+      if (guestId != null && newcomer && !isGuest(user) && !user.isOwner) {
         const kept = await adoptGuest(guestId, user.id).catch((err) => {
           console.error(`[trial] keeping the trial journal failed: ${String(err?.message ?? err).slice(0, 200)}`);
           return null;
@@ -470,7 +473,8 @@ async function requireUser(req: Request, res: Response, next: NextFunction) {
   }
   // A trial journal: entered only through its door, on a session marked as a guest, and never once the trial is off.
   const guest = isGuest(user);
-  if (guest && (req.session?.guest !== true || !trialEnabled())) {
+  const expired = guest && user.guestUntil != null && new Date(user.guestUntil as any).getTime() < Date.now();
+  if (guest && (req.session?.guest !== true || !trialEnabled() || expired)) {
     if (req.session?.guest) req.session.destroy(() => {});
     return res.status(401).json({ message: "Not signed in" });
   }

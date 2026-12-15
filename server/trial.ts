@@ -66,7 +66,7 @@ export interface ImportResult {
 const queue = new ImportQueue<ImportResult>(CONCURRENCY, QUEUE_MAX);
 const perIp = new WindowCap(PER_IP_PER_DAY, DAY);
 
-/** Read a wallet into its trial journal. One per account at a time, the same lock the sync uses. */
+/** Read a wallet into its trial journal. One per guest at a time, under the trial's own lock (only the trial writes a guest journal). */
 async function importWallet(userId: number, wallet: string): Promise<ImportResult> {
   const t0 = Date.now();
   const row = emptySync(TRIAL_ACCOUNT);
@@ -131,7 +131,11 @@ export async function trialStatus(userId: number): Promise<TrialStatus | null> {
 const BUSY = "Many wallets are being read right now. Try again in a minute.";
 
 /** Whose IP: behind Render's proxy, the one it forwarded (trust proxy is set in production). */
-const ipOf = (req: Request) => req.ip || req.socket.remoteAddress || "unknown";
+const ipOf = (req: Request) => {
+  const ip = (req.ip || req.socket.remoteAddress || "unknown").replace(/^::ffff:/, "");
+  // One IPv6 visitor holds a whole /64: counted as one.
+  return ip.includes(":") ? ip.split(":").slice(0, 4).join(":") : ip;
+};
 
 /** The trial's door. Registered before the sign-in wall. */
 export function registerTrialDoor(app: Express): void {
