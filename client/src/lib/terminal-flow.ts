@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { parseForceOrder, type FlowData, type LiqEvent } from "@shared/terminal-flow";
+import type { PositioningData } from "@shared/positioning";
 import type { Feed } from "./terminal";
 
 const BINANCE_WS = (import.meta as any).env?.VITE_BINANCE_FUTURES_WS ?? "wss://fstream.binance.com";
@@ -15,6 +16,21 @@ export function useTerminalFlow(symbol: string | null, interval: string, feed: F
   return useQuery<FlowData>({
     queryKey: [`/api/terminal/flow?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}&venue=${venue}`],
     enabled: !!symbol && feed !== "sheet",
+    refetchInterval: 60_000,
+    placeholderData: (prev: unknown) => prev as any,
+  });
+}
+
+/**
+ * Positioning summed across the main exchanges (Coinalyze, owner only), on
+ * the chart's own interval. Asked only while one of its panes is on; like
+ * every poll here it stops while the tab is hidden.
+ */
+export function usePositioning(symbol: string | null, interval: string, feed: Feed, on: boolean) {
+  const venue = feed === "hyperliquid" ? "hyperliquid" : "binance";
+  return useQuery<PositioningData>({
+    queryKey: [`/api/terminal/positioning?symbol=${encodeURIComponent(symbol ?? "")}&interval=${interval}&venue=${venue}`],
+    enabled: on && !!symbol && feed !== "sheet",
     refetchInterval: 60_000,
     placeholderData: (prev: unknown) => prev as any,
   });
