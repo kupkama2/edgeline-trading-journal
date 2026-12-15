@@ -100,6 +100,8 @@ export interface TrialStatus {
   error: string | null;
   /** The limits the page states. */
   limit: number;
+  /** Read before: the journal has trades to show while a new read waits or fails. */
+  synced: boolean;
 }
 
 /** The state of a guest's import, re-queued if the server restarted before it ran. */
@@ -122,6 +124,7 @@ export async function trialStatus(userId: number): Promise<TrialStatus | null> {
     trades: v?.result?.trades ?? null,
     error: state === "failed" ? "The venue could not be read just now. Try again in a minute." : null,
     limit: TRIAL_TRADES,
+    synced: Boolean(u.guestSyncedAt),
   };
 }
 

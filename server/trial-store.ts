@@ -10,7 +10,9 @@
  * ever have, so nobody signs in to it except through the trial's own door.
  */
 import { and, eq, inArray, isNotNull, lt, sql as sqlx } from "drizzle-orm";
-import { accountSettings, trades, users, type User } from "@shared/schema";
+import { accountSettings, trades, users, type TradeWithTags, type User } from "@shared/schema";
+import { findClaim, venueTradeOfRow } from "@shared/claim";
+import { parseTerminalRef } from "@shared/terminal";
 import { db, sql } from "./db";
 import { accounts, forgetAccountSettings, storageFor } from "./storage";
 import { oneAtATime } from "./venue-sync";
@@ -139,13 +141,58 @@ async function adoptGuestNow(guestId: number, userId: number): Promise<{ trades:
     forgetAccountSettings();
   }
   // Trades they already have by the venue's id stay theirs; the trial's copy goes with the trial.
-  const theirs = await db.select({ ext: trades.externalId }).from(trades).where(and(eq(trades.userId, userId), isNotNull(trades.externalId)));
-  const have = new Set(theirs.map((r) => r.ext!));
-  const guestTrades = await db.select({ id: trades.id, ext: trades.externalId }).from(trades).where(eq(trades.userId, guestId));
-  const moving = guestTrades.filter((t) => !t.ext || !have.has(t.ext)).map((t) => t.id);
+  const me = storageFor(userId);
+  const theirs = await me.listTrades();
+  const have = new Set(theirs.map((r) => r.externalId).filter(Boolean));
+  /*
+   * A position they logged by hand is the same trade as the trial's copy: the
+   * hand-logged one is stamped with the venue's id and given the blanks, as
+   * the sync's claim does, and the copy goes with the trial. Candidates are
+   * their unstamped trades on the account the trial's go to, or on none: an
+   * account of the same name on another wallet is another wallet's trades.
+   */
+  const accountsHere = new Set([name, ""]);
+  const candidates = theirs.filter((t) => !t.externalId && !parseTerminalRef(t.terminal) && accountsHere.has(t.account ?? ""));
+  const claimed = new Set<number>();
+  const moving: number[] = [];
+  let joined = 0;
+  for (const g of await storageFor(guestId).listTrades()) {
+    if (g.externalId && have.has(g.externalId)) continue;
+    const mine = findClaim(venueTradeOfRow(g), candidates.filter((c) => !claimed.has(c.id)));
+    if (mine) {
+      claimed.add(mine.id);
+      await me.updateTrade(mine.id, adoptPatch(mine, g));
+      joined += 1;
+    } else moving.push(g.id);
+  }
   if (moving.length) await db.update(trades).set({ userId, account: name, styleId: null }).where(inArray(trades.id, moving));
   await deleteGuestNow(guestId);
-  return { trades: moving.length, account: name };
+  return { trades: moving.length + joined, account: name };
+}
+
+/**
+ * What a trial's copy of a position gives the same position logged by hand:
+ * the venue's id, and only the blanks. Their entry, size and words stand.
+ */
+export function adoptPatch(mine: TradeWithTags, g: TradeWithTags): Record<string, unknown> {
+  const p: Record<string, unknown> = { externalId: g.externalId, claimedAt: new Date().toISOString() };
+  if (mine.fees == null && g.fees != null) p.fees = g.fees;
+  if (!mine.pricePair && g.pricePair) p.pricePair = g.pricePair;
+  if (mine.status === "open" && g.status === "closed") {
+    p.status = "closed";
+    p.exitPrice = g.exitPrice;
+    p.exitTime = g.exitTime;
+  }
+  if (mine.initialStop == null && g.initialStop != null) p.initialStop = g.initialStop;
+  const ownTarget = (mine as any).targetSource === "default" ? null : mine.initialTarget;
+  if (ownTarget == null && g.initialTarget != null && (g as any).targetSource !== "default") p.initialTarget = g.initialTarget;
+  if (mine.entryType == null && g.entryType) p.entryType = g.entryType;
+  if ((g as any).orderStory) p.orderStory = (g as any).orderStory;
+  if (!mine.stopMoves && g.stopMoves) p.stopMoves = g.stopMoves;
+  if (!mine.extraTargets && g.extraTargets) p.extraTargets = g.extraTargets;
+  const closed = (p.status ?? mine.status) === "closed";
+  if (closed && (mine.exitReason == null || mine.exitReason === "other") && g.exitReason && g.exitReason !== "other") p.exitReason = g.exitReason;
+  return p;
 }
 
 /** How many trial journals there are now: for the admin's eye, and the log. */

@@ -100,6 +100,25 @@ describe.skipIf(!DB)("a trial journal", () => {
     expect(await mod.storage.storageFor(g.id).listTrades()).toHaveLength(0);
   });
 
+  it("on sign-up, joins a position they logged by hand instead of copying it", async () => {
+    const W4 = `0x${"7".repeat(28)}${stamp}`;
+    const g = await mod.store.guestFor(W4, new Date(Date.now() + 24 * H));
+    await mod.sync.syncWallet(mod.storage.storageFor(g.id), mod.venue.emptySync("Hyperliquid"), W4, { maxTrades: 3 });
+    const me = await mod.storage.accounts.create({ googleSub: `trial-hand-${stamp}`, email: `hand-${stamp}@x.test` });
+    const mine = mod.storage.storageFor(me.id);
+    // The first long, typed by hand a minute off, with a note and no stop.
+    const hand = await mine.createTrade({ symbol: "TST", direction: "long", size: 1, sizeUnit: "base", pointValue: 1, entryPrice: 100, entryTime: new Date(T0 + 60_000).toISOString(), status: "open", notes: "my words" } as any);
+    const kept = await mod.store.adoptGuest(g.id, me.id);
+    expect(kept?.trades).toBe(3);
+    const after = await mine.listTrades();
+    expect(after).toHaveLength(3);
+    const joined = after.find((t) => t.id === hand.id)!;
+    expect(joined.externalId).toBeTruthy();
+    expect(joined.notes).toBe("my words");
+    expect(joined.status).toBe("closed");
+    expect(joined.initialStop).toBe(95);
+  });
+
   it("is deleted when its days are up, with everything it held", async () => {
     const g = await mod.store.guestFor(W2, new Date(Date.now() - 1000));
     const s = mod.storage.storageFor(g.id);

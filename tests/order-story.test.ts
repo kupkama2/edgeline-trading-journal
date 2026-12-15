@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { levelsFromOrders, mergeOrderHistory, parseHistoricalOrders, tradesFromFills, type HlFill, type HlOrder } from "../shared/hyperliquid";
+import { levelsFromOrders, mergeOrderHistory, parseHistoricalOrders, staleStopsOf, tradesFromFills, type HlFill, type HlOrder } from "../shared/hyperliquid";
 import { exitReasonOf, extraTargetsOf, formatOrderStory, orderStory, parseOrderStory, stepText, stopMovesOf } from "../shared/order-story";
 import { asInsert, closingPatch } from "../server/venue-sync";
 
@@ -164,10 +164,46 @@ describe("the sync writes it", () => {
     expect(JSON.parse(patch.extraTargets)).not.toContain(110);
   });
 
+  it("puts right a stop it once took from an earlier position's order, and only that", () => {
+    const withStale = { ...levels, staleStops: staleStopsOf(trade, orders) };
+    expect(withStale.staleStops).toEqual([90]);
+    const row = { ...(asInsert(trade, "Hyperliquid", levels) as any), id: 1, fills: [], initialStop: 90 };
+    expect((closingPatch(row, trade, withStale) as any).initialStop).toBe(95);
+    // Claimed from a hand-logged trade, or a price nobody's stale order had: theirs.
+    expect((closingPatch({ ...row, claimedAt: "2027-01-01T00:00:00.000Z" }, trade, withStale) ?? ({} as any)).initialStop).toBeUndefined();
+    expect((closingPatch({ ...row, initialStop: 93 }, trade, withStale) ?? ({} as any)).initialStop).toBeUndefined();
+  });
+
   it("leaves a target the trader typed alone", () => {
     const existing = { ...(asInsert(trade, "Hyperliquid", levels) as any), id: 1, fills: [], initialTarget: 115, targetSource: null };
     const patch = (closingPatch(existing, trade, levels) ?? {}) as any;
     expect(patch.initialTarget).toBeUndefined();
+  });
+});
+
+describe("a take-profit placed late", () => {
+  /* Made-up: a long on "TST" at 100 with a stop at 95 at once, and a reduce-only limit at 120 rested three hours in. */
+  const E0 = 1_950_000_000_000;
+  const lateFills: HlFill[] = [
+    { coin: "TST", px: 100, sz: 1, side: "B", time: E0, startPosition: 0, dir: "", closedPnl: 0, fee: 0, tid: 900, oid: 900, maker: true },
+    { coin: "TST", px: 120, sz: 1, side: "A", time: E0 + 4 * 60 * min, startPosition: 1, dir: "", closedPnl: 0, fee: 0, tid: 901, oid: 902, maker: true },
+  ];
+  const base = { coin: "TST", isPositionTpsl: false, origSz: 1, triggerPx: null } as const;
+  const lateOrders: HlOrder[] = [
+    { ...base, oid: 900, side: "B", isTrigger: false, limitPx: 100, orderType: "Limit", reduceOnly: false, timestamp: E0, status: "filled", statusTimestamp: E0 },
+    { ...base, oid: 901, side: "A", isTrigger: true, triggerPx: 95, limitPx: 94, orderType: "Stop Market", reduceOnly: true, timestamp: E0 + min, status: "canceled", statusTimestamp: E0 + 4 * 60 * min },
+    { ...base, oid: 902, side: "A", isTrigger: false, limitPx: 120, orderType: "Limit", reduceOnly: true, timestamp: E0 + 3 * 60 * min, status: "filled", statusTimestamp: E0 + 4 * 60 * min },
+  ];
+  const lt = tradesFromFills(lateFills, "hl").trades[0];
+
+  it("is not the plan's target, and is marked in the story", () => {
+    expect(levelsFromOrders(lt, lateOrders)).toEqual({ initialStop: 95, initialTarget: null });
+    expect(orderStory(lt, lateOrders).steps.map(stepText)).toContain("TP 120 +3h");
+  });
+
+  it("is the plan's target when rested soon after the entry", () => {
+    const soon = lateOrders.map((o) => (o.oid === 902 ? { ...o, timestamp: E0 + 10 * min } : o));
+    expect(levelsFromOrders(lt, soon).initialTarget).toBe(120);
   });
 });
 

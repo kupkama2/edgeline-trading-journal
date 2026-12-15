@@ -19,7 +19,7 @@
  */
 import { loggableError } from "./errors";
 import {
-  levelsFromOrders,
+  levelsFromOrders, staleStopsOf,
   marketsSeen,
   mergeOrderHistory,
   splitHlAsset,
@@ -97,7 +97,7 @@ export async function syncWallet(
      * first. The venue's own coins have no dex and get no pair.
      */
     symbolOf: (coin) => splitHlAsset(coin).coin.toUpperCase(),
-    levelsFor: (t) => ({ ...levelsFromOrders(t, orders), story: orderStory(t, orders) }),
+    levelsFor: (t) => ({ ...levelsFromOrders(t, orders), staleStops: staleStopsOf(t, orders), story: orderStory(t, orders) }),
     pairFor: (t) =>
       splitHlAsset(t.coin).dex
         ? formatPricePair({ venue: "hyperliquid", market: "futures", symbol: t.coin })

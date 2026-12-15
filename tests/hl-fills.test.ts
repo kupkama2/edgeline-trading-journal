@@ -205,7 +205,8 @@ describe("the stop and target, read off the order history", () => {
   it("takes the earliest reduce-only stop below and take-profit above a long", () => {
     const orders = parseHistoricalOrders([
       order({ oid: 1, triggerPx: "1950", orderType: "Stop Market", timestamp: 12 * HOUR }),
-      order({ oid: 2, triggerPx: "2200", orderType: "Take Profit Market", isPositionTpsl: true, reduceOnly: false, timestamp: 13 * HOUR }),
+      // Rested soon after the entry: the plan's. (One placed hours in is a way out decided later: see order-story.test.)
+      order({ oid: 2, triggerPx: "2200", orderType: "Take Profit Market", isPositionTpsl: true, reduceOnly: false, timestamp: 10.2 * HOUR }),
       // Moved later: management, not the plan.
       order({ oid: 3, triggerPx: "1990", orderType: "Stop Market", timestamp: 30 * HOUR }),
     ]);
@@ -234,7 +235,7 @@ describe("the stop and target, read off the order history", () => {
     const short = { ...long, direction: "short" as const, exitTime: null };
     const orders = parseHistoricalOrders([
       order({ oid: 1, side: "B", triggerPx: "2050", orderType: "Stop Limit", timestamp: 12 * HOUR }),
-      order({ oid: 2, side: "B", triggerPx: "1800", orderType: "Take Profit Limit", timestamp: 90 * HOUR }),
+      order({ oid: 2, side: "B", triggerPx: "1800", orderType: "Take Profit Limit", timestamp: 10.1 * HOUR }),
     ]);
     expect(levelsFromOrders(short, orders)).toEqual({ initialStop: 2050, initialTarget: 1800 });
   });

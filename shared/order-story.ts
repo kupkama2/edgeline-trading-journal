@@ -18,7 +18,7 @@
  * because the position was gone is housekeeping, not a decision, and is not
  * listed.
  */
-import { exitRole, placedPrice, type HlLeg, type HlOrder } from "./hyperliquid";
+import { LATE_MS, exitRole, placedPrice, targetLateBy, type HlLeg, type HlOrder } from "./hyperliquid";
 import type { StopMove } from "./stops";
 
 export interface StoryStep {
@@ -31,14 +31,14 @@ export interface StoryStep {
   px: number;
   /** Base units: what the order was for, or what of it filled. Null when the venue did not say. */
   size: number | null;
-  /** The first stop, placed this long after the entry (ms): set when it came more than LATE_STOP_MS after. */
+  /** The first stop, or a target, placed this long after the entry (ms): set when it came with the trade already on (LATE_MS). */
   late?: number;
   /** A move made by modifying the order: the venue says by when, not when. */
   by?: true;
 }
 
 /** A first stop placed later than this after the entry is marked: its 1R was set with the trade already on. */
-export const LATE_STOP_MS = 5 * 60_000;
+export const LATE_STOP_MS = LATE_MS;
 
 export type ClosedHow = "stop" | "target" | "limit" | "market" | "liquidation" | "unknown";
 
@@ -168,7 +168,10 @@ export function orderStory(t: StoryTrade, orders: HlOrder[]): OrderStory {
       } else if (Math.abs(px - lastStop) > 1e-12) steps.push({ at: o.timestamp, kind, what: "moved", px, size: o.origSz ?? null });
       lastStop = px;
     } else {
-      steps.push({ at: placedAt, kind, what: "placed", px, size: o.origSz ?? null });
+      const step: StoryStep = { at: placedAt, kind, what: "placed", px, size: o.origSz ?? null };
+      const late = targetLateBy(o, t);
+      if (late != null) step.late = late;
+      steps.push(step);
     }
     // Modified in place: the same order at a new price.
     for (const m of o.moves ?? []) {

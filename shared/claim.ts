@@ -82,6 +82,20 @@ function manualQty(t: TradeWithTags): number {
   return t.sizeUnit === "quote" ? (t.entryPrice > 0 ? t.size / t.entryPrice : 0) : t.size;
 }
 
+/** A journal row the venue sync wrote, read back as the venue trade it came from: to match it against hand-logged ones. */
+export function venueTradeOfRow(t: TradeWithTags): VenueTrade {
+  return {
+    symbol: t.symbol,
+    direction: t.direction === "short" ? "short" : "long",
+    entryTime: new Date(t.entryTime).getTime(),
+    entryPrice: t.entryPrice,
+    size: manualQty(t),
+    status: t.status === "closed" ? "closed" : "open",
+    exitTime: t.exitTime ? new Date(t.exitTime).getTime() : null,
+    closedPnl: manualPnl(t) ?? 0,
+  };
+}
+
 export function claimable(v: VenueTrade, t: TradeWithTags, symbolOf: (s: string) => string): boolean {
   if (t.externalId) return false;
   if (t.status === "cancelled" || t.status === "pending") return false;

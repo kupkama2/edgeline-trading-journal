@@ -16,6 +16,8 @@ export interface TrialStatus {
   trades: number | null;
   error: string | null;
   limit: number;
+  /** Read before: the journal has trades even while a new read waits or fails. */
+  synced: boolean;
 }
 
 /** The start page's one field: a Hyperliquid address in, a journal out. */
@@ -95,15 +97,16 @@ export function TrialWait({ children }: { children: React.ReactNode }) {
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "/api/trial/status" });
     }
   }, [s?.state, qc]);
-  if (s && s.state === "done") return <>{children}</>;
+  // Read before: the journal is there to see while a new read waits, and stays if it fails.
+  if (s && (s.state === "done" || s.synced)) return <>{children}</>;
   const leave = () => (forgetKeptQueries(), void fetch("/api/logout", { method: "POST", credentials: "include" }).then(() => window.location.assign("/")));
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="w-full max-w-sm space-y-3 text-center" data-testid="trial-wait">
         <Logo className="mx-auto h-6 w-6 text-primary" />
-        {s?.state === "failed" ? (
+        {s?.state === "failed" || (!s && status.isError) ? (
           <>
-            <p className="text-sm">{s.error}</p>
+            <p className="text-sm">{s?.error ?? "The server could not be reached. Try again in a minute."}</p>
             <Button variant="outline" className="h-9 text-xs" onClick={leave}>
               Back
             </Button>

@@ -727,8 +727,29 @@ export function mergeOrderHistory(orders: HlOrder[]): HlOrder[] {
  * the health panel will point at; a stop guessed from the wrong order is a
  * wrong R on every statistic the trade touches.
  */
+/** A first stop placed this long after the entry came with the trade already on: its 1R was set late. */
+export const LATE_MS = 5 * 60_000;
+/**
+ * A take-profit has longer: setting the stop first and the target a few
+ * minutes later is the plan all the same. One placed past this is a way out
+ * decided during the trade.
+ */
+export const LATE_TARGET_MS = 30 * 60_000;
+
+/**
+ * How late a take-profit came (ms after the entry), or null when it was part
+ * of the plan: placed before the entry, or within LATE_TARGET_MS of a fill
+ * in (the last rung of a ladder counts).
+ */
+export function targetLateBy(o: Pick<HlOrder, "timestamp">, t: Pick<HlTrade, "entryTime"> & { opens?: { time: number }[] }): number | null {
+  if (o.timestamp <= t.entryTime + LATE_TARGET_MS) return null;
+  const ins = [t.entryTime, ...(t.opens ?? []).map((f) => f.time)].filter((x) => x <= o.timestamp);
+  const since = o.timestamp - Math.max(...ins);
+  return since > LATE_TARGET_MS ? o.timestamp - t.entryTime : null;
+}
+
 export function levelsFromOrders(
-  t: Pick<HlTrade, "coin" | "direction" | "entryPrice" | "entryTime" | "exitTime">,
+  t: Pick<HlTrade, "coin" | "direction" | "entryPrice" | "entryTime" | "exitTime"> & { opens?: { time: number }[] },
   orders: HlOrder[],
 ): { initialStop: number | null; initialTarget: number | null } {
   const from = t.entryTime - 2 * 60 * 60 * 1000;
@@ -750,11 +771,28 @@ export function levelsFromOrders(
   };
   const first = (role: "stop" | "target") =>
     mine
-      .filter((o) => exitRole(o, t) === role && onSide(o, role))
+      // A stop placed late is still the risk taken, and marked in the story; a late target was not the plan.
+      .filter((o) => exitRole(o, t) === role && onSide(o, role) && (role === "stop" || targetLateBy(o, t) == null))
       .sort((a, b) => a.timestamp - b.timestamp || Math.abs(placedPrice(a)! - t.entryPrice) - Math.abs(placedPrice(b)! - t.entryPrice))[0];
   const stop = first("stop");
   const target = first("target");
   return { initialStop: stop ? placedPrice(stop) : null, initialTarget: target ? placedPrice(target) : null };
+}
+
+/**
+ * Stops gone before this position opened: an earlier position's. Before
+ * they were told apart, the sync took one of these as the trade's initial
+ * stop; a stop stored at one of these prices is that mistake.
+ */
+export function staleStopsOf(
+  t: Pick<HlTrade, "coin" | "direction" | "entryPrice" | "entryTime">,
+  orders: HlOrder[],
+): number[] {
+  const from = t.entryTime - 2 * 60 * 60 * 1000;
+  return orders
+    .filter((o) => o.coin === t.coin && o.timestamp >= from && o.timestamp <= t.entryTime && o.status !== "open" && o.statusTimestamp != null && o.statusTimestamp < t.entryTime && exitRole(o, t) === "stop")
+    .map((o) => placedPrice(o)!)
+    .filter((px) => px != null);
 }
 
 /** The price an order was placed to work at: its trigger, else its limit. */

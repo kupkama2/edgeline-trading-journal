@@ -45,6 +45,8 @@ function storyFields(t: HlTrade, levels: Levels, initialStop = levels.initialSto
 export type Levels = {
   initialStop: number | null;
   initialTarget: number | null;
+  /** Stops an earlier position left, gone before this one opened: a stored stop at one of these was the sync's mistake. */
+  staleStops?: number[];
   /**
    * How the orders say the trade was managed, where the venue keeps them
    * (Hyperliquid): written onto the trade as its order story, its stop
@@ -175,6 +177,20 @@ function storyOnInsert(t: HlTrade, levels: Levels): Record<string, unknown> {
  * where the trade has none of its own.
  */
 /**
+ * A stop the sync itself once took from an earlier position's order: put
+ * right. Only on a trade the sync wrote (never a claimed, hand-logged one,
+ * whose stop may be typed), and only when the stored price is exactly one of
+ * those stale orders and not the stop the orders now show.
+ */
+function tookStaleStop(existing: TradeWithTags, levels: Levels): boolean {
+  const s = existing.initialStop;
+  if (s == null || !existing.externalId || existing.claimedAt || !levels.staleStops?.length) return false;
+  const same = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-9;
+  if (levels.initialStop != null && same(s, levels.initialStop)) return false;
+  return levels.staleStops.some((p) => same(s, p));
+}
+
+/**
  * The trade's own target: a default 1R one (targetSource "default") is a
  * stand-in nobody placed, so the venue's real one replaces it.
  */
@@ -183,7 +199,8 @@ const targetOf = (t: Pick<TradeWithTags, "initialTarget"> & { targetSource?: str
 
 function storyPatch(existing: TradeWithTags, t: HlTrade, levels: Levels): Record<string, unknown> {
   const own = targetOf(existing);
-  const f = storyFields(t, levels, existing.initialStop ?? levels.initialStop, own ?? levels.initialTarget);
+  const stop = tookStaleStop(existing, levels) ? levels.initialStop : existing.initialStop ?? levels.initialStop;
+  const f = storyFields(t, levels, stop, own ?? levels.initialTarget);
   if (!f) return {};
   const patch: Record<string, unknown> = {};
   if (f.orderStory && f.orderStory !== (existing as any).orderStory) patch.orderStory = f.orderStory;
@@ -276,6 +293,7 @@ export function closingPatch(existing: TradeWithTags, t: HlTrade, levels: Levels
     }
   }
   if (existing.initialStop == null && levels.initialStop != null) patch.initialStop = levels.initialStop;
+  else if (tookStaleStop(existing, levels)) patch.initialStop = levels.initialStop;
   if (targetOf(existing) == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
   // How it was entered, where nothing says yet: the trades written before the fills were read for it get it on the next sync.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;
