@@ -3,6 +3,7 @@
  * /api/terminal, which does not exist for anyone not on its list.
  */
 import type { GateRecord } from "@shared/gate";
+import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
@@ -112,9 +113,8 @@ export const SHEET_FUTURES = ["ES", "NQ", "YM"];
 export function sheetFeed(sym: string, hlNames: string[] | undefined, hlPending: boolean): { feed: Feed; symbol: string } | null {
   if (SHEET_FUTURES.includes(sym)) return { feed: "sheet", symbol: sym };
   const names = hlNames ?? [];
-  // Its own name on the main book, else on a builder book ("xyz:ANT"), the xyz book first.
-  const builder = names.filter((n) => n.includes(":") && n.split(":").pop()!.toUpperCase() === sym).sort((a, b) => Number(!a.startsWith("xyz:")) - Number(!b.startsWith("xyz:")))[0];
-  const hl = HL_TRADFI[sym] ?? names.find((n) => n.toUpperCase() === sym) ?? builder ?? null;
+  // Its own name on the main book, else on a builder book ("xyz:ANT"), the xyz book first; a name ("Anthropic") as its ticker.
+  const hl = HL_TRADFI[sym] ?? HL_TRADFI[aliasOf(sym)] ?? resolveHlName(sym, names);
   if (hl) return { feed: "hyperliquid", symbol: hl };
   return hlPending ? null : { feed: "binance", symbol: `${sym}USDT` };
 }

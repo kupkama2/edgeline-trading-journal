@@ -129,6 +129,7 @@ const readLook = (): IndicatorLook => {
     return { markSize: DEFAULT_MARK_SIZE, readHidden: [], readAlerts: false, labelAll: false, vwapFrom: "day", candleStyle: "normal", rOnly: false };
   }
 };
+import { SYMBOL_ALIASES, resolveHlName } from "@shared/symbol-aliases";
 import { parseTerminalRef, planVerdictOf, rAt, sizePlan, type SymbolRules, type TerminalPlan } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 import { rewardToRisk } from "@shared/missed";
@@ -370,7 +371,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
   const { data: hlNames = [] } = useHlSymbols(true);
-  const hlSymbol = useMemo(() => (rule ? null : hlNames.find((n) => n.toUpperCase() === symbol) ?? null), [rule, hlNames, symbol]);
+  // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
+  const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
   const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
@@ -982,6 +984,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               {hlNames.map((n) => (
                 <option key={`hl-${n}`} value={n.toUpperCase()} label="Hyperliquid" />
               ))}
+              {Object.entries(SYMBOL_ALIASES).map(([name, t]) => {
+                const hl = resolveHlName(t, hlNames);
+                return hl ? <option key={`alias-${name}`} value={name} label={hl} /> : null;
+              })}
             </datalist>
             {last != null && (
               <span className={`flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums ${tk?.changePct != null ? (up ? UP : DOWN) : ""}`} data-testid="text-terminal-last">

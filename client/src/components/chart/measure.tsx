@@ -145,7 +145,6 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
   if (xa == null || xb == null || ya == null || yb == null) return null;
   const r = measureOf(m.a, m.b, barMs);
   const up = r.change >= 0;
-  const col = up ? "#22c55e" : "#ef4444";
   const fmt = a.series.priceFormatter();
   const x0 = el.offsetLeft + left + Math.min(xa, xb);
   const y0 = el.offsetTop + Math.min(ya, yb);
@@ -155,10 +154,11 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
   const text = `${sign}${fmt.format(Math.abs(r.change))} (${r.pct == null ? "—" : `${sign}${Math.abs(r.pct).toFixed(2)}%`}) · ${Math.abs(r.bars)} bars${barMs > 0 ? `, ${spanText(r.ms)}` : ""}`;
   return (
     <div className="pointer-events-none absolute z-[6]" style={{ left: x0, top: y0, width: w, height: h }} data-testid="chart-measure">
-      <div className="absolute inset-0 rounded-[2px]" style={{ background: col, opacity: 0.15, border: `1px solid ${col}` }} />
+      {/* Grey and quiet: a measure is a glance, not a mark on the chart. */}
+      <div className="absolute inset-0 rounded-[2px] border border-muted-foreground/30 bg-muted-foreground/[0.06]" />
       <div
-        className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] text-white"
-        style={{ background: col, [up ? "bottom" : "top"]: "100%", margin: "4px 0" } as React.CSSProperties}
+        className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-background/80 px-1 font-mono text-[10px] leading-4 text-muted-foreground"
+        style={{ [up ? "bottom" : "top"]: "100%", margin: "4px 0" } as React.CSSProperties}
       >
         {text}
       </div>

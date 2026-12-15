@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { CONTRACTS, type ContractSpec } from "@shared/symbols";
 import { useBinanceSymbols, useHyperliquidSymbols } from "@/lib/data";
 import { hlAssetFor, splitHlAsset } from "@shared/hyperliquid";
+import { aliasOf } from "@shared/symbol-aliases";
 import { pairForTradeWithFallback } from "@shared/binance";
 import type { TradeWithTags } from "@shared/schema";
 import type { Venue } from "@shared/hyperliquid";
@@ -284,7 +285,11 @@ export function SymbolPicker({
     // this account trades on, then the other one.
     const rank = (o: Option) =>
       o.group === "yours" ? 0 : o.group === "contracts" ? 1 : o.group === home ? 2 : 3;
-    return [...starts.sort((a, b) => rank(a) - rank(b)), ...contains.sort((a, b) => rank(a) - rank(b))].slice(0, 8);
+    // A name typed in full ("ANTHROPIC") puts its ticker first.
+    const t = aliasOf(q);
+    const named = t !== q ? all.filter((o) => o.value === t) : [];
+    const rest = [...starts.sort((a, b) => rank(a) - rank(b)), ...contains.sort((a, b) => rank(a) - rank(b))].filter((o) => !named.includes(o));
+    return [...named, ...rest].slice(0, 8);
   }, [all, q, home]);
 
   /*

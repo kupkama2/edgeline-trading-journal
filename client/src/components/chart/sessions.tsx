@@ -4,9 +4,9 @@
  * day starts are in shared/sessions. Switched on and off in the price-scale corner (ScaleModes).
  */
 import { useEffect, useRef, type MutableRefObject } from "react";
-import type { IChartApi, Logical } from "lightweight-charts";
+import type { IChartApi } from "lightweight-charts";
 import { dayBreaks, marketOf, nyOpens, sessionSpans, type SessionKind } from "@shared/sessions";
-import { logicalAt } from "@/components/chart/day-strip";
+import { logicalAt, xAtLogical } from "@/components/chart/day-strip";
 import { barMsOf } from "@/components/chart/shades";
 import { useChartPref } from "@/components/chart/chart-prefs";
 import type { Candle } from "@/components/chart/bits";
@@ -64,12 +64,13 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
       // A bar's index is its middle: a moment inside a bar sits that far across it.
       const xOf = (ms: number) => {
         const l = logicalAt(ks, ms);
-        return l == null ? null : ts.logicalToCoordinate((l - 0.5) as Logical);
+        return l == null ? null : xAtLogical(ts, l - 0.5);
       };
       const fg = getComputedStyle(el).getPropertyValue("--foreground").trim() || "0 0% 50%";
       const grey = (a: number) => `hsl(${fg} / ${a})`;
       ctx.font = "9px ui-monospace, monospace";
-      ctx.textBaseline = "bottom";
+      // Names at the top: the bottom edge, above the dates, is the coaches' day strip.
+      ctx.textBaseline = "top";
       for (const s of sessionSpans(from, to)) {
         const a = xOf(s.from);
         const b = xOf(s.to);
@@ -81,7 +82,7 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
         ctx.fillRect(x0, 0, x1 - x0, h);
         if (x1 - x0 >= 44 && a >= 0) {
           ctx.fillStyle = grey(0.28);
-          ctx.fillText(LABEL[s.kind], x0 + 3, h - 2);
+          ctx.fillText(LABEL[s.kind], x0 + 3, 3);
         }
       }
       const line = (ms: number, alpha: number, dash: number[]) => {

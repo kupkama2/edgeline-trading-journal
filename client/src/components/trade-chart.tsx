@@ -670,6 +670,8 @@ export function Candles({
    * would re-run every effect in this component on each page.
    */
   const olderRef = useRef<Candle[]>([]);
+  // How many older bars were paged in: the overlays count bars as the chart does, so they need to know.
+  const [olderN, setOlderN] = useState(0);
   const loadingRef = useRef(false);
   /** Binance had nothing before the earliest bar — stop asking. */
   const exhaustedRef = useRef(false);
@@ -766,6 +768,7 @@ export function Candles({
   const generationRef = useRef(0);
   useEffect(() => {
     olderRef.current = [];
+    setOlderN(0);
     exhaustedRef.current = false;
     generationRef.current += 1;
     // A fetch still in flight belongs to the old timeframe; it must not hold
@@ -778,6 +781,10 @@ export function Candles({
     const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
     return visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
   };
+
+  /** The bars as the chart holds them, for the overlays: their bar numbers are the chart's own. */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const drawnBars = useMemo(() => bars(), [candles, olderN, visibleUntil]);
 
   /** The trend band over everything drawn, or nothing when it is switched off. */
   const bandRef = useRef(band);
@@ -890,6 +897,7 @@ export function Candles({
         return;
       }
       olderRef.current = [...older, ...olderRef.current];
+      setOlderN(olderRef.current.length);
       const ts = a.chart.timeScale();
       const was = ts.getVisibleLogicalRange();
       a.series.setData(styleCandles(bars(), candleStyle));
@@ -2369,12 +2377,12 @@ export function Candles({
 
   const body = (
     <div className="relative min-w-0 flex-1">
-      {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
-      <Measure api={api as any} host={hostRef} candles={candles} magnet={() => magnetOn(drawingsRef.current)} />
+      {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} />}
+      <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} />
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
-      <Sessions api={api as any} host={hostRef} candles={candles} interval={interval} symbol={seriesKey} epoch={epoch} />
-      {drawingsKey && <Compare api={api as any} host={hostRef} candles={candles} symbol={drawingsKey} interval={interval} epoch={epoch} />}
+      <Sessions api={api as any} host={hostRef} candles={drawnBars} interval={interval} symbol={seriesKey} epoch={epoch} />
+      {drawingsKey && <Compare api={api as any} host={hostRef} candles={drawnBars} symbol={drawingsKey} interval={interval} epoch={epoch} />}
       {link && <CrosshairLink api={api as any} host={hostRef} group={link} epoch={epoch} />}
       <div
         ref={hostRef}
@@ -2649,7 +2657,7 @@ export function Candles({
         </form>
       )}
       {scaleBox && (
-        <div className="absolute z-10 flex -translate-x-full -translate-y-full gap-1" style={{ left: scaleBox.x - 4, top: scaleBox.y - 4 }}>
+        <div className="absolute z-10 flex -translate-x-full -translate-y-full gap-1" style={{ left: scaleBox.x - 4, top: scaleBox.y - 4 - (days?.length ? 12 : 0) }}>
         <ScaleModes api={api as any} interval={interval} epoch={epoch} />
         <button
           type="button"
