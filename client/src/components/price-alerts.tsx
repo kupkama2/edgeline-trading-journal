@@ -1,7 +1,7 @@
 /**
  * Price alerts of the market on screen: a level and the reader's own words, sent to their Telegram when the
- * price gets there. No panel of their own: they are dotted lines on the chart, made and removed from the
- * chart's right-click menu.
+ * price gets there. No panel of their own: they are dotted lines on the chart with a bell, made and removed from
+ * the chart's right-click menu (on a drawn line or a level, at that line's price).
  */
 import { useEffect, useMemo } from "react";
 import type { ContextLevel } from "@shared/terminal-levels";
@@ -25,7 +25,7 @@ export function usePriceAlertsOnChart(coin: string | null, last: number | null, 
   const mine = useMemo(() => (coin ? (q.data?.alerts ?? []).filter((a) => a.coin === coin) : []), [q.data, coin]);
   const sig = mine.map((a) => `${a.id}|${a.price}|${a.text}|${a.closeTf ?? ""}`).join(",");
   useEffect(
-    () => onLines(mine.map((a) => ({ price: a.price, priceHigh: null, title: [a.closeTf ? `alert ${a.closeTf} close` : "alert", a.text.slice(0, 24)].filter(Boolean).join(" · "), color: "#B2B5BE", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: ALERT_SRC }))),
+    () => onLines(mine.map((a) => ({ price: a.price, priceHigh: null, title: [a.closeTf ? `${a.closeTf} close` : "", a.text.slice(0, 24)].filter(Boolean).join(" · "), color: "#B2B5BE", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: ALERT_SRC }))),
     [sig], // eslint-disable-line react-hooks/exhaustive-deps
   );
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps

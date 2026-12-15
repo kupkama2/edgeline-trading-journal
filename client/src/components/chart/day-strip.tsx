@@ -4,7 +4,7 @@
  * called it.
  */
 import { useEffect, useState, type MutableRefObject } from "react";
-import type { IChartApi, Logical } from "lightweight-charts";
+import type { IChartApi, ITimeScaleApi, Logical, Time } from "lightweight-charts";
 import type { DayMark } from "@shared/chart-events";
 import type { Candle } from "@/components/chart/bits";
 
@@ -30,9 +30,23 @@ export function logicalAt(candles: { t: number }[], ms: number): number | null {
   return lo + (ms - candles[lo].t) / (candles[hi].t - candles[lo].t);
 }
 
+/**
+ * Where a fractional bar number falls across the chart. The library answers whole bars only (a fraction reads 0),
+ * so this goes from the whole bar below by the bars' spacing.
+ */
+export function xAtLogical(ts: Pick<ITimeScaleApi<Time>, "logicalToCoordinate">, l: number): number | null {
+  const i = Math.floor(l);
+  const a = ts.logicalToCoordinate(i as Logical);
+  const b = ts.logicalToCoordinate((i + 1) as Logical);
+  if (a == null || b == null) return null;
+  return a + (l - i) * (b - a);
+}
+
 export function DayStrip({ api, host, candles, days, epoch }: { api: MutableRefObject<{ chart: IChartApi } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[]; days: DayMark[]; epoch: number }) {
   const [segs, setSegs] = useState<{ x: number; w: number; d: DayMark }[]>([]);
   const [top, setTop] = useState<number | null>(null);
+  // Where the time scale's x = 0 is inside the box: past the chart's left edge and its left price scale.
+  const [left, setLeft] = useState(0);
   const first = candles[0]?.t;
   const last = candles[candles.length - 1]?.t;
   useEffect(() => {
@@ -48,8 +62,8 @@ export function DayStrip({ api, host, candles, days, epoch }: { api: MutableRefO
         const b = logicalAt(candles, start + DAY);
         if (a == null || b == null) continue;
         // A bar's index is its middle: a day starts half a bar before its first bar.
-        const x0 = ts.logicalToCoordinate((a - 0.5) as Logical);
-        const x1 = ts.logicalToCoordinate((b - 0.5) as Logical);
+        const x0 = xAtLogical(ts, a - 0.5);
+        const x1 = xAtLogical(ts, b - 0.5);
         if (x0 == null || x1 == null) continue;
         const l = Math.max(0, x0);
         const r = Math.min(width, x1);
@@ -59,11 +73,15 @@ export function DayStrip({ api, host, candles, days, epoch }: { api: MutableRefO
       // Just above the dates, under the last pane: the chart's own box, less its time axis.
       const h = host.current;
       setTop(h ? h.offsetTop + h.clientHeight - ts.height() - 11 : null);
+      setLeft((h?.offsetLeft ?? 0) + chart.priceScale("left").width());
     };
     draw();
+    // Straight after new bars the scale has not laid them out yet (every bar reads x 0): again once it has.
+    const raf = requestAnimationFrame(() => requestAnimationFrame(draw));
     ts.subscribeVisibleLogicalRangeChange(draw);
     ts.subscribeSizeChange(draw);
     return () => {
+      cancelAnimationFrame(raf);
       ts.unsubscribeVisibleLogicalRangeChange(draw);
       ts.unsubscribeSizeChange(draw);
     };
@@ -78,7 +96,7 @@ export function DayStrip({ api, host, candles, days, epoch }: { api: MutableRefO
           key={d.date}
           title={d.title}
           className="pointer-events-auto absolute bottom-0 flex items-end justify-center"
-          style={{ left: x + 1, width: Math.max(1, w - 2), height: 10 }}
+          style={{ left: left + x + 1, width: Math.max(1, w - 2), height: 10 }}
           data-testid={`day-strip-${d.date}`}
         >
           <div className="absolute inset-x-0 bottom-0 rounded-sm" style={{ height: 3, background: COLOR[d.side], opacity: 0.75 }} />
