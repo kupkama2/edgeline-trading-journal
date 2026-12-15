@@ -120,3 +120,24 @@ describe("session VWAP", () => {
     expect(v[2]).toBe(9);
   });
 });
+
+describe("dailyAtrLevels over 20 days", () => {
+  // 30 completed days, each 10 wide, then today: ATR 10 whatever the length.
+  const done = Array.from({ length: 30 }, (_, i) => ({ t: i * 86_400_000, o: 100, h: 105, l: 95, c: 100 }));
+  const today = { t: 30 * 86_400_000, o: 100, h: 103, l: 99, c: 101 };
+  it("leaves today out and projects from today's range", () => {
+    const a = dailyAtrLevels([...done, today], 20)!;
+    expect(a.atr).toBeCloseTo(10);
+    expect(a.hi).toBeCloseTo(109);
+    expect(a.lo).toBeCloseTo(93);
+  });
+  it("weighs the last days less than a 14-day ATR does", () => {
+    const wide = [...done.slice(0, 29), { ...done[29], h: 120, l: 80 }];
+    const a14 = dailyAtrLevels([...wide, today])!;
+    const a20 = dailyAtrLevels([...wide, today], 20)!;
+    expect(a20.atr).toBeLessThan(a14.atr);
+  });
+  it("wants 20 days and today", () => {
+    expect(dailyAtrLevels([...done.slice(0, 20), today], 20)).toBeNull();
+  });
+});
