@@ -91,7 +91,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Slider } from "@/components/ui/slider";
 import { PINNED_TICKERS, type ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
+import { extraPanes, readLayout, saveLayout, type LayoutState } from "@/lib/chart-layout";
+import { LayoutSwitch } from "@/components/terminal/layout-switch";
+import { ChartPane } from "@/components/terminal/chart-pane";
 import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, SETUP_VERSION, markSizeOf, readIndicators, vwapFromOf, type Indicators } from "@/lib/chart-setup";
+
+/** The height of a pane's market and timeframe bar, taken from its chart so the row lines up with the main chart. */
+const PANE_BAR = 28;
 
 /** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
 const FUTURES = ["ES", "NQ", "YM"];
@@ -325,6 +331,15 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
    * be scrolled past. The height follows the screen as it turns.
    */
   const phone = useMediaQuery("(max-width: 639px)");
+  // More charts beside this one (TradingView's layouts), on a screen wide enough for them: kept per account.
+  const narrow = useMediaQuery("(max-width: 1023px)");
+  const [lay, setLayState] = useState<LayoutState>(readLayout);
+  const setLay = (next: LayoutState) => {
+    setLayState(next);
+    saveLayout(next);
+  };
+  const panesShown = narrow ? 0 : extraPanes(lay.layout);
+  const twoRows = panesShown > 0 && (lay.layout === "2v" || lay.layout === "4");
   useEffect(() => {
     if (!phone || full) return;
     const size = () => setViewH(window.innerHeight);
@@ -358,6 +373,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const sheetSymbol = !rule && !hlSymbol && FUTURES.includes(symbol) ? symbol : null;
   const feed: Feed = hlSymbol ? "hyperliquid" : sheetSymbol ? "sheet" : "binance";
   const charted = rule ? symbol : hlSymbol ?? sheetSymbol;
+  const mainMarket = useMemo(() => ({ charted, feed }), [charted, feed]);
   // The chat's version of the last setup it rated on this market, drawn beside the trader's while switched on.
   const ai = useAiSetups();
   const aiHere = charted ? ai.by[aiMarket(charted)] ?? null : null;
@@ -479,6 +495,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, ind.liqest, feed, liqMapOn],
   );
   const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0);
+  // One row of charts, or two (stacked, or the grid of four): a row is half the height then.
+  const rowH = twoRows ? (full ? Math.max(200, (viewH - 190) / 2) : 340) : full ? Math.max(320, viewH - 150) : phone ? Math.max(300, viewH - 270) : 500;
+  const mainH = rowH + 110 * flowPanes;
   const daily = useMemo(() => {
     if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
     // Only the opens and yesterday's value area, as his template has them; yesterday's high, low and middle stay off.
@@ -1252,10 +1271,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   )}
                 </span>
               )}
+              {!narrow && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
               <button
                 type="button"
                 onClick={() => setFull((f) => !f)}
-                className={`order-last ${full ? "" : "ml-auto"} flex shrink-0 items-center rounded p-1 text-muted-foreground transition-colors hover:text-foreground`}
+                className={`order-last ${full || !narrow ? "" : "ml-auto"} flex shrink-0 items-center rounded p-1 text-muted-foreground transition-colors hover:text-foreground`}
                 title={full ? "Leave full screen (Esc)" : "Full screen"}
                 aria-pressed={full}
                 data-testid="terminal-fullscreen"
@@ -1274,7 +1294,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </p>
               )}
             </div>
-            <div ref={chartBox} className="relative min-w-0 overflow-hidden p-1.5">
+            <div className={panesShown ? `grid min-w-0 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0"} data-testid="terminal-charts">
+            <div ref={chartBox} className="relative min-w-0 overflow-hidden bg-card p-1.5">
               {/* Candles on their way: a new market, a new timeframe, or the first load. */}
               <LoadBar loading={candlesQ.isFetching && (candlesQ.isLoading || candlesQ.isPlaceholderData)} className="absolute inset-x-0 top-0 z-20" />
               {candles.length > 0 && (
@@ -1329,7 +1350,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     onManage={hlSymbol ? (price, x, y, boxId) => void hlDesk.current?.manageAt(price, x, y, boxId) : null}
                     onBoxClick={hlSymbol ? (id) => hlDesk.current?.select(id) : null}
                     loadPage={(before) => look.candleStyle === "renko" ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted ?? symbol, baseTf, before, feed).then((r) => (tfFold ? { ...r, candles: foldBars(r.candles, tfFold) } : r))}
-                    height={full ? Math.max(320, viewH - 150) : (phone ? Math.max(300, viewH - 270) : 500) + 110 * flowPanes}
+                    height={mainH}
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
@@ -1359,9 +1380,25 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     rulesCoin={hlSymbol || undefined}
                     snapRef={snapRef}
                     flow={flow}
+                    link={panesShown ? "terminal" : undefined}
                   />
                 </Suspense>
               )}
+            </div>
+            {lay.panes.slice(0, panesShown).map((p, i) => (
+              <div key={i} className="min-w-0 overflow-hidden bg-card p-1.5">
+                <ChartPane
+                  index={i + 1}
+                  pane={p}
+                  onChange={(next) => setLay({ ...lay, panes: lay.panes.map((x, j) => (j === i ? next : x)) })}
+                  main={mainMarket}
+                  tfs={tfs.all}
+                  trades={trades}
+                  height={(lay.layout === "2h" || (lay.layout === "4" && i === 0) ? mainH : rowH) - PANE_BAR}
+                  link="terminal"
+                />
+              </div>
+            ))}
             </div>
           </div>
 

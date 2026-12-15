@@ -54,6 +54,7 @@ import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
 import { Measure } from "@/components/chart/measure";
+import { CrosshairLink } from "@/components/chart/crosshair-link";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
@@ -486,6 +487,7 @@ export function Candles({
   snapRef,
   flow,
   days,
+  link,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -593,6 +595,8 @@ export function Candles({
   flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean; est?: boolean } | null;
   /** Each day's lean the coaches called: a strip just above the dates. */
   days?: DayMark[];
+  /** Charts of one group show each other's crosshair time (the terminal's multi-chart layout). */
+  link?: string;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -2357,6 +2361,7 @@ export function Candles({
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
       <Measure api={api as any} host={hostRef} candles={candles} />
+      {link && <CrosshairLink api={api as any} host={hostRef} group={link} epoch={epoch} />}
       <div
         ref={hostRef}
         style={{ height }}
