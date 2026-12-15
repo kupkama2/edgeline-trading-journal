@@ -110,7 +110,8 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
   ["vp", "Volume profile", "Volume profile of what is on screen"],
   ["lvl", "Daily levels", "Opens and yesterday's value area"],
   ["vwap", "VWAP", "Session VWAP, from each UTC day's open"],
-  ["atr", "ATR", "How far price normally travels today"],
+  ["atr", "ATR", "How far price normally travels today: daily ATR 14"],
+  ["atr20", "ATR 20", "The same on 20 days, today left out (offset 1): dashed"],
   ["read", "Market Read", "Direction and strength per timeframe"],
   ["squeeze", "Compression", "The 100, 200 and 300 averages together and flat"],
   ["oi", "Open interest", "In a pane under the chart; its bars say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way"],
@@ -435,16 +436,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // How far price normally travels today, from the day bars: only below the daily chart, where "today" is a stretch of bars.
   // Daily levels: opens and yesterday's value area, on UTC days, so not for the futures (their session is not a UTC day).
   const lvlOn = ind.lvl && intraday && feed !== "sheet";
-  const dayQ = useTerminalCandles((ind.atr || lvlOn) && intraday ? charted : null, "1d", feed, 60_000);
+  const dayQ = useTerminalCandles((ind.atr || ind.atr20 || lvlOn) && intraday ? charted : null, "1d", feed, 60_000);
   const days = dayQ.data?.candles;
   // Today's bar from the day feed can be a quarter minute old: the tape's last price widens it.
-  const atr = useMemo(() => {
-    if (!ind.atr || !intraday || !days?.length || last == null) return null;
+  const dayBars = useMemo(() => {
+    if (!intraday || !days?.length || last == null) return null;
     const today = days[days.length - 1];
-    return dailyAtrLevels([...days.slice(0, -1), { ...today, h: Math.max(today.h, last), l: Math.min(today.l, last) }]);
-  }, [days, ind.atr, interval, last]);
+    return [...days.slice(0, -1), { ...today, h: Math.max(today.h, last), l: Math.min(today.l, last) }];
+  }, [days, interval, last]);
+  const atr = useMemo(() => (ind.atr && dayBars ? dailyAtrLevels(dayBars) : null), [ind.atr, dayBars]);
+  // The same on 20 completed days: the "ATR 20, offset 1" setting.
+  const atr20 = useMemo(() => (ind.atr20 && dayBars ? dailyAtrLevels(dayBars, 20) : null), [ind.atr20, dayBars]);
   // The lines move only when today makes a new high or low, so they are redrawn only then, not on every tick.
-  const atrSig = atr ? `${atr.hi}|${atr.lo}|${atr.reachedHi}|${atr.reachedLo}` : "";
+  const atrSig = [atr, atr20].map((a) => (a ? `${a.hi}|${a.lo}|${a.reachedHi}|${a.reachedLo}` : "")).join("/");
   const [look, setLookState] = useState<IndicatorLook>(readLook);
   /* Renko bricks replace the bars on the chart only; the read, ATR and levels stay on the real bars. */
   const renkoOn = look.candleStyle === "renko";
@@ -537,8 +541,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const chartAlerts = usePriceAlertsOnChart(hlSymbol, last, setAlertLines);
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
-    const line = (price: number, title: string, reached: boolean): ContextLevel => ({ price, priceHigh: null, title: reached ? `${title} ✓` : title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed: false, dotted: true, zone: false, box: false, src: "atr" });
+    const line = (price: number, title: string, reached: boolean, dashed = false): ContextLevel => ({ price, priceHigh: null, title: reached ? `${title} ✓` : title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed, dotted: !dashed, zone: false, box: false, src: "atr" });
     if (atr) out.push(line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo));
+    if (atr20) out.push(line(atr20.hi, "ATR20 hi", atr20.reachedHi, true), line(atr20.lo, "ATR20 lo", atr20.reachedLo, true));
     // His Daily levels colours: opens and the POC the key grey, the value area's edges a step fainter; opens dashed.
     // Yesterday's value area: ticked once today's range has traded through it.
     const today = days?.[days.length - 1];
