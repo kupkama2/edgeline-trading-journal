@@ -54,6 +54,7 @@ import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
 import { Measure } from "@/components/chart/measure";
+import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert-bells";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
@@ -2357,6 +2358,7 @@ export function Candles({
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
       <Measure api={api as any} host={hostRef} candles={candles} />
+      {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
       <div
         ref={hostRef}
         style={{ height }}
@@ -2539,8 +2541,14 @@ export function Candles({
               alert = l.price;
             }
           }
+          // On a line (a horizontal line he drew, a level): its own price, not the pointer's.
+          const onLine = lineNear(
+            (p) => a.series.priceToCoordinate(p),
+            [...(drawings && drawingsShown ? horizontalPrices(drawings.drawings() as any) : []), ...(contextRef.current ?? []).filter((l) => l.src !== "alert").flatMap((l) => (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]))],
+            e.clientY - r.top,
+          );
           setAlertDraft(null);
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib, ind: onHideIndicator ? indicatorAt(e.clientX - r.left, e.clientY - r.top) : null });
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: onLine ?? (price != null && isFinite(price as number) ? Number(price) : null), alert, fib, ind: onHideIndicator ? indicatorAt(e.clientX - r.left, e.clientY - r.top) : null });
         }}
       />
       {menu && (
@@ -2555,7 +2563,7 @@ export function Candles({
               menu.ind && onHideIndicator && ["hide-ind", `Hide ${CHART_INDICATOR_NAMES[menu.ind]}`, () => onHideIndicator(menu.ind!)],
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
               menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
-              menu.price != null && alerts && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
+              menu.price != null && alerts && (menu.alert == null || menu.alert.toFixed(digitsFor(menu.alert)) !== menu.price.toFixed(digitsFor(menu.price))) && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
               ...(menu.fib && fibActs
                 ? (() => {
                     const id = menu.fib;

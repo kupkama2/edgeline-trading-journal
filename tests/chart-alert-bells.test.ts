@@ -1,0 +1,31 @@
+import { describe, expect, it } from "vitest";
+import { horizontalPrices, lineNear } from "../client/src/components/chart/alert-bells";
+
+// A price scale of one pixel per point, 100 at the top.
+const toY = (p: number) => 100 - p;
+
+describe("the line a right-click is on", () => {
+  it("takes the nearest line within a few pixels", () => {
+    expect(lineNear(toY, [50, 54, 60], 49)).toBe(50);
+    expect(lineNear(toY, [50, 54, 60], 47)).toBe(54);
+  });
+  it("is none when no line is that near", () => {
+    expect(lineNear(toY, [50, 60], 30)).toBeNull();
+    expect(lineNear(toY, [], 50)).toBeNull();
+  });
+  it("skips prices off the scale", () => {
+    expect(lineNear(() => null, [50], 50)).toBeNull();
+    expect(lineNear(toY, [NaN, 50], 50)).toBe(50);
+  });
+});
+
+describe("horizontal lines among the drawings", () => {
+  it("are read at their one price, other drawings left out", () => {
+    const list = [
+      { kind: "horizontal-line", points: [{ price: 4512.25 }] },
+      { kind: "fib-retracement", points: [{ price: 1 }, { price: 2 }] },
+      { kind: "horizontal-line", points: [] },
+    ];
+    expect(horizontalPrices(list)).toEqual([4512.25]);
+  });
+});
