@@ -54,6 +54,8 @@ import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
 import { Measure } from "@/components/chart/measure";
+import { Sessions } from "@/components/chart/sessions";
+import { ScaleModes } from "@/components/chart/scale-modes";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
@@ -2357,6 +2359,7 @@ export function Candles({
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
       <Measure api={api as any} host={hostRef} candles={candles} />
+      <Sessions api={api as any} host={hostRef} candles={candles} interval={interval} symbol={seriesKey} epoch={epoch} />
       <div
         ref={hostRef}
         style={{ height }}
@@ -2624,20 +2627,22 @@ export function Candles({
         </form>
       )}
       {scaleBox && (
+        <div className="absolute z-10 flex -translate-x-full -translate-y-full gap-1" style={{ left: scaleBox.x - 4, top: scaleBox.y - 4 }}>
+        <ScaleModes api={api as any} interval={interval} epoch={epoch} />
         <button
           type="button"
           onClick={autoScale}
           className={cn(
-            "absolute z-10 -translate-x-full -translate-y-full rounded border px-1.5 py-0.5 font-mono text-[11px] shadow-sm",
+            "rounded border px-1.5 py-0.5 font-mono text-[11px] shadow-sm",
             scaleBox.auto ? "border-primary/50 bg-primary/15 text-primary" : "border-border bg-background/90 text-muted-foreground hover:text-foreground",
           )}
-          style={{ left: scaleBox.x - 4, top: scaleBox.y - 4 }}
           title={scaleBox.auto ? "Auto: the price scale fits the candles in view. Click to fix it." : "Back to the automatic price scale"}
           aria-pressed={scaleBox.auto}
           data-testid="button-chart-auto-scale"
         >
           auto
         </button>
+        </div>
       )}
       <div
         ref={hoverRef}
