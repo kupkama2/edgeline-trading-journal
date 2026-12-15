@@ -19,7 +19,7 @@ import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
 type DrawingLib = typeof import("lightweight-charts-drawing");
 import { positionOf } from "@shared/setup-facts";
 import { POS_BLUE, POS_GREY, swapOldPositionColours } from "@/lib/position-colours";
-import { Anchor, ArrowDownRight, ArrowUpRight, ChartBarBig, DollarSign, Eye, EyeOff, Magnet, Minus, MousePointer2, Rows3, Square, Star, Trash2, TrendingUp } from "lucide-react";
+import { Anchor, ArrowDownRight, ArrowRightFromLine, ArrowUpRight, ChartBarBig, DollarSign, Equal, Eye, EyeOff, Magnet, Minus, MousePointer2, MoveUpRight, Rows3, SeparatorVertical, Square, Star, Trash2, TrendingUp, Type } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 import { DRAWINGS_EVENT } from "@/lib/chat-drawings";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
@@ -75,6 +75,10 @@ export function fibLevels(rgb: string): Lvl[] {
   return out.sort((a, b) => a.coeff - b.coeff);
 }
 
+/** Lines and text drawn by hand: a light grey that reads on the dark chart (and the light one), as the box. */
+const LINE_GREY = "#9598A1";
+const TEXT_GREY = "#B2B5BE";
+
 const isBear = (d: { points: { price: number }[] }) => d.points.length >= 2 && d.points[1].price < d.points[0].price;
 
 let defaultsSet = false;
@@ -126,6 +130,26 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
       const grey = "#787B86";
       return { ...factoryStyleFor(kind), color: "rgba(120, 123, 134, 0)", width: 1, backgroundColor: grey, fillBackground: true, transparency: 85, rectMiddleLine: { visible: true, color: grey, width: 1, style: "dotted" } };
     }
+    if (kind === "ray" || kind === "arrow" || kind === "vertical-line") {
+      // A light grey line, as the box: the library's blue is the app's colour for buttons and links.
+      return { ...factoryStyleFor(kind), color: LINE_GREY, textColor: LINE_GREY, width: kind === "vertical-line" ? 1 : 2 };
+    }
+    if (kind === "parallel-channel") {
+      // Grey edges, a dashed middle, a faint grey fill between them.
+      const base = factoryStyleFor(kind);
+      return {
+        ...base,
+        color: LINE_GREY,
+        textColor: LINE_GREY,
+        backgroundColor: "#787B86",
+        transparency: 88,
+        levels: (base.levels ?? []).map((l: any) => ({ ...l, color: l.coeff === 0.5 ? "rgba(149,152,161,0.6)" : LINE_GREY })),
+      };
+    }
+    if (kind === "text") {
+      // Plain light text on the chart, no box.
+      return { ...factoryStyleFor(kind), color: TEXT_GREY, textColor: TEXT_GREY, fontSize: 13, fillBackground: false, drawBorder: false };
+    }
     if (kind !== "fib-retracement") return undefined;
     // factoryStyleFor, not defaultStyleFor: the latter reads this override and would recurse.
     const base = factoryStyleFor("fib-retracement");
@@ -154,13 +178,18 @@ const storeKey = (symbol: string) => rawKey(drawingsMarket(symbol));
 
 export const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] = [
   { kind: "trend-line", label: "Trend line", Icon: TrendingUp },
+  { kind: "ray", label: "Ray", Icon: ArrowRightFromLine },
   { kind: "horizontal-line", label: "Horizontal line", Icon: Minus },
+  { kind: "vertical-line", label: "Vertical line", Icon: SeparatorVertical },
+  { kind: "parallel-channel", label: "Parallel channel", Icon: Equal },
   { kind: "fib-retracement", label: "Fib retracement", Icon: Rows3 },
   { kind: "rectangle", label: "Box", Icon: Square },
   { kind: "long-position", label: "Long position", Icon: ArrowUpRight },
   { kind: "short-position", label: "Short position", Icon: ArrowDownRight },
   { kind: "fixed-range-volume-profile", label: "Fixed range volume profile", Icon: ChartBarBig },
   { kind: "anchored-vwap", label: "Anchored VWAP", Icon: Anchor },
+  { kind: "arrow", label: "Arrow", Icon: MoveUpRight },
+  { kind: "text", label: "Text", Icon: Type },
 ];
 
 /* What the selected drawing's panel needs from the layer: a drawing's real style, and a way to set it. */
@@ -385,6 +414,21 @@ export function useChartDrawings(
         return true;
       };
       const offSel = m.on("selection", dress);
+      /* A text placed, or double-clicked: he types its words. Asked after the click is done, so the library's own
+         gesture ends first; a new text left empty is taken away again. */
+      const offText = m.on("textEdit", (d: any) => {
+        const fresh = !d.text;
+        setTimeout(() => {
+          const now = m.drawings().find((x: any) => x.id === d.id) as any;
+          if (!now) return;
+          const t = window.prompt("Text", now.text ?? "");
+          if (t == null || !t.trim()) {
+            if (fresh && !now.text) m.remove(now.id);
+            return;
+          }
+          if (t !== now.text) m.update({ ...now, text: t });
+        }, 0);
+      });
       /* Drawings added from elsewhere (the chat, or another device): taken in as one step that Ctrl+Z takes back. */
       const market = drawingsMarket(symbol);
       const takeIn = (e: Event) => {
@@ -434,6 +478,7 @@ export function useChartDrawings(
         offUpd();
         offRemove();
         offSel();
+        offText();
         window.removeEventListener(DRAWINGS_EVENT, takeIn);
         window.removeEventListener(CHART_STATE_EVENT, takeIn);
         clearInterval(tick);
@@ -594,7 +639,7 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
   );
 }
 
-const KIND_NAME: Record<string, string> = { "fib-retracement": "Fib", "trend-line": "Trend line", "horizontal-line": "Horizontal line", rectangle: "Box", "long-position": "Long", "short-position": "Short", "fixed-range-volume-profile": "Volume profile", "anchored-vwap": "Anchored VWAP" };
+const KIND_NAME: Record<string, string> = { "fib-retracement": "Fib", "trend-line": "Trend line", "horizontal-line": "Horizontal line", rectangle: "Box", "long-position": "Long", "short-position": "Short", "fixed-range-volume-profile": "Volume profile", "anchored-vwap": "Anchored VWAP", ray: "Ray", "vertical-line": "Vertical line", "parallel-channel": "Parallel channel", arrow: "Arrow", text: "Text" };
 
 /**
  * The selected drawing's panel, as TradingView's: its template (his Bull and Bear fibs, "auto" by the way it was
