@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  plannedRisk,
   bookedSoFar,
   collapseFills,
   fillOutsideTrade,
@@ -9,6 +10,7 @@ import {
   validateFill,
 } from "../shared/fills";
 import { computeMetrics } from "../shared/metrics";
+import { standingOf } from "../shared/marks";
 import { trade } from "./helpers";
 import { parseExtraTargets, type TradeFill } from "../shared/schema";
 
@@ -122,7 +124,7 @@ describe("computeMetrics with fills", () => {
 
   it("an add that loses still nets against the moved average", () => {
     // Long 2 @100, add 2 @110 (avg 105 on 4), close all at 102:
-    // 4 × (102 − 105) = −$12; planned risk was $20 → −0.6R.
+    // 4 × (102 − 105) = −$12; 1R is both fills to the stop at 90: 2×10 + 2×20 = $60 → −0.2R.
     const t = trade({
       size: 2,
       exitPrice: 102,
@@ -130,7 +132,7 @@ describe("computeMetrics with fills", () => {
     });
     const m = computeMetrics(t);
     expect(m.actualPnL).toBeCloseTo(-12);
-    expect(m.actualR).toBeCloseTo(-0.6);
+    expect(m.actualR).toBeCloseTo(-0.2);
   });
 });
 
@@ -424,12 +426,12 @@ describe("average exit price versus a full fill ledger", () => {
   });
 
   it("does NOT once you add to the position", () => {
-    // Doubling up at 130 and closing the lot at 160 makes 9R; no exit price
-    // on a single row reproduces that, because the average entry moved.
+    // Doubling up at 130 and closing the lot at 160: the add is risked too, so
+    // 1R grows with it, and no exit price on a single row reproduces the result.
     const added = computeMetrics(
       trade({ ...base, exitPrice: 160, fills: [fill(1, "add", 130, 10, "10")] } as any),
     );
-    expect(added.actualR).toBeCloseTo(9);
+    expect(added.actualR).toBeCloseTo(1.8);
     expect(computeMetrics(trade({ ...base, exitPrice: 160 } as any)).actualR).toBeCloseTo(6);
   });
 });
@@ -456,5 +458,24 @@ describe("bookedSoFar", () => {
     const b = bookedSoFar(trade({ size: 4, direction: "short", fills: [fill("partial", 102, 1, "2026-08-03T10:00:00Z")] }));
     expect(b?.booked).toBe(-2);
     expect(b?.leftPct).toBe(75);
+  });
+});
+
+describe("plannedRisk: a ladder is 1R as a whole", () => {
+  const base = { direction: "short", entryPrice: 100, initialStop: 110, size: 1, sizeUnit: "base", pointValue: 1 } as any;
+  const add = (price: number, size: number) => ({ id: 1, tradeId: 1, kind: "add", price, size, time: "2026-12-01T10:00:00Z", note: null }) as any;
+  it("adds each fill's own distance to the original stop", () => {
+    expect(plannedRisk({ ...base, fills: [add(104, 9)] })).toBeCloseTo(10 + 9 * 6);
+  });
+  it("a small first fill no longer turns a few dollars into a hundred R", () => {
+    const t = { ...base, fills: [add(104, 9)], status: "open" };
+    // Price at 106: open loss on 10 units from an average of 103.6.
+    const s = standingOf(t, 106);
+    expect(s.currentR).toBeCloseTo(-(10 * 2.4) / 64, 6);
+    expect(s.toStopR).toBeCloseTo(4 / 6.4, 6);
+  });
+  it("an add already through the stop adds nothing; no stop is null", () => {
+    expect(plannedRisk({ ...base, fills: [add(112, 5)] })).toBeCloseTo(10);
+    expect(plannedRisk({ ...base, initialStop: null })).toBeNull();
   });
 });

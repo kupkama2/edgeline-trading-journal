@@ -38,7 +38,8 @@ import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
 import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/components/chart-levels";
 import { type ReplayEvent } from "@shared/replay";
 import { Play } from "lucide-react";
-import { DrawingBar, drawingExtras, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
+import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
+import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
 import { FIB_BANDS, sameBand } from "@/lib/terminal-rules";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
@@ -53,6 +54,12 @@ import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lin
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
+import { Measure } from "@/components/chart/measure";
+import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert-bells";
+import { Sessions } from "@/components/chart/sessions";
+import { ScaleModes } from "@/components/chart/scale-modes";
+import { Compare } from "@/components/chart/compare";
+import { CrosshairLink } from "@/components/chart/crosshair-link";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
@@ -210,6 +217,7 @@ export function TradeChart({
     tf === "auto" ? undefined : tf,
   );
   const replay = useReplay(trade, data?.candles ?? []);
+  const chartKeys = useMemo<ChartKeysOpts>(() => ({ timeframes: TIMEFRAMES.map((f) => f.id).filter((f) => f !== "auto"), onTimeframe: (f) => setTf(f as Timeframe) }), []);
 
   /* Spread into the deps rather than the object itself: a caller that builds
      its draft inline hands us a new object on every keystroke, and a memo
@@ -417,6 +425,7 @@ export function TradeChart({
           fills={fillMarks}
           // Opened closed in on the trade, with the drawings made on this market in the Terminal.
           startAt={new Date(trade.entryTime).getTime()}
+          keys={chartKeys}
           endAt={trade.exitTime ? new Date(trade.exitTime).getTime() : null}
           drawingsKey={bare ? undefined : data.pair ?? trade.symbol}
           drawingsBar={false}
@@ -485,6 +494,8 @@ export function Candles({
   snapRef,
   flow,
   days,
+  keys,
+  link,
 }: {
   /** The trade whose candle route pages history. Omit it and pass `loadPage`. */
   tradeId?: number;
@@ -592,6 +603,10 @@ export function Candles({
   flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean; est?: boolean } | null;
   /** Each day's lean the coaches called: a strip just above the dates. */
   days?: DayMark[];
+  /** The keys' timeframes and symbol search (typed "15" then Enter; a letter). */
+  keys?: ChartKeysOpts;
+  /** Charts of one group show each other's crosshair time (the terminal's multi-chart layout). */
+  link?: string;
 }) {
   const { theme } = useTheme();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -655,6 +670,8 @@ export function Candles({
    * would re-run every effect in this component on each page.
    */
   const olderRef = useRef<Candle[]>([]);
+  // How many older bars were paged in: the overlays count bars as the chart does, so they need to know.
+  const [olderN, setOlderN] = useState(0);
   const loadingRef = useRef(false);
   /** Binance had nothing before the earliest bar — stop asking. */
   const exhaustedRef = useRef(false);
@@ -751,6 +768,7 @@ export function Candles({
   const generationRef = useRef(0);
   useEffect(() => {
     olderRef.current = [];
+    setOlderN(0);
     exhaustedRef.current = false;
     generationRef.current += 1;
     // A fetch still in flight belongs to the old timeframe; it must not hold
@@ -763,6 +781,10 @@ export function Candles({
     const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
     return visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
   };
+
+  /** The bars as the chart holds them, for the overlays: their bar numbers are the chart's own. */
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const drawnBars = useMemo(() => bars(), [candles, olderN, visibleUntil]);
 
   /** The trend band over everything drawn, or nothing when it is switched off. */
   const bandRef = useRef(band);
@@ -875,6 +897,7 @@ export function Candles({
         return;
       }
       olderRef.current = [...older, ...olderRef.current];
+      setOlderN(olderRef.current.length);
       const ts = a.chart.timeScale();
       const was = ts.getVisibleLogicalRange();
       a.series.setData(styleCandles(bars(), candleStyle));
@@ -2354,7 +2377,13 @@ export function Candles({
 
   const body = (
     <div className="relative min-w-0 flex-1">
-      {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={candles} days={days} epoch={epoch} />}
+      {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} />}
+      <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} />
+      <ChartKeys host={hostRef} dm={drawings} opts={keys} />
+      {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
+      <Sessions api={api as any} host={hostRef} candles={drawnBars} interval={interval} symbol={seriesKey} epoch={epoch} />
+      {drawingsKey && <Compare api={api as any} host={hostRef} candles={drawnBars} symbol={drawingsKey} interval={interval} epoch={epoch} />}
+      {link && <CrosshairLink api={api as any} host={hostRef} group={link} epoch={epoch} />}
       <div
         ref={hostRef}
         style={{ height }}
@@ -2537,8 +2566,14 @@ export function Candles({
               alert = l.price;
             }
           }
+          // On a line (a horizontal line he drew, a level): its own price, not the pointer's.
+          const onLine = lineNear(
+            (p) => a.series.priceToCoordinate(p),
+            [...(drawings && drawingsShown ? horizontalPrices(drawings.drawings() as any) : []), ...(contextRef.current ?? []).filter((l) => l.src !== "alert").flatMap((l) => (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]))],
+            e.clientY - r.top,
+          );
           setAlertDraft(null);
-          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: price != null && isFinite(price as number) ? Number(price) : null, alert, fib, ind: onHideIndicator ? indicatorAt(e.clientX - r.left, e.clientY - r.top) : null });
+          setMenu({ x: e.clientX - r.left, y: e.clientY - r.top, price: onLine ?? (price != null && isFinite(price as number) ? Number(price) : null), alert, fib, ind: onHideIndicator ? indicatorAt(e.clientX - r.left, e.clientY - r.top) : null });
         }}
       />
       {menu && (
@@ -2553,7 +2588,7 @@ export function Candles({
               menu.ind && onHideIndicator && ["hide-ind", `Hide ${CHART_INDICATOR_NAMES[menu.ind]}`, () => onHideIndicator(menu.ind!)],
               menu.price != null && ["copy", `Copy price ${menu.price.toFixed(digitsFor(menu.price))}`, () => copyPrice(menu.price!)],
               menu.alert != null && alerts && ["alert-remove", `Remove alert ${menu.alert}`, () => alerts.remove(menu.alert!)],
-              menu.price != null && alerts && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
+              menu.price != null && alerts && (menu.alert == null || menu.alert.toFixed(digitsFor(menu.alert)) !== menu.price.toFixed(digitsFor(menu.price))) && ["alert", `Add alert at ${menu.price.toFixed(digitsFor(menu.price))}`, () => setAlertDraft({ x: menu.x, y: menu.y, price: Number(menu.price!.toFixed(digitsFor(menu.price!))), text: "", busy: false })],
               ...(menu.fib && fibActs
                 ? (() => {
                     const id = menu.fib;
@@ -2622,20 +2657,22 @@ export function Candles({
         </form>
       )}
       {scaleBox && (
+        <div className="absolute z-10 flex -translate-x-full -translate-y-full gap-1" style={{ left: scaleBox.x - 4, top: scaleBox.y - 4 - (days?.length ? 12 : 0) }}>
+        <ScaleModes api={api as any} interval={interval} epoch={epoch} />
         <button
           type="button"
           onClick={autoScale}
           className={cn(
-            "absolute z-10 -translate-x-full -translate-y-full rounded border px-1.5 py-0.5 font-mono text-[11px] shadow-sm",
+            "rounded border px-1.5 py-0.5 font-mono text-[11px] shadow-sm",
             scaleBox.auto ? "border-primary/50 bg-primary/15 text-primary" : "border-border bg-background/90 text-muted-foreground hover:text-foreground",
           )}
-          style={{ left: scaleBox.x - 4, top: scaleBox.y - 4 }}
           title={scaleBox.auto ? "Auto: the price scale fits the candles in view. Click to fix it." : "Back to the automatic price scale"}
           aria-pressed={scaleBox.auto}
           data-testid="button-chart-auto-scale"
         >
           auto
         </button>
+        </div>
       )}
       <div
         ref={hoverRef}

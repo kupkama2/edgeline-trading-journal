@@ -11,6 +11,7 @@ import { TypedPositions } from "@/components/portfolio/typed";
 import { Link, useRoute } from "wouter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { dropSpikes } from "@shared/spikes";
 import { ColorType, createChart, LineSeries, type IChartApi, type UTCTimestamp } from "lightweight-charts";
 import { AlertTriangle, ChevronDown, ChevronRight, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -188,6 +189,7 @@ function VaultList({ vaults, hiddenKeys, shadeOf, onPnl, onHide }: { vaults: Vau
 
 /** A line of the vault's account value, small. */
 function Sparkline({ points }: { points: [number, number][] }) {
+  points = dropSpikes(points, (p) => p[1]);
   if (points.length < 2) return <span className="text-muted-foreground">—</span>;
   const vs = points.map((p) => p[1]);
   const lo = Math.min(...vs);
@@ -232,7 +234,7 @@ function ValueChart({ history }: { history: Page["history"] }) {
     const line = chart.addSeries(LineSeries, { color: "#38bdf8", lineWidth: 2, priceLineVisible: false, lastValueVisible: !isPublic });
     // The chart wants each second once, in order: two snapshots in the same second (a read right after another) keep the later.
     const bySecond = new Map<number, number>();
-    history.forEach((h) => {
+    dropSpikes(history, (h) => h.value).forEach((h) => {
       const t = Math.floor(new Date(h.at).getTime() / 1000);
       if (Number.isFinite(t)) bySecond.set(t, h.value);
     });

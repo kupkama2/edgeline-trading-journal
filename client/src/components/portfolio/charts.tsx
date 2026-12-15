@@ -1,11 +1,13 @@
+import { dropSpikes } from "@shared/spikes";
 import { useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 
 export const PALETTE = ["#38bdf8", "#34d399", "#f59e0b", "#a78bfa", "#f472b6", "#fb7185", "#2dd4bf", "#facc15", "#60a5fa", "#c084fc", "#4ade80", "#f97316", "#94a3b8", "#e879f9", "#22d3ee", "#fda4af", "#a3e635"];
 
 /** A value over days as a filled line, with the day under the pointer named above it. */
-export function ValueLine({ points, format, testId }: { points: { label: string; value: number }[]; format: (v: number) => string; testId?: string }) {
+export function ValueLine({ points: raw, format, testId }: { points: { label: string; value: number }[]; format: (v: number) => string; testId?: string }) {
   const [at, setAt] = useState<number | null>(null);
+  const points = dropSpikes(raw, (p) => p.value);
   if (points.length < 2) return <p className="py-6 text-center text-[12px] text-muted-foreground">The chart draws itself once there are two days to join.</p>;
   const W = 600;
   const H = 150;

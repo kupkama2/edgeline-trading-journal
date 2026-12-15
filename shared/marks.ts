@@ -1,5 +1,5 @@
 import { currentStop } from "./stops";
-import { positionLedger } from "./fills";
+import { baseQty, plannedRisk, positionLedger } from "./fills";
 import type { TradeFill } from "./schema";
 /**
  * Where an open trade stands against its plan, right now.
@@ -157,10 +157,14 @@ export function standingOf(
       : Number.isFinite(perPoint) && perPoint > 0
         ? move * perPoint
         : null;
-  const currentR = risk > 0 ? (ledger != null && perPoint > 0 ? pnl! / (risk * perPoint) : move / risk) : null;
-  const toStopR = risk > 0 && stopNow != null ? (sign * (price - stopNow)) / risk : null;
+  // 1R with adds is everything that went on against the original stop; per unit of price it is that over the whole size.
+  const planned = ledger != null && risk > 0 ? plannedRisk(t as any) : null;
+  const total = ledger != null ? ledger.initialQty + (t.fills ?? []).filter((f) => f.kind === "add").reduce((n, f) => n + baseQty(f.size, t.sizeUnit, f.price), 0) : 0;
+  const unit = planned != null && total > 0 ? planned / (total * (t.pointValue || 1)) : risk;
+  const currentR = risk > 0 ? (ledger != null && perPoint > 0 ? pnl! / (planned ?? risk * perPoint) : move / risk) : null;
+  const toStopR = unit > 0 && stopNow != null ? (sign * (price - stopNow)) / unit : null;
   const toTargetR =
-    risk > 0 && t.initialTarget != null ? (sign * (t.initialTarget - price)) / risk : null;
+    unit > 0 && t.initialTarget != null ? (sign * (t.initialTarget - price)) / unit : null;
   const crossedStop = stopNow != null && (sign > 0 ? price <= stopNow : price >= stopNow);
   const crossedTarget =
     t.initialTarget != null && (sign > 0 ? price >= t.initialTarget : price <= t.initialTarget);

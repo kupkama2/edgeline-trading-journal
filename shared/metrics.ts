@@ -1,5 +1,5 @@
 import type { Trade, TradeFill, TradeWithTags } from "./schema";
-import { totalPnLWithFills } from "./fills";
+import { plannedRisk, totalPnLWithFills } from "./fills";
 import { maskAmount } from "./redact";
 
 export interface TradeMetrics {
@@ -134,18 +134,18 @@ export function computeMetrics(t: Trade & { fills?: TradeFill[] }): TradeMetrics
   // this, null coerces to 0 and every R figure silently becomes entry-relative
   // nonsense rather than being reported as unknown.
   const risk = t.initialStop == null ? 0 : Math.abs(t.entryPrice - t.initialStop);
-  const riskDollars = risk * perPoint;
+  const hasFills = (t.fills?.length ?? 0) > 0;
+  // With adds, 1R is everything that went on against the original stop (shared/fills.ts).
+  const riskDollars = hasFills && risk > 0 ? (plannedRisk(t) ?? risk * perPoint) : risk * perPoint;
   const safe = risk > 0;
 
   /*
    * A trade with fills settles by the cash-flow ledger: partials banked P&L on
    * the way, adds moved the average entry, and the close settles the rest.
-   * R divides that total by the ORIGINAL planned risk (entry-to-stop on the
-   * opening size), so scaling in raises exposure without quietly re-basing
-   * every R the journal reports. With no fills this is the plain single-fill
-   * arithmetic it always was — same numbers to the last bit.
+   * R divides that total by the planned risk: the opening fill and every add
+   * against the original stop, so a ladder's whole loss is 1R. With no fills
+   * this is the plain single-fill arithmetic it always was.
    */
-  const hasFills = (t.fills?.length ?? 0) > 0;
   const filledPnL = hasFills ? totalPnLWithFills(t) : null;
 
   // Fees only bite once the trade has actually settled — an open trade has

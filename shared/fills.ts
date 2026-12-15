@@ -11,16 +11,35 @@
  *
  *  - Adds move the WEIGHTED AVERAGE entry, and partials realise against that
  *    average — cash-flow accounting, the same maths the broker uses.
- *  - R stays measured against the ORIGINAL planned risk: entry-to-stop on
- *    the size you opened with. Scaling in raises exposure, but "how many R
- *    did this make" keeps meaning "against what I first agreed to lose".
- *    An add that doubles the position does not quietly halve every R.
+ *  - 1R is what everything that went on risked against the ORIGINAL stop:
+ *    the opening fill and every add, each from its own price. A ladder that
+ *    fills one small limit first and the rest after is one trade, and its
+ *    whole planned loss is 1R, not the first fill's. A stop moved later does
+ *    not change it: that shows as more or less than 1R at risk.
  */
 import { parseExtraTargets } from "./trade-helpers";
 import type { Trade, TradeFill } from "./schema";
 
 /** A trade whose fills came along for the ride (TradeWithTags satisfies this). */
 export type TradeWithFills = Trade & { fills?: TradeFill[] };
+
+/**
+ * 1R in dollars: the opening fill and every add, each from its price to the
+ * original stop. An add already through that stop adds nothing. Null with no
+ * stop, or when nothing was at risk.
+ */
+export function plannedRisk(t: TradeWithFills): number | null {
+  if (t.initialStop == null) return null;
+  const stop = t.initialStop;
+  const sign = t.direction === "short" ? -1 : 1;
+  let d = Math.abs(t.entryPrice - stop) * baseQty(t.size, t.sizeUnit, t.entryPrice);
+  for (const f of t.fills ?? []) {
+    if (f.kind !== "add") continue;
+    d += Math.max(0, sign * (f.price - stop)) * baseQty(f.size, t.sizeUnit, f.price);
+  }
+  const out = d * (t.pointValue ?? 1);
+  return out > 0 && Number.isFinite(out) ? out : null;
+}
 
 /** Convert a size in the trade's unit into base units (contracts/coins). */
 export function baseQty(size: number, unit: string, price: number): number {
