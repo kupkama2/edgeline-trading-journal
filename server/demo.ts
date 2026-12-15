@@ -104,7 +104,8 @@ export const isDemoEmail = (email: string | null | undefined): boolean => email 
  * anything else is refused in words the page can show.
  */
 export function demoReadOnly(req: Request, res: Response, next: NextFunction): void {
-  if (!req.session?.demo) return next();
+  if (!req.session?.demo && !(req.session as any)?.guest) return next();
+  const guest = !req.session?.demo;
   if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
     /*
      * A read is not always only a read. Asking a venue again clears what the
@@ -115,12 +116,16 @@ export function demoReadOnly(req: Request, res: Response, next: NextFunction): v
     const q = (req.query ?? {}) as Record<string, unknown>;
     const forced = q.refresh != null || q.fresh != null || q.force != null;
     if (forced || /^\/hyperliquid\/probe\/?$/.test(req.path ?? "")) {
-      res.status(403).json({ message: "This is the demo: it shows what was last read, and cannot ask for a fresh read." });
+      res.status(403).json({ message: guest ? "This trial journal shows what was read from the venue. Sign up to keep it up to date." : "This is the demo: it shows what was last read, and cannot ask for a fresh read." });
       return;
     }
     return next();
   }
-  res.status(403).json({ message: "This is the demo: you can look at everything, but nothing is saved. Sign in for a journal of your own." });
+  res.status(403).json({
+    message: guest
+      ? "This is a trial journal: you can look at everything. Sign up to keep it, write in it and use the AI reads."
+      : "This is the demo: you can look at everything, but nothing is saved. Sign in for a journal of your own.",
+  });
 }
 
 /** Where the built client keeps the tour, and where the source does when the server runs from it. */

@@ -28,8 +28,8 @@
  * an open trade's window starts earlier each minute. So while somebody is
  * at the page the timeframes a live trade is switched to are kept warm too.
  */
-import { inArray, or, and, gt, eq } from "drizzle-orm";
-import { trades } from "@shared/schema";
+import { inArray, or, and, gt, eq, isNotNull } from "drizzle-orm";
+import { trades, users } from "@shared/schema";
 import { venueOfAccount } from "@shared/hyperliquid";
 import { candleStore, db, storageFor } from "./storage";
 import { ensureCatalogue } from "./outcomes";
@@ -55,6 +55,16 @@ export async function warmCharts(now = Date.now(), onlyUser?: number, which: "al
     .selectDistinct({ userId: trades.userId })
     .from(trades)
     .where(onlyUser != null ? and(live, eq(trades.userId, onlyUser)) : live);
+  /*
+   * A trial journal's charts are warmed only while its visitor is at the page (onlyUser): kept warm for
+   * everyone all the time, a week of strangers' open positions would be read every few minutes.
+   */
+  if (onlyUser == null && rows.length) {
+    const guests = new Set(
+      (await db.select({ id: users.id }).from(users).where(and(inArray(users.id, rows.map((r) => r.userId)), isNotNull(users.guestWallet)))).map((r) => r.id),
+    );
+    for (let i = rows.length - 1; i >= 0; i--) if (guests.has(rows[i].userId)) rows.splice(i, 1);
+  }
   const out = { users: rows.length, warmed: 0, failed: 0 };
   const cat = await ensureCatalogue();
   let hlNames: Awaited<ReturnType<typeof hyperliquidAssets>> | null = null;

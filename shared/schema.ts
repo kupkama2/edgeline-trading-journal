@@ -59,6 +59,12 @@ export const users = pgTable("users", {
    * the review — holds on the phone as well as the laptop.
    */
   prefs: text("prefs"),
+  /** A trial journal (server/trial.ts): the Hyperliquid wallet it was read from. Null for every real account. */
+  guestWallet: text("guest_wallet"),
+  /** When the trial journal is deleted unless its visitor signs up. */
+  guestUntil: text("guest_until"),
+  /** When its wallet was last read: a second visit within the hour reads nothing again. */
+  guestSyncedAt: text("guest_synced_at"),
 });
 
 export type User = typeof users.$inferSelect;
@@ -227,6 +233,12 @@ export const trades = pgTable("trades", {
    * plan's reward. NULL for the common single-target trade.
    */
   extraTargets: text("extra_targets"),
+  /**
+   * How the venue says the trade was managed: the stop placed and moved, the
+   * take-profits rested and filled, the order that closed it. JSON
+   * OrderStory (shared/order-story.ts), written only by a venue sync.
+   */
+  orderStory: text("order_story"),
   entryTime: text("entry_time").notNull(), // ISO
   exitPrice: doublePrecision("exit_price"),
   exitTime: text("exit_time"),

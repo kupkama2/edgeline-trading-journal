@@ -123,6 +123,7 @@ ALTER TABLE trades ADD COLUMN IF NOT EXISTS playbook TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS style_id INTEGER;
 -- Planned scale-out levels beyond TP1, as a JSON number[]. NULL = one target.
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS extra_targets TEXT;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS order_story TEXT;
 -- Which account the trade ran in ("Binance Futures", "Apex eval", …).
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS account TEXT;
 -- Whose idea it was — a coach or group whose calls you copy. NULL = your own,
@@ -583,6 +584,10 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at TEXT
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS prefs TEXT;
+-- A trial journal: the wallet it was read from, and when it is deleted unless its visitor signs up.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_wallet TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_until TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS guest_synced_at TEXT;
 
 -- Every table that owns rows gains an owner. Left nullable on purpose: the
 -- rows that predate sign-in have no owner until the first Google account

@@ -26,8 +26,35 @@ import { entryTypeOf } from "@shared/entry-type";
 import type { HlTrade, MarketSeen } from "@shared/hyperliquid";
 import type { InsertTrade, TradeWithTags } from "@shared/schema";
 import type { storageFor } from "./storage";
+import { exitReasonOf, extraTargetsOf, formatOrderStory, stopMovesOf, type OrderStory } from "@shared/order-story";
+import { formatStopMoves } from "@shared/stops";
 
-export type Levels = { initialStop: number | null; initialTarget: number | null };
+/** What the orders add to a trade written from them: the story, and what it proves. */
+function storyFields(t: HlTrade, levels: Levels, initialStop = levels.initialStop, initialTarget = levels.initialTarget) {
+  const story = levels.story;
+  if (!story) return null;
+  const extra = extraTargetsOf(story, t.entryPrice, initialTarget);
+  return {
+    orderStory: formatOrderStory(story),
+    stopMoves: formatStopMoves(stopMovesOf(story)),
+    extraTargets: extra.length ? JSON.stringify(extra) : null,
+    exitReason: t.status === "closed" ? exitReasonOf(story, t.entryPrice, initialStop) : null,
+  };
+}
+
+export type Levels = {
+  initialStop: number | null;
+  initialTarget: number | null;
+  /** Stops an earlier position left, gone before this one opened: a stored stop at one of these was the sync's mistake. */
+  staleStops?: number[];
+  /**
+   * How the orders say the trade was managed, where the venue keeps them
+   * (Hyperliquid): written onto the trade as its order story, its stop
+   * moves, its extra targets and, where a stop or a take-profit took it
+   * out, its exit reason.
+   */
+  story?: OrderStory | null;
+};
 type Store = ReturnType<typeof storageFor>;
 
 /**
@@ -136,6 +163,58 @@ export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return mine;
 }
 
+function storyOnInsert(t: HlTrade, levels: Levels): Record<string, unknown> {
+  const f = storyFields(t, levels);
+  if (!f) return {};
+  const out: Record<string, unknown> = { orderStory: f.orderStory, stopMoves: f.stopMoves, extraTargets: f.extraTargets };
+  if (f.exitReason) out.exitReason = f.exitReason;
+  return out;
+}
+
+/**
+ * The story on a trade found again: always the venue's latest (nobody types
+ * it), and from it the stop moves, extra targets and exit reason — each only
+ * where the trade has none of its own.
+ */
+/**
+ * A stop the sync itself once took from an earlier position's order: put
+ * right. Only on a trade the sync wrote (never a claimed, hand-logged one,
+ * whose stop may be typed), and only when the stored price is exactly one of
+ * those stale orders and not the stop the orders now show.
+ */
+function tookStaleStop(existing: TradeWithTags, levels: Levels): boolean {
+  const s = existing.initialStop;
+  if (s == null || !existing.externalId || existing.claimedAt || !levels.staleStops?.length) return false;
+  const same = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-9;
+  if (levels.initialStop != null && same(s, levels.initialStop)) return false;
+  return levels.staleStops.some((p) => same(s, p));
+}
+
+/**
+ * The trade's own target: a default 1R one (targetSource "default") is a
+ * stand-in nobody placed, so the venue's real one replaces it.
+ */
+const targetOf = (t: Pick<TradeWithTags, "initialTarget"> & { targetSource?: string | null }): number | null =>
+  t.targetSource === "default" ? null : t.initialTarget;
+
+function storyPatch(existing: TradeWithTags, t: HlTrade, levels: Levels): Record<string, unknown> {
+  const own = targetOf(existing);
+  const stop = levels.initialStop != null && tookStaleStop(existing, levels) ? levels.initialStop : existing.initialStop ?? levels.initialStop;
+  const f = storyFields(t, levels, stop, own ?? levels.initialTarget);
+  if (!f) return {};
+  const patch: Record<string, unknown> = {};
+  if (f.orderStory && f.orderStory !== (existing as any).orderStory) patch.orderStory = f.orderStory;
+  if (!existing.stopMoves && f.stopMoves) patch.stopMoves = f.stopMoves;
+  // Extra targets counted against a default target counted the real first one as extra: counted again.
+  const againstDefault = own == null && existing.targetSource === "default" && levels.initialTarget != null;
+  if (!existing.extraTargets && f.extraTargets) patch.extraTargets = f.extraTargets;
+  else if (againstDefault && !existing.claimedAt && f.extraTargets !== existing.extraTargets) patch.extraTargets = f.extraTargets;
+  // "other" is the form's default, but on a trade you claimed it is still what you saved.
+  const reasonUnset = existing.exitReason == null || (existing.exitReason === "other" && !existing.claimedAt);
+  if (f.exitReason && reasonUnset && (existing.status === "closed" || t.status === "closed")) patch.exitReason = f.exitReason;
+  return patch;
+}
+
 /** What a venue-written trade looks like in the journal's own terms. */
 export function asInsert(
   t: HlTrade,
@@ -170,6 +249,7 @@ export function asInsert(
     account,
     externalId: t.externalId,
     entryType: entryTypeOf(t.opens),
+    ...storyOnInsert(t, levels),
   } as InsertTrade;
 }
 
@@ -214,10 +294,12 @@ export function closingPatch(existing: TradeWithTags, t: HlTrade, levels: Levels
     }
   }
   if (existing.initialStop == null && levels.initialStop != null) patch.initialStop = levels.initialStop;
-  if (existing.initialTarget == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
+  else if (levels.initialStop != null && tookStaleStop(existing, levels)) patch.initialStop = levels.initialStop;
+  if (targetOf(existing) == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
   // How it was entered, where nothing says yet: the trades written before the fills were read for it get it on the next sync.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;
   if (entryType) patch.entryType = entryType;
+  Object.assign(patch, storyPatch(existing, t, levels));
   return Object.keys(patch).length ? (patch as Partial<InsertTrade>) : null;
 }
 
@@ -251,10 +333,11 @@ export function claimPatch(
     patch.exitReason = existing.exitReason ?? "other";
   }
   if (existing.initialStop == null && levels.initialStop != null) patch.initialStop = levels.initialStop;
-  if (existing.initialTarget == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
+  if (targetOf(existing) == null && levels.initialTarget != null) patch.initialTarget = levels.initialTarget;
   // Not something a person types often; the venue knows it exactly. Theirs stands if they gave one.
   const entryType = existing.entryType == null ? entryTypeOf(t.opens) : null;
   if (entryType) patch.entryType = entryType;
+  Object.assign(patch, storyPatch({ ...existing, ...(patch as any) }, t, levels));
   return patch as Partial<InsertTrade>;
 }
 

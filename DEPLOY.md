@@ -262,6 +262,43 @@ and every request that would change anything is refused: all visitors share
 the one journal. It rebuilds itself every three days so the dates stay
 recent. Set `DEMO=off` to turn it off.
 
+## The trial
+
+The sign-in screen (and `https://<your-host>/try`) has one field: a
+Hyperliquid wallet address. A visitor pastes one and gets a read-only
+journal filled from the venue's public history: the wallet's latest
+trades, profit, R, stats, and how each trade was managed (the stop placed
+and moved, take-profits placed and filled, the order that closed it). No
+key, no sign-up. AI reads are for signed-up accounts only: a trial session
+can read, never post, so nothing it does is billed.
+
+- **One journal per wallet.** Two visitors with the same address see the
+  same journal, and a wallet read in the last hour is not read again.
+- **Kept on sign-up.** "Sign up to keep it" goes to Google. Any Google
+  account may sign up this way: it is added to the invites (the members
+  panel shows it and can remove it), and the trial's trades move into that
+  account under a `Hyperliquid` account (or `Hyperliquid 0x1234…abcd` if
+  that name is taken).
+- **Deleted otherwise**, `TRIAL_KEEP_DAYS` after the last visit, by an
+  hourly sweep (`[trial] deleted N expired trial journals` in the log).
+- **The venue's limit is per server IP**, shared with your tracker and
+  charts. Imports run one at a time on the background half of the weight
+  budget, so they wait rather than crowd out a page you have open. One
+  import is three requests (fills, orders, and one more per builder
+  book traded), about 1.5 MB, in one or two seconds; the `[meter]` line
+  counts them as `trial:userFills` and `trial:historicalOrders`, and each
+  import logs `[trial] 0x1234…abcd: N trades from M fills in T ms`.
+
+| Variable | Default | |
+|---|---|---|
+| `TRIAL` | on | `off` closes the door (the field disappears; open trial sessions end). |
+| `TRIAL_TRADES` | 25 | The latest positions written per wallet. |
+| `TRIAL_KEEP_DAYS` | 7 | Days a trial journal is kept unless its visitor signs up. |
+| `TRIAL_IMPORTS_PER_IP` | 5 | Wallet reads one visitor IP may start per day. Re-opening a wallet read in the last hour does not count. |
+| `TRIAL_CONCURRENCY` | 1 | Imports at once (at most 2). |
+| `TRIAL_QUEUE_MAX` | 20 | Imports waiting; beyond it a visitor is asked to try again in a minute. |
+| `TRIAL_FRESH_MINUTES` | 60 | How long a read wallet is served without reading it again. |
+
 ## The chat
 
 The chat (a window in the bottom right corner of every page, the owner's only) talks to a Claude model through the same
