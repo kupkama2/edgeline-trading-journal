@@ -7,13 +7,13 @@
 import { scopedKey } from "@/lib/scoped-storage";
 import type { VwapFrom } from "@shared/indicators";
 
-export type Indicators = { band: boolean; atr: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean; liqest: boolean };
+export type Indicators = { band: boolean; atr: boolean; atr20: boolean; read: boolean; squeeze: boolean; vol: boolean; ma: boolean; vp: boolean; lvl: boolean; vwap: boolean; oi: boolean; cvd: boolean; liqmap: boolean; liqest: boolean };
 export const IND_KEY = () => scopedKey("edgeline.terminal.indicators.v1");
 /**
  * The default setup, the owner's crypto chart: the band, volume, structure MAs, volume profile, daily levels, VWAP,
  * ATR and the Market Read. Compression, the flow pane (OI, CVD) and the liquidation heat are added from the list.
  */
-export const DEFAULT_INDICATORS: Indicators = { band: true, atr: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: false, cvd: false, liqmap: false, liqest: false };
+export const DEFAULT_INDICATORS: Indicators = { band: true, atr: true, atr20: true, read: true, squeeze: false, vol: true, ma: true, vp: true, lvl: true, vwap: true, oi: false, cvd: false, liqmap: false, liqest: false };
 /** Saved choices carry this; one saved before the defaults changed keeps its own picks but takes the new defaults for the rest. */
 export const SETUP_VERSION = 2;
 export const readIndicators = (): Indicators => {
