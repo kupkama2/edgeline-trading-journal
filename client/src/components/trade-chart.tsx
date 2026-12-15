@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
 import {
+  BaselineSeries,
   CandlestickSeries,
   HistogramSeries,
   LineSeries,
@@ -46,6 +47,8 @@ import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
+import { cumulative, deltaAcross, lsAcross, netAcross, usdShort, type PositioningData } from "@shared/positioning";
+import type { PosPane } from "@/lib/chart-setup";
 import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, type FlowData, type LiqEvent, type OiState } from "@shared/terminal-flow";
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
 import { useLineLooks, type LineLooks } from "@/lib/indicator-styles";
@@ -493,6 +496,7 @@ export function Candles({
   rulesCoin,
   snapRef,
   flow,
+  positioning,
   days,
   keys,
   link,
@@ -601,6 +605,12 @@ export function Candles({
    * as faint bands on the price. Omitted, none drawn.
    */
   flow?: { data: FlowData | null; liqs: LiqEvent[]; oi: boolean; cvd: boolean; map: boolean; est?: boolean } | null;
+  /**
+   * Positioning summed across exchanges (Coinalyze), each in a pane under the
+   * flow panes: aggregated CVD, taker delta, the OI-weighted long/short ratio,
+   * net longs and net shorts. Omitted, none drawn.
+   */
+  positioning?: { data: PositioningData | null; panes: Record<PosPane, boolean> } | null;
   /** Each day's lean the coaches called: a strip just above the dates. */
   days?: DayMark[];
   /** The keys' timeframes and symbol search (typed "15" then Enter; a letter). */
@@ -1583,6 +1593,105 @@ export function Candles({
   }, [flow, candles, visibleUntil, epoch, interval]);
 
   /*
+   * Positioning: a pane each, under the flow panes, green and red only. CVD
+   * and the long/short ratio are lines green above their middle (0, 1) and
+   * red below; the delta and the ratio's distance from 1 are bars; net longs
+   * green, net shorts red. The axis tag is the name and the last value.
+   */
+  const posRef = useRef(positioning);
+  posRef.current = positioning;
+  const posOn = { acvd: !!positioning?.panes.acvd, tdelta: !!positioning?.panes.tdelta, lsr: !!positioning?.panes.lsr, netpos: !!positioning?.panes.netpos };
+  const posSeries = useRef<{ cvd?: ISeriesApi<"Baseline">; delta?: ISeriesApi<"Histogram">; ls?: ISeriesApi<"Baseline">; lsBars?: ISeriesApi<"Histogram">; longs?: ISeriesApi<"Line">; shorts?: ISeriesApi<"Line"> } | null>(null);
+  const posDrawn = useRef<{ series: unknown; shape: string; data: unknown }>({ series: null, shape: "", data: null });
+  const drawPos = () => {
+    const a = api.current;
+    const s = posSeries.current;
+    const p = posRef.current;
+    if (!a || !s || !p) return;
+    const drawn = bars();
+    const barMs = barMsOf(interval);
+    // Coinalyze's numbers change once a minute: the live tape's ticks redraw nothing here.
+    const shape = `${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
+    const was = posDrawn.current;
+    if (was.series === s && was.shape === shape && was.data === p.data) return;
+    posDrawn.current = { series: s, shape, data: p.data };
+    const times = drawn.map((k) => k.t);
+    const series = p.data?.on ? p.data.series : [];
+    const step = p.data?.stepMs || barMs;
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    const line = (vals: number[]) => times.map((t, i) => ({ time: time(t), value: vals[i] })).filter((x) => Number.isFinite(x.value));
+    if (s.cvd || s.delta) {
+      const d = deltaAcross(times, barMs, series);
+      s.cvd?.setData(line(cumulative(d)));
+      s.delta?.setData(times.map((t, i) => ({ time: time(t), value: d[i], color: d[i] >= 0 ? a.colors.up : a.colors.down })).filter((x) => Number.isFinite(x.value)));
+    }
+    if (s.ls) {
+      const r = lsAcross(times, barMs, series, step);
+      s.ls.setData(line(r));
+      s.lsBars?.setData(times.map((t, i) => ({ time: time(t), value: r[i] - 1, color: faded(r[i] >= 1 ? a.colors.up : a.colors.down, 0.45) })).filter((x) => Number.isFinite(x.value)));
+    }
+    if (s.longs && s.shorts) {
+      const n = netAcross(times, barMs, series, step);
+      s.longs.setData(line(n.longs));
+      s.shorts.setData(line(n.shorts));
+    }
+  };
+  useEffect(() => {
+    const a = api.current;
+    if (!a || (!posOn.acvd && !posOn.tdelta && !posOn.lsr && !posOn.netpos)) return;
+    const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false } as const;
+    const fmt = { type: "custom" as const, formatter: usdShort, minMove: 0.01 };
+    const noFill = { topFillColor1: "rgba(0,0,0,0)", topFillColor2: "rgba(0,0,0,0)", bottomFillColor1: "rgba(0,0,0,0)", bottomFillColor2: "rgba(0,0,0,0)" };
+    const made: NonNullable<typeof posSeries.current> = {};
+    // After the flow panes, which are made first.
+    let pane = a.chart.panes().length;
+    const fit = (margins = { top: 0.1, bottom: 0.1 }) => a.chart.priceScale("right", pane).applyOptions({ scaleMargins: margins });
+    if (posOn.acvd) {
+      made.cvd = a.chart.addSeries(BaselineSeries, { ...quiet, ...noFill, lastValueVisible: true, title: "Agg CVD", baseValue: { type: "price", price: 0 }, topLineColor: a.colors.up, bottomLineColor: a.colors.down, lineWidth: 1, priceFormat: fmt }, pane);
+      fit();
+      pane++;
+    }
+    if (posOn.tdelta) {
+      made.delta = a.chart.addSeries(HistogramSeries, { ...quiet, lastValueVisible: true, title: "Delta", priceFormat: fmt }, pane);
+      fit();
+      pane++;
+    }
+    if (posOn.lsr) {
+      made.ls = a.chart.addSeries(
+        BaselineSeries,
+        { ...quiet, ...noFill, lastValueVisible: true, title: "L/S", baseValue: { type: "price", price: 1 }, topLineColor: a.colors.up, bottomLineColor: a.colors.down, lineWidth: 1, priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } },
+        pane,
+      );
+      made.lsBars = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "lsb", priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } }, pane);
+      fit({ top: 0.1, bottom: 0.1 });
+      a.chart.priceScale("lsb", pane).applyOptions({ scaleMargins: { top: 0.55, bottom: 0.05 }, visible: false });
+      pane++;
+    }
+    if (posOn.netpos) {
+      made.longs = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "Net longs", color: a.colors.up, lineWidth: 1, priceFormat: fmt }, pane);
+      made.shorts = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "Net shorts", color: a.colors.down, lineWidth: 1, priceFormat: fmt }, pane);
+      fit();
+      pane++;
+    }
+    a.chart.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 500 : 110));
+    posSeries.current = made;
+    posDrawn.current = { series: null, shape: "", data: null };
+    drawPos();
+    return () => {
+      posSeries.current = null;
+      for (const x of Object.values(made))
+        try {
+          a.chart.removeSeries(x as ISeriesApi<"Line">);
+        } catch {
+          /* the chart itself is already gone */
+        }
+    };
+  }, [epoch, oiOn, cvdOn, posOn.acvd, posOn.tdelta, posOn.lsr, posOn.netpos]);
+  useEffect(() => {
+    drawPos();
+  }, [positioning, candles, visibleUntil, epoch, interval]);
+
+  /*
    * Hover a line for what it is: the nearest indicator line or level within a
    * few pixels of the cursor gets a small tag beside it with its name, price
    * and distance from the last price. Written straight into the DOM, as the
@@ -1617,6 +1726,12 @@ export function Candles({
       if (fs?.oiDelta) named.push({ s: fs.oiDelta, name: "OI change", bar: true, flow: true });
       if (fs?.liqL) named.push({ s: fs.liqL, name: "Longs liquidated", bar: true, flow: true });
       if (fs?.liqS) named.push({ s: fs.liqS, name: "Shorts liquidated", bar: true, flow: true });
+      const pz = posSeries.current;
+      if (pz?.cvd) named.push({ s: pz.cvd, name: "Agg CVD", flow: true });
+      if (pz?.delta) named.push({ s: pz.delta, name: "Taker delta", bar: true, flow: true });
+      if (pz?.ls) named.push({ s: pz.ls, name: "L/S", flow: true });
+      if (pz?.longs) named.push({ s: pz.longs, name: "Net longs", flow: true });
+      if (pz?.shorts) named.push({ s: pz.shorts, name: "Net shorts", flow: true });
       const cands: { name: string; price: number; cy: number | null; text?: string; d?: number }[] = [];
       for (const n of named) {
         let at = 0;
