@@ -58,6 +58,7 @@ import { Measure } from "@/components/chart/measure";
 import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert-bells";
 import { Sessions } from "@/components/chart/sessions";
 import { ScaleModes } from "@/components/chart/scale-modes";
+import { Compare } from "@/components/chart/compare";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
 import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
@@ -2369,6 +2370,7 @@ export function Candles({
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
       <Sessions api={api as any} host={hostRef} candles={candles} interval={interval} symbol={seriesKey} epoch={epoch} />
+      {drawingsKey && <Compare api={api as any} host={hostRef} candles={candles} symbol={drawingsKey} interval={interval} epoch={epoch} />}
       <div
         ref={hostRef}
         style={{ height }}
