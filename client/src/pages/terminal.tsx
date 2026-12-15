@@ -497,7 +497,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const quarterQ = useTerminalCandles(lvlOn ? charted : null, "5m", feed, 300_000);
   // The liquidation map is a switch in the screener's settings, off by default: while it is off it is neither offered nor drawn.
   const liqMapOn = useScreenerSettings().data?.liqMap === true;
-  const shownIndicators = useMemo(() => INDICATORS.filter(([k]) => k !== "liqmap" || liqMapOn), [liqMapOn]);
+  // Coinalyze's free API is for personal use: its panes are offered to the owner only.
+  const isOwner = useQuery<SessionResponse>({ queryKey: ["/api/session"] }).data?.user?.isOwner === true;
+  const shownIndicators = useMemo(() => INDICATORS.filter(([k]) => (k !== "liqmap" || liqMapOn) && (isOwner || !(POS_PANES as readonly string[]).includes(k))), [liqMapOn, isOwner]);
   // Market flow: OI, funding and the liquidation map from the server; Binance's liquidations live from its stream.
   const flowOn = (ind.oi || ind.cvd || (ind.liqmap && liqMapOn) || ind.liqest) && feed !== "sheet";
   const flowQ = useTerminalFlow(flowOn ? charted : null, baseTf, feed);
@@ -507,7 +509,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     [flowOn, flowQ.data, liveLiqs, ind.oi, ind.cvd, ind.liqmap, ind.liqest, feed, liqMapOn],
   );
   // Positioning across exchanges (Coinalyze): asked only while a pane is on; a server without the key draws none.
-  const posWanted = POS_PANES.some((k) => ind[k]) && feed !== "sheet";
+  const posWanted = isOwner && POS_PANES.some((k) => ind[k]) && feed !== "sheet";
   const posQ = usePositioning(posWanted ? charted : null, interval, feed, posWanted);
   const positioning = useMemo(() => {
     if (!posWanted || posQ.data?.on === false) return null;
