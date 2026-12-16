@@ -9,6 +9,8 @@ import { levelInstruments } from "@shared/terminal-levels";
 import { useAllTrades } from "@/lib/data";
 import { useHlSymbols } from "@/lib/terminal";
 import { scopedKey } from "@/lib/scoped-storage";
+import { pairSplit } from "@shared/pair-split";
+import { fmtMoneyShort } from "@shared/metrics";
 
 const SCOPE_KEY = "edgeline.terminal.all-open-scope.v1";
 
@@ -91,7 +93,12 @@ export function OtherMarkets({ names }: { names: string[] }) {
               const shorts = legs.filter((l) => l.direction !== "long");
               const names = (l: TradeWithTags[]) => (l.length > 2 ? `${l[0].symbol} +${l.length - 1}` : l.map((x) => x.symbol).join(" "));
               const lead = longs[0] ?? first;
-              return (
+              const split = pairSplit(legs);
+              // A value, not a gain: no sign.
+              const usd = (v: number) => fmtMoneyShort(v).replace(/^\+/, "");
+              const own = split.own ? legs.find((l) => l.id === split.own!.id) : null;
+              const ownLong = own?.direction === "long";
+              return [
                 <button
                   key={`pair-${first.id}`}
                   type="button"
@@ -104,9 +111,26 @@ export function OtherMarkets({ names }: { names: string[] }) {
                   <span className="truncate">{names(longs)}</span>
                   <span className="text-purple-400">pair</span>
                   <span className="truncate">{names(shorts)}</span>
-                  <span className="text-muted-foreground">{legs.length}</span>
-                </button>
-              );
+                  <span className="text-muted-foreground">{usd(split.hedged)}</span>
+                </button>,
+                // What the bigger leg holds beyond the pair: a trade of its own.
+                own && split.own && (
+                  <button
+                    key={`pair-own-${own.id}`}
+                    type="button"
+                    onClick={() => navigate(`/terminal/${encodeURIComponent(marketOf(own))}`)}
+                    title={`${own.symbol}: beyond the pair`}
+                    className="grid w-full grid-cols-[6px_64px_44px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1 text-left font-mono transition-colors hover:bg-secondary/60"
+                    data-testid={`other-market-pair-own-${own.id}`}
+                  >
+                    <span className={`h-3.5 w-1.5 rounded-sm ${ownLong ? "bg-gain" : "bg-loss"}`} />
+                    <span className="truncate">{own.symbol}</span>
+                    <span className={ownLong ? "text-gain" : "text-loss"}>{own.direction}</span>
+                    <span className="truncate">{own.entryPrice}</span>
+                    <span className="text-muted-foreground">{usd(split.own.usd)}</span>
+                  </button>
+                ),
+              ];
             }
             const t = first;
             const long = t.direction === "long";
