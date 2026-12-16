@@ -9,6 +9,7 @@ import { dayLeans, type DayMark } from "@shared/chart-events";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isInferred, withOwn } from "@shared/call-sheet-trades";
+import { coachTradeBoxes, type PastBox, type WaitingBox } from "@shared/coach-trade-boxes";
 import { coachName, coachShort, isHidden, isUntracked, tierOf, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
 import { levelInstruments, sheetTickers, terminalDrawings, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
 import { toChartDrawings, type ChartDrawing } from "@shared/call-sheet-drawings";
@@ -72,6 +73,8 @@ export interface CoachLevels {
   drawings: ChartDrawing[];
   /** Each day's lean the coaches on the chart called on this market, for the strip above the dates. */
   days: DayMark[];
+  /** The shown coaches' trades on it as position boxes: waiting past the last candle, running and recently done from their fill. */
+  trades: { waiting: WaitingBox[]; past: PastBox[] };
   toggle: (id: string) => void;
   /** Exactly these coaches on, every other off. */
   only: (ids: string[]) => void;
@@ -165,7 +168,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   );
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], all: [], groupOrder, move, swap, levels: [], said: [], marks: [], tickers, drawings: [], days: [], toggle, only: showOnly };
+    if (!ctx || !symbol) return { coaches: [], all: [], groupOrder, move, swap, levels: [], said: [], marks: [], tickers, drawings: [], days: [], trades: { waiting: [], past: [] }, toggle, only: showOnly };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -243,6 +246,10 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
       side: d.side,
       title: `${new Date(`${d.date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} · ${word[d.side]} · ${d.who.map((w) => `${coachShort(ctx, w.src)}${w.side !== d.side ? ` ${word[w.side].toLowerCase()}` : ""}`).join(", ")}`,
     }));
-    return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, days, toggle, only: showOnly };
+    const trades = coachTradeBoxes(
+      ctx.trades.filter((t) => insts.includes(String(t.instrument ?? "").toUpperCase()) && !hide.has(t.source) && !isHidden(ctx, t.source) && !isUntracked(ctx, t)),
+      ctx.now,
+    );
+    return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, days, trades, toggle, only: showOnly };
   }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, swap, showOnly, groupOrder]);
 }

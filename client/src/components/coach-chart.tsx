@@ -11,6 +11,7 @@ import type { ChartEdit, ChartLevel, ChartMark, ChartPosition } from "@/componen
 import type { Level, LevelField } from "@/components/chart-levels";
 import { Plan } from "@/components/call-sheet/bits";
 import { useCoachLevels, type CoachLevels } from "@/lib/coach-levels";
+import { drawnByBox } from "@shared/coach-trade-boxes";
 import { POS_PANES, readChartLook, readIndicators } from "@/lib/chart-setup";
 import { useLiveLiquidations, usePositioning, useTerminalFlow } from "@/lib/terminal-flow";
 import { h4Structure } from "@shared/indicators";
@@ -203,8 +204,15 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
     }
   });
   // A handful of levels: each at full strength, each named.
-  const trading = useMemo(() => levels.levels.filter((l) => l.trade).map((l) => ({ ...l, fade: Math.max(l.fade, 0.8) })), [levels.levels]);
-  const shown = tradesOnly && trading.length ? trading : levels.levels;
+  // His trades as his position tool draws them: waiting ones side by side past the last candle, the rest from their fill.
+  const boxes = levels.trades;
+  const waiting = useMemo(() => boxes.waiting.map(({ side, entry, stop, target, from }) => ({ side, entry, stop, target, from })), [boxes]);
+  const past = useMemo(() => boxes.past.map(({ from, to, entry, stop, target, stops, tags }) => ({ from, to, entry, stop, target, stops, tags })), [boxes]);
+  // A trade's entry, stop and target are its box: not drawn again as lines.
+  const unboxed = useMemo(() => levels.levels.filter((l) => !(l.trade && drawnByBox(l, [...boxes.waiting, ...boxes.past]))), [levels.levels, boxes]);
+  const trading = useMemo(() => unboxed.filter((l) => l.trade).map((l) => ({ ...l, fade: Math.max(l.fade, 0.8) })), [unboxed]);
+  const anyBox = boxes.waiting.length + boxes.past.length > 0;
+  const shown = tradesOnly && (trading.length || anyBox) ? trading : unboxed;
   const flip = () => {
     const next = !tradesOnly;
     setTradesOnly(next);
@@ -217,16 +225,16 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={`coach-chart-${sym}`}>
       <TfBar tf={tf} setTf={setTf}>
-        {trading.length > 0 && trading.length < levels.levels.length && (
+        {(trading.length > 0 || anyBox) && trading.length < unboxed.length && (
           <button
             type="button"
             onClick={flip}
             aria-pressed={tradesOnly}
-            title={tradesOnly ? `Showing the ${trading.length} levels he trades from: click for all ${levels.levels.length}` : "Show only the levels he trades from"}
+            title={tradesOnly ? `Showing the ${trading.length} levels he trades from: click for all ${unboxed.length}` : "Show only the levels he trades from"}
             className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${tradesOnly ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"}`}
             data-testid="button-trades-only"
           >
-            {tradesOnly ? `Trades only · ${trading.length}` : `All levels · ${levels.levels.length}`}
+            {tradesOnly ? `Trades only · ${trading.length}` : `All levels · ${unboxed.length}`}
           </button>
         )}
       </TfBar>
@@ -237,7 +245,7 @@ export default function CoachChart({ instrument, coach, height = 420 }: { instru
           </p>
         ) : (
           <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
-            <Candles keys={{ timeframes: TFS, onTimeframe: (f) => setTf(f as Tf) }} seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={shown} contextMarks={levels.marks} days={levels.days} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} />
+            <Candles keys={{ timeframes: TFS, onTimeframe: (f) => setTf(f as Tf) }} seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={shown} contextMarks={levels.marks} days={levels.days} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} keptBoxes={waiting} keptFull positions={past} />
           </Suspense>
         )}
       </div>
