@@ -23,7 +23,7 @@
  */
 import { entryTypeOf, type EntryType } from "@shared/entry-type";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
-import { exitTriggersFor, pairLegs, hlPendingEntries, hlPendingKey, splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPendingEntry, type HlPosition, type HlTrade } from "@shared/hyperliquid";
+import { exitTriggersFor, pairGroups, pairLegs, hlPendingEntries, hlPendingKey, splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPendingEntry, type HlPosition, type HlTrade } from "@shared/hyperliquid";
 import { formatPricePair } from "@shared/price-pair";
 import { addNote, cutAtVenueFlat, formatTerminalRef, parseTerminalRef, partialNote, stopIsRisk, type Brackets, type TerminalMove, type TerminalRef, type VenueSnapshot } from "@shared/terminal";
 import { USD_COMMISSION, type BinanceUserTrade } from "@shared/binance-account";
@@ -878,6 +878,23 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
 
   // No position is left without a stop: one bare past a short grace gets the journal's stop, and the owner is told.
   const legs = pairLegs(held, fills);
+  // A pair's legs are marked as one trade in the journal, and stay marked after their opening fills are out of reach.
+  const bareOf = (p: HlPosition) => bracketsOnHl(orders, p.coin, p.szi > 0, Math.abs(p.szi)).stopId == null;
+  const groups = pairGroups(held.map((p) => ({ coin: p.coin, szi: p.szi, bare: bareOf(p), cross: p.cross })), fills);
+  const trackedFor = (p: HlPosition) => tracked.find((x) => x.ref.symbol === p.coin && x.ref.positionSide === (p.szi > 0 ? "LONG" : "SHORT"))?.t ?? null;
+  for (const p of held) {
+    const key = groups.get(p.coin);
+    const t = trackedFor(p);
+    if (!key || !t || (t as any).pairId) continue;
+    const saved = await s.updateTrade(t.id, { pairId: key } as any).catch(() => null);
+    if (saved) (t as any).pairId = key;
+  }
+  // A leg is hedged only while the pair still holds the other side.
+  const keyOf = (p: HlPosition) => ((trackedFor(p) as any)?.pairId as string | undefined) ?? groups.get(p.coin) ?? null;
+  const hedged = (p: HlPosition) => {
+    const key = keyOf(p);
+    return key != null && held.some((q) => q.szi > 0 !== p.szi > 0 && keyOf(q) === key);
+  };
   await guardStops(
     s,
     acct,
@@ -895,7 +912,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
           hasStop: bracketsOnHl(orders, p.coin, long, Math.abs(p.szi)).stopId != null,
           stop: t ? currentStop(t) : null,
           tradeId: t?.id ?? null,
-          paired: legs.has(p.coin),
+          paired: legs.has(p.coin) || hedged(p),
           ...(inSet ? { inSet, stops: exitTriggersFor(orders, p.coin, long, "sl"), targets: exitTriggersFor(orders, p.coin, long, "tp") } : {}),
         };
       }),

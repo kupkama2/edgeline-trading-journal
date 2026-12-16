@@ -882,6 +882,45 @@ export function parseAllMids(json: unknown): Record<string, number> {
 /* ------------------------------ the live account ------------------------------ */
 
 /** One open position, as `clearinghouseState` reports it. */
+/** How far apart one leg of a basket may open from the next. */
+export const BASKET_GAP_MS = 600_000;
+/**
+ * The held positions that belong to one pair trade, each with the pair's key ("pair:<first leg's opening time>").
+ * A pair is positions on both sides, opened one after another (no more than ten minutes between two legs), none
+ * with a stop of its own: the other side is the hedge. Two legs count when both came through another interface
+ * (`pairLegs`); a basket placed by hand counts from three legs on, all on cross margin where the venue says, so a
+ * long and a short that merely happen to be open without stops are not taken for one.
+ */
+export function pairGroups(held: { coin: string; szi: number; bare: boolean; cross?: boolean }[], fills: HlFill[]): Map<string, string> {
+  const legs = held
+    .flatMap((p) => {
+      const mine = fills.filter((f) => f.coin === p.coin);
+      for (let i = mine.length - 1; i >= 0; i--) {
+        const f = mine[i];
+        if (f.startPosition === 0 || Math.sign(f.startPosition) !== Math.sign(p.szi)) return [{ coin: p.coin, long: p.szi > 0, at: f.time, via: !!f.viaBuilder, bare: p.bare, cross: p.cross }];
+      }
+      return [];
+    })
+    .sort((a, b) => a.at - b.at);
+  const out = new Map<string, string>();
+  const close = (run: typeof legs) => {
+    if (!run.some((l) => l.long) || !run.some((l) => !l.long)) return;
+    const built = run.filter((l) => l.via);
+    const byHand = run.length >= 3 && run.every((l) => l.bare && l.cross !== false);
+    const pair = byHand ? run : built.some((l) => l.long) && built.some((l) => !l.long) ? built : [];
+    for (const l of pair) out.set(l.coin, `pair:${pair[0].at}`);
+  };
+  let run: typeof legs = [];
+  for (const l of legs) {
+    if (run.length && l.at - run[run.length - 1].at > BASKET_GAP_MS) {
+      close(run);
+      run = [];
+    }
+    run.push(l);
+  }
+  close(run);
+  return out;
+}
 export interface HlPosition {
   coin: string;
   /** Signed size: negative is short. */
@@ -890,6 +929,8 @@ export interface HlPosition {
   liquidationPx: number | null;
   unrealizedPnl: number;
   leverage: number;
+  /** Cross margin (the account's whole balance behind it), as against isolated. Absent when the venue did not say. */
+  cross?: boolean;
   /**
    * The mark the venue values the position at (its value over its size): the
    * price its stops trigger on. Null when the answer did not carry a value.
@@ -917,6 +958,7 @@ export function parseClearinghouseState(json: unknown): HlPosition[] {
       liquidationPx: num(p?.liquidationPx),
       unrealizedPnl: num(p?.unrealizedPnl) ?? 0,
       leverage: num(p?.leverage?.value) ?? num(p?.leverage) ?? 0,
+      ...(typeof p?.leverage?.type === "string" ? { cross: p.leverage.type === "cross" } : {}),
       markPx: markOf(num(p?.positionValue), szi),
     });
   }

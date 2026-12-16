@@ -19,3 +19,29 @@ describe("pairLegs", () => {
     expect(pairLegs([{ coin: "AAA", szi: 1 }, { coin: "BBB", szi: -1 }], fills).size).toBe(0);
   });
 });
+
+import { pairGroups } from "@shared/hyperliquid";
+
+describe("pairGroups", () => {
+  const fill = (coin: string, time: number, viaBuilder = false) => ({ coin, time, startPosition: 0, viaBuilder }) as any;
+  const leg = (coin: string, szi: number, bare = true, cross: boolean | undefined = true) => ({ coin, szi, bare, cross });
+
+  it("takes a long against a basket of shorts, opened one after another without stops, as one pair", () => {
+    const held = [leg("AAA", 5), leg("BBB", -1), leg("CCC", -2), leg("DDD", -3)];
+    const fills = [fill("AAA", 1_000), fill("BBB", 61_000), fill("CCC", 121_000), fill("DDD", 500_000)];
+    const g = pairGroups(held, fills);
+    expect(Array.from(g.keys()).sort()).toEqual(["AAA", "BBB", "CCC", "DDD"]);
+    expect(new Set(g.values())).toEqual(new Set(["pair:1000"]));
+  });
+  it("does not take two bare positions by hand, a leg with a stop, or an isolated leg for a pair", () => {
+    expect(pairGroups([leg("AAA", 5), leg("BBB", -1)], [fill("AAA", 1_000), fill("BBB", 2_000)]).size).toBe(0);
+    expect(pairGroups([leg("AAA", 5), leg("BBB", -1, false), leg("CCC", -1)], [fill("AAA", 1_000), fill("BBB", 2_000), fill("CCC", 3_000)]).size).toBe(0);
+    expect(pairGroups([leg("AAA", 5), leg("BBB", -1, true, false), leg("CCC", -1)], [fill("AAA", 1_000), fill("BBB", 2_000), fill("CCC", 3_000)]).size).toBe(0);
+  });
+  it("keeps two legs placed through another interface, and splits baskets opened far apart", () => {
+    expect(pairGroups([leg("AAA", 5, false), leg("BBB", -1, false)], [fill("AAA", 1_000, true), fill("BBB", 30_000, true)]).size).toBe(2);
+    const g = pairGroups([leg("AAA", 5), leg("BBB", -1), leg("CCC", -1), leg("DDD", 2), leg("EEE", -1), leg("FFF", -1)], [fill("AAA", 0), fill("BBB", 1_000), fill("CCC", 2_000), fill("DDD", 5_000_000), fill("EEE", 5_001_000), fill("FFF", 5_002_000)]);
+    expect(g.get("AAA")).toBe("pair:0");
+    expect(g.get("DDD")).toBe("pair:5000000");
+  });
+});

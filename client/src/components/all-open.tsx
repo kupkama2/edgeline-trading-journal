@@ -58,6 +58,24 @@ export function OtherMarkets({ names }: { names: string[] }) {
     const sym = t.symbol.toUpperCase();
     return hlNames.find((n) => n.toUpperCase() === sym) ?? hlNames.find((n) => levelInstruments("hyperliquid", n).includes(sym)) ?? sym;
   };
+  /** A pair's legs are one line: the first leg stands for it and carries the rest. */
+  const lines = useMemo(() => {
+    const out: { t: TradeWithTags; legs: TradeWithTags[] }[] = [];
+    const at = new Map<string, number>();
+    for (const t of rows) {
+      const key = (t as any).pairId as string | null | undefined;
+      if (key && t.status === "open") {
+        const i = at.get(key);
+        if (i != null) {
+          out[i].legs.push(t);
+          continue;
+        }
+        at.set(key, out.length);
+      }
+      out.push({ t, legs: [t] });
+    }
+    return out;
+  }, [rows]);
   if (!rows.length) return null;
   return (
     <div className="border-t border-border/60 text-[12px]" data-testid="other-markets">
@@ -67,7 +85,30 @@ export function OtherMarkets({ names }: { names: string[] }) {
       </button>
       {shown && (
         <div className="pb-1">
-          {rows.map((t) => {
+          {lines.map(({ t: first, legs }) => {
+            if (legs.length > 1) {
+              const longs = legs.filter((l) => l.direction === "long");
+              const shorts = legs.filter((l) => l.direction !== "long");
+              const names = (l: TradeWithTags[]) => (l.length > 2 ? `${l[0].symbol} +${l.length - 1}` : l.map((x) => x.symbol).join(" "));
+              const lead = longs[0] ?? first;
+              return (
+                <button
+                  key={`pair-${first.id}`}
+                  type="button"
+                  onClick={() => navigate(`/terminal/${encodeURIComponent(marketOf(lead))}`)}
+                  title={legs.map((l) => `${l.symbol} ${l.direction}`).join(" · ")}
+                  className="grid w-full grid-cols-[6px_64px_44px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1 text-left font-mono transition-colors hover:bg-secondary/60"
+                  data-testid={`other-market-pair-${first.id}`}
+                >
+                  <span className="h-3.5 w-1.5 rounded-sm bg-purple-500" />
+                  <span className="truncate">{names(longs)}</span>
+                  <span className="text-purple-400">pair</span>
+                  <span className="truncate">{names(shorts)}</span>
+                  <span className="text-muted-foreground">{legs.length}</span>
+                </button>
+              );
+            }
+            const t = first;
             const long = t.direction === "long";
             return (
               <button

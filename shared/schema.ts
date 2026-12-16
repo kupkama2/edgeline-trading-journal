@@ -462,6 +462,8 @@ export const trades = pgTable("trades", {
    * filled gives that limit, and those still waiting, a set of their own: the next fill is a new trade.
    */
   setId: text("set_id"),
+  /** The legs of one pair trade (a long against a short, or a basket of them) share this. Each leg stays its own trade; lists show the pair as one. */
+  pairId: text("pair_id"),
   /**
    * The orders behind a trade the terminal sent — JSON, see
    * shared/terminal.ts. Only the terminal writes it, and only trades that
