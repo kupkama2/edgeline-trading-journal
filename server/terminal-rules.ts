@@ -28,6 +28,8 @@ import {
   newFibState,
   pegDecision,
   pegPrices,
+  pegVoid,
+  pegVoidText,
   pegRefusedText,
   ruleLine,
   stepFib,
@@ -437,6 +439,22 @@ async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null
   const hold = async (why: string) => {
     if (st.held !== why) await setRule(r.id, { state: { ...st, tradeId, held: why } });
   };
+  // The idea is off (price ran through its invalidation, or its time is up): the order is pulled, not left to fill.
+  const dead = pegVoid(p, mid, now);
+  if (dead) {
+    if (!(await stillLive(r.id))) return;
+    const out = await cancelForRule(r.userId, tradeId).catch((err) => {
+      console.error(`[rules] peg ${r.id} pull:`, said(err));
+      return null;
+    });
+    // A pull the venue refused is tried again on the next pass: the rule stays live.
+    if (out == null) return hold(`${dead}: the pull was refused, trying again`);
+    if (await endIfLive(r.id, "done", dead, { state: { ...st, tradeId } })) {
+      await logRule(r, "rule-ended", dead);
+      await tellOwner(r.userId, pegVoidText(r.coin, p.long, dead, out === "cancelled"));
+    }
+    return;
+  }
   if ((t as any).pausedAt) return hold("paused");
   let level: number | null = null;
   let fib: FibState | null = null;
@@ -518,6 +536,10 @@ const pegIn = z.object({
   targetOff: z.number().positive().nullable().optional(),
   stopCoeff: coeff.nullable().optional(),
   targetCoeff: coeff.nullable().optional(),
+  stopAt: z.number().positive().nullable().optional(),
+  voidAt: z.number().positive().nullable().optional(),
+  /** Pulled after this many hours unfilled. */
+  hours: z.number().positive().max(24 * 30).nullable().optional(),
   leverage: z.number().min(1).max(100).optional(),
 });
 const createIn = z.discriminatedUnion("kind", [fibIn, alertIn, whenIn, pegIn]).and(z.object({ confirm: z.literal(true) }));
@@ -597,14 +619,19 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
     return made[0];
   }
   // A pegged order: where the level is now, placed there once.
-  const params: PeggedParams = { account: c.account, long: c.long, risk: c.risk, source: c.source, stopOff: c.stopOff ?? null, targetOff: c.targetOff ?? null, stopCoeff: c.stopCoeff ?? null, targetCoeff: c.targetCoeff ?? null };
   const now = Date.now();
+  const params: PeggedParams = { account: c.account, long: c.long, risk: c.risk, source: c.source, stopOff: c.stopOff ?? null, targetOff: c.targetOff ?? null, stopCoeff: c.stopCoeff ?? null, targetCoeff: c.targetCoeff ?? null, stopAt: c.stopAt ?? null, voidAt: c.voidAt ?? null, expires: c.hours != null ? now + c.hours * 3_600_000 : null };
   const { level, fib } = await levelNow(userId, c.coin, c.source);
   if (level == null) throw httpError(502, "The level could not be read now.");
   const want = pegPrices(params, level, fib);
   if (!want) throw httpError(400, "The stop would be on the wrong side of the entry.");
   const m = await hlMarket(c.coin);
   const mid = (await fetchAllMids(dexOf(m.coin) || undefined).catch(() => ({}) as Record<string, number>))[m.coin] ?? null;
+  if (params.voidAt != null) {
+    if (mid == null) throw httpError(502, "The price could not be read now, so the invalidation has no side.");
+    params.voidAbove = params.voidAt > mid;
+    if (pegVoid(params, mid, now)) throw httpError(400, "Price is already at the invalidation.");
+  }
   const d = pegDecision({ long: c.long, want, cur: { entry: 0, stop: 0, target: null }, mid, movedAt: null, now, szDecimals: m.szDecimals });
   if (!d.move) throw httpError(400, d.why === "level is through price" ? `The ${c.long ? "long" : "short"}'s level is on the other side of price: a limit there would fill at once.` : `Not placed: ${d.why}.`);
   const sent = await sendPlanFor(userId, { account: c.account, coin: m.coin, long: c.long, entry: d.to.entry, stop: d.to.stop, target: d.to.target, risk: c.risk, leverage: c.leverage });

@@ -94,6 +94,13 @@ export interface PeggedParams {
   /** …or, on a Fib, as its own levels (the stop beyond 0.786, the target at 0). */
   stopCoeff: number | null;
   targetCoeff: number | null;
+  /** …or the stop at one price that stays where it is while the entry moves (the size follows, the risk does not change). */
+  stopAt?: number | null;
+  /** The idea is off when price runs through this: the order is pulled. `voidAbove` says from which side. */
+  voidAt?: number | null;
+  voidAbove?: boolean;
+  /** Pulled at this time (ms) when it has not filled. */
+  expires?: number | null;
 }
 export interface PeggedState {
   tradeId: number | null;
@@ -327,14 +334,21 @@ export interface PegPrices {
 }
 
 /** Where a pegged order belongs now, unrounded: its entry on the level, its stop and target by distance or off the Fib. */
-export function pegPrices(p: Pick<PeggedParams, "long" | "stopOff" | "targetOff" | "stopCoeff" | "targetCoeff">, level: number, fib?: Pick<FibState, "a" | "b"> | null): PegPrices | null {
+export function pegPrices(p: Pick<PeggedParams, "long" | "stopOff" | "targetOff" | "stopCoeff" | "targetCoeff" | "stopAt">, level: number, fib?: Pick<FibState, "a" | "b"> | null): PegPrices | null {
   if (!(level > 0)) return null;
   const dir = p.long ? 1 : -1;
-  const stop = fib && p.stopCoeff != null ? fibAt(fib, p.stopCoeff) : p.stopOff != null ? level - dir * p.stopOff : null;
+  const stop = p.stopAt != null ? p.stopAt : fib && p.stopCoeff != null ? fibAt(fib, p.stopCoeff) : p.stopOff != null ? level - dir * p.stopOff : null;
   const target = fib && p.targetCoeff != null ? fibAt(fib, p.targetCoeff) : p.targetOff != null ? level + dir * p.targetOff : null;
   if (stop == null || !(stop > 0) || (level - stop) * dir <= 0) return null;
   if (target != null && (!(target > 0) || (target - level) * dir <= 0)) return { entry: level, stop, target: null };
   return { entry: level, stop, target };
+}
+
+/** Why a pegged order that has not filled is pulled now: price ran through its invalidation, or its time is up. Null while it stands. */
+export function pegVoid(p: Pick<PeggedParams, "voidAt" | "voidAbove" | "expires">, mid: number | null, now: number): string | null {
+  if (p.expires != null && now >= p.expires) return "its time is up";
+  if (p.voidAt != null && mid != null && (p.voidAbove ? mid >= p.voidAt : mid <= p.voidAt)) return `price ran ${p.voidAbove ? "above" : "below"} ${px(p.voidAt)}`;
+  return null;
 }
 
 /** At least this much apart, and this long after the last move, before an order is re-priced. */
@@ -405,3 +419,4 @@ export function fibAlertText(coin: string, p: FibAlertParams, price: number, at:
 /** Telegram, when a conditional rule fired: why, and what each action did. */
 export const whenText = (coin: string, why: string, did: string[]) => `${market(coin)}: ${why}\n${did.join("\n")}`;
 export const pegRefusedText = (coin: string, long: boolean, to: number, said: string) => `${market(coin)} ${long ? "long" : "short"}: the re-price to ${px(to)} was refused, the order stays where it was and no longer follows.\n${said.slice(0, 300)}`;
+export const pegVoidText = (coin: string, long: boolean, why: string, pulled: boolean) => `${market(coin)} ${long ? "long" : "short"} on its level: ${why}, ${pulled ? "the order is pulled" : "the order was no longer on the book"}.`;

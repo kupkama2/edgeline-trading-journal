@@ -91,6 +91,8 @@ function RulePage({ r, onClose }: { r: RuleView; onClose: () => void }) {
           {r.state?.stop != null && row("stop", String(r.state.stop))}
           {r.state?.target != null && row("target", String(r.state.target))}
           {r.params?.risk != null && row("risk", fmtAmount(r.params.risk))}
+          {r.params?.voidAt != null && row("off if", `${r.params.voidAbove ? "above" : "below"} ${r.params.voidAt}`)}
+          {r.params?.expires != null && row("until", when(new Date(r.params.expires).toISOString()))}
           {live && r.state?.held && row("now", r.state.held)}
         </>
       )}

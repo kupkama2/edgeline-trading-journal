@@ -176,6 +176,10 @@ export const HlDesk = forwardRef<
    */
   const [peg, setPeg] = useState("");
   const [pegFib, setPegFib] = useState(false);
+  // A following order's stop at one price that stays, and when the idea is off: price through a level, or hours unfilled.
+  const [pegStopFixed, setPegStopFixed] = useState(false);
+  const [voidAt, setVoidAt] = useState("");
+  const [voidHours, setVoidHours] = useState("");
   const rulesQ = useRules();
   const fibs = useMemo(() => liveFibs(rulesQ.data?.rules, coin), [rulesQ.data, coin]);
   const source: PegSource | null = useMemo(() => {
@@ -191,6 +195,9 @@ export const HlDesk = forwardRef<
   useEffect(() => {
     setPeg("");
     setPegFib(false);
+    setPegStopFixed(false);
+    setVoidAt("");
+    setVoidHours("");
   }, [coin]);
   const createRule = useCreateRule();
   const [sure, setSure] = useState(false);
@@ -314,12 +321,12 @@ export const HlDesk = forwardRef<
     },
   ];
   // Any change to the plan takes the confirm back: the second click is for exactly what the button says.
-  useEffect(() => setSure(false), [long, entry, stop, target, risk, owRisk, tick, coin, picked, !!bridge, peg, pegFib]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSure(false), [long, entry, stop, target, risk, owRisk, tick, coin, picked, !!bridge, peg, pegFib, pegStopFixed, voidAt, voidHours]); // eslint-disable-line react-hooks/exhaustive-deps
   /*
    * What already went through for these prices: a second press (after another venue failed) sends only to the
    * venues still missing, never the same order twice. New prices or another market start afresh.
    */
-  const planSig = `${coin}|${long}|${n(entry)}|${n(stop)}|${n(target)}|${peg}|${pegFib}`;
+  const planSig = `${coin}|${long}|${n(entry)}|${n(stop)}|${n(target)}|${peg}|${pegFib}|${pegStopFixed}|${voidAt}|${voidHours}`;
   const [sent, setSent] = useState<{ sig: string; ids: ("hl" | "ownit")[] }>({ sig: "", ids: [] });
   const sentHere = sent.sig === planSig ? sent.ids : [];
   /** Where the click will send it: ticked, reachable, sized, and not already sent. */
@@ -348,9 +355,12 @@ export const HlDesk = forwardRef<
             long,
             risk: plan.risk,
             source,
-            stopOff: onFib ? null : Math.abs(e - v.p.stop),
+            stopOff: onFib || pegStopFixed ? null : Math.abs(e - v.p.stop),
             targetOff: onFib || v.p.target == null ? null : Math.abs(v.p.target - e),
-            stopCoeff: onFib ? coeffOf(v.p.stop) : null,
+            stopCoeff: onFib && !pegStopFixed ? coeffOf(v.p.stop) : null,
+            stopAt: pegStopFixed ? v.p.stop : null,
+            voidAt: n(voidAt) ?? null,
+            hours: n(voidHours) ?? null,
             targetCoeff: onFib && v.p.target != null ? coeffOf(v.p.target) : null,
           });
           results.push({ venue: "HL", ok: true, text: `pegged ${v.p.size} at ${e}` });
@@ -749,6 +759,20 @@ export const HlDesk = forwardRef<
           <Row label="Stop">
             <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={field} data-testid="hl-stop" />
           </Row>
+          {source && (
+            <>
+              <label className="flex items-center gap-2 pl-[72px] text-[11px] text-muted-foreground" title="Off: the stop moves with the entry. On: the stop stays at this price while the entry moves; the size follows so the risk stays the same.">
+                <input type="checkbox" checked={pegStopFixed} onChange={(e) => setPegStopFixed(e.target.checked)} data-testid="hl-peg-stop-fixed" />
+                stop stays at this price
+              </label>
+              <Row label="Off if">
+                <div className="grid grid-cols-2 gap-1">
+                  <input value={voidAt} onChange={(e) => setVoidAt(e.target.value)} inputMode="decimal" placeholder="price through" title="The idea is off when price runs through this level: the order is pulled and you are told" className={field} data-testid="hl-peg-void" />
+                  <input value={voidHours} onChange={(e) => setVoidHours(e.target.value)} inputMode="decimal" placeholder="hours unfilled" title="Pulled after this many hours without a fill" className={field} data-testid="hl-peg-hours" />
+                </div>
+              </Row>
+            </>
+          )}
           <Row label="Target">
             <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={field} data-testid="hl-target" />
           </Row>
