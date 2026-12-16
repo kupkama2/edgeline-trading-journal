@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
 const CoachChart = lazy(() => import("@/components/coach-chart"));
 import { ArrowUpRight } from "lucide-react";
@@ -15,6 +15,7 @@ import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
+import { chartable } from "@shared/plan-links";
 import { TradeUnfold } from "./traders";
 import { PlanTicket, ticketTrades } from "./plan-ticket";
 import { planSides } from "@shared/terminal-levels";
@@ -177,6 +178,25 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
   // His trades here, ready to place: the plan's lines with a stop, then his logged ones.
   const tickets = useMemo(() => (terminalChart ? ticketTrades(planSides(inst.item?.plan), trades as any[]) : []), [terminalChart, inst.item?.plan, trades]);
   const [ticket, setTicket] = useState(false);
+  // His lines and the chart are one: a line under the pointer lights its levels up, a click leaves only them, and a
+  // level under the pointer on the chart lights its line up.
+  const lines = useMemo(() => [...parts.watch, ...(parts.bias ? [parts.bias] : []), ...parts.plan], [inst.item?.plan, inst.item?.context, inst.item?.lead]);
+  const [over, setOver] = useState<number | null>(null);
+  const [pin, setPin] = useState<number | null>(null);
+  const [fromChart, setFromChart] = useState<number | null>(null);
+  const tie = (i: number, text: string): HTMLAttributes<HTMLElement> => {
+    if (!terminalChart || !chartable(text)) return {};
+    const lit = pin === i || over === i || fromChart === i;
+    return {
+      onMouseEnter: () => setOver(i),
+      onMouseLeave: () => setOver((x) => (x === i ? null : x)),
+      onClick: () => setPin((x) => (x === i ? null : i)),
+      title: pin === i ? "Only this on the chart: click to show everything" : "Click to show only this on the chart",
+      className: `-mx-1 cursor-pointer rounded border-l-2 px-1 ${pin === i ? "border-orange-500 bg-orange-500/15" : lit ? "border-orange-500/60 bg-orange-500/10" : "border-transparent"}`,
+    };
+  };
+  const biasAt = parts.watch.length;
+  const planAt = biasAt + (parts.bias ? 1 : 0);
   return (
     <section className={`flex flex-col gap-3 rounded-lg border bg-card p-3 sm:p-4 ${isNew ? "border-primary/60" : "border-border"}`} data-testid={`coach-inst-${k}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -211,14 +231,14 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
         <TerminalLink symbol={k} />
       </div>
       {ticket && <PlanTicket instrument={k} trades={tickets} last={last} coach={coachName(ctx, id)} onClose={() => setTicket(false)} />}
-      <WatchLines lines={parts.watch} />
-      {parts.bias && <p className="text-sm font-medium leading-snug">{parts.bias}</p>}
+      <WatchLines lines={parts.watch} at={tie} />
+      {parts.bias && <p {...tie(biasAt, parts.bias)} className={`text-sm font-medium leading-snug ${tie(biasAt, parts.bias).className ?? ""}`}>{parts.bias}</p>}
       {(parts.plan.length > 0 || ideas.length > 0) && (
         <div className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-secondary/30 px-3 py-2">
           {parts.plan.length > 0 && (
             <ul className="list-disc space-y-0.5 pl-4 text-[13px] leading-snug">
               {parts.plan.map((p, i) => (
-                <li key={i}>
+                <li key={i} {...tie(planAt + i, p)} data-testid={`plan-line-${i}`}>
                   <LinkText text={p} />
                 </li>
               ))}
@@ -239,7 +259,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
       {terminalChart ? (
         <div className="flex min-w-0 flex-col gap-2">
           <Suspense fallback={<div className="h-[420px] animate-pulse rounded-md bg-secondary/30" />}>
-            <CoachChart instrument={k} coach={id} />
+            <CoachChart instrument={k} coach={id} lines={lines} focus={pin ?? over} pinned={pin != null} onHoverLine={setFromChart} />
           </Suspense>
           {priced.length > 0 && (
             <details className="text-xs">

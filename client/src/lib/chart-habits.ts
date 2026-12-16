@@ -68,8 +68,18 @@ export function useChartHabits(symbol: string | null, interval: string, feed: Fe
 
   useEffect(() => {
     let off = false;
+    let running = false;
     const warm = async () => {
-      if (document.hidden) return;
+      // One pass at a time: the timer, the tab coming back and a new chart can all ask at once.
+      if (document.hidden || running) return;
+      running = true;
+      try {
+        await pass();
+      } finally {
+        running = false;
+      }
+    };
+    const pass = async () => {
       for (const h of topHabits(read(), Date.now())) {
         if (off || document.hidden) return;
         if (h.symbol === symbol && h.interval === interval && h.feed === feed) continue;

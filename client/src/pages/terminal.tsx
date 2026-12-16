@@ -383,7 +383,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     const size = () => setViewH(window.innerHeight);
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key === "Escape" && !(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) setFull(false);
+      if (e.key === "Escape" && !e.defaultPrevented && !(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) setFull(false);
     };
     size();
     window.addEventListener("resize", size);

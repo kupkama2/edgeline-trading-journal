@@ -2,6 +2,7 @@ import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
 import { AiSetupShade } from "@/components/ai-setup-shade";
 import { rowBars, TradeBoxShade, type TradeBox } from "@/components/trade-box-shade";
+import { IfThenShade, type IfThen, type IfThenMark } from "@/components/chart/if-then-shade";
 import type { AiSetup } from "@/lib/ai-setup";
 import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
@@ -487,6 +488,9 @@ export function Candles({
   position,
   positions,
   keptFull,
+  ifThen,
+  ifThenMarks,
+  onContextHover,
   onPick,
   onManage,
   onBoxClick,
@@ -581,6 +585,12 @@ export function Candles({
   positions?: ChartPosition[];
   /** Draw the kept boxes full, not dimmer: none of them is the one in focus. */
   keptFull?: boolean;
+  /** A coach's "this, then that": the level with its condition written on it and an arrow to where it leads. */
+  ifThen?: IfThen[];
+  /** Prices a line of his notes names that are not levels: a moving average where it stands now. */
+  ifThenMarks?: IfThenMark[];
+  /** The level under the pointer, or null when it leaves. */
+  onContextHover?: (l: ContextLevel | null) => void;
   /** While given, a click on the chart hands back its time (seconds) and price: a partial profit being placed. */
   onPick?: ((time: number, price: number) => void) | null;
   /** A double click on the chart's pane: its price and where on the screen, to manage a running trade there. */
@@ -1363,6 +1373,25 @@ export function Candles({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positionKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+
+  /* A coach's "if this, then that": his level, the condition on it and an arrow to where it leads. */
+  const ifThenKey = JSON.stringify([ifThen ?? [], ifThenMarks ?? []]);
+  useEffect(() => {
+    const a = api.current;
+    if (!a || !(ifThen?.length || ifThenMarks?.length)) return;
+    const shade = new IfThenShade();
+    a.series.attachPrimitive(shade as any);
+    const waiting = (keptBoxes ?? []).filter((b) => !b.open).length;
+    shade.set(ifThen ?? [], ifThenMarks ?? [], () => bars().length - 1 + rowBars(waiting), (p) => p.toLocaleString("en-US", { maximumFractionDigits: p < 10 ? 4 : 2 }));
+    return () => {
+      try {
+        a.series.detachPrimitive(shade as any);
+      } catch {
+        /* the chart itself is already gone */
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ifThenKey, epoch, keptBoxes?.length]);
 
   /* Other trades' boxes, behind the candles, each as the trade's own box is drawn. */
   const positionsKey = JSON.stringify(positions ?? []);
@@ -2547,12 +2576,14 @@ export function Candles({
       hoverOff.current = null;
       if (hoverLvlRef.current === best) return;
       hoverLvlRef.current = best;
+      onContextHover?.(best);
       const ly = a!.series.priceToCoordinate(best.price);
       setHoverLvl({ l: best, x, y: ly ?? y ?? 0 });
     } else if (hoverLvlRef.current && !hoverOff.current) {
       hoverOff.current = setTimeout(() => {
         hoverOff.current = null;
         hoverLvlRef.current = null;
+        onContextHover?.(null);
         setHoverLvl(null);
       }, 500);
     }

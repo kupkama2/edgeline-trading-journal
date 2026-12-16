@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type HTMLAttributes, type ReactNode } from "react";
 import { Link } from "wouter";
 import { LEVEL, biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
@@ -346,12 +346,12 @@ export function LinkText({ text }: { text: string }) {
 }
 
 /** A call's conclusion, the first thing to read: the scan's line, then any "this, then that" sentences from the notes. */
-export function WatchLines({ lines }: { lines: string[] }) {
+export function WatchLines({ lines, at }: { lines: string[]; /** What ties a line to the chart beside it: its hover, click and highlight. */ at?: (i: number, text: string) => HTMLAttributes<HTMLLIElement> }) {
   if (!lines.length) return null;
   return (
     <ul className="flex flex-col gap-0.5" data-testid="call-watch">
       {lines.map((w, i) => (
-        <li key={i} className="text-[13px] font-semibold leading-snug">
+        <li key={i} {...at?.(i, w)} className={`text-[13px] font-semibold leading-snug ${at?.(i, w).className ?? ""}`}>
           {w}
         </li>
       ))}

@@ -307,6 +307,8 @@ export interface HlFill {
    * Hyperliquid's `crossed`, inverted; Binance's `maker`. Null when the venue did not say.
    */
   maker?: boolean | null;
+  /** The order went through another interface that takes its own fee on the fill (a builder code): the venue's `builderFee`. */
+  viaBuilder?: boolean;
 }
 
 const num = (v: unknown): number | null => {
@@ -344,6 +346,7 @@ export function parseUserFills(json: unknown): HlFill[] {
       oid: num(f.oid) ?? 0,
       // `crossed` is true when the fill took liquidity.
       maker: f.crossed === true ? false : f.crossed === false ? true : null,
+      ...((num(f.builderFee) ?? 0) > 0 ? { viaBuilder: true } : {}),
     });
   }
   return out.sort((a, b) => a.time - b.time || a.tid - b.tid);
@@ -1055,4 +1058,27 @@ export function oneExitFor(exits: HlOpenOrder[], long: boolean, want: "sl" | "tp
   const high = want === "sl" ? long : !long;
   const px = kept ? kept.triggerPx! : high ? Math.max(...pxs) : Math.min(...pxs);
   return { px, keep: kept?.oid ?? null, cancel: priced.filter((o) => o.oid !== kept?.oid).map((o) => o.oid) };
+}
+
+/** How far apart the two legs of a pair may open. */
+export const PAIR_WINDOW_MS = 120_000;
+/**
+ * The held positions that are legs of a pair trade: a long and a short on two markets, opened within two minutes
+ * of each other, both through another interface (a builder code on the opening fill), as a pair-trading front end
+ * places them. Such a leg is hedged by the other and carries no stop of its own. A position whose opening fill is
+ * not among `fills` is not called a leg.
+ */
+export function pairLegs(held: { coin: string; szi: number }[], fills: HlFill[]): Set<string> {
+  const opened = held.flatMap((p) => {
+    // The fill that began the position held now: the last one that started from flat or from the other side.
+    const mine = fills.filter((f) => f.coin === p.coin);
+    for (let i = mine.length - 1; i >= 0; i--) {
+      const f = mine[i];
+      if (f.startPosition === 0 || Math.sign(f.startPosition) !== Math.sign(p.szi)) return f.viaBuilder ? [{ coin: p.coin, long: p.szi > 0, at: f.time }] : [];
+    }
+    return [];
+  });
+  const out = new Set<string>();
+  for (const a of opened) for (const b of opened) if (a.coin !== b.coin && a.long !== b.long && Math.abs(a.at - b.at) <= PAIR_WINDOW_MS) out.add(a.coin);
+  return out;
 }
