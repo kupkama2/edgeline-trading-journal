@@ -2013,11 +2013,13 @@ export function Candles({
       if (glow && !l.zone) glowing.push({ key: levelKey(l), prices: l.priceHigh != null ? [l.price, l.priceHigh] : [l.price] });
       // Named once, over the top of a zone; the faintest levels unnamed unless every level is asked to be.
       const named = !!l.title && (l.box || labelAll || l.fade >= 0.65);
+      // "Tested" is said by the line itself: its dot where it was reached and the fainter rest.
+      const title = coachLevel ? l.title.replace(/\s*[·(,-]?\s*\b(?:re)?tested\b\)?\s*$/i, "").replace(/\s*✓$/, "") : l.title;
       if (l.zone && l.priceHigh != null) {
         // A zone is its shading alone, faint, with no edges: its name sits inside it.
         shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.16 : 0.12) * l.fade) });
-        if (named) segs.push({ price: (lo + hi) / 2, color: faded(l.color, Math.max(0.6, l.fade)), from, touch, dash, glow: null, label: l.title, rank: l.fade, inside: true });
-      } else (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow, ...(named && price === hi ? { label: l.title, rank: l.fade } : {}) }));
+        if (named) segs.push({ price: (lo + hi) / 2, color: faded(l.color, Math.max(0.6, l.fade)), from, touch, dash, glow: null, label: title, rank: l.fade, inside: true });
+      } else (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow, ...(named && price === hi ? { label: title, rank: l.fade } : {}) }));
     }
     const marks = (contextMarks ?? []).flatMap((m) => {
       const i = barAt(m.at);
