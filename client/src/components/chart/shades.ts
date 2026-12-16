@@ -258,6 +258,16 @@ export class ZoneShade {
                   context.restore();
                   context.lineWidth = Math.max(1, Math.round(vr));
                 }
+                // Where it was drawn: a small tick down the line's first bar, when that bar is on screen.
+                if (g.from != null && x0 > 0) {
+                  context.globalAlpha = 1;
+                  context.setLineDash([]);
+                  context.strokeStyle = g.color;
+                  context.beginPath();
+                  context.moveTo(Math.round(x0) + 0.5, y - 4 * vr);
+                  context.lineTo(Math.round(x0) + 0.5, y + 4 * vr);
+                  context.stroke();
+                }
                 if (xt == null) line(x0, W, 1);
                 else {
                   const x1 = Math.max(x0, xt * hr);
