@@ -13,6 +13,7 @@
  * The page exists only for the emails the server lists. Everyone else sees
  * one line saying so, and the API behind it answers 404.
  */
+import { useChartHabits } from "@/lib/chart-habits";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -387,6 +388,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const ai = useAiSetups();
   const aiHere = charted ? ai.by[aiMarket(charted)] ?? null : null;
   const candlesQ = useTerminalCandles(charted, baseTf, feed);
+  // The charts he opens most are learned and kept read ahead: switching to one draws at once.
+  useChartHabits(charted, baseTf, feed);
   const { candles: baseCandles, live: tapeLive } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
   const candles = useMemo(() => (tfFold ? foldBars(baseCandles, tfFold) : baseCandles), [baseCandles, tfFold]);
   const last = candles.length ? candles[candles.length - 1].c : null;
@@ -942,7 +945,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
-        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
+        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] content-start gap-px overflow-y-auto overflow-x-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
           {coach.tickers.length > 0 && (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Call Sheet markets" data-testid="terminal-sheet-tickers">
@@ -1454,7 +1457,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
             </BottomDock>
           )}
-          {!chartOnly && !full && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
+          {/* In full screen too: the chart fills the screen, the positions and orders are a scroll below it. */}
+          {!chartOnly && <BottomPanel account={account} mine={mine} book={book.data} selectedId={live?.t.id ?? null} onSelect={select} />}
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}

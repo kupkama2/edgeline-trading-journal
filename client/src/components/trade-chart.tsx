@@ -2548,6 +2548,11 @@ export function Candles({
           if (!hit || y == null) return;
           e.preventDefault();
           const a = api.current;
+          // The chart lets go before its own press arrives, even when no move came first to arm it.
+          if (a && !armedRef.current) {
+            armedRef.current = true;
+            a.chart.applyOptions({ handleScroll: false, handleScale: false });
+          }
           dragRef.current = { field: hit.field, tradeId: hit.tradeId, index: hit.index, moved: false, startY: y };
           e.currentTarget.setPointerCapture(e.pointerId);
           /* Nothing is reported yet. The price under a pointer NEAR a line is
@@ -2561,7 +2566,9 @@ export function Candles({
           if (host && y != null) boxShade.current?.hover({ x: e.clientX - host.getBoundingClientRect().left, y });
           markNear(y);
           const drag = dragRef.current;
-          if (!drag) return armFor(y);
+          // A button held with no level in hand is someone else's gesture (a drawing moved, the chart panned):
+          // the pan stays as that gesture left it, or the chart would start sliding along under the drawing.
+          if (!drag) return e.buttons ? undefined : armFor(y);
           if (y == null) return;
           /* A few pixels of jitter, or a touch landing, is not a drag. Any
              pointermove used to count, so a click could still save a stop
@@ -2604,10 +2611,10 @@ export function Candles({
           e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
           armFor(null);
         }}
-        onPointerLeave={() => {
+        onPointerLeave={(e) => {
           markNear(null);
           boxShade.current?.hover(null);
-          if (!dragRef.current) armFor(null);
+          if (!dragRef.current && !e.buttons) armFor(null);
         }}
         /*
          * Right-click copies the price under the cursor.
