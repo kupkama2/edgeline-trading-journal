@@ -38,7 +38,8 @@ import { currentStop } from "@shared/stops";
 import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
 import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/components/chart-levels";
 import { type ReplayEvent } from "@shared/replay";
-import { Play } from "lucide-react";
+import { Eye, EyeOff, Play } from "lucide-react";
+import { DAYS_ID, levelId, useChartHidden } from "@/lib/chart-hidden";
 import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
 import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
 import { FIB_BANDS, sameBand } from "@/lib/terminal-rules";
@@ -465,7 +466,8 @@ export function Candles({
   drawingsKey,
   drawingsBar = true,
   endAt,
-  context,
+  context: contextIn,
+  sourceName,
   contextMarks,
   onContextPick,
   band,
@@ -499,7 +501,7 @@ export function Candles({
   snapRef,
   flow,
   positioning,
-  days,
+  days: daysIn,
   keys,
   link,
 }: {
@@ -535,6 +537,8 @@ export function Candles({
   drawingsKey?: string;
   /** Lines and zones behind the trade's own: the coaches' levels. Never dragged, and never part of the vertical range. */
   context?: ContextLevel[];
+  /** Where a level comes from, by its `src`, for its hover card: a coach's name, an indicator's. */
+  sourceName?: (src: string) => string;
   /** Coach trades on this market: an arrow at the bar each was opened in. */
   contextMarks?: { at: number; price: number; long: boolean; text: string; color: string; pick?: ContextLevel }[];
   /** A click on one of the context levels (or inside one of its zones). */
@@ -721,6 +725,16 @@ export function Candles({
   /* Bumped when the engine is rebuilt, so the drawing pass below knows to run
      again against the new chart rather than against a removed one. */
   const [epoch, setEpoch] = useState(0);
+  // What he took off this market's chart with the eye on its hover card.
+  const hiddenOnChart = useChartHidden(drawingsKey ?? seriesKey);
+  const hiddenSig = hiddenOnChart.list.map((x) => x.id).join(",");
+  const context = useMemo(() => (contextIn && hiddenSig ? contextIn.filter((l) => !hiddenOnChart.has(levelId(l))) : contextIn), [contextIn, hiddenSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const days = hiddenOnChart.has(DAYS_ID) ? undefined : daysIn;
+  /** The level under the pointer: its card says what it is and where it comes from, with an eye to hide it. */
+  const [hoverLvl, setHoverLvl] = useState<{ l: ContextLevel; x: number; y: number } | null>(null);
+  const hoverLvlRef = useRef<ContextLevel | null>(null);
+  const hoverOff = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
   const drawings = useChartDrawings(api.current, epoch, drawingsKey, () => bars());
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
@@ -2512,6 +2526,39 @@ export function Candles({
     a.chart.applyOptions({ handleScroll: !on, handleScale: on ? false : GLIDE_SCALE });
   }
 
+  /* The level whose line the pointer is on; its card stays a moment after the pointer leaves, so the eye can be reached. */
+  function hoverLevelAt(x: number, y: number | null) {
+    const a = api.current;
+    let best: ContextLevel | null = null;
+    if (a && y != null && !drawingsRef.current?.tool()) {
+      let bd = 5;
+      for (const l of contextRef.current ?? []) {
+        for (const p of l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]) {
+          const c = a.series.priceToCoordinate(p);
+          if (c != null && Math.abs(c - y) < bd) {
+            bd = Math.abs(c - y);
+            best = l;
+          }
+        }
+      }
+    }
+    if (best) {
+      if (hoverOff.current) clearTimeout(hoverOff.current);
+      hoverOff.current = null;
+      if (hoverLvlRef.current === best) return;
+      hoverLvlRef.current = best;
+      const ly = a!.series.priceToCoordinate(best.price);
+      setHoverLvl({ l: best, x, y: ly ?? y ?? 0 });
+    } else if (hoverLvlRef.current && !hoverOff.current) {
+      hoverOff.current = setTimeout(() => {
+        hoverOff.current = null;
+        hoverLvlRef.current = null;
+        setHoverLvl(null);
+      }, 500);
+    }
+  }
+  const nameOfSrc = (src: string) => sourceName?.(src) ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert" } as Record<string, string>)[src] ?? src;
+
   /* A trade's own line is drawn by its box and kept invisible; while it is held it shows, thick and dashed, so it is plain which line is moving. */
   function showHeld() {
     const drag = dragRef.current;
@@ -2521,7 +2568,55 @@ export function Candles({
 
   const body = (
     <div className="relative min-w-0 flex-1">
-      {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} />}
+      {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} onHide={() => hiddenOnChart.hide({ id: DAYS_ID, label: "Daily bias" })} />}
+      {hoverLvl && (
+        <div
+          className="absolute z-20 flex max-w-[260px] items-center gap-1.5 rounded border border-border bg-card/95 px-1.5 py-0.5 text-[11px] shadow-md"
+          style={{ left: Math.max(4, hoverLvl.x + 10), top: (hostRef.current?.offsetTop ?? 0) + hoverLvl.y - 26 }}
+          onMouseEnter={() => {
+            if (hoverOff.current) clearTimeout(hoverOff.current);
+            hoverOff.current = null;
+          }}
+          onMouseLeave={() => hoverLevelAt(0, null)}
+          data-testid="chart-level-hover"
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: hoverLvl.l.color }} />
+          <span className="truncate">{(hoverLvl.l.about?.label || hoverLvl.l.title || "level").replace(/\s*✓$/, "")}</span>
+          <span className="shrink-0 text-muted-foreground">{nameOfSrc(hoverLvl.l.src)}</span>
+          <button
+            type="button"
+            title="Hide on this chart"
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              const l = hoverLvl.l;
+              hiddenOnChart.hide({ id: levelId(l), label: `${(l.about?.label || l.title || "level").replace(/\s*✓$/, "")} · ${nameOfSrc(l.src)}` });
+              hoverLvlRef.current = null;
+              setHoverLvl(null);
+            }}
+            data-testid="chart-level-hide"
+          >
+            <Eye className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+      {hiddenOnChart.list.length > 0 && (
+        <div className="absolute bottom-9 left-1 z-20 text-[11px]" data-testid="chart-hidden">
+          {hiddenOpen && (
+            <div className="mb-1 max-h-56 w-56 overflow-y-auto rounded border border-border bg-card/95 py-1 shadow-md">
+              {hiddenOnChart.list.map((x) => (
+                <button key={x.id} type="button" onClick={() => hiddenOnChart.show(x.id)} title="Show again" className="flex w-full items-center gap-1.5 px-2 py-0.5 text-left text-muted-foreground hover:bg-secondary/60 hover:text-foreground" data-testid="chart-hidden-item">
+                  <EyeOff className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{x.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <button type="button" onClick={() => setHiddenOpen((v) => !v)} aria-pressed={hiddenOpen} title="Hidden on this chart: click one to show it again" className="flex items-center gap-1 rounded bg-card/80 px-1.5 py-0.5 text-muted-foreground hover:text-foreground" data-testid="chart-hidden-toggle">
+            <EyeOff className="h-3 w-3" />
+            {hiddenOnChart.list.length}
+          </button>
+        </div>
+      )}
       <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} />
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
@@ -2568,7 +2663,10 @@ export function Candles({
           const drag = dragRef.current;
           // A button held with no level in hand is someone else's gesture (a drawing moved, the chart panned):
           // the pan stays as that gesture left it, or the chart would start sliding along under the drawing.
-          if (!drag) return e.buttons ? undefined : armFor(y);
+          if (!drag) {
+            if (!e.buttons) hoverLevelAt(host ? e.clientX - host.getBoundingClientRect().left : 0, y);
+            return e.buttons ? undefined : armFor(y);
+          }
           if (y == null) return;
           /* A few pixels of jitter, or a touch landing, is not a drag. Any
              pointermove used to count, so a click could still save a stop
@@ -2612,6 +2710,7 @@ export function Candles({
           armFor(null);
         }}
         onPointerLeave={(e) => {
+          hoverLevelAt(0, null);
           markNear(null);
           boxShade.current?.hover(null);
           if (!dragRef.current && !e.buttons) armFor(null);

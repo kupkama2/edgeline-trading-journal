@@ -1,14 +1,17 @@
 /**
- * The strip just above the dates: each day the coaches called, in its lean's colour (green bullish, red bearish,
- * purple two-sided). A day still to come (tomorrow's call) is drawn ahead of the last candle. Hover a day for who
+ * The strip just above the dates: each day the coaches called, in its lean's colour, the candles' own (light bullish, blue
+ * bearish, grey two-sided). A day still to come (tomorrow's call) is drawn ahead of the last candle. Hover a day for who
  * called it.
  */
 import { useEffect, useState, type MutableRefObject } from "react";
 import type { IChartApi, ITimeScaleApi, Logical, Time } from "lightweight-charts";
 import type { DayMark } from "@shared/chart-events";
 import type { Candle } from "@/components/chart/bits";
+import { CANDLE_DOWN } from "@/lib/chart-theme";
+import { Eye } from "lucide-react";
 
-const COLOR: Record<DayMark["side"], string> = { bullish: "#22c55e", bearish: "#ef4444", "two-sided": "#a855f7" };
+// The chart's own colours: up as an up candle (light), down as a down candle (blue), two-sided grey.
+const COLOR: Record<DayMark["side"], string> = { bullish: "#e6e8ee", bearish: CANDLE_DOWN, "two-sided": "#787b86" };
 const GLYPH: Record<DayMark["side"], string> = { bullish: "▲", bearish: "▼", "two-sided": "↕" };
 const DAY = 86_400_000;
 
@@ -42,7 +45,7 @@ export function xAtLogical(ts: Pick<ITimeScaleApi<Time>, "logicalToCoordinate">,
   return a + (l - i) * (b - a);
 }
 
-export function DayStrip({ api, host, candles, days, epoch }: { api: MutableRefObject<{ chart: IChartApi } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[]; days: DayMark[]; epoch: number }) {
+export function DayStrip({ api, host, candles, days, epoch, onHide }: { onHide?: () => void; api: MutableRefObject<{ chart: IChartApi } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[]; days: DayMark[]; epoch: number }) {
   const [segs, setSegs] = useState<{ x: number; w: number; d: DayMark }[]>([]);
   const [top, setTop] = useState<number | null>(null);
   // Where the time scale's x = 0 is inside the box: past the chart's left edge and its left price scale.
@@ -94,12 +97,22 @@ export function DayStrip({ api, host, candles, days, epoch }: { api: MutableRefO
       {segs.map(({ x, w, d }) => (
         <div
           key={d.date}
-          title={d.title}
-          className="pointer-events-auto absolute bottom-0 flex items-end justify-center"
+          className="group pointer-events-auto absolute bottom-0 flex items-end justify-center"
           style={{ left: left + x + 1, width: Math.max(1, w - 2), height: 10 }}
           data-testid={`day-strip-${d.date}`}
         >
-          <div className="absolute inset-x-0 bottom-0 rounded-sm" style={{ height: 3, background: COLOR[d.side], opacity: 0.75 }} />
+          <div className="absolute inset-x-0 bottom-0 rounded-sm" style={{ height: 3, background: COLOR[d.side], opacity: 0.85 }} />
+          {/* At once on hover: the day, its lean and who called it, and the eye that takes the strip off. */}
+          <div className="absolute bottom-full left-1/2 z-20 hidden -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded border border-border bg-card/95 px-1.5 py-0.5 text-[11px] shadow-md group-hover:flex" data-testid="day-strip-hover">
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: COLOR[d.side] }} />
+            <span>{d.title}</span>
+            <span className="text-muted-foreground">Daily bias</span>
+            {onHide && (
+              <button type="button" onClick={onHide} title="Hide the daily bias on this chart" className="text-muted-foreground hover:text-foreground">
+                <Eye className="h-3 w-3" />
+              </button>
+            )}
+          </div>
           {w >= 28 && (
             <span className="relative -top-[3px] text-[8px] leading-none" style={{ color: COLOR[d.side] }}>
               {GLYPH[d.side]}

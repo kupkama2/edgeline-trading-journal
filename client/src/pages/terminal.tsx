@@ -17,7 +17,7 @@ import { useChartHabits } from "@/lib/chart-habits";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, BellOff, ChevronDown, Crosshair, DollarSign, ExternalLink, Loader2, Maximize2, Minimize2, Newspaper, Star, ArrowLeftRight, X } from "lucide-react";
+import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Layers, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard } from "@/components/coach-chart";
@@ -102,6 +102,28 @@ const PANE_BAR = 28;
 
 /** Index futures, charted a quarter of an hour late from the Call Sheet's source: for reading the coaches' levels, not for execution. */
 const FUTURES = ["ES", "NQ", "YM"];
+
+/** Each indicator's plain icon on the chart's bar: one click switches it, the name and what it shows on hover. */
+const INDICATOR_ICONS: Record<string, LucideIcon> = {
+  band: Waves,
+  vol: BarChart3,
+  ma: Spline,
+  vp: AlignLeft,
+  lvl: Rows3,
+  vwap: Activity,
+  atr: MoveVertical,
+  atr20: Ruler,
+  read: Newspaper,
+  squeeze: ChevronsRightLeft,
+  oi: Layers,
+  cvd: AreaChart,
+  liqmap: Flame,
+  liqest: Droplets,
+  acvd: Sigma,
+  tdelta: ArrowUpDown,
+  lsr: Scale,
+  netpos: Users,
+};
 
 /** Every indicator in the list, with what it shows. */
 const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
@@ -562,6 +584,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines]);
+  // A level's source for its hover card: the coach by his short name; the indicators name themselves.
+  const coachNameOf = (src: string) => coach.all.find((c) => c.id === src)?.name ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert" } as Record<string, string>)[src] ?? src;
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -1251,6 +1275,18 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     </div>
                   </PopoverContent>
                 </Popover>
+                {/* The ones on (and the default ones switched off, dimmed): an icon each, so what is hidden stays in sight. */}
+                {!narrow &&
+                  shownIndicators
+                    .filter(([k]) => ind[k] || DEFAULT_INDICATORS[k])
+                    .map(([k, label, title]) => {
+                      const Icon = INDICATOR_ICONS[k] ?? Activity;
+                      return (
+                        <button key={k} type="button" onClick={() => flip(k)} aria-pressed={ind[k]} title={`${label}: ${title}${ind[k] ? "" : " (hidden)"}`} className={`rounded p-1 transition-colors ${ind[k] ? "text-foreground hover:bg-secondary" : "text-muted-foreground/40 hover:text-foreground"}`} data-testid={`terminal-ind-icon-${k}`}>
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      );
+                    })}
               </div>
               {coach.all.length > 0 && (
                 <Popover>
@@ -1389,6 +1425,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     entryActions={entryActions}
                     drawingsKey={symbol}
                     context={behind}
+                    sourceName={coachNameOf}
                     contextMarks={allMarks}
                     days={coach.days}
                     onContextPick={(l, at) => l.src !== "atr" && l.src !== "alert" && setPicked(l, at)}

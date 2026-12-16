@@ -27,6 +27,11 @@ The owner's standing rules for every screen:
 - **Colour has one meaning each**: green/red for up/down and money, orange
   for coach levels, purple for two-sided, blue for buttons and links.
   Plain icons in navigation. No extra accents.
+- **The daily bias strip** uses the candles' own colours: light for a bullish
+  day, blue for bearish, grey for two-sided.
+- **Hover says what it is.** A level or mark on a chart names itself and its
+  source on hover, with an eye to hide it; what is hidden is listed on the
+  chart. Indicators are plain icons that explain themselves on hover.
 - **Levels on a chart**: one coach's levels are coloured by kind (boxes
   orange, value-area levels sky, higher-timeframe levels yellow, the rest
   grey) and fade the farther they are from price; the faintest lose their
