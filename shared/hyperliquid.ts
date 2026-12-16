@@ -906,7 +906,8 @@ export function pairGroups(held: { coin: string; szi: number; bare: boolean; cro
   const close = (run: typeof legs) => {
     if (!run.some((l) => l.long) || !run.some((l) => !l.long)) return;
     const built = run.filter((l) => l.via);
-    const byHand = run.length >= 3 && run.every((l) => l.bare && l.cross !== false);
+    // A market on a builder's own book is isolated by the venue's rule, not by choice: it does not speak against a basket.
+    const byHand = run.length >= 3 && run.every((l) => l.bare && (l.cross !== false || l.coin.includes(":")));
     const pair = byHand ? run : built.some((l) => l.long) && built.some((l) => !l.long) ? built : [];
     for (const l of pair) out.set(l.coin, `pair:${pair[0].at}`);
   };

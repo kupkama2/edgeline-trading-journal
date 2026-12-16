@@ -38,6 +38,10 @@ describe("pairGroups", () => {
     expect(pairGroups([leg("AAA", 5), leg("BBB", -1, false), leg("CCC", -1)], [fill("AAA", 1_000), fill("BBB", 2_000), fill("CCC", 3_000)]).size).toBe(0);
     expect(pairGroups([leg("AAA", 5), leg("BBB", -1, true, false), leg("CCC", -1)], [fill("AAA", 1_000), fill("BBB", 2_000), fill("CCC", 3_000)]).size).toBe(0);
   });
+  it("lets a leg on a builder's own book be isolated", () => {
+    const g = pairGroups([leg("dex:AAA", 5, true, false), leg("BBB", -1), leg("CCC", -1)], [fill("dex:AAA", 1_000), fill("BBB", 2_000), fill("CCC", 3_000)]);
+    expect(g.size).toBe(3);
+  });
   it("keeps two legs placed through another interface, and splits baskets opened far apart", () => {
     expect(pairGroups([leg("AAA", 5, false), leg("BBB", -1, false)], [fill("AAA", 1_000, true), fill("BBB", 30_000, true)]).size).toBe(2);
     const g = pairGroups([leg("AAA", 5), leg("BBB", -1), leg("CCC", -1), leg("DDD", 2), leg("EEE", -1), leg("FFF", -1)], [fill("AAA", 0), fill("BBB", 1_000), fill("CCC", 2_000), fill("DDD", 5_000_000), fill("EEE", 5_001_000), fill("FFF", 5_002_000)]);
