@@ -14,7 +14,7 @@
  * one line saying so, and the API behind it answers 404.
  */
 import { useChartHabits } from "@/lib/chart-habits";
-import { noteLook, type SwitchRow } from "@/lib/chart-recent";
+import { marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
@@ -454,16 +454,25 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const switchOpen = useMemo(() => (journalAll ?? []).filter((t) => (t.status === "open" || t.status === "pending") && !t.paper).map((t) => ({ symbol: t.symbol, direction: t.direction })), [journalAll]);
   const switchAll = useMemo(() => [...FUTURES, ...hlNames.map((n) => n.toUpperCase()), ...rules.slice(0, 400).map((r) => r.symbol)], [hlNames, rules]);
   // The Call Sheet's markets as this account can chart them, for the scan: a Binance perpetual, a Hyperliquid market, or a delayed future.
+  // The scan reads the markets looked at last and the ones added to it; the Call Sheet's fill it out. Read afresh on opening.
+  const [scanAt, setScanAt] = useState(0);
+  const [scanAdded, setScanAdded] = useState(readScanAdded);
   const scanMarkets = useMemo(
     () =>
-      coach.tickers.slice(0, 14).flatMap((t): { name: string; symbol: string; feed: Feed }[] => {
-        const k = t.instrument;
+      ((recent) =>
+        scanNames(recent, scanAdded, coach.tickers.map((t) => t.instrument)).flatMap((k): { name: string; symbol: string; feed: Feed }[] => {
+        // Looked at before: on the market and feed it was looked at on.
+        const seen = recent.find((l) => marketKey(l.symbol) === k);
+        if (seen && (seen.feed === "binance" || seen.feed === "hyperliquid" || seen.feed === "sheet") && !(chartOnly && seen.feed === "binance")) return [{ name: k, symbol: seen.symbol, feed: seen.feed }];
         if (!chartOnly && rules.some((r) => r.symbol === `${k}USDT`)) return [{ name: k, symbol: `${k}USDT`, feed: "binance" }];
         const hl = hlNames.find((n) => n.toUpperCase() === k);
         if (hl) return [{ name: k, symbol: hl, feed: "hyperliquid" }];
+        const builder = hlNames.find((n) => marketKey(n) === k);
+        if (builder) return [{ name: k, symbol: builder, feed: "hyperliquid" }];
         return FUTURES.includes(k) ? [{ name: k, symbol: k, feed: "sheet" }] : [];
-      }),
-    [coach.tickers, chartOnly, rules, hlNames],
+      }))(readRecent()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [coach.tickers, chartOnly, rules, hlNames, scanAdded, scanAt],
   );
   const [ind, setInd] = useState<Indicators>(readIndicators);
   const onCount = (Object.keys(ind) as (keyof Indicators)[]).filter((k) => ind[k]).length;
@@ -1019,9 +1028,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 );
               })}
               {/* Market Read on all of them at once: read only while it is open. */}
-              <Popover>
+              <Popover onOpenChange={(o) => o && setScanAt(Date.now())}>
                 <PopoverTrigger asChild>
-                  <button type="button" className="ml-2 shrink-0 rounded px-2 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="Market Read across these markets" data-testid="terminal-scan">
+                  <button type="button" className="ml-2 shrink-0 rounded px-2 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="Market Read across the markets looked at last" data-testid="terminal-scan">
                     Scan
                   </button>
                 </PopoverTrigger>
@@ -1029,8 +1038,13 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   <MarketScan
                     markets={scanMarkets}
                     current={charted}
+                    added={scanAdded}
+                    onAdd={(k) => setScanAdded(toggleScanAdded(k))}
                     onOpen={(k, tf) => {
-                      openMarket(k);
+                      // The row's own market: a builder book's opens as itself, not under its bare name.
+                      const row = scanMarkets.find((m) => m.name === k);
+                      if (row && row.feed !== "binance") setSymbol(row.symbol);
+                      else openMarket(k);
                       if (tf) setInterval_(tf);
                     }}
                   />

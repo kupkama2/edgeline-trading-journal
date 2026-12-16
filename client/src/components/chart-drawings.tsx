@@ -563,11 +563,23 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
   useEffect(() => {
     if (dm) magnets.set(dm, magnet);
   }, [dm, magnet]);
+  // A tap of Ctrl alone, the pointer over this chart: the magnet turns on or off for good.
+  const flipRef = useRef(() => {});
+  flipRef.current = () => {
+    dm?.setMagnet(magnet ? "off" : "weak");
+    setMagnet(!magnet);
+  };
   useEffect(() => {
     let held = false;
+    let tapAt = 0;
+    const spoil = () => {
+      tapAt = 0;
+    };
     const down = (e: KeyboardEvent) => {
+      if (e.key !== "Control" && e.key !== "Meta") tapAt = 0;
       if ((e.key === "Control" || e.key === "Meta") && !held) {
         held = true;
+        tapAt = Date.now();
         dmRef.current?.setMagnet("off");
         // The cursor itself cannot be moved by a page, so the crosshair jumps to the nearest open, high, low or close.
         drawingExtras(dmRef.current)?.chart.applyOptions({ crosshair: { mode: CrosshairMode.MagnetOHLC } });
@@ -577,12 +589,20 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
       if (!held || (e instanceof KeyboardEvent && e.key !== "Control" && e.key !== "Meta")) return;
       held = false;
       dmRef.current?.setMagnet(magnetRef.current ? "weak" : "off");
-      drawingExtras(dmRef.current)?.chart.applyOptions({ crosshair: { mode: CrosshairMode.Normal } });
+      const chart = drawingExtras(dmRef.current)?.chart;
+      chart?.applyOptions({ crosshair: { mode: CrosshairMode.Normal } });
+      const tapped = e instanceof KeyboardEvent && tapAt && Date.now() - tapAt < 350;
+      tapAt = 0;
+      if (tapped && chart?.chartElement().matches(":hover")) flipRef.current();
     };
+    window.addEventListener("pointerdown", spoil, true);
+    window.addEventListener("wheel", spoil, true);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", up);
     return () => {
+      window.removeEventListener("pointerdown", spoil, true);
+      window.removeEventListener("wheel", spoil, true);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", up);
