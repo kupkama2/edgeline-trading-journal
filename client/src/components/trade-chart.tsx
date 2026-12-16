@@ -817,6 +817,15 @@ export function Candles({
   }, [tradeId, seriesKey, interval]);
 
   /** Everything drawn: pages scrolled into, then the trade's own window — cut at the replay's clock when there is one. */
+  /** A tick on a series' last bar. The chart refuses a time older than what it holds: false then, and the caller draws the series whole. */
+  const tick = (move: () => void) => {
+    try {
+      move();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const bars = () => {
     const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
     return visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
@@ -1095,7 +1104,7 @@ export function Candles({
     const point = (k: Candle) => ({ time: (k.t / 1000) as UTCTimestamp, value: k.v!, color: faded(k.c >= k.o ? a.colors.up : a.colors.down, 0.35) });
     // A tick changes the last bar alone: only that bar is redrawn, the rest stay as they are.
     const sig = `${rows.length}|${rows[0]?.t}|${rows[rows.length - 1]?.t}`;
-    if (rows.length && sig === volSig.current && volOf.current === s) return s.update(point(rows[rows.length - 1]));
+    if (rows.length && sig === volSig.current && volOf.current === s && tick(() => s.update(point(rows[rows.length - 1])))) return;
     volSig.current = sig;
     volOf.current = s;
     s.setData(rows.map(point));
@@ -1146,8 +1155,7 @@ export function Candles({
     const lastP = points[points.length - 1];
     const sig = `${points.length}|${points[0]?.t}|${lastP?.t}|${barMs}|${h4 ? h4[h4.length - 1] : ""}|${h4 ? h4[0] : ""}`;
     if (lastP && sig === structSig.current && structOf.current === s) {
-      keys.forEach((k, i) => Number.isFinite(lastP[k]) && s.lines[i].update({ time: time(lastP.t), value: lastP[k] }));
-      return;
+      if (tick(() => keys.forEach((k, i) => Number.isFinite(lastP[k]) && s.lines[i].update({ time: time(lastP.t), value: lastP[k] })))) return;
     }
     structSig.current = sig;
     structOf.current = s;
@@ -1545,11 +1553,10 @@ export function Candles({
     }
     if (s.cvdLine) {
       const last = drawn[drawn.length - 1];
-      if (sameSeries && was.shape === shape && last && Number.isFinite(was.cvdBefore)) {
-        const own = barDelta([last])[0];
-        const d = Number.isFinite(own) ? own : 0;
-        s.cvdLine.update({ time: time(last.t), value: was.cvdBefore + d });
-      } else {
+      const own = last ? barDelta([last])[0] : NaN;
+      const d = Number.isFinite(own) ? own : 0;
+      const line = s.cvdLine;
+      if (!(sameSeries && was.shape === shape && last && Number.isFinite(was.cvdBefore) && tick(() => line.update({ time: time(last.t), value: was.cvdBefore + d })))) {
         const c = cvd(drawn);
         s.cvdLine.setData(drawn.map((k, i) => ({ time: time(k.t), value: c[i] })).filter((p) => Number.isFinite(p.value)));
         // The sum before the forming bar, so a tick only adds that bar's own delta.
@@ -2166,8 +2173,8 @@ export function Candles({
       drawOver();
     };
     if (visibleUntil == null && was && was.n === candles.length && was.first === candles[0].t && was.last === lastK.t && was.before === before && was.rest.every((x, i) => x === rest[i])) {
-      if (candleStyle === "normal") series.update(toBar(lastK));
-      else series.update(styleCandles(bars(), candleStyle).at(-1)!);
+      const moved = tick(() => series.update(candleStyle === "normal" ? toBar(lastK) : styleCandles(bars(), candleStyle).at(-1)!));
+      if (!moved) series.setData(styleCandles(bars(), candleStyle));
       if (Date.now() - (a.indAt ?? 0) > 1500) redrawInd.current();
       else if (!indTimer.current)
         indTimer.current = setTimeout(() => {

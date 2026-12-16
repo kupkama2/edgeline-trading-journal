@@ -573,8 +573,13 @@ function CallChartNow({
     const before = doc.t[doc.t.length - (doc.t.length > (prev?.t.length ?? 0) ? 2 : 1)];
     if (prev && prev.t.length && doc.t.length >= prev.t.length && doc.t.length - prev.t.length <= 1 && doc.t[0] === prev.t[0] && before === lastDrawn) {
       // A bar was added: the one before it may have closed differently from what was drawn.
-      if (doc.t.length > prev.t.length && bars.length >= 2) (series as any).update(bars[bars.length - 2]);
-      (series as any).update(bars[bars.length - 1]);
+      try {
+        if (doc.t.length > prev.t.length && bars.length >= 2) (series as any).update(bars[bars.length - 2]);
+        (series as any).update(bars[bars.length - 1]);
+      } catch {
+        // The chart held a later bar than these: drawn whole instead.
+        (series as any).setData(bars);
+      }
     } else {
       (series as any).setData(bars);
       // The folded quarter hours gave way to the real bars, many more of them: the view opens on them afresh.
