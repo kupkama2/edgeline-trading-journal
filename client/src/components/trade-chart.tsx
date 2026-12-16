@@ -1673,6 +1673,7 @@ export function Candles({
   const posRef = useRef(positioning);
   posRef.current = positioning;
   const posOn = { acvd: !!positioning?.panes.acvd, tdelta: !!positioning?.panes.tdelta, lsr: !!positioning?.panes.lsr, netpos: !!positioning?.panes.netpos };
+  const posPaint = useRef<(() => void) | null>(null);
   const posSeries = useRef<{ cvd?: ISeriesApi<"Baseline">; delta?: ISeriesApi<"Histogram">; ls?: ISeriesApi<"Baseline">; lsBars?: ISeriesApi<"Histogram">; longs?: ISeriesApi<"Line">; shorts?: ISeriesApi<"Line"> } | null>(null);
   const posDrawn = useRef<{ series: unknown; shape: string; data: unknown }>({ series: null, shape: "", data: null });
   const drawPos = () => {
@@ -1695,18 +1696,20 @@ export function Candles({
     if (s.cvd || s.delta) {
       const d = deltaAcross(times, barMs, series);
       s.cvd?.setData(line(cumulative(d)));
-      s.delta?.setData(times.map((t, i) => ({ time: time(t), value: d[i], color: d[i] >= 0 ? a.colors.up : a.colors.down })).filter((x) => Number.isFinite(x.value)));
+      const soft = s.cvd ? 0.5 : 1;
+      s.delta?.setData(times.map((t, i) => ({ time: time(t), value: d[i], color: faded(d[i] >= 0 ? a.colors.up : a.colors.down, soft) })).filter((x) => Number.isFinite(x.value)));
     }
-    if (s.ls) {
+    if (s.ls || s.lsBars) {
       const r = lsAcross(times, barMs, series, step);
-      s.ls.setData(line(r));
-      s.lsBars?.setData(times.map((t, i) => ({ time: time(t), value: r[i] - 1, color: faded(r[i] >= 1 ? a.colors.up : a.colors.down, 0.45) })).filter((x) => Number.isFinite(x.value)));
+      s.ls?.setData(line(r));
+      s.lsBars?.setData(times.map((t, i) => ({ time: time(t), value: r[i] - 1, color: faded(r[i] >= 1 ? a.colors.up : a.colors.down, s.ls ? 0.45 : 0.22) })).filter((x) => Number.isFinite(x.value)));
     }
     if (s.longs && s.shorts) {
       const n = netAcross(times, barMs, series, step);
       s.longs.setData(line(n.longs));
       s.shorts.setData(line(n.shorts));
     }
+    posPaint.current?.();
   };
   useEffect(() => {
     const a = api.current;
@@ -1718,39 +1721,113 @@ export function Candles({
     // After the flow panes, which are made first.
     let pane = a.chart.panes().length;
     const fit = (margins = { top: 0.1, bottom: 0.1 }) => a.chart.priceScale("right", pane).applyOptions({ scaleMargins: margins });
-    if (posOn.acvd) {
-      made.cvd = a.chart.addSeries(BaselineSeries, { ...quiet, ...noFill, lastValueVisible: true, title: "Agg CVD", baseValue: { type: "price", price: 0 }, topLineColor: a.colors.up, bottomLineColor: a.colors.down, lineWidth: 1, priceFormat: fmt }, pane);
+    /*
+     * Two panes, not four. What the tape did: each bar's taker delta as bars,
+     * and its running sum (CVD) as the line over them. Who is positioned: net
+     * longs and net shorts as lines, the long/short ratio a faint backdrop
+     * behind them. Each pane has one readout, top left, for the bar under the
+     * mouse (the latest bar when the mouse is elsewhere).
+     */
+    const legends: { pane: number; el: HTMLDivElement; parts: () => [string, number | undefined, string, boolean?][] }[] = [];
+    const host = a.chart.chartElement();
+    const at = (x: ISeriesApi<any> | undefined, seen?: Map<unknown, unknown>) => {
+      if (!x) return undefined;
+      const v = seen ? (seen.get(x) as { value?: number } | undefined)?.value : (x.data().at(-1) as { value?: number } | undefined)?.value;
+      return v != null && Number.isFinite(v) ? v : undefined;
+    };
+    let seen: Map<unknown, unknown> | undefined;
+    const legend = (parts: () => [string, number | undefined, string, boolean?][]) => {
+      const el = document.createElement("div");
+      el.style.cssText = "position:absolute;left:8px;z-index:3;pointer-events:none;font-size:10px;line-height:14px;font-variant-numeric:tabular-nums;white-space:nowrap";
+      host.appendChild(el);
+      legends.push({ pane, el, parts });
+    };
+    if (posOn.acvd || posOn.tdelta) {
+      const both = posOn.acvd && posOn.tdelta;
+      if (posOn.tdelta) {
+        made.delta = a.chart.addSeries(HistogramSeries, { ...quiet, lastValueVisible: !both, title: both ? "" : "Delta", priceFormat: fmt, ...(both ? { priceScaleId: "dlt" } : {}) }, pane);
+        if (both) a.chart.priceScale("dlt", pane).applyOptions({ scaleMargins: { top: 0.45, bottom: 0.02 }, visible: false });
+      }
+      if (posOn.acvd)
+        made.cvd = a.chart.addSeries(BaselineSeries, { ...quiet, ...noFill, lastValueVisible: true, title: "CVD", baseValue: { type: "price", price: 0 }, topLineColor: a.colors.up, bottomLineColor: a.colors.down, lineWidth: 1, priceFormat: fmt }, pane);
+      fit(both ? { top: 0.12, bottom: 0.3 } : undefined);
+      legend(() => [
+        ["CVD", at(made.cvd, seen), "usd"],
+        ["Δ", at(made.delta, seen), "usd"],
+      ]);
+      pane++;
+    }
+    if (posOn.lsr || posOn.netpos) {
+      const both = posOn.lsr && posOn.netpos;
+      if (posOn.lsr) {
+        made.lsBars = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "lsb", priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } }, pane);
+        a.chart.priceScale("lsb", pane).applyOptions({ scaleMargins: both ? { top: 0.1, bottom: 0.1 } : { top: 0.55, bottom: 0.05 }, visible: false });
+        if (!both)
+          made.ls = a.chart.addSeries(
+            BaselineSeries,
+            { ...quiet, ...noFill, lastValueVisible: true, title: "L/S", baseValue: { type: "price", price: 1 }, topLineColor: a.colors.up, bottomLineColor: a.colors.down, lineWidth: 1, priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } },
+            pane,
+          );
+      }
+      if (posOn.netpos) {
+        made.longs = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "", color: a.colors.up, lineWidth: 1, priceFormat: fmt }, pane);
+        made.shorts = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "", color: a.colors.down, lineWidth: 1, priceFormat: fmt }, pane);
+      }
       fit();
+      legend(() => {
+        const bar = at(made.lsBars, seen);
+        return [
+          ["L/S", bar == null ? undefined : bar + 1, "ratio"],
+          ["longs", at(made.longs, seen), "usd", true],
+          ["shorts", at(made.shorts, seen), "usd", false],
+        ];
+      });
       pane++;
     }
-    if (posOn.tdelta) {
-      made.delta = a.chart.addSeries(HistogramSeries, { ...quiet, lastValueVisible: true, title: "Delta", priceFormat: fmt }, pane);
-      fit();
-      pane++;
-    }
-    if (posOn.lsr) {
-      made.ls = a.chart.addSeries(
-        BaselineSeries,
-        { ...quiet, ...noFill, lastValueVisible: true, title: "L/S", baseValue: { type: "price", price: 1 }, topLineColor: a.colors.up, bottomLineColor: a.colors.down, lineWidth: 1, priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } },
-        pane,
-      );
-      made.lsBars = a.chart.addSeries(HistogramSeries, { ...quiet, priceScaleId: "lsb", priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } }, pane);
-      fit({ top: 0.1, bottom: 0.1 });
-      a.chart.priceScale("lsb", pane).applyOptions({ scaleMargins: { top: 0.55, bottom: 0.05 }, visible: false });
-      pane++;
-    }
-    if (posOn.netpos) {
-      made.longs = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "Net longs", color: a.colors.up, lineWidth: 1, priceFormat: fmt }, pane);
-      made.shorts = a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "Net shorts", color: a.colors.down, lineWidth: 1, priceFormat: fmt }, pane);
-      fit();
-      pane++;
-    }
+    const muted = "rgba(148,163,184,0.75)";
+    const paint = () => {
+      const top0 = host.getBoundingClientRect().top;
+      for (const l of legends) {
+        const row = a.chart.panes()[l.pane]?.getHTMLElement();
+        if (!row) continue;
+        l.el.style.top = `${row.getBoundingClientRect().top - top0 + 3}px`;
+        l.el.replaceChildren();
+        for (const [name, v, kind, up] of l.parts()) {
+          if (v == null) continue;
+          const k = document.createElement("span");
+          k.textContent = `${name} `;
+          k.style.color = muted;
+          const n = document.createElement("span");
+          n.textContent = `${kind === "ratio" ? v.toFixed(2) : usdShort(v)}   `;
+          n.style.whiteSpace = "pre";
+          n.style.color = (up ?? (kind === "ratio" ? v >= 1 : v >= 0)) ? a.colors.up : a.colors.down;
+          l.el.append(k, n);
+        }
+      }
+    };
+    const onCross = (param: { point?: unknown; seriesData?: Map<unknown, unknown> }) => {
+      seen = param.point ? param.seriesData : undefined;
+      paint();
+    };
+    a.chart.subscribeCrosshairMove(onCross as any);
+    posPaint.current = () => {
+      seen = undefined;
+      paint();
+    };
     a.chart.panes().forEach((p, i) => p.setStretchFactor(i === 0 ? 500 : 110));
     posSeries.current = made;
     posDrawn.current = { series: null, shape: "", data: null };
     drawPos();
+    requestAnimationFrame(paint);
     return () => {
       posSeries.current = null;
+      posPaint.current = null;
+      for (const l of legends) l.el.remove();
+      try {
+        a.chart.unsubscribeCrosshairMove(onCross as any);
+      } catch {
+        /* the chart itself is already gone */
+      }
       for (const x of Object.values(made))
         try {
           a.chart.removeSeries(x as ISeriesApi<"Line">);
