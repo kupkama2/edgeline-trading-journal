@@ -483,6 +483,8 @@ export function Candles({
   onSetUp,
   coachDrawings,
   position,
+  positions,
+  keptFull,
   onPick,
   onManage,
   onBoxClick,
@@ -571,6 +573,10 @@ export function Candles({
   coachDrawings?: ChartDrawing[];
   /** A trade as a box: entry to target and entry to stop, over the time it ran. Its prices are kept in view. */
   position?: ChartPosition | null;
+  /** More trades' boxes, each from its fill to where it ended (or the last candle while it runs). */
+  positions?: ChartPosition[];
+  /** Draw the kept boxes full, not dimmer: none of them is the one in focus. */
+  keptFull?: boolean;
   /** While given, a click on the chart hands back its time (seconds) and price: a partial profit being placed. */
   onPick?: ((time: number, price: number) => void) | null;
   /** A double click on the chart's pane: its price and where on the screen, to manage a running trade there. */
@@ -1238,7 +1244,7 @@ export function Candles({
     const list = bars();
     const price = list.length ? list[list.length - 1].c : null;
     // Side by side past the last candle: the entry nearest the price next to the candles.
-    const every: TradeBox[] = [...(keptBoxes ?? []).map((b) => ({ ...b, dim: true })), ...(planBox ? [{ ...planBox, dim: false }] : [])];
+    const every: TradeBox[] = [...(keptBoxes ?? []).map((b) => ({ ...b, dim: !keptFull })), ...(planBox ? [{ ...planBox, dim: false }] : [])];
     // A position on is drawn across the pane, not as a box: only the waiting ones take a place in the row.
     const waiting = every
       .filter((b) => !b.open)
@@ -1259,7 +1265,7 @@ export function Candles({
     );
     const room = openRoom + rowBars(waiting.length);
     if (ts && ts.options().rightOffset < room) ts.applyOptions({ rightOffset: room });
-  }, [boxSig, epoch, candles.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [boxSig, keptFull, epoch, candles.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /*
    * The visible range's volume profile, worked out again whenever the view
@@ -1343,6 +1349,29 @@ export function Candles({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [positionKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+
+  /* Other trades' boxes, behind the candles, each as the trade's own box is drawn. */
+  const positionsKey = JSON.stringify(positions ?? []);
+  useEffect(() => {
+    const a = api.current;
+    if (!a || !positions?.length) return;
+    const times = bars().map((k) => Math.floor(k.t / 1000));
+    const shades = positions.map((p) => {
+      const shade = new PositionShade();
+      a.series.attachPrimitive(shade as any);
+      shade.set(p, times, barMsOf(interval) / 1000);
+      return shade;
+    });
+    return () => {
+      for (const shade of shades)
+        try {
+          a.series.detachPrimitive(shade as any);
+        } catch {
+          /* the chart itself is already gone */
+        }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [positionsKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
 
   /* The VWAP: one dotted blue line, starting again at each UTC day, week or month. */
   const vwapOn = useRef(vwap);
