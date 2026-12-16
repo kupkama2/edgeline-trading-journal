@@ -39,7 +39,7 @@ import { currentStop } from "@shared/stops";
 import { bookedSoFar, positionLedger, takenParts } from "@shared/fills";
 import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/components/chart-levels";
 import { type ReplayEvent } from "@shared/replay";
-import { Eye, EyeOff, Play } from "lucide-react";
+import { ChevronRight, Eye, EyeOff, Play } from "lucide-react";
 import { DAYS_ID, levelId, useChartHidden } from "@/lib/chart-hidden";
 import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
 import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
@@ -740,8 +740,8 @@ export function Candles({
   const hiddenSig = hiddenOnChart.list.map((x) => x.id).join(",");
   const context = useMemo(() => (contextIn && hiddenSig ? contextIn.filter((l) => !hiddenOnChart.has(levelId(l))) : contextIn), [contextIn, hiddenSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const days = hiddenOnChart.has(DAYS_ID) ? undefined : daysIn;
-  /** The level under the pointer: its card says what it is and where it comes from, with an eye to hide it. */
-  const [hoverLvl, setHoverLvl] = useState<{ l: ContextLevel; x: number; y: number } | null>(null);
+  /** The level that was clicked: its card stays, says what it is and how far, hides it, and opens the whole context. Hovering shows nothing, the line already carries its label. */
+  const [hoverLvl, setHoverLvl] = useState<{ l: ContextLevel; x: number; y: number; cx: number; cy: number } | null>(null);
   const hoverLvlRef = useRef<ContextLevel | null>(null);
   const hoverOff = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
@@ -1921,7 +1921,6 @@ export function Candles({
         if (vw != null) own("VWAP", vw);
         const prof = profileRef.current ? vp.current?.get() : null;
         if (prof) own("POC", prof.poc);
-        for (const l of contextRef.current ?? []) if (l.title) own(l.title, l.price);
       }
       let best: (typeof cands)[number] | null = null;
       let bd = 6;
@@ -2634,7 +2633,7 @@ export function Candles({
     a.chart.applyOptions({ handleScroll: !on, handleScale: on ? false : GLIDE_SCALE });
   }
 
-  /* The level whose line the pointer is on; its card stays a moment after the pointer leaves, so the eye can be reached. */
+  /* The level whose line the pointer is on, told to whoever links it to the coach's words. */
   function hoverLevelAt(x: number, y: number | null) {
     const a = api.current;
     let best: ContextLevel | null = null;
@@ -2656,14 +2655,11 @@ export function Candles({
       if (hoverLvlRef.current === best) return;
       hoverLvlRef.current = best;
       onContextHover?.(best);
-      const ly = a!.series.priceToCoordinate(best.price);
-      setHoverLvl({ l: best, x, y: ly ?? y ?? 0 });
     } else if (hoverLvlRef.current && !hoverOff.current) {
       hoverOff.current = setTimeout(() => {
         hoverOff.current = null;
         hoverLvlRef.current = null;
         onContextHover?.(null);
-        setHoverLvl(null);
       }, 500);
     }
   }
@@ -2679,36 +2675,53 @@ export function Candles({
   const body = (
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} onHide={() => hiddenOnChart.hide({ id: DAYS_ID, label: "Daily bias" })} />}
-      {hoverLvl && (
-        <div
-          className="absolute z-20 flex max-w-[260px] items-center gap-1.5 rounded border border-border bg-card/95 px-1.5 py-0.5 text-[11px] shadow-md"
-          style={{ left: Math.max(4, hoverLvl.x + 10), top: (hostRef.current?.offsetTop ?? 0) + hoverLvl.y - 26 }}
-          onMouseEnter={() => {
-            if (hoverOff.current) clearTimeout(hoverOff.current);
-            hoverOff.current = null;
-          }}
-          onMouseLeave={() => hoverLevelAt(0, null)}
-          data-testid="chart-level-hover"
-        >
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: hoverLvl.l.color }} />
-          <span className="truncate">{(hoverLvl.l.about?.label || hoverLvl.l.title || "level").replace(/\s*✓$/, "")}</span>
-          <span className="shrink-0 text-muted-foreground">{nameOfSrc(hoverLvl.l.src)}</span>
-          <button
-            type="button"
-            title="Hide on this chart"
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-            onClick={() => {
-              const l = hoverLvl.l;
-              hiddenOnChart.hide({ id: levelId(l), label: `${(l.about?.label || l.title || "level").replace(/\s*✓$/, "")} · ${nameOfSrc(l.src)}` });
-              hoverLvlRef.current = null;
-              setHoverLvl(null);
-            }}
-            data-testid="chart-level-hide"
-          >
-            <Eye className="h-3 w-3" />
-          </button>
-        </div>
-      )}
+      {hoverLvl &&
+        (() => {
+          const l = hoverLvl.l;
+          const label = (l.about?.label || l.title || "level").replace(/\s*✓$/, "");
+          const all = bars();
+          const last = all.length ? all[all.length - 1].c : null;
+          const pct = last ? (l.price / last - 1) * 100 : null;
+          const more = !!onContextPick && !!l.about;
+          return (
+            <div
+              className="absolute z-20 flex max-w-[320px] items-center gap-1.5 rounded border border-border bg-card/95 px-1.5 py-0.5 text-[11px] shadow-md"
+              style={{ left: Math.max(4, hoverLvl.x + 10), top: (hostRef.current?.offsetTop ?? 0) + hoverLvl.y - 26 }}
+              data-testid="chart-level-hover"
+            >
+              <button
+                type="button"
+                disabled={!more}
+                title={more ? "Open the whole context" : undefined}
+                className={`flex min-w-0 items-center gap-1.5 text-left ${more ? "hover:text-primary" : ""}`}
+                onClick={() => {
+                  onContextPick?.(l, { x: hoverLvl.cx, y: hoverLvl.cy });
+                  setHoverLvl(null);
+                }}
+                data-testid="chart-level-open"
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: l.color }} />
+                <span className="truncate">{label}</span>
+                <span className="shrink-0 text-muted-foreground">{nameOfSrc(l.src)}</span>
+                <span className="shrink-0 tabular-nums">{num(l.price)}</span>
+                {pct != null && <span className={`shrink-0 tabular-nums ${pct >= 0 ? "text-emerald-500" : "text-red-500"}`}>{`${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`}</span>}
+                {more && <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />}
+              </button>
+              <button
+                type="button"
+                title="Hide on this chart"
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  hiddenOnChart.hide({ id: levelId(l), label: `${label} · ${nameOfSrc(l.src)}` });
+                  setHoverLvl(null);
+                }}
+                data-testid="chart-level-hide"
+              >
+                <Eye className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })()}
       {hiddenOnChart.list.length > 0 && (
         <div className="absolute bottom-9 left-1 z-20 text-[11px]" data-testid="chart-hidden">
           {hiddenOpen && (
@@ -2863,12 +2876,12 @@ export function Candles({
             if (id != null) return onBoxClickRef.current(id);
           }
           const list = contextRef.current ?? [];
-          if (!onContextPick || !a || drawingsRef.current?.tool()) return;
+          if (!a || drawingsRef.current?.tool()) return;
           const y = yOf(e);
           if (y == null || grabAt(y) != null) return;
           // A coach's entry mark first: the arrow sits on its candle, so the click has to be near it both ways.
           const host = hostRef.current;
-          if (host) {
+          if (host && onContextPick) {
             const x = e.clientX - host.getBoundingClientRect().left;
             let near: ContextLevel | null = null;
             let nd = 14;
@@ -2886,7 +2899,7 @@ export function Candles({
             }
             if (near) return onContextPick(near, { x: e.clientX, y: e.clientY });
           }
-          if (!list.length) return;
+          if (!list.length) return setHoverLvl(null);
           let best: ContextLevel | null = null;
           let bd = 7;
           for (const l of list) {
@@ -2902,7 +2915,9 @@ export function Candles({
             const price = a.series.coordinateToPrice(y);
             if (price != null) best = list.find((l) => l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)) ?? null;
           }
-          if (best) onContextPick(best, { x: e.clientX, y: e.clientY });
+          // A click on a level holds its card; the card opens the rest.
+          const ly = best ? a.series.priceToCoordinate(best.price) : null;
+          setHoverLvl(best && host ? { l: best, x: e.clientX - host.getBoundingClientRect().left, y: ly ?? y, cx: e.clientX, cy: e.clientY } : null);
         }}
         onContextMenu={(e) => {
           const a = api.current;
