@@ -41,6 +41,8 @@ export interface ContextLevel {
   trade?: "long" | "short" | true;
   src: string;
   /** What the level is, for the reader who clicks it: its full name, the coach's words on it, and when he gave it. */
+  /** When the level came to be, ms, for one that is not a coach's post: its line starts there and its first touch after is marked. */
+  from?: number;
   about?: {
     label: string;
     note: string;

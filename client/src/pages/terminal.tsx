@@ -568,17 +568,14 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const chartAlerts = usePriceAlertsOnChart(hlSymbol, last, setAlertLines);
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
-    const line = (price: number, title: string, reached: boolean, dashed = false): ContextLevel => ({ price, priceHigh: null, title: reached ? `${title} ✓` : title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed, dotted: !dashed, zone: false, box: false, src: "atr" });
+    // The indicators' levels are drawn as a coach's are: from the bar they came to be in, a dot where price first
+    // reached them, fainter after. Today's ATR bounds start at today's open.
+    const today = days?.[days.length - 1];
+    const line = (price: number, title: string, reached: boolean, dashed = false): ContextLevel => ({ price, priceHigh: null, title, color: reached ? "#B39DDB" : "#7F8FA6", fade: 1, dashed, dotted: !dashed, zone: false, box: false, src: "atr", ...(today ? { from: today.t } : {}) });
     if (atr) out.push(line(atr.hi, "ATR hi", atr.reachedHi), line(atr.lo, "ATR lo", atr.reachedLo));
     if (atr20) out.push(line(atr20.hi, "ATR20 hi", atr20.reachedHi, true), line(atr20.lo, "ATR20 lo", atr20.reachedLo, true));
     // His Daily levels colours: opens and the POC the key grey, the value area's edges a step fainter; opens dashed.
-    // Yesterday's value area: ticked once today's range has traded through it.
-    const today = days?.[days.length - 1];
-    const hiToday = today ? Math.max(today.h, last ?? today.h) : null;
-    const loToday = today ? Math.min(today.l, last ?? today.l) : null;
-    const hit = (p: number) => hiToday != null && loToday != null && p <= hiToday && p >= loToday;
-    for (const l of daily)
-      out.push({ price: l.price, priceHigh: null, title: l.kind === "pdva" && hit(l.price) ? `${l.name} ✓` : l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily" });
+    for (const l of daily) out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily", from: l.from });
     out.push(...track.lines);
     out.push(...alertLines);
     return out;
