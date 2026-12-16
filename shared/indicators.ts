@@ -276,6 +276,8 @@ export interface DailyLevel {
   price: number;
   name: string;
   kind: "open" | "pdva" | "pdx";
+  /** When it came to be, ms: the open of its day, week or month; yesterday's levels from today's open. */
+  from: number;
 }
 
 const DAY = 86_400_000;
@@ -302,7 +304,7 @@ export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], no
   const dayT = utcDay(now);
   const open = (from: number, name: string) => {
     const k = daily.find((d) => d.t >= from);
-    if (k) out.push({ price: k.o, name, kind: "open" });
+    if (k) out.push({ price: k.o, name, kind: "open", from });
   };
   open(dayT, "dOpen");
   open(utcWeek(now), "wOpen");
@@ -313,10 +315,10 @@ export function dailyLevels(daily: Bar[], intraday: (Bar & { v?: number })[], no
     // 200 rows: fine enough that the POC sits where the volume was, not on a coarse row centre.
     const p = volumeProfile(yday, 200, 0.7);
     if (p) {
-      out.push({ price: p.vah, name: "pdVAH", kind: "pdva" }, { price: p.poc, name: "pdPOC", kind: "pdva" }, { price: p.val, name: "pdVAL", kind: "pdva" });
+      out.push({ price: p.vah, name: "pdVAH", kind: "pdva", from: dayT }, { price: p.poc, name: "pdPOC", kind: "pdva", from: dayT }, { price: p.val, name: "pdVAL", kind: "pdva", from: dayT });
       const h = Math.max(...yday.map((k) => k.h));
       const l = Math.min(...yday.map((k) => k.l));
-      out.push({ price: h, name: "pdHigh", kind: "pdx" }, { price: l, name: "pdLow", kind: "pdx" }, { price: (h + l) / 2, name: "pdEQ", kind: "pdx" });
+      out.push({ price: h, name: "pdHigh", kind: "pdx", from: dayT }, { price: l, name: "pdLow", kind: "pdx", from: dayT }, { price: (h + l) / 2, name: "pdEQ", kind: "pdx", from: dayT });
     }
   }
   return out;

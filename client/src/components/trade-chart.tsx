@@ -1993,7 +1993,7 @@ export function Candles({
     // The first visit: what is on the chart now is taken as seen.
     if (!seen.init && context?.length) markSeen(context.filter((l) => l.src && !["atr", "daily", "read"].includes(l.src)).map(levelKey), true);
     for (const l of context ?? []) {
-      const posted = l.about?.at ? Date.parse(l.about.at) : l.about?.date ? Date.parse(`${l.about.date}T00:00:00Z`) : NaN;
+      const posted = l.from != null ? l.from : l.about?.at ? Date.parse(l.about.at) : l.about?.date ? Date.parse(`${l.about.date}T00:00:00Z`) : NaN;
       const i0 = barAt(Number.isFinite(posted) ? posted : null);
       const from = i0 == null ? null : time(i0);
       const lo = l.priceHigh != null ? Math.min(l.price, l.priceHigh) : l.price;
