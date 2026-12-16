@@ -47,6 +47,16 @@ const readHidden = (): Set<number> => {
     return new Set();
   }
 };
+/** The markets whose trades he keeps off the chart altogether (each trade's own eye is kept as it was). */
+const OFF_KEY = "edgeline.terminal.hl-trades-off.v1";
+const readOff = (): Set<string> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(scopedKey(OFF_KEY)) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+};
 const TICK_KEY = VENUE_TICK_KEY;
 const LOG_KEY = "edgeline.terminal.send-log.v1";
 /** One press of Send: the trade, and what each ticked venue answered. */
@@ -125,6 +135,19 @@ export const HlDesk = forwardRef<
   const [hovered, setHovered] = useState<number | null>(null);
   const shown = mine.find((t) => t.id === hovered) ?? live;
   const [hidden, setHidden] = useState<Set<number>>(readHidden);
+  const [offCoins, setOffCoins] = useState<Set<string>>(readOff);
+  const tradesOff = offCoins.has(coin);
+  const toggleOff = () =>
+    setOffCoins((was) => {
+      const next = new Set(was);
+      if (!next.delete(coin)) next.add(coin);
+      try {
+        localStorage.setItem(scopedKey(OFF_KEY), JSON.stringify(Array.from(next)));
+      } catch {
+        /* private mode: kept for this visit only */
+      }
+      return next;
+    });
   const toggleHidden = (id: number) =>
     setHidden((was) => {
       const next = new Set(was);
@@ -466,7 +489,8 @@ export const HlDesk = forwardRef<
     return out;
   }, [shown, entry, stop, target, long, open, edits, peek, held]);
   /* The other trades he keeps on the chart (eye on): a box each, the entry labelled on the price scale. */
-  const kept = useMemo(() => mine.filter((t) => t.id !== shown?.id && !hidden.has(t.id)), [mine, shown, hidden]);
+  // The market's trades off the chart: only one under the mouse or picked is drawn.
+  const kept = useMemo(() => (tradesOff ? [] : mine.filter((t) => t.id !== shown?.id && !hidden.has(t.id))), [mine, shown, hidden, tradesOff]);
   const lines = useMemo<Level[]>(() => {
     const out = [...focusLines];
     for (const t of kept) {
@@ -611,6 +635,17 @@ export const HlDesk = forwardRef<
       })}
       {mine.length > 0 && (
         <div className="bg-card py-1" data-testid="hl-desk-trades">
+          <button
+            type="button"
+            onClick={toggleOff}
+            aria-pressed={!tradesOff}
+            title={tradesOff ? `Show the ${coin} trades on the chart` : `Take the ${coin} trades off the chart`}
+            className="flex w-full items-center gap-2 px-3 py-0.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
+            data-testid="hl-trades-on-chart"
+          >
+            {tradesOff ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {tradesOff ? "Off the chart" : "On the chart"}
+          </button>
           {mine.map((t) => (
             /* One row: hover shows the trade on the chart, a click switches its eye (kept on the chart or not), a double-click opens its settings. */
             <button
@@ -621,11 +656,11 @@ export const HlDesk = forwardRef<
               onClick={() => toggleHidden(t.id)}
               onDoubleClick={() => setPicked(picked === t.id ? null : t.id)}
               title="Click: keep on the chart or not · Double-click: settings"
-              aria-pressed={!hidden.has(t.id)}
-              className={`grid w-full select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 py-1 pl-3 pr-3 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""} ${hidden.has(t.id) && picked !== t.id ? "text-muted-foreground" : ""}`}
+              aria-pressed={!(tradesOff || hidden.has(t.id))}
+              className={`grid w-full select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 py-1 pl-3 pr-3 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60 ${picked === t.id ? "bg-secondary" : ""} ${(tradesOff || hidden.has(t.id)) && picked !== t.id ? "text-muted-foreground" : ""}`}
               data-testid={`hl-trade-${t.id}`}
             >
-              <span data-testid={`hl-trade-show-${t.id}`}>{hidden.has(t.id) ? <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" /> : <Eye className={`h-3.5 w-3.5 ${t.direction === "long" ? "text-gain" : "text-loss"}`} />}</span>
+              <span data-testid={`hl-trade-show-${t.id}`}>{(tradesOff || hidden.has(t.id)) ? <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" /> : <Eye className={`h-3.5 w-3.5 ${t.direction === "long" ? "text-gain" : "text-loss"}`} />}</span>
               <span className="truncate">
                 {t.direction} {t.entryPrice}
               </span>

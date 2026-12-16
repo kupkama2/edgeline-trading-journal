@@ -52,7 +52,7 @@ export function keepQueries(client: QueryClient): void {
  * for them, so nothing unused sits in memory; written at most every two minutes per chart, the newest few kept.
  */
 const BARS_PREFIX = "edgeline.bars.v1:";
-const BARS_KEEP = 16;
+const BARS_KEEP = 24;
 const BARS_EVERY_MS = 2 * 60_000;
 const barsWritten = new Map<string, number>();
 const isBars = (key: readonly unknown[]) => typeof key[0] === "string" && key.length === 1 && (key[0].startsWith("/api/terminal/candles?") || /^\/api\/trades\/\d+\/candles$/.test(key[0])) && !key[0].includes("before=");
