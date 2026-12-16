@@ -40,7 +40,7 @@ export function topHabits(all: Habit[], now: number, n = WARM_TOP): Habit[] {
   return [...all].sort((a, b) => decayed(b, now) - decayed(a, now)).slice(0, n);
 }
 
-function read(): Habit[] {
+export function readHabits(): Habit[] {
   try {
     const v = JSON.parse(localStorage.getItem(scopedKey(KEY)) ?? "[]");
     return Array.isArray(v) ? v.filter((h) => h && typeof h.symbol === "string" && typeof h.interval === "string" && typeof h.feed === "string" && typeof h.score === "number" && typeof h.at === "number") : [];
@@ -58,7 +58,7 @@ export function useChartHabits(symbol: string | null, interval: string, feed: Fe
     if (!symbol) return;
     const t = setTimeout(() => {
       try {
-        localStorage.setItem(scopedKey(KEY), JSON.stringify(noted(read(), { feed, symbol, interval }, Date.now())));
+        localStorage.setItem(scopedKey(KEY), JSON.stringify(noted(readHabits(), { feed, symbol, interval }, Date.now())));
       } catch {
         /* not kept */
       }
@@ -80,7 +80,7 @@ export function useChartHabits(symbol: string | null, interval: string, feed: Fe
       }
     };
     const pass = async () => {
-      for (const h of topHabits(read(), Date.now())) {
+      for (const h of topHabits(readHabits(), Date.now())) {
         if (off || document.hidden) return;
         if (h.symbol === symbol && h.interval === interval && h.feed === feed) continue;
         // Fresh enough already: not asked for again.

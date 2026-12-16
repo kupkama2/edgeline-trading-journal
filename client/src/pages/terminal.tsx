@@ -14,6 +14,9 @@
  * one line saying so, and the API behind it answers 404.
  */
 import { useChartHabits } from "@/lib/chart-habits";
+import { noteLook, type SwitchRow } from "@/lib/chart-recent";
+import { QuickSwitch } from "@/components/terminal/quick-switch";
+import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -412,6 +415,25 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const candlesQ = useTerminalCandles(charted, baseTf, feed);
   // The charts he opens most are learned and kept read ahead: switching to one draws at once.
   useChartHabits(charted, baseTf, feed);
+  // The quick switch (Tab): the last charts, the markets with a trade on, the ones opened most.
+  const [switching, setSwitching] = useState(false);
+  const journalAll = useAllTrades().data;
+  useEffect(() => {
+    if (!charted) return;
+    const t = setTimeout(() => noteLook({ symbol: charted, feed, interval }), 1_500);
+    return () => clearTimeout(t);
+  }, [charted, feed, interval]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName)) && t !== document.body) return;
+      e.preventDefault();
+      setSwitching(true);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const { candles: baseCandles, live: tapeLive } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
   const candles = useMemo(() => (tfFold ? foldBars(baseCandles, tfFold) : baseCandles), [baseCandles, tfFold]);
   const last = candles.length ? candles[candles.length - 1].c : null;
@@ -422,6 +444,15 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const coach = useCoachLevels(charted, last, feed, solo);
   // A Call Sheet market as this account charts it: the Binance perpetual when it has one, else the name as it is.
   const openMarket = (k: string) => setSymbol(!chartOnly && rules.some((r) => r.symbol === `${k}USDT`) ? `${k}USDT` : k);
+  const switchTo = (r: SwitchRow) => {
+    setSwitching(false);
+    if (r.feed) setSymbol(r.symbol);
+    else openMarket(r.symbol);
+    // The timeframe the market was left on.
+    if (r.interval && tfs.all.includes(r.interval)) setInterval_(r.interval);
+  };
+  const switchOpen = useMemo(() => (journalAll ?? []).filter((t) => (t.status === "open" || t.status === "pending") && !t.paper).map((t) => ({ symbol: t.symbol, direction: t.direction })), [journalAll]);
+  const switchAll = useMemo(() => [...FUTURES, ...hlNames.map((n) => n.toUpperCase()), ...rules.slice(0, 400).map((r) => r.symbol)], [hlNames, rules]);
   // The Call Sheet's markets as this account can chart them, for the scan: a Binance perpetual, a Hyperliquid market, or a delayed future.
   const scanMarkets = useMemo(
     () =>
@@ -963,6 +994,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
+      {switching && <QuickSwitch current={charted ?? symbol} open={switchOpen} all={switchAll} onPick={switchTo} onClose={() => setSwitching(false)} />}
       <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
@@ -1017,6 +1049,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               spellCheck={false}
               data-testid="input-terminal-symbol"
             />
+            <button type="button" onClick={() => setSwitching(true)} className="-ml-2 text-muted-foreground transition-colors hover:text-foreground" title="Switch chart (Tab)" data-testid="button-quick-switch">
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+            </button>
             <datalist id="terminal-symbols">
               {rules.slice(0, 400).map((r) => (
                 <option key={r.symbol} value={r.symbol} />
