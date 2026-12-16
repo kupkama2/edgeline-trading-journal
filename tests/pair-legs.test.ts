@@ -42,6 +42,22 @@ describe("pairGroups", () => {
     const g = pairGroups([leg("dex:AAA", 5, true, false), leg("BBB", -1), leg("CCC", -1)], [fill("dex:AAA", 1_000), fill("BBB", 2_000), fill("CCC", 3_000)]);
     expect(g.size).toBe(3);
   });
+  it("takes a bare long opened the day before a basket of shorts as its hedge, a short with a stop in the basket included", () => {
+    const h = 3600_000;
+    const g = pairGroups(
+      [leg("dex:AAA", 5, true, false), leg("BBB", -1, false), leg("CCC", -1), leg("DDD", -1), leg("EEE", -1)],
+      [fill("dex:AAA", 1_000), fill("BBB", 12 * h), fill("CCC", 12 * h), fill("DDD", 12 * h), fill("EEE", 12 * h)],
+    );
+    expect(g.size).toBe(5);
+    expect(new Set(g.values()).size).toBe(1);
+  });
+  it("leaves a long opened more than a day before the basket, or one with a stop, on its own", () => {
+    const h = 3600_000;
+    const shorts = [leg("CCC", -1), leg("DDD", -1), leg("EEE", -1)];
+    const at = [fill("CCC", 30 * h), fill("DDD", 30 * h), fill("EEE", 30 * h)];
+    expect(pairGroups([leg("AAA", 5), ...shorts], [fill("AAA", 1_000), ...at]).has("AAA")).toBe(false);
+    expect(pairGroups([leg("AAA", 5, false), ...shorts], [fill("AAA", 20 * h), ...at]).size).toBe(0);
+  });
   it("keeps two legs placed through another interface, and splits baskets opened far apart", () => {
     expect(pairGroups([leg("AAA", 5, false), leg("BBB", -1, false)], [fill("AAA", 1_000, true), fill("BBB", 30_000, true)]).size).toBe(2);
     const g = pairGroups([leg("AAA", 5), leg("BBB", -1), leg("CCC", -1), leg("DDD", 2), leg("EEE", -1), leg("FFF", -1)], [fill("AAA", 0), fill("BBB", 1_000), fill("CCC", 2_000), fill("DDD", 5_000_000), fill("EEE", 5_001_000), fill("FFF", 5_002_000)]);

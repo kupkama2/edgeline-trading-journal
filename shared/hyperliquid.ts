@@ -884,12 +884,15 @@ export function parseAllMids(json: unknown): Record<string, number> {
 /** One open position, as `clearinghouseState` reports it. */
 /** How far apart one leg of a basket may open from the next. */
 export const BASKET_GAP_MS = 600_000;
+/** How long before a basket a bare leg on the other side may have opened and still be its hedge. */
+export const PAIR_LOOKBACK_MS = 24 * 3600_000;
 /**
  * The held positions that belong to one pair trade, each with the pair's key ("pair:<first leg's opening time>").
- * A pair is positions on both sides, opened one after another (no more than ten minutes between two legs), none
- * with a stop of its own: the other side is the hedge. Two legs count when both came through another interface
- * (`pairLegs`); a basket placed by hand counts from three legs on, all on cross margin where the venue says, so a
- * long and a short that merely happen to be open without stops are not taken for one.
+ * A pair is positions on both sides, opened one after another (no more than ten minutes between two legs): the other
+ * side is the hedge. Two legs count when both came through another interface (`pairLegs`). A basket placed by hand
+ * counts from three legs without a stop, most of the basket, on cross margin (a market on a builder's own book is
+ * isolated by rule and does not count against it); a bare leg on the other side opened in the day before such a
+ * basket is its hedge. A long and a short that merely happen to be open without stops are not taken for one.
  */
 export function pairGroups(held: { coin: string; szi: number; bare: boolean; cross?: boolean }[], fills: HlFill[]): Map<string, string> {
   const legs = held
@@ -902,24 +905,41 @@ export function pairGroups(held: { coin: string; szi: number; bare: boolean; cro
       return [];
     })
     .sort((a, b) => a.at - b.at);
+  type Leg = (typeof legs)[number];
   const out = new Map<string, string>();
-  const close = (run: typeof legs) => {
-    if (!run.some((l) => l.long) || !run.some((l) => !l.long)) return;
-    const built = run.filter((l) => l.via);
-    // A market on a builder's own book is isolated by the venue's rule, not by choice: it does not speak against a basket.
-    const byHand = run.length >= 3 && run.every((l) => l.bare && (l.cross !== false || l.coin.includes(":")));
-    const pair = byHand ? run : built.some((l) => l.long) && built.some((l) => !l.long) ? built : [];
-    for (const l of pair) out.set(l.coin, `pair:${pair[0].at}`);
+  const mark = (pair: Leg[]) => {
+    const key = `pair:${Math.min(...pair.map((l) => l.at))}`;
+    for (const l of pair) out.set(l.coin, key);
   };
-  let run: typeof legs = [];
+  const margined = (l: Leg) => l.cross !== false || l.coin.includes(":");
+  const basket = (run: Leg[]) => {
+    const bare = run.filter((l) => l.bare).length;
+    return bare >= 3 && bare * 2 > run.length && run.every(margined);
+  };
+  const runs: Leg[][] = [];
   for (const l of legs) {
-    if (run.length && l.at - run[run.length - 1].at > BASKET_GAP_MS) {
-      close(run);
-      run = [];
-    }
-    run.push(l);
+    const run = runs[runs.length - 1];
+    if (run && l.at - run[run.length - 1].at <= BASKET_GAP_MS) run.push(l);
+    else runs.push([l]);
   }
-  close(run);
+  for (const run of runs) {
+    const both = run.some((l) => l.long) && run.some((l) => !l.long);
+    if (both && basket(run)) {
+      mark(run);
+      continue;
+    }
+    const built = run.filter((l) => l.via);
+    if (built.some((l) => l.long) && built.some((l) => !l.long)) {
+      mark(built);
+      continue;
+    }
+    // A basket on one side, hedged by bare legs on the other opened in the day before it.
+    if (!both && basket(run)) {
+      const side = run[0].long;
+      const hedge = legs.filter((l) => l.long !== side && l.bare && margined(l) && !out.has(l.coin) && l.at < run[0].at && run[0].at - l.at <= PAIR_LOOKBACK_MS);
+      if (hedge.length) mark([...hedge, ...run]);
+    }
+  }
   return out;
 }
 export interface HlPosition {
