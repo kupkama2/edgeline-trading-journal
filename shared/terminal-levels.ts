@@ -92,7 +92,8 @@ export interface PlanTrade {
   line: string;
 }
 const NUM = /(?<![A-Za-z\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![A-Za-z\d])|(?<![A-Za-z\d.])\d+(?:\.\d+)?(?![A-Za-z\d])/g;
-const nums = (t: string) => (t.match(NUM) ?? []).map((x) => Number(x.replace(/,/g, ""))).filter((x) => Number.isFinite(x) && x > 0);
+/** The prices a line of text names. */
+export const nums = (t: string) => (t.match(NUM) ?? []).map((x) => Number(x.replace(/,/g, ""))).filter((x) => Number.isFinite(x) && x > 0);
 export function planSides(plan: unknown): PlanTrade[] {
   const lines = (Array.isArray(plan) ? plan.map(String) : typeof plan === "string" ? plan.split(/\n|;|•/) : []).map((x) => x.trim()).filter(Boolean);
   const out: PlanTrade[] = [];

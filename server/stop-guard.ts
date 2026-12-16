@@ -34,6 +34,8 @@ export interface GuardPosition {
   /** The journal's stop for this trade (its current one), when the trade is tracked. */
   stop: number | null;
   tradeId: number | null;
+  /** One leg of a pair trade (a long and a short opened together through a pair interface): hedged by the other, no stop asked of it. */
+  paired?: boolean;
   /** The trade is a set (limits placed together): it keeps one stop and one target for the whole position. */
   inSet?: boolean;
   /** Its stops and targets on the book, for merging a set's. */
@@ -63,6 +65,11 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
     live.add(key);
     const name = `${p.coin.replace(/^[^:]+:/, "")} ${p.long ? "long" : "short"}`;
     const was = bare.get(key);
+    if (p.paired && !p.hasStop) {
+      // Nothing is placed and nothing is said: the other leg is its hedge. Bare again if that leg goes.
+      bare.delete(key);
+      continue;
+    }
     if (p.hasStop) {
       if (p.inSet) for (const want of ["sl", "tp"] as const) await mergeExits(s, acct, p, want, mids[p.coin], now).catch((err) => console.error(`[stop-guard] merging ${name} ${want}: ${said(err)}`));
       if (was?.told) await tellOwner(userId, `✅ ${name}: stop back on (${acct.name}).`).catch(() => false);

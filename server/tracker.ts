@@ -23,7 +23,7 @@
  */
 import { entryTypeOf, type EntryType } from "@shared/entry-type";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
-import { exitTriggersFor, hlPendingEntries, hlPendingKey, splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPendingEntry, type HlPosition, type HlTrade } from "@shared/hyperliquid";
+import { exitTriggersFor, pairLegs, hlPendingEntries, hlPendingKey, splitHlAsset, tradesFromFills, type HlFill, type HlOpenOrder, type HlPendingEntry, type HlPosition, type HlTrade } from "@shared/hyperliquid";
 import { formatPricePair } from "@shared/price-pair";
 import { addNote, cutAtVenueFlat, formatTerminalRef, parseTerminalRef, partialNote, stopIsRisk, type Brackets, type TerminalMove, type TerminalRef, type VenueSnapshot } from "@shared/terminal";
 import { USD_COMMISSION, type BinanceUserTrade } from "@shared/binance-account";
@@ -877,6 +877,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
   }
 
   // No position is left without a stop: one bare past a short grace gets the journal's stop, and the owner is told.
+  const legs = pairLegs(held, fills);
   await guardStops(
     s,
     acct,
@@ -894,6 +895,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
           hasStop: bracketsOnHl(orders, p.coin, long, Math.abs(p.szi)).stopId != null,
           stop: t ? currentStop(t) : null,
           tradeId: t?.id ?? null,
+          paired: legs.has(p.coin),
           ...(inSet ? { inSet, stops: exitTriggersFor(orders, p.coin, long, "sl"), targets: exitTriggersFor(orders, p.coin, long, "tp") } : {}),
         };
       }),
