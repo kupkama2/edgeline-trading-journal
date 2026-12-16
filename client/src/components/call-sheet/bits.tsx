@@ -363,16 +363,17 @@ export function WatchLines({ lines, at }: { lines: string[]; /** What ties a lin
  * A coach's notes on a symbol, top down: the thing to watch ("Above 48,300 → 49,950"), which way he leans, the
  * plan, and the context (market read, options, stream notes) folded at the end.
  */
-export function Plan({ context, plan, lead, showBias = true }: { context?: unknown; plan?: unknown; lead?: unknown; showBias?: boolean }) {
+export function Plan({ context, plan, lead, showBias = true, onHoverText }: { context?: unknown; plan?: unknown; lead?: unknown; showBias?: boolean; /** A line under the pointer, for the chart beside it to show what it names; null as it leaves. */ onHoverText?: (text: string | null) => void }) {
   const r = readCall(plan, context, lead);
+  const hover = (text: string) => (onHoverText ? { onMouseEnter: () => onHoverText(text), onMouseLeave: () => onHoverText(null), className: "hover:text-[#FF9800]" } : {});
   return (
     <>
-      <WatchLines lines={r.watch} />
+      <WatchLines lines={r.watch} at={onHoverText ? (_i, w) => hover(w) : undefined} />
       {showBias && r.bias && <p className="text-xs font-medium leading-snug">{r.bias}</p>}
       {r.plan.length > 0 && (
         <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed">
           {r.plan.map((p, i) => (
-            <li key={i}>
+            <li key={i} {...hover(p)}>
               <LinkText text={p} />
             </li>
           ))}
@@ -390,7 +391,7 @@ export function Plan({ context, plan, lead, showBias = true }: { context?: unkno
             {r.context.length > 0 && (
               <ul className="list-disc space-y-0.5 pl-4 leading-relaxed">
                 {r.context.map((p, i) => (
-                  <li key={i}>
+                  <li key={i} {...hover(p)}>
                     <LinkText text={p} />
                   </li>
                 ))}

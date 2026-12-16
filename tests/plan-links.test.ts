@@ -28,6 +28,11 @@ describe("planLink", () => {
 describe("moving averages in a line", () => {
   it("finds them and leaves their length out of the prices", () => {
     expect(maRefs("under the H1 200 EMA and the D1 trend").map((r) => r.label)).toEqual(["H1 200 EMA"]);
+    // Named without a length: the timeframe's structure average, the chart's "200".
+    expect(maRefs("holding the H4 MA, lost the 4h MMA").map((r) => [r.label, r.kind, r.len])).toEqual([
+      ["H4 200", "smma", 99],
+      ["H4 200", "smma", 99],
+    ]);
     expect(readLine("under the H1 200 EMA", () => null)).toMatchObject({ prices: [], marks: [], link: null });
   });
   it("reads a chain of averages as this, then that", () => {
@@ -39,5 +44,6 @@ describe("moving averages in a line", () => {
     expect(maNow([1, 2, 3, 4], 2, "sma")).toBe(3.5);
     expect(maNow([1, 2], 3, "ema")).toBeNull();
     expect(maNow([2, 2, 2, 2], 3, "ema")).toBe(2);
+    expect(maNow([3, 3, 6], 2, "smma")).toBe(4.5);
   });
 });

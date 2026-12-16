@@ -130,7 +130,7 @@ export function LevelCard({ coach, picked, onClose, className = "", style }: { c
   );
 }
 
-export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = false }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void; solo?: string | null; onSolo?: (src: string | null) => void; /** The card is drawn over the chart, not here. */ floating?: boolean }) {
+export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = false, onHoverText }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void; solo?: string | null; onSolo?: (src: string | null) => void; /** The card is drawn over the chart, not here. */ floating?: boolean; /** A line of his notes under the pointer, for the chart to show what it names. */ onHoverText?: (text: string | null) => void }) {
   const [, navigate] = useLocation();
   const [open, setOpen] = useState<string | null>(null);
   // A clicked level opens its coach, unless its card is shown over the chart instead.
@@ -169,7 +169,7 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = fa
             </button>
             {on && (
               <div className="flex flex-col gap-1.5 px-1 pb-2 pt-1">
-                <Plan context={c.context} plan={c.plan} lead={c.lead} />
+                <Plan context={c.context} plan={c.plan} lead={c.lead} onHoverText={onHoverText} />
                 <span className="flex flex-wrap gap-3">
                   <button type="button" className="font-medium text-primary hover:underline" onClick={() => navigate(`/calls/coaches/${encodeURIComponent(c.src)}`)}>
                     Open {c.name} in the Call Sheet →
@@ -192,7 +192,7 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = fa
  * shaded, his trade drawn. A level is clicked for his words on it.
  */
 /** Where the moving averages his lines name stand now, each read from its own timeframe's bars. */
-function useMaValues(symbol: string | null, feed: Feed, lines: string[]) {
+export function useMaValues(symbol: string | null, feed: Feed, lines: string[]) {
   const refs = useMemo(() => lines.flatMap(maRefs), [lines]);
   const tfs = useMemo(() => Array.from(new Set(refs.map((r) => r.tf))), [refs]);
   const bars = useQueries({ queries: tfs.map((tf) => ({ queryKey: candlesKey(symbol, tf, feed), enabled: !!symbol, staleTime: 60_000 })) });
