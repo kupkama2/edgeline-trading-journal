@@ -73,3 +73,46 @@ export function noteLook(look: Look): void {
     /* not kept */
   }
 }
+
+const SCAN_KEY = "edgeline.terminal.scan-added.v1";
+
+/**
+ * The markets the scan reads: the ones looked at last, then the ones added to it by hand, then the fallback (the
+ * Call Sheet's) to fill it out while there is little history. One row per market, at most `max`.
+ */
+export function scanNames(recent: Look[], added: string[], fallback: string[], max = 14): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (s: string) => {
+    const k = marketKey(s);
+    if (!k || seen.has(k) || out.length >= max) return;
+    seen.add(k);
+    out.push(k);
+  };
+  for (const l of recent) add(l.symbol);
+  for (const s of added) add(s);
+  for (const s of fallback) add(s);
+  return out;
+}
+
+export function readScanAdded(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(scopedKey(SCAN_KEY)) ?? "[]");
+    return Array.isArray(v) ? v.filter((s) => typeof s === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Added first; adding one already there takes it out again. */
+export function toggleScanAdded(name: string): string[] {
+  const k = marketKey(name);
+  const was = readScanAdded();
+  const next = was.includes(k) ? was.filter((s) => s !== k) : [k, ...was].slice(0, 10);
+  try {
+    localStorage.setItem(scopedKey(SCAN_KEY), JSON.stringify(next));
+  } catch {
+    /* not kept */
+  }
+  return next;
+}

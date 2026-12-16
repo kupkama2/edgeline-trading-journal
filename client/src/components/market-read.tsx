@@ -12,7 +12,7 @@
  * The table is dragged anywhere over the chart and sized from its corner;
  * where it sits and how big it is are kept in this browser.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Pin } from "lucide-react";
 import { fetchTerminalPage, notificationsAllowed, useTerminalCandles, type Candle, type Feed } from "@/lib/terminal";
@@ -241,10 +241,20 @@ export function MarketRead({
     const from = { x: e.clientX, y: e.clientY, ...place, w: el.offsetWidth, h: el.offsetHeight };
     dragged.current = false;
     let next = place;
+    const target = e.currentTarget as Element;
+    const pointer = e.pointerId;
     const move = (m: PointerEvent) => {
       const dx = m.clientX - from.x;
       const dy = m.clientY - from.y;
       if (!dragged.current && Math.abs(dx) + Math.abs(dy) < 4) return;
+      if (!dragged.current) {
+        // Once it is a drag, not a click on a cell: the chart below stops following the pointer.
+        try {
+          target.setPointerCapture(pointer);
+        } catch {
+          /* the window's listeners carry it */
+        }
+      }
       dragged.current = true;
       // The table is scaled from its top right corner, so its own width and height (from.w, from.h) stay as at zoom 1.
       if (how === "size") {
@@ -253,12 +263,22 @@ export function MarketRead({
       } else {
         next = fitPlace({ ...from, right: from.right - dx, top: from.top + dy }, from.w, from.h, frame.clientWidth, frame.clientHeight);
       }
-      setPlace({ right: next.right, top: next.top, zoom: next.zoom });
+      // Moved on the element itself while dragging, once a frame: a render per pixel is what made it lag.
+      if (!frameAsk) frameAsk = requestAnimationFrame(paint);
+    };
+    let frameAsk = 0;
+    const paint = () => {
+      frameAsk = 0;
+      el.style.right = `${next.right}px`;
+      el.style.top = `${next.top}px`;
+      el.style.transform = `scale(${next.zoom})`;
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      if (frameAsk) cancelAnimationFrame(frameAsk);
       if (!dragged.current) return;
+      setPlace({ right: next.right, top: next.top, zoom: next.zoom });
       try {
         localStorage.setItem(PLACE_KEY(), JSON.stringify({ right: next.right, top: next.top, zoom: next.zoom }));
       } catch {
@@ -610,7 +630,7 @@ const SCAN_TF = ["15m", "1h", "4h", "1d"] as const;
 /** Scalp, intraday and swing open the chart they lean on most. */
 const HORIZON_TF = ["15m", "1h", "4h"] as const;
 
-function ScanRow({ name, symbol, feed, on, onOpen, onDetail, index }: { name: string; symbol: string; feed: Feed; on: boolean; onOpen: (tf?: ReadInterval) => void; onDetail: (s: string | null) => void; index: number }) {
+function ScanRow({ name, symbol, feed, on, onOpen, onDetail, onScores, index }: { name: string; symbol: string; feed: Feed; on: boolean; onOpen: (tf?: ReadInterval) => void; onDetail: (s: string | null) => void; onScores: (name: string, s: (number | null)[]) => void; index: number }) {
   const every = 300_000;
   // One row after another, not all at once: fourteen markets on four timeframes would be 56 reads in one go.
   const [go, setGo] = useState(index === 0);
@@ -626,6 +646,13 @@ function ScanRow({ name, symbol, feed, on, onOpen, onDetail, index }: { name: st
   const d1 = useTerminalCandles(sym, "1d", feed, every).data?.candles;
   const reads = useMemo(() => [m15, h1, h4, d1].map((b) => (b ? readTimeframe(b) : null)), [m15, h1, h4, d1]);
   const hz = horizons(reads[0], reads[1], reads[2], reads[3]);
+  // The figures the scan sorts by: the four timeframes, then scalp, intraday, swing; a range counts as none.
+  const scores = [...reads.map((r) => (r && r.reg !== -1 ? r.score : null)), hz?.scalp ?? null, hz?.intraday ?? null, hz?.swing ?? null];
+  const scoreSig = scores.join(",");
+  useEffect(() => {
+    onScores(name, scores);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, scoreSig]);
   const open = (tf?: ReadInterval) => (e: { stopPropagation: () => void }) => {
     e.stopPropagation();
     onOpen(tf);
@@ -667,29 +694,91 @@ function ScanRow({ name, symbol, feed, on, onOpen, onDetail, index }: { name: st
 }
 
 /** Market Read across the Call Sheet's markets, one line each: where the timeframes agree. A click opens that chart, on the timeframe clicked; the reading under the mouse is spelled out below. */
-export function MarketScan({ markets, current, onOpen }: { markets: { name: string; symbol: string; feed: Feed }[]; current: string | null; onOpen: (name: string, tf?: ReadInterval) => void }) {
+export function MarketScan({
+  markets,
+  current,
+  onOpen,
+  added = [],
+  onAdd,
+}: {
+  markets: { name: string; symbol: string; feed: Feed }[];
+  current: string | null;
+  onOpen: (name: string, tf?: ReadInterval) => void;
+  /** The markets added by hand, and adding one (again: taking it out). */
+  added?: string[];
+  onAdd?: (name: string) => void;
+}) {
   const [detail, setDetail] = useState<string | null>(null);
+  // Sorted by a column: strongest up first (for longs), then strongest down first (for shorts), then as listed.
+  const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null);
+  const [scores, setScores] = useState<Record<string, (number | null)[]>>({});
+  const onScores = useCallback((name: string, s: (number | null)[]) => setScores((was) => ({ ...was, [name]: s })), []);
+  const [typed, setTyped] = useState("");
+  const rows = useMemo(() => {
+    const listed = markets.map((m, i) => ({ m, i }));
+    if (!sort) return listed;
+    const v = (name: string) => scores[name]?.[sort.col] ?? null;
+    return listed.sort((a, b) => {
+      const x = v(a.m.name);
+      const y = v(b.m.name);
+      if (x == null || y == null) return x == null ? (y == null ? a.i - b.i : 1) : -1;
+      return (y - x) * sort.dir || a.i - b.i;
+    });
+  }, [markets, sort, scores]);
+  const head = (col: number) => () => setSort((s) => (s?.col !== col ? { col, dir: 1 } : s.dir === 1 ? { col, dir: -1 } : null));
   return (
     <div style={{ background: "#0E1118" }}>
       <table className="border-separate border-spacing-px font-mono text-[11px] leading-[20px] text-[#F2F3F5]" data-testid="market-scan">
         <thead>
           <tr className="text-[#8A8F9C]" style={{ background: mix(PANEL, 1) }}>
-            {["", "15m", "1h", "4h", "1D", "Scalp", "Intra", "Swing", ""].map((h, i) => (
-              <th key={i} className="px-2 font-normal">
-                {h}
-              </th>
-            ))}
+            {["", "15m", "1h", "4h", "1D", "Scalp", "Intra", "Swing", ""].map((h, i) => {
+              const col = i - 1;
+              const sortable = col >= 0 && col < 7;
+              const on = sort?.col === col;
+              return (
+                <th
+                  key={i}
+                  onClick={sortable ? head(col) : undefined}
+                  title={sortable ? (on ? (sort!.dir === 1 ? "Strongest up first · click for down" : "Strongest down first · click to clear") : `Sort by ${h}: up first`) : undefined}
+                  className={`px-2 font-normal ${sortable ? "cursor-pointer select-none hover:text-[#F2F3F5]" : ""} ${on ? "text-[#F2F3F5]" : ""}`}
+                  data-testid={sortable ? `market-scan-sort-${h}` : undefined}
+                >
+                  {h}
+                  {on ? (sort!.dir === 1 ? " ▲" : " ▼") : ""}
+                </th>
+              );
+            })}
           </tr>
         </thead>
         <tbody style={{ background: mix(PANEL, 1) }}>
-          {markets.map((m, i) => (
-            <ScanRow key={m.name} {...m} index={i} on={m.symbol === current} onOpen={(tf) => onOpen(m.name, tf)} onDetail={setDetail} />
+          {rows.map(({ m, i }) => (
+            <ScanRow key={m.name} {...m} index={i} on={m.symbol === current} onOpen={(tf) => onOpen(m.name, tf)} onDetail={setDetail} onScores={onScores} />
           ))}
         </tbody>
       </table>
       <div className="min-h-[60px] whitespace-pre-line px-2 py-1 font-mono text-[11px] leading-[16px] text-[#C5C8D0]" data-testid="market-scan-detail">
-        {detail ?? <span className="text-[#8A8F9C]">Hover a cell for its reading · click to open that timeframe</span>}
+        {detail ?? <span className="text-[#8A8F9C]">Hover a cell for its reading · click to open that timeframe · click a heading to sort</span>}
       </div>
+      {onAdd && (
+        <form
+          className="px-2 pb-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const k = typed.trim().toUpperCase();
+            if (k) onAdd(k);
+            setTyped("");
+          }}
+        >
+          <input
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder={added.length ? `Add a coin · added: ${added.join(" ")}` : "Add a coin"}
+            title="Enter adds it to the scan; a coin already added comes out"
+            className="w-full rounded border border-[#363A45] bg-transparent px-1.5 py-0.5 font-mono text-[11px] text-[#F2F3F5] outline-none placeholder:text-[#8A8F9C] focus:border-[#8A8F9C]"
+            data-testid="market-scan-add"
+          />
+        </form>
+      )}
     </div>
   );
 }

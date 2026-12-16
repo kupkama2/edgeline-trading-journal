@@ -16,8 +16,8 @@ import { drawnByBox } from "@shared/coach-trade-boxes";
 import { linkNames, maNow, maRefs, readLine, type MaRef } from "@shared/plan-links";
 import { useQueries } from "@tanstack/react-query";
 import { candlesKey } from "@/lib/terminal";
-import { POS_PANES, readChartLook, readIndicators } from "@/lib/chart-setup";
-import { useLiveLiquidations, usePositioning, useTerminalFlow } from "@/lib/terminal-flow";
+import { readChartLook, readIndicators } from "@/lib/chart-setup";
+import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { h4Structure } from "@shared/indicators";
 import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 
@@ -59,16 +59,14 @@ function useChartSetup(charted: string | null, tf: Tf, feed: Feed, on = true) {
   const h4On = ind.ma && ["5m", "15m", "1h"].includes(tf);
   const h4Q = useTerminalCandles(h4On ? charted : null, "4h", feed, 60_000);
   const structure = useMemo(() => (ind.ma ? { h4: h4On && h4Q.data?.candles?.length ? h4Structure(h4Q.data.candles) : null } : null), [ind.ma, h4On, h4Q.data]);
-  const flowOn = (ind.oi || ind.cvd || ind.liqmap || ind.liqest) && feed !== "sheet";
+  // The panes under the chart (OI, CVD, positioning) are the Terminal's alone: here only the heat on the chart.
+  const flowOn = (ind.liqmap || ind.liqest) && feed !== "sheet";
   const flowQ = useTerminalFlow(flowOn ? charted : null, tf, feed);
-  const liqs = useLiveLiquidations(charted, ind.cvd && feed === "binance");
-  const flow = useMemo(() => (flowOn ? { data: flowQ.data ?? null, liqs, oi: ind.oi, cvd: ind.cvd && feed === "binance", map: ind.liqmap, est: ind.liqest } : null), [flowOn, flowQ.data, liqs, ind, feed]);
-  const posWanted = POS_PANES.some((k) => ind[k]) && feed !== "sheet";
-  const posQ = usePositioning(posWanted ? charted : null, tf, feed, posWanted);
-  const positioning = useMemo(() => (posWanted && posQ.data?.on !== false ? { data: posQ.data ?? null, panes: { acvd: ind.acvd, tdelta: ind.tdelta, lsr: ind.lsr, netpos: ind.netpos } } : null), [posWanted, posQ.data, ind]);
-  const posPanes = positioning ? POS_PANES.filter((k) => positioning.panes[k]).length : 0;
+  const liqs = useLiveLiquidations(charted, false);
+  const flow = useMemo(() => (flowOn ? { data: flowQ.data ?? null, liqs, oi: false, cvd: false, map: ind.liqmap, est: ind.liqest } : null), [flowOn, flowQ.data, liqs, ind, feed]);
+  const positioning = null;
   return {
-    tall: 110 * ((flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0) + posPanes),
+    tall: 0,
     props: { band: ind.band, bandMarkSize: look.markSize, labelAll: look.labelAll, squeeze: ind.squeeze, volume: ind.vol, structure, profile: ind.vp, vwap: ind.vwap, vwapFrom: look.vwapFrom, flow, positioning },
   };
 }

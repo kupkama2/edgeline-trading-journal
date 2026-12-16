@@ -42,7 +42,7 @@ export function FloatingBar({
 
   const [pos, setPos] = useState(readPos);
   const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ dx: number; dy: number } | null>(null);
+  const drag = useRef<{ dx: number; dy: number; x: number; y: number } | null>(null);
 
   const shown = items
     .map((id) => {
@@ -64,7 +64,7 @@ export function FloatingBar({
   const onDown = (e: React.PointerEvent) => {
     const r = box.current?.getBoundingClientRect();
     if (!r) return;
-    drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    drag.current = { dx: e.clientX - r.left, dy: e.clientY - r.top, x: pos.x, y: pos.y };
     (e.target as Element).setPointerCapture(e.pointerId);
     e.preventDefault();
   };
@@ -75,13 +75,19 @@ export function FloatingBar({
     if (!d || !parent || !me) return;
     const x = Math.max(0, Math.min(parent.width - me.width, e.clientX - parent.left - d.dx));
     const y = Math.max(0, Math.min(parent.height - me.height, e.clientY - parent.top - d.dy));
-    setPos({ x, y });
+    // Moved on the element itself while dragging: a render per pixel is what made it lag.
+    d.x = x;
+    d.y = y;
+    box.current!.style.left = `${x}px`;
+    box.current!.style.top = `${y}px`;
   };
   const onUp = () => {
-    if (!drag.current) return;
+    const d = drag.current;
+    if (!d) return;
     drag.current = null;
+    setPos({ x: d.x, y: d.y });
     try {
-      localStorage.setItem(POS_KEY(), JSON.stringify(pos));
+      localStorage.setItem(POS_KEY(), JSON.stringify({ x: d.x, y: d.y }));
     } catch {
       /* kept for this visit only */
     }

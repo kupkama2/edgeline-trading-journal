@@ -26,3 +26,11 @@ describe("the quick switch", () => {
     expect(rows.map((r) => r.symbol)).toEqual(["EEE", "BEE"]);
   });
 });
+
+import { scanNames } from "@/lib/chart-recent";
+describe("scanNames", () => {
+  it("lists the markets looked at last, then the added, then the fallback, once each", () => {
+    const look = (symbol: string) => ({ symbol, feed: "binance", interval: "1h" });
+    expect(scanNames([look("AAAUSDT"), look("xyz:BBB")], ["CCC", "AAA"], ["DDD", "BBB", "EEE"], 4)).toEqual(["AAA", "BBB", "CCC", "DDD"]);
+  });
+});
