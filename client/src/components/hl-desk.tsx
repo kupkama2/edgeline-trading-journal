@@ -23,6 +23,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
+import { buildEntryContext, type ChartNow, type EntryContext, type EntryLevel } from "@shared/entry-context";
 
 const n = (s: string): number | null => {
   const v = parseLooseNumber(s);
@@ -115,8 +116,10 @@ export const HlDesk = forwardRef<
     onKept?: (b: PlanBox[]) => void;
     /** How many trades have a change dragged on the chart waiting to be confirmed. */
     onPending?: (n: number) => void;
+    /** What the chart has drawn now (its levels, fibs and timeframe): asked once as an order goes out, kept with its trade. */
+    chartNow?: () => ChartNow;
   }
->(function HlDesk({ coin, last, onLines, setup, onBox, onKept, onPending }, ref) {
+>(function HlDesk({ coin, last, onLines, setup, onBox, onKept, onPending, chartNow }, ref) {
   const { toast } = useToast();
   const status = useHlStatus();
   const acct = status.data?.accounts[0] ?? null;
@@ -205,6 +208,8 @@ export const HlDesk = forwardRef<
   const [open, setOpen] = useState(false);
   // What a drawn position handed over: while the ticket still holds exactly that, the drawing is the box on the chart.
   const drawn = useRef<string | null>(null);
+  // Where the ticket's prices came from (a drawn position, the AI's or the chat's setup), while it still holds them.
+  const handed = useRef<{ from: TradeSetup["from"]; sig: string } | null>(null);
   useEffect(() => {
     setEntry("");
     setStop("");
@@ -220,6 +225,7 @@ export const HlDesk = forwardRef<
     setStop(v(setup.stop));
     setTarget(setup.target != null ? v(setup.target) : "");
     drawn.current = setup.from === "drawn" ? `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` : null;
+    handed.current = { from: setup.from, sig: `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` };
     // The risks he named (through the chat), and those venues ticked.
     if (setup.risk?.hl != null) {
       setRisk(String(setup.risk.hl));
@@ -339,6 +345,39 @@ export const HlDesk = forwardRef<
     if (!plan || sending) return;
     const todo = going.map((v) => ({ id: v.id, name: v.name, p: v.p! }));
     setSending(true);
+    /*
+     * What the order is placed on, read off the chart now: the level its entry sits on, the timeframe, the stop
+     * and target as set. Kept with the trade it becomes. Never in the way of the order: a failure here sends none.
+     */
+    const contextFor = (p: { entry: number; stop: number; target: number | null }): EntryContext | null => {
+      try {
+        const now = chartNow?.() ?? { tf: null, levels: [], fibs: [] };
+        const watched = fibs.map((f) => ({ from: f.state.a.p, to: f.state.b.p, source: "watched" }));
+        const v7 = (x: number) => String(Number(x.toPrecision(7)));
+        const sig = `${v7(n(entry) ?? 0)}|${v7(n(stop) ?? 0)}|${n(target) != null ? v7(n(target)!) : ""}`;
+        const fib = source && "fib" in source ? pegFibState : null;
+        const pegLevel: EntryLevel | null = !source
+          ? null
+          : "fib" in source
+            ? { kind: "fib", price: p.entry, name: coeffName(source.fib.coeff), source: "watched", leg: fib ? { from: fib.a.p, to: fib.b.p } : null }
+            : { kind: "vwap", price: p.entry, name: source.vwap === "day" ? "VWAP" : `${source.vwap} VWAP`, source: null };
+        return buildEntryContext({
+          market: coin,
+          tf: now.tf,
+          side: long ? "long" : "short",
+          entry: p.entry,
+          stop: p.stop,
+          target: p.target,
+          levels: now.levels,
+          fibs: [...now.fibs, ...watched],
+          from: source ? "pegged" : handed.current?.sig === sig ? handed.current.from : "typed",
+          pegLevel,
+          peg: !source ? null : "fib" in source ? `fib ${coeffName(source.fib.coeff)}` : `VWAP ${source.vwap}`,
+        });
+      } catch {
+        return null;
+      }
+    };
     const results: SendLog["results"] = [];
     for (const v of todo) {
       try {
@@ -362,10 +401,11 @@ export const HlDesk = forwardRef<
             voidAt: n(voidAt) ?? null,
             hours: n(voidHours) ?? null,
             targetCoeff: onFib && v.p.target != null ? coeffOf(v.p.target) : null,
+            context: contextFor(v.p),
           });
           results.push({ venue: "HL", ok: true, text: `pegged ${v.p.size} at ${e}` });
         } else if (v.id === "hl") {
-          const out: any = await send.mutateAsync({ ...plan, entry: v.p.entry, stop: v.p.stop, target: v.p.target });
+          const out: any = await send.mutateAsync({ ...plan, entry: v.p.entry, stop: v.p.stop, target: v.p.target, context: contextFor(v.p) });
           // What the venue said about the entry: resting, or filled at once when the price was already there.
           const said0 = Array.isArray(out?.statuses) && typeof out.statuses[0] === "string" ? out.statuses[0] : "sent";
           results.push({ venue: "HL", ok: true, text: `${said0} ${v.p.size} at ${v.p.entry}` });

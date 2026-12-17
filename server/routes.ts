@@ -6,6 +6,7 @@ import { registerCoinalyzeRoutes } from "./coinalyze";
 import { registerTerminalHlRoutes } from "./terminal-hl";
 import { registerAlertRoutes } from "./telegram";
 import { registerRuleRoutes } from "./terminal-rules";
+import { registerWatchRoutes } from "./setup-watch";
 import { registerScreenerRoutes } from "./screener-routes";
 import { registerPortfolioRoutes } from "./portfolio";
 import { registerSigilRoutes } from "./sigil";
@@ -42,6 +43,7 @@ export async function registerRoutes(
   registerTerminalHlRoutes(app);
   registerAlertRoutes(app);
   registerRuleRoutes(app);
+  registerWatchRoutes(app);
   // The relay's socket: a trader's own machine asking Binance for the server (server/relay.ts).
   attachRelay(httpServer);
 

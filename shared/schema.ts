@@ -465,6 +465,12 @@ export const trades = pgTable("trades", {
   /** The legs of one pair trade (a long against a short, or a basket of them) share this. Each leg stays its own trade; lists show the pair as one. */
   pairId: text("pair_id"),
   /**
+   * What the order was placed on, as the Terminal's ticket saw it when it went out: the level the entry sits on
+   * (a fib ratio, a coach's level, a daily level, the VWAP), the chart's timeframe, the stop and target as set.
+   * JSON EntryContext (shared/entry-context.ts). Written once; no venue sync touches it.
+   */
+  entryContext: text("entry_context"),
+  /**
    * The orders behind a trade the terminal sent — JSON, see
    * shared/terminal.ts. Only the terminal writes it, and only trades that
    * carry it are read back from the venue by it.
@@ -951,6 +957,24 @@ export const terminalRules = pgTable("terminal_rules", {
   endedAt: text("ended_at"),
 });
 export type TerminalRuleRow = typeof terminalRules.$inferSelect;
+
+/**
+ * A setup he wants but has not placed (shared/setup-watch.ts): a long or short at a ratio of the current leg, or at
+ * a price, with its stop and target. The server keeps the level on the leg, tells him when price comes near, and
+ * at the touch records what it would have paid. `params` is set when it is made, `state` is what the watch moves.
+ */
+export const setupWatches = pgTable("setup_watches", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  coin: text("coin").notNull(),
+  params: text("params").notNull(),
+  state: text("state").notNull().default("{}"),
+  status: text("status").notNull().default("live"), // 'live' | 'done' | 'expired' | 'stopped'
+  note: text("note").notNull().default(""),
+  createdAt: text("created_at").notNull(),
+  endedAt: text("ended_at"),
+});
+export type SetupWatchRow = typeof setupWatches.$inferSelect;
 
 export const accountBalances = pgTable("account_balances", {
   id: serial("id").primaryKey(),

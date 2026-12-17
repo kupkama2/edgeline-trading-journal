@@ -50,6 +50,9 @@ import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
 import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
 import { usePriceAlertsOnChart } from "@/components/price-alerts";
 import { TerminalRules } from "@/components/terminal-rules";
+import { SetupWatches, setUpWatch } from "@/components/setup-watches";
+import { useWatches, type WatchView } from "@/lib/setup-watch";
+import { levelId, useChartHidden } from "@/lib/chart-hidden";
 import { OtherMarkets } from "@/components/all-open";
 import { BottomDock, useDockOpen } from "@/components/bottom-dock";
 import { levelInstruments } from "@shared/terminal-levels";
@@ -90,7 +93,8 @@ import { parseLooseNumber } from "@shared/loose-number";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { tradeEvents } from "@shared/chart-events";
 import { useLiveLiquidations, usePositioning, useTerminalFlow } from "@/lib/terminal-flow";
-import { dailyAtrLevels, dailyLevels, h4Structure, type VwapFrom } from "@shared/indicators";
+import { dailyAtrLevels, dailyLevels, h4Structure, sessionVwap, structureMAs, VWAP_MAX_BAR, type VwapFrom } from "@shared/indicators";
+import { buildEntryContext, levelsFromChart, type ChartNow } from "@shared/entry-context";
 import { MarketRead, MarketScan, readLine, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
@@ -607,6 +611,24 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // Price alerts of this market: lines on the chart, and the price last picked there for a new one.
   const [alertLines, setAlertLines] = useState<ContextLevel[]>([]);
   const chartAlerts = usePriceAlertsOnChart(hlSymbol, last, setAlertLines);
+  // Setups watched on this market, waiting for their touch: a dashed line at the limit, named on hover (a click on its
+  // card fills the ticket), and a box beside the candles as a planned position's. The eye hides both.
+  const watchesQ = useWatches();
+  const hiddenHere = useChartHidden(symbol);
+  const watchHere = useMemo(
+    () => (hlSymbol ? (watchesQ.data?.watches ?? []).filter((w) => w.coin === hlSymbol && w.status === "live" && w.state.phase === "waiting" && w.state.entry != null && w.state.stop != null) : []),
+    [watchesQ.data, hlSymbol],
+  );
+  const watchLine = (w: WatchView): ContextLevel => ({ price: w.state.entry!, priceHigh: null, title: w.name, color: "#B2B5BE", fade: 1, dashed: true, dotted: false, zone: false, box: false, src: "watch", about: { label: w.name, note: w.note, idea: "", date: "", at: null, instrument: w.coin } });
+  const watchLines = useMemo(() => watchHere.map(watchLine), [watchHere]); // eslint-disable-line react-hooks/exhaustive-deps
+  const watchBoxes = useMemo<PlanBox[]>(
+    () => watchHere.filter((w) => !hiddenHere.has(levelId(watchLine(w)))).map((w) => ({ side: w.params.long ? "long" : "short", entry: w.state.entry!, stop: w.state.stop!, target: w.state.target })),
+    [watchHere, hiddenHere.list], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const pickWatch = (l: ContextLevel) => {
+    const w = watchHere.find((x) => x.name === l.title && x.state.entry === l.price) ?? watchHere.find((x) => x.name === l.title);
+    if (w) setUpWatch(w);
+  };
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
     // The indicators' levels are drawn as a coach's are: from the bar they came to be in, a dot where price first
@@ -619,9 +641,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     for (const l of daily) out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily", from: l.from });
     out.push(...track.lines);
     out.push(...alertLines);
+    out.push(...watchLines);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines]);
+  }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines, watchLines]);
   // A line of a coach's notes under the pointer: what it names is lit on the chart, his averages at their value now, his "if this, then that" drawn.
   const [saidText, setSaidText] = useState<string | null>(null);
   const saidLines = useMemo(() => (saidText ? [saidText] : []), [saidText]);
@@ -634,7 +657,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     [behind, saidRead?.prices.join(",")],
   );
   // A level's source for its hover card: the coach by his short name; the indicators name themselves.
-  const coachNameOf = (src: string) => coach.all.find((c) => c.id === src)?.name ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert" } as Record<string, string>)[src] ?? src;
+  const coachNameOf = (src: string) => coach.all.find((c) => c.id === src)?.name ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert", watch: "Watching" } as Record<string, string>)[src] ?? src;
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -804,6 +827,25 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   // On a Hyperliquid market the lines and their drags belong to its own desk (components/hl-desk.tsx).
   const hlDesk = useRef<HlDeskHandle>(null);
+  /*
+   * What the chart has drawn, read at the moment an order goes out (not on every tick): the levels its entry may
+   * sit on, kept with the trade (shared/entry-context.ts).
+   */
+  const chartNowRef = useRef<() => ChartNow>(() => ({ tf: null, levels: [], fibs: [] }));
+  chartNowRef.current = () => {
+    const vw = ind.vwap && candles.length && (tfMs(interval) ?? Infinity) <= VWAP_MAX_BAR[look.vwapFrom] ? sessionVwap(candles, look.vwapFrom) : [];
+    const ma = ind.ma && candles.length ? structureMAs(candles, null)[candles.length - 1] : null;
+    const h4 = structure?.h4?.length ? structure.h4[structure.h4.length - 1].v : null;
+    const { levels, fibs } = levelsFromChart({
+      context: behind,
+      sourceName: coachNameOf,
+      drawings: snapRef.current?.().drawings ?? [],
+      vwap: vw.length ? { value: vw[vw.length - 1], from: look.vwapFrom } : null,
+      mas: [...(ma ? [{ name: "MA100", value: ma.ma100 }, { name: "MA200", value: ma.ma200 }, { name: "MA300", value: ma.ma300 }] : []), ...(h4 != null ? [{ name: "4h MA200", value: h4 }] : [])],
+    });
+    return { tf: interval, levels, fibs };
+  };
+  const chartNow = useCallback(() => chartNowRef.current(), []);
   const [hlLines, setHlLines] = useState<Level[]>([]);
   const [planBox, setPlanBox] = useState<PlanBox | null>(null);
   const [keptBoxes, setKeptBoxes] = useState<PlanBox[]>([]);
@@ -960,7 +1002,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   async function doSend() {
     if (!plan) return;
     try {
-      const r = await send.mutateAsync({ account, plan, gate: gatePassFor(gateKey) ?? undefined });
+      const now = chartNowRef.current();
+      const context = buildEntryContext({ market: symbol, tf: now.tf, side: plan.side, entry: plan.entryPrice, stop: plan.stop, target: plan.targets[0] ?? null, levels: now.levels, fibs: now.fibs, tick: rule?.tickSize ?? null });
+      const r = await send.mutateAsync({ account, plan, gate: gatePassFor(gateKey) ?? undefined, context });
       setConfirm(false);
       setTyped("");
       if (r.refused.length) {
@@ -1488,7 +1532,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     sourceName={coachNameOf}
                     contextMarks={allMarks}
                     days={coach.days}
-                    onContextPick={(l, at) => l.src !== "atr" && l.src !== "alert" && setPicked(l, at)}
+                    onContextPick={(l, at) => (l.src === "watch" ? pickWatch(l) : l.src !== "atr" && l.src !== "alert" && setPicked(l, at))}
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     overBand={track.band}
@@ -1500,7 +1544,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     profile={ind.vp}
                     aiSetup={ai.show && !planBox ? aiHere : null}
                     planBox={hlSymbol ? planBox : null}
-                    keptBoxes={hlSymbol ? keptBoxes : undefined}
+                    keptBoxes={hlSymbol ? (watchBoxes.length ? [...keptBoxes, ...watchBoxes] : keptBoxes) : undefined}
                     onSetUp={charted ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
@@ -1541,10 +1585,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           {hlSymbol && (
             <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
               <div className="grid min-w-0" data-testid="terminal-hl-below">
-                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
+                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
                       if (n > 0) setTradesOpen(true);
                     }} />
                 <TerminalRules coin={hlSymbol} />
+                <SetupWatches coin={hlSymbol} bars={candles} />
               </div>
               <OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />
             </BottomDock>

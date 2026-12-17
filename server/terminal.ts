@@ -16,6 +16,7 @@
  * was asked and what the venue said.
  */
 import type { Express, NextFunction, Request, Response } from "express";
+import { cleanEntryContext } from "@shared/entry-context";
 import { z } from "zod";
 import { accounts, storageFor, terminalUsers, trackedAccountsEverywhere, tradingAccountsEverywhere, watchedAccountSettings, type DatabaseStorage } from "./storage";
 import { openUserStream, worthAReadBack, type StreamHandle } from "./binance-stream";
@@ -152,7 +153,7 @@ const planSchema = z.object({
   leverage: z.number().int().min(1).max(125),
 });
 
-const sendSchema = z.object({ account: z.string().min(1), plan: planSchema, gate: gateRecordSchema.optional() });
+const sendSchema = z.object({ account: z.string().min(1), plan: planSchema, gate: gateRecordSchema.optional(), context: z.unknown().optional() });
 const priceSchema = z.object({ price: z.number().positive() });
 const accountSchema = z.object({ account: z.string().min(1) });
 
@@ -1227,6 +1228,11 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
         terminal: formatTerminalRef(ref),
         // The gate's answers, when Send asked them.
         gate: parsed.data.gate ? JSON.stringify(parsed.data.gate) : null,
+        // What the ticket knew when it went out: the level the entry sits on, the chart's timeframe.
+        entryContext: (() => {
+          const c = cleanEntryContext(parsed.data.context);
+          return c ? JSON.stringify(c) : null;
+        })(),
         // A testnet fill is practice: kept for the terminal, left out of the journal.
         paper: venue.env === "testnet",
       } as any);

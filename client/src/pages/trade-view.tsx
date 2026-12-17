@@ -63,6 +63,7 @@ import { parseExtraTargets, parsePlaybook } from "@shared/trade-helpers";
 import type { TradeWithTags } from "@shared/schema";
 import { computeMetrics, fmtAmount, fmtFees, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
 import { positionLedger } from "@shared/fills";
+import { contextLine, levelName, parseEntryContext } from "@shared/entry-context";
 import { markNote, standingOf } from "@shared/marks";
 import type { LevelDraft } from "@/components/trade-chart";
 import { parseHighlights } from "@shared/highlights";
@@ -1131,6 +1132,8 @@ export function TradeBody({
         >
           {trade.entryType === "limit" ? "limit entry" : trade.entryType === "market" ? "market entry" : "entry?"}
         </button>
+        {/* What the order was placed on, as the Terminal's ticket saw it: one line, the rest on hover. */}
+        <PlacedOn raw={trade.entryContext} />
 
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {trade.status === "open" && (
@@ -2009,5 +2012,27 @@ export function TradeBody({
       </Card>
 
     </div>
+  );
+}
+
+/** "0.786 fib · 1h · near coach level 27,100": what the entry sat on when the ticket sent it. Nothing when it sat on nothing. */
+function PlacedOn({ raw }: { raw: string | null | undefined }) {
+  const c = parseEntryContext(raw);
+  const line = c ? contextLine(c) : null;
+  if (!c || !line) return null;
+  const whose = (l: { source?: string | null } | null) => (l?.source ? ` (${l.source})` : "");
+  const hover = [
+    c.on ? `On ${levelName(c.on)}${whose(c.on)}` : null,
+    ...c.near.map((l) => `Near ${levelName(l)}${whose(l)}`),
+    c.stopOn ? `Stop on ${levelName(c.stopOn)}${whose(c.stopOn)}` : null,
+    c.targetOn ? `Target on ${levelName(c.targetOn)}${whose(c.targetOn)}` : null,
+    c.peg ? `Pegged to ${c.peg}` : null,
+    c.from && c.from !== "typed" && c.from !== "pegged" ? `Set up from ${c.from === "drawn" ? "a drawn position" : c.from === "ai" ? "the AI's setup" : c.from === "watch" ? "a watched setup" : "the chat"}` : null,
+    `${c.market}${c.tf ? ` ${c.tf}` : ""}, placed ${c.at.slice(0, 16).replace("T", " ")} UTC`,
+  ].filter(Boolean);
+  return (
+    <span className="shrink-0 font-mono text-[11px] text-muted-foreground" title={hover.join("\n")} data-testid="text-placed-on">
+      {line}
+    </span>
   );
 }

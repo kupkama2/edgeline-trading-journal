@@ -99,7 +99,8 @@ app.use((req, res, next) => {
   startTerminalWatch(20_000, Number(process.env.TERMINAL_FIRST_PASS_MS ?? "6000"));
   // Price alerts against Hyperliquid's mids, told on Telegram (server/telegram.ts). Idle while none wait.
   (await import("./telegram")).startAlertWatch();
-  // Terminal rules beside them (server/terminal-rules.ts): conditional cancels, Fibs that follow, Fib alerts, pegged orders.
+  // Terminal rules beside them (server/terminal-rules.ts): conditional cancels, Fibs that follow, Fib alerts, pegged orders;
+  // the setup watchlist (server/setup-watch.ts) on the same clock.
   (await import("./terminal-rules")).startRuleWatch();
   // The charts of what is on, and of what just closed, read for whoever is at the page.
   const { startChartWarm } = await import("./chart-warm");

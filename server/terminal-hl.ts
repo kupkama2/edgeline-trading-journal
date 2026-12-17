@@ -21,6 +21,8 @@ import { HL_MIN_NOTIONAL, hlCancelAction, hlCloseOrder, hlExitOrder, hlLeverageA
 import { positionLedger } from "@shared/fills";
 import { exitTriggersFor, hlPendingKey, splitStops, splitTakeProfits, type HlOpenOrder } from "@shared/hyperliquid";
 import { parsePricePair } from "@shared/price-pair";
+import { cleanEntryContext, contextPatch, type EntryContext } from "@shared/entry-context";
+import { parseTerminalRef } from "@shared/terminal";
 import { setHlAgentKey, storageFor, type DatabaseStorage } from "./storage";
 import { open, seal } from "./secrets";
 import { oneAtATime } from "./venue-sync";
@@ -378,7 +380,7 @@ export interface PlanIn {
 }
 
 /** Rest a plan on the book for this person: a limit with its stop and target. The caller holds the confirm. */
-export async function sendPlanFor(userId: number, p: PlanIn) {
+export async function sendPlanFor(userId: number, p: PlanIn, context?: EntryContext | null) {
   const s = storageFor(userId);
   const a = await arm(s, p.account);
   const m = await hlMarket(p.coin);
@@ -393,8 +395,20 @@ export async function sendPlanFor(userId: number, p: PlanIn) {
     return placePlan(a, s, m, p.long, sized, null);
   });
   await readBackFor(userId);
-  const trade = (await s.listTrades()).find((t) => t.externalId === hlPendingKey(a.acct.name, out.oid)) ?? null;
+  const all = await s.listTrades();
+  // Resting, it is the waiting trade written for the order; filled at once, the position its order opened.
+  const trade =
+    all.find((t) => t.externalId === hlPendingKey(a.acct.name, out.oid)) ??
+    (context ? all.find((t) => t.account === a.acct.name && t.status === "open" && parseTerminalRef(t.terminal)?.entryOrderId === out.oid) : undefined) ??
+    null;
+  if (trade && context) await stampContext(s, trade, context);
   return { ...out, coin: m.coin, ...sized, tradeId: trade?.id ?? null };
+}
+
+/** What the ticket knew when the order went out, kept on its trade; its failure is not the order's. */
+async function stampContext(s: DatabaseStorage, t: TradeWithTags, c: EntryContext): Promise<void> {
+  const patch = contextPatch(t as any, c);
+  if (Object.keys(patch).length) await s.updateTrade(t.id, patch as any).catch((err) => console.error("[terminal-hl] context:", said(err)));
 }
 
 /** Limits sent together marked as one set, found by the trade each was written as or else by its order. */
@@ -632,8 +646,8 @@ export function registerTerminalHlRoutes(app: Express): void {
   app.post(
     "/api/terminal/hl/send",
     wrap(async (req, res) => {
-      const { confirm: _c, ...p } = planBody.extend({ confirm: z.literal(true) }).parse(req.body);
-      res.json(await sendPlanFor(req.userId!, p));
+      const { confirm: _c, context, ...p } = planBody.extend({ confirm: z.literal(true), context: z.unknown().optional() }).parse(req.body);
+      res.json(await sendPlanFor(req.userId!, p, cleanEntryContext(context)));
     }),
   );
 
