@@ -18,6 +18,7 @@
  * the visible one is mounted, so the heavy charts on the other side cost
  * nothing until asked for.
  */
+import { useStatTrades } from "@/lib/stat-trades";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useRoute } from "wouter";
 import { BarChart3, Repeat } from "lucide-react";
@@ -80,7 +81,7 @@ export default function Stats() {
     if (onDashboard) setHalf("habits");
     else if (onAnalysis) setHalf("edge");
   }, [onDashboard, onAnalysis]);
-  const { data: trades = [] } = useTrades();
+  const { data: trades = [] } = useStatTrades();
   const scoped = useStyleScopedTrades(trades);
   const n = closedTrades(scoped).length;
   const { data: tags = [] } = useMistakeTags();

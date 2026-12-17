@@ -61,3 +61,32 @@ describe("pairNames and pairLead", () => {
     expect(pairLead(legs, 1).id).toBe(2);
   });
 });
+
+import { onePerPair } from "@shared/pair-pnl";
+describe("onePerPair", () => {
+  const t = (id: number, pairId: string | null, direction: string, status: string, pnl: number | null, risk: number | null) => ({
+    id, pairId, direction, symbol: `S${id}`, size: 1, entryPrice: 10, entryTime: `2026-01-0${id}`, exitTime: status === "closed" ? `2026-01-1${id}` : null, status, pnl, risk,
+  });
+  const run = (rows: ReturnType<typeof t>[]) => onePerPair(rows, (x) => x.pnl, (x) => x.risk);
+  it("counts a settled pair once, its result summed", () => {
+    const out = run([t(1, "p", "long", "closed", 30, 10), t(2, "p", "short", "closed", -10, 10), t(3, null, "long", "closed", 5, 5)]);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({ id: 1, scalp: true, netPnl: 20, riskAmount: 20, entryTime: "2026-01-01", exitTime: "2026-01-12", symbol: "S1 / S2" });
+  });
+  it("leaves a pair with a leg still running as it is, and has no R where a risk is unknown", () => {
+    expect(run([t(1, "p", "long", "open", null, 10), t(2, "p", "short", "closed", -10, 10)])).toHaveLength(2);
+    expect(run([t(1, "p", "long", "closed", 30, null), t(2, "p", "short", "closed", -10, 10)])[0]).toMatchObject({ riskAmount: null });
+  });
+});
+
+import { statTradesOf } from "@shared/pair-pnl";
+import { aggregate } from "@shared/metrics";
+describe("statTradesOf", () => {
+  it("makes a settled pair one trade in the aggregate, with the summed P&L", () => {
+    const leg = (id: number, direction: "long" | "short", entry: number, exit: number) =>
+      ({ id, pairId: "p", direction, symbol: `S${id}`, size: 1, pointValue: 1, entryPrice: entry, initialStop: direction === "long" ? entry - 1 : entry + 1, exitPrice: exit, entryTime: "2026-01-01T00:00:00Z", exitTime: "2026-01-02T00:00:00Z", status: "closed", fees: 0, funding: 0 }) as never;
+    const list = [leg(1, "long", 10, 13), leg(2, "short", 10, 11)];
+    const a = aggregate(statTradesOf(list));
+    expect(a.count).toBe(1);
+  });
+});

@@ -17,6 +17,7 @@
  * a falling one is not dressed up, because a journal that flatters you during
  * a drawdown is worse than no journal.
  */
+import { statTrades } from "@/lib/stat-trades";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -157,7 +158,7 @@ function Figure({
 const ratio = (v: number) => (isFinite(v) ? v.toFixed(2) : "∞");
 
 export function ScorecardCard({ trades }: { trades: TradeWithTags[] }) {
-  const s = useMemo(() => scorecard(trades), [trades]);
+  const s = useMemo(() => scorecard(statTrades(trades)), [trades]);
   const [, navigate] = useLocation();
 
   if (s.count === 0) return null;
