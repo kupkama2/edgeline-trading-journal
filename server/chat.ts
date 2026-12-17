@@ -25,6 +25,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { chatStore, calendarStore, callSheetStore, storageFor } from "./storage";
 import { aggregate, closedTrades, computeMetrics } from "@shared/metrics";
+import { statTradesOf } from "@shared/pair-pnl";
 import { parseTerminalRef, rAt } from "@shared/terminal";
 import { splitHlAsset } from "@shared/hyperliquid";
 import { cvdFor } from "@shared/flow";
@@ -140,7 +141,8 @@ const inRange = (t: TradeWithTags, since?: string, until?: string) => {
 };
 
 const statsOf = (list: TradeWithTags[]) => {
-  const a = aggregate(list);
+  // A pair trade counts once.
+  const a = aggregate(statTradesOf(list));
   return {
     trades: a.count,
     wins: a.wins,

@@ -1,3 +1,4 @@
+import { statTrades } from "@/lib/stat-trades";
 import { QueryError } from "@/components/error-boundary";
 import { TrackedGateBanner } from "@/components/gate-card";
 import { Suspense, useEffect, useMemo, useState } from "react";
@@ -121,7 +122,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
    * meter; but that is the guard's business, not this strip's.
    */
   const s = useDailyStats(trades);
-  const card = useMemo(() => scorecard(trades), [trades]);
+  const card = useMemo(() => scorecard(statTrades(trades)), [trades]);
 
   return (
     <Card className="p-3 sm:p-4" data-testid="card-figures">

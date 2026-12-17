@@ -22,6 +22,7 @@ import {
   startOfWeek,
   weekStartKey,
 } from "@shared/weekly-insights";
+import { statTradesOf } from "@shared/pair-pnl";
 import { costly, extractJson, callLLM, readStaleNotes } from "./llm";
 
 const INSIGHTS_TOKENS = 3000;
@@ -123,7 +124,8 @@ export function registerReviewRoutes(app: Express): void {
       store(req).listMistakeTags(),
       store(req).listDailyNotes(),
     ]);
-    const bundle = buildInsightsBundle(trades, tags, weekDate, notes, window);
+    // A pair trade counts once.
+    const bundle = buildInsightsBundle(statTradesOf(trades), tags, weekDate, notes, window);
 
     // Without any writing there is nothing for this to read — per-trade
     // reflections and end-of-day reviews both count. Saying so beats spending

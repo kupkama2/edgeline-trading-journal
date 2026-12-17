@@ -1,3 +1,4 @@
+import { useStatTrades } from "@/lib/stat-trades";
 import { Why } from "@/components/why";
 import { Fold } from "@/components/fold";
 import { useMemo, useState } from "react";
@@ -201,7 +202,7 @@ function Stat({
 export default function Analysis({ embedded = false }: { embedded?: boolean } = {}) {
   const fig = useFig();
   const { denom } = useDenom();
-  const { data: trades = [], isLoading } = useTrades();
+  const { data: trades = [], isLoading } = useStatTrades();
   const { data: tags = [] } = useMistakeTags();
   const scoped = useStyleScopedTrades(trades);
   const [, navigate] = useLocation();

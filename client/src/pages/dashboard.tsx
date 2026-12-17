@@ -1,3 +1,4 @@
+import { statTrades } from "@/lib/stat-trades";
 import { Why } from "@/components/why";
 import { Fold } from "@/components/fold";
 import { maskAmount } from "@shared/redact";
@@ -299,7 +300,8 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
     [all],
   );
 
-  const stats = useMemo(() => aggregate(all), [all]);
+  // Pairs counted once (lib/stat-trades).
+  const stats = useMemo(() => aggregate(statTrades(all)), [all]);
   const tagNames = useMemo(
     () => Object.fromEntries(tags.map((t) => [t.id, t.name])) as Record<number, string>,
     [tags],
