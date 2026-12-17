@@ -6,7 +6,7 @@
  * Context, not score: none of this moves a tile's number. Pure: bars in,
  * words and numbers out.
  */
-import { ema, type Bar } from "./indicators";
+import { ema, sma as smaLine, type Bar } from "./indicators";
 import { weeklyBars, type TfRead } from "./market-read";
 
 const sma = (v: number[], len: number, at = v.length - 1): number | null => {
@@ -193,4 +193,34 @@ export function realizedVol(daily: Bar[], crypto: boolean): number | null {
   const r = daily.map((k, i) => (i ? Math.log(k.c / daily[i - 1].c) : 0));
   const sd = stdev(r, 30, r.length - 1);
   return sd == null ? null : sd * Math.sqrt(crypto ? 365 : 252) * 100;
+}
+
+
+/** An average drawn as it moved, one point per bar of its own timeframe: for the chart to step onto its bars. */
+export interface MaCurve {
+  label: string;
+  /** Its timeframe's bar length. */
+  ms: number;
+  dotted?: boolean;
+  points: { t: number; v: number }[];
+}
+const curveOf = (bars: Bar[], values: number[], label: string, ms: number, dotted = false): MaCurve[] => {
+  const points = bars.map((k, i) => ({ t: k.t, v: values[i] })).filter((p) => Number.isFinite(p.v));
+  return points.length ? [{ label, ms, dotted, points }] : [];
+};
+/** The MAs row as curves: the 4h 200 EMA and the daily 21 EMA, 50 and 200. */
+export function maCurves(h4: Bar[], daily: Bar[]): MaCurve[] {
+  const dc = daily.map((k) => k.c);
+  return [
+    ...curveOf(h4, ema(h4.map((k) => k.c), 200), "4h 200", 4 * 3_600_000),
+    ...curveOf(daily, ema(dc, 21), "21D", 86_400_000, true),
+    ...curveOf(daily, smaLine(dc, 50), "50D", 86_400_000),
+    ...curveOf(daily, smaLine(dc, 200), "200D", 86_400_000),
+  ];
+}
+/** The weekly row's averages as curves: the 20 and 21 band, and the 200 where asked. */
+export function weeklyCurves(weeks: Bar[], with200: boolean): MaCurve[] {
+  const wc = weeks.map((k) => k.c);
+  const ms = 7 * 86_400_000;
+  return [...curveOf(weeks, smaLine(wc, 20), "W 20", ms), ...curveOf(weeks, ema(wc, 21), "W 21", ms, true), ...(with200 ? curveOf(weeks, smaLine(wc, 200), "200W", ms) : [])];
 }

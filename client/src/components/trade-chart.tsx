@@ -478,6 +478,7 @@ export function Candles({
   band,
   bandMarkSize = 1,
   overBand,
+  overCurves,
   labelAll,
   rOnly,
   squeeze,
@@ -558,6 +559,8 @@ export function Candles({
   bandMarkSize?: number;
   /** Another timeframe's band laid over this chart, stepped onto its bars: `ms` is that timeframe's bar length. Bolder than the chart's own. */
   overBand?: { ms: number; points: BandPoint[]; label?: string } | null;
+  /** Averages of other timeframes as they moved, each stepped onto this chart's bars and named on the price scale. */
+  overCurves?: { label: string; ms: number; dotted?: boolean; fade?: number; points: { t: number; v: number }[] }[] | null;
   /** Name every level at the right edge, the far and faint ones too. */
   labelAll?: boolean;
   /** An open position's figures in R, no dollars: managed on R and structure. */
@@ -870,6 +873,35 @@ export function Candles({
   labelAllRef.current = labelAll;
   const overRef = useRef(overBand);
   overRef.current = overBand;
+  const curvesRef = useRef(overCurves);
+  curvesRef.current = overCurves;
+  /** The curves' lines, made as many as are asked for and kept, emptied when not wanted. */
+  const curveLines = useRef<{ chart: unknown; lines: ISeriesApi<"Line">[] }>({ chart: null, lines: [] });
+  const drawCurves = () => {
+    const a = api.current;
+    if (!a) return;
+    if (curveLines.current.chart !== a.chart) curveLines.current = { chart: a.chart, lines: [] };
+    const pool = curveLines.current.lines;
+    const want = curvesRef.current ?? [];
+    const drawn = want.length ? bars() : [];
+    const barMs = barMsOf(interval);
+    const time = (t: number) => (t / 1000) as UTCTimestamp;
+    while (pool.length < want.length)
+      pool.push(a.chart.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null, lineWidth: 1 }));
+    pool.forEach((s, i) => {
+      const c = want[i];
+      if (!c) {
+        s.setData([]);
+        s.applyOptions({ title: "", lastValueVisible: false });
+        return;
+      }
+      // Finer than the chart's bars: read at each chart bar's close; coarser: held flat across its own bar, as on its chart.
+      const v = stepOnto(drawn, barMs, c.points, c.ms);
+      const color = faded("#B2B5BE", Math.max(0.2, c.fade ?? 0.85));
+      s.applyOptions({ title: c.label, color, lineStyle: c.dotted ? LineStyle.Dotted : LineStyle.Solid, lastValueVisible: true });
+      s.setData(drawn.flatMap((k, j) => (Number.isFinite(v[j]) ? [{ time: time(k.t), value: v[j] }] : [])));
+    });
+  };
   // The owner's line styles; the band's colours are read by bandColor, so they are set before anything draws.
   const looks = useLineLooks();
   const looksRef = useRef<LineLooks>(looks);
@@ -2150,6 +2182,11 @@ export function Candles({
   useEffect(() => {
     drawOver();
   }, [overBand, epoch]);
+  useEffect(() => {
+    drawCurves();
+    // A new bar moves the curves on with it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overCurves, epoch, candles.length, interval]);
 
   useEffect(() => {
     const a = api.current;

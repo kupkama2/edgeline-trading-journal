@@ -1536,6 +1536,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     overBand={track.band}
+                    overCurves={track.curves}
                     labelAll={look.labelAll}
                     rOnly={look.rOnly}
                     squeeze={ind.squeeze}

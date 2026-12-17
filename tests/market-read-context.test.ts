@@ -77,3 +77,18 @@ describe("volatility", () => {
     expect(realizedVol(d, false)!).toBeLessThan(realizedVol(d, true)!);
   });
 });
+
+import { maCurves } from "@shared/market-read-context";
+describe("maCurves", () => {
+  it("draws the daily averages as they moved, one point per bar once each has enough bars", () => {
+    const day = 86_400_000;
+    const daily = Array.from({ length: 60 }, (_, i) => ({ t: i * day, o: 100 + i, h: 101 + i, l: 99 + i, c: 100 + i }));
+    const h4 = daily.map((k, i) => ({ ...k, t: i * 4 * 3_600_000 }));
+    const c = maCurves(h4, daily);
+    const d50 = c.find((x) => x.label === "50D")!;
+    expect(d50.points).toHaveLength(11);
+    // A curve, not a flat line: it rises with price.
+    expect(d50.points[10].v).toBeGreaterThan(d50.points[0].v);
+    expect(c.find((x) => x.label === "200D")).toBeUndefined();
+  });
+});
