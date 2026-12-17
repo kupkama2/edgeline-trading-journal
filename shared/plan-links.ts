@@ -57,7 +57,8 @@ export const linkNames = (link: PlanLink, price: number, priceHigh?: number | nu
 export interface MaRef {
   tf: "5m" | "15m" | "1h" | "4h" | "1d";
   len: number;
-  kind: "ema" | "sma";
+  /** "smma": the chart's own structure average (the "200", a smoothed 99), meant by an average named without a length. */
+  kind: "ema" | "sma" | "smma";
   /** As it is written on the chart: "H4 200 EMA". */
   label: string;
   /** Where it stands in the line. */
@@ -66,22 +67,37 @@ export interface MaRef {
 }
 const TF: Record<string, MaRef["tf"]> = { m5: "5m", "5m": "5m", m15: "15m", "15m": "15m", h1: "1h", "1h": "1h", h4: "4h", "4h": "4h", d1: "1d", "1d": "1d", daily: "1d" };
 const TF_NAME: Record<MaRef["tf"], string> = { "5m": "M5", "15m": "M15", "1h": "H1", "4h": "H4", "1d": "D1" };
-const MA = /\b(m5|5m|m15|15m|h1|1h|h4|4h|d1|1d|daily)\s+(\d{1,3})\s*(ema|sma|ma)\b/gi;
+// "H4 200 EMA", and with no length "H4 MA" / "4h MMA": the timeframe's structure average, as the chart draws it.
+const MA = /\b(m5|5m|m15|15m|h1|1h|h4|4h|d1|1d|daily)\s+(?:(\d{1,3})\s*)?(ema|smma|sma|mma|ma)s?\b/gi;
 export function maRefs(text: string): MaRef[] {
   const out: MaRef[] = [];
   for (const m of Array.from(text.matchAll(MA))) {
     const tf = TF[m[1].toLowerCase()];
+    if (!tf) continue;
+    const word = m[3].toLowerCase();
+    const at = m.index!;
+    const end = at + m[0].length;
+    if (m[2] == null) {
+      out.push({ tf, len: 99, kind: "smma", label: `${TF_NAME[tf]} 200`, at, end });
+      continue;
+    }
     const len = Number(m[2]);
-    if (!tf || !(len >= 2)) continue;
-    const kind = m[3].toLowerCase() === "ema" ? "ema" : "sma";
-    out.push({ tf, len, kind, label: `${TF_NAME[tf]} ${len} ${kind === "ema" ? "EMA" : "MA"}`, at: m.index!, end: m.index! + m[0].length });
+    if (!(len >= 2)) continue;
+    const kind = word === "ema" ? "ema" : word === "smma" ? "smma" : "sma";
+    out.push({ tf, len, kind, label: `${TF_NAME[tf]} ${len} ${kind === "ema" ? "EMA" : kind === "smma" ? "SMMA" : "MA"}`, at, end });
   }
   return out;
 }
 /** Where a moving average stands now, from closes oldest first; null with too few bars. */
-export function maNow(closes: number[], len: number, kind: "ema" | "sma"): number | null {
+export function maNow(closes: number[], len: number, kind: "ema" | "sma" | "smma"): number | null {
   if (closes.length < len) return null;
   if (kind === "sma") return closes.slice(-len).reduce((a, b) => a + b, 0) / len;
+  if (kind === "smma") {
+    // Wilder's smoothing, seeded with the first average: as the chart's structure line.
+    let v = closes.slice(0, len).reduce((a, b) => a + b, 0) / len;
+    for (let i = len; i < closes.length; i++) v = (v * (len - 1) + closes[i]) / len;
+    return v;
+  }
   const k = 2 / (len + 1);
   let e = closes.slice(0, len).reduce((a, b) => a + b, 0) / len;
   for (let i = len; i < closes.length; i++) e = closes[i] * k + e * (1 - k);

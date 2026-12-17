@@ -23,7 +23,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Layers, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
 import { useLocation, useRoute } from "wouter";
-import { CoachPanel, LevelCard } from "@/components/coach-chart";
+import { CoachPanel, LevelCard, useMaValues } from "@/components/coach-chart";
+import { linkNames, readLine as readSaid } from "@shared/plan-links";
 import { positionOf, setupFacts, setupProblems, type CheckLevel, type CheckSetup } from "@shared/setup-facts";
 import { aiMarket, clearAiSetup, showAiSetups, useAiSetups } from "@/lib/ai-setup";
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
@@ -621,6 +622,17 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines]);
+  // A line of a coach's notes under the pointer: what it names is lit on the chart, his averages at their value now, his "if this, then that" drawn.
+  const [saidText, setSaidText] = useState<string | null>(null);
+  const saidLines = useMemo(() => (saidText ? [saidText] : []), [saidText]);
+  const maValue = useMaValues(saidText ? charted : null, feed, saidLines);
+  const saidRead = saidText ? readSaid(saidText, maValue) : null;
+  const named = (l: ContextLevel) => !!saidRead && saidRead.prices.some((p) => linkNames({ text: "", ifPrice: p, cond: "above", word: "", targets: [] }, l.price, l.priceHigh));
+  const onChartLevels = useMemo(
+    () => (saidRead && saidRead.prices.length ? behind.map((l) => (named(l) ? { ...l, fade: 1 } : { ...l, fade: Math.min(l.fade, 0.15) })) : behind),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [behind, saidRead?.prices.join(",")],
+  );
   // A level's source for its hover card: the coach by his short name; the indicators name themselves.
   const coachNameOf = (src: string) => coach.all.find((c) => c.id === src)?.name ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert" } as Record<string, string>)[src] ?? src;
   const book = useTerminalBook(account);
@@ -1470,7 +1482,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     height={mainH}
                     entryActions={entryActions}
                     drawingsKey={symbol}
-                    context={behind}
+                    context={onChartLevels}
+                    ifThen={saidRead?.link ? [{ ...saidRead.link, focus: true }] : undefined}
+                    ifThenMarks={saidRead?.marks}
                     sourceName={coachNameOf}
                     contextMarks={allMarks}
                     days={coach.days}
@@ -1537,7 +1551,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           )}
           {coach.said.length > 0 && (
             <BottomDock id="terminal-news" label="News" icon={<Newspaper className="h-4 w-4" />} open={newsOpen} onOpen={setNewsOpen} at={!hlSymbol ? "left-3" : tradesOpen ? "left-[464px]" : "left-[132px]"} atPhone={hlSymbol ? "max-sm:left-[132px]" : ""}>
-              <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating />
+              <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating onHoverText={setSaidText} />
             </BottomDock>
           )}
           {/* In full screen too: the chart fills the screen, the positions and orders are a scroll below it. */}
