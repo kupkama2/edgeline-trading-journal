@@ -12,6 +12,7 @@ import type { SymbolRules, TerminalPlan, TerminalRef } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 import { HL_TRADFI } from "@shared/call-sheet";
 import { rewardToRisk } from "@shared/missed";
+import type { EntryContext } from "@shared/entry-context";
 
 export interface TerminalAccount {
   name: string;
@@ -172,7 +173,7 @@ export interface SendResult {
 
 export function useSendPlan() {
   return useMutation({
-    mutationFn: async (v: { account: string; plan: TerminalPlan; gate?: GateRecord }) =>
+    mutationFn: async (v: { account: string; plan: TerminalPlan; gate?: GateRecord; context?: EntryContext | null }) =>
       (await apiRequest("POST", "/api/terminal/send", v)).json() as Promise<SendResult>,
     onSuccess: afterWrite,
   });

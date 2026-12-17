@@ -90,7 +90,8 @@ import { parseLooseNumber } from "@shared/loose-number";
 import { useCoachLevels } from "@/lib/coach-levels";
 import { tradeEvents } from "@shared/chart-events";
 import { useLiveLiquidations, usePositioning, useTerminalFlow } from "@/lib/terminal-flow";
-import { dailyAtrLevels, dailyLevels, h4Structure, type VwapFrom } from "@shared/indicators";
+import { dailyAtrLevels, dailyLevels, h4Structure, sessionVwap, structureMAs, VWAP_MAX_BAR, type VwapFrom } from "@shared/indicators";
+import { buildEntryContext, levelsFromChart, type ChartNow } from "@shared/entry-context";
 import { MarketRead, MarketScan, readLine, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
@@ -804,6 +805,25 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
 
   // On a Hyperliquid market the lines and their drags belong to its own desk (components/hl-desk.tsx).
   const hlDesk = useRef<HlDeskHandle>(null);
+  /*
+   * What the chart has drawn, read at the moment an order goes out (not on every tick): the levels its entry may
+   * sit on, kept with the trade (shared/entry-context.ts).
+   */
+  const chartNowRef = useRef<() => ChartNow>(() => ({ tf: null, levels: [], fibs: [] }));
+  chartNowRef.current = () => {
+    const vw = ind.vwap && candles.length && (tfMs(interval) ?? Infinity) <= VWAP_MAX_BAR[look.vwapFrom] ? sessionVwap(candles, look.vwapFrom) : [];
+    const ma = ind.ma && candles.length ? structureMAs(candles, null)[candles.length - 1] : null;
+    const h4 = structure?.h4?.length ? structure.h4[structure.h4.length - 1].v : null;
+    const { levels, fibs } = levelsFromChart({
+      context: behind,
+      sourceName: coachNameOf,
+      drawings: snapRef.current?.().drawings ?? [],
+      vwap: vw.length ? { value: vw[vw.length - 1], from: look.vwapFrom } : null,
+      mas: [...(ma ? [{ name: "MA100", value: ma.ma100 }, { name: "MA200", value: ma.ma200 }, { name: "MA300", value: ma.ma300 }] : []), ...(h4 != null ? [{ name: "4h MA200", value: h4 }] : [])],
+    });
+    return { tf: interval, levels, fibs };
+  };
+  const chartNow = useCallback(() => chartNowRef.current(), []);
   const [hlLines, setHlLines] = useState<Level[]>([]);
   const [planBox, setPlanBox] = useState<PlanBox | null>(null);
   const [keptBoxes, setKeptBoxes] = useState<PlanBox[]>([]);
@@ -960,7 +980,9 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   async function doSend() {
     if (!plan) return;
     try {
-      const r = await send.mutateAsync({ account, plan, gate: gatePassFor(gateKey) ?? undefined });
+      const now = chartNowRef.current();
+      const context = buildEntryContext({ market: symbol, tf: now.tf, side: plan.side, entry: plan.entryPrice, stop: plan.stop, target: plan.targets[0] ?? null, levels: now.levels, fibs: now.fibs, tick: rule?.tickSize ?? null });
+      const r = await send.mutateAsync({ account, plan, gate: gatePassFor(gateKey) ?? undefined, context });
       setConfirm(false);
       setTyped("");
       if (r.refused.length) {
@@ -1541,7 +1563,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           {hlSymbol && (
             <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
               <div className="grid min-w-0" data-testid="terminal-hl-below">
-                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
+                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
                       if (n > 0) setTradesOpen(true);
                     }} />
                 <TerminalRules coin={hlSymbol} />

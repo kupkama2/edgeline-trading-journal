@@ -465,6 +465,12 @@ export const trades = pgTable("trades", {
   /** The legs of one pair trade (a long against a short, or a basket of them) share this. Each leg stays its own trade; lists show the pair as one. */
   pairId: text("pair_id"),
   /**
+   * What the order was placed on, as the Terminal's ticket saw it when it went out: the level the entry sits on
+   * (a fib ratio, a coach's level, a daily level, the VWAP), the chart's timeframe, the stop and target as set.
+   * JSON EntryContext (shared/entry-context.ts). Written once; no venue sync touches it.
+   */
+  entryContext: text("entry_context"),
+  /**
    * The orders behind a trade the terminal sent — JSON, see
    * shared/terminal.ts. Only the terminal writes it, and only trades that
    * carry it are read back from the venue by it.

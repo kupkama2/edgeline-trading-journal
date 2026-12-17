@@ -230,6 +230,7 @@ ALTER TABLE trades ADD COLUMN IF NOT EXISTS pair_id TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS terminal TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS paper BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS gate TEXT;
+ALTER TABLE trades ADD COLUMN IF NOT EXISTS entry_context TEXT;
 -- Bars already read, kept across restarts (server/candles.ts). Keyed by
 -- venue, pair, timeframe and window; a window that ended in the past is
 -- the same bars forever, and 'until' says how long the row may be served.

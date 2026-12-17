@@ -45,6 +45,7 @@ import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, t
 import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
 import { FIB_BANDS, sameBand } from "@/lib/terminal-rules";
 import type { ContextLevel } from "@shared/terminal-levels";
+import { entryContextLines, parseEntryContext } from "@shared/entry-context";
 import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
 import { compression } from "@shared/haven";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
@@ -258,6 +259,8 @@ export function TradeChart({
       open: on ? { size: Number(positionLedger(trade).openQty.toPrecision(8)), booked: bookedSoFar(trade)?.booked ?? null, initialStop: trade.initialStop ?? null, taken: takenParts(trade).map((p) => ({ price: p.price, time: Date.parse(p.time), pct: p.pct, pnl: p.pnl })), partials: [] } : null,
     };
   }, [bare, trade, stop0]);
+  // The level the order was placed on, from the Terminal's ticket: a line behind the candles that names itself on hover.
+  const placedOn = useMemo(() => entryContextLines(parseEntryContext(trade.entryContext)), [trade.entryContext]);
   const shownLevels = useMemo(() => (box ? levels.map((l) => (!l.faint && (l.color === "entry" || l.color === "stop" || l.color === "target") ? { ...l, hidden: true } : l)) : levels), [box, levels]);
 
   if (isLoading) {
@@ -434,6 +437,7 @@ export function TradeChart({
           endAt={trade.exitTime ? new Date(trade.exitTime).getTime() : null}
           drawingsKey={bare ? undefined : data.pair ?? trade.symbol}
           drawingsBar={false}
+          context={placedOn.length ? placedOn : undefined}
           visibleUntil={replaying ? replay.untilMs : null}
           events={replaying ? replay.shown : undefined}
         />

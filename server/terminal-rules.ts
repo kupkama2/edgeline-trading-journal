@@ -59,6 +59,7 @@ import { fetchAllMids, readHlCandles } from "./hyperliquid";
 import { tellOwner, telegramOn } from "./telegram";
 import { hlMarket } from "./hl-trade";
 import { cancelForRule, cancelOidFor, orderStateFor, repriceForRule, sendPlanFor } from "./terminal-hl";
+import { cleanEntryContext } from "@shared/entry-context";
 import { said as saidIn } from "./words";
 
 const said = (err: unknown) => saidIn(err, 400);
@@ -541,6 +542,8 @@ const pegIn = z.object({
   /** Pulled after this many hours unfilled. */
   hours: z.number().positive().max(24 * 30).nullable().optional(),
   leverage: z.number().min(1).max(100).optional(),
+  /** What the ticket knew when it went out (shared/entry-context.ts), kept on the trade. */
+  context: z.unknown().optional(),
 });
 const createIn = z.discriminatedUnion("kind", [fibIn, alertIn, whenIn, pegIn]).and(z.object({ confirm: z.literal(true) }));
 
@@ -634,7 +637,7 @@ export async function createRule(userId: number, body: unknown): Promise<Rule> {
   }
   const d = pegDecision({ long: c.long, want, cur: { entry: 0, stop: 0, target: null }, mid, movedAt: null, now, szDecimals: m.szDecimals });
   if (!d.move) throw httpError(400, d.why === "level is through price" ? `The ${c.long ? "long" : "short"}'s level is on the other side of price: a limit there would fill at once.` : `Not placed: ${d.why}.`);
-  const sent = await sendPlanFor(userId, { account: c.account, coin: m.coin, long: c.long, entry: d.to.entry, stop: d.to.stop, target: d.to.target, risk: c.risk, leverage: c.leverage });
+  const sent = await sendPlanFor(userId, { account: c.account, coin: m.coin, long: c.long, entry: d.to.entry, stop: d.to.stop, target: d.to.target, risk: c.risk, leverage: c.leverage }, cleanEntryContext(c.context));
   const state: PeggedState & { oid: number } = { tradeId: sent.tradeId, oid: sent.oid, entry: sent.entry, stop: sent.stop, target: sent.target, size: sent.size, movedAt: now, held: null };
   return insertRule(userId, { kind: "pegged_order", coin: m.coin, tradeId: sent.tradeId, params, state });
 }

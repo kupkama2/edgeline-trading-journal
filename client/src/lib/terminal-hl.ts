@@ -1,4 +1,5 @@
 /** The Terminal on Hyperliquid: what the page asks the server (server/terminal-hl.ts). */
+import type { EntryContext } from "@shared/entry-context";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { toast } from "@/hooks/use-toast";
@@ -96,7 +97,7 @@ export function useHlPreview(plan: HlPlanIn | null) {
 }
 export const useHlKey = () => useMutation({ mutationFn: (v: { account: string; key: string | null }) => post("key", v), onSuccess: after });
 /** Every one of these is sent only from the page's confirm click, which is what `confirm: true` says. */
-export const useHlSend = () => useMutation({ mutationFn: (v: HlPlanIn) => post("send", { ...v, confirm: true }), onSuccess: after });
+export const useHlSend = () => useMutation({ mutationFn: (v: HlPlanIn & { context?: EntryContext | null }) => post("send", { ...v, confirm: true }), onSuccess: after });
 export const useHlAct = () =>
   useMutation({
     mutationFn: (
