@@ -18,7 +18,7 @@ import { ChevronDown, ChevronUp, Pin } from "lucide-react";
 import { fetchTerminalPage, notificationsAllowed, useTerminalCandles, type Candle, type Feed } from "@/lib/terminal";
 import { scopedKey } from "@/lib/scoped-storage";
 import { tfMs } from "@/lib/timeframes";
-import { advice, higherOf, maContext, realizedVol, volState } from "@shared/market-read-context";
+import { advice, higherOf, maContext, maCurves, realizedVol, volState, weeklyCurves, type MaCurve } from "@shared/market-read-context";
 import { dailyAtrLevels, structureMAs, trendBand, type BandPoint } from "@shared/indicators";
 import { horizons, readArrow, readTimeframe, weeklyBars, type TfRead } from "@shared/market-read";
 import type { ContextLevel } from "@shared/terminal-levels";
@@ -108,6 +108,8 @@ const pct = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
 /** What is drawn on the chart for the tile or row under the mouse, or the pinned one. */
 export interface ReadOverlay {
   lines: ContextLevel[];
+  /** Averages drawn as they moved, each on its own timeframe's bars: not a flat line at today's value. */
+  curves?: (MaCurve & { fade?: number })[];
   /** That timeframe's band, with its bar length in ms and its name for the price scale. */
   band: { ms: number; points: BandPoint[]; label: string } | null;
 }
@@ -117,20 +119,29 @@ const line = (price: number | null, title: string, color: string, dotted = false
   price == null ? [] : [{ price, priceHigh: null, title, color, fade: 1, dashed: false, dotted, zone: false, box: false, src: "read" }];
 
 /**
- * What a timeframe's reading rests on, as lines: its last swing high and low, and where its structure MAs (100,
- * "200", 300) are now. Named with the timeframe unless it is the chart's own (`pre` empty).
+ * What a timeframe's reading rests on, as lines: its last swing high and low. Named with the timeframe unless it
+ * is the chart's own (`pre` empty). Its structure MAs are curves (`trackCurves`).
  */
-export function trackLines(tf: string, r: TfRead, bars?: readonly { t: number; o: number; h: number; l: number; c: number }[] | null, own = false): ContextLevel[] {
+export function trackLines(tf: string, r: TfRead, _bars?: readonly { t: number; o: number; h: number; l: number; c: number }[] | null, own = false): ContextLevel[] {
   const pre = own ? "" : `${tf} `;
-  const out = [...line(r.track.swingHigh, `${pre}swing high`, QUIET), ...line(r.track.swingLow, `${pre}swing low`, QUIET)];
-  if (bars?.length) {
-    const last = structureMAs(bars as any, null).at(-1);
-    if (last) {
-      const fin = (v: number) => (Number.isFinite(v) ? v : null);
-      out.push(...line(fin(last.ma100), `${pre}MA100`, "#B2B5BE"), ...line(fin(last.ma200), `${pre}MA200`, "#B2B5BE", true), ...line(fin(last.ma300), `${pre}MA300`, "#B2B5BE"));
-    }
-  }
-  return out;
+  return [...line(r.track.swingHigh, `${pre}swing high`, QUIET), ...line(r.track.swingLow, `${pre}swing low`, QUIET)];
+}
+/** A timeframe's structure MAs (100, "200", 300) as they moved over its bars. */
+export function trackCurves(tf: string, bars: readonly { t: number; o: number; h: number; l: number; c: number }[] | null | undefined, own = false): MaCurve[] {
+  if (!bars?.length || !(tf in TF_MS)) return [];
+  const pre = own ? "" : `${tf} `;
+  const pts = structureMAs(bars as any, null);
+  const ms = TF_MS[tf];
+  return (
+    [
+      ["ma100", "MA100", false],
+      ["ma200", "MA200", true],
+      ["ma300", "MA300", false],
+    ] as const
+  ).flatMap(([k, name, dotted]) => {
+    const points = pts.map((p) => ({ t: p.t, v: p[k] })).filter((p) => Number.isFinite(p.v));
+    return points.length ? [{ label: `${pre}${name}`, ms, dotted, points }] : [];
+  });
 }
 
 /** A score's last hundred bars as a small line: where the number has come from. */
@@ -365,10 +376,11 @@ export function MarketRead({
     const barsOf = (tf: string) => (tf === "5m" ? m5 : tf === "15m" ? m15 : tf === "1h" ? h1 : tf === "4h" ? h4 : tf === "1D" ? d1 : weeks);
     const ownTf = (tf: string) => TILES.some(([n, iv]) => n === tf && iv === interval);
     const forWhat = (what: string): ReadOverlay => {
-      if (what === "mas") return ma ? { band: null, lines: withAtr([...line(ma.at.h4200, "4h 200", "#B2B5BE"), ...line(ma.at.d21, "21D", "#B2B5BE", true), ...line(ma.at.d50, "50D", "#B2B5BE"), ...line(ma.at.d200, "200D", "#B2B5BE")]) } : NO_OVERLAY;
+      // The averages as they moved, not where they are today only.
+      if (what === "mas") return ma && h4 && d1 ? { band: null, lines: [], curves: maCurves(h4 as any, [...(older ?? []), ...d1] as any) } : NO_OVERLAY;
       if (what === "weekly")
         return ma
-          ? { band: null, lines: withAtr([...line(ma.at.w20, "W 20", "#B2B5BE"), ...line(ma.at.w21, "W 21", "#B2B5BE", true), ...(crypto ? line(ma.at.w200, "200W", "#B2B5BE") : []), ...line(ma.at.weekOpen, "wO", "#868993", true), ...line(ma.at.monthOpen, "mO", "#868993", true)]) }
+          ? { band: null, lines: withAtr([...line(ma.at.weekOpen, "wO", "#868993", true), ...line(ma.at.monthOpen, "mO", "#868993", true)]), curves: weeklyCurves(weeklyBars([...(older ?? []), ...(d1 ?? [])] as any) as any, crypto) }
           : NO_OVERLAY;
       if (what === "atr") return atr ? { band: null, lines: [...line(atr.hi, "ATR hi", atr.reachedHi ? "#B39DDB" : "#7F8FA6", true), ...line(atr.lo, "ATR lo", atr.reachedLo ? "#B39DDB" : "#7F8FA6", true)] } : NO_OVERLAY;
       // Scalp, Intraday and Swing are two timeframes each: the higher one's band (it carries 60%), and both ones' swings and structure MAs.
@@ -376,7 +388,7 @@ export function MarketRead({
       if (pair) {
         const hi = forWhat(pair[1]);
         const lo = forWhat(pair[0]);
-        return { band: hi.band, lines: [...lo.lines, ...hi.lines] };
+        return { band: hi.band, lines: [...lo.lines, ...hi.lines], curves: [...(lo.curves ?? []), ...(hi.curves ?? [])] };
       }
       const tf = what;
       if (!(tf in TF_MS)) return NO_OVERLAY;
@@ -384,23 +396,19 @@ export function MarketRead({
       const read = named[tf];
       // The chart's own timeframe already has its band drawn: only the lines, unnamed.
       const own = ownTf(tf);
-      return { band: bars?.length && !own ? { ms: TF_MS[tf], points: trendBand(bars), label: tf } : null, lines: read ? trackLines(tf, read, bars, own) : [] };
+      return { band: bars?.length && !own ? { ms: TF_MS[tf], points: trendBand(bars), label: tf } : null, lines: read ? trackLines(tf, read, bars, own) : [], curves: trackCurves(tf, bars, own) };
     };
     const lines: ContextLevel[] = [];
+    const curves: NonNullable<ReadOverlay["curves"]> = [];
     let band: ReadOverlay["band"] = null;
     // Every timeframe above the chart's: its MAs, the far ones faint.
     if (htf) {
       const chartMs = tfMs(interval) ?? 0;
       for (const [tf] of TILES) {
         if (TF_MS[tf] <= chartMs) continue;
-        const bars = barsOf(tf);
-        const last = bars?.length ? structureMAs(bars as any, null).at(-1) : null;
-        if (!last) continue;
-        for (const [k, name] of [["ma100", "MA100"], ["ma200", "MA200"], ["ma300", "MA300"]] as const) {
-          const v = last[k];
-          if (!Number.isFinite(v)) continue;
-          const d = Math.abs(away(v) ?? 0);
-          lines.push({ ...line(v, `${tf} ${name}`, "#B2B5BE", k === "ma200")[0], fade: Math.max(0.2, 1 - d / 4) });
+        for (const c of trackCurves(tf, barsOf(tf))) {
+          const d = Math.abs(away(c.points[c.points.length - 1].v) ?? 0);
+          curves.push({ ...c, fade: Math.max(0.2, 1 - d / 4) });
         }
       }
     }
@@ -408,11 +416,12 @@ export function MarketRead({
     for (const what of [...pinned, ...(hover && !pinned.includes(hover) ? [hover] : [])]) {
       const o = forWhat(what);
       lines.push(...o.lines);
+      curves.push(...(o.curves ?? []));
       if (o.band && (what === hover || !band)) band = o.band;
     }
-    return lines.length || band ? { lines, band } : NO_OVERLAY;
+    return lines.length || band || curves.length ? { lines, band, curves } : NO_OVERLAY;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hover, pinned, htf, m5, m15, h1, h4, d1, weeks, ma, crypto, interval]);
+  }, [hover, pinned, htf, m5, m15, h1, h4, d1, weeks, ma, crypto, interval, older]);
   useEffect(() => onTrack(overlay), [overlay]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onTrack(NO_OVERLAY), []); // eslint-disable-line react-hooks/exhaustive-deps
 
