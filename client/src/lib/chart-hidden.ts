@@ -15,8 +15,8 @@ type Store = Record<string, HiddenItem[]>;
 
 /** The day strip's id in the hidden list. */
 export const DAYS_ID = "days";
-/** Lines worked out again every day keep their id as the price moves; a coach's level is that price. */
-const MOVING = ["atr", "daily", "alert"];
+/** Lines worked out again every day (or a watched setup that moves with its leg) keep their id as the price moves; a coach's level is that price. */
+const MOVING = ["atr", "daily", "alert", "watch"];
 
 /** A level's id in the hidden list. */
 export function levelId(l: { src: string; title: string; price: number; about?: { label?: string } | null }): string {

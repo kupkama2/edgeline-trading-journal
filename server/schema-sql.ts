@@ -224,6 +224,20 @@ CREATE TABLE IF NOT EXISTS terminal_rules (
   ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS terminal_rules_live ON terminal_rules (status) WHERE status = 'live';
+-- The setup watchlist (shared/setup-watch.ts): a limit not placed, watched, and what it would have paid.
+CREATE TABLE IF NOT EXISTS setup_watches (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  coin TEXT NOT NULL,
+  params TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'live',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  ended_at TEXT
+);
+ALTER TABLE setup_watches ADD COLUMN IF NOT EXISTS ended_at TEXT;
+CREATE INDEX IF NOT EXISTS setup_watches_user ON setup_watches (user_id, status);
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS paused_at TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS set_id TEXT;
 ALTER TABLE trades ADD COLUMN IF NOT EXISTS pair_id TEXT;

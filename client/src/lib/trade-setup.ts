@@ -11,7 +11,7 @@ export interface TradeSetup {
   stop: number;
   target: number | null;
   /** Where it came from: his own drawing (already a box on the chart) or anything else (drawn as a box by the ticket). */
-  from: "drawn" | "ai" | "chat";
+  from: "drawn" | "ai" | "chat" | "watch";
   /** Risk in dollars per venue, when it was named (the chat filling the ticket at his word). */
   risk?: { hl?: number; ownit?: number };
   /** Open the ticket armed: the Send button already asks for the one confirm click. Nothing is sent without it. */

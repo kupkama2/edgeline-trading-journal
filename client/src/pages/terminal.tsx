@@ -50,6 +50,9 @@ import { HlDesk, type HlDeskHandle, type PlanBox } from "@/components/hl-desk";
 import { SETUP_EVENT, setUpTrade, takeSetup, type TradeSetup } from "@/lib/trade-setup";
 import { usePriceAlertsOnChart } from "@/components/price-alerts";
 import { TerminalRules } from "@/components/terminal-rules";
+import { SetupWatches, setUpWatch } from "@/components/setup-watches";
+import { useWatches, type WatchView } from "@/lib/setup-watch";
+import { levelId, useChartHidden } from "@/lib/chart-hidden";
 import { OtherMarkets } from "@/components/all-open";
 import { BottomDock, useDockOpen } from "@/components/bottom-dock";
 import { levelInstruments } from "@shared/terminal-levels";
@@ -608,6 +611,24 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // Price alerts of this market: lines on the chart, and the price last picked there for a new one.
   const [alertLines, setAlertLines] = useState<ContextLevel[]>([]);
   const chartAlerts = usePriceAlertsOnChart(hlSymbol, last, setAlertLines);
+  // Setups watched on this market, waiting for their touch: a dashed line at the limit, named on hover (a click on its
+  // card fills the ticket), and a box beside the candles as a planned position's. The eye hides both.
+  const watchesQ = useWatches();
+  const hiddenHere = useChartHidden(symbol);
+  const watchHere = useMemo(
+    () => (hlSymbol ? (watchesQ.data?.watches ?? []).filter((w) => w.coin === hlSymbol && w.status === "live" && w.state.phase === "waiting" && w.state.entry != null && w.state.stop != null) : []),
+    [watchesQ.data, hlSymbol],
+  );
+  const watchLine = (w: WatchView): ContextLevel => ({ price: w.state.entry!, priceHigh: null, title: w.name, color: "#B2B5BE", fade: 1, dashed: true, dotted: false, zone: false, box: false, src: "watch", about: { label: w.name, note: w.note, idea: "", date: "", at: null, instrument: w.coin } });
+  const watchLines = useMemo(() => watchHere.map(watchLine), [watchHere]); // eslint-disable-line react-hooks/exhaustive-deps
+  const watchBoxes = useMemo<PlanBox[]>(
+    () => watchHere.filter((w) => !hiddenHere.has(levelId(watchLine(w)))).map((w) => ({ side: w.params.long ? "long" : "short", entry: w.state.entry!, stop: w.state.stop!, target: w.state.target })),
+    [watchHere, hiddenHere.list], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const pickWatch = (l: ContextLevel) => {
+    const w = watchHere.find((x) => x.name === l.title && x.state.entry === l.price) ?? watchHere.find((x) => x.name === l.title);
+    if (w) setUpWatch(w);
+  };
   const behind = useMemo<ContextLevel[]>(() => {
     const out = [...coach.levels];
     // The indicators' levels are drawn as a coach's are: from the bar they came to be in, a dot where price first
@@ -620,9 +641,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     for (const l of daily) out.push({ price: l.price, priceHigh: null, title: l.name, color: l.kind === "open" || l.name === "pdPOC" ? "#B2B5BE" : "#868993", fade: 1, dashed: l.kind === "open", dotted: false, zone: false, box: false, src: "daily", from: l.from });
     out.push(...track.lines);
     out.push(...alertLines);
+    out.push(...watchLines);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines]);
+  }, [coach.levels, atrSig, dailySig, daySig, track.lines, alertLines, watchLines]);
   // A line of a coach's notes under the pointer: what it names is lit on the chart, his averages at their value now, his "if this, then that" drawn.
   const [saidText, setSaidText] = useState<string | null>(null);
   const saidLines = useMemo(() => (saidText ? [saidText] : []), [saidText]);
@@ -635,7 +657,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     [behind, saidRead?.prices.join(",")],
   );
   // A level's source for its hover card: the coach by his short name; the indicators name themselves.
-  const coachNameOf = (src: string) => coach.all.find((c) => c.id === src)?.name ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert" } as Record<string, string>)[src] ?? src;
+  const coachNameOf = (src: string) => coach.all.find((c) => c.id === src)?.name ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert", watch: "Watching" } as Record<string, string>)[src] ?? src;
   const book = useTerminalBook(account);
   const ticker = useTicker(account, rule ? symbol : null);
 
@@ -1510,7 +1532,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     sourceName={coachNameOf}
                     contextMarks={allMarks}
                     days={coach.days}
-                    onContextPick={(l, at) => l.src !== "atr" && l.src !== "alert" && setPicked(l, at)}
+                    onContextPick={(l, at) => (l.src === "watch" ? pickWatch(l) : l.src !== "atr" && l.src !== "alert" && setPicked(l, at))}
                     band={ind.band}
                     bandMarkSize={look.markSize}
                     overBand={track.band}
@@ -1522,7 +1544,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     profile={ind.vp}
                     aiSetup={ai.show && !planBox ? aiHere : null}
                     planBox={hlSymbol ? planBox : null}
-                    keptBoxes={hlSymbol ? keptBoxes : undefined}
+                    keptBoxes={hlSymbol ? (watchBoxes.length ? [...keptBoxes, ...watchBoxes] : keptBoxes) : undefined}
                     onSetUp={charted ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
                     coachDrawings={coach.drawings}
                     vwap={ind.vwap}
@@ -1567,6 +1589,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                       if (n > 0) setTradesOpen(true);
                     }} />
                 <TerminalRules coin={hlSymbol} />
+                <SetupWatches coin={hlSymbol} bars={candles} />
               </div>
               <OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />
             </BottomDock>

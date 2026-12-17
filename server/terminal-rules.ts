@@ -485,7 +485,15 @@ async function checkPeg(r: Rule, fibs: Map<number, FibState>, mid: number | null
 }
 
 export function startRuleWatch(everyMs = 15_000): void {
-  setInterval(() => void checkRules(), everyMs).unref();
+  // The setup watchlist (server/setup-watch.ts) rides the same clock, after the rules: no second timer.
+  setInterval(
+    () =>
+      void checkRules()
+        .then(() => import("./setup-watch"))
+        .then((m) => m.checkWatches())
+        .catch((err) => console.error("[watch]", said(err))),
+    everyMs,
+  ).unref();
 }
 
 /* ------------------------------------ the routes ------------------------------------ */
