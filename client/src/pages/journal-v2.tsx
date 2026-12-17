@@ -47,6 +47,7 @@ import { splitOpen, type ManagedWhy } from "@shared/managed";
 // Opened, not landed on: these arrive when asked for (lib/lazy-parts.tsx).
 import { FillDialog, ImportTradesDialog, PartFallback, TradeBody, TradeEditor } from "@/lib/lazy-parts";
 import { PendingTradeRow } from "@/components/trade-rows";
+import { PairRow, journalLines } from "@/components/pair-line";
 import { OwedCard } from "@/components/owed-card";
 import { HealthCard } from "@/components/health-card";
 import { useSideBySide } from "@/hooks/use-mobile";
@@ -454,10 +455,20 @@ export default function JournalV2() {
    * as the next item in the list — the same gesture the log card makes when it
    * opens.
    */
-  const openRow = (t: TradeWithTags, why: ManagedWhy | null = null) => (
+  /** A pair's legs as one line, opened on its lead leg; the trade underneath it carries the pair. */
+  const pairRow = (x: Extract<ReturnType<typeof journalLines>[number], { kind: "pair" }>) => (
+    <div key={`pair-${x.id}`} data-trade-open={openId === x.id ? x.id : undefined}>
+      <PairRow line={x} expanded={openId === x.id} onSelect={() => toggleTrade(x.lead)} />
+      {panel(x.lead)}
+    </div>
+  );
+  const openRows = (list: TradeWithTags[], why: (t: TradeWithTags) => ManagedWhy | null = () => null) =>
+    journalLines(list, marks).map((x) => (x.kind === "pair" ? pairRow(x) : openRow(x.t, why(x.t), x.share)));
+  const openRow = (t: TradeWithTags, why: ManagedWhy | null = null, share = 1) => (
     <div key={t.id} data-trade-open={openId === t.id ? t.id : undefined}>
       <OpenTradeRowV2
         t={t}
+        share={share}
         mark={marks?.[t.id] ?? null}
         managed={why}
         expanded={openId === t.id}
@@ -648,7 +659,7 @@ export default function JournalV2() {
             <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>
           ) : (
             <div className="space-y-1.5">
-              {toManage.map((t) => openRow(t))}
+              {openRows(toManage)}
               {toManage.length === 0 && (
                 <p className="px-3 py-1.5 text-xs text-muted-foreground" data-testid="text-nothing-to-manage">
                   Nothing left to manage — every open trade is majority out or risk off.
@@ -667,7 +678,7 @@ export default function JournalV2() {
                 </span>
               </div>
               <div className="space-y-1.5 opacity-80 transition-opacity hover:opacity-100">
-                {managed.map(({ t, why }) => openRow(t, why))}
+                {openRows(managed.map((m) => m.t), (t) => managed.find((m) => m.t.id === t.id)?.why ?? null)}
               </div>
             </div>
           )}
@@ -761,10 +772,14 @@ export default function JournalV2() {
                       </span>
                     </div>
                     <div className="mt-1 space-y-0.5">
-                      {g.trades.map((t) => (
+                      {journalLines(g.trades, marks).map((x) => {
+                        if (x.kind === "pair") return pairRow(x);
+                        const t = x.t;
+                        return (
                         <div key={t.id} data-trade-open={openId === t.id ? t.id : undefined}>
                           <ClosedTradeRowV2
                             t={t}
+                            share={x.share}
                             expanded={openId === t.id}
                             onSelect={() => toggleTrade(t)}
                             onEdit={() => {
@@ -774,7 +789,8 @@ export default function JournalV2() {
                           />
                           {panel(t)}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ))}

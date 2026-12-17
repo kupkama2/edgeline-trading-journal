@@ -81,14 +81,18 @@ export function ClosedTradeRowV2({
   expanded = false,
   onSelect,
   onEdit,
+  share = 1,
 }: {
   t: TradeWithTags;
   /** The trade is open underneath this row, so the row is its header. */
   expanded?: boolean;
   onSelect: () => void;
   onEdit: () => void;
+  /** The part of the trade this row is: a pair leg's surplus beyond the pair carries that share of its money. */
+  share?: number;
 }) {
   const m = computeMetrics(t);
+  const part = (v: number | null | undefined) => (v == null ? v : v * share);
   const update = useUpdateTrade();
   const { data: all = [] } = useTrades();
   const { toast } = useToast();
@@ -329,7 +333,7 @@ export function ClosedTradeRowV2({
         title={m.fees > 0 ? `net of ${fmtFees(m.fees)} fees` : undefined}
         data-testid={`row-v2-pnl-${t.id}`}
       >
-        {fmtMoney(m.actualPnL)}
+        {fmtMoney(part(m.actualPnL))}
       </span>
     </div>
   );
@@ -374,8 +378,11 @@ export function OpenTradeRowV2({
   onAdd,
   onTake,
   managed = null,
+  share = 1,
 }: {
   t: TradeWithTags;
+  /** The part of the trade this row is: a pair leg's surplus beyond the pair carries that share of its money. */
+  share?: number;
   mark?: Mark | null;
   /** Why it sits with the managed trades, when it does. */
   managed?: ManagedWhy | null;
@@ -412,6 +419,7 @@ export function OpenTradeRowV2({
   const moved = stopWasMoved(t);
   // Taken off already: what that banked, and how much of the position is still on.
   const booked = bookedSoFar(t);
+  const part = (v: number | null | undefined) => (v == null ? v : v * share);
 
   return (
     <div
@@ -479,7 +487,7 @@ export function OpenTradeRowV2({
           title={`${booked.partials} ${booked.partials === 1 ? "take" : "takes"} so far banked ${fmtMoney(booked.booked)}; ${Math.round(booked.leftPct)}% of the position is still on.`}
           data-testid={`row-v2-booked-${t.id}`}
         >
-          booked {fmtMoney(booked.booked)}
+          booked {fmtMoney(part(booked.booked))}
           <span className="text-muted-foreground"> · {Math.round(booked.leftPct)}% left</span>
         </span>
       )}
@@ -609,7 +617,7 @@ export function OpenTradeRowV2({
            money cells too. */
         data-testid={`v2-open-pnl-${t.id}`}
       >
-        {fmtMoney(standing?.pnl)}
+        {fmtMoney(part(standing?.pnl))}
       </span>
     </div>
   );

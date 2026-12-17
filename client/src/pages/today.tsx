@@ -20,6 +20,9 @@ import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type
 import { planTickers } from "@shared/plan-tickers";
 import { waitingSets } from "@shared/trade-sets";
 import { TodayEditBar } from "@/components/today-edit";
+import { PairLegs, PairLine } from "@/components/pair-line";
+import { foldPairs, pairLead, pairResult, type PairResult } from "@shared/pair-pnl";
+import { initialRiskOnTrade } from "@shared/exposure";
 import { parsePlanRead, type PlanItem, type PlanRead } from "@shared/plan-read";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { PlanFocus } from "@/components/plan-chart";
@@ -356,7 +359,31 @@ export default function TodayPage() {
     [trades, marks],
   );
   const waitingIds = useMemo(() => waitingRows.map((x) => x.lead.id), [waitingRows]);
-  const rows = useMemo(() => (b ? [...b.open.map((t) => t.id), ...waitingIds, ...b.lastClosed.map((t) => t.id)] : []), [b, waitingIds]);
+  /*
+   * A pair's legs are one line, with the pair's unrealised P&L summed, under the id of the leg it opens. What the
+   * bigger leg holds beyond the pair is a line of its own, with its share of that leg's P&L.
+   */
+  const openLines = useMemo(() => {
+    if (!b) return [];
+    const byId = new Map((trades ?? []).map((t) => [t.id, t]));
+    type Line = { kind: "trade"; id: number; line: OpenLine } | { kind: "pair"; id: number; legs: OpenLine[]; res: PairResult };
+    return foldPairs(b.open).flatMap((f): Line[] => {
+      if (f.kind === "trade") return [{ kind: "trade", id: f.t.id, line: f.t }];
+      const legs = f.legs.map((l) => ({ ...l, size: byId.get(l.id)?.size ?? null, entryPrice: byId.get(l.id)?.entryPrice ?? null }));
+      const res = pairResult(legs, (l) => l.openUsd, (l) => {
+        const t = byId.get(l.id);
+        return t ? initialRiskOnTrade(t) : null;
+      });
+      const out: Line[] = [{ kind: "pair", id: pairLead(legs, res.own?.id).id, legs: f.legs, res }];
+      const own = res.own && f.legs.find((l) => l.id === res.own!.id);
+      if (own && res.own) {
+        const k = res.own.share;
+        out.push({ kind: "trade", id: own.id, line: { ...own, openUsd: own.openUsd == null ? null : own.openUsd * k, bookedUsd: own.bookedUsd == null ? null : own.bookedUsd * k } });
+      }
+      return out;
+    });
+  }, [b, trades]);
+  const rows = useMemo(() => (b ? [...openLines.map((x) => x.id), ...waitingIds, ...b.lastClosed.map((t) => t.id)] : []), [b, openLines, waitingIds]);
   const [picked, setPicked] = useState<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const selected = picked != null && rows.includes(picked) ? picked : (rows[0] ?? null);
@@ -364,7 +391,11 @@ export default function TodayPage() {
   // Edit: rows are picked instead of opened, and the picked ones merged, paused or pulled together.
   const [editing, setEditing] = useState(false);
   const [chosen, setChosen] = useState<Set<number>>(new Set());
-  const idsOf = (row: number) => waitingRows.find((x) => x.lead.id === row)?.set.trades.map((t) => t.id) ?? [row];
+  const idsOf = (row: number) => {
+    const pair = openLines.find((x) => x.kind === "pair" && x.id === row);
+    if (pair?.kind === "pair") return pair.legs.map((l) => l.id);
+    return waitingRows.find((x) => x.lead.id === row)?.set.trades.map((t) => t.id) ?? [row];
+  };
   const pickedTrades = (trades ?? []).filter((t) => Array.from(chosen).some((row) => idsOf(row).includes(t.id)));
   const stopEditing = () => {
     setEditing(false);
@@ -467,7 +498,29 @@ export default function TodayPage() {
         )}
         {b && b.open.length > 0 && (
           <div className="space-y-1">
-            {b.open.map((t) => (
+            {openLines.map((x) => {
+              if (x.kind === "pair")
+                return (
+                  <div key={`pair-${x.id}`}>
+                    <button type="button" onClick={() => toggle(x.id)} onDoubleClick={() => !editing && navigate(`/trade/${x.id}`)} aria-pressed={x.id === selected} aria-expanded={x.id === shown} className={rowCls(x.id, x.res.r ?? x.res.pnl)} data-testid={`today-pair-${x.id}`}>
+                      <span className="flex items-center px-3 py-1.5">
+                        <PairLine legs={x.legs} r={x.res.r} pnl={x.res.pnl} rDigits={1} />
+                      </span>
+                    </button>
+                    {x.id === shown && (
+                      <div className="mt-1.5 space-y-1.5 rounded-md border border-border/60 p-2" data-testid={`today-expanded-${x.id}`}>
+                        <PairLegs legs={x.legs.map((l) => (trades ?? []).find((t) => t.id === l.id)!).filter(Boolean)} pnlOf={(t) => x.legs.find((l) => l.id === t.id)?.openUsd ?? null} />
+                        <div className="text-right">
+                          <Link href={`/trade/${x.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">
+                            Open the trade →
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              const t = x.line;
+              return (
               <div key={t.id}>
               <button type="button" onClick={() => toggle(t.id)} onDoubleClick={() => !editing && navigate(`/trade/${t.id}`)} aria-pressed={t.id === selected} aria-expanded={t.id === shown} className={rowCls(t.id, t.openR)} data-testid={`today-open-${t.id}`}>
                 <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
@@ -489,7 +542,8 @@ export default function TodayPage() {
               </button>
               {chartFor(t.id)}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
         {/* Limits resting on the venue: what would be on if they all filled. One line each; a click opens its chart below. */}
