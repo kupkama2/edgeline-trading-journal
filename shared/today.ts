@@ -32,6 +32,8 @@ export interface OpenLine {
   /** Price is through the stop or the target and the trade is still open. */
   crossed: "stop" | "target" | null;
   entryType: string | null;
+  /** The pair trade it is a leg of, if any. */
+  pairId?: string | null;
   /** How far it has gone each way since the entry, in R: the best (its way) and the worst (against it). */
   bestR?: number | null;
   worstR?: number | null;
@@ -115,6 +117,7 @@ export function todayBoard(trades: T[], marks: Record<number, { price: number; h
       toTargetR: s?.toTargetR ?? null,
       crossed: s?.crossedStop ? "stop" : s?.crossedTarget ? "target" : null,
       entryType: t.entryType ?? null,
+      pairId: t.pairId ?? null,
       bestR: bestR != null && s?.currentR != null ? Math.max(bestR, s.currentR) : bestR,
       worstR: worstR != null && s?.currentR != null ? Math.min(worstR, s.currentR) : worstR,
     });

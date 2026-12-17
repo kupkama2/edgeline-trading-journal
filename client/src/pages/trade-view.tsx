@@ -101,6 +101,7 @@ import { maskIfQuote } from "@shared/redact";
 import { PlanHitPrompt } from "@/components/plan-hit";
 import { ManagementCard } from "@/components/management-card";
 import { TradeSetCard } from "@/components/trade-set";
+import { PairSection } from "@/components/pair-line";
 import { TradeGateCard } from "@/components/gate-card";
 
 /** A figure the page will let you correct without opening the editor. */
@@ -1467,6 +1468,9 @@ export function TradeBody({
             </div>
           )}
       </Card>
+
+      {/* A pair's leg: the pair it is part of, with every leg. */}
+      {trade.pairId && <PairSection trade={trade} />}
 
       {/* ------------------------------ the path ---------------------------- */}
       {/* Renders nothing at all for a futures trade or an unmatched ticker —

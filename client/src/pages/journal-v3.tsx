@@ -15,6 +15,7 @@ import { MissedTradeDialog } from "@/components/missed-trade";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { ClosedTradeRowV2, OpenTradeRowV2 } from "@/components/trade-rows-v2";
 import { PendingTradeRow } from "@/components/trade-rows";
+import { PairRow, PairSection, journalLines } from "@/components/pair-line";
 import { ReviewRow } from "@/components/review-row";
 import { QuickEntryBar } from "@/components/v3/quick-entry";
 import { AttentionRow } from "@/pages/journal-v2";
@@ -91,8 +92,11 @@ export default function JournalV3() {
   const shownDays = show === "open" || review.shut ? [] : allDays || show === "unreviewed" ? days : days.slice(0, DAY_PREVIEW);
   const shownOpen = show === "unreviewed" ? [] : [...toManage, ...managed.map((m) => m.t)];
 
+  // A pair's legs are one line, opened on its lead leg.
+  const openLines = useMemo(() => journalLines(shownOpen, marks), [shownOpen, marks]);
+  const dayLines = useMemo(() => new Map(shownDays.map((g) => [g.key, journalLines(g.trades, marks)])), [shownDays, marks]);
   /* One row is always selected: the pane under the list is that trade. */
-  const order = useMemo(() => [...shownOpen.map((t) => t.id), ...shownDays.flatMap((g) => g.trades.map((t) => t.id))], [shownOpen, shownDays]);
+  const order = useMemo(() => [...openLines.map((x) => x.id), ...shownDays.flatMap((g) => (dayLines.get(g.key) ?? []).map((x) => x.id))], [openLines, shownDays, dayLines]);
   const [picked, setPicked] = useState<number | null>(null);
   const selected = picked != null && order.includes(picked) ? picked : (order[0] ?? null);
   const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
@@ -198,10 +202,19 @@ export default function JournalV3() {
             {show !== "unreviewed" && (
               <div className="space-y-1.5">
                 {shownOpen.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>}
-                {shownOpen.map((t) => (
+                {openLines.map((x) => {
+                  if (x.kind === "pair")
+                    return (
+                      <div key={`pair-${x.id}`} data-row={x.id}>
+                        <PairRow line={x} expanded={x.id === selected} onSelect={() => setPicked(x.id)} />
+                      </div>
+                    );
+                  const t = x.t;
+                  return (
                   <div key={t.id} data-row={t.id}>
                     <OpenTradeRowV2
                       t={t}
+                      share={x.share}
                       mark={marks?.[t.id] ?? null}
                       managed={managed.find((m) => m.t.id === t.id)?.why ?? null}
                       expanded={t.id === selected}
@@ -212,7 +225,8 @@ export default function JournalV3() {
                       onTake={() => setFilling({ trade: t, kind: "partial" })}
                     />
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -245,11 +259,17 @@ export default function JournalV3() {
                   </span>
                 </div>
                 <div className="mt-1 space-y-0.5">
-                  {g.trades.map((t) => (
-                    <div key={t.id} data-row={t.id}>
-                      <ClosedTradeRowV2 t={t} expanded={t.id === selected} onSelect={() => setPicked(t.id)} onEdit={() => editTrade(t)} />
-                    </div>
-                  ))}
+                  {(dayLines.get(g.key) ?? []).map((x) =>
+                    x.kind === "pair" ? (
+                      <div key={`pair-${x.id}`} data-row={x.id}>
+                        <PairRow line={x} expanded={x.id === selected} onSelect={() => setPicked(x.id)} />
+                      </div>
+                    ) : (
+                      <div key={x.id} data-row={x.id}>
+                        <ClosedTradeRowV2 t={x.t} share={x.share} expanded={x.id === selected} onSelect={() => setPicked(x.id)} onEdit={() => editTrade(x.t)} />
+                      </div>
+                    ),
+                  )}
                 </div>
               </div>
             ))}
@@ -288,6 +308,7 @@ export default function JournalV3() {
               </Link>
             </span>
           </div>
+          {selectedTrade.pairId && <PairSection trade={selectedTrade} />}
           {selectedTrade.status === "closed" ? (
             /* The review itself: the same row the day's review page uses, chart up, so nothing is written twice or differently. */
             <ReviewRow key={selectedTrade.id} trade={selectedTrade} chartOpen />
