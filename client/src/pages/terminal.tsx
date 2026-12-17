@@ -16,11 +16,12 @@
 import { useChartHabits } from "@/lib/chart-habits";
 import { marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
+import { isPinned, readPins, savePins, togglePinIn } from "@/lib/chart-pins";
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Layers, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
+import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Layers, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard, useMaValues } from "@/components/coach-chart";
@@ -98,7 +99,7 @@ import { buildEntryContext, levelsFromChart, type ChartNow } from "@shared/entry
 import { MarketRead, MarketScan, readLine, NO_OVERLAY, READ_ROWS, resetReadPlace, type ReadOverlay, type ReadRow } from "@/components/market-read";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
-import { PINNED_TICKERS, type ContextLevel } from "@shared/terminal-levels";
+import { type ContextLevel } from "@shared/terminal-levels";
 import { scopedKey } from "@/lib/scoped-storage";
 import { extraPanes, readLayout, saveLayout, type LayoutState } from "@/lib/chart-layout";
 import { LayoutSwitch } from "@/components/terminal/layout-switch";
@@ -449,6 +450,19 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const coach = useCoachLevels(charted, last, feed, solo);
   // A Call Sheet market as this account charts it: the Binance perpetual when it has one, else the name as it is.
   const openMarket = (k: string) => setSymbol(!chartOnly && rules.some((r) => r.symbol === `${k}USDT`) ? `${k}USDT` : k);
+  // Markets pinned to the strip above the chart, first in it: a click flips between them.
+  const [pins, setPins] = useState(readPins);
+  const pinNow = (sym: string) => {
+    const next = togglePinIn(pins, sym);
+    setPins(next);
+    savePins(next);
+  };
+  const stripTickers = useMemo(() => {
+    const own = pins.map((p) => ({ instrument: p, at: null as string | null, pinned: true }));
+    const rest = coach.tickers.filter((t) => !isPinned(pins, t.instrument)).map((t) => ({ ...t, pinned: false }));
+    return [...own, ...rest];
+  }, [pins, coach.tickers]);
+  const openStrip = (p: string) => (p.includes(":") ? setSymbol(p) : openMarket(p));
   const switchTo = (r: SwitchRow) => {
     setSwitching(false);
     if (r.feed) setSymbol(r.symbol);
@@ -1065,21 +1079,29 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
         <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] content-start gap-px overflow-y-auto overflow-x-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
-          {coach.tickers.length > 0 && (
-            <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Call Sheet markets" data-testid="terminal-sheet-tickers">
-              {coach.tickers.map((t, i) => {
-                const on = symbol === t.instrument || symbol === `${t.instrument}USDT`;
+          {stripTickers.length > 0 && (
+            <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Pinned and Call Sheet markets" data-testid="terminal-sheet-tickers">
+              {stripTickers.map((t, i) => {
+                const on = marketKey(charted ?? symbol) === marketKey(t.instrument);
+                const gap = t.pinned && i === pins.length - 1 && i < stripTickers.length - 1;
+                const name = t.instrument.replace(/^[a-z0-9]+:/i, "");
                 return (
                   <button
                     key={t.instrument}
                     type="button"
-                    onClick={() => openMarket(t.instrument)}
+                    onClick={() => openStrip(t.instrument)}
+                    onContextMenu={(e) => {
+                      if (!t.pinned) return;
+                      e.preventDefault();
+                      pinNow(t.instrument);
+                    }}
                     aria-pressed={on}
-                    className={`shrink-0 rounded px-2 py-0.5 text-[12px] font-semibold leading-5 transition-colors ${on ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"} ${i === PINNED_TICKERS.length ? "ml-2" : ""}`}
-                    title={t.at ? `Last posted ${new Date(t.at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "Nothing posted lately"}
+                    className={`shrink-0 rounded px-2 py-0.5 text-[12px] font-semibold leading-5 transition-colors ${on ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"} ${gap ? "mr-2" : ""}`}
+                    title={t.pinned ? `${t.instrument}, pinned · right-click to unpin` : t.at ? `Last posted ${new Date(t.at).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "Nothing posted lately"}
                     data-testid={`terminal-sheet-ticker-${t.instrument}`}
                   >
-                    {t.instrument}
+                    {t.pinned && <Pin className="mr-1 inline h-2.5 w-2.5 -translate-y-px text-muted-foreground" aria-hidden />}
+                    {name}
                   </button>
                 );
               })}
@@ -1122,6 +1144,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             <button type="button" onClick={() => setSwitching(true)} className="-ml-2 text-muted-foreground transition-colors hover:text-foreground" title="Switch chart (Tab)" data-testid="button-quick-switch">
               <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
+            {(charted ?? symbol) && (
+              <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={isPinned(pins, charted ?? symbol)} className={`-ml-2 transition-colors hover:text-foreground ${isPinned(pins, charted ?? symbol) ? "text-foreground" : "text-muted-foreground"}`} title={isPinned(pins, charted ?? symbol) ? "Unpin from the strip" : "Pin to the strip above the chart"} data-testid="button-pin-market">
+                {isPinned(pins, charted ?? symbol) ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+              </button>
+            )}
             <datalist id="terminal-symbols">
               {rules.slice(0, 400).map((r) => (
                 <option key={r.symbol} value={r.symbol} />

@@ -67,8 +67,10 @@ export function compareSymbol(input: string): string | null {
 /** The chart's market as a short name, the way compareSymbol writes one: "BTCUSDT" → "BTC", "xyz:GOLD" → "GOLD". */
 export const marketName = (symbol: string): string => compareSymbol(symbol.replace(/^.*:/, "")) ?? symbol.toUpperCase();
 
-/** The usual pair to put beside a market: the index futures with each other, the two big coins with each other. */
+/** The usual pair to put beside a market: the index futures with each other, the two big coins with each other, a share with NQ. */
 export function pairedSymbol(symbol: string): string {
+  // The xyz book lists shares and pre-IPO names: they are held against the Nasdaq.
+  if (/^xyz:/i.test(symbol)) return "NQ";
   const m = marketName(symbol);
   const pairs: Record<string, string> = { ES: "NQ", MES: "NQ", NQ: "ES", MNQ: "ES", YM: "ES", BTC: "ETH", ETH: "BTC" };
   return pairs[m] ?? "BTC";
@@ -84,4 +86,35 @@ export function feedInterval(interval: string): string {
   let best = FEED_TF[0][0];
   for (const [k, v] of FEED_TF) if (v <= ms) best = k;
   return best;
+}
+
+/** At most this many markets laid over one chart: past that the lines are a tangle, not a comparison. */
+export const MAX_COMPARED = 4;
+
+/**
+ * The markets kept for a chart, from what was stored: a list, or the one market an older version kept as plain
+ * text. Unusable and repeated entries are dropped, and the chart's own market.
+ */
+export function keptList(raw: string | null, own: string): string[] {
+  if (!raw) return [];
+  let v: unknown = raw;
+  try {
+    v = raw.trim().startsWith("[") ? JSON.parse(raw) : [raw];
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const x of v) {
+    const s = typeof x === "string" ? compareSymbol(x) : null;
+    if (s && marketName(s) !== marketName(own) && !out.some((o) => marketName(o) === marketName(s))) out.push(s);
+  }
+  return out.slice(0, MAX_COMPARED);
+}
+
+/** The list with this market added (or taken out again when it is there), the newest last, at most MAX_COMPARED. */
+export function toggleCompared(list: string[], s: string): string[] {
+  const has = list.some((o) => marketName(o) === marketName(s));
+  if (has) return list.filter((o) => marketName(o) !== marketName(s));
+  return [...list, s].slice(-MAX_COMPARED);
 }
