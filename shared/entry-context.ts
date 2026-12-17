@@ -38,7 +38,7 @@ export interface FibLeg {
 }
 
 /** Where the entry came from: a position drawn on the chart, the AI's or the chat's setup, typed, or a peg. */
-export type EntryFrom = "drawn" | "ai" | "chat" | "typed" | "pegged";
+export type EntryFrom = "drawn" | "ai" | "chat" | "typed" | "pegged" | "watch";
 
 export interface EntryContext {
   v: 1;
@@ -187,7 +187,7 @@ export function contextLine(c: EntryContext): string | null {
 /* ───────────────────────── reading it back ───────────────────────── */
 
 const KINDS: EntryLevelKind[] = ["fib", "coach", "daily", "vwap", "ma", "atr", "level"];
-const FROMS: EntryFrom[] = ["drawn", "ai", "chat", "typed", "pegged"];
+const FROMS: EntryFrom[] = ["drawn", "ai", "chat", "typed", "pegged", "watch"];
 const str = (x: unknown, max = 80): string | null => (typeof x === "string" && x.trim() ? x.trim().slice(0, max) : null);
 
 function cleanLevel(x: any): EntryLevel | null {

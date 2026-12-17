@@ -2027,7 +2027,7 @@ function PlacedOn({ raw }: { raw: string | null | undefined }) {
     c.stopOn ? `Stop on ${levelName(c.stopOn)}${whose(c.stopOn)}` : null,
     c.targetOn ? `Target on ${levelName(c.targetOn)}${whose(c.targetOn)}` : null,
     c.peg ? `Pegged to ${c.peg}` : null,
-    c.from && c.from !== "typed" && c.from !== "pegged" ? `Set up from ${c.from === "drawn" ? "a drawn position" : c.from === "ai" ? "the AI's setup" : "the chat"}` : null,
+    c.from && c.from !== "typed" && c.from !== "pegged" ? `Set up from ${c.from === "drawn" ? "a drawn position" : c.from === "ai" ? "the AI's setup" : c.from === "watch" ? "a watched setup" : "the chat"}` : null,
     `${c.market}${c.tf ? ` ${c.tf}` : ""}, placed ${c.at.slice(0, 16).replace("T", " ")} UTC`,
   ].filter(Boolean);
   return (
