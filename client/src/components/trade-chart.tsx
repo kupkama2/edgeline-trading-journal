@@ -43,7 +43,9 @@ import { ChevronRight, Eye, EyeOff, Play } from "lucide-react";
 import { DAYS_ID, levelId, useChartHidden } from "@/lib/chart-hidden";
 import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
 import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
-import { FIB_BANDS, sameBand } from "@/lib/terminal-rules";
+import { FIB_BANDS, FIB_LEVELS, sameBand } from "@/lib/terminal-rules";
+import { coeffName, fibAt, fibUp } from "@shared/terminal-rules";
+import { setUpTrade } from "@/lib/trade-setup";
 import type { ContextLevel } from "@shared/terminal-levels";
 import { entryContextLines, parseEntryContext } from "@shared/entry-context";
 import { bandSignals, trendBand, type BandPoint } from "@shared/indicators";
@@ -3057,7 +3059,23 @@ export function Candles({
                     const d = drawings?.drawings().find((x) => x.id === id) as any;
                     const bear = d?.points?.length >= 2 && Number(d.points[1].price) < Number(d.points[0].price);
                     const alerts = fibActs.alertsOf(id);
+                    // The level of his under the pointer: an order that follows it, the stop left for him to set.
+                    const at = fibActs.anchors(id);
+                    const near = at && menu.price != null ? FIB_LEVELS.map((c) => ({ c, p: fibAt(at, c) })).sort((x, y) => Math.abs(x.p - menu.price!) - Math.abs(y.p - menu.price!))[0] : null;
+                    const up = at ? fibUp(at) : !bear;
                     return [
+                      ...(near && rulesCoin
+                        ? [
+                            [
+                              "fib-order",
+                              `${up ? "Long" : "Short"} at ${coeffName(near.c)} · ${near.p.toFixed(digitsFor(near.p))}`,
+                              async () => {
+                                const rule = await fibActs.ensure(id);
+                                if (rule != null) setUpTrade({ coin: rulesCoin, side: up ? "long" : "short", entry: near.p, stop: 0, target: null, from: "chat", peg: `fib:${rule}:${near.c}` });
+                              },
+                            ],
+                          ]
+                        : []),
                       ["fib-follow", fibActs.following(id) ? `Stop following the ${bear ? "low" : "high"}` : `Follow the ${bear ? "low" : "high"}`, () => fibActs.follow(id, !fibActs.following(id))],
                       ...FIB_BANDS.slice(0, 2).map((b) => [`fib-alert-${b.name}`, `${alerts.some((x) => sameBand(x, b)) ? "✓ " : ""}Alert: ${b.name}`, () => fibActs.toggleAlert(id, b)]),
                     ];

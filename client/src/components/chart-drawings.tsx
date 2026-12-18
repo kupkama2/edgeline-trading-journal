@@ -870,6 +870,20 @@ export function useFibActions(dm: DrawingManager | null, coin: string | undefine
     ruleOf,
     alertsOf,
     following: (id: string) => !!ruleOf(id)?.params?.follow,
+    anchors,
+    /** The server's copy of this Fib, made now when there is none: what an order pegged to one of its levels follows. */
+    async ensure(id: string): Promise<number | null> {
+      const r = ruleOf(id);
+      if (r) return r.id;
+      const at = anchors(id);
+      if (!at) return null;
+      try {
+        return (await create.mutateAsync({ kind: "fib", coin, drawingId: id, ...at, follow: false })).id;
+      } catch (err) {
+        fail(err);
+        return null;
+      }
+    },
     follow(id: string, on: boolean) {
       const r = ruleOf(id);
       const until = untilOf(alertsOf(id).map((x) => x.params));

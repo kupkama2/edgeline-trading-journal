@@ -33,4 +33,8 @@ describe("positions drawn in the old colours", () => {
     expect(swapOldPositionColours(once)).toBe(once);
     expect(swapOldPositionColours("not json")).toBe("not json");
   });
+  it("lets a pegged entry come without a stop, which is then his to set", () => {
+    expect(validSetup({ coin: "BTC", side: "long", entry: 100, stop: 0, target: null, from: "chat", peg: "fib:7:0.66" })).toMatchObject({ entry: 100, stop: 0, peg: "fib:7:0.66" });
+    expect(validSetup({ coin: "BTC", side: "long", entry: 100, stop: 0, target: null, from: "chat" })).toBeNull();
+  });
 });

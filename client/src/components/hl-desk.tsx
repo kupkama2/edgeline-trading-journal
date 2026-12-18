@@ -250,7 +250,8 @@ export const HlDesk = forwardRef<
     const v = (x: number) => String(Number(x.toPrecision(7)));
     setLong(setup.side === "long");
     setEntry(v(setup.entry));
-    setStop(v(setup.stop));
+    setStop(setup.stop > 0 ? v(setup.stop) : "");
+    if (setup.peg) setPeg(setup.peg);
     setTarget(setup.target != null ? v(setup.target) : "");
     drawn.current = setup.from === "drawn" ? `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` : null;
     handed.current = { from: setup.from, sig: `${v(setup.entry)}|${v(setup.stop)}|${setup.target != null ? v(setup.target) : ""}` };
