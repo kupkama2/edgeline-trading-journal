@@ -39,6 +39,14 @@ describe("a stated trade", () => {
   });
 });
 
+describe("a report of what happened", () => {
+  it("is not a condition", () => {
+    expect(planLink("ABC back to 130 → his target zone 130.63 hit")).toBeNull();
+    expect(planLink("14:40: 'how about that 120 to 118 buy zone' → +15 from 118.68 to 133.6")).toBeNull();
+    expect(planLink("Reclaim 130 → 133.5")).not.toBeNull();
+  });
+});
+
 describe("moving averages in a line", () => {
   it("finds them and leaves their length out of the prices", () => {
     expect(maRefs("under the H1 200 EMA and the D1 trend").map((r) => r.label)).toEqual(["H1 200 EMA"]);

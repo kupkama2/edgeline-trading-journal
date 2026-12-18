@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coachRail, coachView, newsByCoach, nextCoach, unseenMarks } from "../shared/call-sheet-coach";
+import { coachRail, coachView, newsByCoach, newsByThing, nextCoach, unseenMarks } from "../shared/call-sheet-coach";
 import type { CallCtx, CallDoc, CoachTrade } from "../shared/call-sheet-view";
 
 const base = (calls: CallDoc[], trades: CoachTrade[] = [], extra: Partial<CallCtx> = {}): CallCtx => ({
@@ -223,5 +223,21 @@ describe("a layered entry", () => {
   });
   it("keeps the targets after the first", () => {
     expect(laterTargets(t)).toEqual([130]);
+  });
+});
+
+describe("what is new, one thing at a time", () => {
+  it("is one row per coach and market, newest first", () => {
+    const g = newsByThing([
+      { at: "2026-03-10T09:00:00Z", kind: "call", source: "c-one", instrument: "ES" },
+      { at: "2026-03-10T10:00:00Z", kind: "call", source: "c-two", instrument: "BTC" },
+      { at: "2026-03-10T11:00:00Z", kind: "level", source: "c-one", instrument: "NQ" },
+      { at: "2026-03-10T08:00:00Z", kind: "trade_open", source: "c-one", instrument: "NQ", tradeId: "t9" },
+    ]);
+    expect(g.map((x) => [x.source, x.instruments.join(" "), x.items.length])).toEqual([
+      ["c-one", "NQ", 2],
+      ["c-two", "BTC", 1],
+      ["c-one", "ES", 1],
+    ]);
   });
 });

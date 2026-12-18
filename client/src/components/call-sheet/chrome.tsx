@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
-import { newsByCoach, type CoachNews } from "@shared/call-sheet-coach";
+import { newsByThing, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { readCall } from "@shared/call-sheet-read";
@@ -317,8 +317,8 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   // A coach's line unfolds their new calls under it; the whole page is one click further.
   const u = useUnfold();
   const news = useMemo(() => newsItems(page.feed, ctx, page.seenAt, page.dismissed), [page.feed, ctx, page.seenAt, page.dismissed]);
-  const main = useMemo(() => newsByCoach(news.main), [news]);
-  const rest = useMemo(() => newsByCoach(news.rest), [news]);
+  const main = useMemo(() => newsByThing(news.main), [news]);
+  const rest = useMemo(() => newsByThing(news.rest), [news]);
   const checked = page.feed?.lastRunAt ? `Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
   if (!main.length && !rest.length)
     return (
@@ -330,23 +330,31 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
         <TodayLog sheet={sheet} page={page} go={go} />
       </section>
     );
-  const row = (g: CoachNews) => {
+  const keyOf = (g: CoachNews) => `${g.source || "none"}|${g.instruments[0] ?? ""}`;
+  // One thing at a time: clearing the open one opens the next.
+  const done = (g: CoachNews, list: CoachNews[]) => {
+    const at = list.indexOf(g);
+    const next = list[at + 1] ?? list[at - 1];
+    if (u.id === keyOf(g) && next?.source) u.toggle(keyOf(next));
+    page.dismiss(g.keys);
+  };
+  const row = (g: CoachNews, _i: number, list: CoachNews[]) => {
     const trades = g.items.filter(isTradeLine).length;
-    const k = g.source || "none";
+    const k = keyOf(g);
     const isOpen = u.id === k;
     return (
       <div key={k} className={`rounded-md border px-2 py-1.5 ${isOpen ? "border-primary/50" : "border-border"}`}>
       <div className="flex items-center gap-2">
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-x-3 text-left" onClick={() => u.toggle(k)} disabled={!g.source} aria-expanded={isOpen} data-testid={`button-news-coach-${g.source}`}>
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-x-3 text-left" onClick={() => u.toggle(k)} disabled={!g.source} aria-expanded={isOpen} data-testid={`button-news-${g.source}-${g.instruments[0] ?? ""}`}>
           <span className="w-36 shrink-0 truncate">{g.source ? <CoachTag ctx={ctx} id={g.source} /> : <span className={LABEL}>Update</span>}</span>
-          <span className="w-20 shrink-0 text-[11px] tabular-nums text-muted-foreground">
-            {g.items.length} {g.items.length === 1 ? "update" : "updates"}
+          <span className="min-w-0 flex-1 truncate text-xs font-semibold">
+            {g.instruments.join(" ")}
+            {g.items.length > 1 && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{g.items.length}</span>}
           </span>
-          <span className="min-w-0 flex-1 truncate text-xs font-semibold">{g.instruments.join(" ")}</span>
           {trades > 0 && <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[11px] font-semibold text-sky-400">{trades === 1 ? "trade" : `${trades} trades`}</span>}
           <span className="shrink-0 text-[11px] text-muted-foreground">{fmtWhen(feedMs(g.newestAt))}</span>
         </button>
-        <button type="button" className={MINI} aria-label="Dismiss" title="Dismiss" onClick={() => page.dismiss(g.keys)}>
+        <button type="button" className={MINI} aria-label="Dismiss" title="Done: next" onClick={() => done(g, list)}>
           ✕
         </button>
       </div>
