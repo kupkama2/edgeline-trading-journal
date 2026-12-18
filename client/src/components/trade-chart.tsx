@@ -1,3 +1,4 @@
+import { afterMove } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
 import { AiSetupShade } from "@/components/ai-setup-shade";
@@ -1381,15 +1382,13 @@ export function Candles({
     const shade = new VolumeProfileShade();
     a.series.attachPrimitive(shade as any);
     vp.current = shade;
-    let raf = 0;
-    const onRange = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(drawProfile);
-    };
+    // Counted once the view has stopped: a profile recounted on every frame of a pan is what made the pan stutter.
+    const settle = afterMove(drawProfile, 140);
+    const onRange = () => settle.moved();
     a.chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     drawProfile();
     return () => {
-      cancelAnimationFrame(raf);
+      settle.stop();
       vp.current = null;
       try {
         a.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
@@ -2491,14 +2490,20 @@ export function Candles({
     const a = api.current;
     if (!a) return;
     const ts = a.chart.timeScale();
-    ts.subscribeVisibleLogicalRangeChange(askThin);
+    const settle = afterMove(askThin);
+    const onRange = () => settle.moved();
+    const onCross = () => {
+      if (!settle.moving()) askThin();
+    };
+    ts.subscribeVisibleLogicalRangeChange(onRange);
     ts.subscribeSizeChange(askThin);
-    a.chart.subscribeCrosshairMove(askThin);
+    a.chart.subscribeCrosshairMove(onCross);
     askThin();
     return () => {
-      ts.unsubscribeVisibleLogicalRangeChange(askThin);
+      ts.unsubscribeVisibleLogicalRangeChange(onRange);
       ts.unsubscribeSizeChange(askThin);
-      a.chart.unsubscribeCrosshairMove(askThin);
+      a.chart.unsubscribeCrosshairMove(onCross);
+      settle.stop();
       cancelAnimationFrame(thinFrame.current);
       thinFrame.current = 0;
     };
@@ -3059,7 +3064,7 @@ export function Candles({
                     const d = drawings?.drawings().find((x) => x.id === id) as any;
                     const bear = d?.points?.length >= 2 && Number(d.points[1].price) < Number(d.points[0].price);
                     const alerts = fibActs.alertsOf(id);
-                    // The level of his under the pointer: an order that follows it, the stop left for him to set.
+                    // The level of his under the pointer: an order that follows it, opened as a box (stop at the fib's start, target at its end) for him to drag.
                     const at = fibActs.anchors(id);
                     const near = at && menu.price != null ? FIB_LEVELS.map((c) => ({ c, p: fibAt(at, c) })).sort((x, y) => Math.abs(x.p - menu.price!) - Math.abs(y.p - menu.price!))[0] : null;
                     const up = at ? fibUp(at) : !bear;
@@ -3071,7 +3076,7 @@ export function Candles({
                               `${up ? "Long" : "Short"} at ${coeffName(near.c)} · ${near.p.toFixed(digitsFor(near.p))}`,
                               async () => {
                                 const rule = await fibActs.ensure(id);
-                                if (rule != null) setUpTrade({ coin: rulesCoin, side: up ? "long" : "short", entry: near.p, stop: 0, target: null, from: "chat", peg: `fib:${rule}:${near.c}` });
+                                if (rule != null) setUpTrade({ coin: rulesCoin, side: up ? "long" : "short", entry: near.p, stop: fibAt(at!, 1), target: fibAt(at!, 0), from: "chat", peg: `fib:${rule}:${near.c}` });
                               },
                             ],
                           ]
