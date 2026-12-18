@@ -42,11 +42,9 @@ export const normTf = (tf: string): string => tf.trim().toLowerCase();
  */
 export function foldBars(bars: Candle[], ms: number): Candle[] {
   if (!bars.length) return bars;
-  // 1 Jan 1970 was a Thursday: weeks counted from the Monday before it.
-  const shift = ms % UNIT.w === 0 ? 3 * UNIT.d : 0;
   const out: Candle[] = [];
   for (const k of bars) {
-    const t = Math.floor((k.t + shift) / ms) * ms - shift;
+    const t = bucketOf(k.t, ms);
     const last = out[out.length - 1];
     if (last && last.t === t) {
       last.h = Math.max(last.h, k.h);
@@ -56,6 +54,46 @@ export function foldBars(bars: Candle[], ms: number): Candle[] {
       if ((k as any).tb != null) (last as any).tb = ((last as any).tb ?? 0) + (k as any).tb;
     } else out.push({ ...k, t });
   }
+  return out;
+}
+
+/** When the `ms` bar holding `t` starts. */
+function bucketOf(t: number, ms: number): number {
+  // 1 Jan 1970 was a Thursday: weeks counted from the Monday before it.
+  const shift = ms % UNIT.w === 0 ? 3 * UNIT.d : 0;
+  return Math.floor((t + shift) / ms) * ms - shift;
+}
+
+/**
+ * The history with the stream's bars on its end. The history is in order and the live bars (oldest first) sit at
+ * its end: the last one is replaced, later ones are added, and one older than the history's end is left out.
+ */
+export function withLiveBars(history: Candle[], live: Candle[]): Candle[] {
+  const out = history.slice();
+  for (const bar of live) {
+    const end = out.length ? out[out.length - 1].t : 0;
+    if (bar.t === end) out[out.length - 1] = bar;
+    else if (bar.t > end) out.push(bar);
+  }
+  return out;
+}
+
+/**
+ * `foldBars(withLiveBars(history, live), ms)` without folding the history again: `folded` is the history already
+ * folded, and a tick can only change its last bar and add new ones. So only the feed bars under that last bar are
+ * folded again, with the live ones; the stream ticks several times a second and the history is a thousand bars.
+ */
+export function foldWithLive(history: Candle[], folded: Candle[], live: Candle[], ms: number): Candle[] {
+  const n = history.length;
+  const whole = () => foldBars(withLiveBars(history, live), ms);
+  if (!n || !folded.length) return whole();
+  const last = bucketOf(history[n - 1].t, ms);
+  // Not this history's fold: nothing to build on.
+  if (folded[folded.length - 1].t !== last) return whole();
+  let from = n - 1;
+  while (from > 0 && bucketOf(history[from - 1].t, ms) === last) from--;
+  const out = folded.slice(0, -1);
+  for (const bar of foldBars(withLiveBars(history.slice(from), live), ms)) out.push(bar);
   return out;
 }
 

@@ -85,8 +85,7 @@ export function ChartPane({
   const baseTf = baseOf(pane.tf) ?? "15m";
   const fold = baseTf === pane.tf ? null : tfMs(pane.tf);
   const q = useTerminalCandles(charted, baseTf, feed);
-  const { candles: base } = useLiveKlines(charted, baseTf, q.data?.candles ?? [], feed, q.isPlaceholderData);
-  const candles = useMemo(() => (fold ? foldBars(base, fold) : base), [base, fold]);
+  const { candles } = useLiveKlines(charted, baseTf, q.data?.candles ?? [], feed, q.isPlaceholderData, fold);
   const last = candles.length ? candles[candles.length - 1].c : null;
   const coach = useCoachLevels(charted, last, feed);
   useDrawingsEcho(charted);

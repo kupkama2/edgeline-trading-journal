@@ -440,8 +440,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const { candles: baseCandles, live: tapeLive } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData);
-  const candles = useMemo(() => (tfFold ? foldBars(baseCandles, tfFold) : baseCandles), [baseCandles, tfFold]);
+  // Folded in the hook: the history once, the live bars on each tick.
+  const { candles, live: tapeLive } = useLiveKlines(charted, baseTf, candlesQ.data?.candles ?? [], feed, candlesQ.isPlaceholderData, tfFold);
   const last = candles.length ? candles[candles.length - 1].c : null;
   // The coaches' levels on this symbol, behind the order lines.
   // One coach alone on the chart: picked from the list under it.
