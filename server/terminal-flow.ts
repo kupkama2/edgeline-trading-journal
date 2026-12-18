@@ -17,6 +17,7 @@ import { screenerStore } from "./storage";
 import { latestScreenerRun } from "./screener";
 import { oiPeriodFor, type FlowData, type LiqLevel } from "@shared/terminal-flow";
 import { kindOf, metered } from "./meter";
+import { shortMemo } from "./short-memo";
 
 const FAPI = "https://fapi.binance.com";
 const HOUR = 3_600_000;
@@ -41,16 +42,14 @@ async function binanceGet(userId: number | undefined, path: string, params: Reco
   }
 }
 
-/** Binance's answers kept for a short while: every open chart asks once a minute, and the server's address has been banned before. */
-const kept = new Map<string, { at: number; body: unknown }>();
-async function binanceKept(userId: number | undefined, path: string, params: Record<string, string | number>, ttlMs: number): Promise<unknown> {
-  const key = `${path}|${JSON.stringify(params)}`;
-  const hit = kept.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.body;
-  const body = await binanceGet(userId, path, params);
-  if (kept.size > 500) kept.clear();
-  kept.set(key, { at: Date.now(), body });
-  return body;
+/**
+ * Binance's answers kept for a short while: every open chart asks once a
+ * minute, and the server's address has been banned before. Two charts asking
+ * at once share one read, and when the map is full the oldest answer goes.
+ */
+const kept = shortMemo<unknown>({ ttlMs: 60_000, max: 500 });
+function binanceKept(userId: number | undefined, path: string, params: Record<string, string | number>, ttlMs: number): Promise<unknown> {
+  return kept.get(`${path}|${JSON.stringify(params)}`, () => binanceGet(userId, path, params), ttlMs);
 }
 
 /** The screener's name for a market: Hyperliquid's coin, or a Binance pair's base ("1000PEPEUSDT" → "kPEPE"). */
