@@ -15,7 +15,7 @@ const read = (key: string, fallback: boolean) => {
  * way it was left: the choice is kept in the browser, per section. Folded,
  * only the name shows, with a word on what is inside.
  */
-export function Fold({ id, title, hint, defaultOpen = true, children }: { id: string; title: string; hint?: string; defaultOpen?: boolean; children: React.ReactNode }) {
+export function Fold({ id, title, hint, defaultOpen = true, tour, children }: { id: string; title: string; hint?: string; defaultOpen?: boolean; /** A stop on the walkthrough (lib/walkthrough.ts). */ tour?: string; children: React.ReactNode }) {
   const key = `edgeline.fold.${id}`;
   const [open, setOpen] = useState(() => read(key, defaultOpen));
   const toggle = () =>
@@ -28,7 +28,7 @@ export function Fold({ id, title, hint, defaultOpen = true, children }: { id: st
       return !o;
     });
   return (
-    <section data-testid={`fold-${id}`} data-open={open ? "1" : "0"}>
+    <section data-testid={`fold-${id}`} data-open={open ? "1" : "0"} data-tour={tour}>
       <button
         type="button"
         onClick={toggle}

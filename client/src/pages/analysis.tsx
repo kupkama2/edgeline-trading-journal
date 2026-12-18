@@ -439,7 +439,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       {/* --------------------- Where the management edge is -------------------- */}
       {/* Sits directly above the travel chart on purpose: that one shows how far
           each trade went, this one says what your decisions did with it. */}
-      <Fold id="stats.Where the management edge is" title="Where the management edge is">
+      <Fold id="stats.Where the management edge is" title="Where the management edge is" tour="stats-management">
         <EdgeCard trades={scoped} />
       </Fold>
 
@@ -469,7 +469,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       </Fold>
 
       {/* ------------------------ MAE / MFE excursion ------------------------ */}
-      <Fold id="stats.How far each trade travelled" title="How far each trade travelled">
+      <Fold id="stats.How far each trade travelled" title="How far each trade travelled" tour="stats-excursion">
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3">
           <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>

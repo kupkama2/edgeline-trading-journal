@@ -181,5 +181,9 @@ describe("the demo's door", () => {
     expect(landing("stats")).toBe("/#/stats");
     expect(landing("screener")).toBe("/#/screener");
     for (const to of [undefined, "", "settings", "//evil.example", "https://evil.example", ["stats"], "stats/../x"]) expect(landing(to)).toBe("/");
+    // The walkthrough's flag rides before the hash, and only as the one value.
+    expect(landing(undefined, "1")).toBe("/?tour=1");
+    expect(landing("stats", "1")).toBe("/?tour=1#/stats");
+    for (const tour of [undefined, "", "0", "true", ["1"], "1&x=//evil.example"]) expect(landing("stats", tour)).toBe("/#/stats");
   });
 });

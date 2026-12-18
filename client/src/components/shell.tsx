@@ -1,5 +1,6 @@
 import { forgetKeptQueries } from "@/lib/kept-queries";
 import { GuestBanner } from "@/components/trial";
+import { Walkthrough, startTour } from "@/components/walkthrough";
 import { hexToHsl } from "@/lib/chart-theme";
 import { EdgeScoreChip } from "@/components/edge-score";
 import { useEffect, useState, createContext, useContext } from "react";
@@ -415,6 +416,9 @@ function DemoBanner() {
   return (
         <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-center text-[12px] text-sky-300" data-testid="demo-banner">
           You are looking at a demo journal: sample trades on real prices. Nothing you change is saved.{" "}
+          <button type="button" className="font-semibold underline underline-offset-2 hover:text-sky-200" onClick={startTour} data-testid="demo-tour">
+            Tour
+          </button>{" "}
           <button
             type="button"
             className="font-semibold underline underline-offset-2 hover:text-sky-200"
@@ -423,6 +427,7 @@ function DemoBanner() {
           >
             Sign in for your own
           </button>
+          <Walkthrough />
         </div>
   );
 }

@@ -204,7 +204,7 @@ export default function Daily() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
         {/* ------------------------------ calendar ------------------------------ */}
-        <Card className="border-card-border bg-card p-4" data-testid="card-calendar">
+        <Card className="border-card-border bg-card p-4" data-testid="card-calendar" data-tour="calendar">
           {/* Zoom and figure. Day keeps the calendar — a month of trading has a
               shape you can only see laid out — while week and month become a
               list, because twelve rows read better than twelve squares. */}

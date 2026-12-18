@@ -104,7 +104,7 @@ export default function Review() {
         </div>
       </div>
 
-      <Card className="border-card-border bg-card p-4" data-testid="card-review-progress">
+      <Card className="border-card-border bg-card p-4" data-testid="card-review-progress" data-tour="review-progress">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <CalendarRange className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="text-sm font-semibold tracking-tight" data-testid="text-review-count">
