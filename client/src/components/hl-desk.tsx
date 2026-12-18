@@ -204,8 +204,22 @@ export const HlDesk = forwardRef<
   }, [peg]);
   const pegFibState = source && "fib" in source ? fibs.find((f) => f.id === source.fib.fibId)?.state ?? null : null;
   const level = usePegLevel(coin, source).data?.level ?? null;
+  // The level the entry last followed, for this peg: when it moves, the box moves as the order will on the venue.
+  const followed = useRef<{ peg: string; level: number } | null>(null);
   useEffect(() => {
-    if (source && level != null) setEntry(String(Number(level.toPrecision(7))));
+    if (!source || level == null) {
+      followed.current = null;
+      return;
+    }
+    const was = followed.current;
+    followed.current = { peg, level };
+    setEntry(String(Number(level.toPrecision(7))));
+    const by = was && was.peg === peg ? level - was.level : 0;
+    // "On the fib" keeps a place among the Fib's levels, not a distance: those are left where they were put.
+    if (!by || pegFib) return;
+    const move = (x: string) => (Number(x) > 0 ? String(Number((Number(x) + by).toPrecision(7))) : x);
+    if (!pegStopFixed) setStop(move);
+    setTarget(move);
   }, [level, peg]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setPeg("");
@@ -649,8 +663,10 @@ export const HlDesk = forwardRef<
           return;
         }
         const v = String(Number(price.toPrecision(6)));
-        if (kind === "entry") setEntry(v);
-        else if (kind === "stop") setStop(v);
+        // A pegged entry is the level's: it is not dragged.
+        if (kind === "entry") {
+          if (!source) setEntry(v);
+        } else if (kind === "stop") setStop(v);
         else setTarget(v);
       },
       hover: (id) => setHovered(id),
@@ -670,7 +686,7 @@ export const HlDesk = forwardRef<
         return true;
       },
     }),
-    [mine, shown],
+    [mine, shown, source],
   );
 
   if (status.isLoading) return null;
