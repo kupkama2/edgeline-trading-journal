@@ -76,7 +76,8 @@ export function Walkthrough() {
       } catch {
         /* the flag stays; it is not acted on twice */
       }
-      if (!memory.seen()) open(resume(steps, memory.at()));
+      // Asked for by its link: it starts, seen before or not.
+      open(resume(steps, memory.at()));
     }
     const onStart = () => open(resume(steps, memory.at()));
     window.addEventListener(START, onStart);
