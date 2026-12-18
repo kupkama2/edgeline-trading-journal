@@ -38,6 +38,17 @@ export interface TradeBox {
   /** The trade as it stands on the venue, where a change dragged on the chart waits to be confirmed: drawn dashed. */
   was?: { entry: number; stop: number; target: number | null } | null;
   dim?: boolean;
+  /** What the trade is, said on its entry: the market, and each venue it is on with its size there. */
+  tag?: TradeTag | null;
+}
+export interface TradeTag {
+  name: string;
+  venues: { mark: string; size: number | null }[];
+}
+const sizeText = (v: number) => String(Number(v.toPrecision(4)));
+/** The tag's words: "ZEC ▲", then a venue's mark with its size each. */
+export function tagCells(side: "long" | "short", tag: TradeTag): { head: string; venues: string[] } {
+  return { head: `${tag.name} ${side === "long" ? "▲" : "▼"}`, venues: tag.venues.map((v) => (v.size != null && v.size > 0 ? `${v.mark} ${sizeText(v.size)}` : v.mark)) };
 }
 
 const rgb = (hex: string) => {
@@ -310,7 +321,9 @@ export class TradeBoxShade {
     const risk0 = b.open?.initialStop != null && b.open.initialStop !== b.entry ? Math.abs(b.entry - b.open.initialStop) : risk;
     const r = pnl != null && risk0 > 0 ? `${(((last! - b.entry) * dir) / risk0).toFixed(1)}R` : null;
     // The side and size are plain from the chart: the entry's tag is what it stands at, in dollars and R, or R alone.
+    const named = b.tag ? tagCells(b.side, b.tag) : null;
     tag(ye, [
+      ...(named ? ([[named.head, `rgba(${dir > 0 ? UP : DOWN},${k})`], ...named.venues.map((v) => [v, dark] as [string, string])] as [string, string][]) : []),
       [pnl == null ? "—" : this.rOnly ? (r ? (r.startsWith("-") ? `−${r.slice(1)}` : `+${r}`) : "—") : r ? `${fmtMoney(pnl)}  ${r}` : fmtMoney(pnl), `rgba(${up ? UP : DOWN},${k})`],
       // Banked by partials already taken, here or on the venue.
       ...(b.open?.booked != null ? ([[`✓ ${fmtMoney(b.open.booked)}`, dark]] as [string, string][]) : []),
@@ -379,6 +392,40 @@ export class TradeBoxShade {
     this.rects.push({ id: b.id, x0: x0 / hr, x1: x1 / hr, top: Math.min(...yAll), bottom: Math.max(...yAll) });
     const h = this.hoverAt;
     const over = !!h && h.x * hr >= x0 && h.x * hr <= x1 && h.y >= Math.min(...yAll) - 4 && h.y <= Math.max(...yAll) + 4;
+    // What it is, always: the market and side, and each venue with its size. Hollow: it waits.
+    const named = b.tag ? tagCells(b.side, b.tag) : null;
+    if (named) {
+      const side = b.side === "long" ? UP : DOWN;
+      const ka = Math.max(k, 0.9);
+      c.font = `600 ${Math.round(11 * vr)}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      c.textAlign = "left";
+      c.textBaseline = "middle";
+      const pad = 6 * hr;
+      const texts = [named.head, ...named.venues];
+      const ws = texts.map((t) => c.measureText(t).width + 2 * pad);
+      const total = ws.reduce((p, w) => p + w, 0);
+      const th = Math.round(18 * vr);
+      let x = Math.max(2, Math.min(x0, W - total - 4 * hr));
+      const top = Math.round(yE * vr - th / 2);
+      const xs = x;
+      c.save();
+      c.beginPath();
+      c.roundRect(x, top, total, th, 4 * hr);
+      c.clip();
+      texts.forEach((t, i) => {
+        c.fillStyle = `rgba(24,26,32,${0.94 * ka})`;
+        c.fillRect(x, top, ws[i] + 1, th);
+        c.fillStyle = i === 0 ? `rgba(${side},${ka})` : `rgba(255,255,255,${0.9 * ka})`;
+        c.fillText(t, x + pad, top + th / 2 + 0.5 * vr);
+        x += ws[i];
+      });
+      c.restore();
+      c.strokeStyle = `rgba(${side},${0.85 * ka})`;
+      c.lineWidth = Math.max(1, Math.round(hr));
+      c.beginPath();
+      c.roundRect(xs + 0.5, top + 0.5, total - 1, th - 1, 4 * hr);
+      c.stroke();
+    }
     if (b.dim && !over) return;
     // The tool's labels, centred on the part of the box on screen.
     const cx = (x0 + x1) / 2;
@@ -405,7 +452,8 @@ export class TradeBoxShade {
     if (yT != null && b.target != null) tag(yT, `${b.target} (${pct(b.target)})`, TARGET, up(yT) ? "above" : "below");
     tag(yS, `${b.stop} (${pct(b.stop)})`, STOP, up(yS) ? "above" : "below");
     const rr = b.target != null && risk > 0 ? ` ${(Math.abs(b.target - b.entry) / risk).toFixed(1)}R` : "";
-    tag(yE, `${b.side}${rr}`, LINE, "middle");
+    if (!named) tag(yE, `${b.side}${rr}`, LINE, "middle");
+    else if (rr) tag(yE, rr.trim(), LINE, "above");
     if (b.dim) return;
     // Handles: a white square ringed in the line's colour, at the box's edge, on each price that can be dragged.
     const hx = x1 < W - 6 * hr ? x1 : x0;

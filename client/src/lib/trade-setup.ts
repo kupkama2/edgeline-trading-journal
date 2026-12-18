@@ -16,6 +16,8 @@ export interface TradeSetup {
   risk?: { hl?: number; ownit?: number };
   /** Open the ticket armed: the Send button already asks for the one confirm click. Nothing is sent without it. */
   arm?: boolean;
+  /** The entry follows a level on the venue ("fib:<rule>:<coeff>", "vwap:day"). The stop may then be 0: his to set. */
+  peg?: string;
 }
 
 export const SETUP_EVENT = "edgeline:trade-setup";
@@ -24,7 +26,9 @@ let waiting: TradeSetup | null = null;
 const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
 /** The setup when it is one: prices there, the stop on the losing side, a target (if any) on the winning one. */
 export function validSetup(s: TradeSetup): TradeSetup | null {
-  if (!s.coin || !ok(s.entry) || !ok(s.stop)) return null;
+  if (!s.coin || !ok(s.entry)) return null;
+  if (s.peg && !ok(s.stop)) return { ...s, stop: 0, target: null };
+  if (!ok(s.stop)) return null;
   const dir = s.side === "long" ? 1 : -1;
   if ((s.entry - s.stop) * dir <= 0) return null;
   const target = ok(s.target) && (s.target - s.entry) * dir > 0 ? s.target : null;

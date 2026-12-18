@@ -27,6 +27,8 @@ import { setToolHost, useFavourites } from "@/lib/favorites";
 import { deleteTemplate, saveTemplate, useTemplates, type Template } from "@/lib/drawing-templates";
 import { FIB_BANDS, liveAlertsOf, liveFibs, sameBand, untilOf, useCreateRule, usePatchFib, useRules, useStopRule, type RuleView } from "@/lib/terminal-rules";
 import { useToast } from "@/hooks/use-toast";
+import { ZoneShade, type Seg } from "@/components/chart/shades";
+import { fibForward } from "@shared/fib-forward";
 
 /**
  * His fib, as his TradingView "Bull Fib Area" / "Bear Fib Area" templates:
@@ -220,6 +222,23 @@ function fibLit(base: any): any {
  * half of it, so a fib drawn far back does not cover the chart. The fade moves in tenths, so price ticks redraw
  * it only when a level's step changes.
  */
+/** How strong a level is for its distance from price: 1 near, 0 past half the pane. With the fade off, always 1. */
+function nearness(price: number, chart: { chart: IChartApi; series: ISeriesApi<"Candlestick"> }, last: number | undefined): number {
+  const h = chart.chart.panes()[0]?.getHeight() ?? 0;
+  const yNow = last != null ? chart.series.priceToCoordinate(last) : null;
+  const y = chart.series.priceToCoordinate(price);
+  if (yNow == null || y == null || !h) return 1;
+  return Math.round(Math.max(0, Math.min(1, 1 - (Math.abs(y - yNow) / h - 0.15) / 0.35)) * 10) / 10;
+}
+/** Away from the mouse the fib itself is a ghost (there to be found by the mouse): its levels are drawn forward instead. */
+function fibGhost(base: any): any {
+  return { ...base, fillBackground: false, showText: false, extendRight: true, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, color: alphaTimes(l.color, 0.12) })) };
+}
+const solid = (c: string, a: number) => {
+  const m = /^rgba\(([^)]*),\s*[\d.]+\)$/.exec(c.replace(/\s+/g, ""));
+  return m ? `rgba(${m[1]},${a})` : alphaTimes(c, a);
+};
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function fibFaded(base: any, d: any, chart: { chart: IChartApi; series: ISeriesApi<"Candlestick"> }, bars?: () => { c: number }[]): any {
   const last = bars?.().at(-1)?.c;
   const h = chart.chart.panes()[0]?.getHeight() ?? 0;
@@ -302,14 +321,48 @@ export function useChartDrawings(
           chart.series.createPriceLine({ price, title, color: "rgba(242,243,245,0.85)", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true });
         edgeLines.set(d.id, { at, lines: [line(p1, "1"), line(p0, "0")] });
       };
+      /* A fib's levels where they matter: from the price forward while untouched since its newer end, from that
+         end and fading once reached. The whole fib, from its bottom to its high, shows under the mouse. */
+      const forward = new ZoneShade();
+      chart.series.attachPrimitive(forward as any);
+      let forwardSig = "";
+      const drawForward = () => {
+        const all = barsRef.current?.() ?? [];
+        const last = all.at(-1)?.c;
+        const zones: { lo: number; hi: number; color: string; from: any }[] = [];
+        const segs: Seg[] = [];
+        for (const d of m.drawings() as any[]) {
+          if (d.kind !== "fib-retracement" || d.points.length < 2) continue;
+          if (m.hoveredId() === d.id || m.selection().includes(d.id)) continue;
+          const base = baseOf(d);
+          const lines: Lvl[] = (base.levels ?? []).filter((l: Lvl) => l.visible && (l.width ?? 1) >= 0.5);
+          const out = fibForward(d.points, lines.map((l) => l.coeff), all);
+          const at = new Map<number, (typeof out)[number] & { color: string; k: number }>();
+          out.forEach((f, i) => {
+            const k = base.edgelineFade !== false ? nearness(f.price, chart, last) : 1;
+            if (k <= 0) return;
+            const main = FIB_MAIN.some((c) => Math.abs(c - f.coeff) < 1e-6);
+            at.set(f.coeff, { ...f, color: lines[i].color, k });
+            segs.push({ price: f.price, color: solid(lines[i].color, 0.9 * k), from: (f.from / 1000) as any, touch: f.touch != null ? ((f.touch / 1000) as any) : null, dash: [], ...(main ? { label: String(f.coeff), rank: k } : {}) });
+          });
+          // His two pockets, shaded between their lines.
+          for (const [a, b] of [[0.618, 0.66], [0.7275, 0.786]]) {
+            const x = at.get(a);
+            const y = at.get(b);
+            if (x && y) zones.push({ lo: Math.min(x.price, y.price), hi: Math.max(x.price, y.price), color: solid(x.color, 0.14 * Math.min(x.k, y.k) * (x.touch != null && y.touch != null ? 0.5 : 1)), from: (Math.min(x.from, y.from) / 1000) as any });
+          }
+        }
+        const sig = JSON.stringify([zones, segs]);
+        if (sig === forwardSig) return;
+        forwardSig = sig;
+        forward.set(zones, segs);
+      };
       const dressOne = (d: any) => {
         if (d.kind !== "fib-retracement" || d.points.length < 2) return;
         const base = baseOf(d);
         const lit = m.hoveredId() === d.id || m.selection().includes(d.id);
         edges(d, lit);
-        let want = base;
-        if (lit) want = fibLit(base);
-        else if (base.edgelineFade !== false) want = fibFaded(base, d, chart, barsRef.current);
+        const want = lit ? fibLit(base) : fibGhost(base);
         if (JSON.stringify(want) === JSON.stringify(d.style)) return;
         if (!canon.has(d.id)) canon.set(d.id, base);
         quiet = true;
@@ -322,6 +375,7 @@ export function useChartDrawings(
         raf = requestAnimationFrame(() => {
           raf = 0;
           for (const d of m.drawings()) dressOne(d);
+          drawForward();
         });
       };
       /* Orange when drawn up, blue when drawn down, as his two templates; it follows when an anchor is dragged
@@ -336,6 +390,12 @@ export function useChartDrawings(
         m.update({ ...d, style: canon.get(d.id) });
       };
       const offAdd = m.on("add", recolour);
+      /* A volume profile covers a wide box and takes every click inside it: kept behind the other drawings, so a
+         line drawn across it (an anchored VWAP, a level) is the one a click finds. */
+      const behind = (d: any) => {
+        if (d?.kind === "fixed-range-volume-profile" || d?.kind === "anchored-volume-profile") m.sendToBack(d.id);
+      };
+      const offBehind = m.on("add", behind);
       const offUpd = m.on("update", recolour);
       const offRemove = m.on("remove", (d: any) => {
         const id = d?.id ?? d;
@@ -347,6 +407,7 @@ export function useChartDrawings(
         // Drawings kept before markets shared one key are under the symbol as it was written.
         const saved = localStorage.getItem(storeKey(symbol)) ?? localStorage.getItem(rawKey(symbol));
         if (saved) m.importJSON(swapOldPositionColours(saved));
+        for (const d of m.drawings()) behind(d);
       } catch {
         /* A broken entry is dropped rather than blocking the chart. */
       }
@@ -480,6 +541,7 @@ export function useChartDrawings(
         off();
         offAdd();
         offUpd();
+        offBehind();
         offRemove();
         offSel();
         offText();
@@ -487,6 +549,11 @@ export function useChartDrawings(
         window.removeEventListener(CHART_STATE_EVENT, takeIn);
         clearInterval(tick);
         if (raf) cancelAnimationFrame(raf);
+        try {
+          chart.series.detachPrimitive(forward as any);
+        } catch {
+          /* The chart went first. */
+        }
         try {
           for (const e of Array.from(edgeLines.values())) for (const l of e.lines) chart.series.removePriceLine(l);
         } catch {
@@ -803,6 +870,20 @@ export function useFibActions(dm: DrawingManager | null, coin: string | undefine
     ruleOf,
     alertsOf,
     following: (id: string) => !!ruleOf(id)?.params?.follow,
+    anchors,
+    /** The server's copy of this Fib, made now when there is none: what an order pegged to one of its levels follows. */
+    async ensure(id: string): Promise<number | null> {
+      const r = ruleOf(id);
+      if (r) return r.id;
+      const at = anchors(id);
+      if (!at) return null;
+      try {
+        return (await create.mutateAsync({ kind: "fib", coin, drawingId: id, ...at, follow: false })).id;
+      } catch (err) {
+        fail(err);
+        return null;
+      }
+    },
     follow(id: string, on: boolean) {
       const r = ruleOf(id);
       const until = untilOf(alertsOf(id).map((x) => x.params));
