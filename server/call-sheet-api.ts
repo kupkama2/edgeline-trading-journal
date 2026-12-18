@@ -13,6 +13,7 @@
  *     -H "Content-Type: application/json" -d '{"writes":[{"op":"set","collection":"calls","id":"2026-12-03__severin","data":{…}}]}'
  *   curl "https://<host>/api/call-sheet/pull?collection=meta&id=coachPrefs" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
  */
+import { registerPilotRoutes } from "./pilot";
 import express, { type Express, type Request, type Response } from "express";
 import { bearerOnly } from "./bearer";
 import { z } from "zod";
@@ -202,7 +203,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot"];
 let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
 let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
 let sheetBuildingGen = 0;
@@ -254,6 +255,7 @@ async function candlesJson(): Promise<{ gen: number; json: string }> {
 /** The page's door: the owner's, behind the wall. */
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
+  registerPilotRoutes(app);
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
   app.get("/api/call-sheet", async (req: Request, res: Response) => {

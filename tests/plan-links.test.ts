@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkNames, maNow, maRefs, planLink, planLinks, readLine } from "@shared/plan-links";
+import { linkNames, maNow, maRefs, planLink, planLinks, readLine, tradeLine } from "@shared/plan-links";
 
 describe("planLink", () => {
   it("reads a reclaim and where it leads", () => {
@@ -22,6 +22,20 @@ describe("planLink", () => {
     expect(linkNames(l, 100.005)).toBe(true);
     expect(linkNames(l, 110)).toBe(false);
     expect(linkNames(l, 118, 121)).toBe(true);
+  });
+});
+
+describe("a stated trade", () => {
+  it("is not a condition: its arrow is entry to target, its stop leads nowhere", () => {
+    expect(planLink("Long ABC from 100.5 → 115, stop 95 (trades/2026-01-02-coach-2): swing")).toBeNull();
+    expect(planLink("Earlier short from 120 → 110, stop 124: stopped by price")).toBeNull();
+    expect(tradeLine("Long above 100 → 115")).toBe(false);
+    expect(planLink("Reclaim 100 → 115")?.targets).toEqual([115]);
+  });
+  it("still names its prices, and not the record it points to", () => {
+    const r = readLine("Long ABC from 100.5 → 115, stop 95 (trades/2026-01-02-coach-2)", () => null);
+    expect(r.link).toBeNull();
+    expect(r.prices).toEqual([100.5, 115, 95]);
   });
 });
 
