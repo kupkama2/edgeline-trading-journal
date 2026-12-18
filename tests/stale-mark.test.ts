@@ -137,6 +137,8 @@ describe.skipIf(!DB)("when nothing will quote the book", () => {
     server.use(express.json({ limit: "25mb" }));
     server.use((req, _res, next) => {
       (req as any).userId = userId;
+      // The owner: "ask again" is theirs alone.
+      (req as any).account = { isOwner: true };
       next();
     });
     app = createServer(server);

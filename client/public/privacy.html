@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Edgeline: Privacy</title>
+    <meta name="description" content="Draft privacy notice for Edgeline: what the journal stores and how to have it deleted." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1017'/%3E%3Cpath d='M6 22 L13 13 L18 18 L26 8' stroke='%23ef4444' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        --bg: #0a0d13;
+        --panel: #10141c;
+        --line: #1f2633;
+        --text: #e8ebf1;
+        --dim: #8b94a7;
+        --red: #ef4444;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+      a { color: inherit; }
+      header.top { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+      header.top .name { font-weight: 800; letter-spacing: -0.01em; font-size: 15px; display: flex; align-items: center; gap: 8px; text-decoration: none; }
+      header.top .sp { flex: 1; }
+      header.top nav a { font-size: 13px; color: var(--dim); text-decoration: none; margin-left: 16px; }
+      header.top nav a:hover, header.top nav a.on { color: var(--text); }
+      main { max-width: 680px; margin: 0 auto; padding: 40px 20px 72px; }
+      h1 { font-size: 32px; line-height: 1.12; letter-spacing: -0.02em; margin: 0 0 8px; }
+      h2 { font-size: 17px; letter-spacing: -0.01em; margin: 32px 0 8px; }
+      p, li { color: var(--dim); font-size: 15px; }
+      p { margin: 0 0 12px; }
+      ul { margin: 0 0 12px; padding-left: 18px; }
+      li { margin: 4px 0; }
+      b { color: var(--text); font-weight: 600; }
+      .draft { border: 1px solid var(--red); border-radius: 10px; background: var(--panel); padding: 12px 14px; margin: 20px 0 8px; color: var(--text); font-size: 14px; }
+      .when { font: 12px ui-monospace, monospace; color: var(--dim); }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <a class="name" href="/">
+        <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0d1017" /><path d="M6 22 L13 13 L18 18 L26 8" stroke="#ef4444" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        Edgeline
+      </a>
+      <span class="sp"></span>
+      <nav>
+        <a href="/terms">Terms</a>
+        <a href="/privacy" class="on">Privacy</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Privacy</h1>
+      <p class="when">Draft, not yet in force</p>
+      <p class="draft"><b>Draft.</b> This page is a placeholder written to describe the service honestly. It has not been reviewed by a lawyer and is not yet a binding document. It will be replaced before the service is offered for sale.</p>
+
+      <h2>Who is responsible</h2>
+      <p>[Company name] runs Edgeline and is responsible for the data described here. Contact: [contact email].</p>
+
+      <h2>What is stored</h2>
+      <ul>
+        <li><b>Your account.</b> The email address, name and profile picture that Google gives when you sign in. No password is stored: signing in is done by Google.</li>
+        <li><b>Your journal.</b> Your trades, notes, tags, reviews, screenshots you upload, and what you draw on charts.</li>
+        <li><b>Exchange keys and wallet addresses</b> that you add. Keys are stored encrypted and are used only to read your fills and to place the orders you send.</li>
+        <li><b>Paper trading.</b> Simulated orders and balances, kept like the rest of your journal.</li>
+        <li><b>Server logs.</b> Which address was asked for, when, and whether it worked. Not the contents of your journal.</li>
+      </ul>
+
+      <h2>Who else receives it</h2>
+      <ul>
+        <li><b>Google</b>, to sign you in.</li>
+        <li><b>The exchanges you connect</b>, which are asked for your fills and sent the orders you place.</li>
+        <li><b>AI providers</b>, when you use an AI read: the note, screenshot or question you send is passed to the model that answers it.</li>
+        <li><b>Hosting and database providers</b> that run the service.</li>
+      </ul>
+      <p>Your data is not sold and is not used for advertising.</p>
+      <p>[To be written with a lawyer: the legal basis for processing, the named providers and where they are located, how long data is kept, and your rights under the law that applies to you.]</p>
+
+      <h2>Cookies</h2>
+      <p>One cookie: the session cookie that keeps you signed in. There are no advertising or analytics cookies. Some settings, such as chart layout, are kept in your browser's own storage.</p>
+
+      <h2>The demo and trial journals</h2>
+      <p>The demo is a sample journal shared by every visitor; nothing you do in it is saved. A trial journal read from a wallet address you paste in is deleted after a few days unless you sign up to keep it.</p>
+
+      <h2>Deleting your account</h2>
+      <p>Write to [contact email] from the address you sign in with. Your account, journal and stored keys are then deleted. You can remove a stored exchange key yourself at any time in Settings.</p>
+    </main>
+  </body>
+</html>

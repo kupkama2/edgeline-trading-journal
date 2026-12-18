@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Edgeline: Terms</title>
+    <meta name="description" content="Draft terms of use for Edgeline, a trading journal and charting tool." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1017'/%3E%3Cpath d='M6 22 L13 13 L18 18 L26 8' stroke='%23ef4444' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        --bg: #0a0d13;
+        --panel: #10141c;
+        --line: #1f2633;
+        --text: #e8ebf1;
+        --dim: #8b94a7;
+        --red: #ef4444;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+      a { color: inherit; }
+      header.top { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+      header.top .name { font-weight: 800; letter-spacing: -0.01em; font-size: 15px; display: flex; align-items: center; gap: 8px; text-decoration: none; }
+      header.top .sp { flex: 1; }
+      header.top nav a { font-size: 13px; color: var(--dim); text-decoration: none; margin-left: 16px; }
+      header.top nav a:hover, header.top nav a.on { color: var(--text); }
+      main { max-width: 680px; margin: 0 auto; padding: 40px 20px 72px; }
+      h1 { font-size: 32px; line-height: 1.12; letter-spacing: -0.02em; margin: 0 0 8px; }
+      h2 { font-size: 17px; letter-spacing: -0.01em; margin: 32px 0 8px; }
+      p, li { color: var(--dim); font-size: 15px; }
+      p { margin: 0 0 12px; }
+      ul { margin: 0 0 12px; padding-left: 18px; }
+      li { margin: 4px 0; }
+      b { color: var(--text); font-weight: 600; }
+      .draft { border: 1px solid var(--red); border-radius: 10px; background: var(--panel); padding: 12px 14px; margin: 20px 0 8px; color: var(--text); font-size: 14px; }
+      .when { font: 12px ui-monospace, monospace; color: var(--dim); }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <a class="name" href="/">
+        <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0d1017" /><path d="M6 22 L13 13 L18 18 L26 8" stroke="#ef4444" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        Edgeline
+      </a>
+      <span class="sp"></span>
+      <nav>
+        <a href="/terms" class="on">Terms</a>
+        <a href="/privacy">Privacy</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Terms of use</h1>
+      <p class="when">Draft, not yet in force</p>
+      <p class="draft"><b>Draft.</b> This page is a placeholder written to describe the service honestly. It has not been reviewed by a lawyer and is not yet a binding document. It will be replaced before the service is offered for sale.</p>
+
+      <h2>Who provides it</h2>
+      <p>Edgeline is provided by [Company name]. Questions go to [contact email].</p>
+
+      <h2>What the service is</h2>
+      <p>Edgeline is a trading journal and charting tool. It records your trades, measures them, and shows them on charts. On the accounts where it is enabled, it can also send orders to an exchange for you.</p>
+      <ul>
+        <li><b>Not financial advice.</b> Nothing in the service, including its statistics, its screener and its AI reads, is a recommendation to buy or sell anything. Decisions and their results are yours.</li>
+        <li><b>No custody.</b> Edgeline never holds your money or your assets. They stay on the exchange or in the wallet you use.</li>
+        <li><b>Exchange keys.</b> A key you store is kept encrypted and is used only to read your fills and to place the orders you send. Use a key without withdrawal permission.</li>
+        <li><b>Paper trading is simulated.</b> A paper account uses pretend money against market prices. Its results are not real, and real orders would not always have filled at the same prices.</li>
+      </ul>
+
+      <h2>Your account</h2>
+      <p>You sign in with a Google account. You are responsible for what is done from your account and for the keys you choose to store in it.</p>
+
+      <h2>What can go wrong</h2>
+      <p>Prices, fills and statistics come from third-party exchanges and can be late, incomplete or wrong. AI reads can be wrong. An order sent through the service can fail, fill partly or fill at a different price. The service is provided as it is, without a promise that it is always available or free of errors.</p>
+      <p>[To be written with a lawyer: limits of liability, governing law, payment and refunds, ending an account, changes to these terms.]</p>
+
+      <h2>Acceptable use</h2>
+      <p>Do not use the service to break the law or an exchange's rules, to get at another person's data, or to load it in a way meant to disrupt it for others.</p>
+
+      <h2>Leaving</h2>
+      <p>You can stop using the service at any time. To have your account and its data deleted, write to [contact email]. See the <a href="/privacy">privacy page</a> for what is stored.</p>
+    </main>
+  </body>
+</html>

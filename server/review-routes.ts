@@ -23,7 +23,7 @@ import {
   weekStartKey,
 } from "@shared/weekly-insights";
 import { statTradesOf } from "@shared/pair-pnl";
-import { costly, extractJson, callLLM, readStaleNotes } from "./llm";
+import { costly, dailyLimitMessage, overDailyLimit, extractJson, callLLM, readStaleNotes } from "./llm";
 
 const INSIGHTS_TOKENS = 3000;
 
@@ -80,7 +80,8 @@ export function registerReviewRoutes(app: Express): void {
    * this costs one model call a week rather than one per page load.
    */
   app.post("/api/weekly-insights", async (req, res) => {
-    if (costly(req, res)) return;
+    // The day's count is taken where the model is called: a week already read is answered from what was kept.
+    if (costly(req, res, { peek: true })) return;
     const weekStartInput =
       typeof req.body?.weekStart === "string" ? req.body.weekStart : undefined;
     const force = req.body?.force === true;
@@ -142,6 +143,7 @@ export function registerReviewRoutes(app: Express): void {
       });
     }
 
+    if (overDailyLimit(req)) return res.status(429).json({ message: dailyLimitMessage() });
     try {
       const text = await callLLM(
         WEEKLY_INSIGHTS_PROMPT.replace("{{BUNDLE}}", JSON.stringify(bundle, null, 1)),

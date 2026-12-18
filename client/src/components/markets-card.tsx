@@ -18,6 +18,7 @@ import { Loader2, RefreshCw, Stethoscope } from "lucide-react";
 import { useState } from "react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import type { SessionResponse } from "@/components/login-gate";
 
 interface MarketStatus {
   pairs: number;
@@ -52,6 +53,7 @@ export function MarketsCard() {
     staleTime: 60_000,
   });
   const hl = data?.hyperliquid;
+  const admin = useQuery<SessionResponse>({ queryKey: ["/api/session"] }).data?.admin === true;
   const qc = useQueryClient();
   const { toast } = useToast();
 
@@ -96,6 +98,8 @@ export function MarketsCard() {
     <Card className="border-card-border bg-card p-4 sm:p-5" data-testid="card-markets">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold tracking-tight">Markets the journal can read</h2>
+        {/* Asking the venues again is the owner's: it is spent from what every account shares. */}
+        {admin && (
         <div className="flex flex-wrap items-center gap-1">
         <Button
           size="sm"
@@ -129,6 +133,7 @@ export function MarketsCard() {
           Read them again
         </Button>
         </div>
+        )}
       </div>
       <p className="mt-1 text-[12px] leading-snug text-muted-foreground">
         Fetched from each venue once a day and cached. A symbol missing from these lists cannot be

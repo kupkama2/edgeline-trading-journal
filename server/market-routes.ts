@@ -2,6 +2,7 @@
 import type { Express } from "express";
 import { loggableError } from "./errors";
 import { meterReport } from "./meter";
+import { adminOnly } from "./admin";
 import { forgetBars } from "./bar-store";
 import { store } from "./request-store";
 import { CHECK_FIELDS, checkOutcomes, ensureCatalogue } from "./outcomes";
@@ -446,8 +447,12 @@ export function registerMarketRoutes(app: Express): void {
    * picker wondering why. It also means a deploy that teaches the journal to
    * fetch MORE — another venue, another book — is handed yesterday's rows and
    * cannot show what it learned until tomorrow.
+   *
+   * The owner's only: what it clears is held for every account at once, and
+   * the reads that follow are spent from the one allowance the venues give
+   * this server.
    */
-  app.post("/api/markets/refresh", async (_req, res) => {
+  app.post("/api/markets/refresh", adminOnly, async (_req, res) => {
     // "Ask again" has to mean everything, or a refresh pressed because the
     // prices looked wrong hands back the same held prices.
     forgetRefusals();
@@ -471,9 +476,9 @@ export function registerMarketRoutes(app: Express): void {
    *
    * For when a count reads zero and the question is no longer "is it broken"
    * but "in which of five ways". Costs four requests and is only asked for by
-   * hand.
+   * hand, by the owner.
    */
-  app.get("/api/hyperliquid/probe", async (_req, res) => {
+  app.get("/api/hyperliquid/probe", adminOnly, async (_req, res) => {
     res.json(await probeHyperliquid());
   });
 

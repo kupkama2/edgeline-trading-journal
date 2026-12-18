@@ -208,7 +208,8 @@ export function registerNoteRoutes(app: Express): void {
   });
 
   app.post("/api/notes/read", async (req, res) => {
-    if (costly(req, res)) return;
+    // Each note read is counted against the day as it is read (readStaleNotes).
+    if (costly(req, res, { peek: true })) return;
     const from = typeof req.body?.from === "string" ? req.body.from : null;
     const to = typeof req.body?.to === "string" ? req.body.to : null;
     res.json({ ok: true, ...(await readStaleNotes(req, from && to ? { from, to } : undefined)) });
