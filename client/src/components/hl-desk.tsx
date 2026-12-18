@@ -23,6 +23,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
+import { mergeSends, ownitOnly, sendsFromLog, twinOf, type OwnitSend } from "@shared/ownit-sends";
 import { buildEntryContext, type ChartNow, type EntryContext, type EntryLevel } from "@shared/entry-context";
 
 const n = (s: string): number | null => {
@@ -77,6 +78,33 @@ const readLog = (): SendLog[] => {
   }
 };
 
+/** What went to Ownit from this browser: the only record of a trade there. */
+const SENDS_KEY = "edgeline.terminal.ownit-sends.v1";
+const readSends = (): OwnitSend[] => {
+  let stored: OwnitSend[] = [];
+  try {
+    const v = JSON.parse(localStorage.getItem(scopedKey(SENDS_KEY)) ?? "[]");
+    stored = Array.isArray(v) ? v.filter((e) => e && typeof e.at === "string" && typeof e.coin === "string") : [];
+  } catch {
+    /* none kept */
+  }
+  return mergeSends(stored, sendsFromLog(readLog()));
+};
+const writeSends = (v: OwnitSend[]) => {
+  try {
+    localStorage.setItem(scopedKey(SENDS_KEY), JSON.stringify(v.slice(0, 100)));
+  } catch {
+    /* kept only where storage works */
+  }
+};
+/** A venue's mark: one letter in a chip, named on hover. */
+const VenueMark = ({ mark, size }: { mark: "H" | "O"; size: number | null }) => (
+  <span className="inline-flex items-center gap-1" title={mark === "H" ? "Hyperliquid" : "Ownit: as sent from here"}>
+    <span className="grid h-3.5 w-3.5 place-items-center rounded-sm bg-secondary text-[9px] font-semibold leading-none text-foreground">{mark}</span>
+    {size != null && size > 0 && <span className="tabular-nums">{Number(size.toPrecision(4))}</span>}
+  </span>
+);
+
 export interface HlDeskHandle {
   /** A line dragged on the chart. */
   /** A line dragged on the chart: a trade's (tradeId) is moved on the venue when let go; the ticket's fills its field. */
@@ -100,7 +128,7 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
 );
 
 /** A trade as a position box; `from`: when it was placed (ms), none for the ticket not sent yet. */
-export type PlanBox = { id?: number; side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"] };
+export type PlanBox = { tag?: import("./trade-box-shade").TradeBox["tag"]; id?: number; side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"] };
 
 export const HlDesk = forwardRef<
   HlDeskHandle,
@@ -340,6 +368,29 @@ export const HlDesk = forwardRef<
   const problems = Array.from(new Set(venues.filter((v) => v.on).flatMap((v) => v.wrong)));
   const [sending, setSending] = useState(false);
   const [log, setLog] = useState<SendLog[]>(readLog);
+  const [sends, setSends] = useState<OwnitSend[]>(readSends);
+  const saveSends = (next: OwnitSend[]) => {
+    writeSends(next);
+    setSends(next);
+  };
+  // A send is bound to its Hyperliquid trade once found, so a moved entry does not part them.
+  useEffect(() => {
+    let next = sends;
+    for (const t of mine) {
+      if (next.some((x) => x.tradeId === t.id)) continue;
+      const tw = twinOf(t, coin, next);
+      if (tw) next = next.map((x) => (x === tw ? { ...x, tradeId: t.id } : x));
+    }
+    if (next !== sends) saveSends(next);
+  }, [mine, sends, coin]); // eslint-disable-line react-hooks/exhaustive-deps
+  const short = coin.includes(":") ? coin.split(":").pop()! : coin;
+  const sizeOf = (t: TradeWithTags) => (t.status === "open" ? Number(positionLedger(t).openQty.toPrecision(8)) : t.size);
+  const tagOf = (t: TradeWithTags) => {
+    const ow = twinOf(t, coin, sends);
+    return { name: short, venues: [{ mark: "H", size: sizeOf(t) }, ...(ow ? [{ mark: "O", size: ow.size }] : [])] };
+  };
+  /** Sent to Ownit alone: no trade here stands for them. */
+  const lone = useMemo(() => ownitOnly(coin, sends), [coin, sends]);
   /** One venue after the other, each answer written down whether it worked or not; one failing does not stop the next. */
   const sendAll = async () => {
     if (!plan || sending) return;
@@ -425,6 +476,8 @@ export const HlDesk = forwardRef<
     const next = [row, ...readLog()].slice(0, 50);
     localStorage.setItem(scopedKey(LOG_KEY), JSON.stringify(next));
     setLog(next);
+    const ow = todo.find((v, i) => v.id === "ownit" && results[i]?.ok);
+    if (ow) saveSends([{ at: row.at, coin, long, entry: ow.p.entry, size: ow.p.size, stop: ow.p.stop, target: ow.p.target ?? null, hl: okIds.includes("hl") }, ...readSends()]);
     const failed = results.filter((r) => !r.ok);
     toast({ title: failed.length ? `Not done: ${failed.map((r) => r.venue).join(", ")}` : `Sent: ${results.map((r) => r.venue).join(", ")}`, description: results.map((r) => `${r.venue}: ${r.text}`).join(" · "), variant: failed.length ? "destructive" : undefined });
   };
@@ -548,7 +601,7 @@ export const HlDesk = forwardRef<
       // An open one is drawn as a position; its lines stay for dragging and its prices on the scale.
       const on = t.status === "open";
       // Each line can be dragged: let go, the trade moves there on the venue.
-      out.push({ price: entryOf(t), label: waiting ? `${t.direction} · resting` : t.direction, color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id, hidden: on });
+      out.push({ price: entryOf(t), label: "", color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id, hidden: on });
       const s = stopOf(t);
       if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: !on, field: "initialStop", tradeId: t.id, hidden: on });
       if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: !on, field: "initialTarget", tradeId: t.id, hidden: on });
@@ -557,27 +610,31 @@ export const HlDesk = forwardRef<
   }, [focusLines, kept, edits, peek, held]);
   const keptBoxes = useMemo<PlanBox[]>(
     () =>
-      kept.flatMap((t) => {
+      kept.flatMap((t): PlanBox[] => {
         const s = stopOf(t);
-        return s != null && s !== entryOf(t) ? [{ id: t.id, side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: entryOf(t), stop: s, target: targetOf(t), from: Date.parse(t.entryTime) || null, was: wasOf(t), open: openOf(t) }] : [];
-      }),
-    [kept, edits, peek, exits, held],
+        return s != null && s !== entryOf(t) ? [{ tag: tagOf(t), id: t.id, side: t.direction === "long" ? ("long" as const) : ("short" as const), entry: entryOf(t), stop: s, target: targetOf(t), from: Date.parse(t.entryTime) || null, was: wasOf(t), open: openOf(t) }] : [];
+      }).concat(
+        tradesOff
+          ? []
+          : lone.flatMap((o): PlanBox[] => (o.stop != null && o.stop !== o.entry ? [{ tag: { name: short, venues: [{ mark: "O", size: o.size }] }, side: o.long ? ("long" as const) : ("short" as const), entry: o.entry, stop: o.stop, target: o.target ?? null, from: Date.parse(o.at) || null }] : [])),
+      ),
+    [kept, edits, peek, exits, held, sends, lone, tradesOff],
   );
-  const keptSig = keptBoxes.map((b) => `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}`).join(",");
+  const keptSig = keptBoxes.map((b) => `${JSON.stringify(b.tag ?? null)}|${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}`).join(",");
   useEffect(() => onKept?.(keptBoxes), [keptSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onKept?.([]), []); // eslint-disable-line react-hooks/exhaustive-deps
   /* The same trade as a position box, so it reads as a trade and not three lines. His own drawing is that box already. */
   const box = useMemo<PlanBox | null>(() => {
     if (shown) {
       const s = stopOf(shown);
-      return s != null ? { id: shown.id, side: shown.direction === "long" ? "long" : "short", entry: entryOf(shown), stop: s, target: targetOf(shown), from: Date.parse(shown.entryTime) || null, was: wasOf(shown), open: openOf(shown) } : null;
+      return s != null ? { tag: tagOf(shown), id: shown.id, side: shown.direction === "long" ? "long" : "short", entry: entryOf(shown), stop: s, target: targetOf(shown), from: Date.parse(shown.entryTime) || null, was: wasOf(shown), open: openOf(shown) } : null;
     }
     const e = n(entry);
     const s = n(stop);
     if (!open || e == null || s == null || e === s || drawn.current === `${entry}|${stop}|${target}`) return null;
     return { side: long ? "long" : "short", entry: e, stop: s, target: n(target) };
-  }, [shown, entry, stop, target, long, open, edits, peek, exits, held]);
-  const boxSig = box ? `${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${JSON.stringify(box.open?.stops ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
+  }, [shown, entry, stop, target, long, open, edits, peek, exits, held, sends]);
+  const boxSig = box ? `${JSON.stringify(box.tag ?? null)}|${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${JSON.stringify(box.open?.stops ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}`).join(",");
@@ -683,7 +740,7 @@ export const HlDesk = forwardRef<
           </div>
         );
       })}
-      {mine.length > 0 && (
+      {(mine.length > 0 || lone.length > 0) && (
         <div className="bg-card py-1" data-testid="hl-desk-trades">
           <button
             type="button"
@@ -711,10 +768,36 @@ export const HlDesk = forwardRef<
               data-testid={`hl-trade-${t.id}`}
             >
               <span data-testid={`hl-trade-show-${t.id}`}>{(tradesOff || hidden.has(t.id)) ? <EyeOff className="h-3.5 w-3.5 text-muted-foreground/60" /> : <Eye className={`h-3.5 w-3.5 ${t.direction === "long" ? "text-gain" : "text-loss"}`} />}</span>
-              <span className="truncate">
-                {t.direction} {t.entryPrice}
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate">{short}</span>
+                {t.direction === "long" ? <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" /> : <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />}
+                {/* Waiting: its price, muted. On: the price it holds. */}
+                <span className={t.status === "pending" ? "text-muted-foreground" : ""} title={(t as any).pausedAt ? "Paused" : t.status === "pending" ? "Waiting to fill" : "Position on"}>{t.entryPrice}</span>
               </span>
-              <span className="text-muted-foreground">{(t as any).pausedAt ? "paused" : t.status === "pending" ? "resting" : "on"}</span>
+              <span className="flex items-center gap-2">
+                {tagOf(t).venues.map((v) => (
+                  <VenueMark key={v.mark} mark={v.mark as "H" | "O"} size={v.size} />
+                ))}
+              </span>
+            </button>
+          ))}
+          {lone.map((o) => (
+            /* Sent to Ownit alone: what was sent, since Ownit reports nothing back. A double-click clears it. */
+            <button
+              key={o.at}
+              type="button"
+              onDoubleClick={() => saveSends(sends.filter((x) => x.at !== o.at))}
+              title="Sent to Ownit from here; Edgeline cannot see what became of it · Double-click: clear"
+              className="grid w-full select-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 py-1 pl-3 pr-3 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60"
+              data-testid={`ownit-sent-${o.at}`}
+            >
+              <span className="h-3.5 w-3.5" />
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate">{short}</span>
+                {o.long ? <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" /> : <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />}
+                <span className="text-muted-foreground">{o.entry}</span>
+              </span>
+              <VenueMark mark="O" size={o.size} />
             </button>
           ))}
         </div>

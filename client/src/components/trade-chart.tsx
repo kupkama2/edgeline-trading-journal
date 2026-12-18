@@ -581,9 +581,9 @@ export function Candles({
   /** The chat's version of the setup: a box beside the trader's drawn position, and the levels it named. */
   aiSetup?: AiSetup | null;
   /** The order ticket's trade (or the trade picked to manage), drawn as a position box just past the last candle. */
-  planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"] } | null;
+  planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"]; tag?: import("./trade-box-shade").TradeBox["tag"] } | null;
   /** The other trades kept on the chart (their eye on): each its own lighter box. */
-  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"] }[];
+  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"]; tag?: import("./trade-box-shade").TradeBox["tag"] }[];
   /** The dollar button on a selected long or short: hand the drawn trade to the order ticket. */
   onSetUp?: (p: DrawnPosition) => void;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
@@ -900,7 +900,7 @@ export function Candles({
     const barMs = barMsOf(interval);
     const time = (t: number) => (t / 1000) as UTCTimestamp;
     while (pool.length < want.length)
-      pool.push(a.chart.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null, lineWidth: 1 }));
+      pool.push(a.chart.addSeries(LineSeries, { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null, lineWidth: 1 }));
     pool.forEach((s, i) => {
       const c = want[i];
       if (!c) {
@@ -911,7 +911,7 @@ export function Candles({
       // Finer than the chart's bars: read at each chart bar's close; coarser: held flat across its own bar, as on its chart.
       const v = stepOnto(drawn, barMs, c.points, c.ms);
       const color = faded("#B2B5BE", Math.max(0.2, c.fade ?? 0.85));
-      s.applyOptions({ title: c.label, color, lineStyle: c.dotted ? LineStyle.Dotted : LineStyle.Solid, lastValueVisible: true });
+      s.applyOptions({ color, lineStyle: c.dotted ? LineStyle.Dotted : LineStyle.Solid });
       s.setData(drawn.flatMap((k, j) => (Number.isFinite(v[j]) ? [{ time: time(k.t), value: v[j] }] : [])));
     });
   };
@@ -936,10 +936,6 @@ export function Candles({
       .map((k, i) => ({ t: k.t, e13: e13[i], e25: e25[i], e32: e32[i] }))
       .filter((p) => Number.isFinite(p.e13))
       .map((p) => ({ ...p, dir: (p.e13 > p.e25 && p.e25 > p.e32 ? 1 : p.e13 < p.e25 && p.e25 < p.e32 ? -1 : 0) as 1 | -1 | 0 }));
-    // Named on the price scale with its timeframe, so it is never read as this chart's own band.
-    const label = want?.label ?? "";
-    a.overLines[0].applyOptions({ title: label, lastValueVisible: !!label && pts.length > 0 });
-    a.overLines[2].applyOptions({ title: label ? `${label} 32` : "", lastValueVisible: !!label && pts.length > 0 });
     a.overLines[0].setData(pts.map((p) => ({ time: time(p.t), value: p.e13, color: bandColor(p.dir) })));
     a.overLines[1].setData(pts.map((p) => ({ time: time(p.t), value: p.e25, color: faded(bandColor(p.dir), 0.6) })));
     a.overLines[2].setData(pts.map((p) => ({ time: time(p.t), value: p.e32, color: faded(bandColor(p.dir), 0.6) })));
@@ -1215,11 +1211,11 @@ export function Candles({
     if (!a) return;
     const quiet = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null } as const;
     const lines = [
-      // Each says which it is at the right edge, on the price scale, as on TradingView.
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA100", ...lineOpts(looksRef.current.ma100) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA200", ...lineOpts(looksRef.current.ma200) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "MA300", ...lineOpts(looksRef.current.ma300) }),
-      a.chart.addSeries(LineSeries, { ...quiet, lastValueVisible: true, title: "4h 200", ...lineOpts(looksRef.current.h4) }),
+      // Unnamed on the price scale: the mouse on a line says which it is.
+      a.chart.addSeries(LineSeries, { ...quiet, ...lineOpts(looksRef.current.ma100) }),
+      a.chart.addSeries(LineSeries, { ...quiet, ...lineOpts(looksRef.current.ma200) }),
+      a.chart.addSeries(LineSeries, { ...quiet, ...lineOpts(looksRef.current.ma300) }),
+      a.chart.addSeries(LineSeries, { ...quiet, ...lineOpts(looksRef.current.h4) }),
     ];
     structSeries.current = { lines };
     drawStructure();
@@ -1320,7 +1316,7 @@ export function Candles({
       }
     };
   }, [epoch]);
-  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initial ?? ""}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}` : "")).join(",");
+  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initial ?? ""}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}|${JSON.stringify(b.tag ?? null)}` : "")).join(",");
   useEffect(() => {
     const list = bars();
     const price = list.length ? list[list.length - 1].c : null;
@@ -1949,6 +1945,10 @@ export function Candles({
       const named: Named[] = [];
       if (bandRef.current) ["EMA 13", "EMA 25", "EMA 32"].forEach((name, i) => named.push({ s: a.bandLines[i], name }));
       if (overRef.current) ["EMA 13", "EMA 25", "EMA 32"].forEach((name, i) => named.push({ s: a.overLines[i], name: `${tfOf(overRef.current!.ms)} ${name}` }));
+      curveLines.current.lines.forEach((s, i) => {
+        const c = curvesRef.current?.[i];
+        if (c) named.push({ s, name: c.label });
+      });
       const fs = flowSeries.current;
       if (fs?.oiLine) named.push({ s: fs.oiLine, name: "Open interest", flow: true });
       if (fs?.cvdLine) named.push({ s: fs.cvdLine, name: "CVD", flow: true });
@@ -2476,13 +2476,6 @@ export function Candles({
       const on = w.want && room(v);
       if (on && v != null) kept.push(v);
       set(line, on, (x) => line.applyOptions({ axisLabelVisible: x }));
-    }
-    for (const s of structSeries.current?.lines ?? []) {
-      const d = s.dataByIndex(1e9, MismatchDirection.NearestLeft) as { value?: number } | null;
-      const v = d?.value != null ? y(d.value) : null;
-      const on = room(v);
-      if (on && v != null) kept.push(v);
-      set(s, on, (x) => s.applyOptions({ lastValueVisible: x }));
     }
   };
   const askThin = () => {
