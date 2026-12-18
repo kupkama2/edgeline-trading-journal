@@ -4,7 +4,8 @@ import { store } from "@/lib/scoped-storage";
 /**
  * Which design the journal wears.
  *
- * Two layouts over one set of data. V2 is the quiet journal under a header
+ * Three layouts over one set of data. V4 is V3 with the sidebar kept down the left and the score on top.
+ * Two came first: V2 is the quiet journal under a header
  * of tabs. V3 is the same pages under a sidebar, with a Today page for home:
  * what is open and at risk, the day's plan and events, and the score, at a
  * glance. No data is shaped differently between them, only drawn and
@@ -13,7 +14,7 @@ import { store } from "@/lib/scoped-storage";
  * V1, the original with every figure on the row, is retired: a browser that
  * had chosen it gets V2.
  */
-export type LayoutVersion = "v2" | "v3";
+export type LayoutVersion = "v2" | "v3" | "v4";
 
 const KEY = "edgeline.layout";
 
@@ -21,7 +22,8 @@ const KEY = "edgeline.layout";
 const DEFAULT: LayoutVersion = "v2";
 
 function stored(): LayoutVersion {
-  return store.get(KEY) === "v3" ? "v3" : DEFAULT;
+  const v = store.get(KEY);
+  return v === "v3" || v === "v4" ? v : DEFAULT;
 }
 
 const Ctx = createContext<{

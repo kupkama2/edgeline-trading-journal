@@ -73,9 +73,9 @@ export function AccountMenu() {
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         {/* On a phone the header has no room for the layout switch; it lives here instead. */}
-        {(["v2", "v3"] as const).map((id) => (
+        {(["v2", "v3", "v4"] as const).map((id) => (
           <DropdownMenuItem key={id} className="sm:hidden" onClick={() => setVersion(id)} data-testid={`menu-layout-${id}`}>
-            <span className="text-xs">{id === "v2" ? "Layout V2: tabs" : "Layout V3: sidebar and Today"}</span>
+            <span className="text-xs">{id === "v2" ? "Layout V2: tabs" : id === "v3" ? "Layout V3: sidebar and Today" : "Layout V4: sidebar stays"}</span>
             {version === id && <Check className="ml-auto h-3 w-3" />}
           </DropdownMenuItem>
         ))}

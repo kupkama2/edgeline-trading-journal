@@ -12,6 +12,7 @@ import { owedOutcome } from "@shared/aftermath";
 import { journalHealth } from "@shared/health";
 import { useGuardRails } from "@/lib/prefs";
 import { store } from "@/lib/scoped-storage";
+import { useLayout } from "@/lib/layout";
 import type { SessionResponse } from "@/components/login-gate";
 import type { CalendarEvent } from "@shared/calendar";
 import type { MoveEvent } from "@shared/position-moves";
@@ -302,6 +303,7 @@ export default function TodayPage() {
   const { data: accountSettings = [] } = useAccountSettings();
   const { data: notes } = useDailyNotes();
   const admin = Boolean(session.data?.admin);
+  const scoreFirst = useLayout().version === "v4";
   const moves = useQuery<{ events: MoveEvent[] }>({ queryKey: ["/api/followed/moves"], retry: false, staleTime: 10 * 60_000, enabled: admin });
   // Only the latest export's day is needed here, not the whole Sigil record.
   const sigilDay = useQuery<{ day: string | null }>({ queryKey: ["/api/sigil/latest-day"], retry: false, staleTime: 10 * 60_000, enabled: admin });
@@ -458,12 +460,25 @@ export default function TodayPage() {
   /** The side as an arrow: up for a long, down for a short. */
   const Side = ({ d }: { d: string }) => (d === "short" ? <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" aria-label="short" /> : <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" aria-label="long" />);
 
+  // V4 leads with the score; V3 ends on it.
+  const scoreTiles = b && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="today-score">
+          <Tile label="Today" {...tally(b.today)} />
+          <Tile label="This week" {...tally(b.week)} />
+          <Tile label="This month" {...tally(b.month)} />
+          <Tile label="Win rate" value={b.recent.winRate == null ? "—" : `${Math.round(b.recent.winRate * 100)}%`} sub={`last ${b.recent.trades} trades`} />
+          <Tile label="Process" value={score?.score == null ? "—" : String(score.score)} sub={score?.score == null ? "not enough trades yet" : score.grade} />
+        </div>
+      );
+
   return (
     <div className="space-y-4" data-testid="page-today">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-xl font-bold tracking-tight">Today</h1>
         <span className="text-xs text-muted-foreground">{new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</span>
       </div>
+
+      {scoreFirst && scoreTiles}
 
       {/* ---------------------------- open trades ---------------------------- */}
       <Card className="space-y-2.5 border-card-border bg-card p-4" data-testid="today-open">
@@ -672,16 +687,7 @@ export default function TodayPage() {
         </Card>
       </div>
 
-      {/* ------------------------------ scorecard ----------------------------- */}
-      {b && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="today-score">
-          <Tile label="Today" {...tally(b.today)} />
-          <Tile label="This week" {...tally(b.week)} />
-          <Tile label="This month" {...tally(b.month)} />
-          <Tile label="Win rate" value={b.recent.winRate == null ? "—" : `${Math.round(b.recent.winRate * 100)}%`} sub={`last ${b.recent.trades} trades`} />
-          <Tile label="Process" value={score?.score == null ? "—" : String(score.score)} sub={score?.score == null ? "not enough trades yet" : score.grade} />
-        </div>
-      )}
+      {!scoreFirst && scoreTiles}
 
       {session.data?.admin && <Round day={day} />}
 

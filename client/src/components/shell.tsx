@@ -332,9 +332,16 @@ function ThemePicker() {
  */
 function LayoutSwitch({ always = false }: { always?: boolean }) {
   const { version, setVersion } = useLayout();
+  const { setTheme } = useTheme();
+  // V4 is a look as much as an arrangement: choosing it puts its colours on too.
+  const pick = (id: LayoutVersion) => {
+    setVersion(id);
+    if (id === "v4") setTheme("v4");
+  };
   const options: { id: LayoutVersion; title: string }[] = [
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },
+    { id: "v4", title: "The sidebar stays, in the V4 colours" },
   ];
   return (
     <div
@@ -347,7 +354,7 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
         <button
           key={o.id}
           type="button"
-          onClick={() => setVersion(o.id)}
+          onClick={() => pick(o.id)}
           aria-pressed={version === o.id}
           title={o.title}
           data-testid={`button-layout-${o.id}`}
@@ -447,9 +454,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const roomy = nav.length <= NAV.length;
 
   const { version } = useLayout();
-  if (version === "v3")
+  if (version !== "v2")
     return (
       <ShellV3
+        docked={version === "v4"}
         session={session.data}
         strip={
           <>
