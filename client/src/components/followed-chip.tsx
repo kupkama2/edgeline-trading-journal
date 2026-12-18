@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -154,7 +155,7 @@ export function FollowedChip() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">
-                    <span className="font-semibold">{e.symbol}</span> <span className="text-muted-foreground">{up ? "opened" : "closed"}</span>
+                    <span className="font-semibold"><SymbolIcon symbol={e.symbol} size={13} />{e.symbol}</span> <span className="text-muted-foreground">{up ? "opened" : "closed"}</span>
                     {e.valueUsd != null && <span className="font-mono text-muted-foreground"> · {up ? "" : "was "}{fmtAmount(e.valueUsd, 0)}</span>}
                   </span>
                   <span className="block truncate text-[11px] text-muted-foreground">

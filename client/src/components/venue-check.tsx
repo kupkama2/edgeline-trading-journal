@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { Card } from "@/components/ui/card";
@@ -304,7 +305,7 @@ export function VenueCheck() {
                 {result.journalOnly.map((t) => (
                   <li key={t.id}>
                     <Link href={`/trade/${t.id}`} className="flex items-center gap-3 px-3 py-2 text-xs hover:bg-secondary/40">
-                      <span className="min-w-[4rem] font-mono font-semibold">{t.symbol}</span>
+                      <span className="min-w-[4rem] font-mono font-semibold"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
                       <span className="font-mono text-muted-foreground">
                         {num(t.entryPrice)} → {t.status === "closed" ? num(t.exitPrice) : t.status}
                       </span>

@@ -315,3 +315,28 @@ export function pilotStats(doc: PilotDoc): PilotStats {
   }
   return { equity: Math.round((doc.start + banked) * 100) / 100, start: doc.start, tiers, levels };
 }
+
+/**
+ * Why the pilot took a trade that was not all the coach's own numbers, in one line: which of entry, stop and
+ * target was worked out, or the rule a level was traded by; and that it went in at the market, when it did.
+ * Null for a trade taken exactly as given.
+ */
+export function pilotWhy(p: PilotPos, t?: CoachTrade | null): string | null {
+  const said: string[] = [];
+  if (p.strategy) {
+    const level = p.id.split(":").pop();
+    const way = p.side === "long" ? "from above, long" : "from below, short";
+    said.push(
+      p.strategy === "confirm"
+        ? `No trade given: price came to the level ${level} ${way}, a candle turned there in New York hours, entry at half that candle, stop behind the turn`
+        : `No trade given: a resting order at the edge of the box ${level}, ${way}, stop 1.5 average candles behind the box`,
+    );
+  } else if (p.tier === 2) {
+    const which = t ? (["entry", "stop", "target"] as const).filter((k) => isInferred(coachOnly(t), k)) : [];
+    said.push(which.length ? `The coach gave no ${which.join(" or ")} in numbers: worked out from the words or the chart, so half risk` : "Part of this setup was worked out, not given: half risk");
+  }
+  if (p.chased) said.push("the coach said he was in and price never came back to his entry, so it went in at the market with the size cut to the same risk");
+  if (!said.length) return null;
+  const line = said.join("; ");
+  return line[0].toUpperCase() + line.slice(1);
+}

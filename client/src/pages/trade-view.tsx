@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { ConfirmButton } from "@/components/confirm-button";
 import { OrderStoryList } from "@/components/order-story";
 import { ErrorBoundary, QueryError } from "@/components/error-boundary";
@@ -973,7 +974,7 @@ export function TradeBody({
             <ArrowDownRight className="h-4 w-4" />
           )}
         </span>
-        <h1 className="font-mono text-xl font-bold tracking-tight">{trade.symbol}</h1>
+        <h1 className="font-mono text-xl font-bold tracking-tight"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
         <Badge variant="outline" className="text-[11px] uppercase">
           {trade.status}
         </Badge>

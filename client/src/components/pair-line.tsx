@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 /**
  * A pair trade on one line, and the pair's legs: the long side, "pair", the short side, and the pair's one figure.
  * The figures are summed in shared/pair-pnl.ts; what the bigger leg holds beyond the pair is its own line, drawn by
@@ -51,7 +52,7 @@ export function PairLegs({ legs, pnlOf }: { legs: TradeWithTags[]; pnlOf: (t: Tr
         return (
           <Link key={l.id} href={`/trade/${l.id}`} className="flex items-center gap-2 rounded px-2 py-1 font-mono text-sm transition-colors hover:bg-secondary/50" data-testid={`pair-leg-${l.id}`}>
             {l.direction === "long" ? <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" aria-label="long" /> : <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" aria-label="short" />}
-            <span className="min-w-0 flex-1 truncate font-semibold">{l.symbol}</span>
+            <span className="min-w-0 flex-1 truncate font-semibold"><SymbolIcon symbol={l.symbol} size={14} />{l.symbol}</span>
             <span className={`text-xs tabular-nums ${tone(p)}`}>{p == null ? "—" : fmtMoney(p)}</span>
           </Link>
         );

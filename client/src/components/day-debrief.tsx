@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -166,7 +167,7 @@ export function DayDebrief({ day, trades }: { day: string; trades: TradeWithTags
             return (
               <div key={e.tradeId} className="space-y-1.5 rounded-md border border-card-border p-3" data-testid={`day-debrief-entry-${t.id}`}>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-mono font-semibold">{t.symbol}</span>
+                  <span className="font-mono font-semibold"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
                   <span className="text-muted-foreground">{t.direction}</span>
                   {m.actualR != null && <span className="font-mono">{fmtR(m.actualR)}</span>}
                   {m.actualPnL != null && <span className="font-mono text-muted-foreground">{fmtMoney(m.actualPnL)}</span>}

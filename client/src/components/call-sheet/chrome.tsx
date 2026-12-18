@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
@@ -582,7 +583,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
                 {t.side === "short" ? "▼" : "▲"}
               </span>
             )}
-            <b className="truncate text-[15px] leading-tight tracking-tight">{t.instrument}</b>
+            <b className="truncate text-[15px] leading-tight tracking-tight"><SymbolIcon symbol={t.instrument} size={16} />{t.instrument}</b>
             <span className="shrink-0 rounded border border-border/70 px-1 text-[10px] font-medium uppercase leading-4 tracking-wide text-muted-foreground">{MARKET_WORD[marketOf(t.instrument, ctx.candles[t.instrument]?.src)]}</span>
             {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
           </span>
@@ -628,7 +629,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           </span>
           <span className="flex min-w-0 items-center gap-1">
             {page.newTrades.has(t.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="New" />}
-            <b className="truncate text-sm tracking-tight">{t.instrument}</b>
+            <b className="truncate text-sm tracking-tight"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
             {flag && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" title={String(t.review)} />}
           </span>
           <span className="truncate text-[11px] text-muted-foreground">

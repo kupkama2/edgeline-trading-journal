@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { said } from "@/lib/format";
 import { benchmarkLabel } from "@shared/sectors";
 import { useState } from "react";
@@ -179,6 +180,7 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
     <div className="mt-2" data-testid={`screener-scan-${s.coin}`}>
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[12px]">
         <button type="button" onClick={() => onOpen(s.coin)} className="font-mono text-base font-bold hover:text-sky-400" title="Open the coin's charts" data-testid="screener-scan-open">
+          <SymbolIcon symbol={s.coin} size={16} />
           {s.coin}
         </button>
         <span className="font-mono">{fmtPx(r.mark)}</span>

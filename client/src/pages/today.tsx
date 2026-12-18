@@ -717,7 +717,7 @@ export default function TodayPage() {
                 <button type="button" onClick={() => toggle(c.id)} onDoubleClick={() => navigate(`/trade/${c.id}`)} aria-pressed={c.id === selected} aria-expanded={c.id === shown} className={`${rowCls(c.id)} flex items-baseline gap-3 px-3 py-2 text-sm`} data-testid={`today-closed-${c.id}`}>
                   <span className="w-14 shrink-0 font-mono text-[11px] text-muted-foreground">{closedOn(c.exitTime, now)}</span>
                   <span className="min-w-0 flex-1 truncate">
-                    <span className="font-semibold">{c.symbol}</span> <span className="text-muted-foreground">{c.direction}{c.entryType ? ` · ${c.entryType}` : ""}</span>
+                    <span className="font-semibold"><SymbolIcon symbol={c.symbol} size={14} />{c.symbol}</span> <span className="text-muted-foreground">{c.direction}{c.entryType ? ` · ${c.entryType}` : ""}</span>
                   </span>
                   <span className={`font-mono font-semibold ${tone(c.r)}`}>{c.r == null ? "—" : fmtR(c.r, 1)}</span>
                 </button>

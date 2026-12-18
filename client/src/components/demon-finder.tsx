@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -279,7 +280,7 @@ export function WeeklyReviewCard({
                 data-testid={`weekly-best-${t.id}`}
               >
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate font-mono text-xs font-semibold">{t.symbol}</span>
+                  <span className="truncate font-mono text-xs font-semibold"><SymbolIcon symbol={t.symbol} size={13} />{t.symbol}</span>
                   <span
                     className={`shrink-0 text-[11px] uppercase ${
                       t.direction === "long" ? "text-gain" : "text-loss"

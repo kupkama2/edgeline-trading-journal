@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { noteHash, parseNoteRead } from "@shared/note-read";
 import { useLocation } from "wouter";
@@ -228,6 +229,7 @@ export function ReviewRow({
           className="font-mono text-sm font-semibold hover:underline"
           data-testid={`button-open-${t.id}`}
         >
+          <SymbolIcon symbol={t.symbol} size={14} />
           {t.symbol}
         </button>
         <StyleChip styleId={t.styleId} />

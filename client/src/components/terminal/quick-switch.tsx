@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 /**
  * The quick switch: one key (Tab) lists the charts looked at last, the markets with a trade on and the ones opened
  * most. The first row is the chart before this one, so Tab then Enter flips between two. Typing reaches any market.
@@ -77,7 +78,7 @@ export function QuickSwitch({ current, open, all, onPick, onClose }: { current: 
               data-testid={`quick-switch-row-${r.symbol}`}
             >
               <span className={`h-3.5 w-1.5 rounded-sm ${r.held === "long" ? "bg-gain" : r.held === "short" ? "bg-loss" : r.held === "both" ? "bg-purple-500" : ""}`} />
-              <span className="truncate">{r.symbol}</span>
+              <span className="truncate"><SymbolIcon symbol={r.symbol} size={14} />{r.symbol}</span>
               <span className="text-muted-foreground">{r.interval ?? ""}</span>
               <span className="text-right text-muted-foreground">{WHY[r.why]}</span>
             </button>

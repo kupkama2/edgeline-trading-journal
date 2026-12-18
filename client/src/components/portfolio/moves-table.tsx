@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useTrades } from "@/lib/data";
 import { Card } from "@/components/ui/card";
@@ -246,7 +247,7 @@ export function MovesTable({
                     </span>
                     <span className="min-w-0">
                       <span className="flex items-baseline gap-1.5">
-                        <span className="truncate text-sm font-semibold">{p.symbol}</span>
+                        <span className="truncate text-sm font-semibold"><SymbolIcon symbol={p.symbol} size={14} />{p.symbol}</span>
                         {mine && (
                           <span className="shrink-0 rounded bg-amber-500/15 px-1 text-[11px] font-semibold uppercase text-amber-500" title={`You have an open ${mine} in a market with this ticker in your journal.`} data-testid={`${testId}-row-${p.symbol}-mine`}>
                             you: {mine}

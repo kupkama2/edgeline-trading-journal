@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useState } from "react";
 import { Check, ChevronDown, ChevronRight, Loader2, Sparkles, Undo2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
@@ -15,7 +16,7 @@ const scoreTone = (x: number | null | undefined) => (x == null ? "text-muted-for
 function CoinName({ c, onOpen }: { c: string; onOpen: (coin: string) => void }) {
   return (
     <button type="button" className="font-semibold hover:text-sky-400" onClick={() => onOpen(c)} data-testid={`insight-coin-${c}`}>
-      {c}
+      <SymbolIcon symbol={c} size={13} />{c}
     </button>
   );
 }

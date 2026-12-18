@@ -11,3 +11,9 @@ describe("venuesOf", () => {
   it("reads the coin past a prefixed market name", () => expect(venuesOf({ ...t, symbol: "XYZ", externalId: "hl:dex:XYZ:1" }, [{ ...send, coin: "dex:XYZ" }])).toEqual(["H", "O"]));
   it("the other side is not its twin", () => expect(venuesOf({ ...t, externalId: "hl:ABC:1" }, [{ ...send, long: false }])).toEqual(["H"]));
 });
+
+describe("a ticket sent to the second venue alone", () => {
+  const lone = { ...send, hl: false, at: "2026-01-09T10:00:00Z" };
+  it("at the same entry is the same trade", () => expect(venuesOf({ ...t, externalId: "hl:ABC:1" }, [lone])).toEqual(["H", "O"]));
+  it("at another entry is not", () => expect(venuesOf({ ...t, externalId: "hl:ABC:1" }, [{ ...lone, entry: 103 }])).toEqual(["H"]));
+});
