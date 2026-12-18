@@ -4,6 +4,7 @@
  * day starts are in shared/sessions. Switched on and off in the price-scale corner (ScaleModes).
  */
 import { useEffect, useRef, type MutableRefObject } from "react";
+import { oncePerFrame } from "@/lib/after-move";
 import type { IChartApi } from "lightweight-charts";
 import { dayBreaks, marketOf, nyOpens, sessionSpans, type SessionKind } from "@shared/sessions";
 import { logicalAt, xAtLogical } from "@/components/chart/day-strip";
@@ -120,13 +121,15 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
       ctx.setLineDash([]);
     };
     draw();
-    ts.subscribeVisibleLogicalRangeChange(draw);
-    ts.subscribeSizeChange(draw);
-    const ro = new ResizeObserver(draw);
+    const frame = oncePerFrame(draw);
+    ts.subscribeVisibleLogicalRangeChange(frame.ask);
+    ts.subscribeSizeChange(frame.ask);
+    const ro = new ResizeObserver(frame.ask);
     ro.observe(el);
     return () => {
-      ts.unsubscribeVisibleLogicalRangeChange(draw);
-      ts.unsubscribeSizeChange(draw);
+      ts.unsubscribeVisibleLogicalRangeChange(frame.ask);
+      ts.unsubscribeSizeChange(frame.ask);
+      frame.stop();
       ro.disconnect();
     };
     // The bars matter by their span (and count), not by every tick of the last one.
