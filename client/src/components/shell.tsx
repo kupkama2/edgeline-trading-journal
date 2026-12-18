@@ -56,6 +56,9 @@ export const THEMES = [
 ] as const;
 
 export type ThemeId = (typeof THEMES)[number]["id"];
+/** The colours worn before V4 was chosen, put back when another layout is. */
+const BEFORE_V4_KEY = "edgeline.theme.beforeV4";
+const V4_SPLIT_KEY = "edgeline.theme.v4split";
 
 // v2: the chart palette became the default, so a stored "ember" from before
 // it existed is not read as a choice.
@@ -332,12 +335,37 @@ function ThemePicker() {
  */
 function LayoutSwitch({ always = false }: { always?: boolean }) {
   const { version, setVersion } = useLayout();
-  const { setTheme } = useTheme();
-  // V4 is a look as much as an arrangement: choosing it puts its colours on too.
+  const { theme, setTheme } = useTheme();
+  // V4 is a look as much as an arrangement: choosing it puts its colours on too, and leaving it gives the
+  // layout before it the colours it had (the V4 colours belong to V4 alone).
   const pick = (id: LayoutVersion) => {
     setVersion(id);
-    if (id === "v4") setTheme("v4");
+    try {
+      if (id === "v4") {
+        if (theme !== "v4") localStorage.setItem(BEFORE_V4_KEY, theme);
+        setTheme("v4");
+      } else if (theme === "v4") {
+        const was = localStorage.getItem(BEFORE_V4_KEY);
+        setTheme(THEMES.some((t) => t.id === was && t.id !== "v4") ? (was as ThemeId) : "chart");
+      }
+    } catch {
+      setTheme(id === "v4" ? "v4" : "chart");
+    }
   };
+  // Once: the V4 colours used to stay on after going back to another layout. That layout gets its own back.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(V4_SPLIT_KEY)) return;
+      localStorage.setItem(V4_SPLIT_KEY, "1");
+      if (theme === "v4" && version !== "v4") {
+        const was = localStorage.getItem(BEFORE_V4_KEY);
+        setTheme(THEMES.some((t) => t.id === was && t.id !== "v4") ? (was as ThemeId) : "chart");
+      }
+    } catch {
+      /* storage blocked: nothing to put right */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const options: { id: LayoutVersion; title: string }[] = [
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },
