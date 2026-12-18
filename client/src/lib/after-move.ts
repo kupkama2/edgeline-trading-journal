@@ -4,22 +4,42 @@
  */
 export function afterMove(run: () => void, ms = 120) {
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let idle = 0;
   let last = 0;
+  const idleRun = () => {
+    idle = 0;
+    // A wheel turned again while this waited: the hand is still on the chart, so the frame stays with the candles.
+    if (chartMoving(ms)) return arm();
+    run();
+  };
+  const fire = () => {
+    timer = null;
+    if (chartMoving(ms)) return arm();
+    // Done in a gap between frames, so a move that starts again at once is not held up by it.
+    if (typeof requestIdleCallback === "function") idle = requestIdleCallback(idleRun, { timeout: 250 });
+    else run();
+  };
+  function arm() {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(fire, ms);
+  }
   return {
     /** The chart moved: run once it has been still for `ms`. */
     moved() {
       last = Date.now();
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        run();
-      }, ms);
+      if (idle) {
+        cancelIdleCallback(idle);
+        idle = 0;
+      }
+      arm();
     },
     /** Whether a move is still under way (its run is yet to come). */
-    moving: () => timer != null && Date.now() - last < ms * 2,
+    moving: () => (timer != null || idle !== 0) && Date.now() - last < ms * 2,
     stop() {
       if (timer) clearTimeout(timer);
+      if (idle) cancelIdleCallback(idle);
       timer = null;
+      idle = 0;
     },
   };
 }
