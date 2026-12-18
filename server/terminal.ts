@@ -96,6 +96,7 @@ import { USD_COMMISSION } from "@shared/binance-account";
 import type { AccountSettings, TradeWithTags } from "@shared/schema";
 import { gateRecordSchema } from "@shared/gate";
 import { said as saidIn } from "./words";
+import { shortMemo } from "./short-memo";
 
 const TERMINAL_EMAILS = (process.env.TERMINAL_EMAILS ?? "")
   .split(",")
@@ -189,6 +190,22 @@ function httpError(status: number, message: string): Error & { status: number } 
 
 const said = (err: unknown) => saidIn(err, 400);
 
+/**
+ * An account's positions, orders and balance as the venue last gave them,
+ * kept for three seconds: every open tab and pane asks every five, and each
+ * ask is three signed reads. Forgotten the moment the terminal writes to the
+ * venue or the account's stream says something moved, so the book read right
+ * after an order is the venue's own.
+ */
+const BOOK_TTL_MS = 3_000;
+const books = shortMemo<{ positions: Awaited<ReturnType<typeof positions>>; orders: Awaited<ReturnType<typeof openOrders>>; balance: Awaited<ReturnType<typeof usdBalance>> }>({ ttlMs: BOOK_TTL_MS, max: 200 });
+// Keyed on the environment too: an account switched between testnet and live is another book.
+const bookKey = (userId: number | null | undefined, account: string, env: BinanceEnv) => `${userId ?? ""}:${account}:${env}`;
+const forgetBook = (userId: number | null | undefined, account: string) => {
+  books.forget(bookKey(userId, account, "live"));
+  books.forget(bookKey(userId, account, "testnet"));
+};
+
 /** Writes to the venue are logged whatever happens; `run` is the call itself. */
 async function logged<T>(
   s: DatabaseStorage,
@@ -198,11 +215,16 @@ async function logged<T>(
   request: unknown,
   run: () => Promise<T>,
 ): Promise<T> {
+  // Before, so a book read already under way is not kept; after, so one taken during the write is not either.
+  forgetBook(s.userId, account);
   try {
     const out = await run();
+    forgetBook(s.userId, account);
     await s.logTerminal({ at: new Date().toISOString(), account, action, tradeId, request: JSON.stringify(request), response: JSON.stringify(out ?? null).slice(0, 4000), ok: true });
     return out;
   } catch (err) {
+    // A write that failed may still have gone through in part.
+    forgetBook(s.userId, account);
     await s.logTerminal({ at: new Date().toISOString(), account, action, tradeId, request: JSON.stringify(request), response: said(err), ok: false });
     throw err;
   }
@@ -911,6 +933,7 @@ export async function ensureStreams(): Promise<void> {
         env,
         label: `${a.name} (${env})`,
         onEvent: (msg) => {
+          forgetBook(userId, a.name);
           if (worthAReadBack(msg)) readBackSoon(userId);
         },
       }),
@@ -932,7 +955,8 @@ export async function ensureStreams(): Promise<void> {
 export function startTerminalWatch(intervalMs = 20_000, firstAfterMs = 0): void {
   streamsOn = true;
   // A user-data event forwarded by a relay is read back exactly like one from a stream opened here.
-  setRelayEventHandler((userId, _account, msg) => {
+  setRelayEventHandler((userId, account, msg) => {
+    forgetBook(userId, account);
     if (worthAReadBack(msg)) readBackSoon(userId);
   });
   let passes = 0;
@@ -1118,9 +1142,13 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
   app.get(
     "/api/terminal/book",
     wrap(async (req, res) => {
-      const { venue } = await arm(store(req), String(req.query.account ?? ""));
-      const [pos, orders, balance] = await Promise.all([positions(venue), openOrders(venue), usdBalance(venue)]);
-      res.json({ positions: pos, orders, balance });
+      const { venue, acct } = await arm(store(req), String(req.query.account ?? ""));
+      res.json(
+        await books.get(bookKey(acct.userId, acct.name, venue.env), async () => {
+          const [pos, orders, balance] = await Promise.all([positions(venue), openOrders(venue), usdBalance(venue)]);
+          return { positions: pos, orders, balance };
+        }),
+      );
     }),
   );
 
