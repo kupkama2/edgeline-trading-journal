@@ -135,3 +135,12 @@ describe("pilot: the account", () => {
     expect(st.equity).toBe(10_250);
   });
 });
+
+import { pilotWhy as why } from "../shared/pilot";
+describe("pilotWhy", () => {
+  const base = { id: "t1", source: "a", instrument: "ABC", side: "long", tier: 1, risk: 100, entry: 10, stop0: 9, stop: 9, target: 12, qty: 100, state: "open", seenAt: 1, checkedTo: 1, left: 1, realised: 0, took: [] } as any;
+  it("says nothing for a trade taken as given", () => expect(why(base)).toBeNull());
+  it("names what was worked out", () => expect(why({ ...base, tier: 2 }, { id: "t1", source: "a", instrument: "ABC", side: "long", entry: 10, stop: 9, inferred: ["stop"] } as any)).toMatch(/no stop in numbers.*half risk/));
+  it("gives the rule a level was traded by", () => expect(why({ ...base, tier: 2, id: "lv:confirm:a:ABC:2026-01-05:10", strategy: "confirm" })).toMatch(/level 10 from above, long.*candle turned/));
+  it("adds a market entry", () => expect(why({ ...base, chased: true })).toMatch(/^The coach said he was in/));
+});

@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
 const CoachChart = lazy(() => import("@/components/coach-chart"));
@@ -144,7 +145,7 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
     <button type="button" onClick={onToggle} aria-expanded={open} className={`flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-secondary/60 ${open ? "bg-secondary/60" : ""}`} data-testid={`row-coach-trade-${t.id}`}>
       <span className={`h-4 w-0.5 shrink-0 rounded ${side === "long" ? "bg-bull" : side === "short" ? "bg-bear" : "bg-border"}`} aria-hidden />
       <span className="w-12 shrink-0 text-[11px] text-muted-foreground">{word}</span>
-      <span className="text-sm font-semibold">{t.instrument}</span>
+      <span className="text-sm font-semibold"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</span>
       {side && side !== "unknown" && <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-bull" : "text-bear"}`}>{side}</span>}
       <LeadLine t={t} />
       {isNew && <NewDot />}

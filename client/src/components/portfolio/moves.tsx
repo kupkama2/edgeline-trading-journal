@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTrades } from "@/lib/data";
@@ -97,7 +98,7 @@ function MoveCard({ p, note, testId, portfolio, now, mine }: { p: PositionMoves;
           <StepBars p={p} />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline gap-1.5">
-              <span className="truncate text-sm font-semibold">{p.symbol}</span>
+              <span className="truncate text-sm font-semibold"><SymbolIcon symbol={p.symbol} size={14} />{p.symbol}</span>
               <span className={`shrink-0 rounded px-1 text-[11px] font-semibold uppercase ${up ? "bg-sky-500/15 text-sky-400" : "bg-orange-500/15 text-orange-400"}`}>{badge}</span>
               {mine && (
                 <span className="shrink-0 rounded bg-sky-500/15 px-1 text-[11px] font-semibold uppercase text-sky-400" title={`You have an open ${mine} in a market with this ticker in your journal.`} data-testid={`${testId}-${p.symbol}-mine`}>
@@ -396,7 +397,7 @@ export function FollowedRecord({ portfolio }: { portfolio: "sigil" | "astekz" })
                     <li key={i} className="flex items-baseline gap-2 py-1">
                       <span className="w-12 shrink-0 text-muted-foreground">{day(o.date)}</span>
                       <span className={`w-9 shrink-0 ${o.side === "buy" ? "text-sky-400" : "text-orange-400"}`}>{o.side === "buy" ? "buy" : "sale"}</span>
-                      <span className="min-w-0 flex-1 truncate font-sans font-semibold">{o.symbol}</span>
+                      <span className="min-w-0 flex-1 truncate font-sans font-semibold"><SymbolIcon symbol={o.symbol} size={14} />{o.symbol}</span>
                       <span className="hidden shrink-0 text-muted-foreground sm:inline">7d {o.pct7 == null ? "—" : pct(o.pct7)}</span>
                       <span className="hidden shrink-0 text-muted-foreground sm:inline">30d {o.pct30 == null ? "—" : pct(o.pct30)}</span>
                       <span className={`w-16 shrink-0 text-right ${right == null ? "text-muted-foreground" : right ? "text-gain" : "text-loss"}`}>{o.pctNow == null ? "—" : pct(o.pctNow)}</span>

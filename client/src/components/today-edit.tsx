@@ -23,7 +23,8 @@ export function editable(picked: TradeWithTags[]): Record<Act, number> {
   };
 }
 
-export function TodayEditBar({ picked, onDone }: { picked: TradeWithTags[]; onDone: () => void }) {
+/** `single` is the bar under one opened row: no count and no merge, only what can be done to that trade. */
+export function TodayEditBar({ picked, onDone, single = false }: { picked: TradeWithTags[]; onDone: () => void; single?: boolean }) {
   const update = useUpdateTrade();
   const hl = useHlAct();
   const [armed, setArmed] = useState(false);
@@ -65,9 +66,9 @@ export function TodayEditBar({ picked, onDone }: { picked: TradeWithTags[]; onDo
 
   const btn = "rounded px-2 py-1 text-[12px] font-medium disabled:opacity-40";
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md border border-sky-500/40 bg-sky-500/5 px-3 py-2 text-xs" data-testid="today-edit-bar">
-      <span className="text-muted-foreground">{picked.length ? `${picked.length} picked` : "Pick trades"}</span>
-      <button type="button" disabled={busy || !can.merge} onClick={() => void run("merge")} className={`${btn} bg-primary text-primary-foreground`} title="One trade: same market and side" data-testid="button-edit-merge">
+    <div className={single ? "flex flex-wrap items-center gap-2 text-xs" : "flex flex-wrap items-center gap-2 rounded-md border border-sky-500/40 bg-sky-500/5 px-3 py-2 text-xs"} data-testid={single ? "today-row-acts" : "today-edit-bar"}>
+      {!single && <span className="text-muted-foreground">{picked.length ? `${picked.length} picked` : "Pick trades"}</span>}
+      <button type="button" hidden={single} disabled={busy || !can.merge} onClick={() => void run("merge")} className={`${btn} bg-primary text-primary-foreground`} title="One trade: same market and side" data-testid="button-edit-merge">
         Merge
       </button>
       <button type="button" disabled={busy || !can.pause} onClick={() => void run("pause")} className={`${btn} border border-border text-primary`} title="Off the book, still waiting" data-testid="button-edit-pause">

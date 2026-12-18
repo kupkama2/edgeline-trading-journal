@@ -41,7 +41,7 @@ export function mergeSends(stored: OwnitSend[], fromLog: OwnitSend[]): OwnitSend
 }
 
 const NEAR_MS = 5 * 60_000;
-/** The Ownit send that is this Hyperliquid trade's twin: bound to it already, or the same market and side sent at its entry or within minutes of it. */
+/** The Ownit send that is this Hyperliquid trade's twin: bound to it already, the same market and side at its entry, or one sent to both venues within minutes of it. */
 export function twinOf(t: { id: number; direction: string; entryPrice: number; entryTime: string }, coin: string, sends: OwnitSend[]): OwnitSend | null {
   const bound = sends.find((s) => s.tradeId === t.id);
   if (bound) return bound;
@@ -50,11 +50,11 @@ export function twinOf(t: { id: number; direction: string; entryPrice: number; e
   return (
     sends.find(
       (s) =>
-        s.hl &&
         s.tradeId == null &&
         s.coin === coin &&
         s.long === long &&
-        (Math.abs(s.entry - t.entryPrice) <= Math.abs(t.entryPrice) * 5e-4 || (Number.isFinite(at) && Math.abs(Date.parse(s.at) - at) < NEAR_MS)),
+        // The same entry is the same trade, whichever ticket it went out on; the clock alone only pairs one sent to both.
+        (Math.abs(s.entry - t.entryPrice) <= Math.abs(t.entryPrice) * 5e-4 || (s.hl && Number.isFinite(at) && Math.abs(Date.parse(s.at) - at) < NEAR_MS)),
     ) ?? null
   );
 }

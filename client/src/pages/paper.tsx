@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useMemo, useState } from "react";
 import { RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -63,7 +64,7 @@ function Row({ side, symbol, figure, tone, selected, onClick, testId }: { side: 
   const body = (
     <>
       <span className={`h-4 w-[3px] shrink-0 rounded-full ${side === "long" ? "bg-gain" : "bg-loss"}`} />
-      <span className="w-12 text-left font-medium">{symbol}</span>
+      <span className="w-16 truncate text-left font-medium"><SymbolIcon symbol={symbol} size={14} />{symbol}</span>
       <span className="text-muted-foreground">{side}</span>
       <span className={`ml-auto font-mono ${tone === "gain" ? "text-gain" : tone === "loss" ? "text-loss" : "text-muted-foreground"}`}>{figure}</span>
     </>

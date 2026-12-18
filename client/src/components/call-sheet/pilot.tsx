@@ -1,10 +1,14 @@
+import { SymbolIcon } from "@/components/symbol-icon";
+import { Suspense, lazy, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fmtMoney } from "@shared/metrics";
 import { coachName, fmtCallPrice } from "@shared/call-sheet-view";
-import { PILOT_RISK, PILOT_RISK_INFERRED, wasFilled, type PilotDoc, type PilotPos, type PilotStats, type PilotTierStats } from "@shared/pilot";
+import { PILOT_RISK, PILOT_RISK_INFERRED, pilotWhy, wasFilled, type PilotDoc, type PilotPos, type PilotStats, type PilotTierStats } from "@shared/pilot";
 import { coachColor } from "@/lib/call-sheet";
 import { SideWord, fmtCallTime, rText, tone } from "./record-bits";
 import type { SectionProps } from "./traders";
+
+const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 
 interface PilotData {
   enabled: boolean;
@@ -41,17 +45,21 @@ function Tier({ name, risk, s }: { name: string; risk: string; s: PilotTierStats
 export default function PilotSection({ sheet, go }: SectionProps) {
   const q = useQuery<PilotData>({ queryKey: ["/api/call-sheet/pilot"], refetchInterval: 60_000 });
   const d = q.data;
+  // The row opened: its trade on the chart, as the Terminal draws one.
+  const [shown, setShown] = useState<string | null>(null);
   if (!d) return <p className="text-sm text-muted-foreground">{q.isError ? "The pilot could not be read." : "Loading…"}</p>;
   if (!d.doc || !d.stats) return <p className="text-sm text-muted-foreground">{d.enabled ? "The pilot has not run yet." : "The pilot is switched off."}</p>;
   const { doc, stats } = d;
   const ctx = sheet.ctx;
   const row = (p: PilotPos) => {
     const r = p.state === "done" ? (wasFilled(p) ? p.r ?? null : null) : p.state === "open" ? liveR(p, d.marks[p.instrument]) : null;
+    const why = pilotWhy(p, ctx.trades.find((x) => x.id === p.id));
     return (
-      <button key={p.id} type="button" onClick={() => (p.strategy ? go("symbols", p.instrument) : go("traders", `trade:${p.id}`))} className="flex w-full items-center gap-3 border-b border-border/50 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
+      <div key={p.id} className="border-b border-border/50">
+      <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(ctx, p.source) }} />
         <span className="w-28 truncate text-muted-foreground">{coachName(ctx, p.source)}</span>
-        <b className="w-20 truncate">{p.instrument}</b>
+        <b className="w-24 truncate"><SymbolIcon symbol={p.instrument} size={14} />{p.instrument}</b>
         <span className="w-12"><SideWord side={p.side} /></span>
         <span className="w-24 text-right text-muted-foreground">{fmtCallPrice(p.entry, p.instrument)}</span>
         <span className="w-10 text-center text-[11px] text-muted-foreground" title={p.strategy ? WAY[p.strategy][1] : p.tier === 2 ? "Something in this setup was inferred: half risk" : "The coach's own numbers"}>{p.strategy ? WAY[p.strategy][0] : p.tier === 2 ? "½" : ""}</span>
@@ -59,6 +67,28 @@ export default function PilotSection({ sheet, go }: SectionProps) {
         <span className="w-20 text-right text-[11px] text-muted-foreground">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : p.chased ? "market" : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
       </button>
+      {why && <p className="pb-1.5 pl-[1.125rem] pr-1 text-[11px] leading-snug text-muted-foreground" data-testid={`pilot-why-${p.id}`}>{why}</p>}
+      {shown === p.id && (
+        <div className="space-y-1.5 pb-2" data-testid={`pilot-chart-${p.id}`}>
+          <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
+            <TradeTerminalChart
+              symbol={p.instrument}
+              levels={[]}
+              height={420}
+              from={p.filledAt ?? p.seenAt}
+              position={{ from: p.filledAt ?? p.seenAt, to: p.closedAt ?? null, entry: p.entry, stop: p.state === "done" ? p.stop0 : p.stop, target: p.target }}
+              fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
+              testId="pilot-chart"
+            />
+          </Suspense>
+          <p className="px-1 text-right">
+            <button type="button" onClick={() => (p.strategy ? go("symbols", p.instrument) : go("traders", `trade:${p.id}`))} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="pilot-open">
+              {p.strategy ? "The level's market →" : "The coach's trade →"}
+            </button>
+          </p>
+        </div>
+      )}
+      </div>
     );
   };
   const open = doc.positions.filter((p) => p.state === "open");

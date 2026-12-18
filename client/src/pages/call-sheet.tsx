@@ -14,12 +14,12 @@ import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/compo
 import { fmtDay } from "@/components/call-sheet/bits";
 
 const TABS = [
+  { id: "pilot", label: "Pilot" },
   { id: "desk", label: "Desk" },
   { id: "symbols", label: "Symbols" },
   { id: "coaches", label: "Coaches" },
   { id: "videos", label: "Videos" },
   { id: "traders", label: "Traders" },
-  { id: "pilot", label: "Pilot" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -166,7 +166,7 @@ export default function CallSheetPage() {
   const [, navigate] = useLocation();
   const sheet = useCallSheet();
   const page = useCallPage(sheet);
-  const urlTab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "desk";
+  const urlTab: TabId = TABS.some((t) => t.id === params?.tab) ? (params?.tab as TabId) : "pilot";
   const urlArg = params?.arg ? decodeURIComponent(params.arg) : null;
   // A trade opens over the page it was clicked on, so that page stays underneath it.
   const tradeUrl = urlTab === "traders" && !!urlArg?.startsWith("trade:");

@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Why } from "@/components/why";
 import { fmtR } from "@shared/metrics";
 import { useEffect, useMemo, useState } from "react";
@@ -22,7 +23,7 @@ export function GateTradeLine({ trade, onOpen }: { trade: TradeWithTags; onOpen?
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid={`gate-trade-${trade.id}`}>
       <span className={`rounded px-1.5 py-0.5 font-mono text-[12px] font-bold uppercase ${long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss"}`}>{trade.direction}</span>
-      <span className="text-base font-bold tracking-tight">{trade.symbol}</span>
+      <span className="text-base font-bold tracking-tight"><SymbolIcon symbol={trade.symbol} size={16} />{trade.symbol}</span>
       <span className="font-mono text-xs text-foreground/90">
         {num(trade.size)} @ {num(trade.entryPrice)}
       </span>

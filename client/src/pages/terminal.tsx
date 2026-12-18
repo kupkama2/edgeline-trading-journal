@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 /**
  * The terminal: draw a plan on the chart, send it, and watch the venue act
  * on it — with the journal written as a side effect of trading rather than
@@ -2415,7 +2416,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
           <tr key={`${p.symbol}-${p.positionSide}`} className="text-muted-foreground" data-testid={`row-terminal-unmanaged-${p.symbol}`}>
             <td className={TD}>
               <div className="flex items-center gap-2">
-                <span className="font-sans text-[12px] font-semibold text-foreground/80">{p.symbol}</span>
+                <span className="font-sans text-[12px] font-semibold text-foreground/80"><SymbolIcon symbol={p.symbol} size={13} />{p.symbol}</span>
                 <span className="rounded bg-secondary px-1 py-px text-[11px]">{p.positionSide} {p.leverage || ""}{p.leverage ? "x" : ""}</span>
                 <span className="text-[11px]">not from this terminal</span>
               </div>
@@ -2491,7 +2492,7 @@ function OrdersTable({ account, mine, orders }: { account: string; mine: Mine[];
               <tr key={`${o.symbol}-${o.orderId}`} className="hover:bg-secondary/20" data-testid={`row-terminal-order-${o.orderId}`}>
                 <td className={`${TD} leading-tight`}>
                   <div>
-                    <span className="font-sans text-[12px] font-semibold">{o.symbol}</span> <span className="text-muted-foreground">{o.positionSide}</span>
+                    <span className="font-sans text-[12px] font-semibold"><SymbolIcon symbol={o.symbol} size={13} />{o.symbol}</span> <span className="text-muted-foreground">{o.positionSide}</span>
                   </div>
                   <div className="text-[11px] text-muted-foreground">{o.time ? new Date(o.time).toLocaleString(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : ""}</div>
                 </td>

@@ -420,11 +420,8 @@
 .dark[data-theme='v4'] .font-mono {
   font-variant-numeric: tabular-nums;
 }
-/* A market's mark (symbol-icon.tsx): only where the look asks for it. */
+/* A market's mark (symbol-icon.tsx), beside its symbol in every look. */
 .sym-icon {
-  display: none;
-}
-.dark[data-theme='v4'] .sym-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;

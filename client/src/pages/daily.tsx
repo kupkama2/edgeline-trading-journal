@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -514,7 +515,7 @@ export default function Daily() {
                       ) : (
                         <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />
                       )}
-                      <span className="font-mono text-[12px] font-semibold">{t.symbol}</span>
+                      <span className="font-mono text-[12px] font-semibold"><SymbolIcon symbol={t.symbol} size={13} />{t.symbol}</span>
                       <span className="font-mono text-[11px] text-muted-foreground">
                         @ {t.entryPrice}
                       </span>

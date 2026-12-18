@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -326,7 +327,7 @@ function ScalpChip({ trade, onUndo }: { trade: TradeWithTags; onUndo: () => void
       }`}
       data-testid={`chip-scalp-${trade.id}`}
     >
-      <span className="font-semibold">{trade.symbol}</span>
+      <span className="font-semibold"><SymbolIcon symbol={trade.symbol} size={14} />{trade.symbol}</span>
       <span>{fmtMoney(m.actualPnL)}</span>
       {m.actualR != null && (
         <span className="opacity-70">
