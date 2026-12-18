@@ -23,3 +23,14 @@ export function afterMove(run: () => void, ms = 120) {
     },
   };
 }
+
+/*
+ * One clock for "a chart is being moved right now" (dragged, wheeled, pinched), touched by every chart on the page.
+ * While it runs, what is not the move itself waits: live ticks are held (lib/terminal.ts) so a frame is spent on the
+ * candles under the hand and nothing else.
+ */
+let movedAt = 0;
+export const chartMoved = () => {
+  movedAt = performance.now();
+};
+export const chartMoving = (within = 180) => performance.now() - movedAt < within;

@@ -34,6 +34,11 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
     const cv = canvas.current;
     if (!shown || !chart || !el || !cv) return;
     const ts = chart.timeScale();
+    let placed = "";
+    let fg = "0 0% 50%";
+    let fgAt = -1e9;
+    // The spans of the days in view, worked out once per stretch of days and kept while the view stays inside it.
+    let kept: { from: number; to: number; spans: ReturnType<typeof sessionSpans>; days: number[]; opens: number[] } | null = null;
     const draw = () => {
       const ks = data.current;
       const n = ks.length;
@@ -43,10 +48,15 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
       const w = ts.width();
       const h = chart.panes()[0]?.getHeight() ?? 0;
       const dpr = window.devicePixelRatio || 1;
-      cv.style.left = `${el.offsetLeft + left}px`;
-      cv.style.top = `${el.offsetTop}px`;
-      cv.style.width = `${w}px`;
-      cv.style.height = `${h}px`;
+      // Placed only when the pane changed size or place: a pan moves neither, and writing styles costs a layout.
+      const box = `${left}|${w}|${h}`;
+      if (box !== placed) {
+        placed = box;
+        cv.style.left = `${el.offsetLeft + left}px`;
+        cv.style.top = `${el.offsetTop}px`;
+        cv.style.width = `${w}px`;
+        cv.style.height = `${h}px`;
+      }
       if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
         cv.width = Math.round(w * dpr);
         cv.height = Math.round(h * dpr);
@@ -66,12 +76,21 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
         const l = logicalAt(ks, ms);
         return l == null ? null : xAtLogical(ts, l - 0.5);
       };
-      const fg = getComputedStyle(el).getPropertyValue("--foreground").trim() || "0 0% 50%";
+      if (performance.now() - fgAt > 2000) {
+        fg = getComputedStyle(el).getPropertyValue("--foreground").trim() || "0 0% 50%";
+        fgAt = performance.now();
+      }
       const grey = (a: number) => `hsl(${fg} / ${a})`;
       ctx.font = "9px ui-monospace, monospace";
       // Names at the top: the bottom edge, above the dates, is the coaches' day strip.
       ctx.textBaseline = "top";
-      for (const s of sessionSpans(from, to)) {
+      if (!kept || from < kept.from || to > kept.to) {
+        const f = from - 2 * DAY;
+        const t = to + 2 * DAY;
+        kept = { from: f, to: t, spans: sessionSpans(f, t), days: dayBreaks(f, t, market), opens: market === "exchange" ? nyOpens(f, t) : [] };
+      }
+      for (const s of kept.spans) {
+        if (s.to < from || s.from > to) continue;
         const a = xOf(s.from);
         const b = xOf(s.to);
         if (a == null || b == null) continue;
@@ -96,8 +115,8 @@ export function Sessions({ api, host, candles, interval, symbol, epoch }: { api:
         ctx.stroke();
       };
       ctx.lineWidth = 1;
-      for (const t of dayBreaks(from, to, market)) line(t, 0.22, []);
-      if (market === "exchange") for (const t of nyOpens(from, to)) line(t, 0.3, [2, 3]);
+      for (const t of kept.days) line(t, 0.22, []);
+      for (const t of kept.opens) line(t, 0.3, [2, 3]);
       ctx.setLineDash([]);
     };
     draw();

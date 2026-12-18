@@ -1,4 +1,4 @@
-import { afterMove } from "@/lib/after-move";
+import { afterMove, chartMoved } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
 import { AiSetupShade } from "@/components/ai-setup-shade";
@@ -452,6 +452,26 @@ export function TradeChart({
 }
 
 /**
+ * The same bars, but a tick of the forming bar is passed on at most every `ms`: for work done over all of them.
+ * A bar added, a page of history or another market is passed on at once.
+ */
+function useSlowBars(candles: Candle[], ms = 1500): Candle[] {
+  const kept = useRef({ bars: candles, at: 0 });
+  const [, bump] = useState(0);
+  const k = kept.current;
+  const n = candles.length;
+  const tickOnly = k.bars !== candles && k.bars.length === n && n > 0 && k.bars[0].t === candles[0].t && k.bars[n - 1].t === candles[n - 1].t;
+  const due = tickOnly ? k.at + ms - performance.now() : 0;
+  if (k.bars !== candles && due <= 0) kept.current = { bars: candles, at: performance.now() };
+  useEffect(() => {
+    if (kept.current.bars === candles) return;
+    const id = setTimeout(() => bump((x) => x + 1), Math.max(0, due));
+    return () => clearTimeout(id);
+  }, [candles]); // eslint-disable-line react-hooks/exhaustive-deps
+  return kept.current.bars;
+}
+
+/**
  * The chart itself, kept in its own component so its lifetime is the canvas's
  * lifetime: it mounts once there is something to draw and the engine is torn
  * down when it goes, rather than a chart object outliving the element it was
@@ -857,6 +877,39 @@ export function Candles({
   /** The bars as the chart holds them, for the overlays: their bar numbers are the chart's own. */
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const drawnBars = useMemo(() => bars(), [candles, olderN, visibleUntil]);
+  // What is worked out over every bar (averages, the profile, flow) follows a tick a moment later, not on each one.
+  const slowBars = useSlowBars(candles);
+  // Every chart says when it is being moved, so what can wait (a live tick, see useLiveKlines) does.
+  useEffect(() => {
+    const a = api.current;
+    const el = hostRef.current;
+    if (!a || !el) return;
+    const ts = a.chart.timeScale();
+    let down = false;
+    const press = () => {
+      down = true;
+    };
+    const lift = () => {
+      down = false;
+    };
+    const drag = () => {
+      if (down) chartMoved();
+    };
+    ts.subscribeVisibleLogicalRangeChange(chartMoved);
+    el.addEventListener("wheel", chartMoved, { passive: true });
+    el.addEventListener("pointerdown", press, { passive: true });
+    el.addEventListener("pointermove", drag, { passive: true });
+    window.addEventListener("pointerup", lift, { passive: true });
+    window.addEventListener("pointercancel", lift, { passive: true });
+    return () => {
+      ts.unsubscribeVisibleLogicalRangeChange(chartMoved);
+      el.removeEventListener("wheel", chartMoved);
+      el.removeEventListener("pointerdown", press);
+      el.removeEventListener("pointermove", drag);
+      window.removeEventListener("pointerup", lift);
+      window.removeEventListener("pointercancel", lift);
+    };
+  }, [epoch]);
 
   /** The trend band over everything drawn, or nothing when it is switched off. */
   const bandRef = useRef(band);
@@ -1234,7 +1287,7 @@ export function Candles({
   }, [epoch]);
   useEffect(() => {
     drawStructure();
-  }, [structure, candles, visibleUntil, epoch, interval]);
+  }, [structure, slowBars, visibleUntil, epoch, interval]);
 
   /*
    * The chat's version of the setup, beside the trader's own position box (the last one drawn), and the levels
@@ -1400,7 +1453,7 @@ export function Candles({
   }, [epoch]);
   useEffect(() => {
     drawProfile();
-  }, [profile, candles, visibleUntil, epoch]);
+  }, [profile, slowBars, visibleUntil, epoch]);
 
   /* The coaches' own drawings, over the candles. Redrawn when they change or a bar is added, not on every tick. */
   const coachDrawKey = JSON.stringify(coachDrawings ?? null);
@@ -1739,7 +1792,7 @@ export function Candles({
   }, [epoch, oiOn, cvdOn]);
   useEffect(() => {
     drawFlow();
-  }, [flow, candles, visibleUntil, epoch, interval]);
+  }, [flow, slowBars, visibleUntil, epoch, interval]);
 
   /*
    * Positioning: a pane each, under the flow panes, green and red only. CVD
@@ -1915,7 +1968,7 @@ export function Candles({
   }, [epoch, oiOn, cvdOn, posOn.acvd, posOn.tdelta, posOn.lsr, posOn.netpos]);
   useEffect(() => {
     drawPos();
-  }, [positioning, candles, visibleUntil, epoch, interval]);
+  }, [positioning, slowBars, visibleUntil, epoch, interval]);
 
   /*
    * Hover a line for what it is: the nearest indicator line or level within a

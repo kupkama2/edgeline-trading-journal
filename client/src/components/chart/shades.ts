@@ -65,7 +65,27 @@ export class BandFill {
               const ts = this.chart?.timeScale();
               if (!s || !ts) return;
               let prev: { x: number; a: number; b: number } | null = null;
-              for (const p of this.pts) {
+              // Only the bars on screen (and one either side): the rest of the history costs nothing per frame.
+              const pts = this.pts;
+              const range = ts.getVisibleRange();
+              let i0 = 0;
+              let i1 = pts.length - 1;
+              if (range && pts.length) {
+                const at = (t: number) => {
+                  let lo = 0;
+                  let hi = pts.length;
+                  while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    if ((pts[mid].time as number) < t) lo = mid + 1;
+                    else hi = mid;
+                  }
+                  return lo;
+                };
+                i0 = Math.max(0, at(range.from as number) - 2);
+                i1 = Math.min(pts.length - 1, at(range.to as number) + 2);
+              }
+              for (let i = i0; i <= i1; i++) {
+                const p = pts[i];
                 const x = ts.timeToCoordinate(p.time);
                 const a = s.priceToCoordinate(p.a);
                 const b = s.priceToCoordinate(p.b);
