@@ -132,8 +132,12 @@ export function demoReadOnly(req: Request, res: Response, next: NextFunction): v
 const TOUR_FILES = [...(typeof __dirname === "string" ? [path.resolve(__dirname, "public", "tour.html")] : []), path.resolve(process.cwd(), "dist", "public", "tour.html"), path.resolve(process.cwd(), "client", "public", "tour.html")];
 
 /** The pages a visitor may be dropped on: /demo?to=stats opens the demo there. Anything else is the journal. */
-export const DEMO_LANDINGS = ["stats", "calendar", "review", "screener"] as const;
-export const landing = (to: unknown): string => (typeof to === "string" && (DEMO_LANDINGS as readonly string[]).includes(to) ? `/#/${to}` : "/");
+export const DEMO_LANDINGS = ["stats", "calendar", "review", "screener", "paper"] as const;
+/** With tour=1 the address carries the flag the client starts its walkthrough on: before the hash, where the router does not look. */
+export const landing = (to: unknown, tour?: unknown): string => {
+  const hash = typeof to === "string" && (DEMO_LANDINGS as readonly string[]).includes(to) ? `#/${to}` : "";
+  return `/${tour === "1" ? "?tour=1" : ""}${hash}`;
+};
 
 /** The door: /demo and /api/auth/demo sign a visitor into the demo journal. Registered before the sign-in wall. */
 export function registerDemoDoor(app: Express): void {
@@ -147,13 +151,13 @@ export function registerDemoDoor(app: Express): void {
        * the real one. And a visitor already in the demo is not given another
        * session row for every visit.
        */
-      if (req.session?.userId && (req.session.demo !== true || req.session.userId === id)) return res.redirect(landing(req.query.to));
+      if (req.session?.userId && (req.session.demo !== true || req.session.userId === id)) return res.redirect(landing(req.query.to, req.query.tour));
       // A new session, as on any sign-in.
       req.session.regenerate((err) => {
         if (err) return res.redirect("/");
         req.session.userId = id;
         req.session.demo = true;
-        req.session.save(() => res.redirect(landing(req.query.to)));
+        req.session.save(() => res.redirect(landing(req.query.to, req.query.tour)));
       });
     } catch (err: any) {
       console.error(`[demo] ${String(err?.message ?? err).slice(0, 200)}`);

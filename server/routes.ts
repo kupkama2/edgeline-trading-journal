@@ -24,6 +24,7 @@ import { registerCalendarRoutes } from "./calendar";
 import { attachRelay } from "./relay";
 import { registerTradeRoutes } from "./trade-routes";
 import { registerMarketRoutes } from "./market-routes";
+import { registerPaperRoutes } from "./paper";
 import { registerAccountRoutes } from "./account-routes";
 import { registerReviewRoutes } from "./review-routes";
 import { registerNoteRoutes } from "./note-routes";
@@ -74,6 +75,8 @@ export async function registerRoutes(
   // The journal's own routes, by what they are about.
   registerTradeRoutes(app);
   registerMarketRoutes(app);
+  // The paper account's prices: reads only, the account itself is kept in the browser (server/paper.ts).
+  registerPaperRoutes(app);
   registerAccountRoutes(app);
   registerReviewRoutes(app);
   registerNoteRoutes(app);

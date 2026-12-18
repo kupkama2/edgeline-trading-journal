@@ -242,8 +242,8 @@ export default function JournalV3() {
             )}
 
             {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-gain">Every closed trade has been gone over.</p>}
-            {shownDays.map((g) => (
-              <div key={g.key} data-testid={`day-${g.key}`}>
+            {shownDays.map((g, i) => (
+              <div key={g.key} data-testid={`day-${g.key}`} data-tour={i === 0 ? "journal-day" : undefined}>
                 <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
                   <span className="text-xs font-semibold tracking-tight">{dayLabel(g.date)}</span>
                   <span className="text-[11px] text-muted-foreground">

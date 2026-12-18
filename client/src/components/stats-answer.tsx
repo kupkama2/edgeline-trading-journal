@@ -75,7 +75,7 @@ function AnswerLine({ word, f }: { word: "edge" | "leak"; f: { label: string; to
 export function StatsAnswerCard({ trades, tags }: { trades: TradeWithTags[]; tags: MistakeTag[] }) {
   const a = useMemo(() => statsAnswer(trades, tags), [trades, tags]);
   return (
-    <Card className="space-y-4 border-card-border bg-card p-4 sm:p-5" data-testid="card-stats-answer">
+    <Card className="space-y-4 border-card-border bg-card p-4 sm:p-5" data-testid="card-stats-answer" data-tour="stats-answer">
       <div>
         {a.measured > 0 ? (
           <div className="space-y-1" data-testid="text-stats-answer">

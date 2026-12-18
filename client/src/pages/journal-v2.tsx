@@ -125,7 +125,7 @@ function FiguresStrip({ trades }: { trades: TradeWithTags[] }) {
   const card = useMemo(() => scorecard(statTrades(trades)), [trades]);
 
   return (
-    <Card className="p-3 sm:p-4" data-testid="card-figures">
+    <Card className="p-3 sm:p-4" data-testid="card-figures" data-tour="journal-figures">
       <div className="grid grid-cols-3 gap-4 sm:grid-cols-6">
         <Fig
           label="today"
@@ -733,8 +733,8 @@ export default function JournalV2() {
           ) : (
             <>
               <div className="space-y-4">
-                {shown.map((g) => (
-                  <div key={g.key} data-testid={`day-${g.key}`}>
+                {shown.map((g, i) => (
+                  <div key={g.key} data-testid={`day-${g.key}`} data-tour={i === 0 ? "journal-day" : undefined}>
                     <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
                       <span className="text-xs font-semibold tracking-tight" data-testid={`day-label-${g.key}`}>
                         {dayLabel(g.date)}

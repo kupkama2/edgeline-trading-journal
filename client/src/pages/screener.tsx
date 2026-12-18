@@ -471,7 +471,7 @@ export default function ScreenerPage() {
         </p>
       )}
 
-      <Fold id="screener.chart" title="Chart" hint="relative strength against each market's benchmark">
+      <Fold id="screener.chart" title="Chart" hint="relative strength against each market's benchmark" tour="screener-chart">
       <Card className="border-card-border bg-card p-3 sm:p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">Relative strength vs {yardstick} · {span === "auto" ? tf : CHART_SPANS.find((x) => x.id === span)!.label}{shownUniverse !== "all" ? ` · ${ASSET_CLASS_LABEL[shownUniverse]}` : ""}</h2>

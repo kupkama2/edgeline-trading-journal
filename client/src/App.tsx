@@ -45,6 +45,8 @@ const CallAlerts = lazy(() => import("@/components/call-alerts").then((m) => ({ 
 const TerminalPage = lazy(() => import("@/pages/terminal"));
 const ScreenerPage = lazy(() => import("@/pages/screener"));
 const PortfolioPageLazy = lazy(() => import("@/pages/portfolio"));
+// Pretend money on live prices, kept in the browser: anyone signed in, a demo visitor most of all.
+const Paper = lazy(() => import("@/pages/paper"));
 // The owner's own tools: anyone else gets the not-found page, and the server refuses them anyway.
 const Terminal = adminOnly(TerminalPage, NotFound);
 // The screener is the owner's, and shown, view-only, to a demo visitor.
@@ -120,6 +122,7 @@ function AppRouter() {
         {/* Opened on a market from the Call Sheet: /terminal/BTC. */}
         <Route path="/terminal/:symbol" component={Terminal} />
         <Route path="/screener" component={Screener} />
+        <Route path="/paper" component={Paper} />
         <Route path="/portfolio" component={Portfolio} />
         <Route path="/portfolio/following" component={Portfolio} />
         <Route path="/portfolio/vaults" component={Vaults} />

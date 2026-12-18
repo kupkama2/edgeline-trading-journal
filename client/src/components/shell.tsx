@@ -1,5 +1,6 @@
 import { forgetKeptQueries } from "@/lib/kept-queries";
 import { GuestBanner } from "@/components/trial";
+import { Walkthrough, startTour } from "@/components/walkthrough";
 import { hexToHsl } from "@/lib/chart-theme";
 import { EdgeScoreChip } from "@/components/edge-score";
 import { useEffect, useState, createContext, useContext } from "react";
@@ -11,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import {
   BarChart3,
   CalendarDays, CalendarRange,
+  CandlestickChart,
   Check,
   EyeOff,
   LineChart,
@@ -237,6 +239,9 @@ const NAV = [
   { href: "/settings", label: "Settings", icon: Settings2 },
 ];
 
+/** The paper account: a tab for a demo visitor, an address for anyone signed in. */
+const PAPER_NAV = { href: "/paper", label: "Paper", icon: CandlestickChart };
+
 /** The owner's own tabs, before Settings. The terminal is reached by its address for now, not from the menu. */
 const ADMIN_NAV = [
   { href: "/screener", label: "Screener", icon: Radar },
@@ -415,6 +420,9 @@ function DemoBanner() {
   return (
         <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-center text-[12px] text-sky-300" data-testid="demo-banner">
           You are looking at a demo journal: sample trades on real prices. Nothing you change is saved.{" "}
+          <button type="button" className="font-semibold underline underline-offset-2 hover:text-sky-200" onClick={startTour} data-testid="demo-tour">
+            Tour
+          </button>{" "}
           <button
             type="button"
             className="font-semibold underline underline-offset-2 hover:text-sky-200"
@@ -423,6 +431,7 @@ function DemoBanner() {
           >
             Sign in for your own
           </button>
+          <Walkthrough />
         </div>
   );
 }
@@ -431,8 +440,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   // The owner's tabs are drawn only for the owner; the server refuses everyone else regardless.
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
-  // A demo visitor gets the screener too, to look at.
-  const nav = session.data?.admin ? [...NAV.slice(0, 4), ...ADMIN_NAV, ...NAV.slice(4)] : session.data?.demo ? [...NAV.slice(0, 4), ADMIN_NAV[0], ...NAV.slice(4)] : NAV;
+  // A demo visitor gets the screener too, to look at, and a paper account to trade.
+  const nav = session.data?.admin ? [...NAV.slice(0, 4), ...ADMIN_NAV, ...NAV.slice(4)] : session.data?.demo ? [...NAV.slice(0, 4), ADMIN_NAV[0], PAPER_NAV, ...NAV.slice(4)] : NAV;
   // Seven names and the clocks do not fit in the header's width; five do on a wide screen.
   const roomy = nav.length <= NAV.length;
 

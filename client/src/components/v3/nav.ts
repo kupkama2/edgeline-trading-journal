@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, CalendarRange, Landmark, LayoutDashboard, NotebookPen, PhoneCall, Radar, Settings2, SquareTerminal, Users, Wallet, type LucideIcon } from "lucide-react";
+import { BarChart3, CalendarDays, CandlestickChart, CalendarRange, Landmark, LayoutDashboard, NotebookPen, PhoneCall, Radar, Settings2, SquareTerminal, Users, Wallet, type LucideIcon } from "lucide-react";
 import type { SessionResponse } from "@/components/login-gate";
 
 /**
@@ -32,6 +32,8 @@ export function placesFor(session: SessionResponse | undefined): PlaceGroup[] {
         { href: "/", label: "Today", icon: LayoutDashboard, key: "t" },
         { href: "/journal", label: "Journal", icon: NotebookPen, key: "j" },
         ...(session?.terminal ? [{ href: "/terminal", label: "Terminal", short: "Term", icon: SquareTerminal, key: "x" }] : []),
+        // The paper account: pretend money on live prices, for a demo visitor to trade.
+        ...(demo ? [{ href: "/paper", label: "Paper", icon: CandlestickChart, key: "p" }] : []),
       ],
     },
     {
