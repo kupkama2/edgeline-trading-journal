@@ -3,7 +3,7 @@
  * bearish, grey two-sided). A day still to come (tomorrow's call) is drawn ahead of the last candle. Hover a day for who
  * called it.
  */
-import { useEffect, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { IChartApi, ITimeScaleApi, Logical, Time } from "lightweight-charts";
 import type { DayMark } from "@shared/chart-events";
 import type { Candle } from "@/components/chart/bits";
@@ -47,6 +47,7 @@ export function xAtLogical(ts: Pick<ITimeScaleApi<Time>, "logicalToCoordinate">,
 
 export function DayStrip({ api, host, candles, days, epoch, onHide }: { onHide?: () => void; api: MutableRefObject<{ chart: IChartApi } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[]; days: DayMark[]; epoch: number }) {
   const [segs, setSegs] = useState<{ x: number; w: number; d: DayMark }[]>([]);
+  const drawnSig = useRef("");
   const [top, setTop] = useState<number | null>(null);
   // Where the time scale's x = 0 is inside the box: past the chart's left edge and its left price scale.
   const [left, setLeft] = useState(0);
@@ -54,7 +55,10 @@ export function DayStrip({ api, host, candles, days, epoch, onHide }: { onHide?:
   const last = candles[candles.length - 1]?.t;
   useEffect(() => {
     const chart = api.current?.chart;
-    if (!chart || !days.length) return setSegs([]);
+    if (!chart || !days.length) {
+      drawnSig.current = "";
+      return setSegs([]);
+    }
     const ts = chart.timeScale();
     const draw = () => {
       const width = ts.width();
@@ -72,7 +76,12 @@ export function DayStrip({ api, host, candles, days, epoch, onHide }: { onHide?:
         const r = Math.min(width, x1);
         if (r - l >= 1) out.push({ x: l, w: r - l, d });
       }
-      setSegs(out);
+      // Only when a segment has moved: a frame that changes nothing costs no render.
+      const sig = out.map((o) => `${o.d.date}:${o.x.toFixed(1)}:${o.w.toFixed(1)}`).join("|");
+      if (sig !== drawnSig.current) {
+        drawnSig.current = sig;
+        setSegs(out);
+      }
       // Just above the dates, under the last pane: the chart's own box, less its time axis.
       const h = host.current;
       setTop(h ? h.offsetTop + h.clientHeight - ts.height() - 11 : null);

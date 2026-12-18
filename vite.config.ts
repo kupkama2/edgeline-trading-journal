@@ -2,8 +2,43 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 
+/**
+ * A volume profile takes a click only on what it draws: its bars and its POC / value-area lines. The drawing
+ * library counts the whole box as the drawing, so a VWAP or a level under a wide profile could not be clicked. The
+ * library's hit test is a private function, so it is rewritten as the bundle is built; a library version where the
+ * two lines are no longer there stops the build rather than quietly bringing the old behaviour back.
+ */
+const VP_HIT = 'return a && Zt(n, a.left, a.top, a.right, a.bottom) ? { hit: "body" } : null;';
+const VP_FN = `
+function __vpHit(e, a, n, r) {
+  if (!a || !r || !Zt(n, a.left, a.top, a.right, a.bottom)) return null;
+  const o = Zn(e.kind, e.style), c = a.vp, near = (p) => { const y = r.priceToY(p); return y != null && Math.abs(y - n.y) <= 5; };
+  if ((o.poc.visible && near(c.lo + (c.poc + 0.5) * c.step)) || (o.vah.visible && near(c.lo + (c.vaTo + 1) * c.step)) || (o.val.visible && near(c.lo + c.vaFrom * c.step))) return { hit: "body" };
+  if (!o.visible) return null;
+  const full = Math.max(0, Math.min(100, o.percentWidth)) / 100 * Math.max(1, a.right - a.left), max = o.volume === "delta" ? c.maxDelta : c.maxTotal;
+  if (!(max > 0)) return null;
+  for (let i = 0; i < c.rows.length; i++) {
+    const y1 = r.priceToY(c.lo + (i + 1) * c.step), y2 = r.priceToY(c.lo + i * c.step);
+    if (y1 == null || y2 == null || n.y < Math.min(y1, y2) || n.y > Math.max(y1, y2)) continue;
+    const m = c.rows[i], w = (o.volume === "delta" ? Math.abs(m.up - m.down) : m.up + m.down) / max * full + 3;
+    return (o.placement === "right" ? n.x >= a.right - w : n.x <= a.left + w) ? { hit: "body" } : null;
+  }
+  return null;
+}
+`;
+const profileClicks = () => ({
+  name: "edgeline-profile-clicks",
+  enforce: "pre" as const,
+  transform(code: string, id: string) {
+    if (!/lightweight-charts-drawing[\\/]dist[\\/].*\.es\.js/.test(id)) return null;
+    const parts = code.split(VP_HIT);
+    if (parts.length !== 3) throw new Error("lightweight-charts-drawing changed: the volume profile hit test was not found (vite.config.ts)");
+    return { code: parts.join("return __vpHit(e, a, n, r);") + VP_FN, map: null };
+  },
+});
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [profileClicks(), react()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),

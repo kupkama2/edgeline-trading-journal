@@ -11,6 +11,7 @@
  * 0.757, 0.786), orange, thin, coefficient labels only, no 0/1 lines and no
  * trend line (the anchors show on hover). Any drawing can still be restyled.
  */
+import { afterMove } from "@/lib/after-move";
 import { useEffect, useRef, useState } from "react";
 import { CrosshairMode, LineStyle, type IChartApi, type ISeriesApi } from "lightweight-charts";
 // Types only here: the library itself (about 230 KB) is fetched when a chart with drawings opens, so the
@@ -514,9 +515,14 @@ export function useChartDrawings(
       window.addEventListener(DRAWINGS_EVENT, takeIn);
       window.addEventListener(CHART_STATE_EVENT, takeIn);
       // Hover, pan, zoom and new prices all change how a fib is dressed.
-      const onMove = () => dress();
+      // A pan or zoom changes none of it until it stops: the candles get the frames, the dressing follows.
+      const settle = afterMove(() => dress());
+      const onMove = () => {
+        if (!settle.moving()) dress();
+      };
+      const onRange = () => settle.moved();
       chart.chart.subscribeCrosshairMove(onMove);
-      chart.chart.timeScale().subscribeVisibleLogicalRangeChange(onMove);
+      chart.chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
       const tick = setInterval(dress, 2000);
       dress();
       extras.set(m, {
@@ -562,7 +568,8 @@ export function useChartDrawings(
         edgeLines.clear();
         try {
           chart.chart.unsubscribeCrosshairMove(onMove);
-          chart.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onMove);
+          chart.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
+          settle.stop();
         } catch {
           /* the chart is already gone */
         }

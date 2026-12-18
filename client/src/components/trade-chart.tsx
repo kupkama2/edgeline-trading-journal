@@ -1,3 +1,4 @@
+import { afterMove } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
 import { AiSetupShade } from "@/components/ai-setup-shade";
@@ -1381,15 +1382,13 @@ export function Candles({
     const shade = new VolumeProfileShade();
     a.series.attachPrimitive(shade as any);
     vp.current = shade;
-    let raf = 0;
-    const onRange = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(drawProfile);
-    };
+    // Counted once the view has stopped: a profile recounted on every frame of a pan is what made the pan stutter.
+    const settle = afterMove(drawProfile, 140);
+    const onRange = () => settle.moved();
     a.chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
     drawProfile();
     return () => {
-      cancelAnimationFrame(raf);
+      settle.stop();
       vp.current = null;
       try {
         a.chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange);
@@ -2491,14 +2490,20 @@ export function Candles({
     const a = api.current;
     if (!a) return;
     const ts = a.chart.timeScale();
-    ts.subscribeVisibleLogicalRangeChange(askThin);
+    const settle = afterMove(askThin);
+    const onRange = () => settle.moved();
+    const onCross = () => {
+      if (!settle.moving()) askThin();
+    };
+    ts.subscribeVisibleLogicalRangeChange(onRange);
     ts.subscribeSizeChange(askThin);
-    a.chart.subscribeCrosshairMove(askThin);
+    a.chart.subscribeCrosshairMove(onCross);
     askThin();
     return () => {
-      ts.unsubscribeVisibleLogicalRangeChange(askThin);
+      ts.unsubscribeVisibleLogicalRangeChange(onRange);
       ts.unsubscribeSizeChange(askThin);
-      a.chart.unsubscribeCrosshairMove(askThin);
+      a.chart.unsubscribeCrosshairMove(onCross);
+      settle.stop();
       cancelAnimationFrame(thinFrame.current);
       thinFrame.current = 0;
     };
