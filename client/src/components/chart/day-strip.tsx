@@ -3,6 +3,7 @@
  * bearish, grey two-sided). A day still to come (tomorrow's call) is drawn ahead of the last candle. Hover a day for who
  * called it.
  */
+import { oncePerFrame } from "@/lib/after-move";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { IChartApi, ITimeScaleApi, Logical, Time } from "lightweight-charts";
 import type { DayMark } from "@shared/chart-events";
@@ -90,12 +91,14 @@ export function DayStrip({ api, host, candles, days, epoch, onHide }: { onHide?:
     draw();
     // Straight after new bars the scale has not laid them out yet (every bar reads x 0): again once it has.
     const raf = requestAnimationFrame(() => requestAnimationFrame(draw));
-    ts.subscribeVisibleLogicalRangeChange(draw);
-    ts.subscribeSizeChange(draw);
+    const frame = oncePerFrame(draw);
+    ts.subscribeVisibleLogicalRangeChange(frame.ask);
+    ts.subscribeSizeChange(frame.ask);
     return () => {
       cancelAnimationFrame(raf);
-      ts.unsubscribeVisibleLogicalRangeChange(draw);
-      ts.unsubscribeSizeChange(draw);
+      frame.stop();
+      ts.unsubscribeVisibleLogicalRangeChange(frame.ask);
+      ts.unsubscribeSizeChange(frame.ask);
     };
     // The bars matter by their span (and count), not by every tick of the last one.
     // eslint-disable-next-line react-hooks/exhaustive-deps

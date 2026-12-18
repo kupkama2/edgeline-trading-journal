@@ -10,6 +10,8 @@ export const GLIDE_SCALE = { mouseWheel: false, pinch: true, axisPressedMouseMov
 
 /** How fast a glide dies away, in ms: the distance it travels is the release speed times this. */
 const TAU = 110;
+/** How fast a wheel zoom closes on where it is going, in ms (a quarter of what is left each 60 Hz frame). */
+const ZOOM_TAU = 51;
 /** Slower than this (bars per ms) at release is a stop, not a throw. */
 const MIN_SPEED = 0.004;
 
@@ -118,8 +120,12 @@ export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISerie
   let pending = 0;
   let anchorX = 0;
   let zoomRaf = 0;
-  const zoomStep = () => {
-    const part = pending * 0.28;
+  let zoomAt = 0;
+  const zoomStep = (now: number) => {
+    // By the clock, not by the frame: the same glide at 60 Hz and at 144, and a late frame catches up instead of dragging.
+    const dt = zoomAt ? Math.min(50, now - zoomAt) : 16.7;
+    zoomAt = now;
+    const part = pending * (1 - Math.exp(-dt / ZOOM_TAU));
     pending -= part;
     const r = ts.getVisibleLogicalRange();
     const at = ts.coordinateToLogical(anchorX);
@@ -132,6 +138,7 @@ export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISerie
       else pending = 0;
     }
     zoomRaf = Math.abs(pending) > 0.0005 ? requestAnimationFrame(zoomStep) : 0;
+    if (!zoomRaf) zoomAt = 0;
   };
   const wheel = (e: WheelEvent) => {
     // Sideways scroll stays the chart's own (it pans).

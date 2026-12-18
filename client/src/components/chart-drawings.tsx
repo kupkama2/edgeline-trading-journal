@@ -85,6 +85,30 @@ const TEXT_GREY = "#B2B5BE";
 const isBear = (d: { points: { price: number }[] }) => d.points.length >= 2 && d.points[1].price < d.points[0].price;
 
 let defaultsSet = false;
+/*
+ * The drawing library writes its numbers with toLocaleString, on every frame of a move, for every label of every
+ * trade box. The same text, from one formatter kept per number of decimals.
+ */
+const grouped = new Map<number, Intl.NumberFormat>();
+const fastNumber = (value: number, digits: number, group: boolean): string => {
+  const abs = Math.abs(value);
+  let text: string;
+  if (group) {
+    let f = grouped.get(digits);
+    if (!f) grouped.set(digits, (f = new Intl.NumberFormat("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })));
+    text = f.format(abs);
+  } else text = abs.toFixed(digits);
+  return value < 0 ? `\u2212${text}` : text;
+};
+const fastFormat = {
+  formatNumber: fastNumber,
+  formatPercent: (value: number, digits: number) => `${fastNumber(value, digits, false)}%`,
+  formatVolume: (value: number) => {
+    for (const [n, unit] of [[1e9, " B"], [1e6, " M"], [1e3, " K"]] as const) if (Math.abs(value) >= n) return `${Number((value / n).toFixed(2))}${unit}`;
+    return String(Math.round(value));
+  },
+};
+
 function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDefaults }: DrawingLib) {
   if (defaultsSet) return;
   defaultsSet = true;
@@ -215,6 +239,25 @@ const alphaTimes = (c: string, k: number): string => {
 };
 /** Under the mouse or selected: where it was drawn from and to, 0 and 1 lit, and the line between them. */
 /** Under the mouse or picked: every level at full strength, none faded or hidden by the fade. */
+/** The bars as the drawing library reads them. It asks on every frame of a move, for every drawing: converted once per set of bars. */
+let libKept: { from: readonly any[]; out: any[] } | null = null;
+function libBars(from: readonly { t: number; o: number; h: number; l: number; c: number; v?: number | null }[]): any[] {
+  if (libKept?.from === from) return libKept.out;
+  const one = (k: (typeof from)[number]) => ({ time: (k.t / 1000) as any, open: k.o, high: k.h, low: k.l, close: k.c, volume: k.v });
+  // A tick replaces the forming bar alone: the bars before it are taken as they were.
+  const was = libKept;
+  const n = from.length;
+  if (was && was.from.length === n && n > 8 && was.from[0] === from[0] && was.from[n - 8] === from[n - 8]) {
+    const out = was.out.slice();
+    for (let i = n - 1; i >= 0 && was.from[i] !== from[i]; i--) out[i] = one(from[i]);
+    libKept = { from, out };
+    return out;
+  }
+  const out = from.map(one);
+  libKept = { from, out };
+  return out;
+}
+
 function fibLit(base: any): any {
   // Found by the mouse on its levels drawn forward, so it reaches there while lit too: a lit fib that ended at
   // its own high would no longer be under the mouse, go back to a ghost, be found again, and flicker.
@@ -280,6 +323,7 @@ export function useChartDrawings(
     void import("lightweight-charts-drawing").then((lib) => {
       if (gone) return;
       setDefaults(lib);
+      (lib as any).setNumberFormat?.(fastFormat);
       /* keyboard off: the window-wide Delete/Backspace of the library would
          delete a selected drawing while someone types in the order form. The
          bar below handles the keys, and only when no field has focus. */
@@ -288,7 +332,7 @@ export function useChartDrawings(
         keyboard: false,
         formatLabel: formatLabel as any,
         ...(barsRef.current
-          ? { bars: () => (barsRef.current?.() ?? []).map((k) => ({ time: (k.t / 1000) as any, open: k.o, high: k.h, low: k.l, close: k.c, volume: k.v })) }
+          ? { bars: () => libBars(barsRef.current?.() ?? []) }
           : {}),
       });
       /*

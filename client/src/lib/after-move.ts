@@ -34,3 +34,24 @@ export const chartMoved = () => {
   movedAt = performance.now();
 };
 export const chartMoving = (within = 180) => performance.now() - movedAt < within;
+
+/**
+ * At most once a frame, however often it is asked for: a fast mouse reports a move many times between two frames,
+ * and what is drawn over the chart is only seen once in each.
+ */
+export function oncePerFrame(run: () => void) {
+  let raf = 0;
+  return {
+    ask() {
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          run();
+        });
+    },
+    stop() {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    },
+  };
+}

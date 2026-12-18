@@ -1,3 +1,5 @@
+import { SYMBOL_MARKS } from "@/lib/symbol-marks";
+
 /**
  * A market's own mark: a small coloured disc with its glyph (or first letter), so a row is read by shape and colour
  * before the ticker is. Shown only in the looks that ask for it (the V4 theme): elsewhere it takes no room.
@@ -37,6 +39,25 @@ export function symbolMark(symbol: string): { glyph: string; color: string } {
 }
 
 export function SymbolIcon({ symbol, size = 16 }: { symbol: string; size?: number }) {
+  const real = SYMBOL_MARKS[bareSymbol(symbol)];
+  if (real) {
+    const [kind, color, path] = real;
+    return (
+      <span className="sym-icon" aria-hidden style={{ width: size, height: size }}>
+        {kind === 0 ? (
+          <svg viewBox="0 0 24 24" width={size} height={size}>
+            <circle cx="12" cy="12" r="12" fill={color} />
+            <path d={path} fill="#fff" transform="translate(5.04 5.04) scale(0.58)" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 32 32" width={size} height={size}>
+            <circle cx="16" cy="16" r="15" fill="#fff" />
+            <path d={path} fill={color} fillRule="evenodd" />
+          </svg>
+        )}
+      </span>
+    );
+  }
   const m = symbolMark(symbol);
   return (
     <span className="sym-icon" aria-hidden style={{ width: size, height: size, fontSize: Math.round(size * 0.6), background: m.color }}>
