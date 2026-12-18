@@ -126,16 +126,21 @@ export const candlesKey = (symbol: string | null, interval: string, feed: Feed) 
  * `every`: how often the bars are read again. Once a minute by default: the forming bar comes from the venue's
  * stream in between, and the delayed futures source moves only every quarter hour.
  */
-export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 60_000) {
+export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 60_000, keep: "always" | "market" = "market") {
+  const key = candlesKey(symbol, interval, feed);
+  const market = marketPart(key[0]);
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
-    queryKey: candlesKey(symbol, interval, feed),
+    queryKey: key,
     enabled: !!symbol,
     refetchInterval: every,
-    // The bars shown before stay up until the new ones are in (no blank chart between two timeframes); the live
-    // bars of the new market are not laid on them (see useLiveKlines' `held`).
-    placeholderData: (prev: unknown) => prev as any,
+    // The bars shown before stay up until the new ones are in (no blank chart between two timeframes). Across two
+    // markets only the main chart keeps them ("always": it knows they are held, see useLiveKlines' `held`); a
+    // reading made from bars (ATR, daily levels, the 4h structure, Market Read) never gets another market's.
+    placeholderData: (prev: unknown, prevQuery: { queryKey: readonly unknown[] } | undefined) => (keep === "always" || marketPart(String(prevQuery?.queryKey?.[0] ?? "")) === market ? (prev as any) : undefined),
   });
 }
+/** The market and feed in a candles key, without the timeframe. */
+const marketPart = (key: string): string => key.replace(/&interval=[^&]*/, "");
 
 export async function fetchTerminalPage(symbol: string, interval: string, before: number, feed: Feed = "binance"): Promise<{ candles: Candle[] }> {
   const res = await apiRequest("GET", `/api/terminal/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}&before=${before}${feedQ(feed)}`);

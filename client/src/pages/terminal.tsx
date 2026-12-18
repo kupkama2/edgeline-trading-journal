@@ -418,7 +418,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // The chat's version of the last setup it rated on this market, drawn beside the trader's while switched on.
   const ai = useAiSetups();
   const aiHere = charted ? ai.by[aiMarket(charted)] ?? null : null;
-  const candlesQ = useTerminalCandles(charted, baseTf, feed);
+  const candlesQ = useTerminalCandles(charted, baseTf, feed, 60_000, "always");
   // The charts he opens most are learned and kept read ahead: switching to one draws at once.
   useChartHabits(charted, baseTf, feed);
   // The quick switch (Tab): the last charts, the markets with a trade on, the ones opened most.
