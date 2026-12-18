@@ -216,7 +216,9 @@ const alphaTimes = (c: string, k: number): string => {
 /** Under the mouse or selected: where it was drawn from and to, 0 and 1 lit, and the line between them. */
 /** Under the mouse or picked: every level at full strength, none faded or hidden by the fade. */
 function fibLit(base: any): any {
-  return base;
+  // Found by the mouse on its levels drawn forward, so it reaches there while lit too: a lit fib that ended at
+  // its own high would no longer be under the mouse, go back to a ghost, be found again, and flicker.
+  return base.extendRight ? base : { ...base, extendRight: true };
 }
 /**
  * Away from the mouse: each level as strong as it is near price, full within 15% of the pane's height, gone past
