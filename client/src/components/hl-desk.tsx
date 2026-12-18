@@ -17,7 +17,7 @@ import { useAllTrades } from "@/lib/data";
 import { useTerminalLog } from "@/lib/terminal";
 import { useHlAct, useHlExits, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlExits, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
-import { reloadOwnitTab, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
+import { ownitMovesEntry, ownitMovesExits, reloadOwnitTab, sendOwnitEntry, sendOwnitExits, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import { HL_RISK_KEY, OWNIT_RISK_KEY, VENUE_TICK_KEY } from "@/lib/venues";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
@@ -25,6 +25,7 @@ import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
 import { ownitOnly, twinOf, type OwnitSend } from "@shared/ownit-sends";
+import { pegStep } from "@shared/ownit-peg";
 import { OWNIT_SENDS_KEY, VenueMark, readOwnitSends } from "@/lib/venue-marks";
 import { buildEntryContext, type ChartNow, type EntryContext, type EntryLevel } from "@shared/entry-context";
 
@@ -318,6 +319,11 @@ export const HlDesk = forwardRef<
       localStorage.setItem(TICK_KEY, JSON.stringify(next));
       return next;
     });
+  /*
+   * A following order on Ownit: the add-on moves the limit there each time the server moves the Hyperliquid one, so
+   * it needs an add-on that can (0.19), and a stop that keeps its distance: Ownit's size is not changed by a move.
+   */
+  const owPegWhy = !source ? "" : !bridge ? "" : !ownitMovesEntry() || !ownitMovesExits() ? "Following on Ownit needs the add-on 0.19 or later" : pegFib || pegStopFixed ? "Ownit follows only with the stop that moves with the entry: its size stays as sent" : "";
   const venues = [
     {
       id: "hl" as const,
@@ -338,9 +344,9 @@ export const HlDesk = forwardRef<
     {
       id: "ownit" as const,
       name: "Ownit",
-      can: !!bridge && !source,
-      why: source ? "A pegged order follows its level on Hyperliquid only" : bridge ? (bridge.submit ? "The add-on fills Ownit's form and presses its button" : "The add-on fills Ownit's form; you press its button") : "Ownit has no API: it is filled by the Trade Ticket add-on, which is not on this page. The size is here to type in.",
-      on: tick.ownit && !!bridge && !source,
+      can: !!bridge && !owPegWhy,
+      why: owPegWhy ? owPegWhy : bridge ? (bridge.submit ? "The add-on fills Ownit's form and presses its button" : "The add-on fills Ownit's form; you press its button") : "Ownit has no API: it is filled by the Trade Ticket add-on, which is not on this page. The size is here to type in.",
+      on: tick.ownit && !!bridge && !owPegWhy,
       tick: (on: boolean) => setTicked("ownit", on),
       risk: owRisk,
       setRisk: (v: string) => {
@@ -382,6 +388,56 @@ export const HlDesk = forwardRef<
     }
     if (next !== sends) saveSends(next);
   }, [mine, sends, coin]); // eslint-disable-line react-hooks/exhaustive-deps
+  /*
+   * A following order that is on Ownit too: each move the server made on Hyperliquid is passed on to Ownit, one at
+   * a time, by whichever Terminal tab gets to it first. Only while this page and the Ownit tab are open.
+   */
+  const passing = useRef(false);
+  useEffect(() => {
+    const rules = rulesQ.data?.rules;
+    if (!rules || !bridge || passing.current || !ownitMovesEntry()) return;
+    const due = (list: OwnitSend[]) => {
+      for (const x of list) {
+        if (x.pegRule == null) continue;
+        const step = pegStep(x, rules.find((r) => r.id === x.pegRule));
+        if (step) return { x, step };
+      }
+      return null;
+    };
+    if (!due(sends)) return;
+    const job = async () => {
+      // Read again under the lock: another tab may have passed it on already.
+      const now = readSends();
+      const d = due(now);
+      if (!d) return setSends(now);
+      const { x, step } = d;
+      const put = (patch: Partial<OwnitSend>) => saveSends(readSends().map((y) => (y.at === x.at ? { ...y, ...patch } : y)));
+      if (step.kind === "drop") return put({ pegRule: null, pegFailed: null });
+      const exits = async () => (step.stop == null && step.target == null ? { ok: true, text: "" } : sendOwnitExits({ symbol: x.coin, isLong: x.long, sl: step.stop != null ? String(step.stop) : null, tp: step.target != null ? String(step.target) : null }));
+      const entry = () => sendOwnitEntry({ symbol: x.coin, isLong: x.long, from: String(x.entry), to: String(step.to) });
+      const first = step.exitsFirst ? await exits() : await entry();
+      if ((first as any).none) {
+        put({ pegRule: null, pegFailed: null });
+        toast({ title: "Ownit: no longer following", description: `${short} has no waiting limit at ${x.entry} on Ownit.`, variant: "destructive" });
+        return;
+      }
+      const second = first.ok ? (step.exitsFirst ? await entry() : await exits()) : first;
+      if (first.ok && second.ok) {
+        put({ entry: step.to, stop: step.stop ?? x.stop, target: step.target ?? x.target, pegFailed: null });
+        toast({ title: "Ownit", description: `${short} moved with its level: ${x.entry} to ${step.to}` });
+      } else {
+        // Half done or not at all: said once, with where to look. The next move of the level is tried afresh.
+        put({ pegFailed: step.to });
+        toast({ title: "Ownit: not moved", description: `${short} ${x.entry} to ${step.to}: ${second.text} Look at the Ownit order.`, variant: "destructive", duration: 60_000 });
+      }
+    };
+    passing.current = true;
+    const locks = (navigator as any).locks;
+    const run = locks?.request ? locks.request("edgeline-ownit-peg", { ifAvailable: true }, (lock: unknown) => (lock ? job() : undefined)) : job();
+    void Promise.resolve(run)
+      .catch(() => {})
+      .finally(() => (passing.current = false));
+  }, [rulesQ.data, sends, bridge]); // eslint-disable-line react-hooks/exhaustive-deps
   const short = coin.includes(":") ? coin.split(":").pop()! : coin;
   const sizeOf = (t: TradeWithTags) => (t.status === "open" ? Number(positionLedger(t).openQty.toPrecision(8)) : t.size);
   const tagOf = (t: TradeWithTags) => {
@@ -429,6 +485,7 @@ export const HlDesk = forwardRef<
       }
     };
     const results: SendLog["results"] = [];
+    let pegRule: number | null = null;
     for (const v of todo) {
       try {
         if (v.id === "hl" && source) {
@@ -437,7 +494,7 @@ export const HlDesk = forwardRef<
           const e = v.p.entry;
           const coeffOf = (price: number) => (pegFibState ? (pegFibState.b.p - price) / (pegFibState.b.p - pegFibState.a.p) : null);
           const onFib = pegFib && !!pegFibState;
-          await createRule.mutateAsync({
+          const made = await createRule.mutateAsync({
             kind: "pegged_order",
             account: plan.account,
             coin,
@@ -453,6 +510,7 @@ export const HlDesk = forwardRef<
             targetCoeff: onFib && v.p.target != null ? coeffOf(v.p.target) : null,
             context: contextFor(v.p),
           });
+          pegRule = made?.id ?? null;
           results.push({ venue: "HL", ok: true, text: `pegged ${v.p.size} at ${e}` });
         } else if (v.id === "hl") {
           const out: any = await send.mutateAsync({ ...plan, entry: v.p.entry, stop: v.p.stop, target: v.p.target, context: contextFor(v.p) });
@@ -476,7 +534,7 @@ export const HlDesk = forwardRef<
     localStorage.setItem(scopedKey(LOG_KEY), JSON.stringify(next));
     setLog(next);
     const ow = todo.find((v, i) => v.id === "ownit" && results[i]?.ok);
-    if (ow) saveSends([{ at: row.at, coin, long, entry: ow.p.entry, size: ow.p.size, stop: ow.p.stop, target: ow.p.target ?? null, hl: okIds.includes("hl") }, ...readSends()]);
+    if (ow) saveSends([{ at: row.at, coin, long, entry: ow.p.entry, size: ow.p.size, stop: ow.p.stop, target: ow.p.target ?? null, hl: okIds.includes("hl"), ...(source && pegRule != null ? { pegRule } : {}) }, ...readSends()]);
     const failed = results.filter((r) => !r.ok);
     toast({ title: failed.length ? `Not done: ${failed.map((r) => r.venue).join(", ")}` : `Sent: ${results.map((r) => r.venue).join(", ")}`, description: results.map((r) => `${r.venue}: ${r.text}`).join(" · "), variant: failed.length ? "destructive" : undefined });
   };

@@ -14,6 +14,10 @@ export interface OwnitSend {
   hl: boolean;
   /** The Hyperliquid trade it is the twin of, once found. */
   tradeId?: number | null;
+  /** The following order's rule: its moves are passed on to Ownit while the Terminal is open. */
+  pegRule?: number | null;
+  /** An entry Ownit refused to move to. */
+  pegFailed?: number | null;
 }
 
 interface LogRow {
