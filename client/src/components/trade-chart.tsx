@@ -451,6 +451,19 @@ export function TradeChart({
   );
 }
 
+type LazyMarks = Pick<ISeriesMarkersPluginApi<Time>, "setMarkers">;
+/** Marks on a series, set up only once there is one to show: an empty set still costs a little on every frame of a move. */
+function lazyMarks(series: ISeriesApi<any>): LazyMarks {
+  let made: ISeriesMarkersPluginApi<Time> | null = null;
+  return {
+    setMarkers(marks) {
+      if (!made && !marks.length) return;
+      made ??= createSeriesMarkers(series, []);
+      made.setMarkers(marks);
+    },
+  };
+}
+
 /**
  * The same bars, but a tick of the forming bar is passed on at most every `ms`: for work done over all of them.
  * A bar added, a page of history or another market is passed on at once.
@@ -740,7 +753,7 @@ export function Candles({
   const api = useRef<{
     chart: IChartApi;
     series: ISeriesApi<"Candlestick">;
-    markers: ISeriesMarkersPluginApi<Time>;
+    markers: LazyMarks;
     lines: IPriceLine[];
     contextLines: IPriceLine[];
     /** What each context line asks of the price scale, before the scale is thinned. */
@@ -750,9 +763,9 @@ export function Candles({
     bandFill: BandFill;
     overLines: ISeriesApi<"Line">[];
     overFill: BandFill;
-    bandMarks: ISeriesMarkersPluginApi<Time>;
+    bandMarks: LazyMarks;
     squeezeTint: ISeriesApi<"Histogram">;
-    squeezeMarks: ISeriesMarkersPluginApi<Time>;
+    squeezeMarks: LazyMarks;
     colors: ReturnType<typeof palette>;
     /** Which window is on screen, so a refetch of the same bars doesn't refit. */
     shape: string;
@@ -1164,7 +1177,7 @@ export function Candles({
     api.current = {
       chart,
       series,
-      markers: createSeriesMarkers(series, []),
+      markers: lazyMarks(series),
       lines: [],
       contextLines: [],
       zones,
@@ -1172,9 +1185,9 @@ export function Candles({
       bandFill,
       overLines,
       overFill,
-      bandMarks: createSeriesMarkers(series, []),
+      bandMarks: lazyMarks(series),
       squeezeTint,
-      squeezeMarks: createSeriesMarkers(series, []),
+      squeezeMarks: lazyMarks(series),
       colors,
       shape: "",
     };

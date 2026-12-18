@@ -491,14 +491,18 @@ function CallChartNow({
     });
 
     // The shading follows the view: panned, zoomed or resized.
-    chart.timeScale().subscribeVisibleLogicalRangeChange(() => paintRef.current());
-    chart.timeScale().subscribeSizeChange(() => paintRef.current());
-    chart.subscribeCrosshairMove((prm) => {
+    // Once a frame at most: a zoom reports the range several times between two frames.
+    const askPaint = () => {
       if (!frameRef.current)
         frameRef.current = requestAnimationFrame(() => {
           frameRef.current = 0;
           paintRef.current();
         });
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(askPaint);
+    chart.timeScale().subscribeSizeChange(askPaint);
+    chart.subscribeCrosshairMove((prm) => {
+      askPaint();
       const prices = pricesRef.current;
       if (!prices.some((x) => x.level.tip)) return;
       if (!prm.point) return setTip((was) => (was ? null : was));
