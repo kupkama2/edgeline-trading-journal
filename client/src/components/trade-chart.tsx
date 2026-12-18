@@ -68,7 +68,7 @@ import { Compare } from "@/components/chart/compare";
 import { CrosshairLink } from "@/components/chart/crosshair-link";
 import type { DayMark } from "@shared/chart-events";
 export { pill } from "@/components/chart/bits";
-import { sessionVwap, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
+import { sessionVwap, sessionVwapLast, VWAP_MAX_BAR, type VwapFrom, structureMAs, stepOnto, volumeProfile, type StructurePoint } from "@shared/indicators";
 
 /** The indicators whose lines a right-click can find and hide. */
 export type ChartIndicator = "band" | "ma" | "vwap";
@@ -833,9 +833,20 @@ export function Candles({
       return false;
     }
   };
+  // Asked for by every overlay on every tick: put together once for the same pages, candles and replay clock.
+  const barsKept = useRef<{ older: Candle[]; candles: Candle[]; until: number | null | undefined; out: Candle[] } | null>(null);
   const bars = () => {
+    const kept = barsKept.current;
+    if (kept && kept.older === olderRef.current && kept.candles === candles && kept.until === visibleUntil) return kept.out;
     const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
-    return visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
+    const out = visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
+    barsKept.current = { older: olderRef.current, candles, until: visibleUntil, out };
+    return out;
+  };
+  /** Which bars these are, the forming one's prices left out: the same from tick to tick, new with a bar, a page or a market. */
+  const settledSig = (list: Candle[]) => {
+    const prev = list[list.length - 2];
+    return `${list.length}|${list[0]?.t}|${list[list.length - 1]?.t}|${prev ? `${prev.o}|${prev.h}|${prev.l}|${prev.c}|${prev.v}` : ""}|${seriesKey ?? tradeId}|${interval}`;
   };
 
   /** The bars as the chart holds them, for the overlays: their bar numbers are the chart's own. */
@@ -1342,16 +1353,26 @@ export function Candles({
   const profileRef = useRef(profile);
   profileRef.current = profile;
   const vp = useRef<VolumeProfileShade | null>(null);
+  const vpDrawn = useRef<{ shade: VolumeProfileShade | null; sig: string }>({ shade: null, sig: "" });
   const drawProfile = () => {
     const a = api.current;
     const shade = vp.current;
     if (!a || !shade) return;
-    if (!profileRef.current) return shade.set(null);
+    const none = () => {
+      vpDrawn.current = { shade: null, sig: "" };
+      shade.set(null);
+    };
+    if (!profileRef.current) return none();
     const range = a.chart.timeScale().getVisibleLogicalRange();
     const all = bars();
-    if (!range || !all.length) return shade.set(null);
+    if (!range || !all.length) return none();
     const from = Math.max(0, Math.ceil(range.from));
     const to = Math.min(all.length - 1, Math.floor(range.to));
+    // A tick moves the forming bar alone: with that bar out of view and the view where it was, the profile is the one already drawn.
+    const sig = `${from}|${to}|${settledSig(all)}`;
+    const was = vpDrawn.current;
+    vpDrawn.current = { shade, sig };
+    if (was.shade === shade && was.sig === sig && to < all.length - 1) return;
     shade.set(to > from ? volumeProfile(all.slice(from, to + 1), 160, 0.7) : null);
   };
   useEffect(() => {
@@ -1465,10 +1486,24 @@ export function Candles({
   vwapOn.current = vwap;
   const vwapSeries = useRef<ISeriesApi<"Line"> | null>(null);
   const vwapPoints = useRef<Map<number, number>>(new Map());
+  const vwapDrawn = useRef<{ series: unknown; sig: string }>({ series: null, sig: "" });
   const drawVwap = () => {
     const s = vwapSeries.current;
     if (!s) return;
     const drawn = vwapOn.current && barMsOf(interval) <= VWAP_MAX_BAR[vwapFrom] ? bars() : [];
+    // A tick changes the forming bar alone, and each bar's VWAP is summed from the bars before it: only the last point moves.
+    const sig = `${settledSig(drawn)}|${vwapFrom}`;
+    const was = vwapDrawn.current;
+    if (was.series === s && was.sig === sig) {
+      const last = drawn[drawn.length - 1];
+      if (!last) return;
+      const value = sessionVwapLast(drawn, vwapFrom);
+      if (tick(() => s.update({ time: (last.t / 1000) as UTCTimestamp, value }))) {
+        vwapPoints.current.set(last.t / 1000, value);
+        return;
+      }
+    }
+    vwapDrawn.current = { series: s, sig };
     const v = sessionVwap(drawn, vwapFrom);
     vwapPoints.current = new Map(drawn.map((k, i) => [k.t / 1000, v[i]]));
     s.setData(drawn.map((k, i) => ({ time: (k.t / 1000) as UTCTimestamp, value: v[i] })));
