@@ -886,10 +886,27 @@ export const HlDesk = forwardRef<
           </Row>
           {source && (
             <>
-              <label className="flex items-center gap-2 pl-[72px] text-[11px] text-muted-foreground" title="Off: the stop moves with the entry. On: the stop stays at this price while the entry moves; the size follows so the risk stays the same.">
-                <input type="checkbox" checked={pegStopFixed} onChange={(e) => setPegStopFixed(e.target.checked)} data-testid="hl-peg-stop-fixed" />
-                stop stays at this price
-              </label>
+              <div className="flex items-center gap-1 pl-[72px] text-[11px]" role="radiogroup" aria-label="What the stop does as the entry moves" data-testid="hl-peg-stop-mode">
+                {(
+                  [
+                    [false, "moves with entry", "The stop keeps its distance from the entry and moves as the entry does"],
+                    [true, "stays here", "The stop stays at this price while the entry moves; the size follows so the risk stays the same"],
+                  ] as const
+                ).map(([fixed, text, why]) => (
+                  <button
+                    key={text}
+                    type="button"
+                    role="radio"
+                    aria-checked={pegStopFixed === fixed}
+                    title={why}
+                    onClick={() => setPegStopFixed(fixed)}
+                    className={`rounded border px-1.5 py-0.5 ${pegStopFixed === fixed ? "border-primary text-foreground" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
+                    data-testid={fixed ? "hl-peg-stop-fixed" : "hl-peg-stop-moves"}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
               <Row label="Off if">
                 <div className="grid grid-cols-2 gap-1">
                   <input value={voidAt} onChange={(e) => setVoidAt(e.target.value)} inputMode="decimal" placeholder="price through" title="The idea is off when price runs through this level: the order is pulled and you are told" className={field} data-testid="hl-peg-void" />

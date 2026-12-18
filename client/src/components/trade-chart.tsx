@@ -3059,7 +3059,7 @@ export function Candles({
                     const d = drawings?.drawings().find((x) => x.id === id) as any;
                     const bear = d?.points?.length >= 2 && Number(d.points[1].price) < Number(d.points[0].price);
                     const alerts = fibActs.alertsOf(id);
-                    // The level of his under the pointer: an order that follows it, the stop left for him to set.
+                    // The level of his under the pointer: an order that follows it, opened as a box (stop at the fib's start, target at its end) for him to drag.
                     const at = fibActs.anchors(id);
                     const near = at && menu.price != null ? FIB_LEVELS.map((c) => ({ c, p: fibAt(at, c) })).sort((x, y) => Math.abs(x.p - menu.price!) - Math.abs(y.p - menu.price!))[0] : null;
                     const up = at ? fibUp(at) : !bear;
@@ -3071,7 +3071,7 @@ export function Candles({
                               `${up ? "Long" : "Short"} at ${coeffName(near.c)} · ${near.p.toFixed(digitsFor(near.p))}`,
                               async () => {
                                 const rule = await fibActs.ensure(id);
-                                if (rule != null) setUpTrade({ coin: rulesCoin, side: up ? "long" : "short", entry: near.p, stop: 0, target: null, from: "chat", peg: `fib:${rule}:${near.c}` });
+                                if (rule != null) setUpTrade({ coin: rulesCoin, side: up ? "long" : "short", entry: near.p, stop: fibAt(at!, 1), target: fibAt(at!, 0), from: "chat", peg: `fib:${rule}:${near.c}` });
                               },
                             ],
                           ]
