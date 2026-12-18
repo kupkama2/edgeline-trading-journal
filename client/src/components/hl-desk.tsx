@@ -24,7 +24,8 @@ import { scopedKey } from "@/lib/scoped-storage";
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
-import { mergeSends, ownitOnly, sendsFromLog, twinOf, type OwnitSend } from "@shared/ownit-sends";
+import { ownitOnly, twinOf, type OwnitSend } from "@shared/ownit-sends";
+import { OWNIT_SENDS_KEY, VenueMark, readOwnitSends } from "@/lib/venue-marks";
 import { buildEntryContext, type ChartNow, type EntryContext, type EntryLevel } from "@shared/entry-context";
 
 const n = (s: string): number | null => {
@@ -79,18 +80,8 @@ const readLog = (): SendLog[] => {
   }
 };
 
-/** What went to Ownit from this browser: the only record of a trade there. */
-const SENDS_KEY = "edgeline.terminal.ownit-sends.v1";
-const readSends = (): OwnitSend[] => {
-  let stored: OwnitSend[] = [];
-  try {
-    const v = JSON.parse(localStorage.getItem(scopedKey(SENDS_KEY)) ?? "[]");
-    stored = Array.isArray(v) ? v.filter((e) => e && typeof e.at === "string" && typeof e.coin === "string") : [];
-  } catch {
-    /* none kept */
-  }
-  return mergeSends(stored, sendsFromLog(readLog()));
-};
+const SENDS_KEY = OWNIT_SENDS_KEY;
+const readSends = readOwnitSends;
 const writeSends = (v: OwnitSend[]) => {
   try {
     localStorage.setItem(scopedKey(SENDS_KEY), JSON.stringify(v.slice(0, 100)));
@@ -98,14 +89,6 @@ const writeSends = (v: OwnitSend[]) => {
     /* kept only where storage works */
   }
 };
-/** A venue's mark: one letter in a chip, named on hover. */
-const VenueMark = ({ mark, size }: { mark: "H" | "O"; size: number | null }) => (
-  <span className="inline-flex items-center gap-1" title={mark === "H" ? "Hyperliquid" : "Ownit: as sent from here"}>
-    <span className="grid h-3.5 w-3.5 place-items-center rounded-sm bg-secondary text-[9px] font-semibold leading-none text-foreground">{mark}</span>
-    {size != null && size > 0 && <span className="tabular-nums">{Number(size.toPrecision(4))}</span>}
-  </span>
-);
-
 export interface HlDeskHandle {
   /** A line dragged on the chart. */
   /** A line dragged on the chart: a trade's (tradeId) is moved on the venue when let go; the ticket's fills its field. */

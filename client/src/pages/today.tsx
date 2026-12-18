@@ -1,4 +1,5 @@
 import { SymbolIcon } from "@/components/symbol-icon";
+import { VenueMarks, readOwnitSends, venuesOf } from "@/lib/venue-marks";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
@@ -429,13 +430,21 @@ export default function TodayPage() {
         <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
           <TradeChart key={t.id} trade={t} bare />
         </Suspense>
-        <div className="text-right">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* A waiting trade's limits can be paused or pulled here, all of the set at once. */}
+          {t.status === "pending" ? <TodayEditBar single picked={(trades ?? []).filter((x) => x.status === "pending" && (x.id === t.id || ((t as any).setId && (x as any).setId === (t as any).setId)))} onDone={() => {}} /> : <span />}
           <Link href={`/trade/${t.id}`} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="today-chart-open">
             Open the trade →
           </Link>
         </div>
       </div>
     );
+  };
+  // Where each trade is on: read once, from what the venue wrote and what this browser sent.
+  const sends = useMemo(readOwnitSends, []);
+  const marksFor = (id: number) => {
+    const t = (trades ?? []).find((x) => x.id === id);
+    return t ? <VenueMarks venues={venuesOf(t, sends)} /> : null;
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -544,6 +553,7 @@ export default function TodayPage() {
                     <Side d={t.direction} />
                     <SymbolIcon symbol={t.symbol} size={16} />
                     <span className="truncate font-semibold">{t.symbol}</span>
+                    {marksFor(t.id)}
                     {t.crossed && <span className="text-[11px] font-semibold uppercase text-amber-500" title={`through its ${t.crossed}`}>!</span>}
                   </span>
                   <StandingBar t={t} />
@@ -583,6 +593,7 @@ export default function TodayPage() {
                       <Side d={t.direction} />
                       <SymbolIcon symbol={t.symbol} size={16} />
                     <span className="truncate font-semibold">{t.symbol}</span>
+                      {marksFor(t.id)}
                       {n > 1 && <span className="font-mono text-[11px] text-muted-foreground" title={`${n} limits placed as one trade`}>×{n}</span>}
                       {paused && <span className="text-[11px] text-muted-foreground">paused</span>}
                     </span>
