@@ -189,6 +189,17 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
     if (p.state === "waiting") {
       const touched = long ? b.l <= p.entry : b.h >= p.entry;
       if (touched) {
+        // A limit never fills worse than the market: price already through it fills where the bar opened.
+        const px = long ? Math.min(p.entry, b.o) : Math.max(p.entry, b.o);
+        // Met with price already beyond the stop: the trade is over, not one to take.
+        if (long ? px <= p.stop0 : px >= p.stop0) {
+          finish(p, "missed", null, b.t);
+          break;
+        }
+        if (px !== p.entry) {
+          p.entry = px;
+          p.qty = p.risk / Math.abs(px - p.stop0);
+        }
         p.state = "open";
         p.filledAt = b.t;
       } else if (coachIn && openedAt != null && b.t >= openedAt) {
