@@ -29,8 +29,21 @@ const WORDS: [RegExp, string, "above" | "below"][] = [
   [/\babove\b|\bover\b/i, "above", "above"],
 ];
 
+/**
+ * A line that states a trade, not a condition: "Long from 100 → 115, stop 95". Its arrow is entry to target and its
+ * stop is no place price leads to, so it is no "this, then that"; the trade itself is what the chart draws.
+ */
+const SIDE = /\b(?:long|short|buy|sell|bought|sold)\b/i;
+const STOP = /\b(?:stop(?:ped)?|sl|stop-?loss|invalidation)\b/i;
+const ENTRY = /\b(?:from|entry|entered|filled|limit)\b|@/i;
+export const tradeLine = (text: string): boolean => SIDE.test(text) && (STOP.test(text) || ENTRY.test(text));
+/** A pointer to a stored record ("trades/2026-01-02-x-1") holds no price. */
+const withoutRefs = (text: string): string => text.replace(/\b(?:trades|calls|days|posts)\/[\w-]+/gi, " ");
+
 /** The condition and where it leads in one line, or null when it is not one. "A → B → C" leads from the first priced step on. */
-export function planLink(text: string): PlanLink | null {
+export function planLink(raw: string): PlanLink | null {
+  if (tradeLine(raw)) return null;
+  const text = withoutRefs(raw);
   const segs = text.split(/→|->|=>/);
   const at = segs.findIndex((x) => nums(x).length > 0);
   if (segs.length < 2 || at < 0 || at === segs.length - 1) return null;
@@ -43,7 +56,7 @@ export function planLink(text: string): PlanLink | null {
   const cond = hit?.[2] ?? (targets.length ? (targets[0] > ifPrice ? "above" : "below") : null);
   if (!cond) return null;
   const sorted = [...targets].sort((a, b) => Math.abs(a - ifPrice) - Math.abs(b - ifPrice));
-  return { text, ifPrice, cond, word: hit?.[1] ?? cond, targets: sorted };
+  return { text: raw, ifPrice, cond, word: hit?.[1] ?? cond, targets: sorted };
 }
 
 /** Every such line among a call's lines, in their order. */
@@ -124,7 +137,7 @@ export function readLine(text: string, value: (ref: MaRef) => number | null): Li
     from = r.end;
     if (price != null) marks.push({ price, label: r.label });
   }
-  t += text.slice(from);
+  t = withoutRefs(t + text.slice(from));
   const link = planLink(t);
   const tag = (p: number | undefined) => marks.find((m) => m.price === p)?.label;
   return { prices: nums(t), marks, link: link ? { ...link, text, ifTag: tag(link.ifPrice), thenTag: tag(link.targets[0]) } : null };
