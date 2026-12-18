@@ -66,12 +66,14 @@ export interface PilotPos {
   realised: number;
   /** The coach's profit-takes already applied, by their time. */
   took: string[];
-  how?: "target" | "stop" | "coach" | "cancelled" | "expired" | "missed";
+  how?: "target" | "stop" | "coach" | "cancelled" | "expired" | "missed" | "time";
   exit?: number;
   /** In R, once done. */
   r?: number;
   /** Filled at the market because price never came back to the coach's entry. */
   chased?: boolean;
+  /** Set on a trade the pilot built from a level, not from a coach's trade: which of its two ways. */
+  strategy?: "confirm" | "limit";
 }
 export interface PilotDoc {
   start: number;
@@ -271,6 +273,8 @@ export interface PilotStats {
   equity: number;
   start: number;
   tiers: Record<1 | 2, PilotTierStats>;
+  /** The trades built from levels, each way apart; not in the tiers. */
+  levels: Record<"confirm" | "limit", PilotTierStats>;
 }
 const NEVER_IN = ["cancelled", "expired", "missed"];
 /** Whether a finished position was ever in the market. */
@@ -280,9 +284,10 @@ export const wasFilled = (p: PilotPos): boolean => p.state !== "waiting" && !(p.
 export function pilotStats(doc: PilotDoc): PilotStats {
   const tier = (): PilotTierStats => ({ n: 0, wins: 0, r: 0, pnl: 0, open: 0, waiting: 0 });
   const tiers: Record<1 | 2, PilotTierStats> = { 1: tier(), 2: tier() };
+  const levels = { confirm: tier(), limit: tier() };
   let banked = 0;
   for (const p of doc.positions) {
-    const s = tiers[p.tier];
+    const s = p.strategy ? levels[p.strategy] : tiers[p.tier];
     banked += p.realised;
     if (p.state === "waiting") s.waiting++;
     else if (p.state === "open") s.open++;
@@ -293,9 +298,9 @@ export function pilotStats(doc: PilotDoc): PilotStats {
       s.pnl += p.realised;
     }
   }
-  for (const k of [1, 2] as const) {
-    tiers[k].r = Math.round(tiers[k].r * 100) / 100;
-    tiers[k].pnl = Math.round(tiers[k].pnl * 100) / 100;
+  for (const t of [tiers[1], tiers[2], levels.confirm, levels.limit]) {
+    t.r = Math.round(t.r * 100) / 100;
+    t.pnl = Math.round(t.pnl * 100) / 100;
   }
-  return { equity: Math.round((doc.start + banked) * 100) / 100, start: doc.start, tiers };
+  return { equity: Math.round((doc.start + banked) * 100) / 100, start: doc.start, tiers, levels };
 }

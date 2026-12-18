@@ -10,7 +10,9 @@ import type { Express, Request, Response } from "express";
 import { callSheetStore } from "./storage";
 import { keptCandles } from "./call-sheet-prices";
 import { PILOT_START, pilotStats, pilotTakes, stepPilot, withPosition, type PilotBar, type PilotDoc } from "@shared/pilot";
-import type { CoachTrade } from "@shared/call-sheet-view";
+import { LEVEL_HOLD_S, LEVEL_LIFE_S, levelPosId, runLevel, type PilotLevel } from "@shared/pilot-levels";
+import { levelSort } from "@shared/call-sheet-desk";
+import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
 import type { CandleDoc } from "@shared/call-sheet";
 
 const EVERY_MS = () => Math.max(1, Number(process.env.PILOT_MIN) || 5) * 60_000;
@@ -38,6 +40,37 @@ const barsOf = (d: CandleDoc | null): PilotBar[] => {
 export async function readPilot(): Promise<PilotDoc | null> {
   const d = parse<PilotDoc>((await callSheetStore.get("meta", "pilot"))?.body);
   return d && Array.isArray(d.positions) ? d : null;
+}
+
+/**
+ * The levels the pilot trades on its own: from the coaches and markets named in `meta/pilotPrefs`
+ * ({ levelSources: [...], instruments: [...] }), posted within the last two days. Who that is stays in the data.
+ */
+async function pilotLevels(now: number): Promise<PilotLevel[]> {
+  const prefs = parse<{ levelSources?: string[]; instruments?: string[] }>((await callSheetStore.get("meta", "pilotPrefs"))?.body ?? null);
+  const sources = new Set(prefs?.levelSources ?? []);
+  if (!sources.size) return [];
+  const markets = new Set(prefs?.instruments?.length ? prefs.instruments : ["NQ", "ES"]);
+  const out: PilotLevel[] = [];
+  const seen = new Set<string>();
+  for (const d of await callSheetStore.list("calls")) {
+    const call = parse<CallDoc>(d.body);
+    if (!call || !sources.has(call.source)) continue;
+    for (const it of call.items ?? []) {
+      if (!markets.has(it.instrument)) continue;
+      const at = Math.floor(Date.parse(it.at ?? call.at ?? `${call.date}T12:00:00Z`) / 1000);
+      if (!Number.isFinite(at) || now / 1000 - at > LEVEL_LIFE_S + LEVEL_HOLD_S) continue;
+      for (const l of it.levels ?? []) {
+        if (typeof l.price !== "number" || !(l.price > 0)) continue;
+        const level: PilotLevel = { source: call.source, instrument: it.instrument, price: l.price, priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null, date: call.date, at, box: levelSort(l) === "box" };
+        const key = levelPosId("limit", level);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(level);
+      }
+    }
+  }
+  return out;
 }
 
 let running = false;
@@ -68,9 +101,27 @@ export async function runPilot(now = Date.now()): Promise<{ moved: number; faile
     if (!same) moved++;
     doc = withPosition(doc, next);
   }
+  // The levels of the coaches chosen for it, each traded both ways.
+  for (const l of await pilotLevels(now)) {
+    if (!bars.has(l.instrument)) {
+      const r = await keptCandles(l.instrument, "5m", now).catch(() => ({ doc: null, error: "unreadable" }));
+      if (!r.doc) failed.push(l.instrument);
+      bars.set(l.instrument, barsOf(r.doc));
+    }
+    for (const s of ["confirm", "limit"] as const) {
+      const pos = have.get(levelPosId(s, l)) ?? null;
+      if (pos?.state === "done") continue;
+      const since = pos?.seenAt ?? Math.max(l.at, doc.from);
+      const next = runLevel(s, l, bars.get(l.instrument) ?? [], since, now);
+      if (!next) continue;
+      const same = pos && pos.state === next.state && pos.stop === next.stop;
+      if (!same) moved++;
+      doc = withPosition(doc, next);
+    }
+  }
   // A position whose coach trade was deleted has nothing left to follow.
   for (const p of doc.positions) {
-    if (p.state === "done" || trades.some((t) => t.id === p.id)) continue;
+    if (p.strategy || p.state === "done" || trades.some((t) => t.id === p.id)) continue;
     doc = withPosition(doc, { ...p, state: "done", how: "cancelled", left: 0, closedAt: Math.floor(now / 1000), r: p.risk > 0 ? Math.round((p.realised / p.risk) * 100) / 100 : 0 });
     moved++;
   }

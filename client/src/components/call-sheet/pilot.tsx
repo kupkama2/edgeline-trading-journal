@@ -14,7 +14,8 @@ interface PilotData {
   marks: Record<string, number>;
 }
 const label = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
-const HOW: Record<string, string> = { target: "target", stop: "stop", coach: "closed", cancelled: "cancelled", expired: "expired", missed: "missed" };
+const HOW: Record<string, string> = { target: "target", stop: "stop", coach: "closed", cancelled: "cancelled", expired: "expired", missed: "missed", time: "time" };
+const WAY: Record<string, [string, string]> = { confirm: ["conf", "Built from a level: entered on the pullback after the confirmation candle"], limit: ["limit", "Built from a level: a resting order at the box"] };
 
 /** Where a running position stands, in R: what is banked plus what is still on, at the latest price. */
 const liveR = (p: PilotPos, mark: number | undefined): number | null => {
@@ -47,13 +48,13 @@ export default function PilotSection({ sheet, go }: SectionProps) {
   const row = (p: PilotPos) => {
     const r = p.state === "done" ? (wasFilled(p) ? p.r ?? null : null) : p.state === "open" ? liveR(p, d.marks[p.instrument]) : null;
     return (
-      <button key={p.id} type="button" onClick={() => go("traders", `trade:${p.id}`)} className="flex w-full items-center gap-3 border-b border-border/50 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
+      <button key={p.id} type="button" onClick={() => (p.strategy ? go("symbols", p.instrument) : go("traders", `trade:${p.id}`))} className="flex w-full items-center gap-3 border-b border-border/50 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(ctx, p.source) }} />
         <span className="w-28 truncate text-muted-foreground">{coachName(ctx, p.source)}</span>
         <b className="w-20 truncate">{p.instrument}</b>
         <span className="w-12"><SideWord side={p.side} /></span>
         <span className="w-24 text-right text-muted-foreground">{fmtCallPrice(p.entry, p.instrument)}</span>
-        <span className="w-10 text-center text-[11px] text-muted-foreground" title={p.tier === 2 ? "Something in this setup was inferred: half risk" : "The coach's own numbers"}>{p.tier === 2 ? "½" : ""}</span>
+        <span className="w-10 text-center text-[11px] text-muted-foreground" title={p.strategy ? WAY[p.strategy][1] : p.tier === 2 ? "Something in this setup was inferred: half risk" : "The coach's own numbers"}>{p.strategy ? WAY[p.strategy][0] : p.tier === 2 ? "½" : ""}</span>
         <b className={`w-16 text-right ${tone(r)}`}>{r != null ? rText(r) : "–"}</b>
         <span className="w-20 text-right text-[11px] text-muted-foreground">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : p.chased ? "market" : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
@@ -80,6 +81,8 @@ export default function PilotSection({ sheet, go }: SectionProps) {
         </div>
         <Tier name="Clear" risk={fmtMoney(PILOT_RISK)} s={stats.tiers[1]} />
         <Tier name="Inferred" risk={fmtMoney(PILOT_RISK_INFERRED)} s={stats.tiers[2]} />
+        {stats.levels && <Tier name="Confirm" risk={fmtMoney(PILOT_RISK_INFERRED)} s={stats.levels.confirm} />}
+        {stats.levels && <Tier name="Limit" risk={fmtMoney(PILOT_RISK_INFERRED)} s={stats.levels.limit} />}
       </div>
       {group("Open", open)}
       {group("Waiting", waiting)}
