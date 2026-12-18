@@ -12,6 +12,7 @@ import { allLevels, board, callDates, coachShort, type BoardLevel, type CallCtx 
 import { levelFades, levelSort, shortLabel, type LevelSort } from "./call-sheet-desk";
 import { HL_TRADFI } from "./call-sheet";
 import { planCoin } from "./plan-levels";
+import { earlierLevels } from "./call-sheet-history";
 
 /** One coach's levels by kind: the boxes they trade from, value-area levels, higher-timeframe levels, the rest quiet. */
 export const LEVEL_KIND_COLOR: Record<LevelSort, string> = { box: "#ff9800", profile: "#38bdf8", big: "#eab308", other: "#94a3b8" };
@@ -39,6 +40,8 @@ export interface ContextLevel {
    * when his plan names none, a box or a level he calls tradable.
    */
   trade?: "long" | "short" | true;
+  /** From an earlier call of the same coach, not the one being read: drawn fainter and thinner, and its hover says its day. */
+  earlier?: boolean;
   src: string;
   /** What the level is, for the reader who clicks it: its full name, the coach's words on it, and when he gave it. */
   /** When the level came to be, ms, for one that is not a coach's post: its line starts there and its first touch after is marked. */
@@ -263,6 +266,50 @@ export function terminalLevels(ctx: CallCtx, inst: string | string[], off: Reado
     }),
   );
   return { sources, levels, coaches };
+}
+
+/**
+ * One coach's levels on this market from his calls of the week before the one on the chart, as that chart draws
+ * them: coloured by kind like his own, each from when it was given, fading with distance among everything drawn.
+ * `current` is what the chart already has of his; a level it holds is not given twice.
+ */
+export function earlierContext(calls: CallCtx["calls"], coach: string, inst: string | string[], beforeIso: string, current: ContextLevel[], last: number | null): ContextLevel[] {
+  const found = earlierLevels(calls, coach, inst, beforeIso, { current, last });
+  if (!found.length) return [];
+  const fades = levelFades([...current.map((c) => ({ price: c.price, priceHigh: c.priceHigh })), ...found.map((f) => f.level)], last).slice(current.length);
+  return found.map((f, i): ContextLevel => {
+    const l = { ...f.level, src: coach, lvStale: true, lvDate: f.date } as BoardLevel;
+    const box = isBox(l);
+    const scalp = l.horizon === "scalp";
+    const name = bare(shortLabel(l.label)) ? "" : shortLabel(l.label);
+    return {
+      price: l.price as number,
+      priceHigh: isZone(l) ? (l.priceHigh as number) : null,
+      title: box && /^box\b/i.test(name) ? span(l.price as number, l.priceHigh as number) : name,
+      color: box ? CHART_BOX_COLOR : LEVEL_KIND_COLOR[levelSort(l)],
+      fade: fades[i],
+      // Dashed is for a price to check, not for age: the line's start and its faintness say it is older.
+      dashed: l.confidence === "check" || l.inferred === true,
+      dotted: scalp,
+      zone: isZone(l) && !scalp,
+      box,
+      earlier: true,
+      src: coach,
+      from: f.at,
+      about: {
+        label: String(l.label ?? ""),
+        note: typeof l.note === "string" ? l.note : "",
+        idea: typeof l.idea === "string" ? l.idea : "",
+        date: f.date,
+        at: f.atIso,
+        instrument: f.instrument,
+        fromChart: l.chartBox === true,
+        inferred: l.inferred === true || l.confidence === "check",
+        lead: f.lead,
+        link: f.link,
+      },
+    };
+  });
 }
 
 /**

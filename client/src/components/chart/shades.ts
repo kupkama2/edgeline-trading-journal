@@ -172,6 +172,8 @@ export interface Seg {
   rank?: number;
   /** A zone's name only: no line drawn, the name set inside the shading, at this (middle) price. */
   inside?: boolean;
+  /** Half the width: a level from an earlier call, behind the ones being read. */
+  thin?: boolean;
 }
 /** A coach's trade entry: a small arrow at the bar it was opened in, with whose it is. */
 interface Mark {
@@ -225,9 +227,10 @@ export class ZoneShade {
                 context.fillStyle = z.color;
                 context.fillRect(x, Math.round(a * vr), W - x, Math.max(1, Math.round((b - a) * vr)));
               }
-              context.lineWidth = Math.max(1, Math.round(vr));
+              const width = Math.max(1, Math.round(vr));
               for (const g of this.segs) {
                 if (g.inside) continue;
+                context.lineWidth = g.thin ? width / 2 : width;
                 const yc = s.priceToCoordinate(g.price);
                 if (yc == null) continue;
                 const y = Math.round(yc * vr) + 0.5;
@@ -256,7 +259,6 @@ export class ZoneShade {
                   context.lineTo(W, y);
                   context.stroke();
                   context.restore();
-                  context.lineWidth = Math.max(1, Math.round(vr));
                 }
                 // Where it was drawn: a small tick down the line's first bar, when that bar is on screen.
                 if (g.from != null && x0 > 0) {
