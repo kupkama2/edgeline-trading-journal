@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useMemo, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Pin } from "lucide-react";
 import { CAPTURE_BAND, TIMEFRAMES, type ScreenerRow, type Timeframe } from "@shared/screener";
@@ -245,6 +246,7 @@ export function ScreenerTable({
                     {...clicks(r.coin, () => onToggleChart(r.coin), () => onSolo(r.coin))}
                     data-testid={`screener-name-${r.coin}`}
                   >
+                    <SymbolIcon symbol={r.coin} size={14} />
                     {r.coin}
                   </button>
                   {r.pinned && (

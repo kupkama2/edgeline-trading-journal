@@ -12,6 +12,7 @@
  * where there is room to read it. Nothing is computed differently; the same
  * metrics run, fewer of them are printed.
  */
+import { SymbolIcon } from "@/components/symbol-icon";
 import { failed, reportFailure } from "@/lib/report";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
@@ -134,6 +135,7 @@ export function ClosedTradeRowV2({
         className="min-w-[3.25rem] shrink-0 font-mono text-sm font-semibold"
         data-testid={`row-v2-symbol-${t.id}`}
       >
+        <SymbolIcon symbol={t.symbol} size={16} />
         {t.symbol}
         {/* Faint on purpose: a question still open, not an alarm. Whether the
             untouched plan hit the stop or the target first is what says if
@@ -449,7 +451,7 @@ export function OpenTradeRowV2({
       >
         {long ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
       </span>
-      <span className="min-w-[3.25rem] shrink-0 font-mono text-sm font-semibold">{t.symbol}</span>
+      <span className="inline-flex min-w-[3.25rem] shrink-0 items-center gap-1.5 font-mono text-sm font-semibold"><SymbolIcon symbol={t.symbol} size={16} />{t.symbol}</span>
       <span
         className="font-mono text-[12px] text-muted-foreground max-sm:hidden"
         data-testid={`row-v2-size-${t.id}`}

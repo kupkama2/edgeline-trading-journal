@@ -3,6 +3,7 @@
  * that wait or run, each managed from its own panel. The prices are lines on the chart (dragged there, typed
  * here); a send always takes two clicks, the second on a button that says exactly what goes.
  */
+import { SymbolIcon } from "@/components/symbol-icon";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
@@ -1017,7 +1018,7 @@ function Manage({
     <div className="space-y-2 bg-card p-3" data-testid="hl-manage">
       <div className="flex items-center gap-2 text-[12px]">
         <span className={`font-mono font-semibold ${t.direction === "long" ? "text-gain" : "text-loss"}`}>{t.direction}</span>
-        <span className="font-medium">{t.symbol}</span>
+        <SymbolIcon symbol={t.symbol} size={14} /><span className="font-medium">{t.symbol}</span>
         <span className="text-muted-foreground">{paused ? "paused" : waiting ? "resting" : "on"}</span>
         <button type="button" onClick={onNew} className="ml-auto text-muted-foreground hover:text-foreground" title="Close" aria-label="Close" data-testid="hl-new">
           <X className="h-3.5 w-3.5" />
@@ -1335,7 +1336,7 @@ function ManageAt({ t, price, last, x, y, busy, onClose, onAct }: { t: TradeWith
     <div ref={box} style={{ left, top }} className="fixed z-50 w-52 space-y-1.5 rounded-md border border-border bg-card p-2 shadow-xl" data-testid="hl-manage-at">
       <div className="flex items-center gap-1.5 font-mono text-[12px]">
         {long ? <ArrowUpRight className="h-3.5 w-3.5 text-gain" /> : <ArrowDownRight className="h-3.5 w-3.5 text-loss" />}
-        <span className="font-semibold">{t.symbol}</span>
+        <SymbolIcon symbol={t.symbol} size={14} /><span className="font-semibold">{t.symbol}</span>
         <span className="ml-auto text-muted-foreground">{px}</span>
       </div>
       {/* Any share by sliding, the usual ones a click away underneath. */}

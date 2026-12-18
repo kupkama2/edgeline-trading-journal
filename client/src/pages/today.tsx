@@ -1,3 +1,4 @@
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
@@ -526,6 +527,7 @@ export default function TodayPage() {
                 <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
                   <span className="flex min-w-0 items-center gap-1.5 text-sm">
                     <Side d={t.direction} />
+                    <SymbolIcon symbol={t.symbol} size={16} />
                     <span className="truncate font-semibold">{t.symbol}</span>
                     {t.crossed && <span className="text-[11px] font-semibold uppercase text-amber-500" title={`through its ${t.crossed}`}>!</span>}
                   </span>
@@ -564,7 +566,8 @@ export default function TodayPage() {
                   <span className="grid grid-cols-[minmax(0,6.5rem)_minmax(0,1fr)_auto] items-center gap-3 px-3 py-1.5 sm:grid-cols-[minmax(0,7rem)_minmax(0,1fr)_7.5rem_5.5rem]">
                     <span className="flex min-w-0 items-center gap-1.5 text-sm" title={`at ${t.entryPrice.toLocaleString("en-US", { maximumFractionDigits: 6 })}`}>
                       <Side d={t.direction} />
-                      <span className="truncate font-semibold">{t.symbol}</span>
+                      <SymbolIcon symbol={t.symbol} size={16} />
+                    <span className="truncate font-semibold">{t.symbol}</span>
                       {n > 1 && <span className="font-mono text-[11px] text-muted-foreground" title={`${n} limits placed as one trade`}>×{n}</span>}
                       {paused && <span className="text-[11px] text-muted-foreground">paused</span>}
                     </span>
