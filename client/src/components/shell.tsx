@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import {
   BarChart3,
   CalendarDays, CalendarRange,
+  CandlestickChart,
   Check,
   EyeOff,
   LineChart,
@@ -238,6 +239,9 @@ const NAV = [
   { href: "/settings", label: "Settings", icon: Settings2 },
 ];
 
+/** The paper account: a tab for a demo visitor, an address for anyone signed in. */
+const PAPER_NAV = { href: "/paper", label: "Paper", icon: CandlestickChart };
+
 /** The owner's own tabs, before Settings. The terminal is reached by its address for now, not from the menu. */
 const ADMIN_NAV = [
   { href: "/screener", label: "Screener", icon: Radar },
@@ -436,8 +440,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [location] = useLocation();
   // The owner's tabs are drawn only for the owner; the server refuses everyone else regardless.
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
-  // A demo visitor gets the screener too, to look at.
-  const nav = session.data?.admin ? [...NAV.slice(0, 4), ...ADMIN_NAV, ...NAV.slice(4)] : session.data?.demo ? [...NAV.slice(0, 4), ADMIN_NAV[0], ...NAV.slice(4)] : NAV;
+  // A demo visitor gets the screener too, to look at, and a paper account to trade.
+  const nav = session.data?.admin ? [...NAV.slice(0, 4), ...ADMIN_NAV, ...NAV.slice(4)] : session.data?.demo ? [...NAV.slice(0, 4), ADMIN_NAV[0], PAPER_NAV, ...NAV.slice(4)] : NAV;
   // Seven names and the clocks do not fit in the header's width; five do on a wide screen.
   const roomy = nav.length <= NAV.length;
 

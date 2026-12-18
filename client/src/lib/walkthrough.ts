@@ -30,6 +30,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   { id: "calendar", route: "/calendar", target: "calendar", title: "Calendar", text: "Every day by its result, with that day's trades and note." },
   { id: "review", route: "/review", target: "review-progress", title: "Weekly review", text: "One question per trade, and a count of what is left." },
   { id: "screener", route: "/screener", target: "screener-chart", title: "Screener", text: "Every Hyperliquid market ranked by strength against its benchmark." },
+  { id: "paper", route: "/paper", target: "paper-ticket", title: "Try it", text: "A paper account on live prices: set a stop, pick your risk, place the trade." },
   // A stop for a new page goes here: { id, route, target, title, text }.
 ];
 

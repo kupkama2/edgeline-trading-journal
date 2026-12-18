@@ -132,7 +132,7 @@ export function demoReadOnly(req: Request, res: Response, next: NextFunction): v
 const TOUR_FILES = [...(typeof __dirname === "string" ? [path.resolve(__dirname, "public", "tour.html")] : []), path.resolve(process.cwd(), "dist", "public", "tour.html"), path.resolve(process.cwd(), "client", "public", "tour.html")];
 
 /** The pages a visitor may be dropped on: /demo?to=stats opens the demo there. Anything else is the journal. */
-export const DEMO_LANDINGS = ["stats", "calendar", "review", "screener"] as const;
+export const DEMO_LANDINGS = ["stats", "calendar", "review", "screener", "paper"] as const;
 /** With tour=1 the address carries the flag the client starts its walkthrough on: before the hash, where the router does not look. */
 export const landing = (to: unknown, tour?: unknown): string => {
   const hash = typeof to === "string" && (DEMO_LANDINGS as readonly string[]).includes(to) ? `#/${to}` : "";

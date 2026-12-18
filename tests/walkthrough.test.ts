@@ -15,7 +15,7 @@ describe("the walkthrough's stops", () => {
     expect(new Set(TOUR_STEPS.map((s) => s.target)).size).toBe(TOUR_STEPS.length);
     const app = fs.readFileSync(path.join(SRC, "App.tsx"), "utf8");
     for (const s of TOUR_STEPS) {
-      expect(["/", "/stats", "/calendar", "/review", "/screener"]).toContain(s.route);
+      expect(["/", "/stats", "/calendar", "/review", "/screener", "/paper"]).toContain(s.route);
       expect(app).toContain(`<Route path="${s.route}"`);
       expect(s.title.length).toBeLessThanOrEqual(24);
       expect(s.text.length).toBeLessThanOrEqual(100);
