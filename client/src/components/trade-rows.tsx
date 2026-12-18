@@ -1,6 +1,7 @@
 /**
  * A trade waiting for a fill, as one row. (Open and closed rows are in trade-rows-v2.tsx.)
  */
+import { SymbolIcon } from "@/components/symbol-icon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -58,7 +59,7 @@ export function PendingTradeRow({
         ) : (
           <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />
         )}
-        <span className="shrink-0 font-mono text-xs font-semibold">{t.symbol}</span>
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-semibold"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
         {/* The one thing in the row allowed to give way. Everything else is a
             control or a name; the size-at-price can lose its tail on a phone
             and still say what it needs to. */}

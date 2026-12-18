@@ -51,6 +51,7 @@ export const THEMES = [
   { id: "ember", name: "Ember", dark: true, swatch: "hsl(6 85% 57%)" },
   { id: "terminal", name: "Terminal", dark: true, swatch: "hsl(145 75% 44%)" },
   { id: "midnight", name: "Midnight", dark: true, swatch: "hsl(213 95% 60%)" },
+  { id: "v4", name: "V4", dark: true, swatch: "#ff9859" },
   { id: "paper", name: "Paper", dark: false, swatch: "hsl(220 12% 87%)" },
 ] as const;
 

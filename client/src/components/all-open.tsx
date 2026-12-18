@@ -1,6 +1,7 @@
 /**
  * The other markets' trades, for the Terminal's trades card: what runs or waits elsewhere, a click from its chart.
  */
+import { SymbolIcon } from "@/components/symbol-icon";
 import { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useLocation } from "wouter";
@@ -124,7 +125,7 @@ export function OtherMarkets({ names }: { names: string[] }) {
                     data-testid={`other-market-pair-own-${own.id}`}
                   >
                     <span className={`h-3.5 w-1.5 rounded-sm ${ownLong ? "bg-gain" : "bg-loss"}`} />
-                    <span className="truncate">{own.symbol}</span>
+                    <span className="truncate"><SymbolIcon symbol={own.symbol} size={14} />{own.symbol}</span>
                     <span className={ownLong ? "text-gain" : "text-loss"}>{own.direction}</span>
                     <span className="truncate">{own.entryPrice}</span>
                     <span className="text-muted-foreground">{usd(split.own.usd)}</span>
@@ -145,7 +146,7 @@ export function OtherMarkets({ names }: { names: string[] }) {
               >
                 {/* Filled: a position on; hollow: an order waiting. */}
                 <span className={`h-3.5 w-1.5 rounded-sm border ${long ? "border-gain" : "border-loss"} ${t.status === "open" ? (long ? "bg-gain" : "bg-loss") : ""}`} />
-                <span className="truncate">{t.symbol}</span>
+                <span className="truncate"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
                 <span className={long ? "text-gain" : "text-loss"}>{t.direction}</span>
                 <span className="truncate">{t.entryPrice}</span>
                 <span className="text-muted-foreground">{t.status === "open" ? "on" : "waiting"}</span>
