@@ -58,7 +58,7 @@ const CallSheet = adminOnly(lazy(() => import("@/pages/call-sheet")), NotFound);
 const Today = lazy(() => import("@/pages/today"));
 function Home() {
   const { version } = useLayout();
-  return version === "v3" ? <Today /> : <Journal />;
+  return version !== "v2" ? <Today /> : <Journal />;
 }
 
 /** A page arriving over the network is a beat, not a blank screen. */

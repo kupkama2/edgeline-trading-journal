@@ -176,7 +176,7 @@ const FIRST = 8;
 /** The board in the layout being worn: a table with the selected row's chart under V3, the two columns of cards under V2. */
 export function MovesBoard(props: Parameters<typeof MovesCards>[0]) {
   const { version } = useLayout();
-  return version === "v3" ? <MovesTable {...props} /> : <MovesCards {...props} />;
+  return version !== "v2" ? <MovesTable {...props} /> : <MovesCards {...props} />;
 }
 
 function MovesCards({

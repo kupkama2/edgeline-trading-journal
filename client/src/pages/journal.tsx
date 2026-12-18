@@ -15,5 +15,5 @@ const JournalV3 = lazy(() => import("@/pages/journal-v3"));
  */
 export default function Journal() {
   const { version } = useLayout();
-  return <Suspense fallback={null}>{version === "v3" ? <JournalV3 /> : <JournalV2 />}</Suspense>;
+  return <Suspense fallback={null}>{version !== "v2" ? <JournalV3 /> : <JournalV2 />}</Suspense>;
 }

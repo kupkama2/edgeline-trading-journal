@@ -91,7 +91,7 @@ export function Walkthrough() {
     if (!step || index == null) return;
     memory.setAt(step.id);
     // Home is the journal under one layout and the Today page under the other; the journal has its own address in both.
-    navigate(step.route === "/" && version === "v3" ? "/journal" : step.route);
+    navigate(step.route === "/" && version !== "v2" ? "/journal" : step.route);
     const started = Date.now();
     let found: Element | null = null;
     let opened = false;

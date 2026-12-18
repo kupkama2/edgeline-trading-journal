@@ -126,7 +126,24 @@ export function StripFigures() {
   );
 }
 
-export function ShellV3({ session, strip, foot, children }: { session: SessionResponse | undefined; strip: React.ReactNode; foot: React.ReactNode; children: React.ReactNode }) {
+/** Whether the window is wide enough for a sidebar that stays. */
+function useWide(): boolean {
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const m = window.matchMedia("(min-width: 1024px)");
+    const on = () => setWide(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
+/**
+ * `docked` is the V4 arrangement: on a wide window the sidebar stays down the left with its groups named,
+ * and the top bar says where you are instead of listing places. On a narrow one it is V3.
+ */
+export function ShellV3({ session, strip, foot, docked = false, children }: { session: SessionResponse | undefined; strip: React.ReactNode; foot: React.ReactNode; docked?: boolean; children: React.ReactNode }) {
+  const dock = useWide() && docked;
   const [location, navigate] = useLocation();
   // How the reader arranged the two bars, kept on this device; edit mode is where they change it.
   const [prefs, setPrefs] = useState<NavPrefs>(readNavPrefs);
@@ -174,7 +191,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
    */
   const [hover, setHover] = useState(false);
   const [pinned, setPinned] = useState(false);
-  const shown = hover || pinned || editing;
+  const shown = hover || pinned || editing || dock;
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const enter = () => {
     if (leave.current) clearTimeout(leave.current);
@@ -195,9 +212,17 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
   const flat = groups.flatMap((g) => g.places);
 
   return (
-    <div className="min-h-screen bg-background text-foreground" data-testid="shell-v3">
+    <div className={`min-h-screen bg-background text-foreground ${dock ? "pl-[218px]" : ""}`} data-testid="shell-v3" data-docked={dock ? "1" : undefined}>
       <header className="pt-safe px-safe sticky top-0 z-30 border-b border-border/70 bg-background/95 backdrop-blur">
         <div className="flex items-center gap-1 px-2 py-1.5 md:px-4">
+          {dock ? (
+            <p className="flex min-w-0 items-center gap-1.5 px-2 text-[13px]" data-testid="v4-crumb">
+              <span className="text-muted-foreground">Edgeline</span>
+              <span className="text-muted-foreground/60">/</span>
+              <span className="truncate font-semibold">{flat.find((p) => p.href === active)?.label ?? ""}</span>
+            </p>
+          ) : (
+            <>
           <button
             type="button"
             onClick={open.rail}
@@ -261,7 +286,9 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
               );
             })}
           </nav>
-          {editing && (
+            </>
+          )}
+          {editing && !dock && (
             <button type="button" onClick={() => setEditing(false)} className="ml-2 shrink-0 rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground" data-testid="v3-edit-done">
               Done
             </button>
@@ -279,14 +306,14 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
       </header>
 
       {/* The pointer at the left edge brings the sidebar out. */}
-      <div className="fixed inset-y-0 left-0 z-40 hidden w-2 md:block" onMouseEnter={enter} onMouseLeave={out} aria-hidden data-testid="v3-edge" />
+      <div className={`fixed inset-y-0 left-0 z-40 hidden w-2 ${dock ? "" : "md:block"}`} onMouseEnter={enter} onMouseLeave={out} aria-hidden data-testid="v3-edge" />
       {pinned && <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setPinned(false)} aria-hidden />}
       {/* A panel that floats over the corner of the page, not a wall down its side: it fits what it holds. */}
       <aside
         onMouseEnter={enter}
         onMouseLeave={out}
         aria-hidden={!shown}
-        className={`fixed left-2 ${editing ? "top-24 max-h-[calc(100vh-6.5rem)]" : "top-2 max-h-[calc(100vh-1rem)]"} z-50 flex w-[212px] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-popover/95 p-2 shadow-2xl shadow-black/40 backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${shown ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
+        className={dock ? "fixed inset-y-0 left-0 z-30 flex w-[218px] flex-col gap-3 overflow-y-auto border-r border-border bg-card/60 p-2.5" : `fixed left-2 ${editing ? "top-24 max-h-[calc(100vh-6.5rem)]" : "top-2 max-h-[calc(100vh-1rem)]"} z-50 flex w-[212px] flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-popover/95 p-2 shadow-2xl shadow-black/40 backdrop-blur-md transition-[opacity,transform] duration-150 ease-out ${shown ? "translate-x-0 opacity-100" : "pointer-events-none -translate-x-3 opacity-0"}`}
         data-testid="v3-sidebar"
         data-open={shown ? "1" : "0"}
       >
@@ -296,7 +323,8 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
         </Link>
         <nav aria-label="All pages" className="flex flex-col">
           {groups.map((g, gi) => (
-            <div key={g.name} className={`flex flex-col gap-px ${gi ? "mt-1.5 border-t border-border/60 pt-1.5" : ""}`}>
+            <div key={g.name} className={`flex flex-col gap-px ${dock ? "mt-3" : gi ? "mt-1.5 border-t border-border/60 pt-1.5" : ""}`}>
+              {dock && <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">{g.name}</p>}
               {g.places.map((p, i) =>
                 editing ? (
                   <div
@@ -319,6 +347,7 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
                     </button>
                     <button
                       type="button"
+                      hidden={dock}
                       onClick={() => setTop(pinPlace(topHrefs, p.href, !topHrefs.includes(p.href)))}
                       aria-pressed={topHrefs.includes(p.href)}
                       className={`rounded p-0.5 hover:text-foreground ${topHrefs.includes(p.href) ? "text-primary" : "text-muted-foreground"}`}
@@ -347,13 +376,13 @@ export function ShellV3({ session, strip, foot, children }: { session: SessionRe
             </>
           ) : (
             <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary/50 hover:text-foreground" tabIndex={shown ? 0 : -1} data-testid="v3-edit">
-              <Pencil className="h-3 w-3" /> Edit bars
+              <Pencil className="h-3 w-3" /> {dock ? "Reorder" : "Edit bars"}
             </button>
           )}
         </div>
       </aside>
 
-      <main className="mx-auto max-w-5xl px-3 py-5 max-sm:pb-24 md:px-6 md:py-6">{children}</main>
+      <main className={`mx-auto ${dock ? "max-w-6xl" : "max-w-5xl"} px-3 py-5 max-sm:pb-24 md:px-6 md:py-6`}>{children}</main>
 
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (
