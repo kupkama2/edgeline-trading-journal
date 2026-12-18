@@ -198,6 +198,8 @@ const digitsFor = (p: number) =>
 
 /** Pixels a press must travel before it is a drag rather than a click. */
 const DRAG_SLOP = 3;
+/** How much fainter a level from an earlier call is drawn than one of the call being read. */
+const OLDER = 0.5;
 
 export function TradeChart({
   trade,
@@ -2094,11 +2096,12 @@ export function Candles({
       const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
       const edges = l.priceHigh != null ? [l.price, l.priceHigh] : [l.price];
       edges.forEach((price, i) => {
-        a.contextWant!.push({ price, want: !l.box && (labelAllRef.current || l.fade >= 0.45), rank: 2 - l.fade });
+        // An earlier call's level asks for its place on the scale after every level of the call being read.
+        a.contextWant!.push({ price, want: !l.box && (labelAllRef.current || l.fade >= 0.45), rank: (l.earlier ? 3 : 2) - l.fade });
         a.contextLines.push(
           series.createPriceLine({
             price,
-            color: faded(l.color, l.fade * (l.box ? 0.5 : 0.85)),
+            color: faded(l.color, l.fade * (l.box ? 0.5 : 0.85) * (l.earlier ? OLDER : 1)),
             lineWidth: 1,
             lineStyle: style,
             // The line itself is drawn from where the level was posted (below); this keeps its label on the scale.
@@ -2161,9 +2164,11 @@ export function Candles({
         }
       }
       const dash = l.dotted ? [2, 3] : l.dashed ? [6, 4] : [];
-      const color = faded(l.color, l.fade * (l.box ? 0.5 : 0.85));
+      // A level from an earlier call: the same colour for its kind, fainter and thinner, and never new.
+      const older = l.earlier ? OLDER : 1;
+      const color = faded(l.color, l.fade * (l.box ? 0.5 : 0.85) * older);
       const coachLevel = !!l.src && !["atr", "daily", "read"].includes(l.src);
-      const glow = coachLevel && seen.init && !seen.keys[levelKey(l)] ? l.color : null;
+      const glow = coachLevel && !l.earlier && seen.init && !seen.keys[levelKey(l)] ? l.color : null;
       if (glow && !l.zone) glowing.push({ key: levelKey(l), prices: l.priceHigh != null ? [l.price, l.priceHigh] : [l.price] });
       // Named once, over the top of a zone; the faintest levels unnamed unless every level is asked to be.
       const named = !!l.title && (l.box || labelAll || l.fade >= 0.65);
@@ -2171,9 +2176,9 @@ export function Candles({
       const title = coachLevel ? l.title.replace(/\s*[·(,-]?\s*\b(?:re)?tested\b\)?\s*$/i, "").replace(/\s*✓$/, "") : l.title;
       if (l.zone && l.priceHigh != null) {
         // A zone is its shading alone, faint, with no edges: its name sits inside it.
-        shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.16 : 0.12) * l.fade) });
-        if (named) segs.push({ price: (lo + hi) / 2, color: faded(l.color, Math.max(0.6, l.fade)), from, touch, dash, glow: null, label: title, rank: l.fade, inside: true });
-      } else (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow, ...(named && price === hi ? { label: title, rank: l.fade } : {}) }));
+        shade.push({ lo, hi, from, color: faded(l.color, (l.box ? 0.16 : 0.12) * l.fade * older) });
+        if (named) segs.push({ price: (lo + hi) / 2, color: faded(l.color, Math.max(0.6, l.fade) * older), from, touch, dash, glow: null, label: title, rank: l.fade * older, inside: true });
+      } else (l.priceHigh != null ? [l.price, l.priceHigh] : [l.price]).forEach((price) => segs.push({ price, color, from, touch, dash, glow, thin: !!l.earlier, ...(named && price === hi ? { label: title, rank: l.fade * older } : {}) }));
     }
     const marks = (contextMarks ?? []).flatMap((m) => {
       const i = barAt(m.at);
@@ -2746,6 +2751,11 @@ export function Candles({
       }, 500);
     }
   }
+  /** The day an earlier call's level was given: "Tue 8 Dec". */
+  const givenOn = (l: ContextLevel): string => {
+    const ms = l.from ?? Date.parse(l.about?.at ?? `${l.about?.date ?? ""}T12:00:00Z`);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "";
+  };
   const nameOfSrc = (src: string) => sourceName?.(src) ?? ({ atr: "ATR", daily: "Daily levels", alert: "Alert" } as Record<string, string>)[src] ?? src;
 
   /* A trade's own line is drawn by its box and kept invisible; while it is held it shows, thick and dashed, so it is plain which line is moving. */
@@ -2787,6 +2797,7 @@ export function Candles({
                 <span className="truncate">{label}</span>
                 <span className="shrink-0 text-muted-foreground">{nameOfSrc(l.src)}</span>
                 <span className="shrink-0 tabular-nums">{num(l.price)}</span>
+                {l.earlier && givenOn(l) && <span className="shrink-0 text-muted-foreground">{givenOn(l)}</span>}
                 {pct != null && <span className={`shrink-0 tabular-nums ${pct >= 0 ? "text-emerald-500" : "text-red-500"}`}>{`${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`}</span>}
                 {more && <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />}
               </button>
@@ -2795,7 +2806,7 @@ export function Candles({
                 title="Hide on this chart"
                 className="shrink-0 text-muted-foreground hover:text-foreground"
                 onClick={() => {
-                  hiddenOnChart.hide({ id: levelId(l), label: `${label} · ${nameOfSrc(l.src)}` });
+                  hiddenOnChart.hide({ id: levelId(l), label: [label, nameOfSrc(l.src), l.earlier ? givenOn(l) : ""].filter(Boolean).join(" · ") });
                   setHoverLvl(null);
                 }}
                 data-testid="chart-level-hide"

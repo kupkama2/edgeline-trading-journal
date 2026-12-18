@@ -11,7 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { isInferred, withOwn } from "@shared/call-sheet-trades";
 import { coachTradeBoxes, type PastBox, type WaitingBox } from "@shared/coach-trade-boxes";
 import { coachName, coachShort, isHidden, isUntracked, tierOf, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
-import { levelInstruments, sheetTickers, terminalDrawings, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
+import { earlierContext, levelInstruments, sheetTickers, terminalDrawings, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
 import { toChartDrawings, type ChartDrawing } from "@shared/call-sheet-drawings";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { coachColor, type CallSheetData } from "@/lib/call-sheet";
@@ -63,6 +63,8 @@ export interface CoachLevels {
   /** Move a coach one place up (-1) or down (1) in that order. */
   move: (id: string, by: -1 | 1) => void;
   levels: ContextLevel[];
+  /** One coach alone: his levels on this market from his calls of the week before the one shown, each with its day. */
+  earlier: ContextLevel[];
   /** What each coach said on this market, for the panel under the chart. */
   said: (CoachContext & { name: string; short: string; color: string })[];
   /** Their open trades on it: an arrow at the bar each was opened in. */
@@ -168,7 +170,7 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
   );
   return useMemo(() => {
     const tickers = ctx ? sheetTickers(ctx) : [];
-    if (!ctx || !symbol) return { coaches: [], all: [], groupOrder, move, swap, levels: [], said: [], marks: [], tickers, drawings: [], days: [], trades: { waiting: [], past: [] }, toggle, only: showOnly };
+    if (!ctx || !symbol) return { coaches: [], all: [], groupOrder, move, swap, levels: [], earlier: [], said: [], marks: [], tickers, drawings: [], days: [], trades: { waiting: [], past: [] }, toggle, only: showOnly };
     const all = terminalLevels(ctx, levelInstruments(feed, symbol), new Set(), near, (src) => coachColor(ctx, src));
     // One coach alone: everyone else is off for now (the switches keep their own state), and each level says its day.
     const only = solo && all.sources.includes(solo) ? solo : null;
@@ -239,6 +241,9 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
               ...(has(t.target) ? [] : line(t.target, "target", "#22c55e", true)),
             ];
           });
+    // What he said before, behind what he says now: his levels from the week before this call, each from its own day.
+    const now = only ? read.coaches.find((c) => c.src === only) : undefined;
+    const earlier = !only || !now ? [] : earlierContext(ctx.calls, only, insts, now.at ?? `${now.date}T12:00:00Z`, [...read.levels.filter((l) => l.src === only), ...tradeLines], near).map((l) => ({ ...l, title: [l.title, dayOf(l.about?.date)].filter(Boolean).join(" · ") }));
     const drawings = terminalDrawings(ctx, insts, hide).flatMap((d) => toChartDrawings(d.drawings, coachColor(ctx, d.src), upColor(), downColor()));
     const word = { bullish: "Bullish", bearish: "Bearish", "two-sided": "Two-sided" } as const;
     const days: DayMark[] = dayLeans(ctx.calls as any[], insts, (src) => hide.has(src) || isHidden(ctx, src)).map((d) => ({
@@ -250,6 +255,6 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
       ctx.trades.filter((t) => insts.includes(String(t.instrument ?? "").toUpperCase()) && !hide.has(t.source) && !isHidden(ctx, t.source) && !isUntracked(ctx, t)),
       ctx.now,
     );
-    return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], said, marks, tickers, drawings, days, trades, toggle, only: showOnly };
+    return { coaches, all: everyCoach, groupOrder, move, swap, levels: [...read.levels, ...tradeLines], earlier, said, marks, tickers, drawings, days, trades, toggle, only: showOnly };
   }, [ctx, symbol, feed, off, near, toggle, solo, everyone, move, swap, showOnly, groupOrder]);
 }

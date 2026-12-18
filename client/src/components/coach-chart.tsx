@@ -4,7 +4,7 @@
  */
 import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation } from "wouter";
-import { Activity, Maximize2 } from "lucide-react";
+import { Activity, History, Maximize2 } from "lucide-react";
 import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
 import type { ContextLevel } from "@shared/terminal-levels";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
@@ -26,6 +26,7 @@ export { SHEET_FUTURES };
 const TFS = ["5m", "15m", "1h", "4h", "1d"] as const;
 const TRADES_ONLY_KEY = "edgeline.coachChart.tradesOnly";
 const MINE_KEY = "edgeline.coachChart.mine";
+const EARLIER_KEY = "edgeline.coachChart.earlier";
 type Tf = (typeof TFS)[number];
 
 /**
@@ -258,11 +259,22 @@ export default function CoachChart({
   const shown = tradesOnly && (trading.length || anyBox) ? trading : unboxed;
   // His lines read as prices: the averages at their value now, each "this, then that" as an arrow.
   const noLines = useMemo<string[]>(() => [], []);
+  const noLevels = useMemo<ContextLevel[]>(() => [], []);
   const maValue = useMaValues(lines?.length ? charted : null, feed, lines ?? noLines);
   const reads = (lines ?? noLines).map((t) => readLine(t, maValue));
   const read = focus != null ? (reads[focus] ?? null) : null;
   const inFocus = (l: ContextLevel) => !!read && read.prices.some((p) => linkNames({ text: "", ifPrice: p, cond: "above", word: "", targets: [] }, l.price, l.priceHigh));
-  const onChart = !read ? shown : pinned ? levels.levels.filter(inFocus).map((l) => ({ ...l, fade: 1 })) : unboxed.map((l) => (inFocus(l) ? { ...l, fade: 1 } : { ...l, fade: Math.min(l.fade, 0.15) }));
+  // What he said before on this market, behind what he says now: on unless switched off.
+  const [earlierOn, setEarlierOn] = useState(() => {
+    try {
+      return localStorage.getItem(EARLIER_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const earlier = earlierOn ? levels.earlier : noLevels;
+  const plain = useMemo(() => (earlier.length ? [...shown, ...earlier] : shown), [shown, earlier]);
+  const onChart = !read ? plain : pinned ? [...levels.levels, ...earlier].filter(inFocus).map((l) => ({ ...l, fade: 1 })) : [...unboxed, ...earlier].map((l) => (inFocus(l) ? { ...l, fade: 1 } : { ...l, fade: Math.min(l.fade, 0.15) }));
   const ifThen = reads.flatMap((r, i) => (r.link && (focus == null || i === focus || !pinned) ? [{ ...r.link, dim: focus != null && i !== focus, focus: i === focus }] : []));
   const flip = () => {
     const next = !tradesOnly;
@@ -286,6 +298,25 @@ export default function CoachChart({
             data-testid="button-trades-only"
           >
             {tradesOnly ? `Trades only · ${trading.length}` : `All levels · ${unboxed.length}`}
+          </button>
+        )}
+        {levels.earlier.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setEarlierOn(!earlierOn);
+              try {
+                localStorage.setItem(EARLIER_KEY, earlierOn ? "0" : "1");
+              } catch {
+                /* not kept */
+              }
+            }}
+            aria-pressed={earlierOn}
+            title={earlierOn ? "His earlier levels are on, each from the day he gave it: click to hide them" : "Show his levels from the last 7 days"}
+            className={`rounded p-1 ${earlierOn ? "bg-primary/15 text-primary" : "text-muted-foreground hover:text-foreground"}`}
+            data-testid="button-coach-chart-earlier"
+          >
+            <History className="h-3.5 w-3.5" />
           </button>
         )}
         <button
