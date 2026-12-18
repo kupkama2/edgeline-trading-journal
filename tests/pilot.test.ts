@@ -44,6 +44,16 @@ describe("pilot: one trade through the bars", () => {
     expect(p.r).toBe(-1);
     expect(p.realised).toBe(-100);
   });
+  it("fills at the market when price is already through the limit, and skips a trade already past its stop", () => {
+    const late = stepPilot(null, trade(), [bar(5, 98, 99, 97, 98), bar(10, 98, 99, 94, 95)], FROM, NOW)!;
+    expect(late.entry).toBe(98);
+    expect(late.qty).toBeCloseTo(PILOT_RISK / 3);
+    expect(late.r).toBe(-1);
+    const gone = stepPilot(null, trade(), [bar(5, 90, 91, 89, 90)], FROM, NOW)!;
+    expect(gone.how).toBe("missed");
+    expect(gone.realised).toBe(0);
+  });
+
   it("takes the target for +3R", () => {
     const p = stepPilot(null, trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 116, 100, 115)], FROM, NOW)!;
     expect(p.how).toBe("target");
