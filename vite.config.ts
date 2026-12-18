@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
+import { chartSpeed } from "./vite.chart-speed";
 
 /**
  * A volume profile takes a click only on what it draws: its bars and its POC / value-area lines. The drawing
@@ -38,7 +39,7 @@ const profileClicks = () => ({
 });
 
 export default defineConfig({
-  plugins: [profileClicks(), react()],
+  plugins: [profileClicks(), chartSpeed(), react()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
