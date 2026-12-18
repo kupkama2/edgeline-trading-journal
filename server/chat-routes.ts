@@ -8,6 +8,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { chatOnly } from "./admin";
 import { chatStore } from "./storage";
+import { costly } from "./llm";
 import { TIMEFRAMES, type Timeframe } from "@shared/screener";
 import { availableModels, bubblesOf, candlesFor, CHAT_EFFORTS, chatEnabled, ChatRefused, DEFAULT_CHAT_MODEL, runChat, type ChatEvent } from "./chat";
 
@@ -79,6 +80,8 @@ export function registerChatRoutes(app: Express): void {
     if (!body.success) return res.status(400).json({ message: "A message and a model are needed." });
     const userId = req.userId!;
     if (busy.has(userId)) return res.status(409).json({ message: "Still answering the last message." });
+    // The chat can be lent to someone who is not the owner (CHAT_EMAILS): their messages count like any other model call.
+    if (costly(req, res)) return;
     busy.add(userId);
     const stop = new AbortController();
     let open = false;

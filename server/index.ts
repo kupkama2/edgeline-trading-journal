@@ -9,6 +9,7 @@ import { setupAuth } from "./auth";
 import { serveStatic } from "./static";
 import { createServer } from "node:http";
 import { bodyParser } from "./body";
+import { sameOriginWrites, securityHeaders } from "./origin";
 
 const app = express();
 
@@ -20,6 +21,24 @@ const app = express();
  */
 app.use(compression({ threshold: 1024 }));
 const httpServer = createServer(app);
+
+/*
+ * What every answer says about how a browser may treat it. Written out, not
+ * pulled from a package: it is five headers. HTTPS only from here on (in
+ * production, where there is HTTPS to insist on); a file is the type it says
+ * it is; no other site may put these pages in a frame (the same origin may:
+ * the tour frames the demo); another site is told where a link came from, not
+ * which page; and nothing here asks for a camera, a microphone or a place.
+ * There is no Content-Security-Policy: the pages load fonts, pictures and
+ * sockets from several hosts, and a policy that has not been tried against
+ * all of them would break the ones it missed.
+ */
+app.use((_req, res, next) => {
+  for (const [name, value] of Object.entries(securityHeaders(process.env.NODE_ENV === "production"))) res.setHeader(name, value);
+  next();
+});
+// A write under /api that a page on another site sent is refused before anything reads it (server/origin.ts).
+app.use(sameOriginWrites);
 
 // A request's body is read behind the sign-in wall, and large only where large is the point: see server/body.ts.
 
@@ -75,12 +94,15 @@ app.use((req, res, next) => {
     });
   }
 
+  // The terms and the privacy page: public, and ahead of the session (server/legal.ts).
+  (await import("./legal")).registerLegalPages(app);
+
   // Must precede registerRoutes — the /api guard only protects routes
   // registered after it.
   setupAuth(app);
   // Behind the wall: whoever is refused there is refused before a byte of their body is read.
+  // JSON only. No page here posts a form, and a form is the one body another site can send with the visitor's cookie.
   app.use(bodyParser);
-  app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 
   await registerRoutes(httpServer, app);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyAtrLevels, dailyLevels, ema, sma, smma, stepOnto, structureMAs, trendBand, volumeProfile, sessionVwap, type Bar } from "../shared/indicators";
+import { dailyAtrLevels, dailyLevels, ema, sma, smma, stepOnto, structureMAs, trendBand, volumeProfile, sessionVwap, sessionVwapLast, type Bar } from "../shared/indicators";
 
 const bar = (t: number, c: number, h = c + 1, l = c - 1): Bar => ({ t, o: c, h, l, c });
 
@@ -118,6 +118,25 @@ describe("session VWAP", () => {
     ]);
     expect(v[1]).toBe(5);
     expect(v[2]).toBe(9);
+  });
+  it("gives the last bar alone the same number as the whole series does", () => {
+    let seed = 7;
+    const rand = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+    const H = 3_600_000;
+    for (const from of ["day", "week", "month"] as const) {
+      for (const step of [5 * 60_000, H, 4 * H, 86_400_000]) {
+        const bars: (Bar & { v?: number })[] = [];
+        for (let i = 0; i < 400; i++) {
+          const c = 100 + rand() * 50;
+          const r = rand();
+          // Volume as the feeds give it: a number, nothing traded, none kept, or not a number.
+          const v = r < 0.7 ? rand() * 1000 : r < 0.8 ? 0 : r < 0.9 ? undefined : NaN;
+          bars.push({ t: 1_700_000_000_000 - (1_700_000_000_000 % step) + i * step, o: c, h: c + rand(), l: c - rand(), c, ...(v === undefined ? {} : { v }) });
+          expect(sessionVwapLast(bars, from)).toBe(sessionVwap(bars, from)[i]);
+        }
+      }
+    }
+    expect(sessionVwapLast([])).toBeNaN();
   });
 });
 

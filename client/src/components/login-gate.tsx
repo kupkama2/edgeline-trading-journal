@@ -152,6 +152,14 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
             </p>
           </>
         )}
+        <p className="mt-5 flex justify-center gap-3 text-[11px] text-muted-foreground">
+          <a href="/terms" className="hover:text-foreground" data-testid="link-login-terms">
+            Terms
+          </a>
+          <a href="/privacy" className="hover:text-foreground" data-testid="link-login-privacy">
+            Privacy
+          </a>
+        </p>
       </Card>
     </div>
   );

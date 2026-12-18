@@ -42,7 +42,7 @@ import { formatPricePair } from "@shared/price-pair";
 import { noteNeedsRead } from "@shared/note-read";
 import { normalizeSetupTags } from "@shared/setups";
 import { splitSourceFromTags } from "@shared/sources";
-import { overSpendLimit, extractJson, callLLM, readNoteOf } from "./llm";
+import { overSpendLimit, overDailyLimit, extractJson, callLLM, readNoteOf } from "./llm";
 
 /**
  * What only the server writes, dropped from anything a client sends: the
@@ -176,7 +176,7 @@ const csvImportBodySchema = z.object({
  */
 function tagLater(req: any, t: TradeWithTags, beforeWhy: string | null | undefined): boolean {
   const why = t.rationale?.trim();
-  if (!why || why === (beforeWhy ?? "").trim() || !req.userId || overSpendLimit(req.userId)) return false;
+  if (!why || why === (beforeWhy ?? "").trim() || !req.userId || overSpendLimit(req.userId) || overDailyLimit(req)) return false;
   void (async () => {
     try {
       const json = extractJson(await callLLM(RATIONALE_PROMPT.replace("{{TEXT}}", why.slice(0, 500))));
@@ -199,7 +199,7 @@ function tagLater(req: any, t: TradeWithTags, beforeWhy: string | null | undefin
 }
 
 function readNoteLater(req: any, t: TradeWithTags): boolean {
-  if (!noteNeedsRead(t) || !req.userId || overSpendLimit(req.userId)) return false;
+  if (!noteNeedsRead(t) || !req.userId || overSpendLimit(req.userId) || overDailyLimit(req)) return false;
   void (async () => {
     try {
       const fresh = await store(req).getTrade(t.id);

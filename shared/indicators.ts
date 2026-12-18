@@ -365,3 +365,25 @@ export function sessionVwap(bars: (Bar & { v?: number })[], from: VwapFrom = "da
   }
   return out;
 }
+
+/**
+ * The last bar's VWAP alone, for a tick: summed from where its day, week or month starts, in the order
+ * `sessionVwap` sums it, so it is the same number to the last digit.
+ */
+export function sessionVwapLast(bars: (Bar & { v?: number })[], from: VwapFrom = "day"): number {
+  const n = bars.length;
+  if (!n) return NaN;
+  const period = vwapPeriod(bars[n - 1].t, from);
+  let start = n - 1;
+  while (start > 0 && vwapPeriod(bars[start - 1].t, from) === period) start--;
+  let pv = 0;
+  let vol = 0;
+  for (let i = start; i < n; i++) {
+    const k = bars[i];
+    const w = k.v != null && Number.isFinite(k.v) && k.v > 0 ? k.v : k.v === 0 ? 0 : 1;
+    pv += ((k.h + k.l + k.c) / 3) * w;
+    vol += w;
+  }
+  const last = bars[n - 1];
+  return vol > 0 ? pv / vol : (last.h + last.l + last.c) / 3;
+}

@@ -153,22 +153,34 @@ export function startChartSync(id: number, demo: boolean): void {
     if (this === localStorage) note(k);
   };
   void pull(true);
-  setInterval(() => {
+  // One timer and one pair of listeners, whoever is signed in: an account change replaces the last ones.
+  stopWatching?.();
+  const timer = setInterval(() => {
     if (document.visibilityState === "visible") void pull(false);
   }, 20_000);
-  document.addEventListener("visibilitychange", () => {
+  const onVisibility = () => {
     if (document.visibilityState === "visible") void pull(false);
     else if (pending.size) void flush();
-  });
-  window.addEventListener("pagehide", () => {
+  };
+  const onHide = () => {
     if (pending.size) void flush();
-  });
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("pagehide", onHide);
+  stopWatching = () => {
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("pagehide", onHide);
+    stopWatching = null;
+  };
 }
+let stopWatching: (() => void) | null = null;
 
 /** For tests: back to nothing started. */
 export function _resetChartSync(): void {
   if (origSet) Storage.prototype.setItem = origSet;
   if (origRemove) Storage.prototype.removeItem = origRemove;
+  stopWatching?.();
   account = null;
   since = null;
   pending.clear();

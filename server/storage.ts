@@ -453,7 +453,8 @@ export interface IStorage {
  * not exist when it belongs to someone else.
  */
 export class DatabaseStorage implements IStorage {
-  constructor(private readonly userId: number) {}
+  /** Readable from outside: a cache kept per person is keyed on it (server/terminal.ts). */
+  constructor(readonly userId: number) {}
 
   /** Runs when the account is created. Idempotent. */
   async seed() {

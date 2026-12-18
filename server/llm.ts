@@ -45,13 +45,79 @@ export function overSpendLimit(userId: number): boolean {
   return hits.length > SPEND_MAX;
 }
 
-/** Refuse politely, and say when to come back. */
-export function costly(req: { userId?: number }, res: any): boolean {
-  if (!req.userId || !overSpendLimit(req.userId)) return false;
-  res.status(429).json({
-    message: "That is a lot of model calls in a minute. Give it a moment and try again.",
-  });
-  return true;
+/**
+ * A ceiling on a day, beside the one on a minute.
+ *
+ * Thirty a minute stops a loop; it does not stop a day of them, and at that
+ * pace one account could make tens of thousands of billed calls before
+ * anyone looked. So each account also has a number of calls a day
+ * (LLM_DAILY_CALLS, 200 unless set), far past a day of journalling and far
+ * short of a bill worth noticing. The owner pays for the model and is not
+ * counted. The day is the UTC one, so the reset is the same moment for
+ * everyone and can be named in the refusal.
+ *
+ * In memory, like the minute's: a restart hands everyone a fresh day, which
+ * costs at most one more day's worth. One entry per account, and yesterday's
+ * are dropped as the map is written.
+ */
+export const DAILY_CALLS_DEFAULT = 200;
+export const dailyCalls = new Map<number, { day: string; n: number }>();
+export const utcDay = (now: number): string => new Date(now).toISOString().slice(0, 10);
+
+export function dailyCap(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.LLM_DAILY_CALLS);
+  return env.LLM_DAILY_CALLS?.trim() && Number.isFinite(n) && n >= 0 ? Math.floor(n) : DAILY_CALLS_DEFAULT;
+}
+
+/**
+ * The counter itself: true when this account has had its day's calls, and
+ * otherwise one more counted against it. A refused call is not counted, and
+ * `peek` asks without counting, for a route that counts further in.
+ */
+export function overDailyCap(calls: Map<number, { day: string; n: number }>, userId: number, day: string, cap: number, peek = false): boolean {
+  const had = calls.get(userId);
+  const n = had && had.day === day ? had.n : 0;
+  if (n >= cap) return true;
+  if (peek) return false;
+  calls.set(userId, { day, n: n + 1 });
+  if (calls.size > 500) {
+    for (const [id, c] of Array.from(calls)) if (c.day !== day) calls.delete(id);
+  }
+  return false;
+}
+
+type Spender = { userId?: number; account?: { isOwner?: boolean | null } };
+
+/** Whether this request's account is out of calls for today; counts the call when it is not. */
+export function overDailyLimit(req: Spender, peek = false, now = Date.now()): boolean {
+  if (!req.userId || req.account?.isOwner === true) return false;
+  return overDailyCap(dailyCalls, req.userId, utcDay(now), dailyCap(), peek);
+}
+
+/** What the person is told at the day's limit: that it is the day's, and when the next one starts. */
+export function dailyLimitMessage(now = Date.now()): string {
+  const hours = Math.max(1, Math.ceil((Date.parse(`${utcDay(now)}T00:00:00Z`) + 86_400_000 - now) / 3_600_000));
+  return `The daily limit of AI reads for this account has been reached. It resets at 00:00 UTC, in about ${hours} ${hours === 1 ? "hour" : "hours"}.`;
+}
+
+/**
+ * Refuse politely, and say when to come back. `peek` leaves the day's count
+ * alone: for a route that may answer from what it has kept, or that makes
+ * several calls, and counts each one where it is made.
+ */
+export function costly(req: Spender, res: any, opts: { peek?: boolean } = {}): boolean {
+  if (!req.userId) return false;
+  if (overSpendLimit(req.userId)) {
+    res.status(429).json({
+      message: "That is a lot of model calls in a minute. Give it a moment and try again.",
+    });
+    return true;
+  }
+  if (overDailyLimit(req, opts.peek)) {
+    res.status(429).json({ message: dailyLimitMessage() });
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -346,7 +412,14 @@ export async function readStaleNotes(req: any, window?: { from: string; to: stri
   );
   let read = 0;
   let failed = 0;
-  for (const t of due.slice(0, MAX_NOTE_READS)) {
+  let stopped = 0;
+  const batch = due.slice(0, MAX_NOTE_READS);
+  for (const t of batch) {
+    // Each note is a call of its own against the day's limit; at the limit the rest are left for tomorrow.
+    if (overDailyLimit(req)) {
+      stopped = batch.length - read - failed;
+      break;
+    }
     try {
       await readNoteOf(req, t, demons);
       read++;
@@ -355,5 +428,5 @@ export async function readStaleNotes(req: any, window?: { from: string; to: stri
       console.error("read-note failed:", loggableError(err));
     }
   }
-  return { read, failed, left: Math.max(0, due.length - MAX_NOTE_READS) };
+  return { read, failed, left: Math.max(0, due.length - MAX_NOTE_READS) + stopped };
 }

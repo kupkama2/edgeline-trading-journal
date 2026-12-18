@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
+import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
 import type { SymbolRules, TerminalPlan, TerminalRef } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 import { HL_TRADFI } from "@shared/call-sheet";
@@ -290,8 +291,11 @@ const KLINE_WS = (import.meta as any).env?.VITE_BINANCE_FUTURES_WS ?? "wss://fst
 
 const HL_WS = (import.meta as any).env?.VITE_HYPERLIQUID_WS ?? "wss://api.hyperliquid.xyz/ws";
 
-/** `held`: the history is still the market shown before, so the new market's live bars are kept off it. */
-export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false): { candles: Candle[]; live: boolean } {
+/**
+ * `held`: the history is still the market shown before, so the new market's live bars are kept off it.
+ * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
+ */
+export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean } {
   const [tail, setTail] = useState<Map<number, Candle>>(new Map());
   const [live, setLive] = useState(false);
   useEffect(() => {
@@ -351,17 +355,13 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     };
   }, [symbol, interval, feed]);
 
+  // The history folded once, however often the stream ticks; a tick folds only the bars under the last one again.
+  const settled = useMemo(() => (foldMs ? foldBars(history, foldMs) : history), [history, foldMs]);
   const candles = useMemo(() => {
-    if (tail.size === 0 || held) return history;
-    // The history is in order and the live bars sit at its end: the last one is replaced, later ones are added.
-    const out = history.slice();
-    for (const t of Array.from(tail.keys()).sort((a, b) => a - b)) {
-      const end = out.length ? out[out.length - 1].t : 0;
-      if (t === end) out[out.length - 1] = tail.get(t) as Candle;
-      else if (t > end) out.push(tail.get(t) as Candle);
-    }
-    return out;
-  }, [history, tail, held]);
+    if (tail.size === 0 || held) return settled;
+    const fresh = Array.from(tail.values()).sort((a, b) => a.t - b.t);
+    return foldMs ? foldWithLive(history, settled, fresh, foldMs) : withLiveBars(history, fresh);
+  }, [history, settled, tail, held, foldMs]);
   return { candles, live };
 }
 
