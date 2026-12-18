@@ -120,11 +120,6 @@ function storedTheme(): ThemeId {
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(THEME_KEY);
-    // Once: the V4 colours used to stay on after going back to another layout. That layout gets its own back.
-    if (!localStorage.getItem(V4_SPLIT_KEY)) {
-      localStorage.setItem(V4_SPLIT_KEY, "1");
-      if (raw === "v4" && localStorage.getItem("edgeline.layout") !== "v4") raw = localStorage.getItem(BEFORE_V4_KEY) ?? "chart";
-    }
   } catch {
     raw = null;
   }
@@ -357,6 +352,20 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
       setTheme(id === "v4" ? "v4" : "chart");
     }
   };
+  // Once: the V4 colours used to stay on after going back to another layout. That layout gets its own back.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(V4_SPLIT_KEY)) return;
+      localStorage.setItem(V4_SPLIT_KEY, "1");
+      if (theme === "v4" && version !== "v4") {
+        const was = localStorage.getItem(BEFORE_V4_KEY);
+        setTheme(THEMES.some((t) => t.id === was && t.id !== "v4") ? (was as ThemeId) : "chart");
+      }
+    } catch {
+      /* storage blocked: nothing to put right */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const options: { id: LayoutVersion; title: string }[] = [
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },
