@@ -218,7 +218,8 @@ const alphaTimes = (c: string, k: number): string => {
 function fibLit(base: any): any {
   // Found by the mouse on its levels drawn forward, so it reaches there while lit too: a lit fib that ended at
   // its own high would no longer be under the mouse, go back to a ghost, be found again, and flicker.
-  return base.extendRight ? base : { ...base, extendRight: true };
+  // And it says where it was drawn from: a dotted line from its first point to its second.
+  return { ...base, extendRight: true, fibTrendLine: { color: "rgba(242,243,245,0.7)", width: 1, ...(base.fibTrendLine ?? {}), visible: true, style: "dotted" } };
 }
 /**
  * Away from the mouse: each level as strong as it is near price, full within 15% of the pane's height, gone past

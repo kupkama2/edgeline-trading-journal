@@ -4,11 +4,12 @@
  */
 import type { GateRecord } from "@shared/gate";
 import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
+import { chartMoving } from "./after-move";
 import type { SymbolRules, TerminalPlan, TerminalRef } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 import { HL_TRADFI } from "@shared/call-sheet";
@@ -291,6 +292,21 @@ const KLINE_WS = (import.meta as any).env?.VITE_BINANCE_FUTURES_WS ?? "wss://fst
 
 const HL_WS = (import.meta as any).env?.VITE_HYPERLIQUID_WS ?? "wss://api.hyperliquid.xyz/ws";
 
+/** Live bars reach the chart this often at most, and wait at most this long for a chart being moved. */
+const LIVE_HOLD_MS = 1500;
+/** The shorter the bars, the more a tick matters: a 1m chart moves five times a second, a 4h one once. */
+export function liveEveryMs(barMs: number): number {
+  if (!(barMs > 0) || barMs <= 60_000) return 200;
+  if (barMs <= 15 * 60_000) return 400;
+  if (barMs < 4 * 3600_000) return 700;
+  return 1000;
+}
+const UNIT_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3600_000, d: 86_400_000, w: 7 * 86_400_000 };
+const feedBarMs = (interval: string) => {
+  const m = /^(\d+)([smhdw])$/.exec(interval);
+  return m ? Number(m[1]) * UNIT_MS[m[2]] : 0;
+};
+
 /**
  * `held`: the history is still the market shown before, so the new market's live bars are kept off it.
  * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
@@ -298,6 +314,8 @@ const HL_WS = (import.meta as any).env?.VITE_HYPERLIQUID_WS ?? "wss://api.hyperl
 export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean } {
   const [tail, setTail] = useState<Map<number, Candle>>(new Map());
   const [live, setLive] = useState(false);
+  const every = useRef(200);
+  every.current = liveEveryMs(foldMs ?? feedBarMs(interval));
   useEffect(() => {
     setTail(new Map());
     setLive(false);
@@ -306,6 +324,28 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     let socket: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
     let gone = false;
+    // The stream says more than a screen can show: what arrives is put on the chart a few times a second, and not
+    // at all in the middle of a pan or zoom (a short wait, then it catches up), so a tick never costs a frame of the move.
+    const pending = new Map<number, Candle>();
+    let shown = new Map<number, Candle>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let since = 0;
+    const flush = () => {
+      timer = null;
+      if (gone || pending.size === 0) return;
+      if (chartMoving() && performance.now() - since < LIVE_HOLD_MS) {
+        timer = setTimeout(flush, 60);
+        return;
+      }
+      const next = new Map(shown);
+      pending.forEach((bar, t) => next.set(t, bar));
+      pending.clear();
+      since = 0;
+      // Only the last few bars live here; history is the server's.
+      for (const key of Array.from(next.keys()).sort((a, b) => a - b).slice(0, -5)) next.delete(key);
+      shown = next;
+      setTail(next);
+    };
     const open = () => {
       if (gone) return;
       try {
@@ -328,13 +368,11 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
           const k = feed === "hyperliquid" ? (msg.channel === "candle" && msg.data?.s === symbol && msg.data?.i === interval ? msg.data : null) : msg.k;
           if (!k) return;
           const bar: Candle = { t: Number(k.t), o: Number(k.o), h: Number(k.h), l: Number(k.l), c: Number(k.c), v: Number(k.v), ...(k.V != null ? { tb: Number(k.V) } : {}) };
-          setTail((was) => {
-            const next = new Map(was);
-            next.set(bar.t, bar);
-            // Only the last few bars live here; history is the server's.
-            for (const key of Array.from(next.keys()).sort((a, b) => a - b).slice(0, -5)) next.delete(key);
-            return next;
-          });
+          const was = pending.get(bar.t) ?? shown.get(bar.t);
+          if (was && was.o === bar.o && was.h === bar.h && was.l === bar.l && was.c === bar.c && was.v === bar.v) return;
+          pending.set(bar.t, bar);
+          if (!since) since = performance.now();
+          if (!timer) timer = setTimeout(flush, every.current);
         } catch {
           /* not a kline */
         }
@@ -351,6 +389,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     return () => {
       gone = true;
       if (retry) clearTimeout(retry);
+      if (timer) clearTimeout(timer);
       socket?.close();
     };
   }, [symbol, interval, feed]);
