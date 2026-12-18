@@ -41,6 +41,9 @@ import {
   type VideoRule,
 } from "@shared/call-sheet-intake";
 import type { CallWrite } from "@shared/call-sheet";
+import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
+import { coachHistory, marketsNamed, priceSince } from "@shared/call-sheet-history";
+import { keptCandles } from "./call-sheet-prices";
 
 const PARSE_MODEL = () => process.env.CALL_SHEET_PARSE_MODEL || "claude-haiku-5-5";
 const ESCALATE_MODEL = () => process.env.CALL_SHEET_ESCALATE_MODEL || "claude-sonnet-5-5";
@@ -120,6 +123,7 @@ const PARSE_SYSTEM = `You read one post from a trading coach's channel and recor
 - items: one per instrument with its bias, lead, a short context in their words, and each level with a price as a number. Leave out levels with no number.
 - lead (on each item) and headline (on each trade): the conclusion in one short line, the first thing a reader needs: what the coach expects or waits for, in the words that fit ("Waiting for a sweep of 47.2k to go long", "Above 48,300 targets 49,950", "Bearish while under 6,900"). Not a fixed "if, then" form; prices exactly as written; empty when the post gives no view.
 - trades: side, status, and entry / stop / target only when given as numbers, else null. r only when the post states the result in R. A post that closes or updates one of the open trades listed below is that trade: same instrument and side, with the new status.
+- History: when the post comes with the coach's earlier calls and trades and what price did since, read it against them. A remark about an earlier call ("how about that buy zone", "target hit", "took profits") is the outcome of that call or trade, not a new plan: record it as that trade with its new status, and put what happened in the context ("the 118-120 buy zone from Tuesday filled at 118.7 and reached the 130.6 target"). Something that already happened is never a lead or a level to wait for; the lead is what he expects from here. Levels he gave before and did not repeat are not levels of this post.
 - coach: the presenter's name when the post says who is speaking, else null.
 - confidence: how sure you are that the record is right, 0 to 1.
 - Never invent a number. Instruments as tickers (BTC, ETH, ES, NQ, XAU). Empty arrays and null where the post says nothing.`;
@@ -154,10 +158,10 @@ class Permanent extends Error {}
 
 let client: Anthropic | null = null;
 /** Read one post with one model. Images go along when the model is asked to look at them. */
-async function readWith(model: string, post: StoredPost, coachHint: string | null, withImages: boolean, openTrades: OpenTrade[]): Promise<ParsedPost> {
+async function readWith(model: string, post: StoredPost, coachHint: string | null, withImages: boolean, openTrades: OpenTrade[], history = ""): Promise<ParsedPost> {
   if (!client) client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   const open = openTrades.length ? `\nOpen trades of this coach: ${openTrades.map((t) => `${t.instrument} ${t.side}`).join(", ")}` : "";
-  const text = `Channel: ${post.channelName ?? post.channelId}\nAuthor: ${post.author}\nPosted: ${post.postedAt}${coachHint ? `\nCoach (from the channel): ${coachHint}` : ""}${open}\nLinks: ${post.links.join(" ") || "none"}\n\n${post.text}`;
+  const text = `Channel: ${post.channelName ?? post.channelId}\nAuthor: ${post.author}\nPosted: ${post.postedAt}${coachHint ? `\nCoach (from the channel): ${coachHint}` : ""}${open}\nLinks: ${post.links.join(" ") || "none"}${history ? `\n\nHis earlier calls and trades (times UTC), for context only:\n${history}` : ""}\n\nThe post:\n${post.text}`;
   const content: any[] = [{ type: "text", text }];
   if (withImages) post.imageUrls.slice(0, 4).forEach((url) => content.push({ type: "image", source: { type: "url", url } }));
   let res: any;
@@ -217,10 +221,13 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
     const trades = (await callSheetStore.list("trades")).map((d) => ({ ...(parse(d.body) as Record<string, unknown>), id: d.id }));
     const videos = (await callSheetStore.list("videos")).map((d) => ({ ...(parse(d.body) as Record<string, unknown>), id: d.id }));
     const schedule = await meta<StreamSchedule>("streamSchedule");
+    // The last days' calls, so each post is read next to what its coach said before.
+    const cut = new Date(now - 8 * 86_400_000).toISOString().slice(0, 10);
+    const calls = (await callSheetStore.list("calls")).map((d) => parse(d.body) as unknown as CallDoc).filter((c) => c && typeof c.date === "string" && c.date >= cut);
     const writes: CallWrite[] = [];
     for (const { id, post } of waiting) {
       spent.n++;
-      writes.push(...(await readOne(id, post, { channels, sources, rules, tiers, trades, videos, schedule }, now)));
+      writes.push(...(await readOne(id, post, { channels, sources, rules, tiers, trades, videos, schedule, calls }, now)));
     }
     // One write for the whole batch, so the page is told once, not once a post.
     if (writes.length) await applyCallWrites(writes, new Date(now).toISOString());
@@ -239,6 +246,23 @@ interface ReadCtx {
   trades: Record<string, unknown>[];
   videos: Record<string, unknown>[];
   schedule: StreamSchedule | null;
+  calls: CallDoc[];
+}
+
+/** What this coach said before on the markets he follows, with what price did since on the ones this post names. */
+async function historyFor(post: StoredPost, coach: string, ctx: ReadCtx, nowMs: number): Promise<string> {
+  const h = coachHistory(ctx.calls, ctx.trades as unknown as CoachTrade[], coach, post.postedAt);
+  if (!h) return "";
+  const prices: Record<string, string> = {};
+  // A price read only for the markets the post speaks of: the rest are context enough as words.
+  for (const inst of marketsNamed(post.text, h.instruments).slice(0, 3)) {
+    const r = await keptCandles(inst, "1h", nowMs).catch(() => null);
+    const d = r?.doc;
+    if (!d?.t?.length) continue;
+    const said = priceSince(d.t.map((t, i) => ({ t, h: d.h?.[i] ?? d.c[i], l: d.l?.[i] ?? d.c[i], c: d.c[i] })).filter((b) => Number.isFinite(b.c)), h.since[inst]);
+    if (said) prices[inst] = said;
+  }
+  return h.text(prices).slice(0, 6000);
 }
 
 /** Read one post and say what it writes. A call merging into a day already holding writes from this batch is merged in place. */
@@ -253,14 +277,15 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
   }
   try {
     const open = hint ? openTradesOf(ctx.trades, hint) : [];
+    const history = hint ? await historyFor(post, hint, ctx, nowMs).catch(() => "") : "";
     // A post that is mostly a chart goes straight to the model that looks at images.
     const chartOnly = post.imageUrls.length > 0 && post.text.replace(/https?:\/\/\S+/g, "").trim().length < 40;
     let model = chartOnly ? ESCALATE_MODEL() : PARSE_MODEL();
-    let parsed = await readWith(model, post, hint, chartOnly, open);
+    let parsed = await readWith(model, post, hint, chartOnly, open, history);
     // A chart, or a reading the cheap model is unsure of: the stronger model looks again. If it fails, the first reading stands.
     if (!chartOnly && parsed.kind !== "noise" && (post.imageUrls.length > 0 || parsed.confidence < 0.6)) {
       try {
-        const again = await readWith(ESCALATE_MODEL(), post, hint, post.imageUrls.length > 0, open);
+        const again = await readWith(ESCALATE_MODEL(), post, hint, post.imageUrls.length > 0, open, history);
         parsed = again;
         model = ESCALATE_MODEL();
       } catch (err: any) {

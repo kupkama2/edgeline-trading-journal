@@ -266,6 +266,20 @@ export function newsByCoach(items: FeedItem[]): CoachNews[] {
   });
   return Array.from(by.values()).sort((a, b) => feedMs(b.newestAt) - feedMs(a.newestAt));
 }
+/** New feed lines as things to read one at a time: one row per coach and market, newest first. */
+export function newsByThing(items: FeedItem[]): CoachNews[] {
+  const by = new Map<string, CoachNews>();
+  items.forEach((i) => {
+    const s = i.source ?? "";
+    const k = `${s}|${i.instrument ?? ""}`;
+    const g = by.get(k) ?? { source: s, items: [], instruments: i.instrument ? [i.instrument] : [], newestAt: i.at, keys: [] };
+    g.items.push(i);
+    g.keys.push(feedKey(i));
+    if (feedMs(i.at) > feedMs(g.newestAt)) g.newestAt = i.at;
+    by.set(k, g);
+  });
+  return Array.from(by.values()).sort((a, b) => feedMs(b.newestAt) - feedMs(a.newestAt));
+}
 /** How many new lines each coach has. */
 export const unseenCounts = (items: FeedItem[]): Record<string, number> =>
   items.reduce<Record<string, number>>((m, i) => (i.source ? ((m[i.source] = (m[i.source] ?? 0) + 1), m) : m), {});

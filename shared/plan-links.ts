@@ -37,12 +37,18 @@ const SIDE = /\b(?:long|short|buy|sell|bought|sold)\b/i;
 const STOP = /\b(?:stop(?:ped)?|sl|stop-?loss|invalidation)\b/i;
 const ENTRY = /\b(?:from|entry|entered|filled|limit)\b|@/i;
 export const tradeLine = (text: string): boolean => SIDE.test(text) && (STOP.test(text) || ENTRY.test(text));
+/**
+ * A line that reports what already happened: "back to 130 → his target zone 130.63 hit", "14:40: took profits".
+ * A condition is about what price has yet to do.
+ */
+const DONE = /\b(?:hit|tagged|reached|filled|took profits?|taken|stopped(?: out)?|closed|played out|done|nailed)\b|^\s*\d{1,2}:\d{2}\b/i;
+export const reportLine = (text: string): boolean => DONE.test(text) || text.includes("🎯") || text.includes("✅");
 /** A pointer to a stored record ("trades/2026-01-02-x-1") holds no price. */
 const withoutRefs = (text: string): string => text.replace(/\b(?:trades|calls|days|posts)\/[\w-]+/gi, " ");
 
 /** The condition and where it leads in one line, or null when it is not one. "A → B → C" leads from the first priced step on. */
 export function planLink(raw: string): PlanLink | null {
-  if (tradeLine(raw)) return null;
+  if (tradeLine(raw) || reportLine(raw)) return null;
   const text = withoutRefs(raw);
   const segs = text.split(/→|->|=>/);
   const at = segs.findIndex((x) => nums(x).length > 0);
