@@ -111,13 +111,25 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
         [
           { op: "set", collection: "calls", id: "2026-03-10__coach-a", data: call },
           { op: "set", collection: "meta", id: "feed", data: { items: [{ t: "one" }], lastRunAt: 1 } },
-          { op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } },
           { op: "set", collection: "trades", id: "t1", data: { source: "coach-a", instrument: "SOL", status: "open", entry: 100 } },
         ],
         TOKEN,
       );
       expect(ok.status).toBe(200);
-      expect((await ok.json()).written.map((w: any) => w.version)).toEqual([1, 1, 1, 1]);
+      expect((await ok.json()).written.map((w: any) => w.version)).toEqual([1, 1, 1]);
+
+      // The documents that hold code take a token of their own; the everyday one is refused, whatever it sends beside them.
+      const CODE = "another-long-token-for-the-code";
+      const pinegen = { op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } };
+      expect((await push([pinegen], CODE)).status).toBe(401);
+      process.env.CALL_SHEET_CODE_TOKEN = TOKEN;
+      expect((await push([pinegen], TOKEN)).status).toBe(403);
+      process.env.CALL_SHEET_CODE_TOKEN = CODE;
+      for (const id of ["pinegen", "pinepost", "pinepatch", "tools", "addon"])
+        for (const op of ["set", "update", "delete"])
+          expect((await push([{ op: "set", collection: "meta", id: "feed", data: { lastRunAt: 9 } }, { op, collection: "meta", id, data: {} }], TOKEN)).status, `${op} ${id}`).toBe(403);
+      expect((await (await pull("collection=meta&id=feed")).json()).version).toBe(1);
+      expect((await push([pinegen], CODE)).status).toBe(200);
 
       // An update merges top-level fields and drops the ones sent as null.
       await push([{ op: "update", collection: "meta", id: "feed", data: { lastRunAt: 2, lastChangeAt: 2, items: null } }], TOKEN);
@@ -182,6 +194,7 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect(candles.candles.ES.c).toEqual([5000]);
     } finally {
       delete process.env.CALL_SHEET_TOKEN;
+      delete process.env.CALL_SHEET_CODE_TOKEN;
       delete process.env.CALL_SHEET_PRICES;
       await callSheetStore.clear();
       await new Promise((r) => server.close(r));
