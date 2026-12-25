@@ -301,6 +301,14 @@ const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
 const ACCOUNT_GONE_PASSES = 5;
 let accountGone = 0;
+/** Orders for one breakout that may go unfilled before it is put aside. */
+const BREAK_TRIES = 5;
+/** Whether a call was seen short of its entry, as it stands now: a changed side or entry is a new call. */
+const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
+  const b = doc.broke?.[c.id];
+  const plan = b && pilotPlan(c);
+  return !!plan && plan.side === b.side && plan.entry === b.entry;
+};
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** When the account was last read (ms). */
@@ -416,16 +424,30 @@ async function pass(now: number): Promise<void> {
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit).map((t) => t.id));
   if (back.size) {
+    for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill" && doc.broke?.[t.id]) doc.broke[t.id].tries = (doc.broke[t.id].tries ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
     doc.decisions = doc.decisions.filter((d) => !back.has(d.id));
   }
-  // Put aside once for a reason that now only makes a call wait: looked at again.
-  if (doc.decisions.some((d) => !d.ticket && proprLater(d.why))) doc.decisions = doc.decisions.filter((d) => d.ticket || !proprLater(d.why));
+  // Put aside as a breakout before those were traded: looked at again, and known to have been short of its entry.
+  const aside = doc.decisions.filter((d) => !d.ticket && d.why === "waits for a breakout" && !d.id.startsWith("lv:"));
+  if (aside.length) {
+    for (const d of aside) {
+      const c = calls.get(d.id);
+      const plan = c && pilotPlan(c);
+      if (c && plan && !triggerOf(c)) (doc.broke ??= {})[d.id] = { side: plan.side, entry: plan.entry };
+    }
+    doc.decisions = doc.decisions.filter((d) => !aside.includes(d));
+  }
+  // A call that is over, or no longer the one that was seen: its breakout is forgotten.
+  for (const id of calls.size ? Object.keys(doc.broke ?? {}) : []) {
+    const c = calls.get(id);
+    if (!c || c.status !== "planned" || !brokeFor(doc, c)) delete doc.broke![id];
+  }
   // Conditions marked as met on the paper pilot's word before closes were checked here (25 Dec 2026, 18:35 UTC): a
   // call that waits for a candle to close and has not been sent is checked again, on candles.
   for (const [id, at] of Object.entries(doc.triggered ?? {})) {
     const c = calls.get(id);
-    if (at < SEEDED_BEFORE && c && c.status === "planned" && triggerOf(c)?.close && !doc.trades.some((t) => t.id === id)) delete doc.triggered![id];
+    if (at < SEEDED_BEFORE && c && c.status === "planned" && triggerOf(c)?.close && !doc.trades.some((t) => t.id === id && t.state !== "resting")) delete doc.triggered![id];
   }
 
   if (!off) {
@@ -453,13 +475,19 @@ async function pass(now: number): Promise<void> {
         // Read once a pass: what is sent in it is in the record.
         seenNow ??= { positions: await propr.positions(account), orders: await propr.orders(account) };
         const book = liveBook(doc, seenNow.positions, seenNow.orders, day);
-        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, !!doc.broke?.[his.id]);
+        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
-        if (why === "waits for a breakout" && !triggerOf(c)) (doc.broke ??= {})[his.id] = true;
+        // A level is a limit only: one that price went through is put aside, as it always was.
+        // Kept in the coach's own prices: the gap to another market moves.
+        const plan0 = pilotPlan(his);
+        const level = his.id.startsWith("lv:");
+        if (why === "waits for a breakout" && !level && !triggerOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
+        // Tried enough: the market does not let it in near the price.
+        if (ticket?.market && c.status === "planned" && (doc.broke?.[his.id]?.tries ?? 0) >= BREAK_TRIES) [ticket, why] = [null, "the breakout did not fill"];
         // Room for it may come: it waits, and is looked at again.
-        if (proprLater(why)) {
+        if (proprLater(why) && !(level && /breakout/.test(why!))) {
           waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: String(c.side ?? ""), entry: pilotPlan(his)?.entry ?? 0, cond: why! });
           continue;
         }

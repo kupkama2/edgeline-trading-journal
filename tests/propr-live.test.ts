@@ -622,6 +622,41 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).waiting?.[0]).toMatchObject({ id: "bo", cond: "price is past the breakout" });
     expect(first).toBeDefined();
   });
+  it("forgets a breakout when the coach changes the call, and never takes a level as one", async () => {
+    await begin();
+    mids.ABC = "99";
+    await put(fresh({ id: "ed", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    expect((await doc()).broke?.ed).toEqual({ side: "long", entry: 100 });
+    // He moves the entry under the price: a pullback order there, not a buy at the price now.
+    await put(fresh({ id: "ed", entry: 97, stop: 92, target: 115 }));
+    mids.ABC = "98";
+    fake.mark = 98;
+    await tick();
+    expect(fake.entries.at(-1)).toMatchObject({ type: "limit", price: "97", status: "open" });
+    expect((await doc()).broke?.ed).toBeUndefined();
+    expect((await doc()).trades[0].ticket).not.toHaveProperty("market");
+  });
+  it("leaves an ordinary resting order alone after a minute, and keeps a breakout that filled while it was pulled", async () => {
+    await begin();
+    await put(fresh({ id: "w", instrument: "BTC", entry: 100, stop: 95 }));
+    await tick();
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 90_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "w", state: "resting" });
+    expect(fake.on.filter((o) => o.base === "BTC" && o.type === "limit")).toHaveLength(1);
+    // A breakout order that rests, then fills just as it is taken back: the position stays, with its stop.
+    mids.ABC = "98";
+    await put(fresh({ id: "bo", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    mids.ABC = "100.4";
+    fake.mark = 101;
+    await tick();
+    const order = fake.on.find((o) => o.base === "ABC" && o.type === "limit")!;
+    fake.fill(order);
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 90_000 + i * 20_000);
+    expect((await doc()).trades.find((t) => t.id === "bo")).toMatchObject({ state: "open" });
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "stop_market")).toHaveLength(1);
+  });
   it("rests at the entry for the pullback once a condition beyond it is met", async () => {
     await begin();
     mids.ABC = "99";
