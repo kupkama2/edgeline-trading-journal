@@ -145,23 +145,6 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       };
       expect(await sheetAs("br")).toEqual({ encoding: "br", body: page });
       expect(await sheetAs("identity")).toEqual({ encoding: null, body: page });
-      // Nor sent again after a price run, after a write to a document the page is not given, or by a restarted server.
-      const stillHeld = async () => (await fetch(`${base}/api/call-sheet`, { headers: { ...owner, "If-None-Match": tag } })).status;
-      const { refreshCallSheetPrices } = await import("../server/call-sheet-prices");
-      const { callSheetGen } = await import("../server/storage");
-      const saidOfPrices = async () => (await (await fetch(`${base}/api/call-sheet/candles`, { headers: owner })).json()).prices;
-      const ran = (await saidOfPrices())?.at;
-      await refreshCallSheetPrices(Date.now() + 1);
-      expect((await saidOfPrices()).at).not.toBe(ran);
-      expect(await stillHeld()).toBe(304);
-      await push([{ op: "set", collection: "meta", id: "pinegen", data: { big: "another working document" } }], TOKEN);
-      expect(await stillHeld()).toBe(304);
-      callSheetGen.docs += 1_000_000;
-      expect(await stillHeld()).toBe(304);
-      // What stands beside the documents counts too.
-      process.env.CALL_SHEET_TOKEN = "short";
-      expect(await stillHeld()).toBe(200);
-      process.env.CALL_SHEET_TOKEN = TOKEN;
       await push([{ op: "update", collection: "trades", id: "t1", data: { entry: 101 } }], TOKEN);
       expect((await sheetAs("br")).body.trades[0].entry).toBe(101);
       expect(page.trades[0]).toMatchObject({ id: "t1", instrument: "SOL" });
@@ -200,6 +183,51 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
     } finally {
       delete process.env.CALL_SHEET_TOKEN;
       delete process.env.CALL_SHEET_PRICES;
+      await callSheetStore.clear();
+      await new Promise((r) => server.close(r));
+    }
+  }, 60_000);
+
+  it("sends the sheet again only when something on it changed", async () => {
+    const { initSchema, callSheetGen, callSheetStore } = await import("../server/storage");
+    const { refreshCallSheetPrices } = await import("../server/call-sheet-prices");
+    const { applyCallWrites, registerCallSheetRoutes } = await import("../server/call-sheet-api");
+    await initSchema();
+    await callSheetStore.clear();
+    const app = (await import("express")).default();
+    app.use((req: any, _res, next) => {
+      req.account = { isOwner: true };
+      next();
+    });
+    registerCallSheetRoutes(app);
+    const server = app.listen(0);
+    const read = (path = "", tag = "") => fetch(`http://127.0.0.1:${(server.address() as any).port}/api/call-sheet${path}`, { headers: { "If-None-Match": tag } });
+    try {
+      // Nothing here has a price to read, so the price run asks no venue.
+      await applyCallWrites([{ op: "set", collection: "videos", id: "v1", data: { title: "One" } }]);
+      const tag = (await read()).headers.get("etag")!;
+      const status = async () => (await read("", tag)).status;
+      expect(await status()).toBe(304);
+      const at = "2026-03-10T12:00:00.000Z";
+      await refreshCallSheetPrices(Date.parse(at));
+      expect((await (await read("/candles")).json()).prices).toMatchObject({ at });
+      expect(await status()).toBe(304);
+      // A document the page is not given.
+      await applyCallWrites([{ op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } }]);
+      expect(await status()).toBe(304);
+      // Another server's numbering, as after a restart.
+      callSheetGen.docs += 1_000_000;
+      expect(await status()).toBe(304);
+      // What stands beside the documents counts too.
+      process.env.CALL_SHEET_TOKEN = "a-long-personal-token-for-the-test";
+      expect(await status()).toBe(200);
+      delete process.env.CALL_SHEET_TOKEN;
+      await applyCallWrites([{ op: "set", collection: "videos", id: "v1", data: { title: "Two" } }]);
+      const now = await read("", tag);
+      expect(now.status).toBe(200);
+      expect((await now.json()).videos).toEqual([{ id: "v1", title: "Two" }]);
+    } finally {
+      delete process.env.CALL_SHEET_TOKEN;
       await callSheetStore.clear();
       await new Promise((r) => server.close(r));
     }
