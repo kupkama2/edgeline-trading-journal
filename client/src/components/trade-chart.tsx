@@ -1233,7 +1233,7 @@ export function Candles({
     const rows = volumeRef.current ? bars().filter((k) => k.v != null && Number.isFinite(k.v)) : [];
     const point = (k: Candle) => ({ time: (k.t / 1000) as UTCTimestamp, value: k.v!, color: faded(k.c >= k.o ? a.colors.up : a.colors.down, 0.35) });
     // A tick changes the last bar alone: only that bar is redrawn, the rest stay as they are.
-    const sig = `${rows.length}|${rows[0]?.t}|${rows[rows.length - 1]?.t}`;
+    const sig = `${seriesKey ?? tradeId}|${rows.length}|${rows[0]?.t}|${rows[rows.length - 1]?.t}`;
     if (rows.length && sig === volSig.current && volOf.current === s && tick(() => s.update(point(rows[rows.length - 1])))) return;
     volSig.current = sig;
     volOf.current = s;
@@ -1283,7 +1283,7 @@ export function Candles({
     const keys = ["ma100", "ma200", "ma300", "h4"] as const;
     // A tick moves the last point alone; the lines are set whole only when the bars or the 4h values change.
     const lastP = points[points.length - 1];
-    const sig = `${points.length}|${points[0]?.t}|${lastP?.t}|${barMs}|${h4 ? h4[h4.length - 1] : ""}|${h4 ? h4[0] : ""}`;
+    const sig = `${seriesKey ?? tradeId}|${points.length}|${points[0]?.t}|${lastP?.t}|${barMs}|${h4 ? h4[h4.length - 1] : ""}|${h4 ? h4[0] : ""}`;
     if (lastP && sig === structSig.current && structOf.current === s) {
       if (tick(() => keys.forEach((k, i) => Number.isFinite(lastP[k]) && s.lines[i].update({ time: time(lastP.t), value: lastP[k] })))) return;
     }
@@ -1500,7 +1500,7 @@ export function Candles({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coachDrawKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+  }, [coachDrawKey, epoch, interval, candles.length, candles[0]?.t, olderN, visibleUntil]);
 
   /* The trade's box, behind the candles. Redrawn when it changes or a bar is added. */
   const positionKey = JSON.stringify(position ?? null);
@@ -1518,7 +1518,7 @@ export function Candles({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [positionKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+  }, [positionKey, epoch, interval, candles.length, candles[0]?.t, olderN, visibleUntil]);
 
   /* A coach's "if this, then that": his level, the condition on it and an arrow to where it leads. */
   const ifThenKey = JSON.stringify([ifThen ?? [], ifThenMarks ?? []]);
@@ -1560,7 +1560,7 @@ export function Candles({
         }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [positionsKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+  }, [positionsKey, epoch, interval, candles.length, candles[0]?.t, olderN, visibleUntil]);
 
   /* The VWAP: one dotted blue line, starting again at each UTC day, week or month. */
   const vwapOn = useRef(vwap);
@@ -1644,7 +1644,7 @@ export function Candles({
     const a = api.current;
     const f = flowRef.current;
     const time = (t: number) => (t / 1000) as UTCTimestamp;
-    const heatKey = `${bars().length}|${bars()[0]?.t}|${bars()[bars().length - 1]?.t}|${interval}|${f?.map}|${f?.est}`;
+    const heatKey = `${seriesKey ?? tradeId}|${bars().length}|${bars()[0]?.t}|${bars()[bars().length - 1]?.t}|${interval}|${f?.map}|${f?.est}`;
     if (a && heatShades.current && (heatDrawn.current.key !== heatKey || heatDrawn.current.data !== f?.data)) {
       heatDrawn.current = { key: heatKey, data: f?.data };
       const drawnBars = bars();
@@ -1688,7 +1688,7 @@ export function Candles({
     const barMs = barMsOf(interval);
     // The live tape changes the last bar several times a second: the same bars are not worked out and set again,
     // only the forming bar's CVD moves; open interest and liquidations are redrawn when they themselves change.
-    const shape = `${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
+    const shape = `${seriesKey ?? tradeId}|${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
     const was = flowDrawn.current;
     const sameSeries = was.series === s;
     if (s.oiLine && s.oiDelta && !(sameSeries && was.shape === shape && was.data === f.data)) {
@@ -1843,7 +1843,7 @@ export function Candles({
     const drawn = bars();
     const barMs = barMsOf(interval);
     // Coinalyze's numbers change once a minute: the live tape's ticks redraw nothing here.
-    const shape = `${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
+    const shape = `${seriesKey ?? tradeId}|${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
     const was = posDrawn.current;
     if (was.series === s && was.shape === shape && was.data === p.data) return;
     posDrawn.current = { series: s, shape, data: p.data };
