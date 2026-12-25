@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { callConfidence, confidenceSays } from "@shared/pilot";
 import { reclaimSays, triggerOf } from "@shared/propr";
+import { askChat } from "@/lib/chat-ask";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
@@ -381,7 +382,16 @@ function ReviewForm({ t }: { t: CoachTrade }) {
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-sm font-semibold">Your review</h2>
         <ConfMark c={conf} />
-        <span className="text-xs text-muted-foreground" data-testid="text-review-parts">
+        <button
+          type="button"
+          onClick={() => askChat(`About the call ${t.id} (${t.instrument} ${String(t.side ?? "")}): how was it read, what did the coach give and what was worked out? `)}
+          className="ml-auto rounded border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary"
+          title="Opens the chat on this trade: it knows how the call was read, and can change it for you"
+          data-testid="button-ask-trade"
+        >
+          Ask about this trade
+        </button>
+        <span className="order-last w-full text-xs text-muted-foreground" data-testid="text-review-parts">
           {confidenceSays(conf)}
           {t.status === "planned" && typeof t.trigger === "string" && t.trigger ? ` · Waits for: ${t.trigger}` : ""}
           {t.status === "planned" && rule ? ` · Checked as: ${rule.close ? reclaimSays(rule.close, String(rule.price), rule.dir) : `${rule.dir} ${rule.price}`}` : ""}
@@ -933,7 +943,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           )}
         </Card>
       )}
-      <ReviewForm t={t} />
+      <ReviewForm key={JSON.stringify(ownOf(t))} t={t} />
       <ResultForm t={t} risk={risk} />
     </div>
   );
