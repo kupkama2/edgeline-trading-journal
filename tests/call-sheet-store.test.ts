@@ -228,7 +228,7 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect((await (await read("/candles")).json()).prices).toMatchObject({ at });
       expect(await status()).toBe(304);
       // A document the page is not given.
-      await applyCallWrites([{ op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } }]);
+      await applyCallWrites([{ op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } }], undefined, true);
       expect(await status()).toBe(304);
       // Another server's numbering, as after a restart.
       callSheetGen.docs += 1_000_000;
