@@ -23,11 +23,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+
+      # The installed packages themselves, kept until the lockfile changes: unpacking them beats installing them.
+      - uses: actions/cache@v4
+        id: modules
+        with:
+          path: node_modules
+          key: modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
 
       # --include=dev mirrors render.yaml: NODE_ENV=production makes npm drop
       # devDependencies, and vite/esbuild/tsx all live there.
       - name: Install
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --include=dev
 
       - name: Typecheck
@@ -62,9 +69,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+
+      # The installed packages themselves, kept until the lockfile changes: unpacking them beats installing them.
+      - uses: actions/cache@v4
+        id: modules
+        with:
+          path: node_modules
+          key: modules-${{ runner.os }}-node22-${{ hashFiles('package-lock.json') }}
 
       - name: Install
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --include=dev
 
       # Nothing here outlives the job, so it need not wait for the disk.
