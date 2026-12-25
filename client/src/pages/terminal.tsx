@@ -35,6 +35,7 @@ import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen
 import { FloatingBar } from "@/components/floating-bar";
 import { CoachPicker } from "@/components/coach-picker";
 import { CHART_STATE_EVENT, remountsTerminal } from "@/lib/chart-sync";
+import { useTicketFields } from "@/lib/ticket-fields";
 import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -808,12 +809,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   /* ---------------- the ticket ---------------- */
   const [side, setSide] = useState<"long" | "short">("long");
   const [entryType, setEntryType] = useState<"market" | "limit">("market");
-  const [typedEntry, setEntry] = useState("");
-  const [stop, setStop] = useState("");
-  const [targets, setTargets] = useState<string[]>([""]);
+  // A new symbol is a new drawing, and its price is its own: these start empty on each market.
+  const { entry: typedEntry, setEntry, stop, setStop, targets, setTargets, qty, setQty } = useTicketFields(symbol);
   const [sizeMode, setSizeMode] = useState<"risk" | "qty">("risk");
   const [risk, setRisk] = useState("50");
-  const [qty, setQty] = useState("");
   const [leverage, setLeverage] = useState("5");
   const [confirm, setConfirm] = useState(false);
   // Real money asks for a word, not a click: a second click is a reflex.
@@ -824,14 +823,6 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     setTyped("");
   };
   const armedToSend = env !== "live" || typed.trim().toUpperCase() === "SEND";
-
-  // A new symbol is a new drawing, and its price is its own: cleared before the entry is filled in below.
-  useEffect(() => {
-    setEntry("");
-    setStop("");
-    setTargets([""]);
-    setQty("");
-  }, [symbol]);
 
   // A market entry is priced where the market is; the field follows the tape.
   // A limit starts there too, as a line to drag — not as a blank to fill.
@@ -1766,7 +1757,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 </div>
 
                 <Row label="Price" unit={quote} testId="input-terminal-entry" value={entry} onChange={setEntry} disabled={entryType === "market"} placeholder={entryType === "market" ? "Market" : ""}
-                  right={entryType === "limit" && last != null ? <button type="button" className="text-[12px] text-primary hover:underline" onClick={() => setEntry(String(last))}>Last</button> : undefined} />
+                  right={entryType === "limit" && marketAt != null ? <button type="button" className="text-[12px] text-primary hover:underline" onClick={() => setEntry(String(marketAt))}>Last</button> : undefined} />
                 <div className="grid grid-cols-2 gap-2">
                   <Row label="Stop loss" unit={quote} testId="input-terminal-stop" value={stop} onChange={setStop} tone={DOWN} />
                   <Row label="Take profit" unit={quote} testId="input-terminal-target" value={targets[0] ?? ""} onChange={(v) => setTargets((xs) => [v, ...xs.slice(1)])} tone={UP} />
