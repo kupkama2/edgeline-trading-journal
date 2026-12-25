@@ -66,6 +66,7 @@ function startVenue(): Promise<string> {
         if (b.type === "meta") return json({ universe: [{ name: "BTC", szDecimals: 5, maxLeverage: 40 }, { name: "ETH", szDecimals: 4, maxLeverage: 25 }, { name: "SOL", szDecimals: 2, maxLeverage: 20 }] });
         if (b.type === "frontendOpenOrders") return json(book);
         if (b.type === "clearinghouseState") return json({ assetPositions: positions.map((p) => ({ position: { ...p, leverage: { value: 10 }, unrealizedPnl: "0", liquidationPx: null } })) });
+        if (/^userFills/.test(b.type)) return json(fills);
         return json([]);
       }
       if (req.url === "/exchange") {
@@ -99,6 +100,8 @@ function startVenue(): Promise<string> {
   return new Promise((r) => venue.listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${(venue.address() as any).port}`)));
 }
 
+let fills: any[] = [];
+
 describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
   let userId = 0;
   let store: any;
@@ -122,6 +125,7 @@ describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
   beforeEach(() => {
     book = [];
     positions = [];
+    fills = [];
     mid = 100_000;
     lose = null;
     rests = false;
@@ -157,6 +161,30 @@ describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
     await refused(hl.pauseFor(userId, t.id), 409);
     expect((await store.getTrade(t.id)).pausedAt ?? null).toBeNull();
     await refused(hl.resumeFor(userId, t.id), 400);
+  });
+
+  it("says an order had already filled instead of marking its trade cancelled", async () => {
+    const { t, oid } = await waiting();
+    book = [];
+    fills = [{ coin: "BTC", px: "95000", sz: "0.1", side: "B", time: Date.now(), oid, tid: 1, dir: "Open Long", closedPnl: "0", fee: "0", hash: "0x", startPosition: "0", crossed: false }];
+    const err = await refused(hl.cancelFor(userId, t.id), 409);
+    expect(err.message).toMatch(/already filled/);
+    expect((await store.getTrade(t.id)).status).not.toBe("cancelled");
+  });
+
+  it("cancels a resting order, a paused one, and one the venue pulled unfilled", async () => {
+    const resting = await waiting();
+    await hl.cancelFor(userId, resting.t.id);
+    expect(book).toEqual([]);
+    expect((await store.getTrade(resting.t.id)).status).toBe("cancelled");
+    const paused = await waiting();
+    await hl.pauseFor(userId, paused.t.id);
+    await hl.cancelFor(userId, paused.t.id);
+    expect((await store.getTrade(paused.t.id)).status).toBe("cancelled");
+    const pulled = await waiting();
+    book = [];
+    await hl.cancelFor(userId, pulled.t.id);
+    expect((await store.getTrade(pulled.t.id)).status).toBe("cancelled");
   });
 
   it("sizes a wider stop down to the same dollars at risk", async () => {

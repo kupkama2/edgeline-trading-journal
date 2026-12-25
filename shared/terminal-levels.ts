@@ -96,25 +96,38 @@ export interface PlanTrade {
   targets: number[];
   line: string;
 }
-const NUM = /(?<![A-Za-z\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![A-Za-z\d])|(?<![A-Za-z\d.])\d+(?:\.\d+)?(?![A-Za-z\d])/g;
-/** The prices a line of text names. */
-export const nums = (t: string) => (t.match(NUM) ?? []).map((x) => Number(x.replace(/,/g, ""))).filter((x) => Number.isFinite(x) && x > 0);
+const NUM = /(?<![A-Za-z\d.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![A-Za-z\d])|(?<![A-Za-z\d.])\d+(?:\.\d+)?(?:k\b|(?![A-Za-z\d]|\.\d))/gi;
+/** The prices a line of text names. "95.5k" is 95,500, and in "95-97k" both ends are thousands. */
+export const nums = (t: string) =>
+  (t.replace(/(?<![A-Za-z\d.,])(\d+(?:\.\d+)?)(\s*(?:[-–—/]|to)\s*\d+(?:\.\d+)?k\b)/gi, "$1k$2").match(NUM) ?? [])
+    .map((x) => (/k$/i.test(x) ? Math.round(Number(x.slice(0, -1)) * 1e6) / 1e3 : Number(x.replace(/,/g, ""))))
+    .filter((x) => Number.isFinite(x) && x > 0);
+/** Words with long, short, buy or sell in them that name no side. */
+const NO_SIDE = /\b(?:short|long|medium|near|mid)(?:er)?[-\s]term\b|\b(?:as|so|how) long(?: as)?\b|\bbefore long\b|\b(?:buy|sell)[-\s]side\b/gi;
+/** Fibonacci ratios: "the 0.618" is a place on a swing, not a price. */
+const RATIOS = new Set([0.236, 0.382, 0.618, 0.65, 0.66, 0.705, 0.786, 0.886, 1.272, 1.618]);
+/** A line's prices without its ratios: those of a line that speaks of a fib, or that stand beside prices ten times as large. */
+const pricesOf = (part: string, line: string) => {
+  const fib = /\bfibs?\b|\bfibonacci\b|\bretrace|\bgolden pocket\b|\bthe (?:0|1)\.\d{3}\b/i.test(line);
+  const top = Math.max(0, ...nums(line));
+  return nums(part).filter((n) => !((RATIOS.has(n) && (fib || top >= n * 10)) || (fib && n === 0.5)));
+};
 export function planSides(plan: unknown): PlanTrade[] {
   const lines = (Array.isArray(plan) ? plan.map(String) : typeof plan === "string" ? plan.split(/\n|;|•/) : []).map((x) => x.trim()).filter(Boolean);
   const out: PlanTrade[] = [];
   for (const line of lines) {
-    const m = /\b(short|long|sell|buy)s?\b/i.exec(line);
+    const m = /\b(short|long|sell|buy)s?\b/i.exec(line.replace(NO_SIDE, (w) => " ".repeat(w.length)));
     if (!m) continue;
     // Entry, then the stop, then where it goes: "→", "->", "target", "TP".
     const rest = line.slice(m.index);
     const toAt = rest.search(/→|->|\btargets?\b|\btps?\d?\b/i);
     const stopAt = rest.search(/\bstop\b|\bsl\b|\binvalidat/i);
     const cut = Math.min(...[toAt, stopAt].filter((i) => i >= 0), rest.length);
-    const prices = nums(rest.slice(0, cut));
+    const prices = pricesOf(rest.slice(0, cut), line);
     if (!prices.length) continue;
     const stopEnd = toAt > stopAt ? toAt : rest.length;
-    const stop = stopAt >= 0 ? (nums(rest.slice(stopAt, stopEnd))[0] ?? null) : null;
-    const targets = toAt >= 0 ? nums(rest.slice(toAt, stopAt > toAt ? stopAt : rest.length)) : [];
+    const stop = stopAt >= 0 ? (pricesOf(rest.slice(stopAt, stopEnd), line)[0] ?? null) : null;
+    const targets = toAt >= 0 ? pricesOf(rest.slice(toAt, stopAt > toAt ? stopAt : rest.length), line) : [];
     out.push({ side: /short|sell/i.test(m[1]) ? "short" : "long", prices, stop, targets, line });
   }
   return out;
