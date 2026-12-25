@@ -143,6 +143,22 @@ describe("the levels a coach trades from", () => {
     expect(planSides(["Short 40-42, stop H4 close above 43.50 → 36"]).map((t) => [t.side, t.prices, t.stop, t.targets])).toEqual([["short", [40, 42], 43.5, [36]]]);
     expect(planSides(["Long 2.10, target 2.60, stop 1.95"]).map((t) => [t.prices, t.stop, t.targets])).toEqual([[[2.1], 1.95, [2.6]]]);
   });
+  it("does not take a side from short-term, long-term, as long as or sell-side", () => {
+    const read = (l: string) => planSides([l]).map((t) => [t.side, t.prices]);
+    expect(read("Short-term long at 95,000")).toEqual([["long", [95000]]]);
+    expect(read("Take the sell-side liquidity at 94,200, then buy 94,500")).toEqual([["long", [94500]]]);
+    expect(read("Bullish as long as 93,000 holds")).toEqual([]);
+    expect(read("Long-term support 88,000")).toEqual([]);
+  });
+  it("reads k as thousands and leaves a fib's ratio out of the prices", () => {
+    const read = (l: string) => planSides([l]).map((t) => [t.prices, t.stop, t.targets]);
+    expect(read("Long 95.5k, stop 94k, target 98.25k")).toEqual([[[95500], 94000, [98250]]]);
+    expect(read("Short 97-98.5k")).toEqual([[[97000, 98500], null, []]]);
+    expect(read("Long at the 0.618 (94,300), stop 93,800")).toEqual([[[94300], 93800, []]]);
+    expect(read("Long the 0.5 fib at 3,120")).toEqual([[[3120], null, []]]);
+    // A coin that trades there keeps its price.
+    expect(read("Long 0.618, target 0.70")).toEqual([[[0.618], null, [0.7]]]);
+  });
   it("draws a plan's whole trade: the entry zone shaded, the stop and target as lines", () => {
     const ltc: CallCtx = { ...ctx, calls: [{ id: "d", date: "2026-03-10", source: "grp-one", items: [{ instrument: "LTC", plan: ["Short 40-42, stop H4 close above 43.50 → 36"], levels: [] }] }] } as CallCtx;
     const r = terminalLevels(ltc, "LTC", new Set(), 40, colorOf).levels;

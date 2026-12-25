@@ -5,11 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { fmtAmount } from "@shared/metrics";
+import { parseLooseNumber } from "@shared/loose-number";
 import { useAddTyped, useRemoveTyped, useSaveTyped, useTypedPositions, useTypedValue, type TypedPosition } from "@/lib/sigil";
 
 const amount = (s: string) => {
-  const v = Number(s.replace(/[^0-9.]/g, ""));
-  return Number.isFinite(v) && v > 0 ? v : null;
+  const v = parseLooseNumber(s);
+  return v != null && v > 0 ? v : null;
 };
 const said = (err: any) => String(err?.message ?? err).replace(/^\d{3}:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1");
 const daysSince = (date: string) => Math.floor((Date.now() - Date.parse(`${date}T00:00:00Z`)) / 86400_000);

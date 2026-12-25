@@ -15,6 +15,7 @@ if (process.env.CI && !DB) {
 
 let server: Server;
 let base: string;
+let userId = 0;
 
 beforeAll(async () => {
   if (!DB) return;
@@ -22,7 +23,11 @@ beforeAll(async () => {
   const { initSchema, accounts } = await import("../server/storage");
   const { registerRoutes } = await import("../server/routes");
   await initSchema();
+  // A pair is stored under its coin only when the pair list knows it, and the exchange is not reached from here.
+  const { catalogue } = await import("../server/stores");
+  await catalogue.replace([{ symbol: "LTCUSDT", baseAsset: "LTC", quoteAsset: "USDT", status: "TRADING", market: "futures" }]);
   const account = await accounts.create({ googleSub: `pos-${stamp}`, email: `pos-${stamp}@x.test` });
+  userId = account.id;
   const app = express();
   app.use(express.json({ limit: "25mb" }));
   app.use((req, _res, next) => {
@@ -38,6 +43,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (server) await new Promise((r) => server.close(r));
+  if (!DB) return;
+  // The next file on this database starts without the pair list, as this one did.
+  const { sql } = await import("../server/db");
+  await sql`DELETE FROM binance_symbols`;
 });
 
 const post = (body: unknown) =>
@@ -111,5 +120,30 @@ describe.skipIf(!DB)("importing a Positions tab", () => {
       positions: [{ symbol: "SOLUSDT", direction: "long", size: 100, sizeUnit: "quote", entryPrice: 150 }],
     });
     expect(res.status).toBe(400);
+  });
+
+  const send = (path: string, method: string, body: unknown) =>
+    fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+
+  it.skipIf(!DB)("a history uploaded twice is stored once, under the coin", async () => {
+    const trades = [{ symbol: "LTCUSDT", direction: "long", size: 3, entryPrice: 81.5, exitPrice: 84, entryTime: "2026-09-01T09:00:00.000Z" }];
+    expect((await send("/api/trades/import-csv", "POST", { trades })).imported).toBe(1);
+    expect(await send("/api/trades/import-csv", "POST", { trades })).toMatchObject({ imported: 0, skipped: 1 });
+    const all = await fetch(`${base}/api/trades`).then((r) => r.json());
+    expect((all.trades ?? all).filter((t: any) => t.entryPrice === 81.5).map((t: any) => t.symbol)).toEqual(["LTC"]);
+  });
+
+  it.skipIf(!DB)("a history imported before pairs were filed under their coin is not stored again", async () => {
+    const { storageFor } = await import("../server/storage");
+    const row = { symbol: "LTCUSDT", direction: "long", size: 4, entryPrice: 82.25, entryTime: "2026-09-03T09:00:00.000Z" } as const;
+    await storageFor(userId).createTrades([{ ...row, sizeUnit: "base", pointValue: 1, status: "closed", exitPrice: 84, exitTime: "2026-09-03T10:00:00.000Z" } as any]);
+    expect(await send("/api/trades/import-csv", "POST", { trades: [{ ...row, exitPrice: 84 }] })).toMatchObject({ imported: 0, skipped: 1 });
+  });
+
+  it.skipIf(!DB)("a micro corrected to the full-size contract takes its point value, and the same text keeps it", async () => {
+    const made = await send("/api/trades", "POST", { trade: { symbol: "MNQU6", direction: "long", size: 1, sizeUnit: "base", entryPrice: 20000, initialStop: 19990, initialTarget: 20020, entryTime: "2026-09-02T09:00:00.000Z", status: "open" } });
+    expect(made.pointValue).toBe(2);
+    expect((await send(`/api/trades/${made.id}`, "PATCH", { trade: { symbol: "MNQU6" } })).pointValue).toBe(2);
+    expect((await send(`/api/trades/${made.id}`, "PATCH", { trade: { symbol: "NQU6" } })).pointValue).toBe(20);
   });
 });
