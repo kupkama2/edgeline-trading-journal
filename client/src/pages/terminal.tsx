@@ -17,14 +17,15 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useChartHabits } from "@/lib/chart-habits";
 import { marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
-import { isPinned, moveInList, nextInList, readPins, savePins, togglePinIn } from "@/lib/chart-pins";
+import { changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChartColumnBig, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Gauge, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Percent, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
-import { Watchlist, type ListMarket } from "@/components/terminal/watchlist";
+import { Watchlist, useWatchlistKeys } from "@/components/terminal/watchlist";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard, useMaValues } from "@/components/coach-chart";
 import { linkNames, readLine as readSaid } from "@shared/plan-links";
@@ -419,7 +420,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
-  const { data: hlNames = [] } = useHlSymbols(true);
+  const { data: hlNames = [], isPending: hlPending } = useHlSymbols(true);
   // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
   const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
@@ -462,13 +463,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const coach = useCoachLevels(charted, last, feed, solo);
   // A Call Sheet market as this account charts it: the Binance perpetual when it has one, else the name as it is.
   const openMarket = (k: string) => setSymbol(!chartOnly && rules.some((r) => r.symbol === `${k}USDT`) ? `${k}USDT` : k);
-  // Markets pinned to the strip above the chart, first in it: a click flips between them.
-  const [pins, setPins] = useState(readPins);
-  const pinNow = (sym: string) => {
-    const next = togglePinIn(pins, sym);
-    setPins(next);
-    savePins(next);
-  };
+  // The open watchlist's markets: first in the strip above the chart while the list beside it is folded.
+  const watch = currentList(useWatchlists());
+  const onList = listed(watch.rows, charted ?? symbol);
+  const pinNow = (sym: string) => changeRows((rows) => toggleMarket(rows, sym));
   // The same markets as a list beside the chart: folded away or open, remembered.
   const [listOpen, setListOpen] = useState(() => {
     try {
@@ -486,38 +484,22 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     }
   };
   // Where a listed market is charted from, as opening it would decide.
-  const listMarket = useCallback(
-    (p: string): ListMarket | null => {
-      if (p.includes(":")) return { charted: resolveHlName(p, hlNames) ?? p, feed: "hyperliquid" };
-      if (!chartOnly && rules.some((r) => r.symbol === `${p}USDT`)) return { charted: `${p}USDT`, feed: "binance" };
-      const hl = resolveHlName(p, hlNames);
-      return hl ? { charted: hl, feed: "hyperliquid" } : FUTURES.includes(p) ? { charted: p, feed: "sheet" } : null;
-    },
-    [hlNames, rules, chartOnly],
-  );
+  const ruled = useMemo(() => new Set(chartOnly ? [] : rules.map((r) => r.symbol)), [rules, chartOnly]);
+  const onBinance = useCallback((p: string) => ruled.has(p), [ruled]);
+  const listMarket = useCallback((p: string) => resolveMarket(p, hlNames, onBinance, true), [hlNames, onBinance]);
+  const pins = useMemo(() => marketsOf(watch).filter((p) => listMarket(p)).slice(0, 40), [watch, listMarket]);
+  const listable = useMemo(() => [...FUTURES.map((name) => ({ name, venue: "Futures" })), ...hlNames.map((name) => ({ name, venue: "Hyperliquid" })), ...Array.from(ruled, (name) => ({ name, venue: "Binance" }))], [hlNames, ruled]);
   const stripTickers = useMemo(() => {
     const own = listOpen ? [] : pins.map((p) => ({ instrument: p, at: null as string | null, pinned: true }));
-    const rest = coach.tickers.filter((t) => !isPinned(pins, t.instrument)).map((t) => ({ ...t, pinned: false }));
+    const rest = coach.tickers.filter((t) => !listed(watch.rows, t.instrument)).map((t) => ({ ...t, pinned: false }));
     return [...own, ...rest];
-  }, [pins, coach.tickers, listOpen]);
-  const openStrip = (p: string) => (p.includes(":") ? setSymbol(p) : openMarket(p));
-  // Space walks the list, Shift+Space walks it back: round and round, whether the list is open or folded.
-  const stepList = useRef<(step: 1 | -1) => void>(() => {});
-  stepList.current = (step) => {
-    const to = nextInList(pins, charted ?? symbol, step);
-    if (to) openStrip(to);
+  }, [pins, watch, coach.tickers, listOpen]);
+  const openStrip = (p: string) => {
+    const m = listMarket(p);
+    if (m) setSymbol(m.charted);
+    else openMarket(p);
   };
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (e.key !== " " || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName)) && t !== document.body) return;
-      e.preventDefault();
-      stepList.current(e.shiftKey ? -1 : 1);
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
+  useWatchlistKeys(charted, listMarket, (m) => setSymbol(m.charted));
   const switchTo = (r: SwitchRow) => {
     setSwitching(false);
     if (r.feed) setSymbol(r.symbol);
@@ -1211,8 +1193,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
             {(charted ?? symbol) && (
-              <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={isPinned(pins, charted ?? symbol)} className={`-ml-2 transition-colors hover:text-foreground ${isPinned(pins, charted ?? symbol) ? "text-foreground" : "text-muted-foreground"}`} title={isPinned(pins, charted ?? symbol) ? "Take off the list" : "Add to the list"} data-testid="button-pin-market">
-                {isPinned(pins, charted ?? symbol) ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+              <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={onList} className={`-ml-2 transition-colors hover:text-foreground ${onList ? "text-foreground" : "text-muted-foreground"}`} title={onList ? "Take off the list" : "Add to the list"} data-testid="button-pin-market">
+                {onList ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
               </button>
             )}
             <datalist id="terminal-symbols">
@@ -1608,6 +1590,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   {candlesQ.isLoading ? "Loading the tape…" : charted ? "No candles." : "Pick a perpetual."}
                 </p>
               ) : (
+                <ErrorBoundary resetKey={`${charted}|${interval}|${look.candleStyle}`} what="The chart" note="Your drawings, orders and ticket are untouched.">
                 <Suspense fallback={<div className="h-[500px] animate-pulse rounded-md bg-secondary/30" />}>
                   <Candles
                     keys={{ timeframes: tfs.all, onTimeframe: setInterval_, onLetter: () => {
@@ -1616,6 +1599,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     } }}
                     seriesKey={charted ?? symbol}
                     interval={interval}
+                    held={candlesQ.isPlaceholderData}
                     candles={chartCandles}
                     levels={hlSymbol ? hlLines : levels}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
@@ -1661,6 +1645,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     link={panesShown ? "terminal" : undefined}
                   />
                 </Suspense>
+                </ErrorBoundary>
               )}
             </div>
             {lay.panes.slice(0, panesShown).map((p, i) => (
@@ -1679,20 +1664,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             ))}
             </div>
             {listOpen && !phone && (
-              <Watchlist
-                list={pins}
-                current={charted ?? symbol}
-                resolve={listMarket}
-                onOpen={openStrip}
-                onRemove={pinNow}
-                onMove={(from, to) => {
-                  const next = moveInList(pins, from, to);
-                  setPins(next);
-                  savePins(next);
-                }}
-                onAdd={isPinned(pins, charted ?? symbol) ? undefined : () => pinNow(charted ?? symbol)}
-                onFold={() => foldList(false)}
-              />
+              <Watchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={(m) => setSymbol(m.charted)} onFold={() => foldList(false)} />
             )}
             </div>
           </div>

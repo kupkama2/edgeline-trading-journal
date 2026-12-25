@@ -23,7 +23,11 @@ export function ScaleModes({ api, interval, epoch }: { api: MutableRefObject<{ s
   const [mode, setMode] = useChartPref<ScaleMode>("scaleMode", "normal", ["normal", "log", "pct"]);
   const [sessions, setSessions] = useSessionsOn();
   useEffect(() => {
-    api.current?.series.priceScale().applyOptions({ mode: MODE[mode] });
+    const scale = api.current?.series.priceScale();
+    if (!scale) return;
+    // The engine keeps a fixed range as it is when the mode changes, though prices, percents and logarithms are not
+    // the same numbers: the candles would be far off the screen. The scale fits them again.
+    scale.applyOptions({ mode: MODE[mode], ...(scale.options().mode !== MODE[mode] ? { autoScale: true } : {}) });
   }, [api, mode, epoch]);
   const flip = (m: ScaleMode) => setMode(mode === m ? "normal" : m);
   return (

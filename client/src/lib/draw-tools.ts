@@ -4,10 +4,8 @@
  * tool last used from it. Any button can be moved or taken off, and any single tool put on by itself. The choice is
  * kept per account (and synced with the other chart settings).
  */
-import { useSyncExternalStore } from "react";
 import type { DrawingKind } from "lightweight-charts-drawing";
-import { scopedKey } from "@/lib/scoped-storage";
-import { CHART_STATE_EVENT } from "@/lib/chart-sync";
+import { kept } from "@/lib/kept";
 import { ICONS, type ToolIcon } from "@/components/chart/tool-icons";
 
 export type Tool = { kind: DrawingKind; label: string; Icon: ToolIcon; /** Alt and this letter. */ key?: string };
@@ -164,44 +162,6 @@ export function topOf(group: ToolGroup, last: Record<string, string>): Tool {
 
 /* ---- kept per account ---- */
 
-function kept<T>(key: string, parse: (raw: string | null) => T) {
-  const at = () => scopedKey(key);
-  const listeners = new Set<() => void>();
-  let cache: { v: T } | null = null;
-  const read = (): T => {
-    if (cache) return cache.v;
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(at());
-    } catch {
-      /* the default */
-    }
-    return (cache = { v: parse(raw) }).v;
-  };
-  const tell = () => listeners.forEach((l) => l());
-  // Changed on another device: read again.
-  if (typeof window !== "undefined")
-    window.addEventListener(CHART_STATE_EVENT, () => {
-      cache = null;
-      tell();
-    });
-  const set = (next: T | null) => {
-    cache = { v: next ?? parse(null) };
-    try {
-      if (next) localStorage.setItem(at(), JSON.stringify(next));
-      else localStorage.removeItem(at());
-    } catch {
-      /* kept for this visit only */
-    }
-    tell();
-  };
-  const subscribe = (l: () => void) => {
-    listeners.add(l);
-    return () => listeners.delete(l);
-  };
-  return { read, set, use: () => useSyncExternalStore(subscribe, read) };
-}
-
 const bar = kept<string[]>("edgeline.terminal.toolbar.v1", barOf);
 /** The bar's buttons in order. Null puts the default back. */
 export const setToolBar = bar.set;
@@ -221,3 +181,18 @@ export function noteTool(kind: string): void {
   const g = HOME.get(kind);
   if (g && last.read()[g] !== kind) last.set({ ...last.read(), [g]: kind });
 }
+
+/** How drawing goes: the magnet, and whether a tool stays in hand after a drawing. Kept between visits, as on TradingView. */
+export type DrawMode = { magnet: "off" | "weak" | "strong"; stay: boolean };
+export function drawModeOf(raw: string | null): DrawMode {
+  let v: any = null;
+  try {
+    v = JSON.parse(raw ?? "null");
+  } catch {
+    /* the default */
+  }
+  return { magnet: v?.magnet === "off" || v?.magnet === "strong" ? v.magnet : "weak", stay: v?.stay === true };
+}
+const drawMode = kept<DrawMode>("edgeline.terminal.draw-mode.v1", drawModeOf);
+export const setDrawMode = drawMode.set;
+export const useDrawMode = drawMode.use;

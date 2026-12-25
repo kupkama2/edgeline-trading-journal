@@ -3,20 +3,25 @@
  * there is here too; around it only what a chart needs: the market, the timeframe, the candles, the indicators.
  * The market and timeframe are in the address, so a link opens on them. Everything else stays in this browser.
  */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, ChartCandlestick, ChevronDown, Download, Maximize2, Minimize2, Moon, Redo2, Search, Settings2, Sun, Undo2, Upload } from "lucide-react";
+import { Camera, ChartCandlestick, ChevronDown, Download, List, Maximize2, Minimize2, Moon, Redo2, Search, Settings2, Sun, Undo2, Upload } from "lucide-react";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { FloatingBar } from "@/components/floating-bar";
 import { LineStyles } from "@/components/line-styles";
 import { Logo } from "@/components/logo";
+import { Watchlist, useWatchlistKeys } from "@/components/terminal/watchlist";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { exportChart, importChart } from "@/lib/chart-backup";
 import { STUDIES, STUDY_INFO, type Study } from "@/lib/chart-setup";
+import { findMarkets, type Listed } from "@/lib/market-search";
 import { useFavourites, useToolHost } from "@/lib/favorites";
 import { store } from "@/lib/scoped-storage";
 import { fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 import { useTheme } from "@/lib/theme";
+import { resolveMarket } from "@/lib/watchlists";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { baseOf, foldBars, normTf, tfMs } from "@/lib/timeframes";
 import { h4Structure } from "@shared/indicators";
 import { useToast } from "@/hooks/use-toast";
@@ -39,7 +44,7 @@ const INDICATORS: readonly (readonly [Key, string, string])[] = [
   ["band", "Trend band", "EMA 13, 25, 32"],
   ["squeeze", "Compression", "The 100, 200 and 300 averages together and flat"],
 ];
-type Setup = { symbol: string; tf: string; style: CandleStyle; on: Partial<Record<Key, boolean>> };
+type Setup = { symbol: string; tf: string; style: CandleStyle; on: Partial<Record<Key, boolean>>; /** Whether the watchlist is open; left alone, open where there is room. */ list?: boolean };
 const KEPT = "edgeline.chart-page.v1";
 
 function readSetup(): Setup {
@@ -53,7 +58,7 @@ function readSetup(): Setup {
   const symbol = cleanSymbol(q.get("s")) ?? cleanSymbol(v.symbol) ?? "BTC";
   const tf = [q.get("tf"), v.tf].map((x) => (typeof x === "string" ? normTf(x) : "")).find((x) => ALL_TFS.includes(x)) ?? "1h";
   const on = v.on && typeof v.on === "object" ? Object.fromEntries(INDICATORS.map(([k]) => [k, v.on[k] === true])) : { vol: true, vwap: true };
-  return { symbol, tf, style: candleStyleOf(v.style), on };
+  return { symbol, tf, style: candleStyleOf(v.style), on, ...(typeof v.list === "boolean" ? { list: v.list } : {}) };
 }
 /** A market's name as the exchanges write it: "BTC", "BTCUSDT", "xyz:GOLD". */
 function cleanSymbol(s: unknown): string | null {
@@ -81,6 +86,21 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
   const market = useMemo<{ feed: Feed; symbol: string } | null>(() => (/^[A-Z0-9]{2,}USDT$/.test(symbol) ? { feed: "binance", symbol } : sheetFeed(symbol, hl.data, hl.isPending)), [symbol, hl.data, hl.isPending]);
   const charted = market?.symbol ?? null;
   const feed = market?.feed ?? "hyperliquid";
+
+  // The watchlist beside the chart, the terminal's own.
+  const narrow = useMediaQuery("(max-width: 767px)");
+  const [listHere, setListHere] = useState(false);
+  const listOpen = narrow ? listHere : setup.list ?? true;
+  const foldList = (open: boolean) => (narrow ? setListHere(open) : change({ list: open }));
+  const pairSet = useMemo(() => new Set(pairs.data ?? []), [pairs.data]);
+  const onBinance = useCallback((p: string) => pairSet.has(p), [pairSet]);
+  const listMarket = useCallback((p: string) => resolveMarket(p, hl.data ?? [], onBinance, false), [hl.data, onBinance]);
+  const all = useMemo<Listed[]>(() => [...(hl.data ?? []).map((name) => ({ name, venue: "Hyperliquid" })), ...(pairs.data ?? []).map((name) => ({ name, venue: "Binance" }))], [hl.data, pairs.data]);
+  const openListed = (m: { charted: string }) => {
+    change({ symbol: m.charted });
+    if (narrow) setListHere(false);
+  };
+  useWatchlistKeys(charted, listMarket, openListed);
 
   const baseTf = baseOf(tf) ?? "1h";
   const fold = baseTf === tf ? null : tfMs(tf);
@@ -138,7 +158,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-card text-foreground">
       <div ref={top} className="flex shrink-0 flex-wrap items-center gap-x-1 border-b border-border px-2 py-1" data-testid="chart-page-bar">
         <Logo className="mr-1 h-5 w-5 text-primary" />
-        <SymbolSearch symbol={symbol} hl={hl.data ?? []} binance={pairs.data ?? []} find={finding} setFind={setFinding} onPick={(s) => change({ symbol: s })} />
+        <SymbolSearch symbol={symbol} all={all} find={finding} setFind={setFinding} onPick={(s) => change({ symbol: s })} />
         <span className="mx-1 h-4 w-px bg-border" />
         {Array.from(new Set([...SHOWN, tf]))
           .sort((a, b) => tfMs(a)! - tfMs(b)!)
@@ -246,24 +266,30 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
           }}
           data-testid="chart-import-file"
         />
+        <button type="button" className={`${plain} ${listOpen ? "text-foreground" : ""}`} onClick={() => foldList(!listOpen)} title="Watchlist · Space steps through it" aria-label="Watchlist" aria-pressed={listOpen} data-testid="terminal-list-toggle">
+          <List className="h-4 w-4" />
+        </button>
         {document.fullscreenEnabled && (
           <button type="button" className={plain} onClick={() => void (full ? document.exitFullscreen() : document.documentElement.requestFullscreen())} title={full ? "Leave full screen" : "Full screen"} aria-label="Full screen" data-testid="chart-full">
             {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
         )}
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
+      <div className="relative min-w-0 flex-1">
         {fav.list.length > 0 && <FloatingBar items={fav.list} indicators={INDICATORS.map(([k, label]) => ({ key: k, label, on: !!on[k] }))} onIndicator={(k) => flip(k as Key)} interval={tf} onInterval={(f) => change({ tf: f })} />}
         {!drawn.length ? (
           <p className="flex h-full items-center justify-center text-[12px] text-muted-foreground" data-testid="chart-empty">
             {q.isError || (q.isSuccess && !q.isPlaceholderData) ? `No candles for ${symbol}.` : ""}
           </p>
         ) : (
+          <ErrorBoundary resetKey={`${charted}|${tf}|${style}`} what="The chart" note="Your drawings are kept.">
           <Suspense fallback={null}>
             <Candles
               keys={{ timeframes: ALL_TFS, onTimeframe: (f) => change({ tf: f }), onLetter: () => setFinding("") }}
               seriesKey={charted ?? symbol}
               interval={tf}
+              held={q.isPlaceholderData}
               candles={drawn}
               levels={NO_LEVELS}
               loadPage={(before) => (style === "renko" || !charted ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted, baseTf, before, feed).then((r) => (fold ? { ...r, candles: foldBars(r.candles, fold) } : r)))}
@@ -282,26 +308,19 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
               snapRef={snap as any}
             />
           </Suspense>
+          </ErrorBoundary>
         )}
+      </div>
+      {listOpen && <Watchlist charted={charted} resolve={listMarket} ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed} onFold={() => foldList(false)} className={narrow ? "!absolute inset-y-0 right-0 z-30 border-l border-border shadow-xl" : "border-l border-border"} />}
       </div>
     </div>
   );
 }
 
 /** The market's name; opened, a search over what both exchanges list. */
-function SymbolSearch({ symbol, hl, binance, find, setFind, onPick }: { symbol: string; hl: string[]; binance: string[]; find: string | null; setFind: (s: string | null) => void; onPick: (s: string) => void }) {
+function SymbolSearch({ symbol, all, find, setFind, onPick }: { symbol: string; all: Listed[]; find: string | null; setFind: (s: string | null) => void; onPick: (s: string) => void }) {
   const q = (find ?? "").trim().toUpperCase();
-  const found = useMemo(() => {
-    const all = [...hl.map((name) => ({ name, venue: "Hyperliquid" })), ...binance.map((name) => ({ name, venue: "Binance" }))];
-    if (!q) return all.slice(0, 40);
-    const short = (n: string) => n.toUpperCase().replace(/^.*:/, "").replace(/USDT$/, "");
-    const rank = (n: string) => (short(n) === q || n.toUpperCase() === q ? 0 : short(n).startsWith(q) || n.toUpperCase().startsWith(q) ? 1 : n.toUpperCase().includes(q) ? 2 : 3);
-    return all
-      .map((x) => ({ ...x, r: rank(x.name) }))
-      .filter((x) => x.r < 3)
-      .sort((a, b) => a.r - b.r)
-      .slice(0, 40);
-  }, [q, hl, binance]);
+  const found = useMemo(() => findMarkets(q, all), [q, all]);
   const [at, setAt] = useState(0);
   useEffect(() => setAt(0), [q]);
   const pick = (s: string | undefined) => {

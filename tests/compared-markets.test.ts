@@ -1,20 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPinned, pinOf, togglePinIn } from "../client/src/lib/chart-pins";
 import { keptList, MAX_COMPARED, pairedSymbol, toggleCompared } from "../client/src/components/chart/compare-math";
-
-describe("pinned markets", () => {
-  it("pins by the bare name, a builder book's name as it is", () => {
-    expect(pinOf("ETHUSDT")).toBe("ETH");
-    expect(pinOf("XYZ:abc")).toBe("xyz:ABC");
-  });
-  it("adds at the end and takes off again, whatever the spelling", () => {
-    const a = togglePinIn(["BTC"], "SOLUSDT");
-    expect(a).toEqual(["BTC", "SOL"]);
-    expect(togglePinIn(a, "BTCUSDT")).toEqual(["SOL"]);
-    expect(isPinned(["xyz:ABC"], "ABC")).toBe(true);
-    expect(isPinned(["xyz:ABC"], null)).toBe(false);
-  });
-});
 
 describe("several markets compared", () => {
   it("reads the old single market and the new list", () => {

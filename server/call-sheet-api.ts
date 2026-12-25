@@ -18,6 +18,7 @@ import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
 import { registerProprRoutes } from "./propr";
+import { registerProprLiveRoutes } from "./propr-live";
 import express, { type Express, type Request, type Response } from "express";
 import { bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
@@ -72,6 +73,8 @@ async function sendCoachPine(req: Request, res: Response): Promise<void> {
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
 export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString()): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
   const out: { collection: string; id: string; op: string; version: number | null }[] = [];
+  // The record of real orders is the sender's alone (server/propr-live.ts): neither a task nor the page writes it.
+  if (writes.some((w) => w.collection === "meta" && w.id === "proprLive")) throw Object.assign(new Error("meta/proprLive cannot be written"), { status: 403 });
   for (const w of writes) {
     if (w.op === "delete") {
       await callSheetStore.remove(w.collection, w.id);
@@ -228,7 +231,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive"];
 const fingerprint = (text: string) => createHash("sha1").update(text).digest("base64url");
 /** `hash` is taken from the text itself: the same documents have the same one after a restart. */
 type SheetBuilt = { gen: number; json: string; hash: string; copy: Record<string, unknown> };
@@ -355,6 +358,7 @@ export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
   registerPilotRoutes(app);
   registerProprRoutes(app);
+  registerProprLiveRoutes(app);
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
   app.get("/api/call-sheet", async (req: Request, res: Response) => {

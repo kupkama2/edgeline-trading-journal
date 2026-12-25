@@ -270,3 +270,19 @@ describe("candidateKey", () => {
     );
   });
 });
+
+describe("a futures order that enters on a stop", () => {
+  const row = (side: string, type: string, limit: string, stop: string, tp: string, sl: string) =>
+    ["ESU6", side, type, "1", "", "", limit, stop, tp, sl, "", "Working", "2026-08-06 17:10:49"].join("\t");
+
+  it("is an entry, and is not taken for another order's stop", () => {
+    const r = parseImport([row("Sell", "Limit", "6,480.00", "", "6,450.00", ""), row("Buy", "Stop", "", "6,500.00", "6,550.00", "6,480.00")].join("\n"));
+    expect(r.candidates.map((c) => [c.direction, c.entryPrice, c.initialStop])).toEqual([["short", 6480, null], ["long", 6500, 6480]]);
+  });
+
+  it("a leg with no entry to protect is named, not dropped", () => {
+    const r = parseImport(row("Sell", "Stop Loss", "", "6,400.00", "", ""));
+    expect(r.candidates).toEqual([]);
+    expect(r.rejected).toHaveLength(1);
+  });
+});
