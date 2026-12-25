@@ -160,11 +160,17 @@ function dropRelay(key: string, why: string): void {
   r.pending.clear();
 }
 
+/** The address an upgrade asked for, or null when it is not one. */
+export function upgradeUrl(raw: string | undefined): URL | null {
+  return URL.canParse(raw ?? "/", "http://x") ? new URL(raw ?? "/", "http://x") : null;
+}
+
 /** The socket endpoint, on the app's own server: wss://<site>/api/relay/ws?token=… */
 export function attachRelay(httpServer: HttpServer): void {
   const wss = new WebSocketServer({ noServer: true });
   httpServer.on("upgrade", (req: IncomingMessage, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://x");
+    const url = upgradeUrl(req.url);
+    if (!url) return void socket.destroy();
     if (url.pathname !== "/api/relay/ws") {
       /*
        * Not the relay's. In development the page's own hot-reload socket

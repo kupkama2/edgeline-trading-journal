@@ -34,6 +34,7 @@ import type { CandleRead, Interval } from "./binance";
 import { hyperliquid as universe } from "./storage";
 import { hlSocket, type HlSub } from "./hl-socket";
 import { metered, registerCache } from "./meter";
+import { ReadDropped, Turn, type Lane } from "./read-turn";
 
 const BASE = (process.env.HYPERLIQUID_BASE || "https://api.hyperliquid.xyz").replace(/\/+$/, "");
 
@@ -103,16 +104,21 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  * together they went over — a screener run with the liquidation map behind
  * it left the portfolio reading HTTP 429 for every wallet.
  *
- * Two lanes. "background" (the screener, the liquidation map, snapshots)
- * may fill only part of the minute, so a page someone is looking at always
- * finds room; "now" may use all of it. After a 429 the background lane
- * stands back for a while, and a "now" request waits a beat and tries
- * again twice before it gives up.
+ * Five lanes, each allowed to fill only so much of the minute, so the more
+ * urgent always finds room. "now" may use all of it: accounts, positions,
+ * orders, rules, and whatever does not say otherwise. "chart" is the chart on
+ * screen. "beside" is what a page reads beside it: the market's other
+ * timeframes and its history. "ahead" is charts nobody has opened yet. These
+ * two move up a lane for each minute they wait, as far as "chart".
+ * "background" is the screener, the liquidation map and snapshots. After a
+ * 429 the background lane stands back for a while, and the others wait a beat
+ * and try again twice before they give up.
  */
-export type Lane = "now" | "background";
+export type { Lane };
 const LIMIT = Number(process.env.HL_WEIGHT_PER_MIN ?? "1100");
 // Half the minute at most: a chart someone has open never queues behind a scan.
 const BACKGROUND_SHARE = Number(process.env.HL_BACKGROUND_SHARE ?? "0.5");
+const SHARE: Record<Lane, number> = { now: 1, chart: 0.9, beside: 0.65, ahead: 0.45, background: BACKGROUND_SHARE };
 const BACKOFF_MS = Number(process.env.HL_BACKOFF_MS ?? "30000");
 const RETRY_WAITS = (process.env.HL_RETRY_WAITS ?? "2000,6000").split(",").map(Number);
 const LIGHT = new Set(["clearinghouseState", "spotClearinghouseState", "allMids", "l2Book", "orderStatus", "exchangeStatus"]);
@@ -135,12 +141,15 @@ const spent: { at: number; w: number }[] = [];
 let standBackUntil = 0;
 const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function take(w: number, lane: Lane): Promise<void> {
-  const cap = lane === "background" ? Math.floor(LIMIT * BACKGROUND_SHARE) : LIMIT;
+async function take(w: number, turn: Turn): Promise<void> {
+  const since = Date.now();
   for (;;) {
+    if (turn.dropped) throw new ReadDropped("Nobody is waiting for this read any more.");
+    // Read anew each time round: the turn may have been moved up while it waited.
     const now = Date.now();
-    if (lane === "background" && now < standBackUntil) {
-      await nap(standBackUntil - now);
+    const cap = Math.floor(LIMIT * SHARE[turn.laneAfter(now - since)]);
+    if (turn.lane === "background" && now < standBackUntil) {
+      await turn.wait(standBackUntil - now);
       continue;
     }
     while (spent.length && now - spent[0].at >= 60_000) spent.shift();
@@ -157,7 +166,7 @@ async function take(w: number, lane: Lane): Promise<void> {
       freed -= x.w;
       if (freed <= 0) break;
     }
-    await nap(Math.max(50, until + 60_000 - now + 10));
+    await turn.wait(Math.max(50, until + 60_000 - now + 10));
   }
 }
 
@@ -171,17 +180,18 @@ export class HlHttpError extends Error {
   }
 }
 
-async function info(body: Record<string, unknown>, timeoutMs = 12_000, lane: Lane = "now", meter = "hl"): Promise<unknown> {
+async function info(body: Record<string, unknown>, timeoutMs = 12_000, lane: Lane | Turn = "now", meter = "hl"): Promise<unknown> {
+  const turn = lane instanceof Turn ? lane : new Turn(lane);
   const w = weightOf(body);
   for (let attempt = 0; ; attempt++) {
-    await take(w, lane);
+    await take(w, turn);
     try {
       return await infoOnce(body, timeoutMs, meter);
     } catch (err) {
       if (!(err instanceof HlHttpError && err.status === 429)) throw err;
       standBackUntil = Math.max(standBackUntil, Date.now() + BACKOFF_MS);
       // The background callers have their own retry; someone waiting on a page gets two more tries.
-      if (lane === "background" || attempt >= RETRY_WAITS.length) throw err;
+      if (turn.lane === "background" || attempt >= RETRY_WAITS.length) throw err;
       await nap(RETRY_WAITS[attempt]);
     }
   }
@@ -539,6 +549,7 @@ export async function readHlCandles(
   startMs: number,
   endMs: number,
   maxBars = SNAPSHOT_CAP,
+  lane: Lane | Turn = "now",
 ): Promise<CandleRead> {
   const out: Candle[] = [];
   let cursor = startMs;
@@ -547,7 +558,7 @@ export async function readHlCandles(
       await info({
         type: "candleSnapshot",
         req: { coin, interval, startTime: Math.floor(cursor), endTime: Math.floor(endMs) },
-      }),
+      }, 12_000, lane),
     );
     if (page.length === 0) break;
     for (const k of page) if (k.t > cursor - 1 && k.t <= endMs) out.push(k);

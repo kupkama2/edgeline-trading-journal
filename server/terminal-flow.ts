@@ -59,9 +59,12 @@ function coinFor(venue: "binance" | "hyperliquid", symbol: string): string[] {
   return base.startsWith("1000") ? [`k${base.slice(4)}`, base.slice(4), base] : [base];
 }
 
+/** Past this a run's map is of another moment, as in shared/liq-heatmap.ts: nothing is drawn. */
+const LIQ_FRESH_MS = 3 * HOUR;
 async function liqLevelsFor(coins: string[]): Promise<{ levels: LiqLevel[]; at: string | null }> {
   const run = await latestScreenerRun().catch(() => null);
-  const row = run?.rows.find((r) => coins.includes(r.coin));
+  if (!run || Date.now() - Date.parse(run.at) > LIQ_FRESH_MS) return { levels: [], at: null };
+  const row = run.rows.find((r) => coins.includes(r.coin));
   const liq = row?.liq;
   if (!liq?.bands?.length) return { levels: [], at: null };
   return {
