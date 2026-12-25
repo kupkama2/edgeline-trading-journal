@@ -16,7 +16,7 @@ export default defineConfig({
     // never interleave inside the same one and blame each other for the result.
     maxWorkers: os.availableParallelism(),
     globalSetup: ["tests/setup/databases.ts"],
-    setupFiles: ["tests/setup/use-worker-database.ts"],
+    setupFiles: ["tests/setup/before-each-file.ts"],
     // The fakes stand in for the venue: no need to pace requests to them like the real one.
     env: { HL_WEIGHT_PER_MIN: "1000000", HL_RETRY_WAITS: "10,10", HL_BACKOFF_MS: "50" },
   },
