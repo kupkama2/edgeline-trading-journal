@@ -1049,6 +1049,23 @@ function saidOf(err: unknown): string {
   return String((err as any)?.message ?? err).slice(0, 240);
 }
 
+/** The API takes requests up to 32 MB; the pictures are what could get a long conversation there. */
+const MAX_REQUEST_BYTES = 32_000_000;
+
+/**
+ * The messages with a cache marker where the request before this one ended (the last user message but the
+ * newest). The marker on the whole request looks back only 20 blocks, and a cited answer can have more.
+ * On a copy: what is stored carries no markers.
+ */
+function withMarker(messages: Beta.BetaMessageParam[]): Beta.BetaMessageParam[] {
+  const at = messages.slice(0, -1).map((m) => m.role).lastIndexOf("user");
+  return messages.map((m, i) => {
+    if (i !== at || !Array.isArray(m.content) || !m.content.length) return m;
+    const last = { ...m.content[m.content.length - 1], cache_control: { type: "ephemeral" } } as Beta.BetaContentBlockParam;
+    return { ...m, content: [...m.content.slice(0, -1), last] };
+  });
+}
+
 /**
  * One turn of a conversation. Emits events as the model thinks, calls tools
  * and writes; resolves once the turn is stored. A refusal to start (no key,
@@ -1090,13 +1107,12 @@ export async function runChat(opts: {
   const sent: Beta.BetaContentBlockParam[] = pasted.length ? [{ type: "text", text: pasted.length === 1 ? "The picture I sent:" : `The ${pasted.length} pictures I sent:` }, ...pasted] : [];
   const question: Beta.BetaMessageParam = { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, ...picture, ...sent, { type: "text", text }] };
   messages.push(question);
-  // Stored without the pictures: they are seen in this turn, and the conversation stays small.
-  const said = [picture.length ? "[A picture of the chart was attached.]" : "", pasted.length ? `[${pasted.length === 1 ? "A picture was" : `${pasted.length} pictures were`} sent with this message.]` : ""].filter(Boolean).join(" ");
-  const kept: Beta.BetaMessageParam = said ? { role: "user", content: [{ type: "text", text: nowLine() }, ...seen, { type: "text", text: said }, { type: "text", text }] } : question;
-  const fresh: Beta.BetaMessageParam[] = [kept];
+  // Stored exactly as sent, pictures included: a changed question would miss the cache from there on, and some models refuse an edited history.
+  const fresh: Beta.BetaMessageParam[] = [question];
   // What the trader wrote about themselves, after the fixed prompt: it changes only when they edit it.
   const notes = (await chatStore.notes(userId)).trim();
   const system: Beta.BetaTextBlockParam[] = [{ type: "text", text: CHAT_SYSTEM }, ...(notes ? [{ type: "text" as const, text: `What the trader has told you about themselves and how they trade. Treat it as their standing instructions:\n\n${notes}` }] : [])];
+  system[system.length - 1].cache_control = { type: "ephemeral" };
   const tools = toolsFor(opts.model);
   const usage = { input: 0, output: 0, cached: 0 };
   let served = opts.model;
@@ -1114,7 +1130,7 @@ export async function runChat(opts: {
         thinking: { type: "adaptive", display: "summarized" },
         output_config: { effort: opts.effort },
         tools,
-        messages,
+        messages: withMarker(messages),
         // The prompt, the tools and the conversation so far are the same bytes next turn: cached up to the last message.
         cache_control: { type: "ephemeral" },
         ...(fallback ? { betas: [FALLBACK_BETA], fallbacks: "default" as const } : {}),
@@ -1135,6 +1151,11 @@ export async function runChat(opts: {
         });
         return stream.finalMessage();
       };
+      // Never cut down to fit: an edited history is what the cache and the models do not accept.
+      if (Buffer.byteLength(JSON.stringify(params(withFallback))) > MAX_REQUEST_BYTES) {
+        emit({ t: "error", message: "This conversation is too large to send. Start a new conversation." });
+        return;
+      }
       let message: Beta.BetaMessage;
       try {
         message = await ask(withFallback);
