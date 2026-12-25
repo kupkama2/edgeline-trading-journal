@@ -104,8 +104,8 @@ export interface PortfolioRead {
   /** What could not be read, per address or chain, in words. */
   /** Keys of the positions and vaults the owner hid; they are left out of the totals. */
   hidden: string[];
-  /** A source that could not be read; `stale` when an earlier answer stands in for it. */
-  errors: { address: string; where: string; message: string; stale?: boolean }[];
+  /** A source that could not be read; `stale` when an earlier answer stands in for it, `partial` when only some of its holdings could be read. */
+  errors: { address: string; where: string; message: string; stale?: boolean; partial?: boolean }[];
 }
 
 export interface PortfolioTotals {

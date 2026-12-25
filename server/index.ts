@@ -96,6 +96,8 @@ app.use((req, res, next) => {
 
   // The terms and the privacy page: public, and ahead of the session (server/legal.ts).
   (await import("./legal")).registerLegalPages(app);
+  // The shared chart: public too, and no session (server/chart-page.ts).
+  if (process.env.NODE_ENV === "production") (await import("./chart-page")).registerChartPage(app);
 
   // Must precede registerRoutes — the /api guard only protects routes
   // registered after it.
@@ -121,6 +123,8 @@ app.use((req, res, next) => {
   startTerminalWatch(20_000, Number(process.env.TERMINAL_FIRST_PASS_MS ?? "6000"));
   // Price alerts against Hyperliquid's mids, told on Telegram (server/telegram.ts). Idle while none wait.
   (await import("./telegram")).startAlertWatch();
+  // The pilot on a Propr account: does nothing until it is switched on.
+  (await import("./propr-live")).startProprLive();
   // Terminal rules beside them (server/terminal-rules.ts): conditional cancels, Fibs that follow, Fib alerts, pegged orders;
   // the setup watchlist (server/setup-watch.ts) on the same clock.
   (await import("./terminal-rules")).startRuleWatch();

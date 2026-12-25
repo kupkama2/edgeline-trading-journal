@@ -16,17 +16,21 @@
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
+import { registerProprRoutes } from "./propr";
+import { registerProprLiveRoutes } from "./propr-live";
 import express, { type Express, type Request, type Response } from "express";
 import { bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
-import { callSheetGen, callSheetStore } from "./storage";
+import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from "./storage";
 import { notifyAll } from "./events";
-import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
+import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
+import { cutDoc, type CandleDelta } from "@shared/candle-delta";
 import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
+import { coachPine, isCoachId } from "./coach-pine";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
 export const parse = (raw: string): Record<string, unknown> => {
@@ -48,9 +52,28 @@ async function sendPine(res: Response): Promise<void> {
   }
 }
 
+/** `?only=<coach id>`: that coach's levels alone, as a small script of their own. `check=1` and `raw=1` as for the full one. */
+async function sendCoachPine(req: Request, res: Response): Promise<void> {
+  res.setHeader("Cache-Control", "private, no-store");
+  try {
+    const coach = req.query.only;
+    const b = isCoachId(coach) ? coachPine(coach, (await callSheetStore.list("calls")).map((d) => parse(d.body))) : null;
+    if (!b) return void res.status(404).json({ message: "No such coach, or no call of theirs with levels in the last 10 days." });
+    const { code, ...rest } = b;
+    if (req.query.check) return void res.json(rest);
+    if (!req.query.raw) return void res.json(b);
+    res.setHeader("X-Levels-Hash", b.hash);
+    res.type("text/plain").send(code);
+  } catch (err) {
+    fail(res, err);
+  }
+}
+
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
 export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString()): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
   const out: { collection: string; id: string; op: string; version: number | null }[] = [];
+  // The record of real orders is the sender's alone (server/propr-live.ts): neither a task nor the page writes it.
+  if (writes.some((w) => w.collection === "meta" && w.id === "proprLive")) throw Object.assign(new Error("meta/proprLive cannot be written"), { status: 403 });
   for (const w of writes) {
     if (w.op === "delete") {
       await callSheetStore.remove(w.collection, w.id);
@@ -148,6 +171,7 @@ export function registerCallSheetPush(app: Express): void {
 
   /** The built "Levels" indicator, for the hourly task: the same file the page's button copies. */
   app.get("/api/call-sheet/indicator", tokenOnly, async (req: Request, res: Response) => {
+    if (req.query.only != null) return sendCoachPine(req, res);
     // `?check=1`: only what the hourly push compares, without the 60 KB of code.
     if (req.query.check) {
       res.setHeader("Cache-Control", "private, no-store");
@@ -206,7 +230,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive"];
 let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
 let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
 let sheetBuildingGen = 0;
@@ -265,26 +289,72 @@ async function sendBuilt(req: Request, res: Response, name: string, tag: string,
 }
 
 let candlesBuilt: { gen: number; json: string } | null = null;
-/** Every symbol's quarter-hour candles as one JSON object, rebuilt only when the candles changed. */
-async function candlesJson(): Promise<{ gen: number; json: string }> {
+let candlesBuilding: { gen: number; made: Promise<{ gen: number; json: string }> } | null = null;
+/** Every symbol's quarter-hour candles as one JSON object, rebuilt only when the candles changed. Pages asking at once share one build. */
+function candlesJson(): Promise<{ gen: number; json: string }> {
   const gen = callSheetGen.candles;
-  if (candlesBuilt?.gen === gen) return candlesBuilt;
-  const out: Record<string, unknown> = {};
-  // Only the names are listed; each document comes from what the store keeps (the price run has just written it).
-  for (const { id } of await callSheetStore.ids("candles")) {
-    if (id.includes("@")) continue;
-    const d = await callSheetStore.get("candles", id);
-    if (d) out[id] = parse(d.body);
-  }
-  const built = { gen, json: JSON.stringify(out) };
-  if (callSheetGen.candles === gen) candlesBuilt = built;
-  return built;
+  if (candlesBuilt?.gen === gen) return Promise.resolve(candlesBuilt);
+  if (candlesBuilding?.gen === gen) return candlesBuilding.made;
+  const made = (async () => {
+    const out: Record<string, unknown> = {};
+    // Only the names are listed; the documents come from what the store keeps (the price run has just written them).
+    const ids = (await callSheetStore.ids("candles")).map((d) => d.id).filter((id) => !id.includes("@"));
+    const bodies = await callSheetStore.candleBodies(ids);
+    for (const id of ids) {
+      const body = bodies.get(id);
+      if (body != null) out[id] = parse(body);
+    }
+    const built = { gen, json: JSON.stringify(out) };
+    if (callSheetGen.candles === gen) candlesBuilt = built;
+    return built;
+  })().finally(() => {
+    if (candlesBuilding?.made === made) candlesBuilding = null;
+  });
+  candlesBuilding = { gen, made };
+  return made;
+}
+
+/** Past this many bars (a fifth of the whole) the full answer, compressed once for every page, is the better one. */
+const DELTA_BARS = 30_000;
+let deltaBuilt: { key: string; json: Promise<string | null> } | null = null;
+/**
+ * What changed in the candles after the number a page holds; null when it is not known or too much. One is kept: the
+ * open pages all hold the same number. A write that lands meanwhile may be in it already, and is sent again next time.
+ */
+function candlesDelta(since: number, gen: number): Promise<string | null> {
+  const key = `${since}-${gen}`;
+  if (deltaBuilt?.key === key) return deltaBuilt.json;
+  const build = async (): Promise<string | null> => {
+    const ids = candlesChangedAfter(since);
+    if (!ids) return null;
+    const out: CandleDelta = { gen, changed: {}, removed: [] };
+    let bars = 0;
+    for (const id of ids) {
+      const d = await callSheetStore.get("candles", id);
+      if (!d) {
+        out.removed.push(id);
+        continue;
+      }
+      // Asked after the read, so it covers whatever was read.
+      const cut = cutDoc(parse(d.body) as unknown as CandleDoc, candleFrom(id, since) ?? 0);
+      bars += cut.doc.t?.length ?? 0;
+      if (bars > DELTA_BARS) return null;
+      out.changed[id] = cut;
+    }
+    return JSON.stringify(out).slice(1, -1);
+  };
+  const made = { key, json: build() };
+  deltaBuilt = made;
+  made.json.catch(() => deltaBuilt === made && (deltaBuilt = null));
+  return made.json;
 }
 
 /** The page's door: the owner's, behind the wall. */
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
   registerPilotRoutes(app);
+  registerProprRoutes(app);
+  registerProprLiveRoutes(app);
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
   app.get("/api/call-sheet", async (req: Request, res: Response) => {
@@ -331,7 +401,7 @@ export function registerCallSheetRoutes(app: Express): void {
     res.json(symbols.length ? await livePrices(symbols).catch(() => ({ at: Date.now(), last: {} })) : { at: Date.now(), last: {} });
   });
 
-  /** The quarter-hour candles of every symbol; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
+  /** The quarter-hour candles of every symbol, or with `?since=` what changed in them after that number; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
   app.get("/api/call-sheet/candles", async (req: Request, res: Response) => {
     const symbol = req.query.symbol == null ? null : String(req.query.symbol).toUpperCase();
     const tf = String(req.query.tf ?? "15m");
@@ -342,6 +412,12 @@ export function registerCallSheetRoutes(app: Express): void {
     }
     const tagOf = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
     res.setHeader("Cache-Control", "private, no-cache");
+    const since = /^\d{1,15}$/.test(String(req.query.since ?? "")) ? Number(req.query.since) : null;
+    if (since != null) {
+      const gen = callSheetGen.candles;
+      const delta = await candlesDelta(since, gen);
+      if (delta) return void (await sendBuilt(req, res, "candles-delta", `W/"cd-${since}-${gen}-${lastPriceRun?.at ?? 0}"`, `{${delta},"prices":${JSON.stringify(lastPriceRun)}}`));
+    }
     if (req.headers["if-none-match"] === tagOf(callSheetGen.candles)) return res.status(304).end();
     const built = await candlesJson();
     await sendBuilt(req, res, "candles", tagOf(built.gen), `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`);

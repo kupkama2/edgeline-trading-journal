@@ -10,6 +10,16 @@ import { nestList, parseInline, parseMarkdown } from "../shared/markdown";
  * and what was stored.
  */
 
+describe("a range of trades asked for by day", () => {
+  it("counts the whole of its last day", async () => {
+    const { inRange } = await import("../server/chat");
+    const t = { entryTime: "2026-03-09T10:00:00.000Z", exitTime: "2026-03-10T14:00:00.000Z" } as any;
+    expect(inRange(t, "2026-03-10", "2026-03-10")).toBe(true);
+    expect(inRange(t, undefined, "2026-03-09")).toBe(false);
+    expect(inRange(t, undefined, "2026-03-10T13:00:00.000Z")).toBe(false);
+  });
+});
+
 describe("the Markdown an answer is written in", () => {
   it("reads paragraphs, headings, lists and a table into a tree", () => {
     const blocks = parseMarkdown(["## Strongest", "", "SOL leads on **alpha**, not beta.", "still the same paragraph", "", "- one", "- two", "  - nested", "", "1. first", "2. second", "", "| Coin | RS |", "|---|---:|", "| SOL | +3% |", "| TAO | -1% |", "", "---", "", "> careful"].join("\n"));
@@ -47,6 +57,9 @@ let fake: Server;
 let app: Server;
 let base = "";
 const asked: any[] = [];
+let ownerId = 0;
+/** A request's part without its cache markers, which move from one request to the next. */
+const bare = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "cache_control" ? undefined : v)));
 let modelsAsked = 0;
 /** What the fake Claude does on its next call. */
 let script: ("tool" | "answer" | "refuse" | "two-tools")[] = [];
@@ -124,6 +137,7 @@ beforeAll(async () => {
   await initSchema();
   const stamp = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
   const account = await accounts.create({ googleSub: `chat-${stamp}`, email: `chat-${stamp}@x.test` });
+  ownerId = account.id;
   const store = storageFor(account.id);
   // Two closed trades with a stop: +2R on SOL, −1R on ETH.
   const at = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
@@ -269,12 +283,12 @@ describe.skipIf(!DB)("the owner's chat", () => {
     expect(sent.fallbacks).toBeUndefined();
     expect(sent.tools[sent.tools.length - 1].type).toBe("web_search_20250305");
     expect(sent.system).toHaveLength(2);
-    expect(sent.system[0]).toEqual(asked[0].system[0]);
+    expect(sent.system[0]).toEqual(bare(asked[0].system[0]));
     expect(sent.system[1].text).toMatch(/never hold through CPI\.$/);
     expect(sent.output_config).toEqual({ effort: "medium" });
     // The whole first turn, byte for byte as it was sent and answered, then the new question.
     expect(sent.messages).toHaveLength(5);
-    expect(sent.messages.slice(0, 3)).toEqual(asked[1].messages);
+    expect(bare(sent.messages.slice(0, 3))).toEqual(bare(asked[1].messages));
     expect(sent.messages[3]).toEqual({ role: "assistant", content: [{ type: "text", text: "You are up **+1R** over two trades." }] });
     expect(sent.messages[4].content[1].text).toBe("And the losers?");
     const thread = await (await fetch(`${base}/api/chat/threads/${threadId}`)).json();
@@ -308,6 +322,58 @@ describe.skipIf(!DB)("the owner's chat", () => {
     const declined = await chat({ model: "claude-opus-5-5", message: "Something it will not answer." });
     expect(declined.events).toEqual([{ t: "error", message: "The model declined to answer that. Rephrase it, or try another model." }]);
     expect((await (await fetch(`${base}/api/chat`)).json()).threads).toHaveLength(all.length);
+  });
+
+  it("sends the pictures of an earlier turn again as they were, marks the cache on the request only, and keeps them from the page", async () => {
+    const { chatStore } = await import("../server/storage");
+    const pic = (c: string) => ({ media: "image/jpeg", data: c.repeat(400) });
+    const marker = { type: "ephemeral" };
+    /** Where a request carries markers: "system.0", "messages.2.0" (message, block). */
+    const marks = (q: any) => [...q.system.flatMap((b: any, i: number) => (b.cache_control ? [`system.${i}`] : [])), ...q.messages.flatMap((m: any, i: number) => m.content.flatMap((b: any, j: number) => (b.cache_control ? [`messages.${i}.${j}`] : [])))];
+    const cases = [
+      { screen: { text: "SOL 4h", image: pic("A") }, kinds: ["text", "text", "image", "text"] },
+      { images: [pic("B"), pic("C")], kinds: ["text", "text", "image", "image", "text"] },
+    ];
+    for (const { kinds, ...withPics } of cases) {
+      const before = asked.length;
+      script = ["tool", "answer", "answer"];
+      const { events } = await chat({ model: "claude-opus-5-5", message: "What do you see?", ...withPics });
+      const threadId = events.find((e) => e.t === "thread").id;
+      await chat({ threadId, model: "claude-opus-5-5", message: "And now?" });
+      const [one, two, next] = asked.slice(before);
+      expect(one.messages[0].content.map((b: any) => b.type)).toEqual(kinds);
+      expect(one.messages[0].content[kinds.length - 1].text).toBe("What do you see?");
+      // The follow-up starts with exactly what the first turn sent.
+      expect(next.messages).toHaveLength(5);
+      expect(JSON.stringify(bare(next.messages.slice(0, 3)))).toBe(JSON.stringify(bare(two.messages)));
+      // The prompt's end, and where the request before ended; the top-level marker covers the newest block.
+      const lastSystem = `system.${one.system.length - 1}`;
+      expect(marks(one)).toEqual([lastSystem]);
+      expect(marks(two)).toEqual([lastSystem, `messages.0.${kinds.length - 1}`]);
+      expect(marks(next)).toEqual([lastSystem, "messages.2.0"]);
+      expect(next.cache_control).toEqual(marker);
+      const rows = await chatStore.messages(threadId);
+      expect(rows.some((r) => r.content.includes("cache_control"))).toBe(false);
+      // The page gets the words typed, and no picture.
+      const raw = await (await fetch(`${base}/api/chat/threads/${threadId}`)).text();
+      expect(raw).not.toMatch(/base64|A{50}|B{50}|C{50}/);
+      expect(JSON.parse(raw).messages.map((m: any) => m.text)).toEqual(["What do you see?", "You are up **+1R** over two trades.", "And now?", "You are up **+1R** over two trades."]);
+    }
+  });
+
+  it("refuses a conversation too large for one request before sending it, and leaves it as it was", async () => {
+    const { chatStore } = await import("../server/storage");
+    const threadId = await chatStore.createThread(ownerId, "Many pictures", "claude-opus-5-5");
+    const image = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "A".repeat(2_800_000) } };
+    await chatStore.append(threadId, "claude-opus-5-5", [
+      { role: "user", content: JSON.stringify([...Array(12).fill(image), { type: "text", text: "Look" }]) },
+      { role: "assistant", content: JSON.stringify([{ type: "text", text: "Seen." }]) },
+    ]);
+    const before = asked.length;
+    const { events } = await chat({ threadId, model: "claude-opus-5-5", message: "And now?" });
+    expect(events).toEqual([{ t: "error", message: "This conversation is too large to send. Start a new conversation." }]);
+    expect(asked).toHaveLength(before);
+    expect(await chatStore.messages(threadId)).toHaveLength(2);
   });
 
   it("deletes a conversation, and only its owner's", async () => {

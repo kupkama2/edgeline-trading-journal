@@ -6,7 +6,13 @@ export const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 /** A path on the API, on whichever origin it is served from. */
 export const apiUrl = (path: string) => `${API_BASE}${path}`;
 
-export async function throwIfResNotOk(res: Response) {
+/* The shared chart page has no server behind it: it puts its own answers here (lib/public-market.ts), before anything is asked. */
+let send: (url: string, init?: RequestInit) => Promise<Response> = (url, init) => fetch(url, init);
+export function setTransport(to: typeof send): void {
+  send = to;
+}
+
+async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     // A session that expired mid-visit: the sign-in gate is told, rather than
     // every request failing with "401" while the page carries on as if fine.
@@ -24,10 +30,12 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  more: { signal?: AbortSignal; headers?: Record<string, string> } = {},
 ): Promise<Response> {
-  const res = await fetch(`${API_BASE}${url}`, {
+  const res = await send(`${API_BASE}${url}`, {
     method,
-    headers: data ? { "Content-Type": "application/json" } : {},
+    signal: more.signal,
+    headers: { ...(data ? { "Content-Type": "application/json" } : {}), ...more.headers },
     body: data ? JSON.stringify(data) : undefined,
     // Carries the session cookie when API_BASE points at a different origin.
     credentials: "include",
@@ -43,7 +51,7 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(`${API_BASE}${queryKey.join("/")}`, {
+    const res = await send(`${API_BASE}${queryKey.join("/")}`, {
       credentials: "include",
     });
 

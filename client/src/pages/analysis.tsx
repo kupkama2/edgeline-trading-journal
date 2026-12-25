@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Download, EyeOff, Flame, Snowflake, TrendingDown } from "lucide-react";
-import { useMistakeTags, useTrades } from "@/lib/data";
+import { useMistakeTags } from "@/lib/data";
 import { useStyleScopedTrades } from "@/lib/style-filter";
 import { StyleSwitcher } from "@/components/style-switcher";
 import { ImportCsvDialog } from "@/components/import-csv";
@@ -382,7 +382,6 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       {/* --------------------------- R distribution -------------------------- */}
       {dist && (
         <Card
-          id="jump-distribution"
           className="scroll-mt-20 border-card-border bg-card p-4 transition-shadow"
         >
           <div className="mb-3">

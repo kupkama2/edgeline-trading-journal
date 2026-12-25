@@ -1,27 +1,18 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useLocation, useRoute } from "wouter";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
 import {
   CalendarRange,
   Check,
   ChevronLeft,
   ChevronRight,
-  Loader2,
-  EyeOff,
-  Skull,
-  Star,
-  Zap,
 } from "lucide-react";
-import { useTradeImages, useTrades, useUpdateTrade } from "@/lib/data";
-import { computeMetrics, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
+import { useTrades } from "@/lib/data";
 import { dayKey, isReviewed, reviewProgress, weekBefore, weekKey, weekStart } from "@shared/review";
 import { ReviewRow } from "@/components/review-row";
 import { VenueCheck } from "@/components/venue-check";
-import type { TradeWithTags } from "@shared/schema";
 
 /**
  * The week, one trade at a time.

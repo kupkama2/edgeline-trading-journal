@@ -143,4 +143,3 @@ const alertsChanged = () => void queryClient.invalidateQueries({ queryKey: ALERT
 export const useAddAlert = () =>
   useMutation({ mutationFn: async (v: { coin: string; price: number; last: number; text: string }) => (await apiRequest("POST", "/api/terminal/alerts", v)).json(), onSuccess: alertsChanged });
 export const useRemoveAlert = () => useMutation({ mutationFn: async (id: number) => (await apiRequest("DELETE", `/api/terminal/alerts/${id}`)).json(), onSuccess: alertsChanged });
-export const useTestTelegram = () => useMutation({ mutationFn: async () => (await apiRequest("POST", "/api/terminal/alerts/test")).json() });

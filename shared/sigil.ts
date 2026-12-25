@@ -177,12 +177,15 @@ export function parseCrypkitCsv(text: string, filename: string): SigilSnapshot {
   return { asOf: capturedAt.slice(0, 10), capturedAt, portfolioValueUsd: round2(value), positionCount: positions.length, dustTotalUsd, positions, source: "csv-export" };
 }
 
-/** Positions by symbol; two rows that share one are told apart by name as well. */
-function keyed(ps: SigilPosition[]): Map<string, SigilPosition> {
-  const count = new Map<string, number>();
-  for (const p of ps) count.set(p.symbol, (count.get(p.symbol) ?? 0) + 1);
+/** The symbols two rows share in one snapshot. */
+function shared(ps: SigilPosition[]): string[] {
+  const seen = new Set<string>();
+  return ps.filter((p) => seen.has(p.symbol) || !seen.add(p.symbol)).map((p) => p.symbol);
+}
+/** Positions by symbol; a symbol two rows share, in either snapshot, is told apart by name as well. */
+function keyed(ps: SigilPosition[], doubled: Set<string>): Map<string, SigilPosition> {
   const out = new Map<string, SigilPosition>();
-  for (const p of ps) out.set(count.get(p.symbol)! > 1 ? `${p.name}|${p.symbol}` : p.symbol, p);
+  for (const p of ps) out.set(doubled.has(p.symbol) ? `${p.name}|${p.symbol}` : p.symbol, p);
   return out;
 }
 
@@ -198,8 +201,9 @@ export function diffSnapshots(prev: SigilSnapshot | null, next: SigilSnapshot, d
   const base = { date: day, portfolioValueUsd: next.portfolioValueUsd, positionCount: next.positionCount, source: next.source };
   if (!prev) return { ...base, status: "baseline", added: [], removed: [], resized: [], dust: [], against: null };
 
-  const P = keyed(prev.positions);
-  const T = keyed(next.positions);
+  const doubled = new Set([...shared(prev.positions), ...shared(next.positions)]);
+  const P = keyed(prev.positions, doubled);
+  const T = keyed(next.positions, doubled);
   const added: SigilMove[] = [];
   const removed: SigilMove[] = [];
   const resized: SigilResize[] = [];
@@ -403,8 +407,3 @@ export function sigilReport(change: SigilChange, opts: { previousValueUsd?: numb
 export const isUnverified = (a: SigilAsset | undefined) => !!a?.tldr && a.tldr.includes(UNVERIFIED);
 /** Whether an asset still needs describing: no entry, or no segment or ecosystem. */
 export const needsEnriching = (a: SigilAsset | undefined) => !a || !a.segment?.trim() || !a.eco?.trim();
-
-/** Add or replace a day's point in the value history, oldest first, keeping the newest 120. */
-export function withHistoryPoint<T extends { date: string }>(points: T[], point: T, keep = HISTORY_KEEP): T[] {
-  return [...points.filter((p) => p.date !== point.date), point].sort((a, b) => a.date.localeCompare(b.date)).slice(-keep);
-}

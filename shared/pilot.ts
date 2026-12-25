@@ -5,26 +5,56 @@
  * - Size is a fixed risk a trade: the full risk when the coach gave the entry and the stop himself (tier 1), half
  *   of it when any of entry, stop or target was worked out from his words or his chart (tier 2). The two tiers
  *   are counted apart.
- * - A trade waits as a limit at the coach's entry and fills when price trades there. When the coach says he is in
- *   and price never came back to the entry, it is bought at the market on the next bar, with the size cut to the
- *   same risk against the stop.
- * - Once in, it follows him: the stop where he has it (each move from the time he posted it), profit taken where
- *   he took it, closed when he closes. Price reaching the stop or the target closes it without waiting for a post.
+ * - A trade waits at the coach's entry. Price on the far side of it when the pilot meets it (a long above the
+ *   market, or "above 48k" not yet reached) is a breakout: it waits for price to get there, it is not bought early.
+ *   Until it fills it follows the coach's numbers when he changes them, and it is dropped when his own expiry passes.
+ * - When the coach says he is in and the pilot is not, it is bought at the market on the next bar, with the size
+ *   cut to the same risk against the stop.
+ * - Once in, it follows him: the stop where he has it (each move from the time he posted it), profit taken and
+ *   closed at the first price after his post, which is what a follower gets. Price reaching the stop or the target
+ *   closes it without waiting for a post.
  * - Where one bar reaches both the stop and the target, the stop is taken: the bar does not say which came first.
- * - No fees and no slippage are charged. It is a record of the calls, not of an execution.
+ * - Only bars that are over are read (the server's part): a bar is read once, so it must hold its whole range.
+ * - Costs are charged as the venue charges them: maker for a resting order, taker and slippage for the rest, and
+ *   the funding settled while it was held. The result is after all of it.
  *
  * Everything here is pure: the server reads the trades and the bars, and saves what this returns.
  */
 import { initialStop, isInferred, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
-import type { CoachTrade } from "./call-sheet-view";
+import { marketOf, type Market } from "./call-sheet-live";
+import type { CallDoc, CallItem, CallLevel, CoachTrade } from "./call-sheet-view";
 
 export const PILOT_START = 10_000;
 export const PILOT_RISK = 100;
 export const PILOT_RISK_INFERRED = 50;
 /** A limit nobody filled is dropped after this long. */
 export const PILOT_WAIT_MS = 7 * 86_400_000;
-/** Finished trades kept in the log. */
-const KEEP_DONE = 600;
+/** Trades that never filled kept in the log. One that was in the market is never dropped: the account is their sum. */
+const KEEP_UNFILLED = 300;
+/** Longest wait for the bars of a market that is shut (a long weekend) before a trade the coach closed is closed on what there is. */
+const SHUT_S = 4 * 86_400;
+/** A position is worth at most this many times the account, however near its stop is. */
+export const PILOT_MAX_LEVERAGE = 20;
+/** The rules a record was made by. A record from older rules is made again (server/pilot.ts). */
+export const PILOT_VERSION = 2;
+
+/**
+ * What a trade costs, in basis points of what changes hands. Hyperliquid's base rates, where these would be traded:
+ * coins 0.045% taker and 0.015% maker; its index and stock perps a tenth of twice that (growth mode); metals, oil
+ * and currencies twice the coins' rate. The slippage is an estimate, for orders that take the price they get.
+ */
+export const PILOT_COST: Record<Market, { taker: number; maker: number; slip: number }> = {
+  crypto: { taker: 4.5, maker: 1.5, slip: 3 },
+  index: { taker: 0.9, maker: 0.3, slip: 0.5 },
+  stock: { taker: 0.9, maker: 0.3, slip: 3 },
+  commodity: { taker: 9, maker: 3, slip: 1 },
+  fx: { taker: 9, maker: 3, slip: 1 },
+};
+const DEEP = new Set(["BTC", "ETH"]);
+const slipOf = (market: Market, instrument: string): number => (DEEP.has(instrument) ? 1 : PILOT_COST[market].slip);
+/** The two books the record is kept in. */
+export type PilotBook = "crypto" | "tradfi";
+export const bookOf = (p: Pick<PilotPos, "instrument" | "market">): PilotBook => ((p.market ?? marketOf(p.instrument)) === "crypto" ? "crypto" : "tradfi");
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 const DONE = ["win", "loss", "be", "closed"];
@@ -42,11 +72,17 @@ export interface PilotPos {
   id: string;
   source: string;
   instrument: string;
+  /** What kind of market it is: its costs, and the book it is counted in. */
+  market?: Market;
   side: "long" | "short";
   /** 1: the coach's own numbers. 2: something was inferred, half risk. */
   tier: 1 | 2;
   risk: number;
   entry: number;
+  /** The entry asked for, whatever it filled at. */
+  want?: number;
+  /** While waiting: resting for a pullback, waiting for a breakout, or for the coach's trigger before either. */
+  via?: "limit" | "stop" | "trigger";
   /** The stop the size was worked out against. */
   stop0: number;
   /** The stop in force now. */
@@ -62,13 +98,17 @@ export interface PilotPos {
   checkedTo: number;
   /** Share of the position still on, 1 to 0. */
   left: number;
-  /** Money made on what has been closed so far. */
+  /** Money made on what has been closed so far, on price alone. */
   realised: number;
+  /** What it cost so far: venue fees, estimated slippage, and funding (negative when it was paid to hold). */
+  fees?: number;
+  slip?: number;
+  funding?: number;
   /** The coach's profit-takes already applied, by their time. */
   took: string[];
   how?: "target" | "stop" | "coach" | "cancelled" | "expired" | "missed" | "time";
   exit?: number;
-  /** In R, once done. */
+  /** In R after costs, once done. */
   r?: number;
   /** Filled at the market because price never came back to the coach's entry. */
   chased?: boolean;
@@ -76,7 +116,10 @@ export interface PilotPos {
   strategy?: "confirm" | "limit";
 }
 export interface PilotDoc {
+  v?: number;
   start: number;
+  /** When each level now worked was first read (seconds), by its position's id: no price before that fills it. */
+  levels?: Record<string, number>;
   /** Seconds: trades the coach was already in before this are not taken. */
   from: number;
   positions: PilotPos[];
@@ -109,62 +152,109 @@ export function pilotPlan(t0: CoachTrade): PilotPlan | null {
 /** Whether the pilot takes a trade it has not seen: one still waiting and not stale, or one the coach entered after the pilot began. */
 export function pilotTakes(t: CoachTrade, from: number, nowMs: number): boolean {
   if (!pilotPlan(t)) return false;
-  const posted = postedAtSec(t);
+  const posted = saidAt(t);
   if (t.status === "planned") return posted == null || nowMs - posted * 1000 < PILOT_WAIT_MS;
   if (t.status === "open") return posted != null && posted >= from;
   return false;
 }
 
+/** When the coach's post went up: its minute, or the time the scan gave it when it kept no other. */
+const saidAt = (t: CoachTrade): number | null => postedAtSec(t) ?? (typeof t.at === "string" && Number.isFinite(Date.parse(t.at)) ? Math.floor(Date.parse(t.at) / 1000) : null);
 const dirOf = (p: PilotPos) => (p.side === "long" ? 1 : -1);
+const cents = (x: number) => Math.round(x * 100) / 100;
+/** What a position has made after its costs, on what is closed. */
+export const netOf = (p: PilotPos): number => p.realised - (p.fees ?? 0) - (p.slip ?? 0) - (p.funding ?? 0);
+
+/** Charge for `qty` changing hands at `px`: a resting order pays the maker's rate, any other the taker's and slippage. */
+export function charge(p: PilotPos, px: number, qty: number, resting: boolean): void {
+  const market = p.market ?? marketOf(p.instrument);
+  const worth = (px * qty) / 10_000;
+  p.fees = (p.fees ?? 0) + worth * (resting ? PILOT_COST[market].maker : PILOT_COST[market].taker);
+  if (!resting) p.slip = (p.slip ?? 0) + worth * slipOf(market, p.instrument);
+}
+/** Size a position filled at `px`: its risk against the stop, and no more than the account can carry. */
+export function sizeAt(p: PilotPos, px: number): void {
+  const per = Math.abs(px - p.stop0);
+  p.entry = px;
+  p.qty = Math.min(p.risk / per, (PILOT_START * PILOT_MAX_LEVERAGE) / px);
+  p.risk = p.qty * per;
+}
 /** Take `share` of the original position off at `px`. */
-function take(p: PilotPos, share: number, px: number): void {
+function take(p: PilotPos, share: number, px: number, resting: boolean): void {
   const s = Math.min(p.left, Math.max(0, share));
   if (!(s > 0)) return;
   p.realised += dirOf(p) * (px - p.entry) * p.qty * s;
+  charge(p, px, p.qty * s, resting);
   p.left = Math.max(0, p.left - s);
 }
-function finish(p: PilotPos, how: NonNullable<PilotPos["how"]>, px: number | null, at: number): void {
-  if (px != null) take(p, p.left, px);
+/** End a position: out of what is left at `px`, or never in when it is null. */
+export function finish(p: PilotPos, how: NonNullable<PilotPos["how"]>, px: number | null, at: number): void {
+  if (px != null) {
+    take(p, p.left, px, how === "target");
+    p.exit = px;
+  }
   p.left = 0;
   p.state = "done";
   p.how = how;
   p.closedAt = at;
-  if (px != null) p.exit = px;
-  p.r = p.risk > 0 ? Math.round((p.realised / p.risk) * 100) / 100 : 0;
-  p.realised = Math.round(p.realised * 100) / 100;
+  p.r = p.risk > 0 ? cents(netOf(p) / p.risk) : 0;
+  p.realised = cents(p.realised);
+  for (const k of ["fees", "slip", "funding"] as const) if (p[k] != null) p[k] = cents(p[k] as number);
+}
+
+const secOf = (v: unknown): number | null => {
+  const ms = typeof v === "string" ? Date.parse(v) : NaN;
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+};
+
+/** A trade as the pilot begins to follow it. Bars after `seen` (seconds) are its own to read. */
+export function newPosition(t0: CoachTrade, seen: number, checkedTo: number, src?: string): PilotPos | null {
+  const t = coachOnly(t0);
+  const plan = pilotPlan(t);
+  if (!plan) return null;
+  return {
+    id: t.id,
+    source: String(t.source ?? ""),
+    instrument: t.instrument,
+    market: marketOf(t.instrument, src),
+    side: plan.side,
+    tier: plan.tier,
+    risk: plan.risk,
+    entry: plan.entry,
+    want: plan.entry,
+    stop0: plan.stop,
+    stop: plan.stop,
+    target: plan.target,
+    qty: plan.risk / Math.abs(plan.entry - plan.stop),
+    state: "waiting",
+    seenAt: seen,
+    checkedTo,
+    left: 1,
+    realised: 0,
+    took: [],
+  };
+}
+
+/** A funding settlement: when (seconds) and the rate longs paid shorts. */
+export interface PilotFunding {
+  t: number;
+  rate: number;
 }
 
 /**
  * One trade's position moved on through the bars after the last one read. `pos` null: the pilot has not seen the
  * trade yet. Returns the position as it stands (null when there is nothing to take), never the object passed in.
+ * The bars must be over: each is read once. `src` is where they come from, which says what kind of market it is.
  */
-export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[], from: number, nowMs: number): PilotPos | null {
+export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[], from: number, nowMs: number, src?: string, funding: PilotFunding[] = []): PilotPos | null {
   const t = coachOnly(t0);
+  const now = Math.floor(nowMs / 1000);
   let p: PilotPos;
   if (!pos) {
     if (!pilotTakes(t, from, nowMs)) return null;
-    const plan = pilotPlan(t)!;
-    const seen = Math.max(postedAtSec(t) ?? Math.floor(nowMs / 1000), t.status === "planned" ? 0 : from);
-    p = {
-      id: t.id,
-      source: String(t.source ?? ""),
-      instrument: t.instrument,
-      side: plan.side,
-      tier: plan.tier,
-      risk: plan.risk,
-      entry: plan.entry,
-      stop0: plan.stop,
-      stop: plan.stop,
-      target: plan.target,
-      qty: plan.risk / Math.abs(plan.entry - plan.stop),
-      state: "waiting",
-      seenAt: seen,
-      // A limit the pilot meets late only fills from now on: it was not resting before.
-      checkedTo: Math.max(seen, Math.floor(nowMs / 1000) - 3 * 86_400),
-      left: 1,
-      realised: 0,
-      took: [],
-    };
+    const seen = Math.max(saidAt(t) ?? now, t.status === "planned" ? 0 : from);
+    // Only prices from here on fill it, however long ago he posted: nobody could have acted on it before it was read.
+    p = newPosition(t, seen, Math.max(seen, now), src)!;
   } else {
     p = { ...pos, took: [...pos.took] };
   }
@@ -175,90 +265,142 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
   const events = tradeEvents(t);
   const coachDone = DONE.includes(t.status);
   const coachIn = t.status === "open" || coachDone;
-  const openedAt = typeof t.openedAt === "string" && Number.isFinite(Date.parse(t.openedAt)) ? Math.floor(Date.parse(t.openedAt) / 1000) : null;
-  const closedAt = typeof t.closedAt === "string" && Number.isFinite(Date.parse(t.closedAt)) ? Math.floor(Date.parse(t.closedAt) / 1000) : null;
+  const openedAt = secOf(t.openedAt);
+  const closedAt = coachDone ? secOf(t.closedAt) : null;
+  const expires = secOf(t.expiresAt) ?? p.seenAt + PILOT_WAIT_MS / 1000;
+  if (p.state === "waiting") {
+    if (src) p.market = marketOf(p.instrument, src);
+    // He changed the order before it filled: so does the pilot.
+    const plan = pilotPlan(t);
+    if (plan && (plan.side !== p.side || plan.entry !== (p.want ?? p.entry) || plan.stop !== p.stop0)) {
+      if (plan.side !== p.side) return { ...p, state: "done", how: "cancelled", left: 0, closedAt: now, r: 0 };
+      p = { ...p, tier: plan.tier, risk: plan.risk, entry: plan.entry, want: plan.entry, stop0: plan.stop, stop: plan.stop, qty: plan.risk / Math.abs(plan.entry - plan.stop), via: undefined };
+    }
+  }
   // The coach's own target, should he have moved it.
   if (isNum(t.target) && (long ? t.target > p.entry : t.target < p.entry)) p.target = t.target;
+  /** Whether price `a` has got to `b` in the trade's favour. */
+  const reached = (a: number, b: number) => (long ? a >= b : a <= b);
+  const best = (b: PilotBar) => (long ? b.h : b.l);
+  const worst = (b: PilotBar) => (long ? b.l : b.h);
+  const trigger = isNum(t.triggerPrice) && t.triggerDir === (long ? "above" : "below") ? t.triggerPrice : null;
+  const enter = (px: number, at: number, resting: boolean): boolean => {
+    // Beyond the stop or the target already: the trade is over, not one to take.
+    if (!reached(px, p.stop0) || px === p.stop0 || (p.target != null && reached(px, p.target))) {
+      finish(p, "missed", null, at);
+      return false;
+    }
+    sizeAt(p, px);
+    charge(p, px, p.qty, resting);
+    p.state = "open";
+    p.filledAt = at;
+    delete p.via;
+    return true;
+  };
 
+  let paidTo = p.checkedTo;
   for (const b of bars) {
     if (b.t <= p.checkedTo) continue;
-    // A bar after the coach closed belongs to nobody.
-    if (closedAt != null && b.t >= closedAt) break;
+    if (closedAt != null && b.t >= closedAt) {
+      // The first price after he was out.
+      if (p.state === "open") finish(p, "coach", b.o, b.t);
+      else finish(p, "cancelled", null, closedAt);
+      break;
+    }
+    if (p.state === "waiting" && !coachIn && b.t >= expires) {
+      finish(p, "expired", null, b.t);
+      break;
+    }
     p.checkedTo = b.t;
 
     if (p.state === "waiting") {
-      const touched = long ? b.l <= p.entry : b.h >= p.entry;
-      if (touched) {
-        // A limit never fills worse than the market: price already through it fills where the bar opened.
-        const px = long ? Math.min(p.entry, b.o) : Math.max(p.entry, b.o);
-        // Met with price already beyond the stop: the trade is over, not one to take.
-        if (long ? px <= p.stop0 : px >= p.stop0) {
-          finish(p, "missed", null, b.t);
-          break;
-        }
-        if (px !== p.entry) {
-          p.entry = px;
-          p.qty = p.risk / Math.abs(px - p.stop0);
-        }
-        p.state = "open";
-        p.filledAt = b.t;
-      } else if (coachIn && openedAt != null && b.t >= openedAt) {
-        // He is in and price never came back: in at the market, the same risk against his stop.
-        const stopNow = stopAt(path, b.t) ?? p.stop0;
-        const px = b.c;
-        if (long ? px <= stopNow : px >= stopNow) {
-          finish(p, "missed", null, b.t);
-          break;
-        }
-        p.entry = px;
-        p.stop0 = stopNow;
-        p.qty = p.risk / Math.abs(px - stopNow);
-        p.state = "open";
-        p.filledAt = b.t;
+      const want = p.want ?? p.entry;
+      // Whether everything the bar did came after the fill, so its whole range can be read for the exit.
+      let whole = true;
+      if (coachIn && openedAt != null && b.t >= openedAt) {
+        // He is in and the pilot is not: in at the market, the same risk against his stop.
+        p.stop0 = p.stop = stopAt(path, b.t) ?? p.stop0;
+        if (!enter(b.o, b.t, false)) break;
         p.chased = true;
+      } else {
+        if (!p.via) p.via = trigger != null && !reached(b.o, trigger) ? "trigger" : reached(b.o, want) ? "limit" : "stop";
+        if (p.via === "trigger") {
+          if (!reached(best(b), trigger!)) continue;
+          p.via = reached(want, trigger!) ? "stop" : "limit";
+          // Through the trigger in this bar: a pullback order rests from the next one.
+          if (p.via === "limit") continue;
+        }
+        if (p.via === "stop") {
+          if (!reached(best(b), want)) continue;
+          whole = reached(b.o, want);
+          if (!enter(whole ? b.o : want, b.t, false)) break;
+        } else {
+          if (!reached(want, worst(b))) continue;
+          // A limit never fills worse than the market: price already through it fills where the bar opened.
+          whole = reached(want, b.o);
+          if (!enter(whole ? b.o : want, b.t, !whole)) break;
+          // Price came down to a long's limit from above, so its stop below was reached after it, not before.
+          if (!whole && reached(p.stop, worst(b))) {
+            finish(p, "stop", p.stop, b.t);
+            break;
+          }
+        }
       }
-      // The bar it filled in is not read for an exit: it does not say what came first.
+      // Of a bar entered midway only the close is certain to come after the fill.
+      if (reached(p.stop, whole ? worst(b) : b.c)) {
+        finish(p, "stop", p.stop, b.t);
+        break;
+      }
+      if (p.target != null && reached(whole ? best(b) : b.c, p.target)) {
+        finish(p, "target", p.target, b.t);
+        break;
+      }
+      paidTo = b.t;
       continue;
     }
 
-    // What the coach did by this bar: profit taken, or out.
+    for (const f of funding) if (f.t > Math.max(paidTo, p.filledAt ?? 0) && f.t <= b.t) p.funding = (p.funding ?? 0) + dirOf(p) * f.rate * b.o * p.qty * p.left;
+    paidTo = b.t;
+
+    // What the coach did by this bar: profit taken, or out. At the price there is once he has said it.
     for (const e of events) {
       const at = Math.floor(Date.parse(e.at) / 1000);
       if (at > b.t + 1 || at < (p.filledAt ?? 0) || p.took.includes(e.at)) continue;
       if (e.kind === "tp" && isNum(e.pct) && e.pct > 0) {
         p.took.push(e.at);
-        take(p, e.pct / 100, isNum(e.price) ? e.price : b.o);
+        take(p, e.pct / 100, b.o, false);
       } else if (e.kind === "close") {
         p.took.push(e.at);
-        finish(p, "coach", isNum(e.price) ? e.price : b.o, b.t);
+        finish(p, "coach", b.o, b.t);
+        break;
       }
     }
     if ((p.state as PilotPos["state"]) === "done") break;
-    if (p.left <= 0) {
+    if (p.left <= 1e-9) {
       finish(p, "coach", null, b.t);
       break;
     }
 
     p.stop = stopAt(path, b.t) ?? p.stop;
-    if (long ? b.l <= p.stop : b.h >= p.stop) {
+    if (reached(p.stop, worst(b))) {
       // Through the stop on a gap: out where it opened, not at a price that never traded.
       finish(p, "stop", long ? Math.min(b.o, p.stop) : Math.max(b.o, p.stop), b.t);
       break;
     }
-    if (p.target != null && (long ? b.h >= p.target : b.l <= p.target)) {
+    if (p.target != null && reached(best(b), p.target)) {
       finish(p, "target", p.target, b.t);
       break;
     }
   }
 
-  if (p.state === "waiting") {
-    if (coachDone) finish(p, "cancelled", null, closedAt ?? Math.floor(nowMs / 1000));
-    else if (nowMs - p.seenAt * 1000 > PILOT_WAIT_MS) finish(p, "expired", null, Math.floor(nowMs / 1000));
-  } else if (p.state === "open" && coachDone) {
-    // He is out and price had not closed it: out where he said, else where his result puts it.
-    const last = bars.length ? bars[bars.length - 1].c : null;
-    const exit = isNum(t.exit) ? t.exit : t.status === "win" && p.target != null ? p.target : t.status === "loss" ? p.stop : t.status === "be" ? p.entry : last;
-    finish(p, "coach", exit ?? p.entry, closedAt ?? Math.floor(nowMs / 1000));
+  // Bars come late and markets shut: what ended a while ago and no bar has shown yet is ended on what there is.
+  const state = p.state as PilotPos["state"];
+  if (state === "waiting") {
+    if (coachDone && now - (closedAt ?? 0) > (openedAt != null ? SHUT_S : 3600)) finish(p, "cancelled", null, closedAt ?? now);
+    else if (!coachIn && now > expires + 3600) finish(p, "expired", null, expires);
+  } else if (state === "open" && coachDone && (closedAt == null || now - closedAt > SHUT_S)) {
+    const last = bars.length ? bars[bars.length - 1].c : isNum(t.exit) ? t.exit : p.entry;
+    finish(p, "coach", last, closedAt ?? now);
   }
   return p;
 }
@@ -267,76 +409,147 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
 export function withPosition(doc: PilotDoc, p: PilotPos): PilotDoc {
   const rest = doc.positions.filter((x) => x.id !== p.id);
   const live = [...rest.filter((x) => x.state !== "done"), ...(p.state !== "done" ? [p] : [])];
-  const done = [...rest.filter((x) => x.state === "done"), ...(p.state === "done" ? [p] : [])].sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, KEEP_DONE);
-  return { ...doc, positions: [...live, ...done] };
+  const done = [...rest.filter((x) => x.state === "done"), ...(p.state === "done" ? [p] : [])].sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
+  let unfilled = 0;
+  const kept = done.filter((x) => wasFilled(x) || ++unfilled <= KEEP_UNFILLED);
+  return { ...doc, positions: [...live, ...kept] };
 }
 
-export interface PilotTierStats {
+const NEVER_IN = ["cancelled", "expired", "missed"];
+/** Whether a finished position was ever in the market. */
+export const wasFilled = (p: PilotPos): boolean => p.state !== "waiting" && !(p.state === "done" && NEVER_IN.includes(p.how ?? ""));
+
+/** What a running position would make closed now, after its costs and those of getting out. Null without a price. */
+export function openNet(p: PilotPos, mark: number | undefined): number | null {
+  if (p.state !== "open" || !isNum(mark)) return null;
+  const out = { ...p };
+  take(out, out.left, mark, false);
+  return netOf(out);
+}
+
+/** Which part of the record is looked at. The pilot itself trades every coach whatever is chosen here. */
+export interface PilotView {
+  book?: PilotBook | null;
+  /** Coaches left out. */
+  off?: string[];
+}
+export const inView = (p: PilotPos, v: PilotView): boolean => (!v.book || bookOf(p) === v.book) && !(v.off ?? []).includes(p.source);
+
+/** The figures of a set of positions, all after costs. */
+export interface PilotTally {
   /** Trades that were filled and are finished. */
   n: number;
   wins: number;
   r: number;
   pnl: number;
+  /** Fees, slippage and funding paid, open trades included. */
+  costs: number;
   open: number;
+  /** What the open ones stand at, and what they lose if every stop is hit from here on (0 for one that cannot lose any more). */
+  openPnl: number;
+  atRisk: number;
   waiting: number;
+  /** Most the finished trades gave back from their best, in money. */
+  drawdown: number;
+  /** The running total at the end of each day a trade finished (UTC), oldest first. */
+  curve: { day: string; cumulativeR: number; cumulativePnL: number }[];
 }
-export interface PilotStats {
-  equity: number;
-  start: number;
-  tiers: Record<1 | 2, PilotTierStats>;
-  /** The trades built from levels, each way apart; not in the tiers. */
-  levels: Record<"confirm" | "limit", PilotTierStats>;
+export function tally(positions: PilotPos[], marks: Record<string, number> = {}): PilotTally {
+  const s: PilotTally = { n: 0, wins: 0, r: 0, pnl: 0, costs: 0, open: 0, openPnl: 0, atRisk: 0, waiting: 0, drawdown: 0, curve: [] };
+  let top = 0;
+  for (const p of [...positions].sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0))) {
+    if (p.state === "waiting") {
+      s.waiting++;
+      continue;
+    }
+    if (!wasFilled(p)) continue;
+    s.costs += (p.fees ?? 0) + (p.slip ?? 0) + (p.funding ?? 0);
+    if (p.state === "open") {
+      s.open++;
+      s.openPnl += openNet(p, marks[p.instrument]) ?? netOf(p);
+      s.atRisk += Math.max(0, -(openNet(p, p.stop) ?? 0));
+      continue;
+    }
+    const net = netOf(p);
+    s.n++;
+    if (net > 0) s.wins++;
+    s.r += p.r ?? 0;
+    s.pnl += net;
+    top = Math.max(top, s.pnl);
+    s.drawdown = Math.max(s.drawdown, top - s.pnl);
+    const day = new Date((p.closedAt ?? 0) * 1000).toISOString().slice(0, 10);
+    if (s.curve.at(-1)?.day === day) s.curve.pop();
+    s.curve.push({ day, cumulativeR: cents(s.r), cumulativePnL: cents(s.pnl) });
+  }
+  for (const k of ["r", "pnl", "costs", "openPnl", "atRisk", "drawdown"] as const) s[k] = cents(s[k]);
+  return s;
 }
-const NEVER_IN = ["cancelled", "expired", "missed"];
-/** Whether a finished position was ever in the market. */
-export const wasFilled = (p: PilotPos): boolean => p.state !== "waiting" && !(p.state === "done" && NEVER_IN.includes(p.how ?? ""));
+/** The ways a trade is come by, each counted apart. */
+export type PilotWay = "clear" | "inferred" | "confirm" | "limit";
+export const wayOf = (p: PilotPos): PilotWay => p.strategy ?? (p.tier === 1 ? "clear" : "inferred");
 
-/** Where the account stands: what is banked (open trades count what they have taken off so far), and each tier on its own. */
-export function pilotStats(doc: PilotDoc): PilotStats {
-  const tier = (): PilotTierStats => ({ n: 0, wins: 0, r: 0, pnl: 0, open: 0, waiting: 0 });
-  const tiers: Record<1 | 2, PilotTierStats> = { 1: tier(), 2: tier() };
-  const levels = { confirm: tier(), limit: tier() };
-  let banked = 0;
-  for (const p of doc.positions) {
-    const s = p.strategy ? levels[p.strategy] : tiers[p.tier];
-    banked += p.realised;
-    if (p.state === "waiting") s.waiting++;
-    else if (p.state === "open") s.open++;
-    else if (wasFilled(p)) {
-      s.n++;
-      if (p.realised > 0) s.wins++;
-      s.r += p.r ?? 0;
-      s.pnl += p.realised;
+/** One line of why a trade is on: what it says, and where that comes from when there is a page for it. */
+export interface PilotReason {
+  what: string;
+  text: string;
+  link?: string;
+}
+const word = (x: unknown): string => (typeof x === "string" ? x.trim() : "");
+const https = (x: unknown): string | undefined => (/^https:\/\/[^\s"'<>]+$/.test(word(x)) ? word(x) : undefined);
+const both = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : (xs[0] ?? ""));
+
+/** The level a trade of the pilot's own was built from, as the coach posted it. */
+export function levelOf(p: PilotPos, calls: CallDoc[]): { call: CallDoc; item: CallItem; level: CallLevel } | null {
+  const [, , source, instrument, date, price] = p.id.split(":");
+  for (const call of calls) {
+    if (call.source !== source || call.date !== date) continue;
+    for (const item of call.items ?? []) {
+      const level = item.instrument === instrument ? (item.levels ?? []).find((l) => String(l.price) === price) : undefined;
+      if (level) return { call, item, level };
     }
   }
-  for (const t of [tiers[1], tiers[2], levels.confirm, levels.limit]) {
-    t.r = Math.round(t.r * 100) / 100;
-    t.pnl = Math.round(t.pnl * 100) / 100;
-  }
-  return { equity: Math.round((doc.start + banked) * 100) / 100, start: doc.start, tiers, levels };
+  return null;
 }
 
 /**
- * Why the pilot took a trade that was not all the coach's own numbers, in one line: which of entry, stop and
- * target was worked out, or the rule a level was traded by; and that it went in at the market, when it did.
- * Null for a trade taken exactly as given.
+ * Why a trade is on, from the coach's post to the pilot's fill: what he saw, what sets it off, what ends it, which
+ * numbers are his and which were worked out and how, what he has done since, and how the pilot got in. In his and
+ * the scan's own words where there are any; a line with nothing behind it is left out.
  */
-export function pilotWhy(p: PilotPos, t?: CoachTrade | null): string | null {
-  const said: string[] = [];
+export function pilotReasons(p: PilotPos, t: CoachTrade | null | undefined, calls: CallDoc[] = []): PilotReason[] {
+  const out: PilotReason[] = [];
+  const add = (what: string, text: string, link?: string) => void (text && out.push({ what, text, ...(link ? { link } : {}) }));
   if (p.strategy) {
-    const level = p.id.split(":").pop();
-    const way = p.side === "long" ? "from above, long" : "from below, short";
-    said.push(
+    const from = levelOf(p, calls);
+    if (from) {
+      add("Level", [word(from.level.label), word(from.level.note)].filter(Boolean).join(" · "), https(from.item.link) ?? https(from.call.link));
+      add("Coach's read", [word(from.item.bias), word(from.item.context)].filter(Boolean).join(". "));
+    }
+    add("Coach gave", "The level only");
+    add(
+      "Worked out",
       p.strategy === "confirm"
-        ? `No trade given: price came to the level ${level} ${way}, a candle turned there in New York hours, entry at half that candle, stop behind the turn`
-        : `No trade given: a resting order at the edge of the box ${level}, ${way}, stop 1.5 average candles behind the box`,
+        ? "Entry, stop and exit, by his candle rule: a candle turned at the level in New York hours, entry at half of it, stop behind the turn, trailed from +1R"
+        : "Entry, stop and exit: an order resting at the edge of the box, stop 1.5 average candles behind it, trailed from +1R",
     );
-  } else if (p.tier === 2) {
-    const which = t ? (["entry", "stop", "target"] as const).filter((k) => isInferred(coachOnly(t), k)) : [];
-    said.push(which.length ? `The coach gave no ${which.join(" or ")} in numbers: worked out from the words or the chart, so half risk` : "Part of this setup was worked out, not given: half risk");
+  } else if (t) {
+    const c = coachOnly(t);
+    add("Setup", [word(c.setup), word(c.tf)].filter(Boolean).join(" · ") || word(c.headline), https(c.link));
+    add("Trigger", word(c.trigger));
+    add("Ends if", word(c.invalidation));
+    const parts = (["entry", "stop", "target"] as const).filter((k) => k !== "target" || p.target != null);
+    add("Coach gave", both(parts.filter((k) => !isInferred(c, k))));
+    add("Worked out", both(parts.filter((k) => isInferred(c, k))));
+    add("How it was read", word(c.note), https(c.chart));
+    add("On his chart", word(c.scanNote));
+    for (const e of tradeEvents(c)) if (e.text) add(new Date(e.at).toISOString().slice(5, 16).replace("T", " "), e.text, https(e.link));
   }
-  if (p.chased) said.push("the coach said he was in and price never came back to his entry, so it went in at the market with the size cut to the same risk");
-  if (!said.length) return null;
-  const line = said.join("; ");
-  return line[0].toUpperCase() + line.slice(1);
+  const how =
+    p.state === "waiting"
+      ? p.via === "trigger" ? "Waiting for the trigger" : p.via === "stop" ? "Waiting for price to break the entry" : "Resting at the entry"
+      : !wasFilled(p) ? "Never filled"
+      : p.chased ? "In at the market after his post"
+      : "Filled at the entry";
+  add("Pilot", `${how}${p.tier === 2 ? ", half risk" : ""}`);
+  return out;
 }

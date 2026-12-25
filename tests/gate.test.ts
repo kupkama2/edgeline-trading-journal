@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { DEFAULT_GATE_QUESTIONS, formatGate, gateAnswers, gateLeft, gatePassed, gateReport, gateUnanswered, parseGate, readGate, redAnswers, signalFrom } from "../shared/gate";
+import { DEFAULT_GATE_QUESTIONS, formatGate, gateAnswers, gateReport, parseGate, readGate, redAnswers, signalFrom } from "../shared/gate";
 
 /** The pre-trade gate: its rules, and the answers on the record. */
 const Q = DEFAULT_GATE_QUESTIONS;
@@ -12,23 +12,15 @@ describe("the gate's rules", () => {
     const flipped = gateAnswers(Q, ["stop", "bias"]);
     expect(flipped).toEqual({ ...green, stop: "yes", bias: "no" });
     const at = "2026-03-10T12:00:00Z";
-    expect(gatePassed(Q, { at, answers: gateAnswers(Q, []), where: "entry-card" })).toBe(true);
+    expect(redAnswers(Q, { at, answers: gateAnswers(Q, []), where: "entry-card" })).toEqual([]);
     expect(redAnswers(Q, { at, answers: flipped, where: "entry-card" })).toEqual(["stop", "bias"]);
     // A signal carries only what was flipped.
     expect(gateAnswers(Q, ["bias"], true)).toEqual({ bias: "no" });
   });
-  it("is green only when every answer is the good one — the stop question on No", () => {
-    expect(gatePassed(Q, { at: "x", answers: { ...green }, where: "entry-card" })).toBe(true);
-    expect(gatePassed(Q, { at: "x", answers: { ...green, stop: "yes" }, where: "entry-card" })).toBe(false);
+  it("is red wherever an answer is not the good one — the stop question on No", () => {
     expect(redAnswers(Q, { at: "x", answers: { ...green, stop: "yes", calm: "no" }, where: "entry-card" })).toEqual(["calm", "stop"]);
-    expect(gateLeft(Q, {})).toBe(7);
-    expect(gateLeft(Q, { calm: "yes", planned: "no" })).toBe(6);
-    // Asked after the fact, a red answer is an answer: only the unanswered are left.
-    expect(gateUnanswered(Q, { calm: "yes", planned: "no" })).toBe(5);
-    expect(gateUnanswered(Q, { ...green, stop: "yes" })).toBe(0);
-    // Skipped is red on all of them, and never a pass.
+    // Skipped is red on all of them.
     const skipped = { at: "x", answers: {}, skipped: true, where: "tracked" as const };
-    expect(gatePassed(Q, skipped)).toBe(false);
     expect(redAnswers(Q, skipped)).toHaveLength(7);
   });
 
@@ -77,7 +69,6 @@ describe("the gate's rules", () => {
     const rec = parseGate(signal("Severin"));
     expect(rec?.signal).toEqual({ from: "Severin" });
     expect(redAnswers(Q, rec)).toEqual([]);
-    expect(gatePassed(Q, rec)).toBe(false);
     // What was marked anyway is kept: a signal against the bias says so, and the rest stays unanswered.
     const noted = parseGate(formatGate({ at: "x", answers: { bias: "no", calm: "yes" }, where: "entry-card", signal: { from: "Severin" } }));
     expect(noted?.answers).toEqual({ bias: "no", calm: "yes" });

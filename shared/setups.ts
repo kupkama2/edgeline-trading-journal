@@ -70,8 +70,3 @@ export function normalizeSetupTags(raw: string[]): string[] {
   }
   return out;
 }
-
-/** True when this tag is one of the canonical setups (for chip highlighting). */
-export function isKnownSetup(tag: string): boolean {
-  return SETUP_TAGS.some((s) => s.name.toLowerCase() === tag.trim().toLowerCase());
-}

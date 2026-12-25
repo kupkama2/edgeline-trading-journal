@@ -182,20 +182,6 @@ export function VaultLine({ address, name, sub = "performance and risk" }: { add
   );
 }
 
-export function VaultPerformanceList({ vaults }: { vaults: { address: string; name: string }[] }) {
-  // One line a vault, however many addresses hold it.
-  const seen = new Set<string>();
-  const unique = vaults.filter((v) => (seen.has(v.address) ? false : (seen.add(v.address), true)));
-  if (!unique.length) return null;
-  return (
-    <div className="mt-3 space-y-2" data-testid="vault-performance">
-      {unique.map((v) => (
-        <VaultLine key={v.address} address={v.address} name={v.name} />
-      ))}
-    </div>
-  );
-}
-
 /** Each calendar month's return, newest first, so a vault's months can be read against an explorer's. */
 function MonthlyRow({ periods }: { periods: Period[] }) {
   const months = useMemo(() => monthlyReturns(periods).reverse(), [periods]);

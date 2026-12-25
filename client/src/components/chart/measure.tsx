@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { IChartApi, ISeriesApi, Logical } from "lightweight-charts";
 import type { Candle } from "@/components/chart/bits";
 import { snapPoint } from "@/lib/chart-keys";
+import { chartMode, setChartMode } from "@/lib/chart-mode";
 
 type Pt = { l: number; p: number };
 type Mode = "drag" | "follow" | "done";
@@ -67,6 +68,8 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
     };
     let downX = 0;
     let downY = 0;
+    // Between our press and its release: the bar's ruler is put down at the press, before the chart hears of it.
+    let pressed = false;
     const down = (e: PointerEvent) => {
       if (e.button !== 0) return;
       const s = state.current;
@@ -76,7 +79,9 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
         setM({ ...s, b: p ?? s.b, mode: "done" });
         return;
       }
-      if (!e.shiftKey) {
+      // The ruler on the drawing bar is one measure without Shift.
+      const armed = chartMode() === "measure";
+      if (!e.shiftKey && !armed) {
         if (s) setM(null);
         return;
       }
@@ -86,10 +91,15 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
       downX = e.clientX;
       downY = e.clientY;
       setM({ a: p, b: p, mode: "drag" });
+      pressed = true;
+      if (armed) setChartMode(null);
     };
     // The chart pans on mousedown and touchstart of its own: a Shift press, or the click that ends a measure, is ours.
     const block = (e: MouseEvent) => {
-      if (e.button === 0 && (e.shiftKey || state.current?.mode === "follow")) stop(e);
+      if (e.button === 0 && (e.shiftKey || pressed || state.current?.mode === "follow")) stop(e);
+    };
+    const touch = (e: TouchEvent) => {
+      if (pressed || state.current?.mode === "follow") stop(e);
     };
     const move = (e: PointerEvent) => {
       const s = state.current;
@@ -99,22 +109,27 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
     };
     const up = (e: PointerEvent) => {
       const s = state.current;
+      pressed = false;
       if (s?.mode !== "drag") return;
       // A press without a drag is TradingView's click-move-click.
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY) > 4;
       setM({ ...s, mode: moved ? "done" : "follow" });
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && state.current) setM(null);
+      if (e.key !== "Escape") return;
+      if (state.current) setM(null);
+      if (chartMode() === "measure") setChartMode(null);
     };
     el.addEventListener("pointerdown", down, true);
     el.addEventListener("mousedown", block, true);
+    el.addEventListener("touchstart", touch, { capture: true, passive: false });
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("keydown", key);
     return () => {
       el.removeEventListener("pointerdown", down, true);
       el.removeEventListener("mousedown", block, true);
+      el.removeEventListener("touchstart", touch, true);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("keydown", key);

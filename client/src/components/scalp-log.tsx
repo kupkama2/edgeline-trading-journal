@@ -2,7 +2,6 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import { ChevronDown, Ban, Undo2, Zap } from "lucide-react";
 import { useCreateTrade, useDeleteTrade, useStyles, useTrades } from "@/lib/data";
 import { store } from "@/lib/scoped-storage";

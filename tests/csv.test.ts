@@ -24,11 +24,11 @@ describe("mapHeaders", () => {
     ]);
   });
 
-  it("maps each field at most once, first column wins", () => {
+  it("maps each field at most once, and the column that says entry beats a bare one", () => {
     const map = mapHeaders(["Time", "Entry Time", "Symbol"]);
     const fields = Object.values(map);
     expect(fields.filter((f) => f === "entryTime")).toHaveLength(1);
-    expect(map[0]).toBe("entryTime"); // "Time" claimed it first
+    expect(map[1]).toBe("entryTime");
   });
 });
 
@@ -95,5 +95,31 @@ describe("tradesToCsv", () => {
     const csv = tradesToCsv([trade({ notes: 'went "late", again' })], [], []);
     const back = splitCsvLine(csv.split("\n")[1]);
     expect(back).toContain('went "late", again');
+  });
+});
+
+describe("what an import used to get wrong", () => {
+  const H = "Symbol,Side,Qty,Price,Exit Price";
+
+  it("joins a day column and a clock column, whichever way round", () => {
+    for (const [head, cells] of [
+      ["Date,Time", "2026-08-06,09:35"],
+      ["Time,Date", "09:35,2026-08-06"],
+      ["Trade Date,Time", "2026-08-06,2026-08-06 09:35:00"],
+    ]) {
+      const r = parseTradeCsv(`${head},${H}\n${cells},NQ,Buy,1,100,101`);
+      expect(new Date(r.rows[0].entryTime).toString()).toBe(new Date(2026, 7, 6, 9, 35).toString());
+    }
+  });
+
+  it("reads our own export back as the trades it was", () => {
+    const t = trade({ symbol: "BTC", size: 5000, sizeUnit: "quote", pointValue: 1, entryTime: "2026-08-05T19:30:51.000Z", exitTime: "2026-08-05T20:30:00.000Z", exitPrice: 101, status: "closed", notes: "first line\nsecond, line\n\nand \"a third\"" });
+    const [r] = parseTradeCsv(tradesToCsv([{ ...t, mistakeTagIds: [] } as any], [])).rows;
+    expect(r).toMatchObject({ size: 5000, sizeUnit: "quote", pointValue: 1, entryTime: "2026-08-05T19:30:51.000Z", exitTime: "2026-08-05T20:30:00.000Z", notes: "first line\nsecond, line\n\nand \"a third\"" });
+  });
+
+  it("reads decimal commas, and one stray quote does not swallow the file", () => {
+    const r = parseTradeCsv(`${H},Notes\nBTC,Buy,"0,5","79.582,3",,"never closed\nETH,Sell,"1,234.5",2000,1990,x`);
+    expect(r.rows.map((x) => [x.symbol, x.size, x.entryPrice])).toEqual([["BTC", 0.5, 79582.3], ["ETH", 1234.5, 2000]]);
   });
 });

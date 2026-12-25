@@ -23,8 +23,12 @@
  */
 import type { TradeWithTags, TradingStyle } from "./schema";
 import { computeMetrics } from "./metrics";
+import { normalizeSymbol } from "./symbols";
 import { inSessionWindow, windowLabel } from "./session";
 import { DEFAULT_GUARDRAILS, type GuardRails } from "./guardrails";
+
+/** What a pair ends in: "BTCUSDT" typed is the saved "BTC". */
+const QUOTES = new Set(["USDT", "USDC", "FDUSD", "BUSD", "USD", "PERP"]);
 
 /** The bar has five segments. */
 export const TILT_SEGMENTS = 5;
@@ -32,10 +36,6 @@ export const TILT_SEGMENTS = 5;
 export const TILT_STRICT = 3;
 /** Five filled: locked. Go take a walk. */
 export const TILT_LOCK = 5;
-/** How long the walk is by default. The lock holds at least this long past the last sign; the person's own is in their rails. */
-export const WALK_MINUTES = DEFAULT_GUARDRAILS.walkMinutes;
-/** Back into the same symbol this soon after losing on it is a re-entry, by default. */
-export const REENTRY_MINUTES = DEFAULT_GUARDRAILS.reentryMinutes;
 
 const MINUTE = 60_000;
 
@@ -131,13 +131,15 @@ export function tiltSignals(
     }
   }
 
-  const symbol = candidate.symbol.trim().toUpperCase();
+  // As typed it may be a contract ("MNQU6") or a pair ("BTC/USDT.P"); a saved trade holds the instrument.
+  const typed = normalizeSymbol(candidate.symbol).replace(/\.P$/, "").replace(/[\s/:-]/g, "");
+  const same = (saved: string) => typed === saved || (typed.startsWith(saved) && QUOTES.has(typed.slice(saved.length)));
   const lastOnSymbol = trades
     .filter(
       (t) =>
         t.status === "closed" &&
         t.exitTime &&
-        t.symbol.toUpperCase() === symbol &&
+        same(t.symbol.toUpperCase()) &&
         ms(t.exitTime) <= at &&
         at - ms(t.exitTime) <= rails.reentryMinutes * MINUTE,
     )

@@ -162,11 +162,6 @@ export function startMeterLog(every = Number(process.env.METER_LOG_MS ?? "600000
   timer.unref();
 }
 
-export function stopMeterLog(): void {
-  if (timer) clearInterval(timer);
-  timer = null;
-}
-
 /** For tests: everything counted so far, forgotten. */
 export function resetMeter(): void {
   sinceLog.clear();

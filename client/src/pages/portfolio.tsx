@@ -21,7 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { usePublicMode } from "@/lib/public-mode";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import { DUST_USD, isDust, madeOver, type AddressKind, type PortfolioRead, type Position, type VaultHolding } from "@shared/portfolio";
 import { fmtAmount, fmtMoney } from "@shared/metrics";
 import { parseLooseNumber } from "@shared/loose-number";

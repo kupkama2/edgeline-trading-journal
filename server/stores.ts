@@ -9,6 +9,7 @@ import type {
 import { and, eq, desc, inArray } from "drizzle-orm";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { sql, db } from "./db";
+import { WHOLE, changedFrom, changedSince, noteChange, type Changes } from "@shared/candle-delta";
 
 /**
  * The allowlist, as data rather than as an environment variable.
@@ -94,12 +95,6 @@ export const screenerStore = {
       const chunk = rows.slice(i, i + 500).map((r) => ({ at, coin: r.coin, funding: r.funding, open_interest: r.openInterest, volume: r.volume, mark: r.mark, oracle: r.oracle ?? null }));
       await sql`INSERT INTO screener_snapshots ${sql(chunk)} ON CONFLICT (at, coin) DO NOTHING`;
     }
-  },
-  /** The snapshot before `before` for every coin: what "OI change" is measured against. */
-  async previousSnapshot(before: string): Promise<Map<string, { at: string; funding: number | null; openInterest: number | null; mark: number | null }>> {
-    const rows = await sql<{ at: string; coin: string; funding: number | null; open_interest: number | null; mark: number | null }[]>`
-      SELECT DISTINCT ON (coin) at, coin, funding, open_interest, mark FROM screener_snapshots WHERE at < ${before} AND at >= ${new Date(Date.parse(before) - 6 * 3600_000).toISOString()} ORDER BY coin, at DESC`;
-    return new Map(rows.map((r) => [r.coin, { at: r.at, funding: r.funding, openInterest: r.open_interest, mark: r.mark }]));
   },
   /** For every coin, the snapshot at or before `target` and no older than `tolerance` before it. */
   async snapshotNear(target: string, tolerance: string): Promise<Map<string, { at: string; openInterest: number | null; mark: number | null }>> {
@@ -424,6 +419,8 @@ const bumpGen = (collection: string) => {
 type KeptDoc = { body: string; version: number; updatedAt: string } | null;
 const keptDocs = new Map<string, { at: number; doc: KeptDoc }>();
 const KEPT = (collection: string) => collection === "meta" || collection === "candles";
+// A ceiling on what is held: about 24 MB of text, and so many documents.
+const keptFull = (more: number) => keptBytes + more > 24_000_000 || keptDocs.size > 600;
 let keptBytes = 0;
 const dropDoc = (key: string) => {
   keptBytes -= keptDocs.get(key)?.doc?.body.length ?? 0;
@@ -432,23 +429,76 @@ const dropDoc = (key: string) => {
 const keepDoc = (collection: string, id: string, doc: KeptDoc) => {
   const key = `${collection}/${id}`;
   dropDoc(key);
-  // A ceiling on what is held (about 24 MB of text): past it everything is let go and read again as asked for.
-  if (keptBytes + (doc?.body.length ?? 0) > 24_000_000 || keptDocs.size > 600) {
+  // Past the ceiling everything is let go and read again as asked for.
+  if (keptFull(doc?.body.length ?? 0)) {
     keptDocs.clear();
     keptBytes = 0;
   }
   keptBytes += doc?.body.length ?? 0;
   keptDocs.set(key, { at: Date.now(), doc });
 };
+/**
+ * From which bar on each symbol's quarter-hour candles changed, by the number of the write: what lets a tab be sent
+ * only that (shared/candle-delta.ts). A few numbers a symbol, no bars. Known from `candlesKnownFrom` on: a number
+ * from before this process started, or before the list was let go, is answered with everything.
+ */
+const candleChanges = new Map<string, Changes>();
+let candlesKnownFrom = callSheetGen.candles;
+const forgetChanges = () => {
+  candleChanges.clear();
+  candlesKnownFrom = callSheetGen.candles;
+};
+/** Called with the write's number already given out, and before what is kept is replaced: that is what the write is compared with. */
+const noteCandles = (id: string, body: string | null) => {
+  if (id.includes("@")) return;
+  let from = WHOLE;
+  const prev = keptDocs.get(`candles/${id}`)?.doc;
+  try {
+    if (prev && body) from = changedFrom(JSON.parse(prev.body), JSON.parse(body));
+  } catch {
+    /* not a document that can be compared: it goes whole */
+  }
+  const list = candleChanges.get(id) ?? [];
+  noteChange(list, callSheetGen.candles, from);
+  candleChanges.set(id, list);
+  if (candleChanges.size > 600) forgetChanges();
+};
+/** The symbols whose candles were written after a number; null when that is not known. */
+export const candlesChangedAfter = (since: number): string[] | null =>
+  since < candlesKnownFrom || since > callSheetGen.candles ? null : Array.from(candleChanges.keys()).filter((id) => candleFrom(id, since) != null);
+export const candleFrom = (id: string, since: number): number | null => changedSince(candleChanges.get(id) ?? [], since);
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
   async get(collection: string, id: string): Promise<{ body: string; version: number; updatedAt: string } | null> {
     const kept = KEPT(collection) ? keptDocs.get(`${collection}/${id}`) : undefined;
     if (kept && (collection === "candles" || Date.now() - kept.at < 60_000)) return kept.doc;
+    const gen = callSheetGen.candles;
     const rows = await sql<{ body: string; version: number; updated_at: string }[]>`SELECT body, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id}`;
     const doc = rows[0] ? { body: rows[0].body, version: rows[0].version, updatedAt: rows[0].updated_at } : null;
-    if (KEPT(collection)) keepDoc(collection, id, doc);
+    // Candles read while others were written may be the ones just replaced: not kept over them.
+    if (KEPT(collection) && (collection !== "candles" || callSheetGen.candles === gen)) keepDoc(collection, id, doc);
     return doc;
+  },
+  /** The candle documents of these symbols, by id: what is kept, and the rest in one query (after a start that is all of them). */
+  async candleBodies(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const takeKept = () => ids.forEach((id) => {
+      const doc = keptDocs.get(`candles/${id}`)?.doc;
+      if (doc) out.set(id, doc.body);
+    });
+    takeKept();
+    const missing = ids.filter((id) => !keptDocs.has(`candles/${id}`));
+    if (!missing.length) return out;
+    const gen = callSheetGen.candles;
+    const rows = await sql<{ id: string; body: string; version: number; updated_at: string }[]>`SELECT id, body, version, updated_at FROM call_sheet_docs WHERE collection = 'candles' AND id IN ${sql(missing)}`;
+    for (const r of rows) {
+      out.set(r.id, r.body);
+      // As in `get`: read while others were written, it is not kept. Nor over what is kept by now, nor past the ceiling.
+      if (callSheetGen.candles === gen && !keptDocs.has(`candles/${r.id}`) && !keptFull(r.body.length)) keepDoc("candles", r.id, { body: r.body, version: r.version, updatedAt: r.updated_at });
+    }
+    // One written meanwhile is newer than the row read here.
+    takeKept();
+    return out;
   },
   /** The posts still to be read: new, or failed. Chosen in the database, so the read ones never leave it. */
   async postsWaiting(): Promise<{ id: string; body: string }[]> {
@@ -475,12 +525,14 @@ export const callSheetStore = {
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
       ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
     bumpGen(collection);
+    if (collection === "candles") noteCandles(id, body);
     if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0]?.version ?? 1, updatedAt });
     return rows[0]?.version ?? 1;
   },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
     bumpGen(collection);
+    if (collection === "candles") noteCandles(id, null);
     dropDoc(`${collection}/${id}`);
     return rows.length > 0;
   },
@@ -497,6 +549,7 @@ export const callSheetStore = {
     bumpGen("posts");
     bumpGen("docs");
     bumpGen("candles");
+    forgetChanges();
   },
 };
 
