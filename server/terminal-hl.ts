@@ -257,8 +257,9 @@ async function moveWaiting(userId: number, tradeId: number, change: LevelChange)
     }
     try {
       return { was, now: levels, out: (await rest(x, levels)) as Record<string, unknown> };
-    } catch (err) {
+    } catch (err: any) {
       await x.s.updateTrade(x.t.id, { entryPrice: levels.entry, initialStop: levels.stop, ...targetPatch(x.t, levels.target) } as any);
+      if (err?.status === 504) throw httpError(504, `The old order is off the book and the trade is paused. ${said(err)}`);
       throw httpError(400, `The old order is off the book and the new one was refused, so the trade is paused: ${said(err)}`);
     }
   });

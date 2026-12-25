@@ -20,8 +20,11 @@ let lastNonce = 0;
 const nonce = () => (lastNonce = Math.max(Date.now(), lastNonce + 1));
 
 export class HlExchangeError extends Error {}
-/** The request left and no answer came back in time: the venue may have acted on it. */
+/** The request may have reached the venue and no usable answer came back: the venue may have acted on it. */
 export class HlNoAnswerError extends HlExchangeError {}
+
+/** Failures that come before a connection is open: nothing was sent. Any other network error may have cut off an order already taken. */
+const NEVER_SENT = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
 
 /** Sign and send one action. Returns the venue's `response` (its `data.statuses` for orders). Throws on a refusal. */
 export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 12_000): Promise<any> {
@@ -44,12 +47,17 @@ export async function hlExchange(agentKey: string, action: unknown, timeoutMs = 
     } catch {
       /* not JSON: said below */
     }
+    // A gateway's 5xx, or an answer that cannot be read, says nothing about the order behind it.
+    if (res.status >= 500 || (res.ok && json == null)) throw new HlNoAnswerError(`Hyperliquid gave no clear answer (HTTP ${res.status}): ${text.slice(0, 300)}`);
     if (!res.ok) throw new HlExchangeError(`Hyperliquid answered HTTP ${res.status}: ${text.slice(0, 300)}`);
     if (json?.status !== "ok") throw new HlExchangeError(`Hyperliquid refused: ${typeof json?.response === "string" ? json.response : text.slice(0, 300)}`);
     return json.response;
   } catch (err: any) {
     if (ctl.signal.aborted || err?.name === "AbortError") throw new HlNoAnswerError(`Hyperliquid did not answer within ${Math.round(timeoutMs / 1000)} s.`);
-    throw err;
+    if (err instanceof HlExchangeError) throw err;
+    const code = err?.cause?.code ?? err?.code;
+    if (NEVER_SENT.has(code)) throw new HlExchangeError(`Hyperliquid could not be reached (${code}): nothing was sent.`);
+    throw new HlNoAnswerError(`The connection to Hyperliquid broke before it answered: ${err?.cause?.message ?? err?.message ?? err}`);
   } finally {
     clearTimeout(timer);
   }
