@@ -52,7 +52,7 @@ export function useFavourites(): { list: string[]; has: (id: string) => boolean;
 }
 
 /* The drawing manager on screen, for the floating bar's tools. */
-type ToolHost = { tool: () => string | null; setTool: (k: any) => void; on: (ev: "tool", f: (k: string | null) => void) => () => void };
+type ToolHost = { tool: () => string | null; setTool: (k: any) => void; on: (ev: "tool", f: (k: string | null) => void) => () => void; undo?: () => void; redo?: () => void };
 let host: ToolHost | null = null;
 const hostListeners = new Set<() => void>();
 export function setToolHost(h: ToolHost | null): void {

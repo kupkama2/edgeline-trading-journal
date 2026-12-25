@@ -108,13 +108,15 @@ export function useHlSymbols(enabled: boolean) {
 
 /** The index futures the coaches quote: charted from the Call Sheet's delayed source. */
 export const SHEET_FUTURES = ["ES", "NQ", "YM"];
+/** False on the shared chart page, which has no server to read that source: there those names are asked of the exchanges like any other. */
+export const sources = { futures: true };
 /**
  * Where a Call Sheet market's bars are read from, and under which name: the index futures from the sheet's own
  * source, what Hyperliquid lists from there, the rest from Binance. Null until Hyperliquid's list is in, so a
  * coin is not asked of Binance by mistake.
  */
 export function sheetFeed(sym: string, hlNames: string[] | undefined, hlPending: boolean): { feed: Feed; symbol: string } | null {
-  if (SHEET_FUTURES.includes(sym)) return { feed: "sheet", symbol: sym };
+  if (sources.futures && SHEET_FUTURES.includes(sym)) return { feed: "sheet", symbol: sym };
   const names = hlNames ?? [];
   // Its own name on the main book, else on a builder book ("xyz:ANT"), the xyz book first; a name ("Anthropic") as its ticker.
   const hl = HL_TRADFI[sym] ?? HL_TRADFI[aliasOf(sym)] ?? resolveHlName(sym, names);

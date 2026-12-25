@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import type { PaperBar } from "@shared/paper";
 
 /** A price drawn across the chart: an entry, a stop or a target, of a position, a resting order or the ticket. */

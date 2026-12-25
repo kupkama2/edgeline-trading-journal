@@ -32,7 +32,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Card } from "@/components/ui/card";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import { fetchCandlePage, useTradeCandles } from "@/lib/data";
 import { num } from "@/components/trade-shared";
 import type { TradeWithTags } from "@shared/schema";
@@ -63,7 +63,10 @@ import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lin
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
+import { useStudies } from "@/components/chart/studies";
+import type { StudiesOn } from "@/lib/chart-setup";
 import { Measure } from "@/components/chart/measure";
+import { ZoomBox } from "@/components/chart/zoom-box";
 import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert-bells";
 import { Sessions } from "@/components/chart/sessions";
 import { ScaleModes } from "@/components/chart/scale-modes";
@@ -548,6 +551,7 @@ export function Candles({
   snapRef,
   flow,
   positioning,
+  studies,
   days: daysIn,
   keys,
   link,
@@ -676,6 +680,8 @@ export function Candles({
    * net longs and net shorts. Omitted, none drawn.
    */
   positioning?: { data: PositioningData | null; panes: Record<PosPane, boolean> } | null;
+  /** The common studies that are on: EMAs, Bollinger bands, and RSI, MACD and the stochastic in panes under all others. */
+  studies?: StudiesOn;
   /** Each day's lean the coaches called: a strip just above the dates. */
   days?: DayMark[];
   /** The keys' timeframes and symbol search (typed "15" then Enter; a letter). */
@@ -750,6 +756,8 @@ export function Candles({
   const loadingRef = useRef(false);
   /** Binance had nothing before the earliest bar — stop asking. */
   const exhaustedRef = useRef(false);
+  /** Charts already replaced, not yet taken apart. */
+  const gone = useRef<IChartApi[]>([]);
   const api = useRef<{
     chart: IChartApi;
     series: ISeriesApi<"Candlestick">;
@@ -1094,6 +1102,7 @@ export function Candles({
         background: { type: ColorType.Solid, color: colors.bg },
         textColor: colors.text,
         fontSize: 10,
+        panes: { separatorColor: colors.grid, separatorHoverColor: colors.grid },
       },
       // A plain background: the levels are the lines that matter.
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
@@ -1199,7 +1208,10 @@ export function Candles({
     setEpoch((n) => n + 1);
     return () => {
       offGlide();
-      chart.remove();
+      /* Out of the page now, taken apart once everything drawn on it has let go (the last effect below): a chart
+         taken apart first draws once more when a study or a scale is removed from it, and that throws. */
+      chart.chartElement().remove();
+      gone.current.push(chart);
       api.current = null;
     };
   }, [theme]);
@@ -1986,6 +1998,9 @@ export function Candles({
   useEffect(() => {
     drawPos();
   }, [positioning, slowBars, visibleUntil, epoch, interval]);
+  const panesOn = [oiOn, cvdOn, posOn.acvd, posOn.tdelta, posOn.lsr, posOn.netpos].join();
+  // After the flow and positioning panes, and made again when one of those comes or goes: always the last ones.
+  const studyLines = useStudies(api, studies, bars, [slowBars, olderN, visibleUntil, interval], epoch, panesOn);
 
   /*
    * Hover a line for what it is: the nearest indicator line or level within a
@@ -2026,6 +2041,7 @@ export function Candles({
       if (fs?.oiDelta) named.push({ s: fs.oiDelta, name: "OI change", bar: true, flow: true });
       if (fs?.liqL) named.push({ s: fs.liqL, name: "Longs liquidated", bar: true, flow: true });
       if (fs?.liqS) named.push({ s: fs.liqS, name: "Shorts liquidated", bar: true, flow: true });
+      for (const x of studyLines.current) named.push(x);
       const pz = posSeries.current;
       if (pz?.cvd) named.push({ s: pz.cvd, name: "Agg CVD", flow: true });
       if (pz?.delta) named.push({ s: pz.delta, name: "Taker delta", bar: true, flow: true });
@@ -2726,6 +2742,11 @@ export function Candles({
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
   }, [seriesKey, tradeId, interval, epoch]);
+  // A pane that comes or goes changes the price pane's height, once the chart has laid itself out again.
+  useEffect(() => {
+    const t = setTimeout(readFree, 60);
+    return () => clearTimeout(t);
+  }, [studies, panesOn]);
 
   function grabAt(y: number): { field: LevelField; index: number; tradeId?: number } | null {
     const a = api.current;
@@ -2834,6 +2855,19 @@ export function Candles({
     line?.applyOptions({ price: drag!.price!, lineVisible: true, axisLabelVisible: true, lineWidth: 2, lineStyle: LineStyle.Dashed, title: drag!.field === "initialStop" ? "SL" : drag!.field === "initialTarget" ? "TP" : "entry" });
   }
 
+  // Last of all the effects: what was drawn on a replaced chart has let go of it by now.
+  useEffect(() => {
+    for (const c of gone.current.splice(0)) c.remove();
+  }, [epoch]);
+  useEffect(
+    () => () => {
+      setTimeout(() => {
+        for (const c of gone.current.splice(0)) c.remove();
+      }, 0);
+    },
+    [],
+  );
+
   const body = (
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} onHide={() => hiddenOnChart.hide({ id: DAYS_ID, label: "Daily bias" })} />}
@@ -2904,6 +2938,7 @@ export function Candles({
         </div>
       )}
       <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} />
+      <ZoomBox api={api as any} host={hostRef} epoch={epoch} />
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
       <Sessions api={api as any} host={hostRef} candles={drawnBars} interval={interval} symbol={seriesKey} epoch={epoch} />
@@ -3276,7 +3311,7 @@ export function Candles({
   if (!drawingsKey || !drawingsBar) return body;
   return (
     <div className="relative flex">
-      <DrawingBar dm={drawings} onSetUp={onSetUp} rulesCoin={rulesCoin} />
+      <DrawingBar dm={drawings} onSetUp={onSetUp} rulesCoin={rulesCoin} height={height} />
       {body}
     </div>
   );

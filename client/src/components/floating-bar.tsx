@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { GripVertical } from "lucide-react";
-import { TOOLS } from "@/components/chart-drawings";
+import { TOOLS } from "@/lib/draw-tools";
 import { useToolHost } from "@/lib/favorites";
 import { scopedKey } from "@/lib/scoped-storage";
 

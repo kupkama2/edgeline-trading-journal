@@ -194,6 +194,8 @@ export interface Seg {
   inside?: boolean;
   /** Half the width: a level from an earlier call, behind the ones being read. */
   thin?: boolean;
+  /** Times the usual width. */
+  wide?: number;
 }
 /** A coach's trade entry: a small arrow at the bar it was opened in, with whose it is. */
 interface Mark {
@@ -250,7 +252,7 @@ export class ZoneShade {
               const width = Math.max(1, Math.round(vr));
               for (const g of this.segs) {
                 if (g.inside) continue;
-                context.lineWidth = g.thin ? width / 2 : width;
+                context.lineWidth = (g.thin ? width / 2 : width) * (g.wide ?? 1);
                 const yc = s.priceToCoordinate(g.price);
                 if (yc == null) continue;
                 const y = Math.round(yc * vr) + 0.5;

@@ -22,7 +22,7 @@ import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
+import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChartColumnBig, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Gauge, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Percent, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
 import { Watchlist, type ListMarket } from "@/components/terminal/watchlist";
 import { useLocation, useRoute } from "wouter";
@@ -106,7 +106,7 @@ import { scopedKey } from "@/lib/scoped-storage";
 import { extraPanes, readLayout, saveLayout, type LayoutState } from "@/lib/chart-layout";
 import { LayoutSwitch } from "@/components/terminal/layout-switch";
 import { ChartPane } from "@/components/terminal/chart-pane";
-import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, POS_PANES, SETUP_VERSION, markSizeOf, readIndicators, vwapFromOf, type Indicators } from "@/lib/chart-setup";
+import { DEFAULT_INDICATORS, DEFAULT_MARK_SIZE, IND_KEY, LOOK_KEY, PANE_STUDIES, POS_PANES, SETUP_VERSION, STUDIES, STUDY_INFO, markSizeOf, readIndicators, vwapFromOf, type Indicators } from "@/lib/chart-setup";
 
 /** The height of a pane's market and timeframe bar, taken from its chart so the row lines up with the main chart. */
 const PANE_BAR = 28;
@@ -134,6 +134,11 @@ const INDICATOR_ICONS: Record<string, LucideIcon> = {
   tdelta: ArrowUpDown,
   lsr: Scale,
   netpos: Users,
+  ema: Spline,
+  bb: Waves,
+  rsi: Gauge,
+  macd: ChartColumnBig,
+  stoch: Percent,
 };
 
 /** Every indicator in the list, with what it shows. */
@@ -156,6 +161,7 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
   ["tdelta", "Taker delta", "In a pane under the chart: each bar's taker buys minus sells across Binance, Bybit and OKX (Coinalyze)"],
   ["lsr", "Long/short ratio", "In a pane under the chart: the exchanges' account long/short ratios, weighted by their open interest (Coinalyze)"],
   ["netpos", "Net longs/shorts", "In a pane under the chart: each bar's OI change counted to longs or shorts by the aggressive side, summed (Coinalyze)"],
+  ...STUDIES.map((k) => [k, ...STUDY_INFO[k]] as const),
 ];
 
 /** How the indicators are drawn, kept in this browser per account. */
@@ -645,7 +651,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     return { data: posQ.data ?? null, panes: { acvd: ind.acvd, tdelta: ind.tdelta, lsr: ind.lsr, netpos: ind.netpos } };
   }, [posWanted, posQ.data, ind.acvd, ind.tdelta, ind.lsr, ind.netpos]);
   const posPanes = positioning ? POS_PANES.filter((k) => positioning.panes[k]).length : 0;
-  const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0) + posPanes;
+  const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0) + posPanes + PANE_STUDIES.filter((k) => ind[k]).length;
   // One row of charts, or two (stacked, or the grid of four): a row is half the height then.
   const rowH = twoRows ? (full ? Math.max(200, (viewH - 190) / 2) : 340) : full ? Math.max(320, viewH - 150) : phone ? Math.max(300, viewH - 270) : 500;
   const mainH = rowH + 110 * flowPanes;
@@ -1636,6 +1642,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     snapRef={snapRef}
                     flow={flow}
                     positioning={positioning}
+                    studies={ind}
                     link={panesShown ? "terminal" : undefined}
                   />
                 </Suspense>

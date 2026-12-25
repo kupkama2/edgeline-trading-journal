@@ -5,7 +5,7 @@ import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart, ty
 import { X } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useTrades } from "@/lib/data";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import {
   MAX_PLAN_LABEL,
   MAX_PLAN_LEVELS,
