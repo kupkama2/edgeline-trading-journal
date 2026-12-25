@@ -223,6 +223,8 @@ describe("propr: what a reclaim takes, by the coach's own rule", () => {
     expect(reclaimOf(c({ source: "x-someone", trigger: "2h close above 104" }))).toEqual({ tf: "2h", closes: 1 });
     expect(reclaimOf(c({ source: "x-someone", trigger: "30 min close above 104" }))).toEqual({ tf: "30m", closes: 1 });
     for (const [said, tf] of [["4hr close above 104", "4h"], ["4 hr close above 104", "4h"], ["30min close above 104", "30m"], ["15min close above 104", "15m"], ["weekly close above 104", "1w"], ["12h close above 104", "12h"], ["1 hour close above 104", "1h"]] as const) expect(namedTf(said), said).toBe(tf);
+    // A number that happens to stand before an h or an m is not a timeframe.
+    for (const said of ["$15 m cap above 104", "target 1 h away", "0.4 h", "break of 4 highs", "21h", "24h", "level 2 hold"]) expect(namedTf(said), said).toBeNull();
     // A week closes as Monday begins (UTC), a twelve-hour candle at midnight and noon.
     expect(closesTf(Date.UTC(2026, 11, 21), "1w")).toBe(true);
     expect(closesTf(Date.UTC(2026, 11, 22), "1w")).toBe(false);

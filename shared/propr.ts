@@ -157,13 +157,13 @@ export function namedTf(said: string): CloseTf | null {
   const tfs: [RegExp, CloseTf][] = [
     [/\b(w1|1w|weekly)\b/i, "1w"],
     [/\b(d1|1d|daily)\b/i, "1d"],
-    [/\b(h12|12 ?h|12[- ]?(hr|hour)s?)\b/i, "12h"],
-    [/\b(h8|8 ?h|8[- ]?(hr|hour)s?)\b/i, "8h"],
-    [/\b(h4|4 ?h|4[- ]?(hr|hour)s?)\b/i, "4h"],
-    [/\b(h2|2 ?h|2[- ]?(hr|hour)s?)\b/i, "2h"],
-    [/\b(h1|1 ?h|hourly|1[- ]?(hr|hour))\b/i, "1h"],
-    [/\b(m30|30 ?m|30[- ]?min(ute)?s?)\b/i, "30m"],
-    [/\b(m15|15 ?m|15[- ]?min(ute)?s?)\b/i, "15m"],
+    [/\b(h12|12h|12[- ]?(hr|hour)s?)\b/i, "12h"],
+    [/\b(h8|8h|8[- ]?(hr|hour)s?)\b/i, "8h"],
+    [/\b(h4|4h|4[- ]?(hr|hour)s?)\b/i, "4h"],
+    [/\b(h2|2h|2[- ]?(hr|hour)s?)\b/i, "2h"],
+    [/\b(h1|1h|hourly|1[- ]?(hr|hour))\b/i, "1h"],
+    [/\b(m30|30m|30[- ]?min(ute)?s?)\b/i, "30m"],
+    [/\b(m15|15m|15[- ]?min(ute)?s?)\b/i, "15m"],
   ];
   return tfs.find(([re]) => re.test(said))?.[1] ?? null;
 }
