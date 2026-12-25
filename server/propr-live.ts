@@ -97,7 +97,11 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (!arrived && !s.refused) {
       // Sent several times and still not in the list (an order done at once may never be listed): no longer waited for,
       // so the trade is looked at again. Its stop has its own brake, a part taken off is not taken twice.
-      if (s.sent >= STALE_SENDS && s.orders[0].intentId !== first) t.sends = t.sends.filter((x) => x !== s);
+      if (s.sent >= STALE_SENDS && s.orders[0].intentId !== first) {
+        t.sends = t.sends.filter((x) => x !== s);
+        // A stop that never showed is not the one in force: the record goes back to the one before.
+        if (isStop && s.was != null) t.stop = s.was;
+      }
       continue;
     }
     t.sends = t.sends.filter((x) => x !== s);
@@ -152,6 +156,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         }
         // What Propr lists for the coin, when none of it reads as this trade's stop.
         console.error(`[propr-live] ${name}: no stop found at ${hlWire(s.price)} among ${JSON.stringify(orders.filter((o) => isLive(o)).slice(0, 6).map((o) => [o.type, o.side, o.positionSide, o.status, o.quantity, o.triggerPrice]))}`);
+        // Refusals count toward closing only while the position has no stop at all.
+        if (!s.bare) t.badStop = 0;
         const was = t.stop;
         t.stop = s.price;
         t.stopSent = now;
@@ -305,7 +311,7 @@ async function pass(now: number): Promise<void> {
   const before = JSON.stringify(doc);
   const account = doc.account;
   if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
-    // One read without it is not the end: positions stay followed until several in a row agree.
+    // One read without it is not the end: nothing is touched, stops stay on the book, until several in a row agree.
     if (++accountGone < ACCOUNT_GONE_PASSES) {
       console.error(`[propr-live] the account was not in Propr's list (${accountGone} of ${ACCOUNT_GONE_PASSES})`);
       return;
@@ -661,6 +667,8 @@ export function registerProprLiveRoutes(app: Express): void {
             if (problem) return { message: problem };
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
+            // A new target of his goes out on the next pass, not after the wait for the one before.
+            if (want.data.target !== undefined) delete t.targetSent;
             await save(doc);
           } else if (want.data.do === "close") {
             // Marked here; the next pass cancels what waits or closes what is on, and the call is not taken again.
