@@ -286,20 +286,29 @@ async function sendBuilt(req: Request, res: Response, name: string, tag: string,
 }
 
 let candlesBuilt: { gen: number; json: string } | null = null;
-/** Every symbol's quarter-hour candles as one JSON object, rebuilt only when the candles changed. */
-async function candlesJson(): Promise<{ gen: number; json: string }> {
+let candlesBuilding: { gen: number; made: Promise<{ gen: number; json: string }> } | null = null;
+/** Every symbol's quarter-hour candles as one JSON object, rebuilt only when the candles changed. Pages asking at once share one build. */
+function candlesJson(): Promise<{ gen: number; json: string }> {
   const gen = callSheetGen.candles;
-  if (candlesBuilt?.gen === gen) return candlesBuilt;
-  const out: Record<string, unknown> = {};
-  // Only the names are listed; each document comes from what the store keeps (the price run has just written it).
-  for (const { id } of await callSheetStore.ids("candles")) {
-    if (id.includes("@")) continue;
-    const d = await callSheetStore.get("candles", id);
-    if (d) out[id] = parse(d.body);
-  }
-  const built = { gen, json: JSON.stringify(out) };
-  if (callSheetGen.candles === gen) candlesBuilt = built;
-  return built;
+  if (candlesBuilt?.gen === gen) return Promise.resolve(candlesBuilt);
+  if (candlesBuilding?.gen === gen) return candlesBuilding.made;
+  const made = (async () => {
+    const out: Record<string, unknown> = {};
+    // Only the names are listed; the documents come from what the store keeps (the price run has just written them).
+    const ids = (await callSheetStore.ids("candles")).map((d) => d.id).filter((id) => !id.includes("@"));
+    const bodies = await callSheetStore.candleBodies(ids);
+    for (const id of ids) {
+      const body = bodies.get(id);
+      if (body != null) out[id] = parse(body);
+    }
+    const built = { gen, json: JSON.stringify(out) };
+    if (callSheetGen.candles === gen) candlesBuilt = built;
+    return built;
+  })().finally(() => {
+    if (candlesBuilding?.made === made) candlesBuilding = null;
+  });
+  candlesBuilding = { gen, made };
+  return made;
 }
 
 /** Past this many bars (a fifth of the whole) the full answer, compressed once for every page, is the better one. */
