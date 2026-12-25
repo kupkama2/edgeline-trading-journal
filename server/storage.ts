@@ -437,6 +437,9 @@ export interface IStorage {
   deleteTradeImage(id: number): Promise<void>;
 }
 
+/** Up to this many trades, what hangs under them is asked for by their ids; past it, by the question that found them. */
+const IDS_AS_LIST = 500;
+
 /**
  * Everything one account can see and do.
  *
@@ -452,9 +455,6 @@ export interface IStorage {
  * child id therefore resolves the parent first and behaves as if the row does
  * not exist when it belongs to someone else.
  */
-/** Up to this many trades, what hangs under them is asked for by their ids; past it, by the question that found them. */
-const IDS_AS_LIST = 500;
-
 export class DatabaseStorage implements IStorage {
   /** Readable from outside: a cache kept per person is keyed on it (server/terminal.ts). */
   constructor(readonly userId: number) {}
