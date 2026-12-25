@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import type { CandleDoc } from "@shared/call-sheet";
+import { mergeCandles, type CandleDelta } from "@shared/candle-delta";
 import { withLivePrice } from "@shared/call-sheet-live";
 import { coachColorIndex, type CallCtx, type CallDoc, type CoachSource, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 
@@ -37,10 +38,26 @@ export interface CallSheetData {
 interface CandlesData {
   candles: Record<string, CandleDoc>;
   prices: PriceRun | null;
+  /** The number of the candles held, named when asking what changed since. */
+  gen?: number;
 }
 
 const SHEET = ["/api/call-sheet"] as const;
 const CANDLES = ["/api/call-sheet/candles"] as const;
+/**
+ * The candles: all of them the first time, then only what changed since the ones held. The server answers with all
+ * of them when it cannot tell (it restarted, or is an older one), and they are asked for when the change does not fit.
+ */
+export async function readCandles(held = queryClient.getQueryData<CandlesData>(CANDLES)): Promise<CandlesData> {
+  const res = await apiRequest("GET", held?.gen ? `${CANDLES[0]}?since=${held.gen}` : CANDLES[0]);
+  const body = (await res.json()) as CandlesData | (CandleDelta & { prices: PriceRun | null });
+  if ("changed" in body) {
+    const candles = held && mergeCandles(held.candles, body);
+    return candles ? { candles, prices: body.prices, gen: body.gen } : readCandles({ candles: {}, prices: null });
+  }
+  // The number of a full answer is in its tag.
+  return { ...body, gen: Number(/"cc-(\d+)-/.exec(res.headers.get("etag") ?? "")?.[1]) || undefined };
+}
 /** The highest number of the sheet this page holds: from its last read, or from its own last save. */
 let knownGen = 0;
 const knowGen = (g: unknown) => {
@@ -112,7 +129,7 @@ export interface CallSheet {
 export function useCallSheet(): CallSheet {
   const sheet = useQuery<CallSheetData>({ queryKey: SHEET, staleTime: 60_000 });
   knowGen((sheet.data as { gen?: number } | undefined)?.gen);
-  const candles = useQuery<CandlesData>({ queryKey: CANDLES, staleTime: 60_000 });
+  const candles = useQuery<CandlesData>({ queryKey: CANDLES, queryFn: () => readCandles(), staleTime: 60_000 });
   const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
   // The page's clock, a minute at a time: a refetch that brings nothing new keeps the same data (TanStack shares it), so nothing recomputes for it.
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000));

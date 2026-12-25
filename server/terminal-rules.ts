@@ -253,13 +253,17 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
     const [kept] = await db.select({ state: terminalRules.state }).from(terminalRules).where(eq(terminalRules.id, f.id));
     return kept?.state ? (JSON.parse(kept.state) as FibState) : s;
   }
+  // A turn is logged only when it ended something: a Fib with nothing on it can turn thousands of times a day, and
+  // those rows pushed the real trade changes out of the newest rows the page reads. Its state is kept either way.
+  let flip: string[] = [];
   for (const e of out.events) {
-    if (e.kind === "retraced") await logRule(f, "rule-fired", `retraced to ${(f.params as FibParams).until} at ${e.price}`);
+    if (e.kind === "retraced") flip = [`retraced to ${(f.params as FibParams).until} at ${e.price}`];
     if (e.kind === "turned") {
-      await logRule(f, "rule-fired", `turned: from ${e.a.p}, following the ${e.b.p > e.a.p ? "highs" : "lows"}`);
+      flip.push(`turned: from ${e.a.p}, following the ${e.b.p > e.a.p ? "highs" : "lows"}`);
       // The old leg's alerts and the orders pegged to it end here: their levels are gone. A pegged order stays where it is.
       for (const r of rules.filter((x) => x.status === "live" && ((x.kind === "fib_alert" && (x.params as FibAlertParams).fibId === f.id) || (x.kind === "pegged_order" && "fib" in (x.params as PeggedParams).source && (x.params as any).source.fib.fibId === f.id)))) {
         if (await endIfLive(r.id, "done", "the fib turned")) {
+          for (const line of flip.splice(0)) await logRule(f, "rule-fired", line);
           await logRule(r, "rule-ended", "the fib turned");
           if (r.kind === "pegged_order") await tellOwner(r.userId, `${r.coin}: the fib turned, so the order pegged to it stopped following. It stays at its price.`);
         }
