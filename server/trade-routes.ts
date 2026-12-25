@@ -5,7 +5,7 @@ import { accounts } from "./storage";
 import { store } from "./request-store";
 import { ensureCatalogue } from "./outcomes";
 import { backfillEntryTypes } from "./entry-backfill";
-import { notify, subscribe } from "./events";
+import { notify, streamsFull, subscribe } from "./events";
 import { chartsWanted } from "./chart-warm";
 import { formatGate, gateRecordSchema, redAnswers } from "@shared/gate";
 import {
@@ -251,6 +251,8 @@ export function registerTradeRoutes(app: Express): void {
     if (!req.userId) return res.status(401).json({ message: "No account on request" });
     // Nothing in the demo journal changes, and every visitor shares its one account: no stream, and a 204 tells the page not to ask again.
     if ((req as any).session?.demo === true) return res.status(204).end();
+    // A page whose line was refused asks why before opening another: what a stream would be told, without holding one.
+    if (req.method === "HEAD") return res.status(streamsFull(req.userId) ? 204 : 200).end();
     subscribe(req.userId, res);
   });
 

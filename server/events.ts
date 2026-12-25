@@ -14,9 +14,9 @@
  * import, a backfill), or a burst too wide to be worth it, names none, and
  * a word with no names means "read it all", as it always did.
  *
- * A tab that loses the connection reconnects on its own; the browser does
- * that for this kind of stream. A heartbeat keeps proxies from closing a
- * quiet one.
+ * A tab that loses the connection comes back on its own: the browser does
+ * that for a dropped one, the page for a refused one (client/src/lib/event-line.ts).
+ * A heartbeat keeps proxies from closing a quiet one.
  */
 import type { Response } from "express";
 
@@ -42,6 +42,9 @@ const HEARTBEAT_MS = 25_000;
 /** The most streams one account holds at a time. */
 export const MAX_STREAMS = 12;
 
+/** Whether this account holds all the streams it may. */
+export const streamsFull = (userId: number): boolean => listening(userId) >= MAX_STREAMS;
+
 /** One tab's stream, kept until it closes. */
 export function subscribe(userId: number, res: Response): void {
   /*
@@ -50,7 +53,7 @@ export function subscribe(userId: number, res: Response): void {
    * oldest instead made a carousel: it reconnected three seconds later and
    * pushed out the next, and each tab missed whatever was said in its gap.
    */
-  if ((listeners.get(userId)?.size ?? 0) >= MAX_STREAMS) {
+  if (streamsFull(userId)) {
     res.status(204).end();
     return;
   }
