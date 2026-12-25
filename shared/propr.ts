@@ -215,13 +215,17 @@ export const triggerHit = (t: CoachTrade, mid: number): boolean => {
   return !g || (g.dir === "above" ? mid >= g.price : mid <= g.price);
 };
 
+/** How far the owner may scale one call's risk, down and up. */
+export const SCALE_MIN = 0.25;
+export const SCALE_MAX = 2;
+
 /** A reason that passes: the call is looked at again, not put aside. */
 export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the )/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 
 /** A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. */
-export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number): { ticket: ProprTicket | null; why: string | null } {
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no("no usable entry and stop");
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
@@ -261,7 +265,8 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target");
-  const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1);
+  // The owner's own word on this call's size, within what the limits below still allow.
+  const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
   const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
