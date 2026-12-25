@@ -1,7 +1,7 @@
 /**
  * The chart's bars, read ahead of the first click.
  *
- * Every chart of a market reads one cached entry (see `candlesKey`), so filling that entry in the background
+ * Every chart of a market reads one cached entry (see `candlesQuery`), so filling that entry in the background
  * makes the first open as quick as the second. BTC, ES and NQ are read as soon as the app is up; the other
  * markets with the latest posts follow once the Call Sheet is in memory. One request at a time, each market
  * once, and only for an account with the Terminal.
@@ -13,7 +13,7 @@ import type { CallCtx } from "@shared/call-sheet-view";
 import type { CallSheetData } from "@/lib/call-sheet";
 import { queryClient } from "@/lib/queryClient";
 import { prefetchTradeCandles } from "@/lib/data";
-import { candlesKey, sheetFeed, useHlSymbols } from "@/lib/terminal";
+import { candlesQuery, sheetFeed, useHlSymbols } from "@/lib/terminal";
 
 /** How often the live trades' charts are read again. */
 const AGAIN_MS = 10 * 60_000;
@@ -52,10 +52,10 @@ export function useChartPreload() {
         const at = sheetFeed(sym, names.data, false);
         if (!at) continue;
         done.add(sym);
-        const key = candlesKey(at.symbol, TF, at.feed);
-        await queryClient.prefetchQuery({ queryKey: key });
+        const query = candlesQuery(at.symbol, TF, at.feed);
+        await queryClient.prefetchQuery(query);
         // What Binance does not have (a stock, a currency pair) is read from the sheet's own source, as the chart does.
-        if (at.feed === "binance" && !filled(key)) await queryClient.prefetchQuery({ queryKey: candlesKey(sym, TF, "sheet") });
+        if (at.feed === "binance" && !filled(query.queryKey)) await queryClient.prefetchQuery(candlesQuery(sym, TF, "sheet"));
       }
     };
     // After the page's own first requests, not among them.

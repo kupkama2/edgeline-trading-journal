@@ -29,6 +29,7 @@ import { BAR_MS } from "./binance";
 import { candleStore } from "./storage";
 import { publicRelayFor, relayPublic } from "./relay";
 import { registerCache } from "./meter";
+import { Turn } from "./read-turn";
 import { forgetBars, liveBars, type BarRead } from "./bar-store";
 
 /** The pair a trade is read against, on the venue its account names. */
@@ -97,6 +98,8 @@ export async function readCandlesAt(
    * read runs behind it: the chart is there at once and catches up on the next ask. The settler never does.
    */
   staleOk = false,
+  /** Its place in the venue's queue (server/read-turn.ts). */
+  turn = new Turn(),
 ): Promise<CandleRead> {
   const bar = BAR_MS[interval] ?? 60_000;
   // A window that ends in the past is the same bars every time it is asked
@@ -104,7 +107,7 @@ export async function readCandlesAt(
   const liveEnd = endMs > Date.now() - bar;
   // A window that runs to now is cut from the market's series in memory, topped up rather than read again (server/bar-store.ts).
   if (liveEnd) {
-    const kept = await liveBars(seriesKey(pair, interval), interval, startMs, endMs, maxBars, venueRead(pair, interval), { staleOk, allowLateStart });
+    const kept = await liveBars(seriesKey(pair, interval), interval, startMs, endMs, maxBars, venueRead(pair, interval), { staleOk, allowLateStart, turn });
     if (kept) return kept;
   }
   const key = `${pair.venue ?? "binance"}:${pair.symbol}:${pair.market}:${interval}:${Math.floor(startMs)}:${liveEnd ? Math.floor(endMs / bar) : Math.floor(endMs)}:${maxBars}:${allowLateStart ? 1 : 0}`;
@@ -115,7 +118,10 @@ export async function readCandlesAt(
   const flying = inFlight.get(key);
   const last = liveEnd ? lastLive.get(lastKey) : undefined;
   const stale = staleOk && last && Date.now() - last.at < STALE_MS ? last.read : null;
-  if (flying) return stale ?? flying;
+  if (flying) {
+    flying.turn.join(turn);
+    return stale ?? flying.run;
+  }
   const run = (async () => {
     // A window read by an earlier process: served from the table, remembered here.
     if (!liveEnd) {
@@ -132,7 +138,7 @@ export async function readCandlesAt(
         }
       }
     }
-    const read = pair.venue === "hyperliquid" ? await readHlCandles(pair.symbol, interval, startMs, endMs, maxBars) : await readCandles(pair, interval, startMs, endMs, maxBars, allowLateStart);
+    const read = pair.venue === "hyperliquid" ? await readHlCandles(pair.symbol, interval, startMs, endMs, maxBars, turn) : await readCandles(pair, interval, startMs, endMs, maxBars, allowLateStart);
     // A past window is kept for good only when the read reached its end: the archive
     // stops a day short, and tomorrow's file is the whole reason to ask again.
     const complete = read.coveredTo >= endMs - bar;
@@ -142,7 +148,7 @@ export async function readCandlesAt(
     if (!liveEnd && complete && read.candles.length) void candleStore.put(key, Date.now() + ttl, JSON.stringify(read)).catch(() => {});
     return read;
   })();
-  inFlight.set(key, run);
+  inFlight.set(key, { run, turn });
   const done = run.finally(() => inFlight.delete(key));
   if (stale) {
     // The fresh read lands in the cache for the next ask; its failure is the next ask's to report.
@@ -182,7 +188,7 @@ const LIVE_TTL_MS = 60_000;
 /** Past windows are kept in the database too (candle_cache), so memory holds only the most recent few hundred. */
 const CACHE_MAX = 200;
 const candleCache = new Map<string, { read: CandleRead; until: number }>();
-const inFlight = new Map<string, Promise<CandleRead>>();
+const inFlight = new Map<string, { run: Promise<CandleRead>; turn: Turn }>();
 registerCache("windows", () => candleCache.size);
 registerCache("liveWindows", () => lastLive.size);
 function remember(key: string, read: CandleRead, ttl: number): void {
@@ -209,8 +215,8 @@ export const seriesKey = (pair: { symbol: string; market: string; venue?: string
 /** How a series is read from its venue. */
 const venueRead =
   (pair: PairRef, interval: Interval): BarRead =>
-  (from, to, allowLateStart, maxBars) =>
-    pair.venue === "hyperliquid" ? readHlCandles(pair.symbol, interval, from, to, maxBars) : readCandles(pair, interval, from, to, maxBars, allowLateStart);
+  (from, to, allowLateStart, maxBars, turn) =>
+    pair.venue === "hyperliquid" ? readHlCandles(pair.symbol, interval, from, to, maxBars, turn) : readCandles(pair, interval, from, to, maxBars, allowLateStart);
 
 /** Just the bars, for callers that do not care where they came from. */
 export async function fetchCandlesAt(
