@@ -52,19 +52,27 @@ export function useFavourites(): { list: string[]; has: (id: string) => boolean;
 }
 
 /* The drawing manager on screen, for the floating bar's tools. */
-type ToolHost = { tool: () => string | null; setTool: (k: any) => void; on: (ev: "tool", f: (k: string | null) => void) => () => void };
-let host: ToolHost | null = null;
+type ToolHost = { tool: () => string | null; setTool: (k: any) => void; on: (ev: "tool", f: (k: string | null) => void) => () => void; undo?: () => void; redo?: () => void };
+/* Every chart with drawings on the page; the first is the one last under the pointer, else the first opened. */
+let hosts: ToolHost[] = [];
 const hostListeners = new Set<() => void>();
-export function setToolHost(h: ToolHost | null): void {
-  host = h;
-  hostListeners.forEach((l) => l());
+const setHosts = (next: ToolHost[]) => {
+  const was = hosts[0];
+  hosts = next;
+  if (next[0] !== was) hostListeners.forEach((l) => l());
+};
+/** A chart whose tools the floating bar and the undo buttons can work: `use` when the pointer comes to it, `off` when it goes. */
+export function addToolHost(h: ToolHost): { use: () => void; off: () => void } {
+  setHosts([...hosts, h]);
+  return { use: () => hosts.includes(h) && setHosts([h, ...hosts.filter((x) => x !== h)]), off: () => setHosts(hosts.filter((x) => x !== h)) };
 }
+export const firstToolHost = (): ToolHost | null => hosts[0] ?? null;
 export function useToolHost(): ToolHost | null {
   return useSyncExternalStore(
     (l) => {
       hostListeners.add(l);
       return () => hostListeners.delete(l);
     },
-    () => host,
+    firstToolHost,
   );
 }

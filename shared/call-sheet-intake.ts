@@ -294,7 +294,10 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       const keys = new Set(levels.map(levelKey));
       // Levels a written summary gives are tagged with it, so the page and the tasks can tell them from the coach's own post.
       for (const l of it.levels) if (!keys.has(levelKey(l))) levels.push(parsed.kind === "video-summary" ? { ...l, note: l.note ?? "TZ summary", src: "summary" } : l);
-      return { ...it, instrument, levels, at: post.postedAt, postId: postDocId(post) };
+      // What only a fuller reading gave (a plan, drawings) stays, and a post that says nothing about bias or context leaves them.
+      const said = { ...it, bias: it.bias === "none" && prev?.bias ? prev.bias : it.bias, context: it.context || (prev?.context ?? ""), lead: it.lead ?? prev?.lead };
+      if (said.lead == null) delete said.lead;
+      return { ...prev, ...said, instrument, levels, at: post.postedAt, postId: postDocId(post) };
     });
     const keep = before.filter((it) => !fresh.some((f) => f.instrument === it.instrument.toUpperCase()));
     out.push({

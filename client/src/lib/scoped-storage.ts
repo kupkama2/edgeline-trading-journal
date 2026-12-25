@@ -22,7 +22,7 @@
  */
 
 /** Null until the gate sets it — reads before that are anonymous by design. */
-let account: number | null = null;
+let account: number | "public" | null = null;
 
 /**
  * Keys written before accounts existed, moved into the first account that
@@ -50,6 +50,11 @@ export function setStorageScope(id: number) {
   if (account === id) return;
   account = id;
   migrateOnce(id);
+}
+
+/** The shared chart page (no account): a shelf of its own, apart from every account's and from the old unscoped keys. */
+export function setPublicScope() {
+  account = "public";
 }
 
 /** The scoped name for a bare key. Unscoped until an account is known. */

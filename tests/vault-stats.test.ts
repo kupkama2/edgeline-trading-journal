@@ -116,7 +116,10 @@ describe("the finer recent record and the trailing windows", () => {
     const daily = [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27].map((d) => ({ from: T + d * D, t: T + (d + 1) * D, r: -0.01 }));
     const out = spliceFiner(weekly, daily);
     expect(out.slice(0, 2)).toEqual(weekly.slice(0, 2));
-    expect(out.slice(2)).toEqual(daily);
+    // The week the daily record starts in keeps its first day, with that day's share of the return.
+    expect(out[2]).toMatchObject({ from: T + 14 * D, t: T + 15 * D });
+    expect(out[2].r).toBeCloseTo(1.01 ** (1 / 7) - 1, 12);
+    expect(out.slice(3)).toEqual(daily);
     expect(spliceFiner(weekly, [])).toBe(weekly);
   });
   it("compounds the last days of the record", async () => {

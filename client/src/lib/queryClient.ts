@@ -6,6 +6,12 @@ export const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 /** A path on the API, on whichever origin it is served from. */
 export const apiUrl = (path: string) => `${API_BASE}${path}`;
 
+/* The shared chart page has no server behind it: it puts its own answers here (lib/public-market.ts), before anything is asked. */
+let send: (url: string, init?: RequestInit) => Promise<Response> = (url, init) => fetch(url, init);
+export function setTransport(to: typeof send): void {
+  send = to;
+}
+
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     // A session that expired mid-visit: the sign-in gate is told, rather than
@@ -25,7 +31,7 @@ export async function apiRequest(
   url: string,
   data?: unknown | undefined,
 ): Promise<Response> {
-  const res = await fetch(`${API_BASE}${url}`, {
+  const res = await send(`${API_BASE}${url}`, {
     method,
     headers: data ? { "Content-Type": "application/json" } : {},
     body: data ? JSON.stringify(data) : undefined,
@@ -43,7 +49,7 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    const res = await fetch(`${API_BASE}${queryKey.join("/")}`, {
+    const res = await send(`${API_BASE}${queryKey.join("/")}`, {
       credentials: "include",
     });
 

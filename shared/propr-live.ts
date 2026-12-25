@@ -1,0 +1,293 @@
+/**
+ * The pilot's trades on a real Propr account: what is kept of each, and what to do with one given what the coach
+ * has said and what the account shows. No reading or sending here (server/propr-live.ts does both).
+ */
+import { hlPrice, hlWire } from "./hl-orders";
+import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
+import type { CoachTrade } from "./call-sheet-view";
+import { pilotPlan } from "./pilot";
+import { PROPR_LIMITS, expired, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
+
+/** What ends or passes a one-step challenge, of the account's size. */
+export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
+export const LIVE_LIMITS = {
+  /** Of the account's size. Everything at risk going wrong at once may not lose more than this in a day: Propr's end is 3%. */
+  dayWorst: 0.025,
+  /** The day's loss, open trades included, at which everything is closed and the sender switches itself off. */
+  dayOut: 0.026,
+  /** The same for the loss in all, where Propr's end is 6%. */
+  totalOut: 0.055,
+} as const;
+
+/** An order as Propr lists it; numbers come as strings. */
+export interface PxOrder {
+  orderId: string;
+  intentId: string;
+  positionId: string | null;
+  /** "xyz:GOLD" for a market beside crypto. */
+  asset?: string;
+  type: string;
+  side: string;
+  positionSide: string;
+  status: string;
+  base: string;
+  quantity: string;
+  triggerPrice: string | null;
+  cumulativeQuantity: string;
+}
+export interface PxPosition {
+  positionId: string;
+  asset?: string;
+  base: string;
+  positionSide: string;
+  quantity: string;
+  entryPrice: string;
+  markPrice: string;
+  unrealizedPnl: string;
+  marginUsed: string;
+}
+export interface PxFill {
+  tradeId: string;
+  positionId: string;
+  base: string;
+  realizedPnl: string;
+  fee: string;
+  executedAt: string;
+}
+
+/** One request to send. Kept until Propr is seen to have it, and sent again with the same ids until then. */
+export interface LiveSend {
+  orderGroupId?: string;
+  orders: LiveOrder[];
+  sent: number;
+  /** Propr said no. Believed only once the order is not in its list. */
+  refused?: string;
+}
+export type LiveOrder = Omit<ProprOrder, "type" | "timeInForce"> & { type: ProprOrder["type"] | "market"; timeInForce: "GTC" | "IOC"; positionId?: string; closePosition?: boolean };
+
+export interface LiveTrade {
+  id: string;
+  source: string;
+  instrument: string;
+  ticket: ProprTicket;
+  leverage: number;
+  /** What the coach's prices are above this market's: he quotes the future. */
+  gap?: number;
+  /** When it was sent (ms). */
+  at: number;
+  /** When the coach posted it (ms). */
+  posted: number;
+  /** The coach's own numbers, to notice him changing them. */
+  plan: { entry: number; stop: number };
+  state: "resting" | "open" | "done";
+  /** The stop in force; only ever moved nearer. */
+  stop: number;
+  positionId?: string;
+  /** Most the position held. */
+  qty?: number;
+  filledAt?: number;
+  /** The coach's profit-takes already sent, by their time. */
+  took: string[];
+  sends: LiveSend[];
+  /** Counts the orders sent after the first, so each has an id of its own. */
+  n: number;
+  /** Refusals in a row. */
+  bad?: number;
+  /** Passes in a row the position was not in Propr's list. */
+  gone?: number;
+  /** Why it is being closed or cancelled, and in the end why it ended. */
+  how?: string;
+  /** Dollars, fees taken off, once done. */
+  pnl?: number;
+  closedAt?: number;
+}
+export interface LiveTest {
+  at: string;
+  state: "running" | "passed" | "failed";
+  steps: { what: string; ok: boolean; note?: string }[];
+  /** What each fill cost, as a share of its size. */
+  fee?: number;
+}
+export interface ProprLive {
+  on: boolean;
+  account: string | null;
+  size: number;
+  /** Seconds: when it was switched on. */
+  from: number;
+  test?: LiveTest;
+  /** The same on a market beside crypto. Passed, those are traded too. */
+  testOther?: LiveTest;
+  /** Coaches' levels being worked: when each was first seen (seconds), and the gap then. */
+  levels?: Record<string, { at: number; gap: number }>;
+  /** Why it switched itself off. */
+  halted?: string;
+  trades: LiveTrade[];
+  decisions: ProprDecision[];
+  /** Calls whose price is still far off, as last looked at. */
+  waiting?: { id: string; instrument: string; side: string; entry: number }[];
+  /** The day (UTC, as Propr counts them) whose end is told next. */
+  reported?: string;
+  /** Dollars, as last read. */
+  day?: number;
+  total?: number;
+  /** What is on the account, whoever opened it. */
+  positions?: LivePosition[];
+}
+export interface LivePosition {
+  id: string;
+  coin: string;
+  side: string;
+  mark: number;
+  /** Dollars, before the fee out. */
+  pnl: number;
+}
+export const livePositions = (list: PxPosition[]): LivePosition[] => list.map((p) => ({ id: p.positionId, coin: p.base, side: p.positionSide, mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100 }));
+/** What is still lost if the stop in force is hit; nothing once it is past the entry. */
+export const stopRisk = (t: LiveTrade): number => Math.max(0, (t.ticket.side === "long" ? 1 : -1) * (t.ticket.entry - t.stop)) * (t.qty || t.ticket.size);
+/** The finished trades' running result, a point a day (UTC). */
+export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: number; cumulativePnL: number }[] {
+  const out: { day: string; cumulativeR: number; cumulativePnL: number }[] = [];
+  let r = 0;
+  let pnl = 0;
+  for (const t of trades.filter((x) => x.state === "done" && x.filledAt && x.closedAt).sort((a, b) => a.closedAt! - b.closedAt!)) {
+    r += t.ticket.risk > 0 ? (t.pnl ?? 0) / t.ticket.risk : 0;
+    pnl += t.pnl ?? 0;
+    const day = new Date(t.closedAt!).toISOString().slice(0, 10);
+    if (out.at(-1)?.day === day) out.pop();
+    out.push({ day, cumulativeR: Math.round(r * 100) / 100, cumulativePnL: Math.round(pnl * 100) / 100 });
+  }
+  return out;
+}
+export const emptyLive = (size: number): ProprLive => ({ on: false, account: null, size, from: 0, trades: [], decisions: [] });
+
+export const num = (v: unknown): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const LIVE_ORDER = ["pending", "open", "partially_filled"];
+export const isLive = (o: Pick<PxOrder, "status">): boolean => LIVE_ORDER.includes(o.status);
+const DONE = ["win", "loss", "be", "closed"];
+const EPS = 1e-9;
+
+/** Today's result (from midnight UTC, open trades included, as Propr counts it) and the result in all. */
+export function results(fills: PxFill[], positions: PxPosition[], nowMs: number): { day: number; total: number } {
+  const midnight = Math.floor(nowMs / 86_400_000) * 86_400_000;
+  const open = positions.reduce((s, p) => s + num(p.unrealizedPnl), 0);
+  let day = open;
+  let total = open;
+  for (const f of fills) {
+    const net = num(f.realizedPnl) - num(f.fee);
+    total += net;
+    if (Date.parse(f.executedAt) >= midnight) day += net;
+  }
+  return { day, total };
+}
+
+/** Where the account stands for the next call: its own trades, and anything else found on it. */
+export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], day: number): ProprBook {
+  const book: ProprBook = { openRisk: 0, margin: 0, day, sides: new Map() };
+  for (const p of positions) book.sides.set(p.base, p.positionSide === "short" ? "short" : "long");
+  for (const o of orders) if (isLive(o)) book.sides.set(o.base, o.positionSide === "short" ? "short" : "long");
+  for (const t of doc.trades) {
+    if (t.state === "done") continue;
+    const k = t.ticket;
+    const pos = positions.find((p) => p.positionId === t.positionId);
+    const left = t.state === "open" && pos ? num(pos.quantity) : k.size;
+    const dir = k.side === "long" ? 1 : -1;
+    const fees = Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
+    book.openRisk += Math.max(0, dir * (k.entry - t.stop)) * left + fees * (left / k.size);
+    book.margin += (left * k.entry) / (t.leverage || proprLeverage(k.coin));
+    book.sides.set(k.coin, k.side);
+  }
+  return book;
+}
+/** Whether one more trade of `risk` dollars could, with everything else going wrong too, end the day past the limit. */
+export const dayHolds = (size: number, book: ProprBook, risk: number): boolean => Math.min(0, book.day) - book.openRisk - risk >= -LIVE_LIMITS.dayWorst * size;
+
+export type LiveStep =
+  | { do: "cancel"; orders: string[]; why?: string }
+  | { do: "close"; why: string; positionId: string; qty: number }
+  | { do: "reduce"; at: string; positionId: string; qty: number }
+  | { do: "stop"; price: number; positionId: string; qty: number; bare: boolean }
+  | { do: "opened"; positionId: string | null }
+  | { do: "ended"; how: string };
+
+/** The coach's stop as it stands, never farther from the entry than the one the trade was sized to. */
+export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals: number): number {
+  const his = c && initialStop(c) != null ? stopAt(stopPath({ ...c, own: undefined }), nowSec) : null;
+  if (his == null || !(his > 0)) return t.stop;
+  const px = hlPrice(his, szDecimals);
+  return t.ticket.side === "long" ? Math.max(t.stop, px) : Math.min(t.stop, px);
+}
+
+/**
+ * What one trade needs now. `entry` is the order it began with, `orders` every order of its coin, `off` a reason to
+ * take nothing new (switched off, or a loss limit). Steps are carried out in order; the next pass reads again.
+ */
+export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null): LiveStep[] {
+  const out: LiveStep[] = [];
+  const mine = orders.filter((o) => o.base === t.ticket.coin && isLive(o));
+  const filled = entry ? num(entry.cumulativeQuantity) : 0;
+  const over = !c || DONE.includes(c.status);
+  const plan = c ? pilotPlan(c) : null;
+
+  let drop: string | null = null;
+  if (entry && isLive(entry)) {
+    if (off) drop = off;
+    else if (over) drop = "the coach is out";
+    else if (!plan || plan.side !== t.ticket.side || plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")) drop = "the coach changed it";
+    else if (nowMs - t.posted > PROPR_LIMITS.staleWaitMs || (c && expired(c, nowMs))) drop = "not filled in time";
+  }
+
+  if (t.state === "resting" && !(filled > 0) && !pos) {
+    if (!entry) return out;
+    if (drop) return [{ do: "cancel", orders: [entry.orderId], why: drop }];
+    if (!isLive(entry) && entry.status !== "filled") return [{ do: "cancel", orders: mine.map((o) => o.orderId) }, { do: "ended", how: t.how ?? entry.status }];
+    return out;
+  }
+  if (t.state === "resting") out.push({ do: "opened", positionId: entry?.positionId ?? pos?.positionId ?? null });
+  if (drop && entry) out.push({ do: "cancel", orders: [entry.orderId] });
+
+  if (!pos) {
+    // Just filled, it may not be listed yet: gone only when two passes in a row say so.
+    if ((t.gone ?? 0) >= 1) {
+      const left = mine.map((o) => o.orderId);
+      if (left.length) out.push({ do: "cancel", orders: left });
+      out.push({ do: "ended", how: t.how ?? "stop or target" });
+    }
+    return out;
+  }
+  const qty = num(pos.quantity);
+  const positionId = pos.positionId;
+  const long = t.ticket.side === "long";
+  const since = t.filledAt ?? nowMs;
+  const events = c ? tradeEvents(c).filter((e) => Date.parse(e.at) >= since) : [];
+  if (over || t.how || events.some((e) => e.kind === "close")) {
+    out.push({ do: "close", why: t.how ?? "the coach is out", positionId, qty });
+    return out;
+  }
+  const stop = wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals);
+  const mark = num(pos.markPrice);
+  if (mark > 0 && (long ? mark <= stop : mark >= stop)) {
+    out.push({ do: "close", why: "price is past the stop", positionId, qty });
+    return out;
+  }
+  const stops = mine.filter((o) => o.type === "stop_market" && o.positionSide === t.ticket.side);
+  const good = stops.find((o) => Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
+  if (!good) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
+  else if (stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });
+  let left = qty;
+  for (const e of events) {
+    if (e.kind !== "tp" || !e.pct || !(e.pct > 0) || t.took.includes(e.at)) continue;
+    const cut = Math.min(left, (Math.max(t.qty ?? 0, qty) * e.pct) / 100);
+    if (cut > 0) out.push({ do: "reduce", at: e.at, positionId, qty: cut });
+    left -= cut;
+  }
+  return out;
+}
+
+const base = (accountId: string, coin: string, side: "long" | "short") => ({ accountId, exchange: "hyperliquid", productType: "perp", positionSide: side, asset: coin, base: coin, quote: "USDC", side: side === "long" ? "sell" : "buy", reduceOnly: true }) as const;
+/** An order that takes some or all of a position off now. */
+export const outOrder = (accountId: string, coin: string, side: "long" | "short", positionId: string, qty: number, all: boolean, intentId: string): LiveOrder => ({ ...base(accountId, coin, side), intentId, positionId, type: "market", timeInForce: "IOC", quantity: hlWire(qty), closePosition: all });
+/** A stop for a position that is on. */
+export const stopOrder = (accountId: string, coin: string, side: "long" | "short", positionId: string, qty: number, price: number, intentId: string): LiveOrder => ({ ...base(accountId, coin, side), intentId, positionId, type: "stop_market", timeInForce: "GTC", quantity: hlWire(qty), triggerPrice: hlWire(price) });

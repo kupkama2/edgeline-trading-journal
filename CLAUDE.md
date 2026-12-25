@@ -11,6 +11,10 @@
 - Run the tests with `npm run test:db` (add file names to run a few). It starts
   its own empty Postgres; plain `npm test` without a `DATABASE_URL` skips every
   test that needs one, and those then fail first on GitHub.
+- Run the whole suite before committing a code change (under a minute), not
+  only the change's own tests: some tests read all the source, such as the one
+  that money goes through `fmtAmount`. Skipped files are not a pass, and a red
+  test is not "the environment" until you have shown why.
 
 ## Design: less is more
 

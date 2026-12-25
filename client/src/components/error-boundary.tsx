@@ -15,7 +15,7 @@ import { isStaleChunk, reloadForNewBuild } from "@/lib/new-build";
  * closed. `resetKey` clears it when it changes: going to another page is a
  * fresh start.
  */
-export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string; what?: string }, { error: Error | null }> {
+export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string; what?: string; note?: string }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 
   static getDerivedStateFromError(error: Error) {
@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
         <p className="flex items-center gap-2 font-semibold text-amber-500">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {this.props.what ?? "This page"} could not be drawn.
         </p>
-        <p className="mt-1 text-xs text-muted-foreground">Nothing was lost: what you logged is saved. The rest of the journal still works.</p>
+        <p className="mt-1 text-xs text-muted-foreground">{this.props.note ?? "Nothing was lost: what you logged is saved. The rest of the journal still works."}</p>
         <p className="mt-2 break-words font-mono text-[12px] text-muted-foreground">{String(error.message || error).slice(0, 240)}</p>
         <div className="mt-3 flex gap-2">
           <Button size="sm" variant="outline" className="h-8" onClick={() => this.setState({ error: null })} data-testid="button-error-retry">

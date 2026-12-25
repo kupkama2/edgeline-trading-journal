@@ -257,7 +257,7 @@ async function readEvm(a: PortfolioAddress, costs: Map<string, number>): Promise
             const own = costs.get(key);
             out.positions.push(own != null ? withCost(base, own, "owner") : base);
           }
-          out.errors.push({ address: a.address, where: chain.name, message: `${why}; showing ${chain.native} and the main stablecoins read from the chain itself, other tokens are missing`, stale: true });
+          out.errors.push({ address: a.address, where: chain.name, message: `${why}; showing ${chain.native} and the main stablecoins read from the chain itself, other tokens are missing`, partial: true });
         } catch (err2: any) {
           out.errors.push({ address: a.address, where: chain.name, message: `${why}; and the chain's own node: ${String(err2?.message ?? err2).slice(0, 120)}` });
         }
@@ -455,9 +455,11 @@ async function readPortfolioNow(userId: number): Promise<PortfolioRead> {
   cache.set(userId, { at: Date.now(), read });
   // The value over time: a row an hour at most, from whichever read comes first —
   // and only from a whole read: a wallet that could not be read would chart as a drop to zero.
-  if (addresses.length && read.errors.every((e) => e.stale)) {
+  // One read in part (tokens missing) would chart as a loss too, so it is kept only when there has been no whole read for a day.
+  if (addresses.length && read.errors.every((e) => e.stale || e.partial)) {
     const last = await portfolioStore.lastSnapshotAt(userId);
-    if (!last || Date.now() - new Date(last).getTime() >= SNAPSHOT_EVERY_MS) {
+    const every = read.errors.some((e) => e.partial) ? 86_400_000 : SNAPSHOT_EVERY_MS;
+    if (!last || Date.now() - new Date(last).getTime() >= every) {
       await portfolioStore.snapshot(userId, read.at, read.totals.value, read.totals.pnl, JSON.stringify({ ...read.totals.byKind, sig: compositionOf(read) })).catch(() => {});
     }
   }
