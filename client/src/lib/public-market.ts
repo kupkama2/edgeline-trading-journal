@@ -4,13 +4,11 @@
  * browser, in the shape the server gives them, so the chart is the very same component. Anything else a chart
  * component might ask for is answered "not here", never sent.
  */
+import { BINANCE_HTTP as BINANCE, HL_HTTP as HL } from "@/lib/quotes";
 import { BASE_TFS, tfMs } from "@/lib/timeframes";
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 type Bar = { t: number; o: number; h: number; l: number; c: number; v: number; tb?: number };
-const env = (import.meta as any).env ?? {};
-const HL = env.VITE_HYPERLIQUID_HTTP ?? "https://api.hyperliquid.xyz";
-const BINANCE = env.VITE_BINANCE_FUTURES_HTTP ?? "https://fapi.binance.com";
 const PAGE = 1000;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
