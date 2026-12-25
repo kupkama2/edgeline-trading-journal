@@ -145,6 +145,23 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       };
       expect(await sheetAs("br")).toEqual({ encoding: "br", body: page });
       expect(await sheetAs("identity")).toEqual({ encoding: null, body: page });
+      // Nor sent again after a price run, after a write to a document the page is not given, or by a restarted server.
+      const stillHeld = async () => (await fetch(`${base}/api/call-sheet`, { headers: { ...owner, "If-None-Match": tag } })).status;
+      const { refreshCallSheetPrices } = await import("../server/call-sheet-prices");
+      const { callSheetGen } = await import("../server/storage");
+      const saidOfPrices = async () => (await (await fetch(`${base}/api/call-sheet/candles`, { headers: owner })).json()).prices;
+      const ran = (await saidOfPrices())?.at;
+      await refreshCallSheetPrices(Date.now() + 1);
+      expect((await saidOfPrices()).at).not.toBe(ran);
+      expect(await stillHeld()).toBe(304);
+      await push([{ op: "set", collection: "meta", id: "pinegen", data: { big: "another working document" } }], TOKEN);
+      expect(await stillHeld()).toBe(304);
+      callSheetGen.docs += 1_000_000;
+      expect(await stillHeld()).toBe(304);
+      // What stands beside the documents counts too.
+      process.env.CALL_SHEET_TOKEN = "short";
+      expect(await stillHeld()).toBe(200);
+      process.env.CALL_SHEET_TOKEN = TOKEN;
       await push([{ op: "update", collection: "trades", id: "t1", data: { entry: 101 } }], TOKEN);
       expect((await sheetAs("br")).body.trades[0].entry).toBe(101);
       expect(page.trades[0]).toMatchObject({ id: "t1", instrument: "SOL" });
