@@ -188,22 +188,24 @@ export const candlesQuery = (symbol: string | null, interval: string, feed: Feed
 };
 function useOnScreen(symbol: string | null, interval: string, feed: Feed): void {
   // A layout effect, so it is known before any part of the page sends its read (those go out in effects).
-  useLayoutEffect(() => {
-    if (!symbol) return;
-    const url = candlesKey(symbol, interval, feed)[0];
-    onScreen.set(url, (onScreen.get(url) ?? 0) + 1);
-    // This market's reads already on their way for less: asked again for what they are now, which moves the server's one read of each up.
-    if (feed === "hyperliquid")
-      asking.forEach((why, at) => {
-        if (marketPart(at) !== marketPart(url) || at.includes("&before=") || why === "chart" || why === readFor(at)) return;
-        void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ ...drawn, queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal) }));
-      });
-    return () => {
-      const n = (onScreen.get(url) ?? 1) - 1;
-      if (n > 0) onScreen.set(url, n);
-      else onScreen.delete(url);
-    };
-  }, [symbol, interval, feed]);
+  useLayoutEffect(() => (symbol ? putOnScreen(symbol, interval, feed) : undefined), [symbol, interval, feed]);
+}
+/** A chart is on screen, until the function returned is called. */
+export function putOnScreen(symbol: string, interval: string, feed: Feed): () => void {
+  const url = candlesKey(symbol, interval, feed)[0];
+  onScreen.set(url, (onScreen.get(url) ?? 0) + 1);
+  // This market's reads already on their way for less: asked again for what they are now, which moves the server's one read of each up.
+  if (feed === "hyperliquid")
+    asking.forEach((why, at) => {
+      if (marketPart(at) !== marketPart(url) || at.includes("&before=") || why === "chart" || why === readFor(at)) return;
+      // `staleTime`: also when older bars are held, or the refresh let go here would be lost.
+      void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ ...drawn, queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal), staleTime: 0 }));
+    });
+  return () => {
+    const n = (onScreen.get(url) ?? 1) - 1;
+    if (n > 0) onScreen.set(url, n);
+    else onScreen.delete(url);
+  };
 }
 /** The market and feed in a candles key, without the timeframe or the page. */
 const marketPart = (key: string): string => key.replace(/&(interval|before)=[^&]*/g, "");

@@ -108,7 +108,8 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  * urgent always finds room. "now" may use all of it: accounts, positions,
  * orders, rules, and whatever does not say otherwise. "chart" is the chart on
  * screen. "beside" is what a page reads beside it: the market's other
- * timeframes and its history. "ahead" is charts nobody has opened yet.
+ * timeframes and its history. "ahead" is charts nobody has opened yet. These
+ * two move up a lane for each minute they wait, as far as "chart".
  * "background" is the screener, the liquidation map and snapshots. After a
  * 429 the background lane stands back for a while, and the others wait a beat
  * and try again twice before they give up.
@@ -141,11 +142,12 @@ let standBackUntil = 0;
 const nap = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function take(w: number, turn: Turn): Promise<void> {
+  const since = Date.now();
   for (;;) {
     if (turn.dropped) throw new ReadDropped("Nobody is waiting for this read any more.");
     // Read anew each time round: the turn may have been moved up while it waited.
-    const cap = Math.floor(LIMIT * SHARE[turn.lane]);
     const now = Date.now();
+    const cap = Math.floor(LIMIT * SHARE[turn.laneAfter(now - since)]);
     if (turn.lane === "background" && now < standBackUntil) {
       await turn.wait(standBackUntil - now);
       continue;

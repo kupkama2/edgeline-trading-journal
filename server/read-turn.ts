@@ -29,6 +29,15 @@ export class Turn {
     return this.askers.every((gone) => gone?.() === true);
   }
 
+  /**
+   * The lane it may use after waiting this long: one up for each minute, or charts opened one after the other could keep
+   * a page's history waiting for good. Never past "chart": the last of the minute stays with the orders.
+   */
+  laneAfter(waited: number): Lane {
+    if (this.lane !== "ahead" && this.lane !== "beside") return this.lane;
+    return ORDER[Math.min(ORDER.indexOf("chart"), ORDER.indexOf(this.lane) + Math.floor(waited / 60_000))];
+  }
+
   /** Someone else wants the same read: moved up at once if they are more urgent. */
   join(other: Turn): void {
     this.askers.push(...other.askers);
