@@ -867,6 +867,8 @@ async function logFlags(at: string, t0: number, rows: ScreenerRow[]): Promise<vo
 
 const TRACK_DAYS = 30;
 const TRACK_TTL_MS = 10 * 60_000;
+/** Coins read from the database at a time: more in one go, and unpacking them holds up everything else the server is doing. */
+const TRACK_BATCH = 10;
 let trackCache: { at: number; value: FlagTrack } | null = null;
 
 /**
@@ -888,11 +890,23 @@ export async function flagTrackRecord(nowFn: () => number = Date.now): Promise<F
     series.get(m.coin)!.push({ at: new Date(m.at).getTime(), mark: m.mark });
   }
   const from = new Date(since).getTime();
-  for (const coin of coins) {
-    const s = await storedSeries(coin);
+  const addCloses = (coin: string, hourly: ScreenerCandle[]): void => {
     // An hour's close is the price at the end of the hour.
-    const closes = completeBars(s["1h"], HOUR_MS, now).filter((b) => b.t + HOUR_MS >= from && b.c > 0).map((b) => ({ at: b.t + HOUR_MS, mark: b.c }));
+    const closes = completeBars(hourly, HOUR_MS, now).filter((b) => b.t + HOUR_MS >= from && b.c > 0).map((b) => ({ at: b.t + HOUR_MS, mark: b.c }));
     if (closes.length) series.set(coin, [...(series.get(coin) ?? []), ...closes].sort((a, b) => a.at - b.at));
+  };
+  // More coins are flagged in a month than the cache holds, so this only looks in it: read through it, they would
+  // push out the coins being looked at. The rest come a batch at a time, and only their closes are kept.
+  const unread: string[] = [];
+  for (const coin of coins) {
+    const hit = seriesCache.get(coin);
+    if (hit) addCloses(coin, hit["1h"]);
+    else unread.push(coin);
+  }
+  for (let i = 0; i < unread.length; i += TRACK_BATCH) {
+    const batch = unread.slice(i, i + TRACK_BATCH);
+    const bodies = await screenerStore.seriesFor(batch, "1h");
+    for (const coin of batch) addCloses(coin, parseSeries(bodies.get(coin) ?? null));
   }
   const value = summarizeFlags(log, series, now, since);
   trackCache = { at: now, value };
