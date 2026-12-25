@@ -524,7 +524,6 @@ function TradeSheet({ onClose, children }: { onClose: () => void; children: Reac
   );
 }
 
-/** One trade unfolded under the row it was clicked on: the same detail as its own page, in place. */
 /** Our own trade of a coach's call, in the chart's prices: where and when it got in, and its stop and target as they stand. */
 export interface OurTrade {
   /** ms. */
@@ -534,7 +533,7 @@ export interface OurTrade {
   target?: number | null;
 }
 /**
- * A coach's trade opened in place. With `ours`, under a row that already names it: the chart first, with our own
+ * One trade unfolded under the row it was clicked on: the same detail as its own page, in place. With `ours`, under a row that already names it: the chart first, with our own
  * trade as the box, and nothing the row has said.
  */
 export function TradeUnfold({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: OurTrade | true }) {
@@ -669,10 +668,10 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
   // Its entry, stop and target need no lines across. Behind it, how far price went its way: the most it could have made.
   const position = useMemo(() => {
     if (!num(t.entry) || !dir) return null;
-    // Still waiting: the box it would be, ahead of price.
-    if (t.status === "planned") return num(t.stop) || num(t.target) ? { from: Math.floor(t0 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
     // Our own trade of it: from our fill, at our price, to the stop and target on our book.
     if (got) return { from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: num(got.target) ? got.target : num(t.target) ? t.target : null };
+    // Still waiting: the box it would be, ahead of price.
+    if (t.status === "planned") return num(t.stop) || num(t.target) ? { from: Math.floor(t0 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
     return {
       from: Math.floor(t0 / 1000),
@@ -741,13 +740,18 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
         )}
       </nav>
       <Card className={bare ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-4"}>
-        <div className={bare ? "hidden" : "flex flex-wrap items-center gap-x-3 gap-y-1"}>
-          <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
-          <SideWord side={t.side} />
-          <ResBadge status={t.status} />
-          <ConfMark c={callConfidence(t)} />
-          <CoachTag ctx={ctx} id={t.source} className="text-sm" />
-          <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {/* Under a row that names the trade, only what can be done with it. */}
+          {!bare && (
+            <>
+              <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
+              <SideWord side={t.side} />
+              <ResBadge status={t.status} />
+              <ConfMark c={callConfidence(t)} />
+              <CoachTag ctx={ctx} id={t.source} className="text-sm" />
+              <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
+            </>
+          )}
           <span className="ml-auto flex flex-wrap items-center gap-1.5">
             <span className="flex overflow-hidden rounded-md border border-border text-[11px]" role="group" aria-label="Kind of position" title={own.horizon ? "Set by you. Click it again to let the coach's words decide." : "Read from the coach's words. Click to set it yourself."}>
               {HORIZONS.map((h) => (
