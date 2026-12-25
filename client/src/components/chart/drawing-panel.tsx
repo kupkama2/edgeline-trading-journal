@@ -102,7 +102,7 @@ export function ToolsMenu({ tool, onPick, children }: { tool: string | null; onP
           }}
         >
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <input autoFocus value={find} onChange={(e) => setFind(e.target.value)} className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" aria-label="Find a tool" data-testid="draw-tools-find" />
+          <input autoFocus={!window.matchMedia("(hover: none)").matches} value={find} onChange={(e) => setFind(e.target.value)} className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" aria-label="Find a tool" data-testid="draw-tools-find" />
           <button type="button" onClick={() => setToolBar(null)} disabled={bar.join() === DEFAULT_BAR.join()} className={`${iconBtn} disabled:opacity-30`} title="The default bar" aria-label="The default bar" data-testid="draw-tools-reset">
             <RotateCcw className="h-3.5 w-3.5" />
           </button>

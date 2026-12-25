@@ -6,8 +6,10 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan } from "./pilot";
-import { PROPR_LIMITS, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
+import { PROPR_LIMITS, expired, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
 
+/** What ends or passes a one-step challenge, of the account's size. */
+export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
 export const LIVE_LIMITS = {
   /** Of the account's size. Everything at risk going wrong at once may not lose more than this in a day: Propr's end is 3%. */
   dayWorst: 0.025,
@@ -22,6 +24,8 @@ export interface PxOrder {
   orderId: string;
   intentId: string;
   positionId: string | null;
+  /** "xyz:GOLD" for a market beside crypto. */
+  asset?: string;
   type: string;
   side: string;
   positionSide: string;
@@ -33,6 +37,7 @@ export interface PxOrder {
 }
 export interface PxPosition {
   positionId: string;
+  asset?: string;
   base: string;
   positionSide: string;
   quantity: string;
@@ -66,6 +71,8 @@ export interface LiveTrade {
   instrument: string;
   ticket: ProprTicket;
   leverage: number;
+  /** What the coach's prices are above this market's: he quotes the future. */
+  gap?: number;
   /** When it was sent (ms). */
   at: number;
   /** When the coach posted it (ms). */
@@ -98,21 +105,58 @@ export interface LiveTest {
   at: string;
   state: "running" | "passed" | "failed";
   steps: { what: string; ok: boolean; note?: string }[];
+  /** What each fill cost, as a share of its size. */
+  fee?: number;
 }
 export interface ProprLive {
   on: boolean;
   account: string | null;
   size: number;
-  /** Seconds: when it was switched on. Calls posted before are not taken. */
+  /** Seconds: when it was switched on. */
   from: number;
   test?: LiveTest;
+  /** The same on a market beside crypto. Passed, those are traded too. */
+  testOther?: LiveTest;
+  /** Coaches' levels being worked: when each was first seen (seconds), and the gap then. */
+  levels?: Record<string, { at: number; gap: number }>;
   /** Why it switched itself off. */
   halted?: string;
   trades: LiveTrade[];
   decisions: ProprDecision[];
+  /** Calls whose price is still far off, as last looked at. */
+  waiting?: { id: string; instrument: string; side: string; entry: number }[];
+  /** The day (UTC, as Propr counts them) whose end is told next. */
+  reported?: string;
   /** Dollars, as last read. */
   day?: number;
   total?: number;
+  /** What is on the account, whoever opened it. */
+  positions?: LivePosition[];
+}
+export interface LivePosition {
+  id: string;
+  coin: string;
+  side: string;
+  mark: number;
+  /** Dollars, before the fee out. */
+  pnl: number;
+}
+export const livePositions = (list: PxPosition[]): LivePosition[] => list.map((p) => ({ id: p.positionId, coin: p.base, side: p.positionSide, mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100 }));
+/** What is still lost if the stop in force is hit; nothing once it is past the entry. */
+export const stopRisk = (t: LiveTrade): number => Math.max(0, (t.ticket.side === "long" ? 1 : -1) * (t.ticket.entry - t.stop)) * (t.qty || t.ticket.size);
+/** The finished trades' running result, a point a day (UTC). */
+export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: number; cumulativePnL: number }[] {
+  const out: { day: string; cumulativeR: number; cumulativePnL: number }[] = [];
+  let r = 0;
+  let pnl = 0;
+  for (const t of trades.filter((x) => x.state === "done" && x.filledAt && x.closedAt).sort((a, b) => a.closedAt! - b.closedAt!)) {
+    r += t.ticket.risk > 0 ? (t.pnl ?? 0) / t.ticket.risk : 0;
+    pnl += t.pnl ?? 0;
+    const day = new Date(t.closedAt!).toISOString().slice(0, 10);
+    if (out.at(-1)?.day === day) out.pop();
+    out.push({ day, cumulativeR: Math.round(r * 100) / 100, cumulativePnL: Math.round(pnl * 100) / 100 });
+  }
+  return out;
 }
 export const emptyLive = (size: number): ProprLive => ({ on: false, account: null, size, from: 0, trades: [], decisions: [] });
 
@@ -192,7 +236,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     if (off) drop = off;
     else if (over) drop = "the coach is out";
     else if (!plan || plan.side !== t.ticket.side || plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")) drop = "the coach changed it";
-    else if (nowMs - t.posted > PROPR_LIMITS.staleWaitMs) drop = "not filled in a day";
+    else if (nowMs - t.posted > PROPR_LIMITS.staleWaitMs || (c && expired(c, nowMs))) drop = "not filled in time";
   }
 
   if (t.state === "resting" && !(filled > 0) && !pos) {

@@ -538,18 +538,28 @@ server, three buttons there do it for real:
 
 - **Test** buys the smallest BTC order on the account, checks that its stop
   and target are attached, moves the stop, and closes it. Costs about $0.15.
-- **Start** (once the test passed on that account) sends new calls as orders.
+- **Start** (once the test passed on that account) sends the coaches' calls of
+  the last seven days that are still on, and new ones: a waiting call when price
+  is within 2% of its entry, one the coach is in only near his entry and if he
+  has not moved his stop or taken profit since.
+- **Test other markets** does the same with about $50 of gold. Once passed,
+  calls on stocks, metals, oil, forex and indices are sent too, at an eighth
+  of a crypto trade's risk (0.05% of the account), and so are the levels of the
+  coaches in `meta/pilotPrefs`, at half of that. Futures prices (ES, NQ) are
+  moved by the gap to the index perp, measured on the same minutes of both;
+  while the futures are closed or change contract, nothing new is taken.
 - **Stop** cancels what is waiting. Open positions keep their stops and are
   followed to their end.
 
 It switches itself off, closing everything, at 2.6% lost in a day or 5.5% in
 all (a Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so
-do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram.
+do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram, with each day's result after midnight UTC.
 
 | Variable | Default | |
 |---|---|---|
-| `PROPR_API_KEY` | none | From Settings in the Propr app. Set it in Render only. |
+| `PROPR_API_KEY` | none | Only if the key is not saved on the Propr page, where it is kept encrypted. The key needs Orders and Account details read and write; Positions, Trades and Challenges read. |
 | `PROPR_SIZE` | 5000 | The size the paper decisions use without a key. A real account's size is read from Propr; this stands in only if Propr does not say. |
 | `PROPR_LIVE` | on | `off` stops everything that sends, open positions included: their stops stay at Propr, nobody follows them. |
+| `PROPR_OTHER` | on | `off` takes nothing new beside crypto. |
 | `PROPR_TEST` | on | `off` stops the paper decisions. |
 | `PROPR_BASE` | `https://api.propr.xyz/v1` | `https://api.beta.propr.xyz/v1` for Propr's test system. |

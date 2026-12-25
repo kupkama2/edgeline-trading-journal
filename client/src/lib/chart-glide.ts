@@ -1,4 +1,5 @@
-import type { IChartApi, ISeriesApi } from "lightweight-charts";
+import { PriceScaleMode, type IChartApi, type ISeriesApi } from "lightweight-charts";
+import { readPriceView, scaledView, setPriceView } from "@/lib/price-view";
 
 /**
  * The chart's own glide runs on for about a third of a second and the owner found it too much, and its wheel
@@ -20,10 +21,10 @@ export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISerie
   /* Dragging the price scale up or down: once let go, the scaling carries on a little, as the time glide does.
      Sampled as the log of the scale's height, so a throw grows or shrinks it by a factor. */
   let axis: { t: number; v: number }[] | null = null;
-  const priceSpan = () => {
-    const r = series?.priceScale().getVisibleRange();
-    return r && r.to > r.from ? r : null;
-  };
+  const isLog = () => series?.priceScale().options().mode === PriceScaleMode.Logarithmic;
+  const priceSpan = () => (series ? readPriceView(chart, series) : null);
+  /** The log of the scale's height as it is on the screen. */
+  const tall = (r: { from: number; to: number }) => Math.log(isLog() && r.from > 0 ? Math.log(r.to / r.from) : r.to - r.from);
   let samples: { t: number; x: number }[] = [];
   let pressed = false;
   let raf = 0;
@@ -42,7 +43,7 @@ export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISerie
     const box = host.getBoundingClientRect();
     const r0 = priceSpan();
     if (series && r0 && e.clientX - box.left > ts.width() && e.clientY - box.top < box.height - ts.height()) {
-      axis = [{ t: e.timeStamp, v: Math.log(r0.to - r0.from) }];
+      axis = [{ t: e.timeStamp, v: tall(r0) }];
       return;
     }
     axis = null;
@@ -53,7 +54,7 @@ export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISerie
   const move = (e: PointerEvent) => {
     if (axis) {
       const r = priceSpan();
-      if (r) axis.push({ t: e.timeStamp, v: Math.log(r.to - r.from) });
+      if (r) axis.push({ t: e.timeStamp, v: tall(r) });
       while (axis.length > 2 && e.timeStamp - axis[0].t > 80) axis.shift();
       return;
     }
@@ -70,7 +71,7 @@ export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISerie
       const r = priceSpan();
       if (!r || samples.length < 2 || e.timeStamp - samples[samples.length - 1].t > 60) return;
       const dt = e.timeStamp - samples[0].t;
-      let v = dt > 0 ? (Math.log(r.to - r.from) - samples[0].v) / dt : 0;
+      let v = dt > 0 ? (tall(r) - samples[0].v) / dt : 0;
       if (!Number.isFinite(v) || Math.abs(v) < 0.0002) return;
       // At most half again, or half as tall, however hard the throw.
       v = Math.sign(v) * Math.min(Math.abs(v), Math.log(1.5) / TAU);
@@ -80,11 +81,10 @@ export function attachGlide(chart: IChartApi, host: HTMLElement, series?: ISerie
         last = now;
         const k = Math.exp(-t / TAU);
         const cur = priceSpan();
-        if (!cur) return;
-        const f = Math.exp(v * TAU * (1 - k));
-        const mid = (cur.from + cur.to) / 2;
-        const half = ((cur.to - cur.from) / 2) * f;
-        series!.priceScale().setVisibleRange({ from: mid - half, to: mid + half });
+        // Automatic again (another market opened, a double click on the scale): the throw is over, or it would pin
+        // the scale to the prices left behind.
+        if (!cur || series!.priceScale().options().autoScale) return;
+        setPriceView(chart, series!, scaledView(cur, Math.exp(v * TAU * (1 - k)), isLog()));
         v *= k;
         raf = Math.abs(v) > 0.00005 ? requestAnimationFrame(step) : 0;
       };

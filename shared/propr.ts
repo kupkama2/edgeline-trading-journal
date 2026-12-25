@@ -8,24 +8,28 @@
  * a breach is final and counts open losses.
  */
 import { HL_TRADFI } from "./call-sheet";
-import { isInferred, postedAtSec } from "./call-sheet-trades";
+import { initialStop, isInferred, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { hlWire, sizeHlPlan } from "./hl-orders";
 import { pilotPlan, type PilotPos } from "./pilot";
+import { OTHER } from "./propr-other";
 
 export const PROPR_LIMITS = {
   /** Of the account's size, on one trade. Half when something in the call was inferred. */
-  risk: 0.0025,
+  risk: 0.004,
   /** On everything resting or running at once, to the stops in force. */
   openRisk: 0.015,
   /** Lost since midnight UTC, when Propr's day starts: nothing new until the next. */
   dayLoss: 0.02,
   /** Of the account's size, held as margin by everything at once. */
   margin: 0.5,
-  /** A call the coach is already in, by its age. */
+  /** A call the coach is already in is his trade as it began for this long; after it, only if he has not touched it since. */
   staleOpenMs: 15 * 60_000,
-  /** A waiting call, by its age. */
-  staleWaitMs: 24 * 3600_000,
+  /** Any call, by its age. */
+  staleWaitMs: 7 * 24 * 3600_000,
+  /** A waiting call's order goes out when price is this near, and comes back when it is `leave` away: a far one would hold risk the next call needs. */
+  near: 0.02,
+  leave: 0.05,
   /** How far price may have gone from the entry towards the target, in R, when the coach is already in. */
   drift: 0.25,
 } as const;
@@ -43,6 +47,8 @@ export interface ProprMarket {
   mid: number;
   /** What the account is set to on this coin, when it was asked. */
   leverage?: number;
+  /** A market beside crypto: traded small, at the fee its own test paid. */
+  other?: { fee: number };
 }
 export interface ProprTicket {
   coin: string;
@@ -116,18 +122,36 @@ export function proprBook(doc: ProprDoc, positions: PilotPos[], nowMs: number): 
   return book;
 }
 
+/** When a call was made (seconds): its minute, or the start of its day when that is all it has. */
+export function saidSec(t: CoachTrade): number | null {
+  const day = typeof t.date === "string" ? Date.parse(`${t.date}T00:00:00Z`) : NaN;
+  return postedAtSec(t) ?? (Number.isFinite(day) ? day / 1000 : null);
+}
+/** Past the time the call was good for, where it has one. */
+export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
+/** A waiting call whose entry price is still far away: nothing to send yet. */
+export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
+/** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */
+const touched = (t0: CoachTrade, nowMs: number): boolean => {
+  const t = { ...t0, own: undefined };
+  return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
+};
+
 const no = (why: string) => ({ ticket: null, why });
 
 /** A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. */
 export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no("no usable entry and stop");
-  if (HL_TRADFI[t.instrument] || !m) return no("not a crypto market");
+  if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
   if (!(m.mid > 0)) return no("no live price");
-  const posted = postedAtSec(t);
+  if (Array.isArray(t.inferred) && t.inferred.includes("setup")) return no("not a call he made");
+  const posted = saidSec(t);
   if (posted == null) return no("no time on the call");
   const waiting = t.status === "planned";
-  if (nowMs - posted * 1000 > (waiting ? PROPR_LIMITS.staleWaitMs : PROPR_LIMITS.staleOpenMs)) return no("seen too late");
+  const age = nowMs - posted * 1000;
+  if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
+  if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
@@ -138,15 +162,23 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   // A limit on the far side of price fills at once, before the breakout the coach is waiting for.
   if (waiting && dir * (m.mid - plan.entry) < 0) return no("waits for a breakout");
 
+  const fee = m.other?.fee ?? PROPR_FEE;
+  if (m.other) {
+    if (Math.abs(plan.entry - m.mid) > OTHER.far * m.mid) return no("its price is not this market's");
+    if (2 * fee * plan.entry > per) return no("the stop is nearer than the fees");
+    // Each of these markets is held on its own margin, and is closed when that is gone.
+    if (per / plan.entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
+  }
+
   const other = book.sides.get(m.coin);
   if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target");
-  const risk = size * PROPR_LIMITS.risk * (inferred ? 0.5 : 1);
-  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: plan.entry, stop: plan.stop, target: plan.target, risk: (risk * per) / (per + plan.entry * 2 * PROPR_FEE) });
+  const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1);
+  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: plan.entry, stop: plan.stop, target: plan.target, risk: (risk * per) / (per + plan.entry * 2 * fee) });
   if (z.problems.length) return no(z.problems[0]);
-  const loss = z.loss + z.notional * 2 * PROPR_FEE;
+  const loss = z.loss + z.notional * 2 * fee;
   if (book.openRisk + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100 }, why: null };

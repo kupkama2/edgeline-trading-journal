@@ -42,8 +42,9 @@ import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/com
 import { type ReplayEvent } from "@shared/replay";
 import { ChevronRight, Eye, EyeOff, Play } from "lucide-react";
 import { DAYS_ID, levelId, useChartHidden } from "@/lib/chart-hidden";
-import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
-import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
+import { DrawingBar, drawingBusy, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
+import { latestBars } from "@/lib/price-view";
+import { ChartKeys, takesKey, type ChartKeysOpts } from "@/components/chart/chart-keys";
 import { FIB_BANDS, FIB_LEVELS, sameBand } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp } from "@shared/terminal-rules";
 import { setUpTrade } from "@/lib/trade-setup";
@@ -59,6 +60,7 @@ import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, typ
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
 import { useLineLooks, type LineLooks } from "@/lib/indicator-styles";
 import { styleCandles, type CandleStyle } from "@/lib/candle-style";
+import { keepSlid, olderThan } from "@/lib/older-bars";
 import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lineOpts, PositionShade, SQUEEZE, VolumeProfileShade, ZoneShade, type Seg } from "@/components/chart/shades";
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
@@ -170,6 +172,11 @@ export function withAlpha(c: string, a: number): string {
   return c;
 }
 
+/** The newest bars at a width candles read at, with a little room on the right: how a chart opens, and what "Reset view" goes back to. */
+function showLatest(chart: IChartApi, n: number) {
+  if (n > 0) chart.timeScale().setVisibleLogicalRange(latestBars(n, chart.timeScale().width()));
+}
+
 function palette(host: HTMLElement) {
   const cs = getComputedStyle(host);
   const tok = (name: string, alpha?: number, fallback = "#888888") => {
@@ -226,7 +233,7 @@ export function TradeChart({
   onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
 }) {
   const [tf, setTf] = useState<Timeframe>("auto");
-  const { data, isLoading, isFetching } = useTradeCandles(
+  const { data, isLoading, isFetching, isPlaceholderData } = useTradeCandles(
     trade.id,
     tf === "auto" ? undefined : tf,
   );
@@ -431,6 +438,7 @@ export function TradeChart({
         <Candles
           tradeId={trade.id}
           interval={data.interval ?? "1h"}
+          held={isPlaceholderData}
           candles={candles}
           levels={replaying ? replay.levels : shownLevels}
           onLevel={replaying ? undefined : onLevel}
@@ -504,6 +512,7 @@ export function Candles({
   exitMs,
   loadPage,
   seriesKey,
+  held = false,
   height = HEIGHT,
   entryActions,
   visibleUntil,
@@ -570,6 +579,8 @@ export function Candles({
   loadPage?: (before: number) => Promise<{ candles?: Candle[] }>;
   /** What "a new set of bars" means when there is no trade id: the symbol. */
   seriesKey?: string;
+  /** The bars are still the ones shown before (another market's or timeframe's), kept up until the asked ones are in. */
+  held?: boolean;
   height?: number;
   /**
    * Buttons that ride the entry line — "+TP" and "+SL", the way a charting
@@ -867,7 +878,18 @@ export function Candles({
     // A fetch still in flight belongs to the old timeframe; it must not hold
     // the loader shut for the new one either.
     loadingRef.current = false;
-  }, [tradeId, seriesKey, interval]);
+    // Bricks have no pages, and the bars paged in before are no part of them.
+  }, [tradeId, seriesKey, interval, held, candleStyle === "renko"]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The window moves on a bar at a time: what leaves its front joins the pages before it.
+  const slidFrom = useRef(candles);
+  useEffect(() => {
+    const was = slidFrom.current;
+    slidFrom.current = candles;
+    const next = keepSlid(olderRef.current, was, candles);
+    if (next === olderRef.current) return;
+    olderRef.current = next;
+    setOlderN(next.length);
+  }, [candles]);
 
   /** Everything drawn: pages scrolled into, then the trade's own window — cut at the replay's clock when there is one. */
   /** A tick on a series' last bar. The chart refuses a time older than what it holds: false then, and the caller draws the series whole. */
@@ -888,7 +910,8 @@ export function Candles({
     const { candles, until } = shownNow.current;
     const kept = barsKept.current;
     if (kept && kept.older === olderRef.current && kept.candles === candles && kept.until === until) return kept.out;
-    const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
+    const older = olderThan(olderRef.current, candles);
+    const all = older.length ? [...older, ...candles] : candles;
     const out = until == null ? all : all.filter((k) => k.t <= until);
     barsKept.current = { older: olderRef.current, candles, until, out };
     return out;
@@ -1054,7 +1077,8 @@ export function Candles({
    */
   async function loadOlder() {
     const a = api.current;
-    if (!a || loadingRef.current || exhaustedRef.current) return;
+    // Bars kept up for another market or timeframe are not the ones to page back from.
+    if (!a || held || loadingRef.current || exhaustedRef.current) return;
     const drawn = bars();
     if (drawn.length === 0) return;
     loadingRef.current = true;
@@ -2460,8 +2484,10 @@ export function Candles({
     // bar appended every minute must not yank the view back to the default.
     // The server's window slides forward a bar at a time: bars that overlap the ones drawn before are the same
     // window, and only a market, a timeframe or a stretch of time not seen before fits the view again.
-    const shape = `${seriesKey ?? tradeId}:${interval}`;
-    const slid = !!was && was.step === step && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
+    // Bars held over from before are not yet this market's; bricks are cut afresh as their size moves.
+    const bricks = candleStyle === "renko";
+    const shape = `${seriesKey ?? tradeId}:${interval}${held ? ":held" : ""}${bricks ? ":renko" : ""}`;
+    const slid = !!was && (bricks || was.step === step) && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
     if (shape !== a.shape || !slid) {
       a.shape = shape;
       // Another market or timeframe: the price scale goes back to automatic, or the new bars could sit off screen.
@@ -2489,7 +2515,7 @@ export function Candles({
       } else if (from != null) {
         const i = candles.findIndex((k) => k.t >= from);
         if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 });
-      }
+      } else showLatest(a.chart, candles.length);
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills, candleStyle]);
 
@@ -2666,47 +2692,36 @@ export function Candles({
     if (!a) return;
     a.series.priceScale().setAutoScale(true);
     setFreeScale(null);
-    const n = bars().length;
-    if (n > 0) a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 200), to: n + 5 });
+    showLatest(a.chart, bars().length);
     askThin();
   };
-  /* Keys while the chart is the last thing clicked: R resets the view, F a fib, L and S a long or short position,
+  /* Keys while the chart is under the pointer or the last thing clicked: R resets the view, F a fib, L and S a long or short position,
      Ctrl+Z (Cmd+Z) takes back the last drawing change, Ctrl+Shift+Z or Ctrl+Y brings it again. Typing in a field never reaches them. */
   const resetRef = useRef(resetView);
   resetRef.current = resetView;
   useEffect(() => {
-    let active = false;
-    const press = (e: PointerEvent) => {
-      const host = hostRef.current;
-      active = !!host && e.target instanceof Node && (host.parentElement?.parentElement ?? host).contains(e.target);
-    };
     const key = (e: KeyboardEvent) => {
-      if (!active) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
       const dm = drawingsRef.current;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey && ((k === "z" && e.shiftKey) || (k === "y" && !e.shiftKey))) {
-        if (drawingExtras(dm)?.redo()) e.preventDefault();
+        if (takesKey(hostRef.current, "undo") && drawingExtras(dm)?.redo()) e.preventDefault();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "z") {
-        if (drawingExtras(dm)?.undo()) e.preventDefault();
+        if (takesKey(hostRef.current, "undo") && drawingExtras(dm)?.undo()) e.preventDefault();
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !takesKey(hostRef.current, "letter")) return;
       const tool = k === "f" ? "fib-retracement" : k === "l" ? "long-position" : k === "s" ? "short-position" : null;
       if (k === "r") resetRef.current();
       else if (tool && dm) dm.setTool(dm.tool() === tool ? null : (tool as any));
       else return;
       e.preventDefault();
     };
-    document.addEventListener("pointerdown", press, true);
     window.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", press, true);
-      window.removeEventListener("keydown", key);
-    };
+    return () => window.removeEventListener("keydown", key);
   }, []);
   const autoScale = () => {
     const ps = api.current?.series.priceScale();
@@ -2741,7 +2756,7 @@ export function Candles({
   useEffect(() => {
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
-  }, [seriesKey, tradeId, interval, epoch]);
+  }, [seriesKey, tradeId, interval, held, epoch]);
   // A pane that comes or goes changes the price pane's height, once the chart has laid itself out again.
   useEffect(() => {
     const t = setTimeout(readFree, 60);
@@ -2937,7 +2952,7 @@ export function Candles({
           </button>
         </div>
       )}
-      <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} />
+      <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} busy={() => drawingBusy(drawingsRef.current)} />
       <ZoomBox api={api as any} host={hostRef} epoch={epoch} />
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}

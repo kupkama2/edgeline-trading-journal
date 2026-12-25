@@ -1,0 +1,266 @@
+/**
+ * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
+ * account stands against its limits, its trades with the chart of each, Test, Start and Stop.
+ */
+import { Suspense, lazy, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { fmtFees, fmtMoney } from "@shared/metrics";
+import { coachName } from "@shared/call-sheet-view";
+import type { ProprDecision } from "@shared/propr";
+import { PROPR_RULES, liveCurve, stopRisk, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { EquityCurve } from "@/components/equity-curve";
+import { SymbolIcon } from "@/components/symbol-icon";
+import { coachColor } from "@/lib/call-sheet";
+import { apiRequest } from "@/lib/queryClient";
+import { SideWord, fmtCallTime, rText, tone } from "./record-bits";
+import type { SectionProps } from "./traders";
+
+const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
+
+interface ProprData {
+  on: boolean;
+  link: { ok: boolean; text: string } | null;
+  size: number;
+  decisions: ProprDecision[];
+}
+type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; at: number | null; positions: LivePosition[]; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]> };
+type Press = "test" | "testOther" | "start" | "stop";
+const SHOWN = 20;
+const LIVE = ["/api/call-sheet/propr/live"];
+
+/** The server's own words out of a failed request. */
+const plain = (e: unknown): string => {
+  const raw = String((e as Error)?.message ?? e).replace(/^\d+: /, "");
+  return raw.match(/"message":"([^"]+)"/)?.[1] ?? raw;
+};
+
+const Row = ({ id, instrument, side, at, cls = "", children }: { id: string; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
+  <div className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-row-${id}`}>
+    <span className="w-16 shrink-0 truncate font-medium">{instrument}</span>
+    <span className="w-12 shrink-0"><SideWord side={side} /></span>
+    <span className="shrink-0 text-[11px] text-muted-foreground">{fmtCallTime(at)}</span>
+    <span className={`ml-auto truncate text-right ${cls}`}>{children}</span>
+  </div>
+);
+const Skipped = ({ list }: { list: ProprDecision[] }) => (
+  <>
+    {list.slice(0, SHOWN).map((x) => (
+      <Row key={x.id} id={x.id} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtFees(x.ticket.risk) : x.why}</Row>
+    ))}
+  </>
+);
+const title = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
+
+/** Where the key is pasted. It goes to the server, is kept encrypted there, and is never shown again. */
+function KeyForm() {
+  const qc = useQueryClient();
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      await apiRequest("POST", "/api/call-sheet/propr/key", { key: key.trim() });
+      setKey("");
+      await qc.invalidateQueries({ queryKey: LIVE });
+    } catch (x) {
+      setErr(plain(x));
+    }
+    setBusy(false);
+  };
+  return (
+    <form onSubmit={save} className="flex flex-wrap items-center gap-2" data-testid="propr-key">
+      <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Propr API key" aria-label="Propr API key" className="w-64 rounded border border-border bg-background px-2 py-1 text-xs" data-testid="propr-key-input" />
+      <button type="submit" disabled={busy || !key.trim()} className="rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" data-testid="propr-key-save">{busy ? "Checking…" : "Save key"}</button>
+      {err && <span className="text-xs text-loss">{err}</span>}
+    </form>
+  );
+}
+
+/** How much of a limit is used, or of the target reached. */
+function Meter({ what, title: hint, value, end, good }: { what: string; title: string; value: number; end: number; good?: boolean }) {
+  const used = Math.min(1, Math.max(0, (good ? value : -value) / end));
+  return (
+    <div className="min-w-[9rem] flex-1 space-y-1" title={hint} data-testid={`propr-meter-${what.toLowerCase()}`}>
+      <p className="flex items-baseline justify-between gap-2 text-[11px] text-muted-foreground">
+        {what}
+        <span className="tabular-nums"><b className={`text-sm ${tone(value)}`}>{fmtMoney(value)}</b> / {fmtFees(end)}</span>
+      </p>
+      <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+        <div className={`h-full rounded-full ${good ? "bg-gain" : "bg-loss"}`} style={{ width: `${used * 100}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** One trade, its chart a click away. */
+function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+  const [shown, setShown] = useState(false);
+  const pnl = t.state === "open" ? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
+  const gap = t.gap ?? 0;
+  const from = (t.filledAt ?? t.at) / 1000;
+  return (
+    <div className="border-b border-border/50">
+      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
+        <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
+        <span className="w-28 truncate text-muted-foreground max-sm:hidden">{coachName(sheet.ctx, t.source)}</span>
+        <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
+        <span className="w-12"><SideWord side={t.ticket.side} /></span>
+        <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
+        <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
+        <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
+      </button>
+      {shown && (
+        <div className="space-y-2 pb-3">
+          <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
+            <TradeTerminalChart
+              symbol={t.instrument}
+              levels={[]}
+              height={420}
+              from={from}
+              position={{ from, to: t.closedAt ? t.closedAt / 1000 : null, entry: t.ticket.entry + gap, stop: (t.state === "done" ? t.ticket.stop : t.stop) + gap, target: t.ticket.target == null ? null : t.ticket.target + gap }}
+              fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
+              testId="propr-chart"
+            />
+          </Suspense>
+          <p className="flex justify-between px-1 text-xs text-muted-foreground">
+            <span>{t.state === "done" ? t.how : ""}</span>
+            <button type="button" onClick={() => (t.id.startsWith("lv:") ? go("symbols", t.instrument) : go("traders", `trade:${t.id}`))} className="text-sky-400 underline-offset-2 hover:underline">
+              {t.id.startsWith("lv:") ? "The level's market →" : "The coach's trade →"}
+            </button>
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<Press | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const press = async (what: Press) => {
+    setBusy(what);
+    setErr(null);
+    try {
+      await apiRequest("POST", "/api/call-sheet/propr/live", { do: what });
+    } catch (e) {
+      setErr(plain(e));
+    }
+    await qc.invalidateQueries({ queryKey: LIVE });
+    setBusy(null);
+  };
+  const running = d.trades.some((t) => t.state !== "done");
+  const button = (what: Press, name: string, main: boolean) => (
+    <button type="button" disabled={!!busy} onClick={() => press(what)} className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${main ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-secondary"}`} data-testid={`propr-${what}`}>
+      {busy === what ? `${name}…` : name}
+    </button>
+  );
+  const ready = d.test?.state === "passed";
+  const bad = [d.test, d.testOther].find((t) => t?.state === "failed");
+  const failed = bad ? bad.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what}: ${s.note}` : s.what)).join(", ") : null;
+  const posOf = (t: LiveTrade) => d.positions.find((p) => p.id === t.positionId) ?? d.positions.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side);
+  const open = d.trades.filter((t) => t.state === "open");
+  const resting = d.trades.filter((t) => t.state === "resting");
+  const done = d.trades.filter((t) => t.state === "done" && t.filledAt);
+  const mine = new Set(open.map((t) => posOf(t)?.id));
+  const others = d.positions.filter((p) => !mine.has(p.id));
+  const wins = done.filter((t) => (t.pnl ?? 0) > 0).length;
+  const curve = liveCurve(d.trades);
+  const old = d.at != null && Date.now() - d.at > 5 * 60_000;
+  const group = (name: string, list: LiveTrade[], extra?: React.ReactNode) =>
+    (list.length > 0 || extra) && (
+      <section className="space-y-1">
+        <h3 className={title}>{name}</h3>
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={posOf(t)} sheet={sheet} go={go} />)}{extra}</div>
+      </section>
+    );
+  return (
+    <section className="space-y-5" data-testid="propr-live">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "on" : "off"}</span></h3>
+        {old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>}
+        <span className="ml-auto flex gap-2">
+          {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
+          {d.on ? button("stop", "Stop", false) : (
+            <>
+              {!running && button("test", "Test", !ready)}
+              {ready && button("start", "Start", true)}
+            </>
+          )}
+        </span>
+      </div>
+      {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
+      {d.size > 0 && d.total != null && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
+            <p className="flex flex-col">
+              <span className="text-[11px] text-muted-foreground">Equity</span>
+              <b className="text-2xl tabular-nums" data-testid="propr-equity">{fmtFees(d.size + d.total)}</b>
+            </p>
+            <Meter what="Today" title="From midnight UTC, open trades included. Propr ends the account at this loss." value={d.day ?? 0} end={PROPR_RULES.day * d.size} />
+            <Meter what="Total" title="Propr ends the account at this loss" value={d.total} end={PROPR_RULES.total * d.size} />
+            <Meter what="Target" title="Passes the challenge" value={d.total} end={PROPR_RULES.target * d.size} good />
+          </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs tabular-nums text-muted-foreground">
+            <span title="Lost if every open stop is hit">At risk <b className="text-foreground">{fmtFees(open.reduce((s, t) => s + stopRisk(t), 0))}</b></span>
+            {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{wins}/{done.length}</b></span>}
+          </div>
+          {curve.length > 1 && <EquityCurve points={curve} />}
+        </div>
+      )}
+      {group("Open", open, others.length > 0 && others.map((p) => (
+        <div key={p.id} className="flex items-center gap-3 border-b border-border/50 px-1 py-1.5 text-sm tabular-nums" title="Not opened by Edgeline" data-testid={`propr-other-${p.id}`}>
+          <span className="h-4 w-0.5 shrink-0 rounded bg-border" />
+          <span className="w-28 truncate text-muted-foreground max-sm:hidden">By hand</span>
+          <b className="w-24 truncate"><SymbolIcon symbol={p.coin.replace(/^xyz:/, "")} size={14} />{p.coin.replace(/^xyz:/, "")}</b>
+          <span className="w-12"><SideWord side={p.side} /></span>
+          <b className={`w-24 text-right ${tone(p.pnl)}`}>{fmtMoney(p.pnl)}</b>
+        </div>
+      )))}
+      {group("Orders", resting)}
+      {group("Closed", done)}
+      {d.waiting.length > 0 && (
+        <details>
+          <summary className={`${title} cursor-pointer`}>Waiting for price <span className="font-normal">{d.waiting.length}</span></summary>
+          {d.waiting.map((w) => (
+            <div key={w.id} className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-wait-${w.id}`}>
+              <span className="w-16 shrink-0 truncate font-medium">{w.instrument}</span>
+              <span className="w-12 shrink-0"><SideWord side={w.side} /></span>
+              <span className="ml-auto text-muted-foreground">{w.entry}</span>
+            </div>
+          ))}
+        </details>
+      )}
+      {d.decisions.length > 0 && (
+        <details>
+          <summary className={`${title} cursor-pointer`}>Skipped <span className="font-normal">{d.decisions.length}</span></summary>
+          <Skipped list={d.decisions} />
+        </details>
+      )}
+      <details>
+        <summary className={`${title} cursor-pointer`}>Key</summary>
+        <div className="pt-1"><KeyForm /></div>
+      </details>
+    </section>
+  );
+}
+
+export default function ProprSection({ sheet, go }: SectionProps) {
+  const q = useQuery<LiveData>({ queryKey: LIVE, refetchInterval: 15_000 });
+  const live = q.data;
+  const { data: d } = useQuery<ProprData>({ queryKey: ["/api/call-sheet/propr"], refetchInterval: 60_000, enabled: live?.enabled === false });
+  if (live?.enabled) return <Live d={live} sheet={sheet} go={go} />;
+  if (!d?.on) return <p className="text-sm text-muted-foreground">{live || q.isError ? "Propr is off." : "Loading…"}</p>;
+  return (
+    <section className="space-y-1" data-testid="propr-test">
+      <h3 className={title}>
+        Propr <span className="font-normal normal-case tracking-normal">{fmtFees(d.size)} · test, nothing sent</span>
+      </h3>
+      {live && !live.key && <KeyForm />}
+      <Skipped list={d.decisions} />
+    </section>
+  );
+}

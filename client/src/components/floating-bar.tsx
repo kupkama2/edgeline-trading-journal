@@ -17,7 +17,8 @@ function readPos(): { x: number; y: number } {
   } catch {
     /* default below */
   }
-  return { x: 56, y: 8 };
+  // Below where the selected drawing's panel opens.
+  return { x: 56, y: 60 };
 }
 
 export function FloatingBar({
@@ -97,7 +98,8 @@ export function FloatingBar({
     <div
       ref={box}
       className="absolute z-20 flex items-center gap-0.5 rounded-md border border-border/70 bg-background/90 p-0.5 shadow-md backdrop-blur"
-      style={{ left: pos.x, top: pos.y }}
+      // Placed on a bigger screen, it still shows on this one.
+      style={{ left: `min(${pos.x}px, calc(100% - 80px))`, top: `min(${pos.y}px, calc(100% - 40px))` }}
       data-testid="floating-bar"
     >
       <span

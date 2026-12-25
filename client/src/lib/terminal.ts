@@ -5,7 +5,7 @@
 import type { GateRecord } from "@shared/gate";
 import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
@@ -137,13 +137,24 @@ export function useTerminalCandles(symbol: string | null, interval: string, feed
     // Let go when the last part of the page showing it goes: a market walked past is not read to the end.
     ...query,
     enabled: !!symbol,
-    refetchInterval: every,
+    ...drawn,
+    refetchInterval: (q) => (q.state.status === "error" && !q.state.data ? Math.min(every, 10_000) : every),
     // The bars shown before stay up until the new ones are in (no blank chart between two timeframes). Across two
     // markets only the main chart keeps them ("always": it knows they are held, see useLiveKlines' `held`); a
     // reading made from bars (ATR, daily levels, the 4h structure, Market Read) never gets another market's.
     placeholderData: (prev: unknown, prevQuery: { queryKey: readonly unknown[] } | undefined) => (keep === "always" || marketPart(String(prevQuery?.queryKey?.[0] ?? "")) === market ? (prev as any) : undefined),
   });
 }
+/** How bars a chart draws are read, whoever asks for them. */
+const drawn = {
+  // One answer refused (the exchange asks for a pause, a dropped connection) must not take the chart away: asked
+  // again at once, and soon after that. A market that is not there is not asked for again.
+  retry: (n: number, e: Error) => n < 3 && !/^4(?!08|29)\d\d\b/.test(e.message),
+  retryDelay: (n: number) => 700 * 2 ** n,
+  structuralSharing: (was: unknown, now: unknown) => (emptyAfter(was, now) ? was : replaceEqualDeep(was, now)),
+};
+/** An answer without a bar for a market that had them: the feed had nothing to say, the market did not lose its history. */
+export const emptyAfter = (was: unknown, now: unknown): boolean => !(now as any)?.candles?.length && !!(was as any)?.candles?.length;
 
 /*
  * The charts on screen, by the key their bars are cached under. The venue answers only so much a minute, so each read says
@@ -185,7 +196,7 @@ function useOnScreen(symbol: string | null, interval: string, feed: Feed): void 
     if (feed === "hyperliquid")
       asking.forEach((why, at) => {
         if (marketPart(at) !== marketPart(url) || at.includes("&before=") || why === "chart" || why === readFor(at)) return;
-        void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal) }));
+        void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ ...drawn, queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal) }));
       });
     return () => {
       const n = (onScreen.get(url) ?? 1) - 1;
@@ -450,7 +461,8 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
   // The history folded once, however often the stream ticks; a tick folds only the bars under the last one again.
   const settled = useMemo(() => (foldMs ? foldBars(history, foldMs) : history), [history, foldMs]);
   const candles = useMemo(() => {
-    if (tail.size === 0 || held) return settled;
+    // The stream alone is a candle or two across the whole chart: nothing is drawn until the history is in.
+    if (tail.size === 0 || held || !history.length) return settled;
     const fresh = Array.from(tail.values()).sort((a, b) => a.t - b.t);
     return foldMs ? foldWithLive(history, settled, fresh, foldMs) : withLiveBars(history, fresh);
   }, [history, settled, tail, held, foldMs]);
