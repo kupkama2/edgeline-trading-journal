@@ -293,14 +293,16 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
-const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized"];
+const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill"];
 /** How many times an order is sent before it is no longer waited for (a pass every 20 s). */
 const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
 const ACCOUNT_GONE_PASSES = 5;
 let accountGone = 0;
+/** Before this, a condition could be marked met on a touch alone. */
+const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** When the account was last read (ms). */
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
@@ -391,10 +393,12 @@ async function pass(now: number): Promise<void> {
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       const late = t.state === "resting" && !level && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
+      // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
+      const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
       const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
       const resized = t.state === "resting" && !level && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? resized ?? away ?? full);
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -414,6 +418,14 @@ async function pass(now: number): Promise<void> {
   if (back.size) {
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
     doc.decisions = doc.decisions.filter((d) => !back.has(d.id));
+  }
+  // Put aside once for a reason that now only makes a call wait: looked at again.
+  if (doc.decisions.some((d) => !d.ticket && proprLater(d.why))) doc.decisions = doc.decisions.filter((d) => d.ticket || !proprLater(d.why));
+  // Conditions marked as met on the paper pilot's word before closes were checked here (25 Dec 2026, 18:35 UTC): a
+  // call that waits for a candle to close and has not been sent is checked again, on candles.
+  for (const [id, at] of Object.entries(doc.triggered ?? {})) {
+    const c = calls.get(id);
+    if (at < SEEDED_BEFORE && c && c.status === "planned" && triggerOf(c)?.close && !doc.trades.some((t) => t.id === id)) delete doc.triggered![id];
   }
 
   if (!off) {
@@ -441,8 +453,11 @@ async function pass(now: number): Promise<void> {
         // Read once a pass: what is sent in it is in the record.
         seenNow ??= { positions: await propr.positions(account), orders: await propr.orders(account) };
         const book = liveBook(doc, seenNow.positions, seenNow.orders, day);
-        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1);
+        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, !!doc.broke?.[his.id]);
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
+        // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
+        // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
+        if (why === "waits for a breakout" && !triggerOf(c)) (doc.broke ??= {})[his.id] = true;
         // Room for it may come: it waits, and is looked at again.
         if (proprLater(why)) {
           waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: String(c.side ?? ""), entry: pilotPlan(his)?.entry ?? 0, cond: why! });
