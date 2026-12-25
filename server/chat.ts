@@ -845,7 +845,8 @@ export const CHAT_TOOLS = [
   tool({
     name: "edit_coach_trade",
     description:
-      "Save the owner's correction of how a coach's call was read: his own entry, stop or target over the worked-out one, his comment on it, and the mark that he has checked the reading. " +
+      "Save the owner's correction of how a coach's call was read: his own entry, stop or target over the worked-out one, what the trade waits for as he says it, his comment on it, and the mark that he has checked the reading. " +
+      "A waiting call is traded on Propr as he set it: his entry, stop, target and condition stand over the coach's for an order not yet filled, until the coach is in; the size stays as the call was read. " +
       "Only what is given changes; null takes his own value away, back to the coach's. It changes the call's record and its confidence on the Call Sheet, not an order already on Propr " +
       "(those he moves in the trade on the Propr page). Use it only when he says what to change; read the call with coach_trade first, and say in one line what you saved.",
     schema: z.object({
@@ -853,6 +854,7 @@ export const CHAT_TOOLS = [
       entry: z.number().positive().nullable().optional(),
       stop: z.number().positive().nullable().optional(),
       target: z.number().positive().nullable().optional(),
+      condition: z.string().max(300).nullable().optional(),
       comment: z.string().max(2000).nullable().optional(),
       checked: z.boolean().optional(),
     }),
@@ -862,6 +864,13 @@ export const CHAT_TOOLS = [
         entry: { type: ["number", "null"], description: "His entry price; null for the coach's." },
         stop: { type: ["number", "null"], description: "His stop; null for the coach's." },
         target: { type: ["number", "null"], description: "His target; null for the coach's." },
+        condition: {
+          type: ["string", "null"],
+          description:
+            "What the trade waits for before it is entered. Turn what he says into exactly one line of this form, and nothing else: an optional count (2 or 3), a timeframe (15m, 30m, 1h, 2h, 4h, 8h, 12h, 1d, 1w), 'close' or 'closes', 'above' or 'below', and one price: '4h close above 92,400', '2 15m closes above 0.52'. " +
+            "For a price that only has to trade there: 'above 48,000'. Above for a long, below for a short. If his words need more than this form can say (an average, a retest, a sweep), tell him so and do not save it. " +
+            "Null goes back to the coach's condition. Read back from the result how it is checked and tell him.",
+        },
         comment: { type: ["string", "null"], description: "His word on the trade; null removes it." },
         checked: { type: "boolean", description: "True when he says the reading is right as it stands." },
       },
