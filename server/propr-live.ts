@@ -305,19 +305,35 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
  * The account's orders for one pass: the whole list read once, however many trades ask for their coin's. Every
  * read of it was the whole list for a market beside crypto and for the book, so each trade's own read came on top.
  * Read again once the pass has sent or cancelled something, so nobody decides on a list older than that. A read
- * that failed is asked again by the next trade, so one lost answer does not leave them all unwatched.
+ * that failed is asked again by the next trade, so one lost answer does not leave them all unwatched; a list with
+ * more pages than are walked is no shorter the second time, and is not walked again in the pass.
+ * When the whole list cannot be read, a coin's own orders are asked for, as each trade did before there was one
+ * read for all: one coin's trade is still managed. A market beside crypto has no read of its own.
  */
 function ordersOnce(account: string) {
   let got: { read: Promise<PxOrder[]>; writes: number } | null = null;
+  let endless: unknown = null;
   const all = (): Promise<PxOrder[]> => {
+    if (endless) return Promise.reject(endless);
     if (got && got.writes !== proprWrites()) got = null;
     const mine = (got ??= { read: propr.orders(account), writes: proprWrites() });
-    mine.read.catch(() => {
+    mine.read.catch((err) => {
+      if (err instanceof ProprNoAnswer && err.endless) endless = err;
       if (got === mine) got = null;
     });
     return mine.read;
   };
-  return { all, of: async (coin: string) => (await all()).filter((o) => o.base === coin), warm: () => void all().catch(() => undefined) };
+  const of = async (coin: string): Promise<PxOrder[]> => {
+    let whole: PxOrder[];
+    try {
+      whole = await all();
+    } catch (err) {
+      if (coin.includes(":")) throw err;
+      return propr.orders(account, coin);
+    }
+    return whole.filter((o) => o.base === coin);
+  };
+  return { all, of, warm: () => void all().catch(() => undefined) };
 }
 
 interface Waits {
@@ -470,6 +486,8 @@ async function pass(now: number): Promise<void> {
   }
   // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
   const onNow = liveBook(doc, positions, [], day).filled ?? 0;
+  // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
+  const sight = { read: 0, unread: null as unknown };
   for (const t of running()) {
     if (out && t.state === "open") t.how ??= "loss limit";
     if (t.quit && t.state === "open") t.how ??= QUIT;
@@ -487,7 +505,12 @@ async function pass(now: number): Promise<void> {
       const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
       const resized = t.state === "resting" && !level && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await listed.of(t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? away ?? full);
+      const orders = await listed.of(t.ticket.coin).catch((err) => {
+        sight.unread = err;
+        throw err;
+      });
+      sight.read++;
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, orders, positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -584,6 +607,9 @@ async function pass(now: number): Promise<void> {
   let done = 0;
   doc.trades = doc.trades.filter((t) => t.state !== "done" || ++done <= 300);
   if (JSON.stringify(doc) !== before) await save(doc);
+  // Trades are on and not one of them could be looked at: the pass counts as failed, for the message after five
+  // minutes of those. Everything else in it was done as ever.
+  if (sight.unread && !sight.read) throw new ProprNoAnswer(`the running trades' orders could not be read: ${said(sight.unread)}`);
 }
 
 let busy = false;

@@ -6,9 +6,10 @@ import { open, seal } from "./secrets";
 
 /** Propr answered no: the request did nothing. */
 export class ProprRefused extends Error {}
-/** No clear answer: it may have been carried out. `slow` when Propr asked for fewer requests. */
+/** No clear answer: it may have been carried out. `slow` when Propr asked for fewer requests, `endless` when a list had more pages than are walked. */
 export class ProprNoAnswer extends Error {
   slow?: boolean;
+  endless?: boolean;
 }
 
 const BASE = () => (process.env.PROPR_BASE || "https://api.propr.xyz/v1").replace(/\/+$/, "");
@@ -85,7 +86,7 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
     for (const x of data) got.set(idOf(x), x);
     if (got.size === before) return Array.from(got.values());
   }
-  throw new ProprNoAnswer("Propr's list does not end");
+  throw Object.assign(new ProprNoAnswer("Propr's list does not end"), { endless: true });
 }
 
 interface MarginConfig {

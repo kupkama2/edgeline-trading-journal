@@ -119,6 +119,10 @@ class FakePropr {
   reads: string[] = [];
   /** Drop the line on the next read of a list. */
   loseRead = false;
+  /** Every request made of Propr, whether it got an answer or not. */
+  log: { method: string; path: string; q: URLSearchParams }[] = [];
+  /** Answer a request badly before it gets anywhere: "cut" drops the line, a number is the status sent back. */
+  fail: ((method: string, path: string, q: URLSearchParams) => "cut" | number | null | undefined) | null = null;
   refuse: ((o: any) => boolean) | null = null;
   /** Say yes to an order and never list it. */
   swallow: ((o: any) => boolean) | null = null;
@@ -255,6 +259,12 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
       if (String(url).includes("propr.xyz")) {
+        const u = new URL(String(url));
+        const asked = { method: String(init?.method ?? "GET"), path: u.pathname.replace(/^\/v1/, ""), q: u.searchParams };
+        fake.log.push(asked);
+        const bad = fake.fail?.(asked.method, asked.path, asked.q);
+        if (bad === "cut") throw new TypeError("fetch failed");
+        if (bad) return new Response(JSON.stringify({ message: "no" }), { status: bad, headers: { "content-type": "application/json" } });
         out = fake.keys.includes(init?.headers?.["X-API-Key"]) ? fake.handle(String(url), init?.method ?? "GET", body) : { status: 401, json: { message: "unknown key" } };
         if (fake.loseNext && init?.method === "POST") {
           fake.loseNext = false;
@@ -287,7 +297,9 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     press = (what, id, more) => to("live")({ do: what, id, ...more });
     saveKey = (key) => to("key")({ key });
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // Every test loads the server anew, with a connection pool of its own: closed, or the database runs out of them.
+    await (await import("../server/db")).sql.end({ timeout: 2 });
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.doUnmock("undici");
@@ -389,6 +401,192 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect(fake.loseRead).toBe(false);
     expect((await doc()).trades[0].state).toBe("open");
+  });
+  it("still manages a coin's trade when the account's whole order list is too long to read", async () => {
+    await begin();
+    await put(fresh());
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    for (const o of fake.entries) fake.fill(o);
+    await tick();
+    expect((await doc()).trades.map((t) => t.state)).toEqual(["open", "open"]);
+    // Ninety finished orders of another coin, two to a page: more than the forty pages the reader walks.
+    for (let i = 0; i < 90; i++) fake.orders.push(order({ orderId: `old${i}`, intentId: `old${i}`, base: "XRP", status: "filled" }));
+    expect((await press("close", "t1")).status).toBe(200);
+    fake.log = [];
+    await m.proprLiveTick(now() + 10_000);
+    // The whole list is walked once in a pass, not once more for every trade: it is no shorter the second time.
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !r.q.get("base")).length).toBeLessThanOrEqual(40);
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 10_000);
+    expect(fake.positions.map((p) => [p.base, Number(p.quantity) > 0])).toEqual([["ABC", false], ["ETH", true]]);
+    expect((await doc()).trades.map((t) => [t.id, t.state, t.how])).toEqual([["t2", "open", undefined], ["t1", "done", "closed by you"]]);
+    // The other one keeps its stop.
+    expect(fake.on.filter((o) => o.base === "ETH" && o.type === "stop_market")).toHaveLength(1);
+  });
+  it("counts a pass in which no running trade's orders could be read as one that failed", async () => {
+    await begin();
+    await put(fresh());
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    await tick();
+    expect(fake.on).toHaveLength(6);
+    // One coin's orders still read: the pass did its work.
+    fake.fail = (method, path, q) => (method === "GET" && path.endsWith("/orders") && q.get("base") !== "ETH" ? 500 : null);
+    await expect(tick()).resolves.toBeUndefined();
+    // None read: the pass failed, and nothing was touched.
+    fake.fail = (method, path) => (method === "GET" && path.endsWith("/orders") ? 500 : null);
+    await expect(tick()).rejects.toThrow(/orders could not be read/);
+    expect(fake.on).toHaveLength(6);
+    expect((await doc()).trades.map((t) => t.state)).toEqual(["resting", "resting"]);
+    fake.fail = null;
+    await expect(tick()).resolves.toBeUndefined();
+  });
+  it("tells the owner once after five minutes of passes that could read no running trade's orders", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    await tick();
+    const told = vi.spyOn(await import("../server/telegram"), "sendTelegram").mockResolvedValue(true);
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = () => said.mock.calls.filter((c) => /^\[propr-live\] (?!ABC)/.test(String(c[0]))).length;
+    const alerts = () => told.mock.calls.filter((c) => /cannot be read for five minutes/.test(String(c[0]))).length;
+    fake.fail = (method, path) => (method === "GET" && path.endsWith("/orders") ? 500 : null);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      m.startProprLive(20_000);
+      for (let i = 1; i <= 16; i++) {
+        vi.advanceTimersByTime(20_000);
+        // The pass runs on the real clock: waited for until it has been written down as failed.
+        for (let waited = 0; failed() < i && waited < 400; waited++) await new Promise((r) => setTimeout(r, 5));
+        expect(failed()).toBe(i);
+        expect(alerts()).toBe(i < 15 ? 0 : 1);
+      }
+    } finally {
+      vi.useRealTimers();
+      said.mockRestore();
+      told.mockRestore();
+    }
+    expect(fake.on).toHaveLength(3);
+  });
+  it("reads the orders again for the next trade once the pass has cancelled or sent one", async () => {
+    await begin();
+    await put(fresh());
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    await tick();
+    const [first, second] = (await doc()).trades;
+    expect([first.state, second.state]).toEqual(["resting", "resting"]);
+    expect((await press("close", first.id)).status).toBe(200);
+    // While the first one's order is being cancelled, the second one's fills at Propr.
+    let cancels = 0;
+    fake.fail = (method, path) => {
+      if (method === "POST" && path.endsWith("/cancel") && !cancels++) fake.fill(fake.entries.find((o) => o.base === second.ticket.coin));
+      return null;
+    };
+    fake.log = [];
+    await m.proprLiveTick(now() + 10_000);
+    expect(cancels).toBeGreaterThan(0);
+    // The list was read before the cancel and again after it, and the second trade was looked at on the later one.
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !Number(r.q.get("offset"))).length).toBeGreaterThanOrEqual(2);
+    expect((await doc()).trades.find((t) => t.id === second.id)!.state).toBe("open");
+  });
+  it("looks at each trade with its own coin's orders only: another coin's stop does not count as this one's", async () => {
+    await begin();
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ETH" && o.type === "stop_market")).toHaveLength(1);
+    // A second trade whose stop Propr keeps refusing, while the first one's stop is on the book.
+    fake.attach = false;
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries.find((o) => o.base === "ABC"));
+    fake.refuse = (o) => o.type === "stop_market" && o.base === "ABC";
+    for (let i = 0; i < 9; i++) await tick();
+    expect(fake.positions.map((p) => [p.base, Number(p.quantity) > 0])).toEqual([["ETH", true], ["ABC", false]]);
+  });
+  it("does not keep a read of the whole list that failed: the next trade asks again", async () => {
+    await begin();
+    // A market beside crypto has no read of its own, only the whole list.
+    fake.mark = 3000;
+    fake.shortNames = true;
+    expect((await press("testOther")).status).toBe(200);
+    fake.orders = [];
+    await put(fresh({ id: "g1", instrument: "XAU", entry: 2990, stop: 2960, target: 3100 }));
+    await tick();
+    await tick();
+    await put(fresh());
+    await tick();
+    await tick();
+    // The newest is looked at first: the coin, then gold.
+    expect((await doc()).trades.map((t) => [t.ticket.coin, t.state])).toEqual([["ABC", "resting"], ["xyz:GOLD", "resting"]]);
+    fake.fill(fake.entries.find((o) => o.base === "xyz:GOLD"));
+    // Every read of the whole list is lost until the coin's trade has given up on it and asked for its own.
+    const own = () => fake.log.some((r) => r.q.get("base") === "ABC");
+    fake.log = [];
+    fake.fail = (method, path, q) => (method === "GET" && path.endsWith("/orders") && !q.get("base") && !own() ? "cut" : null);
+    await tick();
+    // The coin's trade fell back on its own read, once; gold asked for the whole list again and was seen filled.
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && r.q.get("base") && !Number(r.q.get("offset"))).map((r) => r.q.get("base"))).toEqual(["ABC"]);
+    expect((await doc()).trades.map((t) => [t.ticket.coin, t.state])).toEqual([["ABC", "resting"], ["xyz:GOLD", "open"]]);
+  });
+  it("never sends an order, a cancel or a leverage change a second time when it got no answer", async () => {
+    await begin();
+    const api = await import("../server/propr-api");
+    const sent = () => fake.log.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path.replace("/accounts/acc", "")}`);
+    for (const bad of ["cut", 500] as const) {
+      fake.fail = (method) => (method === "GET" ? null : bad);
+      fake.log = [];
+      await expect(api.propr.send("acc", [])).rejects.toBeInstanceOf(api.ProprNoAnswer);
+      await expect(api.propr.cancel("acc", "o1")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+      // The leverage that is on is the one counted with.
+      expect(await api.propr.leverage("acc", "ABC", 5)).toBe(1);
+      expect(sent()).toEqual(["POST /orders", "POST /orders/o1/cancel", "PUT /margin-config/urn%3Acfg"]);
+    }
+    // And in the loop: an order Propr took before the line dropped went out once in that pass. The stand-in would
+    // not list a second one, so it is the requests that are counted.
+    fake.fail = null;
+    fake.loseNext = true;
+    await put(fresh());
+    fake.log = [];
+    await tick();
+    expect(fake.loseNext).toBe(false);
+    expect(sent().filter((x) => x.startsWith("POST"))).toEqual(["POST /orders"]);
+    expect(fake.entries).toHaveLength(1);
+  });
+  it("does not ask again for a read Propr answered with too many requests", async () => {
+    await begin();
+    const api = await import("../server/propr-api");
+    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).length;
+    fake.fail = (_, path) => (path.endsWith("/trades") ? 429 : null);
+    fake.log = [];
+    await expect(api.propr.fills("acc")).rejects.toMatchObject({ slow: true });
+    expect(asked()).toBe(1);
+    // A server's own fault is asked once more, and no more than that.
+    fake.fail = (_, path) => (path.endsWith("/trades") ? 503 : null);
+    fake.log = [];
+    await expect(api.propr.fills("acc")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+    expect(asked()).toBe(2);
+  });
+  it("does not ask again for a read that took more than three seconds to fail", async () => {
+    await begin();
+    const api = await import("../server/propr-api");
+    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).length;
+    const clock = Date.now.bind(Date);
+    let passed = 0;
+    const at = vi.spyOn(Date, "now").mockImplementation(() => clock() + passed);
+    try {
+      for (const [took, times] of [[3_001, 1], [2_500, 2]]) {
+        // The line drops, that long after the request went out.
+        fake.fail = (_, path) => (path.endsWith("/trades") ? ((passed += took), "cut") : null);
+        fake.log = [];
+        await expect(api.propr.fills("acc")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+        expect(asked()).toBe(times);
+      }
+    } finally {
+      at.mockRestore();
+    }
   });
   it("puts back a stop that went missing", async () => {
     await begin();
