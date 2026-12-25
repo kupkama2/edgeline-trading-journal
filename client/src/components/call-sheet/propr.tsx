@@ -110,7 +110,7 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
         <span className="w-12"><SideWord side={w.side} /></span>
         <ConfMark c={call && callConfidence(call)} className="w-14 max-sm:hidden" />
         <span className="w-24 text-right">{w.entry}</span>
-        <span className="ml-auto text-[11px] text-muted-foreground" title={w.cond ? "The call's own condition, not met yet" : w.off != null ? "How far price is from the entry. The order goes out within 2%." : "Its market is closed or not switched on"}>
+        <span className="ml-auto text-[11px] text-muted-foreground" title={w.cond ? "What it waits for" : w.off != null ? "How far price is from the entry. The order goes out within 10%." : "Its market is closed or not switched on"}>
           {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
         </span>
       </button>

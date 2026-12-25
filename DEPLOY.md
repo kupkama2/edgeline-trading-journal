@@ -539,9 +539,13 @@ server, three buttons there do it for real:
 - **Test** buys the smallest BTC order on the account, checks that its stop
   and target are attached, moves the stop, and closes it. Costs about $0.15.
 - **Start** (once the test passed on that account) sends the coaches' calls of
-  the last seven days that are still on, and new ones: a waiting call when price
-  is within 2% of its entry, one the coach is in only near his entry and if he
-  has not moved his stop or taken profit since.
+  the last seven days that are still on, and new ones: a waiting call rests as an
+  order once price is within 10% of its entry (and once its own condition price,
+  if it has one, was reached); one the coach is in is taken at the price now,
+  only near his entry and if he has not moved his stop or taken profit since.
+  The cap on risk counts what is filled: orders still resting are pulled when
+  fills take it there, and everything resting and filled together may never
+  lose more than the day allows.
 - **Test other markets** does the same with about $50 of gold. Once passed,
   calls on stocks, metals, oil, forex and indices are sent too, at an eighth
   of a crypto trade's risk (0.05% of the account), and so are the levels of the

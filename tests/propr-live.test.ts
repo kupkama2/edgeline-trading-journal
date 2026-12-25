@@ -202,7 +202,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     vi.stubEnv("PROPR_API_KEY", "pk_test");
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
     fake = new FakePropr();
-    Object.assign(mids, { ABC: "101", BTC: "101" });
+    Object.assign(mids, { ABC: "101", BTC: "101", ETH: "101", SOL: "101", XRP: "101" });
     const answer = async (url: unknown, init?: any) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
@@ -441,7 +441,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     mids.ABC = "91";
     await tick();
     expect((await doc()).trades.map((t) => t.id)).toEqual(["far", "on"]);
-    mids.ABC = "96";
+    mids.ABC = "107";
     for (let i = 0; i < 3; i++) await tick();
     expect((await doc()).trades.map((t) => t.id)).toEqual(["on"]);
     expect((await doc()).waiting).toHaveLength(1);
@@ -486,14 +486,14 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   });
   it("waits for a call's own condition, remembers it once met, and only then for the entry", async () => {
     await begin();
-    await put(fresh({ id: "tr", entry: 100, stop: 95, triggerPrice: 106, triggerDir: "above" } as never));
+    await put(fresh({ id: "tr", entry: 100, stop: 95, triggerPrice: 115, triggerDir: "above" } as never));
     await tick();
     expect(fake.entries).toEqual([]);
-    expect((await doc()).waiting).toEqual([{ id: "tr", source: "coach-a", instrument: "ABC", side: "long", entry: 100, cond: "above 106" }]);
-    mids.ABC = "107";
+    expect((await doc()).waiting).toEqual([{ id: "tr", source: "coach-a", instrument: "ABC", side: "long", entry: 100, cond: "above 115" }]);
+    mids.ABC = "116";
     await tick();
     expect((await doc()).triggered).toHaveProperty("tr");
-    expect((await doc()).waiting?.[0]).toMatchObject({ id: "tr", off: 0.065 });
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "tr", off: 0.138 });
     mids.ABC = "101";
     await tick();
     expect((await doc()).trades[0]).toMatchObject({ id: "tr", state: "resting" });
@@ -541,6 +541,25 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).trades[0]).toMatchObject({ stop: 98, mine: { stop: 98, target: 108 } });
     await press("edit", "a", { stop: null, target: null });
     expect((await doc()).trades[0].mine).toBeUndefined();
+  });
+  it("rests more orders than the cap on filled risk allows, and pulls the rest once fills take it there", async () => {
+    await begin();
+    // Five calls of 20 each on an account of 5,000: its cap on filled risk is 75, the day's worst 125.
+    for (const [i, coin] of ["ABC", "BTC", "ETH", "SOL", "XRP"].entries()) await put(fresh({ id: `c${i}`, instrument: coin }));
+    for (let i = 0; i < 2; i++) await tick();
+    const resting = (await doc()).trades.filter((t) => t.state === "resting");
+    expect(resting.length).toBeGreaterThan(3);
+    // Everything resting and filled going wrong at once still holds the day.
+    expect(resting.reduce((s, t) => s + t.ticket.risk, 0)).toBeLessThanOrEqual(0.025 * (await doc()).size);
+    for (const o of fake.entries.slice(0, 3)) fake.fill(o);
+    for (let i = 0; i < 4; i++) await tick();
+    const d = await doc();
+    expect(d.trades.filter((t) => t.state === "open")).toHaveLength(3);
+    expect(d.trades.filter((t) => t.state === "resting")).toEqual([]);
+    expect(fake.entries.filter((o) => o.status === "open")).toEqual([]);
+    // Not put aside: they wait for room.
+    expect(d.waiting?.filter((w) => w.cond === "too much is at risk already").length).toBeGreaterThan(0);
+    expect(d.decisions.filter((x) => x.why === "too much is at risk already")).toEqual([]);
   });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();

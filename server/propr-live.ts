@@ -21,7 +21,7 @@ import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -169,10 +169,15 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
 }
 
 /** The market of a call as Hyperliquid and Propr list it, or null when either does not. `fee` is set for one beside crypto. */
+const levers = new Map<string, { leverage: number; at: number }>();
 async function marketOf(account: string, coin: string, mid: (coin: string) => Promise<number>, fee?: number): Promise<ProprMarket | null> {
   try {
     const m = await hlMarket(coin);
-    const leverage = await propr.leverage(account, m.coin, fee == null ? proprLeverage(m.coin) : OTHER.leverage);
+    // Asked once in a while: a call that waits for room is looked at on every pass.
+    const key = `${account} ${m.coin}`;
+    const had = levers.get(key);
+    const leverage = had && Date.now() - had.at < 10 * 60_000 ? had.leverage : await propr.leverage(account, m.coin, fee == null ? proprLeverage(m.coin) : OTHER.leverage);
+    if (leverage != null) levers.set(key, { leverage, at: had && Date.now() - had.at < 10 * 60_000 ? had.at : Date.now() });
     return leverage == null ? null : { coin: m.coin, szDecimals: m.szDecimals, mid: await mid(m.coin), leverage, ...(fee == null ? {} : { other: { fee } }) };
   } catch (err) {
     if (err instanceof HlExchangeError) return null;
@@ -224,7 +229,7 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on"];
 /** When the account was last read (ms). */
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
@@ -294,6 +299,8 @@ async function pass(now: number): Promise<void> {
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
     for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
+  // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
+  const onNow = liveBook(doc, positions, [], day).filled ?? 0;
   for (const t of running()) {
     if (out && t.state === "open") t.how ??= "loss limit";
     if (t.quit && t.state === "open") t.how ??= QUIT;
@@ -306,8 +313,9 @@ async function pass(now: number): Promise<void> {
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       const late = t.state === "resting" && !level && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
+      const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? away);
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -339,6 +347,7 @@ async function pass(now: number): Promise<void> {
     for (const c of levels?.fresh ?? []) fresh.push({ c, posted: postedAtSec(c)! });
     const waiting: NonNullable<ProprLive["waiting"]> = (doc.waiting = []);
     if (fresh.length) {
+      let seenNow: { positions: Awaited<ReturnType<typeof propr.positions>>; orders: PxOrder[] } | null = null;
       for (const { c: his, posted } of fresh) {
         const over = his.status !== "planned" && his.status !== "open";
         let on = over ? { c: his, market: null } : await placed(doc, his, mid, read, now);
@@ -350,9 +359,16 @@ async function pass(now: number): Promise<void> {
           continue;
         }
         const { c, market, gap } = on as { c: CoachTrade; market: ProprMarket | null; gap?: number };
-        const book = liveBook(doc, await propr.positions(account), await propr.orders(account), day);
+        // Read once a pass: what is sent in it is in the record.
+        seenNow ??= { positions: await propr.positions(account), orders: await propr.orders(account) };
+        const book = liveBook(doc, seenNow.positions, seenNow.orders, day);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now);
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
+        // Room for it may come: it waits, and is looked at again.
+        if (proprLater(why)) {
+          waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: String(c.side ?? ""), entry: pilotPlan(his)?.entry ?? 0, cond: why! });
+          continue;
+        }
         doc = withDecision(doc, { id: c.id, at: new Date(now).toISOString(), source: String(c.source ?? ""), instrument: c.instrument, side: String(c.side ?? ""), ticket, why }) as ProprLive;
         if (!ticket || !market) continue;
         const plan = pilotPlan(c)!;

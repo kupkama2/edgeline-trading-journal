@@ -17,7 +17,7 @@ import { OTHER } from "./propr-other";
 export const PROPR_LIMITS = {
   /** Of the account's size, on one trade. Half when something in the call was inferred. */
   risk: 0.004,
-  /** On everything resting or running at once, to the stops in force. */
+  /** On everything that is filled, to the stops in force. Orders still resting are pulled when a fill takes it there. */
   openRisk: 0.015,
   /** Lost since midnight UTC, when Propr's day starts: nothing new until the next. */
   dayLoss: 0.02,
@@ -27,9 +27,9 @@ export const PROPR_LIMITS = {
   staleOpenMs: 15 * 60_000,
   /** Any call, by its age. */
   staleWaitMs: 7 * 24 * 3600_000,
-  /** A waiting call's order goes out when price is this near, and comes back when it is `leave` away: a far one would hold risk the next call needs. */
-  near: 0.02,
-  leave: 0.05,
+  /** A waiting call's order goes out when price is this near, and comes back when it is `leave` away: near enough that a spike finds it there. */
+  near: 0.1,
+  leave: 0.15,
   /** How far price may have gone from the entry towards the target, in R, when the coach is already in. */
   drift: 0.25,
   /** The coach is in: the order goes in at the price now, this far through it so that it fills. */
@@ -94,6 +94,8 @@ export const PROPR_LOOK_MS = 48 * 3600_000;
 export interface ProprBook {
   /** Dollars at risk now, resting orders included. */
   openRisk: number;
+  /** The part of it that is filled. Left out, all of it counts as filled. */
+  filled?: number;
   /** Dollars held as margin. */
   margin: number;
   /** Dollars made (or lost, negative) by trades closed since midnight UTC. */
@@ -153,6 +155,9 @@ export const triggerHit = (t: CoachTrade, mid: number): boolean => {
   return !g || (g.dir === "above" ? mid >= g.price : mid <= g.price);
 };
 
+/** A reason that passes: the call is looked at again, not put aside. */
+export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the )/.test(why);
+
 const no = (why: string) => ({ ticket: null, why });
 
 /** A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. */
@@ -200,7 +205,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
-  if (book.openRisk + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
+  if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(waiting ? {} : { market: true as const }) }, why: null };
 }
