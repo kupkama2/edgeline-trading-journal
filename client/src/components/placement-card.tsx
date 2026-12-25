@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { apiRequest } from "@/lib/queryClient";
 import { applyReplays, invalidateTrades } from "@/lib/data";
-import { readReplays } from "@shared/trade-patch";
+import { replayHold } from "@shared/trade-patch";
 import { closedTrades, computeMetrics, fmtR } from "@shared/metrics";
 import { BREAKEVEN_AT, STOP_WIDTHS, parseReplay, placement, type Bucket } from "@shared/placement";
 import type { TradeWithTags } from "@shared/schema";
@@ -54,10 +54,6 @@ const Fact = ({ n, what }: { n: string | number; what: string }) => (
   </span>
 );
 
-/** Replays held before they are put on the list: this many, or this long, whichever comes first. */
-const HOLD_REPLAYS = 40;
-const HOLD_MS = 20_000;
-
 /**
  * Where the stops, targets and entries have been paying or costing: every closed trade played again on the candles
  * by the server (shared/placement.ts) and read here for whatever chapter and style the page is on. Trades not yet
@@ -86,51 +82,35 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
    * nothing is read again; and it is put on the list every few answers, not each one, so the page is worked out
    * again a few times a minute at most. The count below moves with every answer all the same.
    */
-  const held = useRef<{ id: number; replay: string }[]>([]);
-  const heldSince = useRef(0);
+  const [hold] = useState(() => replayHold(applyReplays, invalidateTrades));
   // One more than the answers held: asks for the next few without the list having changed.
   const [round, setRound] = useState(0);
   const busy = useRef(false);
-  const flush = () => {
-    const got = held.current;
-    held.current = [];
-    if (got.length) applyReplays(got);
-  };
+  const shown = useRef(true);
   useEffect(() => {
     if (!pending || busy.current) return;
     busy.current = true;
-    let more = false;
     apiRequest("POST", "/api/placement/replay", {})
       .then((r) => r.json())
-      .then((r: { done?: number; pending?: number }) => {
-        if (!r.done) return;
-        const replays = readReplays(r);
-        // A server that does not say what it wrote: the list is read again, as before.
-        if (!replays) return void invalidateTrades();
-        if (!held.current.length) heldSince.current = Date.now();
-        held.current.push(...replays);
-        more = (r.pending ?? 0) > 0 && held.current.length < HOLD_REPLAYS && Date.now() - heldSince.current < HOLD_MS;
-      })
-      .catch(() => {})
-      .finally(() => {
+      .then((r) => hold.take(r))
+      .catch(() => false)
+      .then((more) => {
         busy.current = false;
         // The list changing asks for the next few on its own; while answers are held, the round does.
         // Answered after the page was left: nothing will ask again, so what is held goes on now.
         if (more && shown.current) setRound((n) => n + 1);
-        else flush();
+        else hold.flush();
       });
-  }, [pending, round]);
+  }, [pending, round, hold]);
   // Leaving the page with answers held: they go onto the list, or it would say "to go" for trades already done.
-  const shown = useRef(true);
   useEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;
-      flush();
+      hold.flush();
     };
-  }, []);
-  const heldIds = new Set(held.current.map((r) => r.id));
-  const waiting = heldIds.size ? closed.filter((t) => !t.replay && !heldIds.has(t.id)).length : pending;
+  }, [hold]);
+  const waiting = hold.size ? closed.filter((t) => !t.replay && !hold.has(t.id)).length : pending;
 
   if (!p && !pending) return null;
   return (
