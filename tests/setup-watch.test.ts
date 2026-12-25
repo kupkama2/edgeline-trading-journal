@@ -48,6 +48,13 @@ describe("a pass of a watch", () => {
     expect(out.state.target).toBe(220);
   });
 
+  it("is touched on the live price, in the minute still forming and on the mid", () => {
+    const p = fibLong();
+    // The level is 121.4.
+    expect(stepWatch(p, newWatchState(p, legUp()), [bar(0, 150, 121)], 130, T0 + 20_000).events[0]).toMatchObject({ kind: "touched", at: T0 });
+    expect(stepWatch(p, newWatchState(p, legUp()), [{ t: T0 + 20_000, h: 121, l: 121 }], 121, T0 + 20_000).events[0]).toMatchObject({ kind: "touched", at: T0 + 20_000 });
+  });
+
   it("tells once when price comes within the set distance in R", () => {
     const p = fibLong({ nearR: 0.5 });
     const s = newWatchState(p, legUp());

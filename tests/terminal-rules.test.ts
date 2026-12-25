@@ -72,10 +72,40 @@ describe("a Fib that follows the high", () => {
     expect(again.events).toEqual([]);
   });
 
-  it("reads the forming bar on every pass and only moves past it once it closed", () => {
-    const { state } = stepFib(up(), follow, [], [bar(0, 201, 199)], T0 + 30_000);
-    expect(state.through).toBe(up().through);
-    expect(state.b.p).toBe(201);
+  it("is not moved or turned by a wick in the forming bar, nor by the mid; the same bar does both once it closed", () => {
+    // A new high (210) and a wick to 140, under the 0.618 of 100→210 (142.02).
+    const forming = stepFib(up(), follow, [], [bar(0, 210, 140), { t: T0 + 59_999, h: 140, l: 140 }], T0 + 59_999);
+    expect(forming).toEqual({ state: up(), events: [] });
+    const { state, events } = stepFib(forming.state, follow, [], [bar(0, 210, 140)], T0 + M);
+    expect(events.map((e) => e.kind)).toEqual(["moved", "retraced", "turned"]);
+    expect(state).toMatchObject({ a: { t: T0, p: 210 }, b: { t: T0, p: 140 }, through: T0 });
+  });
+
+  it("goes by the clock, not by the place in the list: the last bar counts when its minute is over", () => {
+    expect(stepFib(up(), follow, [], [bar(0, 205, 200), bar(1, 210, 205)], T0 + 2 * M).state.b.p).toBe(210);
+    expect(stepFib(up(), follow, [], [bar(0, 205, 200), bar(1, 210, 205)], T0 + 2 * M - 1).state.b.p).toBe(205);
+    // Five-minute bars close after five minutes.
+    expect(stepFib(up(), follow, [], [bar(0, 210, 205)], T0 + 4 * M, 5 * M).state.b.p).toBe(200);
+    expect(stepFib(up(), follow, [], [bar(0, 210, 205)], T0 + 5 * M, 5 * M).state.b.p).toBe(210);
+  });
+
+  it("ends at the same place however often it is read: every 15 seconds, or once afterwards", () => {
+    const tape = [bar(0, 206, 190), bar(1, 212, 143), bar(2, 175, 139), bar(3, 188, 150), bar(4, 190, 160), bar(5, 176, 158)];
+    const end = T0 + tape.length * M;
+    let often = up();
+    for (let now = T0; now <= end; now += 15_000) {
+      // The forming bar as a pass sees it: its whole range so far, and the mid at one end of it.
+      const seen = tape.filter((b) => b.t <= now);
+      const mid = (now / 15_000) % 2 ? seen[seen.length - 1].h : seen[seen.length - 1].l;
+      often = stepFib(often, follow, [], [...seen, { t: now, h: mid, l: mid }], now).state;
+    }
+    expect(often).toEqual(stepFib(up(), follow, [], tape, end).state);
+  });
+
+  it("goes on from an anchor saved off a forming bar: the closed bar holds that price, so it ends where a clean one does", () => {
+    const saved: FibState = { ...up(), b: { t: T0 + 20_000, p: 207 } };
+    const closed = [bar(0, 210, 200), bar(1, 208, 195)];
+    expect(stepFib(saved, follow, [], closed, T0 + 2 * M).state).toEqual(stepFib(up(), follow, [], closed, T0 + 2 * M).state);
   });
 
   it("ignores the minute it was armed in: that bar holds price from before", () => {
@@ -94,6 +124,15 @@ describe("Fib alerts", () => {
     const gp = 250 - 150 * 0.618;
     expect(events.find((e) => e.kind === "alert")).toEqual({ kind: "alert", id: 3, at: T0 + M, price: gp });
     expect(state.a.p).toBe(250);
+  });
+
+  it("fire on the live price of a following Fib: in the forming bar or on the mid, without turning it", () => {
+    const alerts = [{ id: 3, from: 0.618, to: 0.66 }];
+    const hit = { kind: "alert", id: 3, at: T0, price: fibAt(up(), 0.618) };
+    const onBar = stepFib(up(), follow, alerts, [bar(0, 190, 138)], T0 + 20_000);
+    expect(onBar).toEqual({ state: up(), events: [hit] });
+    const onMid = stepFib(up(), follow, alerts, [{ t: T0 + 20_000, h: 138, l: 138 }], T0 + 20_000);
+    expect(onMid).toEqual({ state: up(), events: [{ ...hit, at: T0 + 20_000 }] });
   });
 
   it("say when it was, if the bar was read late", () => {

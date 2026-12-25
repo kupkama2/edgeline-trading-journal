@@ -266,6 +266,29 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     expect(alert).toMatchObject({ status: "done", note: "at 96798" });
   });
 
+  it("holds the Fib the chart draws, and the order on it, through a wick in the forming minute", async () => {
+    const { stepFib } = await import("../shared/terminal-rules");
+    const fibNow = async () => (await rules.listRules(userId)).find((x) => x.id === fibId)!.state as any;
+    const was = await fibNow();
+    const alert = await rules.createRule(userId, { kind: "fib_alert", fibId, from: 0.5, to: 0.5, text: "", confirm: true });
+    // 90,000 → 101,000: 0.5 is 95,500, the turn (0.786) 92,354. The wick goes through both.
+    const wick = { h: 101_000, l: 92_000 };
+    tape.set(start + 17 * M, wick);
+    const sent = exchanged.length;
+    await rules.checkRules(start + 17 * M + 30_000);
+    const now = await rules.listRules(userId);
+    expect(now.find((x) => x.id === alert.id)).toMatchObject({ status: "done", note: "at 95500" });
+    expect(now.find((x) => x.id === pegId)!.status).toBe("live");
+    expect(exchanged).toHaveLength(sent);
+    const { through: _, ...ends } = await fibNow();
+    expect(was).toMatchObject(ends);
+    // The minute did not close there after all: the chart's Fib is the shared rule over the closed bars.
+    tape.delete(start + 17 * M);
+    await rules.checkRules(start + 18 * M);
+    const flat = { t: start + 17 * M, h: mid, l: mid };
+    expect(await fibNow()).toEqual(stepFib(was, { follow: true, until: 0.786 }, [], [flat], start + 18 * M).state);
+  });
+
   it("leaves the order where it was when the venue refuses a re-price, and stops following it", async () => {
     refuseModify = true;
     tape.set(start + 18 * M, { h: 102_000, l: 101_500 });

@@ -147,6 +147,12 @@ export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number
  * (the mid) may close the list. Bars at or before `through` were read in an earlier pass and are skipped: a
  * bar read again after the Fib had moved would be measured against levels it never saw.
  *
+ * Only a closed bar moves or turns it: one whose minute is over by the clock (`t + barMs <= now`), not the last in
+ * the list. The forming bar is read again on every pass, so one wick in it turned the Fib back and forth. Alerts
+ * are read on every bar and on the mid, so they fire on the live price, at the levels as of the last closed bar.
+ * `live` lets the forming bar and the mid move and turn it too: for a watched setup, where the turn is itself the
+ * touch of a level and ends the leg.
+ *
  * Within one bar the high is taken first, then the low (on an upward Fib): a bar that made a new high and came
  * back to the level counts as both. Taken the other way round it would still count as touched (the level only
  * rises with the high), so the only difference is which high the Fib keeps.
@@ -158,6 +164,7 @@ export function stepFib(
   bars: Bar[],
   now: number,
   barMs = 60_000,
+  live = false,
 ): { state: FibState; events: FibEvent[] } {
   let a = s.a;
   let b = s.b;
@@ -169,7 +176,9 @@ export function stepFib(
   let up = fibUp(s);
   for (const bar of bars) {
     if (!(bar.h >= bar.l) || bar.t <= s.through) continue;
-    if (following) {
+    const closed = bar.t + barMs <= now;
+    const moves = following && (closed || live);
+    if (moves) {
       if (up ? bar.h > b.p : bar.l < b.p) {
         b = { t: bar.t, p: up ? bar.h : bar.l };
         events.push({ kind: "moved", b });
@@ -185,7 +194,7 @@ export function stepFib(
         waiting.splice(i, 1);
       }
     }
-    if (following) {
+    if (moves) {
       const level = fibAt(f, p.until);
       if (touches(up, bar, level)) {
         retraced = { t: bar.t, p: level };
@@ -199,7 +208,7 @@ export function stepFib(
         waiting.length = 0;
       }
     }
-    if (bar.t + barMs <= now) through = Math.max(through, bar.t);
+    if (closed) through = Math.max(through, bar.t);
   }
   return { state: { a, b, following, through, retraced }, events };
 }

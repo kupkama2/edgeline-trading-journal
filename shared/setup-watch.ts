@@ -168,7 +168,8 @@ export function stepWatch(p: WatchParams, s: WatchState, bars: Bar[], mid: numbe
   let touchAt: number | null = null;
   if (p.kind === "fib") {
     if (!s.leg || p.ratio == null) return { state: s, events, status: "live" };
-    const out = stepFib(s.leg, { follow: true, until: p.ratio }, [], bars, now, barMs);
+    // Live: the turn is the touch of his level, told when price gets there, not when the minute closes.
+    const out = stepFib(s.leg, { follow: true, until: p.ratio }, [], bars, now, barMs, true);
     const ret = out.events.find((e): e is Extract<typeof e, { kind: "retraced" }> => e.kind === "retraced");
     if (ret) {
       // The leg as it stood at the touch: its start, and the extreme it had followed to (the turn's new start).
