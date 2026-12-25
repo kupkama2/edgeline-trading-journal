@@ -6,7 +6,7 @@ export const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 /** A path on the API, on whichever origin it is served from. */
 export const apiUrl = (path: string) => `${API_BASE}${path}`;
 
-async function throwIfResNotOk(res: Response) {
+export async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     // A session that expired mid-visit: the sign-in gate is told, rather than
     // every request failing with "401" while the page carries on as if fine.

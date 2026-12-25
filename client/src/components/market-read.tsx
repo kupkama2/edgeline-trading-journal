@@ -345,9 +345,9 @@ export function MarketRead({
     queryKey: ["market-read-older-days", symbol, feed, firstDay],
     enabled: !!symbol && firstDay != null && feed !== "sheet" && !off("weekly"),
     staleTime: 3_600_000,
-    queryFn: async () => {
-      const a = (await fetchTerminalPage(symbol!, "1d", firstDay!, feed)).candles;
-      const b = a.length ? (await fetchTerminalPage(symbol!, "1d", a[0].t, feed)).candles : [];
+    queryFn: async ({ signal }) => {
+      const a = (await fetchTerminalPage(symbol!, "1d", firstDay!, feed, signal)).candles;
+      const b = a.length ? (await fetchTerminalPage(symbol!, "1d", a[0].t, feed, signal)).candles : [];
       return [...b, ...a].filter((k) => k.t < firstDay!);
     },
   }).data;

@@ -15,7 +15,7 @@ import { useCoachLevels, type CoachLevels } from "@/lib/coach-levels";
 import { drawnByBox } from "@shared/coach-trade-boxes";
 import { linkNames, maNow, maRefs, readLine, type MaRef } from "@shared/plan-links";
 import { useQueries } from "@tanstack/react-query";
-import { candlesKey } from "@/lib/terminal";
+import { candlesQuery } from "@/lib/terminal";
 import { readChartLook, readIndicators } from "@/lib/chart-setup";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { h4Structure } from "@shared/indicators";
@@ -196,7 +196,7 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = fa
 export function useMaValues(symbol: string | null, feed: Feed, lines: string[]) {
   const refs = useMemo(() => lines.flatMap(maRefs), [lines]);
   const tfs = useMemo(() => Array.from(new Set(refs.map((r) => r.tf))), [refs]);
-  const bars = useQueries({ queries: tfs.map((tf) => ({ queryKey: candlesKey(symbol, tf, feed), enabled: !!symbol, staleTime: 60_000 })) });
+  const bars = useQueries({ queries: tfs.map((tf) => ({ ...candlesQuery(symbol, tf, feed), enabled: !!symbol, staleTime: 60_000 })) });
   const closes = new Map(tfs.map((tf, i) => [tf, ((bars[i]?.data as { candles?: { c: number }[] } | undefined)?.candles ?? []).map((k) => k.c)]));
   return (r: MaRef) => maNow(closes.get(r.tf) ?? [], r.len, r.kind);
 }

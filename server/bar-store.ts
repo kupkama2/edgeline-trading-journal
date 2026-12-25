@@ -24,9 +24,10 @@
 import type { Candle } from "@shared/binance";
 import { BAR_MS, type CandleRead, type Interval } from "./binance";
 import { registerCache } from "./meter";
+import { Turn } from "./read-turn";
 
-/** One read from the venue: the bars with open times from `from` to `to`. */
-export type BarRead = (from: number, to: number, allowLateStart: boolean, maxBars: number) => Promise<CandleRead>;
+/** One read from the venue: the bars with open times from `from` to `to`. `turn`: its place in the venue's queue. */
+export type BarRead = (from: number, to: number, allowLateStart: boolean, maxBars: number, turn: Turn) => Promise<CandleRead>;
 
 /** How long a series is current before the next ask tops it up. */
 const FRESH_MS: Record<string, number> = { "1m": 15_000, "5m": 30_000, "15m": 60_000, "1h": 2 * 60_000, "4h": 5 * 60_000, "1d": 10 * 60_000 };
@@ -43,6 +44,8 @@ interface Series {
   syncedAt: number;
   usedAt: number;
   busy: Promise<boolean> | null;
+  /** The read under way (`busy`): whoever else comes to wait for it joins. */
+  turn: Turn | null;
 }
 
 const store = new Map<string, Series>();
@@ -103,10 +106,10 @@ function drop(key: string): void {
 }
 
 /** One step of bringing a series up to `from` .. now. False when the venue's answer is not one to keep. */
-async function sync(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean): Promise<boolean> {
+async function sync(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean, turn: Turn): Promise<boolean> {
   const bar = BAR_MS[s.interval] ?? 60_000;
   if (s.bars.length === 0 && s.syncedAt === 0) {
-    const r = await read(from, now, allowLateStart, PER_SERIES);
+    const r = await read(from, now, allowLateStart, PER_SERIES, turn);
     if (r.source !== "api" || r.coveredTo < now - bar) return false;
     s.from = from;
     setBars(s, r.candles.slice());
@@ -115,7 +118,7 @@ async function sync(key: string, s: Series, from: number, now: number, read: Bar
   }
   if (from < s.from) {
     // Only the bars before the first one held.
-    const r = await read(from, s.from - 1, true, PER_SERIES);
+    const r = await read(from, s.from - 1, true, PER_SERIES, turn);
     if (r.source !== "api") return false;
     setBars(s, mergeBars(r.candles, s.bars));
     s.from = Math.min(s.from, from);
@@ -123,7 +126,7 @@ async function sync(key: string, s: Series, from: number, now: number, read: Bar
   if (now - s.syncedAt >= (FRESH_MS[s.interval] ?? 60_000)) {
     // From the last bar held (it may still have been forming) to now.
     const tailFrom = s.bars.length ? s.bars[s.bars.length - 1].t : Math.max(s.from, s.syncedAt - bar);
-    const r = await read(tailFrom, now, true, PER_SERIES);
+    const r = await read(tailFrom, now, true, PER_SERIES, turn);
     if (r.source !== "api") return false;
     setBars(s, mergeBars(s.bars, r.candles));
     s.syncedAt = now;
@@ -161,14 +164,15 @@ export async function liveBars(
   to: number,
   maxBars: number,
   read: BarRead,
-  opts: { staleOk?: boolean; allowLateStart?: boolean; now?: number } = {},
+  opts: { staleOk?: boolean; allowLateStart?: boolean; now?: number; turn?: Turn } = {},
 ): Promise<CandleRead | null> {
   const now = opts.now ?? Date.now();
+  const turn = opts.turn ?? new Turn();
   const bar = BAR_MS[interval] ?? 60_000;
   if (!(to > now - bar) || (now - from) / bar > PER_SERIES) return null;
   let s = store.get(key);
   if (!s) {
-    s = { interval, bars: [], from, syncedAt: 0, usedAt: now, busy: null };
+    s = { interval, bars: [], from, syncedAt: 0, usedAt: now, busy: null, turn: null };
     store.set(key, s);
     evict(key);
   }
@@ -178,23 +182,30 @@ export async function liveBars(
   if (fresh) return cut(s, from, to, maxBars);
   if (covered && opts.staleOk && now - s.syncedAt < 10 * 60_000) {
     // Drawn now from what is held; the series catches up behind it for the next ask.
-    if (!s.busy) void run(key, s, from, now, read, opts.allowLateStart ?? false).catch(() => {});
+    // Whoever asked has their answer and may go; the read is still wanted.
+    const behind = new Turn(turn.lane);
+    if (s.busy) s.turn?.join(behind);
+    else void run(key, s, from, now, read, opts.allowLateStart ?? false, behind).catch(() => {});
     return cut(s, from, to, maxBars);
   }
   for (let round = 0; round < 3; round++) {
-    if (s.busy) await s.busy.catch(() => false);
+    if (s.busy) {
+      s.turn?.join(turn);
+      await s.busy.catch(() => false);
+    }
     if (store.get(key) !== s) return null;
     if (s.syncedAt > 0 && s.from <= from && now - s.syncedAt < (FRESH_MS[interval] ?? 60_000)) return cut(s, from, to, maxBars);
     if (s.busy) continue;
-    const ok = await run(key, s, from, now, read, opts.allowLateStart ?? false);
+    const ok = await run(key, s, from, now, read, opts.allowLateStart ?? false, turn);
     if (!ok) return null;
     return cut(s, from, to, maxBars);
   }
   return null;
 }
 
-function run(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean): Promise<boolean> {
-  const p = sync(key, s, from, now, read, allowLateStart)
+function run(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean, turn: Turn): Promise<boolean> {
+  s.turn = turn;
+  const p = sync(key, s, from, now, read, allowLateStart, turn)
     .then((ok) => {
       if (!ok) drop(key);
       else evict(key);
@@ -250,7 +261,7 @@ export function restoreSeries(list: SavedSeries[], now = Date.now()): number {
       .filter((r) => Array.isArray(r) && r.length >= 5 && r.every((v) => typeof v === "number" && Number.isFinite(v)))
       .map((r) => ({ t: r[0], o: r[1], h: r[2], l: r[3], c: r[4], ...(r.length > 5 ? { v: r[5] } : {}), ...(r.length > 6 ? { tb: r[6] } : {}) }));
     if (!bars.length) continue;
-    const s: Series = { interval: x.interval, bars: [], from: bars[0].t, syncedAt: Math.min(Number(x.syncedAt) || 0, now), usedAt: Math.min(Number(x.syncedAt) || 0, now), busy: null };
+    const s: Series = { interval: x.interval, bars: [], from: bars[0].t, syncedAt: Math.min(Number(x.syncedAt) || 0, now), usedAt: Math.min(Number(x.syncedAt) || 0, now), busy: null, turn: null };
     if (!s.syncedAt) continue;
     store.set(x.key, s);
     setBars(s, bars);
