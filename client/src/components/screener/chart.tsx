@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ColorType, createChart, CrosshairMode, LineSeries, LineStyle, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { fmtPct } from "@/lib/screener";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 
 /** Twelve hues that stay apart on a dark card; a coin keeps its colour by its position in the set. */
 const HUES = ["#38bdf8", "#f472b6", "#a3e635", "#fb923c", "#c084fc", "#2dd4bf", "#facc15", "#60a5fa", "#f87171", "#34d399", "#e879f9", "#fbbf24"];

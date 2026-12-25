@@ -96,6 +96,8 @@ app.use((req, res, next) => {
 
   // The terms and the privacy page: public, and ahead of the session (server/legal.ts).
   (await import("./legal")).registerLegalPages(app);
+  // The shared chart: public too, and no session (server/chart-page.ts).
+  if (process.env.NODE_ENV === "production") (await import("./chart-page")).registerChartPage(app);
 
   // Must precede registerRoutes — the /api guard only protects routes
   // registered after it.

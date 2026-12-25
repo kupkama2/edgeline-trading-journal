@@ -53,6 +53,8 @@ export default defineConfig({
     outDir: path.resolve(import.meta.dirname, "dist/public"),
     emptyOutDir: true,
     rollupOptions: {
+      // Two pages: the app, and the chart anyone with its link can open (server/chart-page.ts).
+      input: { index: path.resolve(import.meta.dirname, "client", "index.html"), chart: path.resolve(import.meta.dirname, "client", "chart.html") },
       output: {
         /*
          * The libraries in files of their own. They change when a dependency

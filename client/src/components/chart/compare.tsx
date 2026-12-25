@@ -15,7 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { ChartSpline, GitCompareArrows, X } from "lucide-react";
 import type { Candle } from "@/components/chart/bits";
-import { fetchTerminalPage, sheetFeed, useHlSymbols, useTerminalCandles } from "@/lib/terminal";
+import { fetchTerminalPage, SHEET_FUTURES, sheetFeed, sources, useHlSymbols, useTerminalCandles } from "@/lib/terminal";
 import { scopedKey } from "@/lib/scoped-storage";
 import { alignCloses, compareSymbol, feedInterval, firstVisibleIndex, keptList, MAX_COMPARED, marketName, onMainScale, pairedSymbol, pctText, percentFrom, toggleCompared, type Close } from "@/components/chart/compare-math";
 import { LineStyle } from "lightweight-charts";
@@ -294,7 +294,7 @@ export function Compare({
     }
   };
   const onFailed = (o: string, f: boolean) => setFailed((x) => (!!x[o] === f ? x : { ...x, [o]: f }));
-  const suggest = Array.from(new Set([pairedSymbol(symbol), ...QUICK])).filter((s) => s !== marketName(symbol) && !others.includes(s));
+  const suggest = Array.from(new Set([pairedSymbol(symbol), ...QUICK])).filter((s) => (sources.futures || !SHEET_FUTURES.includes(s)) && s !== marketName(symbol) && !others.includes(s));
 
   return (
     <div className="absolute top-1 z-20 flex flex-col items-end gap-1" style={{ right }} onPointerDown={(e) => e.stopPropagation()} data-testid="chart-compare">

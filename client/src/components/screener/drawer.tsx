@@ -14,7 +14,7 @@ import { MOMENTUM_PARTS, OI_READ, SIGNAL_NAMES, SignalDots } from "@/components/
 import { cvdFor } from "@shared/flow";
 import { sectorOf } from "@shared/sectors";
 import { TIMEFRAMES, type Timeframe } from "@shared/screener";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import { ACCEL_ARROW, fmtPct, fmtPx, fmtUsd, fmtX, hostOf, sizeFor, useScreenerCoin, useScreenerNews, type ScreenerCoin, type ScreenerNews, useScreenerCoinSummary, useScreenerSettings } from "@/lib/screener";
 
 function palette(host: HTMLElement) {

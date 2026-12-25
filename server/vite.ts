@@ -39,7 +39,8 @@ export async function setupVite(server: Server, app: Express) {
         import.meta.dirname,
         "..",
         "client",
-        "index.html",
+        // The shared chart is a page of its own (server/chart-page.ts serves it in production).
+        url.split("?")[0] === "/chart" ? "chart.html" : "index.html",
       );
 
       // always reload the index.html file from disk incase it changes

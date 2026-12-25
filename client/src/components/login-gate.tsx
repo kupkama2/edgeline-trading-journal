@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
-import { Logo } from "@/components/shell";
+import { Logo } from "@/components/logo";
 import type { SessionUser } from "@shared/schema";
 
 export interface SessionResponse {
