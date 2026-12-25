@@ -52,7 +52,7 @@ const Skipped = ({ list }: { list: ProprDecision[] }) => (
 const title = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 
 /** Where the key is pasted. It goes to the server, is kept encrypted there, and is never shown again. */
-function KeyForm() {
+function KeyForm({ saved }: { saved?: boolean }) {
   const qc = useQueryClient();
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,7 +72,7 @@ function KeyForm() {
   };
   return (
     <form onSubmit={save} className="flex flex-wrap items-center gap-2" data-testid="propr-key">
-      <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Propr API key" aria-label="Propr API key" className="w-64 rounded border border-border bg-background px-2 py-1 text-xs" data-testid="propr-key-input" />
+      <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={saved ? "New Propr API key" : "Propr API key"} aria-label="Propr API key" className="w-64 rounded border border-border bg-background px-2 py-1 text-xs" data-testid="propr-key-input" />
       <button type="submit" disabled={busy || !key.trim()} className="rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" data-testid="propr-key-save">{busy ? "Checking…" : "Save key"}</button>
       {err && <span className="text-xs text-loss">{err}</span>}
     </form>
@@ -241,8 +241,8 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
         </details>
       )}
       <details>
-        <summary className={`${title} cursor-pointer`}>Key</summary>
-        <div className="pt-1"><KeyForm /></div>
+        <summary className="cursor-pointer text-xs text-muted-foreground">Key connected · change</summary>
+        <div className="pt-1"><KeyForm saved /></div>
       </details>
     </section>
   );
