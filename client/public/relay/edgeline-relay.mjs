@@ -250,6 +250,12 @@ async function connect(facts) {
     }
   };
   ws.onclose = (ev) => {
+    // The journal keeps one relay per account: coming straight back would push the newer copy off, and the two would trade places every second.
+    if (ev.code === 4000) {
+      log("another copy of this relay connected for the same account and took over. Stop one of the two; this one tries again in 10 minutes");
+      setTimeout(() => connect(facts), 10 * 60_000);
+      return;
+    }
     log(`journal connection closed (${ev.code}); reconnecting in ${backoff / 1000}s`);
     setTimeout(() => connect(facts), backoff);
     backoff = Math.min(backoff * 2, 30_000);
