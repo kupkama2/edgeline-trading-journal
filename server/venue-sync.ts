@@ -398,17 +398,34 @@ export async function writeVenueTrades(
   // claim are every unstamped trade here, and a sync of forty positions must
   // not read the journal forty times to find them.
   // A trade the tracker or the terminal follows is theirs: never a candidate here.
-  const candidates = (await store.listTrades()).filter(
-    (t) => (t.account ?? "") === row.account && !t.externalId && !parseTerminalRef(t.terminal),
+  // Nor is a paper trade: those are read only to be found by their id below.
+  const journal = await store.listTrades(true);
+  const candidates = journal.filter(
+    (t) => !t.paper && (t.account ?? "") === row.account && !t.externalId && !parseTerminalRef(t.terminal),
   );
   const claimedIds = new Set<number>();
+  // The same read by venue id: asking the database for each known trade was five trips apiece.
+  // A cancelled trade may share its id with a live one, and the live one is the record.
+  const known = new Map<string, TradeWithTags>();
+  for (const t of journal) {
+    if (!t.externalId) continue;
+    const have = known.get(t.externalId);
+    if (!have || (have.status === "cancelled" && t.status !== "cancelled")) known.set(t.externalId, t);
+  }
 
   for (const t of trades) {
     const symbol = opts.symbolOf(t.coin);
     const levels = opts.levelsFor(t);
     const pair = opts.pairFor?.(t) ?? null;
 
-    const existing = await store.tradeByExternalId(t.externalId);
+    // Not in that read: the tracker may have written it since, and a second row under one id is refused.
+    let existing = known.get(t.externalId) ?? (await store.tradeByExternalId(t.externalId));
+    const patchFor = (e: TradeWithTags) => ({ ...closingPatch(e, t, levels), ...renamePatch(e, t, symbol, pair) });
+    // About to write: judged again on the row as it is now, which may have been closed, taken over or deleted since.
+    if (existing && !parseTerminalRef(existing.terminal) && Object.keys(patchFor(existing)).length) {
+      existing = await store.getTrade(existing.id);
+      if (!existing) continue;
+    }
     /*
      * Followed live by the tracker or sent from the terminal: the read-back
      * owns it. Its adds and takes are rows in the ledger, so the sync writing
@@ -421,9 +438,10 @@ export async function writeVenueTrades(
       continue;
     }
     if (existing) {
-      const patch = { ...closingPatch(existing, t, levels), ...renamePatch(existing, t, symbol, pair) };
+      const patch = patchFor(existing);
       if (Object.keys(patch).length) {
         const after = await store.updateTrade(existing.id, patch);
+        if (after) known.set(t.externalId, after);
         row.updated += 1;
         note(row, after ?? existing, "updated");
       } else {
@@ -440,12 +458,14 @@ export async function writeVenueTrades(
     if (mine) {
       claimedIds.add(mine.id);
       const after = await store.updateTrade(mine.id, claimPatch(mine, t, levels, pair));
+      if (after) known.set(t.externalId, after);
       row.claimed += 1;
       note(row, after ?? mine, "claimed");
       continue;
     }
 
     const made = await store.createTrade(asInsert(t, row.account, levels, symbol, pair));
+    known.set(t.externalId, made);
     row.created += 1;
     note(row, made, "created");
   }
