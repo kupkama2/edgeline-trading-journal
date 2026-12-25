@@ -387,18 +387,24 @@ export function barsMissing(history: Candle[], live: Map<number, Candle>, barMs:
   return next !== Infinity && next - last > barMs * 1.5 ? `${last}|${next}` : null;
 }
 
+const NO_TAIL: Map<number, Candle> = new Map();
+
 /**
  * `held`: the history is still the market shown before, so the new market's live bars are kept off it.
  * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
  */
 export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean } {
   useOnScreen(symbol, interval, feed);
-  const [tail, setTail] = useState<Map<number, Candle>>(new Map());
+  // The live bars with the stream they came from: another market's are not this one's price, not even for the one
+  // drawing between a switch and the new stream.
+  const stream = `${feed}:${symbol}:${interval}`;
+  const [kept, setKept] = useState({ of: stream, bars: NO_TAIL });
+  const tail = kept.of === stream ? kept.bars : NO_TAIL;
   const [live, setLive] = useState(false);
   const every = useRef(200);
   every.current = liveEveryMs(foldMs ?? feedBarMs(interval));
   useEffect(() => {
-    setTail(new Map());
+    setKept({ of: stream, bars: NO_TAIL });
     setLive(false);
     // The Call Sheet's delayed source has no stream: its bars arrive with the history's own refetch.
     if (!symbol || feed === "sheet") return;
@@ -422,7 +428,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
       // Only the last few bars live here; history is the server's.
       for (const key of Array.from(next.keys()).sort((a, b) => a - b).slice(0, -5)) next.delete(key);
       shown = next;
-      setTail(next);
+      setKept({ of: stream, bars: next });
     };
     const close = keepStream({
       url: feed === "hyperliquid" ? HL_WS : `${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`,
