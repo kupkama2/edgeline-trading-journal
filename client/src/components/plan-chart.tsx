@@ -96,7 +96,8 @@ export default function PlanChart({ day, focus }: { day: string; focus?: PlanFoc
     },
   });
   const write = (next: PlanLevel[]) => {
-    if (!symbol) return;
+    // A write replaces the symbol's whole list, so nothing is written over levels that have not been read yet.
+    if (!symbol || !plans.data) return;
     const clean = cleanPlanLevels(next);
     setDraft(clean);
     save.mutate({ symbol, levels: clean });
@@ -258,7 +259,7 @@ export default function PlanChart({ day, focus }: { day: string; focus?: PlanFoc
     setTyped("");
     setPicked(null);
     // Remembered for the day, levels or none: the page opens here again.
-    if (s !== symbol) save.mutate({ symbol: s, levels: plans.data?.plans.find((p) => p.symbol === s)?.levels ?? [] });
+    if (s !== symbol && plans.data) save.mutate({ symbol: s, levels: plans.data.plans.find((p) => p.symbol === s)?.levels ?? [] });
   };
 
   return (
@@ -298,7 +299,9 @@ export default function PlanChart({ day, focus }: { day: string; focus?: PlanFoc
         <>
           <div ref={hostRef} className="h-64 w-full touch-none" data-testid="plan-chart-host" />
           <p className="text-[11px] text-muted-foreground">
-            {levels.length === 0 ? "Click the chart to mark a level." : levels.length >= MAX_PLAN_LEVELS ? `${MAX_PLAN_LEVELS} levels is the most a plan holds.` : "Click to add a level, drag a line to move it."}
+            {plans.isError ? (
+              <span className="text-amber-500">Your levels did not load, so none can be added. <button type="button" className="underline" onClick={() => void plans.refetch()}>Try again</button></span>
+            ) : !plans.data ? "Loading your levels…" : levels.length === 0 ? "Click the chart to mark a level." : levels.length >= MAX_PLAN_LEVELS ? `${MAX_PLAN_LEVELS} levels is the most a plan holds.` : "Click to add a level, drag a line to move it."}
             {save.isError && <span className="text-amber-500"> Not saved: {String((save.error as Error)?.message ?? "the server refused it").slice(0, 80)}</span>}
           </p>
           {levels.length > 0 && (

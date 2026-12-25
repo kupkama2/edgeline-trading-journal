@@ -1603,7 +1603,7 @@ export function TradeBody({
 
       {/* The question a finished trade is most often missing, asked where its
           answer is on screen. Gone once answered. */}
-      <PlanHitPrompt trade={trade} />
+      <PlanHitPrompt key={trade.id} trade={trade} />
 
       {/* A trade sent from the terminal or tracked on the venue: the idea,
           every move on it, and whether leaving it alone would have paid
