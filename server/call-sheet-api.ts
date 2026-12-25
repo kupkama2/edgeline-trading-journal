@@ -13,9 +13,12 @@
  *     -H "Content-Type: application/json" -d '{"writes":[{"op":"set","collection":"calls","id":"2026-12-03__severin","data":{…}}]}'
  *   curl "https://<host>/api/call-sheet/pull?collection=meta&id=coachPrefs" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
  */
+import { promisify } from "node:util";
+import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
 import express, { type Express, type Request, type Response } from "express";
 import { bearerOnly } from "./bearer";
+import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
 import { callSheetGen, callSheetStore } from "./storage";
@@ -235,6 +238,32 @@ async function sheetDocs(): Promise<{ gen: number; json: string; copy: Record<st
   return sheetBuilding;
 }
 
+/**
+ * A built answer compressed once and handed to every page that asks for that state. The sheet is over two megabytes
+ * of text, most of the time it takes to answer is compressing it, and two open pages ask in the same moment.
+ */
+const brotli = promisify(zlib.brotliCompress);
+const packed = new Map<string, { tag: string; body: Promise<Buffer> }>();
+async function sendBuilt(req: Request, res: Response, name: string, tag: string, json: string): Promise<void> {
+  res.setHeader("ETag", tag);
+  res.type("application/json");
+  res.vary("Accept-Encoding");
+  if (!acceptsBrotli(req.headers["accept-encoding"])) return void res.send(json);
+  let kept = packed.get(name);
+  if (kept?.tag !== tag) {
+    const text = Buffer.from(json);
+    const made = { tag, body: brotli(text, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: text.length } }) };
+    packed.set(name, made);
+    // One that failed is not kept for the next page.
+    made.body.catch(() => packed.get(name) === made && packed.delete(name));
+    kept = made;
+  }
+  const body = await kept.body;
+  // Set after the wait: the compression layer leaves an answer that already names its encoding alone.
+  res.setHeader("Content-Encoding", "br");
+  res.end(body);
+}
+
 let candlesBuilt: { gen: number; json: string } | null = null;
 /** Every symbol's quarter-hour candles as one JSON object, rebuilt only when the candles changed. */
 async function candlesJson(): Promise<{ gen: number; json: string }> {
@@ -267,9 +296,8 @@ export function registerCallSheetRoutes(app: Express): void {
     if (req.headers["if-none-match"] === tagOf(callSheetGen.docs)) return res.status(304).end();
     const docs = await sheetDocs();
     // The tag names the state actually sent: a build that began before a write is not passed off as the newer one.
-    res.setHeader("ETag", tagOf(docs.gen));
     const copy = { ...copyNow, ...docs.copy };
-    res.type("application/json").send(`{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
+    await sendBuilt(req, res, "sheet", tagOf(docs.gen), `{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
   });
 
   /**
@@ -316,8 +344,7 @@ export function registerCallSheetRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     if (req.headers["if-none-match"] === tagOf(callSheetGen.candles)) return res.status(304).end();
     const built = await candlesJson();
-    res.setHeader("ETag", tagOf(built.gen));
-    res.type("application/json").send(`{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`);
+    await sendBuilt(req, res, "candles", tagOf(built.gen), `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`);
   });
 
   /** Read the prices now. Answered when the run is done. */
