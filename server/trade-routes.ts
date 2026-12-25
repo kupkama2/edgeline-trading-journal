@@ -121,16 +121,26 @@ const importPositionsBodySchema = z.object({
 });
 
 /**
+ * The instrument an imported row belongs to, as the entry card files it: BTCUSDT is BTC, MNQU6 is NQ. Rows already
+ * in the journal are read through it too: an earlier import stored the pair as written, and comparing the raw text
+ * would let a second upload double the history.
+ */
+function instrumentReader(cat: Parameters<typeof collapseToInstrument>[1]): (raw: string) => string {
+  const known = new Map<string, string>();
+  return (raw) => {
+    let is = known.get(raw);
+    if (is == null) known.set(raw, (is = splitTypedSymbol(raw).contract ? normalizeSymbol(raw) : collapseToInstrument(normalizeSymbol(raw), cat)));
+    return is;
+  };
+}
+
+/**
  * Rows confirmed in the CSV import preview.
  *
  * Unlike the paste importer these land as history rather than resting orders,
  * so an entry time is required — a backfilled trade with no timestamp would sit
  * on today's calendar and quietly corrupt every time-of-day breakdown.
  */
-/** The instrument an imported row belongs to, as the entry card files it: BTCUSDT is BTC, MNQU6 is NQ. Comparing the raw text let a second upload double the history. */
-const instrumentOf = (raw: string, cat: Parameters<typeof collapseToInstrument>[1]) =>
-  splitTypedSymbol(raw).contract ? normalizeSymbol(raw) : collapseToInstrument(normalizeSymbol(raw), cat);
-
 const csvImportBodySchema = z.object({
   styleId: z.number().int().nullable().optional(),
   trades: z
@@ -412,11 +422,11 @@ export function registerTradeRoutes(app: Express): void {
     const now = new Date().toISOString();
     // An order already waiting in the journal (same instrument, side, entry and size) is not written again: pasting
     // the same orders twice does not double them.
-    const cat = await ensureCatalogue().catch(() => []);
+    const instrumentOf = instrumentReader(await ensureCatalogue().catch(() => []));
     const waiting = (await store(req).listOnOrWaiting()).filter((t) => t.status === "pending");
     const rows = parsed.data.trades.map((c) => ({
       styleId: parsed.data.styleId ?? null,
-      symbol: instrumentOf(c.symbol, cat),
+      symbol: instrumentOf(c.symbol),
       pointValue: pointValueFor(c.symbol),
       direction: c.direction,
       size: c.size,
@@ -427,7 +437,7 @@ export function registerTradeRoutes(app: Express): void {
       entryTime: c.entryTime ?? now,
       status: "pending" as const,
     }));
-    const fresh = rows.filter((r) => !waiting.some((t) => t.symbol === r.symbol && t.direction === r.direction && sameNumber(t.entryPrice, r.entryPrice) && sameNumber(t.size, r.size) && (t.sizeUnit ?? "base") === r.sizeUnit));
+    const fresh = rows.filter((r) => !waiting.some((t) => instrumentOf(t.symbol) === r.symbol && t.direction === r.direction && sameNumber(t.entryPrice, r.entryPrice) && sameNumber(t.size, r.size) && (t.sizeUnit ?? "base") === r.sizeUnit));
     const created = await store(req).createTrades(fresh);
     res.status(201).json({ imported: created.length, skipped: rows.length - fresh.length, trades: created });
   });
@@ -611,12 +621,12 @@ export function registerTradeRoutes(app: Express): void {
     if (!parsed.success)
       return res.status(400).json({ message: "Invalid import", issues: parsed.error.issues });
 
-    const cat = await ensureCatalogue().catch(() => []);
+    const instrumentOf = instrumentReader(await ensureCatalogue().catch(() => []));
     const rows = parsed.data.trades.map((c) => {
       const closed = c.exitPrice != null;
       return {
         styleId: parsed.data.styleId ?? null,
-        symbol: instrumentOf(c.symbol, cat),
+        symbol: instrumentOf(c.symbol),
         pointValue: c.pointValue ?? pointValueFor(c.symbol),
         direction: c.direction,
         size: c.size,
@@ -638,7 +648,7 @@ export function registerTradeRoutes(app: Express): void {
     // A row already in the journal (same instrument, side, entry time, entry price and size) is skipped: the same
     // export uploaded twice, or a retry after a failure, does not double the history.
     const have = await store(req).listTrades(true);
-    const fresh = rows.filter((r) => !have.some((t) => t.symbol === r.symbol && t.direction === r.direction && Date.parse(t.entryTime) === Date.parse(r.entryTime) && sameNumber(t.entryPrice, r.entryPrice) && sameNumber(t.size, r.size)));
+    const fresh = rows.filter((r) => !have.some((t) => instrumentOf(t.symbol) === r.symbol && t.direction === r.direction && Date.parse(t.entryTime) === Date.parse(r.entryTime) && sameNumber(t.entryPrice, r.entryPrice) && sameNumber(t.size, r.size)));
     const created = await store(req).createTrades(fresh as InsertTrade[]);
     res.status(201).json({ imported: created.length, skipped: rows.length - fresh.length });
   });
