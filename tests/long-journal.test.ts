@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { journalHealth, staleAfterMs } from "../shared/health";
 import { sizedTrades, sizingReport } from "../shared/sizing-edge";
+import { computeProgression, progressionOf } from "../shared/xp";
+import type { DailyNote, WeeklyReview } from "../shared/schema";
 import { trade } from "./helpers";
 
 /**
@@ -75,5 +77,77 @@ describe("a long journal", () => {
       expect(rep.confounds.dominant).toEqual(plain);
     }
     expect(sizingReport(journal(500)).confounds).toBeTruthy();
+  });
+});
+
+/**
+ * The level chip and its toaster share one progression. It is kept only for the very lists and the day it was worked
+ * out on: anything else gets its own answer, never the kept one.
+ */
+describe("the kept progression", () => {
+  const today = new Date(2026, 7, 6, 10);
+  const note = (day: string): DailyNote =>
+    ({ id: 1, day, body: "Solid morning, sat out the chop after 11. Tomorrow: only A-setups.", updatedAt: "" }) as DailyNote;
+  const review = { id: 1, weekStart: "2026-08-03", plans: null, insights: null, submittedAt: "" } as WeeklyReview;
+  const written = (id: number) => trade({ id, rationale: "plan", exitReason: "target", exitPrice: 130 });
+  const bare = (id: number) => trade({ id, rationale: null, initialStop: null, status: "open" });
+
+  it("is worked out once for the same lists on the same day", () => {
+    const trades = [written(1)];
+    const notes = [note("2026-08-05")];
+    const reviews = [review];
+    const first = progressionOf(trades, notes, reviews, today);
+    expect(first).toEqual(computeProgression(trades, notes, reviews, today));
+    expect(progressionOf(trades, notes, reviews, today)).toBe(first);
+    expect(progressionOf(trades, notes, reviews, new Date(2026, 7, 6, 23, 59))).toBe(first);
+  });
+
+  it("is worked out again when any of the three lists changes", () => {
+    const trades = [written(1)];
+    const notes = [note("2026-08-05")];
+    const reviews = [review];
+    const first = progressionOf(trades, notes, reviews, today);
+
+    const moreTrades = [...trades, written(2)];
+    const a = progressionOf(moreTrades, notes, reviews, today);
+    expect(a).toEqual(computeProgression(moreTrades, notes, reviews, today));
+    expect(a.level.totalXp).toBeGreaterThan(first.level.totalXp);
+
+    const noNotes: DailyNote[] = [];
+    const b = progressionOf(moreTrades, noNotes, reviews, today);
+    expect(b).toEqual(computeProgression(moreTrades, noNotes, reviews, today));
+    expect(b.level.totalXp).toBeLessThan(a.level.totalXp);
+
+    const noReviews: WeeklyReview[] = [];
+    const c = progressionOf(moreTrades, noNotes, noReviews, today);
+    expect(c).toEqual(computeProgression(moreTrades, noNotes, noReviews, today));
+    expect(c.level.totalXp).toBeLessThan(b.level.totalXp);
+  });
+
+  it("is worked out again for another list of the same length", () => {
+    const notes = [note("2026-08-05")];
+    const reviews = [review];
+    const one = [written(1)];
+    const other = [bare(1)];
+    const first = progressionOf(one, notes, reviews, today);
+    const second = progressionOf(other, notes, reviews, today);
+    expect(second).toEqual(computeProgression(other, notes, reviews, today));
+    expect(second.level.totalXp).toBeLessThan(first.level.totalXp);
+    // And back: the first list is no longer the kept one, and still gets its own answer.
+    expect(progressionOf(one, notes, reviews, today)).toEqual(first);
+  });
+
+  it("is worked out again on a new day", () => {
+    const trades = [written(1)];
+    const notes = [note("2026-08-06")];
+    const reviews = [review];
+    const first = progressionOf(trades, notes, reviews, today);
+    expect(first.streak.todayDone).toBe(true);
+    // The next morning the same lists say something else: today is not written up yet.
+    const tomorrow = new Date(2026, 7, 7, 10);
+    const second = progressionOf(trades, notes, reviews, tomorrow);
+    expect(second).not.toBe(first);
+    expect(second).toEqual(computeProgression(trades, notes, reviews, tomorrow));
+    expect(second.streak.todayDone).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { Award, Star, Flame, Sparkles } from "lucide-react";
 import { useDailyNotes, useTrades, useWeeklyReviews } from "@/lib/data";
-import { computeProgression, type Progression } from "@shared/xp";
+import { progressionOf, type Progression } from "@shared/xp";
 
 /**
  * Progression UI — the deliberately un-Robinhood kind.
@@ -37,20 +37,6 @@ export function useProgression(): Progression & { ready: boolean } {
 }
 
 const NONE: never[] = [];
-/**
- * The progression of the lists last asked about, kept: the header's chip and the toaster each ask for the same
- * three lists, and each used to go through every trade for it. Kept for the day it was worked out on, as the streak
- * counts back from today.
- */
-let kept: { trades: unknown; notes: unknown; reviews: unknown; day: string; value: Progression } | null = null;
-function progressionOf(...lists: Parameters<typeof computeProgression>): Progression {
-  const [trades, notes, reviews] = lists;
-  const day = new Date().toDateString();
-  if (kept && kept.trades === trades && kept.notes === notes && kept.reviews === reviews && kept.day === day) return kept.value;
-  const value = computeProgression(trades, notes, reviews);
-  kept = { trades, notes, reviews, day, value };
-  return value;
-}
 
 /**
  * The toast's line-by-line, with repeats folded.
