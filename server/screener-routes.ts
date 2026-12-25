@@ -24,9 +24,10 @@ import {
   pinCoin,
   scanCoin,
   unpinCoin,
+  type ScreenerRun,
 } from "./screener";
 import { screenerStore } from "./storage";
-import { blockCandles, CHART_SPANS, CHART_WINDOW_MS, exitPlan, NOT_AN_ALT, ratioSeries, readScreenerSettings, rebasedLine, TF_SPEC, TIMEFRAMES, type Timeframe } from "@shared/screener";
+import { blockCandles, CHART_SPANS, CHART_WINDOW_MS, exitPlan, NOT_AN_ALT, ratioSeries, readScreenerSettings, rebasedLine, TF_SPEC, TIMEFRAMES, type ScreenerSettings, type Timeframe } from "@shared/screener";
 
 const fmtUsd = (x: number | null | undefined) => {
   if (x == null || !Number.isFinite(x)) return "—";
@@ -65,13 +66,19 @@ async function settingsFor(req: Request) {
   return { ...mine, riskDollars: plain.riskDollars, pinned: plain.pinned };
 }
 
+/** A run as the asker may see it: it keeps the settings it was made with and marks the pinned coins, and those are the owner's. */
+function runFor(req: Request, run: ScreenerRun | null, settings: ScreenerSettings): ScreenerRun | null {
+  if (!run || (req as any).session?.demo !== true) return run;
+  return { ...run, settings: { ...run.settings, riskDollars: settings.riskDollars, pinned: settings.pinned }, rows: run.rows.map(({ pinned: _owner, ...row }) => row) };
+}
+
 export function registerScreenerRoutes(app: Express): void {
   // The owner's tool: to anyone else none of this exists. The cron hook is registered earlier, with its own token.
   app.use("/api/screener", screenerGate);
   /** The latest run, the settings and whether a refresh may be asked for. */
   app.get("/api/screener", async (req, res) => {
     const [run, settings] = await Promise.all([latestScreenerRun(), settingsFor(req)]);
-    res.json({ run, settings, status: screenerStatus(run?.at), cooldownMs: COOLDOWN_MS });
+    res.json({ run: runFor(req, run, settings), settings, status: screenerStatus(run?.at), cooldownMs: COOLDOWN_MS });
   });
 
   /** The AI's latest read of a run, and whether another may be asked for. */
@@ -267,7 +274,8 @@ export function registerScreenerRoutes(app: Express): void {
     const coin = String(req.params.coin);
     if (!COIN.test(coin)) return res.status(400).json({ message: "No such coin" });
     const tf = tfParam(req.query.tf);
-    const [run, settings, altStored] = await Promise.all([latestScreenerRun(), settingsFor(req), storedSeries(coin)]);
+    const [latest, settings, altStored] = await Promise.all([latestScreenerRun(), settingsFor(req), storedSeries(coin)]);
+    const run = runFor(req, latest, settings);
     const to = run?.barsTo ?? Date.now();
     const alt = measuredSeries(altStored, to);
     const row = run?.rows.find((r) => r.coin === coin) ?? null;

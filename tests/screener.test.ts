@@ -633,6 +633,19 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect(seen.riskDollars).toBe(250);
     expect(seen.pinned).toEqual([]);
     expect((await asDemo("/api/screener")).settings.riskDollars).toBe(250);
+    // The stored run keeps the settings it was made with and marks the pinned coins: those are the owner's too.
+    const { latestScreenerRun } = await import("../server/screener");
+    const stored = (await latestScreenerRun())!;
+    const real = { settings: stored.settings, pinned: stored.rows[0].pinned };
+    stored.settings = { ...stored.settings, riskDollars: 1375, pinned: ["SOL"] };
+    stored.rows[0].pinned = true;
+    expect((await get("/api/screener")).run.settings.riskDollars).toBe(1375);
+    const run = (await asDemo("/api/screener")).run;
+    expect([run.settings.riskDollars, run.settings.pinned]).toEqual([250, []]);
+    expect(run.rows.some((r: any) => "pinned" in r)).toBe(false);
+    expect((await asDemo(`/api/screener/coin/${stored.rows[0].coin}`)).row).not.toHaveProperty("pinned");
+    stored.settings = real.settings;
+    stored.rows[0].pinned = real.pinned;
     // The plan a coin's page sizes is sized from the default too, never from the owner's figure.
     // As a number of its own: the digits can turn up inside a timestamp or a price on any given day.
     expect(JSON.stringify(await asDemo("/api/screener/coin/SOL"))).not.toMatch(/(?<![\d.])1375(?![\d.])/);
