@@ -35,6 +35,7 @@ import { keptCandles } from "./call-sheet-prices";
 import { aggregateBars } from "@shared/call-sheet-desk";
 import { fetchCandlesAt, relayFuturesCandles, seriesKey } from "./candles";
 import { liveBars } from "./bar-store";
+import { Turn } from "./read-turn";
 import {
   addToPosition,
   algoOrderLookup,
@@ -1132,13 +1133,18 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
       const to = Number.isFinite(before) && before > 0 ? before : Date.now();
       const from = to - BAR_MS[interval] * 600;
       if (hl && !/^[A-Za-z0-9:_-]{1,40}$/.test(symbol)) throw httpError(400, "Which symbol?");
+      // The page says what the bars are for: the chart on screen goes first, markets nobody opened last, and one already left is not read at all.
+      let left = false;
+      res.on("close", () => (left = true));
+      const why = req.get("x-read-for");
+      const turn = new Turn(why === "chart" || why === "ahead" ? why : "beside", () => left);
       // Chart only on Hyperliquid: the perps, and the builder books' stocks, indices and metals, as the venue prices them.
-      const read = async (a: number, b: number): Promise<Bar[]> => (hl ? (await readHlCandles(symbol, interval, a, b, 1200)).candles : await fetchCandles({ symbol, market: "futures" }, interval, a, b, 1200)) as Bar[];
+      const read = async (a: number, b: number, t = turn): Promise<Bar[]> => (hl ? (await readHlCandles(symbol, interval, a, b, 1200, t)).candles : await fetchCandles({ symbol, market: "futures" }, interval, a, b, 1200)) as Bar[];
       // An older page is read as asked; the latest window is cut from the market's series in memory, the one the trade charts use too.
       const paging = Number.isFinite(before) && before > 0;
       const kept = paging
         ? null
-        : await liveBars(seriesKey({ symbol, market: "futures", venue: hl ? "hyperliquid" : "binance" }, interval), interval, from, to, 1200, async (a, b) => ({ candles: (await read(a, b)) as CandleRead["candles"], coveredTo: b, source: "api" }), { staleOk: true });
+        : await liveBars(seriesKey({ symbol, market: "futures", venue: hl ? "hyperliquid" : "binance" }, interval), interval, from, to, 1200, async (a, b, _late, _max, t) => ({ candles: (await read(a, b, t)) as CandleRead["candles"], coveredTo: b, source: "api" }), { staleOk: true, turn });
       const candles = kept ? kept.candles : await read(from, to);
       res.json({ pair: symbol, interval, candles });
     }),

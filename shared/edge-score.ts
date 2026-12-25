@@ -198,15 +198,29 @@ function parts(rows: Row[], rails: GuardRails, now: number, tagNames: Map<number
       // Opened within the re-entry window of a losing close.
       if (losses.some((l) => l.t.id !== x.t.id && x.at >= l.closedAt! && x.at - l.closedAt! <= rails.reentryMinutes * 60_000)) hot.add(x);
     }
-    for (const day of Array.from(byDay.values())) {
+    // Each day's measured closes, oldest first: filed once, not searched for among every trade for every trade.
+    const closes = new Map<string, Row[]>();
+    for (const y of rows) {
+      const k = y.closedAt != null && y.r != null ? dayKeyOfIso(y.t.exitTime ?? y.t.entryTime) : null;
+      if (!k) continue;
+      const list = closes.get(k);
+      if (list) list.push(y);
+      else closes.set(k, [y]);
+    }
+    closes.forEach((list) => list.sort((a, b) => a.closedAt! - b.closedAt!));
+    byDay.forEach((day, key) => {
       // Opened after the day's losing streak had reached the limit.
+      const done = closes.get(key) ?? [];
       for (const x of day) {
-        const before = rows.filter((y) => y.closedAt != null && y.closedAt <= x.at && dayKeyOfIso(y.t.exitTime ?? y.t.entryTime) === dayKeyOfIso(x.t.entryTime) && y.r != null).sort((a, b) => a.closedAt! - b.closedAt!);
         let streak = 0;
-        for (let i = before.length - 1; i >= 0 && before[i].r! < 0; i--) streak++;
+        for (let i = done.length - 1; i >= 0; i--) {
+          if (done[i].closedAt! > x.at) continue;
+          if (!(done[i].r! < 0)) break;
+          streak++;
+        }
         if (streak >= rails.lossStreakLimit) hot.add(x);
       }
-    }
+    });
     if (rows.length < MIN_PART || losses.length < 3) out.push({ ...base, score: null, detail: "Too few losses in the window to see what follows them.", r: null, tradeIds: [] });
     else {
       const list = Array.from(hot);

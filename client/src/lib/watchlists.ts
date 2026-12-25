@@ -135,6 +135,16 @@ export function moveRow(rows: Row[], from: number, to: number): Row[] {
   return rest;
 }
 
+/** The markets in the order they are on screen: not those under a folded heading, and as last sorted while that still names the same ones. */
+export function onScreen(rows: Row[], sorted: string[] | null): string[] {
+  const names: string[] = [];
+  let shut = false;
+  for (const r of rows) {
+    if (isSection(r)) shut = !!r.shut;
+    else if (!shut) names.push(r.s);
+  }
+  return sorted?.length === names.length && names.every((n) => sorted.includes(n)) ? sorted : names;
+}
 /** The next market in the loop from the one at `at`: forward or back, wrapping; the first when it is none of them. */
 export const stepFrom = (at: number, count: number, step: 1 | -1): number => (at < 0 ? (step === 1 ? 0 : count - 1) : (at + step + count) % count);
 

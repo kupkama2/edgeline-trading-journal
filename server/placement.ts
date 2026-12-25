@@ -24,7 +24,7 @@ import { storageFor } from "./storage";
 const DAY = 86_400_000;
 const RETRY_MS = DAY;
 
-const wanted = (t: TradeWithTags, now: number): boolean => {
+export const wanted = (t: TradeWithTags, now: number): boolean => {
   if (t.status !== "closed" || t.paper || t.exitPrice == null || t.initialStop == null || !(t.entryPrice > 0) || t.contract?.trim()) return false;
   if (parseReplay(t.replay)) return false;
   // Asked before and no venue had the bars: not again for a day.
@@ -51,7 +51,7 @@ export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<
   if (running) return running;
   running = (async () => {
     const store = storageFor(userId);
-    const due = (await store.listTrades()).filter((t) => wanted(t, now)).sort((a, b) => b.entryTime.localeCompare(a.entryTime));
+    const due = (await store.listTradesToReplay(new Date(now - RETRY_MS).toISOString())).filter((t) => wanted(t, now)).sort((a, b) => b.entryTime.localeCompare(a.entryTime));
     if (!due.length) return { done: 0, pending: 0 };
     const cat = await ensureCatalogue().catch(() => []);
     const hlNames = due.some((t) => venueOfAccount(t.account) === "hyperliquid") ? await hyperliquidAssets().catch(() => []) : [];

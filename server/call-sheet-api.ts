@@ -13,13 +13,14 @@
  *     -H "Content-Type: application/json" -d '{"writes":[{"op":"set","collection":"calls","id":"2026-12-03__severin","data":{…}}]}'
  *   curl "https://<host>/api/call-sheet/pull?collection=meta&id=coachPrefs" -H "Authorization: Bearer $CALL_SHEET_TOKEN"
  */
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
 import { registerProprRoutes } from "./propr";
 import { registerProprLiveRoutes } from "./propr-live";
-import express, { type Express, type Request, type Response } from "express";
-import { bearerOnly } from "./bearer";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { bearerMatches, bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
@@ -69,11 +70,16 @@ async function sendCoachPine(req: Request, res: Response): Promise<void> {
   }
 }
 
+/** Documents that hold code: written only with CALL_SHEET_CODE_TOKEN, or by the owner's own import. */
+export const CODE_META: readonly string[] = ["pinegen", "pinepost", "pinepatch", "tools", "addon"];
+
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
-export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString()): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
+export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString(), mayWriteCode = false): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
   const out: { collection: string; id: string; op: string; version: number | null }[] = [];
   // The record of real orders is the sender's alone (server/propr-live.ts): neither a task nor the page writes it.
   if (writes.some((w) => w.collection === "meta" && w.id === "proprLive")) throw Object.assign(new Error("meta/proprLive cannot be written"), { status: 403 });
+  const code = mayWriteCode ? undefined : writes.find((w) => w.collection === "meta" && CODE_META.includes(w.id));
+  if (code) throw Object.assign(new Error(`meta/${code.id} is written with CALL_SHEET_CODE_TOKEN`), { status: 403 });
   for (const w of writes) {
     if (w.op === "delete") {
       await callSheetStore.remove(w.collection, w.id);
@@ -156,14 +162,21 @@ function tellPage(prices: boolean): void {
 const fail = (res: Response, err: any) => res.status(Number(err?.status) || 500).json({ message: String(err?.message ?? "That could not be saved.").slice(0, 300) });
 
 export const tokenOnly = bearerOnly("CALL_SHEET_TOKEN");
+/** The push door takes either token; only the code token, when it is one of its own, may write the documents that hold code. */
+function pushToken(req: Request, res: Response, next: NextFunction): void {
+  const code = process.env.CALL_SHEET_CODE_TOKEN ?? "";
+  res.locals.mayWriteCode = code.length >= 24 && code !== process.env.CALL_SHEET_TOKEN && bearerMatches(req, code);
+  if (res.locals.mayWriteCode) return next();
+  tokenOnly(req, res, next);
+}
 
 /** The task's door, registered before the sign-in wall. The token is checked before a byte of the body is read. */
 export function registerCallSheetPush(app: Express): void {
-  app.post("/api/call-sheet/push", tokenOnly, express.json({ limit: "25mb" }), async (req: Request, res: Response) => {
+  app.post("/api/call-sheet/push", pushToken, express.json({ limit: "25mb" }), async (req: Request, res: Response) => {
     const parsed = callPushSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: `Send {"writes":[{op, collection, id, data}]}: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`.slice(0, 300) });
     try {
-      res.json({ written: await applyCallWrites(parsed.data.writes) });
+      res.json({ written: await applyCallWrites(parsed.data.writes, undefined, res.locals.mayWriteCode === true) });
     } catch (err) {
       fail(res, err);
     }
@@ -231,11 +244,14 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
 const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive"];
-let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
-let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
+const fingerprint = (text: string) => createHash("sha1").update(text).digest("base64url");
+/** `hash` is taken from the text itself: the same documents have the same one after a restart. */
+type SheetBuilt = { gen: number; json: string; hash: string; copy: Record<string, unknown> };
+let sheetBuilt: SheetBuilt | null = null;
+let sheetBuilding: Promise<SheetBuilt> | null = null;
 let sheetBuildingGen = 0;
 /** The page's documents as one JSON fragment, rebuilt only when a write moved the number. Two asks at once share one build. */
-async function sheetDocs(): Promise<{ gen: number; json: string; copy: Record<string, unknown> }> {
+async function sheetDocs(): Promise<SheetBuilt> {
   const gen = callSheetGen.docs;
   if (sheetBuilt?.gen === gen) return sheetBuilt;
   if (sheetBuilding && sheetBuildingGen === gen) return sheetBuilding;
@@ -253,7 +269,7 @@ async function sheetDocs(): Promise<{ gen: number; json: string; copy: Record<st
     days.forEach((d) => (daysOut[d.id] = parse(d.body)));
     const json = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades))},"videos":${JSON.stringify(docs(videos))},"meta":${JSON.stringify(metaOut)}`;
     // A write that landed while this was read moves the number again, so the next ask builds afresh.
-    const built = { gen, json, copy };
+    const built = { gen, json, hash: fingerprint(json), copy };
     if (callSheetGen.docs === gen) sheetBuilt = built;
     return built;
   })().finally(() => {
@@ -358,21 +374,21 @@ export function registerCallSheetRoutes(app: Express): void {
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
   app.get("/api/call-sheet", async (req: Request, res: Response) => {
-    // The documents are built into one string once per change, and an unchanged sheet is answered with a 304
-    // before the database is asked: only the price run's status and the copy's clock are added fresh.
-    const copyNow = copyStatus();
-    const tagOf = (gen: number) => `W/"cs-${gen}-${lastPriceRun?.at ?? 0}-${copyNow.lastFiredAt ?? 0}"`;
+    // The documents are built into one string once per change. The tag names what is in the answer, not when it was
+    // built: a restart, or a write that left the page's documents as they were, is a 304 and not the sheet again.
+    // `gen` is this server's own count and stays out of the tag, so after a 304 the page may hold an older one
+    // (client/src/lib/call-sheet.ts allows for it). When prices last ran is said with the candles.
     res.setHeader("Cache-Control", "private, no-cache");
-    if (req.headers["if-none-match"] === tagOf(callSheetGen.docs)) return res.status(304).end();
     const docs = await sheetDocs();
-    // The tag names the state actually sent: a build that began before a write is not passed off as the newer one.
-    const copy = { ...copyNow, ...docs.copy };
-    await sendBuilt(req, res, "sheet", tagOf(docs.gen), `{${docs.json},"prices":${JSON.stringify(lastPriceRun)},"copy":${JSON.stringify(copy)},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24},"gen":${docs.gen}}`);
+    const rest = `"copy":${JSON.stringify({ ...copyStatus(), ...docs.copy })},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24}`;
+    const tag = `W/"cs-${fingerprint(docs.hash + rest)}"`;
+    if (req.headers["if-none-match"] === tag) return void res.status(304).end();
+    await sendBuilt(req, res, "sheet", tag, `{${docs.json},${rest},"gen":${docs.gen}}`);
   });
 
   /**
    * The Trade Ticket add-on's newest version, kept in the sheet's meta ("addon": {version, zip as base64}) by a push
-   * with the task's token. Its code holds the owner's own rules, so it lives here and not in the repository. The
+   * with the code token. Its code holds the owner's own rules, so it lives here and not in the repository. The
    * page compares it with the add-on that said hello and offers the download.
    */
   const addonDoc = async (): Promise<{ version: string; zip: string } | null> => {
@@ -479,7 +495,7 @@ export function registerCallSheetRoutes(app: Express): void {
     }
     if (!writes.length) return res.status(400).json({ message: "There is nothing in that file." });
     try {
-      await applyCallWrites(writes);
+      await applyCallWrites(writes, undefined, true);
       res.json({ imported: await callSheetStore.count() });
     } catch (err) {
       fail(res, err);

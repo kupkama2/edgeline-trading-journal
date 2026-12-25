@@ -35,6 +35,7 @@ import { candleStore, db, storageFor } from "./storage";
 import { ensureCatalogue } from "./outcomes";
 import { hyperliquidAssets } from "./hyperliquid";
 import { pairForTradeAt, readCandlesAt } from "./candles";
+import { Turn } from "./read-turn";
 import { chartWindow } from "./chart-window";
 import { listeningUsers } from "./events";
 import { replaySweep } from "./placement";
@@ -83,7 +84,7 @@ export async function warmCharts(now = Date.now(), onlyUser?: number, which: "al
           const w = chartWindow(t, tf, undefined, now);
           if (seen.has(w.interval)) continue;
           seen.add(w.interval);
-          await readCandlesAt(pair, w.interval, w.from, w.to, 1200, true);
+          await readCandlesAt(pair, w.interval, w.from, w.to, 1200, true, false, new Turn("ahead"));
         }
         out.warmed += 1;
       } catch {

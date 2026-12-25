@@ -15,7 +15,7 @@ import { cvdFor } from "@shared/flow";
 import { sectorOf } from "@shared/sectors";
 import { TIMEFRAMES, type Timeframe } from "@shared/screener";
 import { useTheme } from "@/lib/theme";
-import { ACCEL_ARROW, fmtPct, fmtPx, fmtUsd, fmtX, hostOf, sizeFor, useScreenerCoin, useScreenerNews, type ScreenerCoin, type ScreenerNews, useScreenerCoinSummary, useScreenerSettings } from "@/lib/screener";
+import { ACCEL_ARROW, fmtPct, fmtPrague, fmtPx, fmtUsd, fmtX, hostOf, sizeFor, useScreenerCoin, useScreenerNews, type ScreenerCoin, type ScreenerNews, useScreenerCoinSummary, useScreenerSettings } from "@/lib/screener";
 
 function palette(host: HTMLElement) {
   const cs = getComputedStyle(host);
@@ -494,7 +494,7 @@ export function CoinDrawer({
         {d && d.price.length > 0 && (
           <>
             <p className="mt-3 text-[11px] uppercase tracking-wider text-muted-foreground">
-              Price · {tf} · bars to {new Date(d.barsTo).toISOString().slice(11, 16)}Z
+              Price · {tf} · bars to {fmtPrague(new Date(d.barsTo).toISOString())}
             </p>
             <PriceChart data={d.price} stop={plan?.structureStop ?? null} />
             <p className="mt-3 text-[11px] uppercase tracking-wider text-muted-foreground">RS ratio vs {benchmarkLabel(d.benchmark)} · {tf} · volume below</p>
