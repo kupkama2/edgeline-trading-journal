@@ -3,7 +3,7 @@
  *
  * One bot, one chat, both from the environment (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID); without them nothing is
  * sent and nothing fails. Only the owner's trades are told: the chat is theirs. A message that cannot be
- * delivered is logged and dropped, never retried into a burst and never an error for whoever wrote the trade.
+ * delivered within a few tries is logged and dropped, never an error for whoever wrote the trade.
  */
 import type { Express, Request, Response } from "express";
 import { and, eq, inArray, isNull } from "drizzle-orm";
@@ -18,21 +18,39 @@ const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
 const CHAT = process.env.TELEGRAM_CHAT_ID?.trim() || "";
 export const telegramOn = (): boolean => !!TOKEN && !!CHAT;
 
+/** Everything one message may take, tries and pauses together: the stop guard and the rules wait for it. */
+const SEND_WITHIN_MS = 8_000;
+/** The pauses before the tries after the first. */
+const AGAIN_AFTER_MS = [500, 1_500, 3_000];
+
+/**
+ * Sends one message. A connection that failed is tried again within the same eight seconds; an answer from
+ * Telegram, whatever it says, is final. A connection lost after Telegram took the message sends it twice, which
+ * is better than a stop or a fill never told.
+ */
 export async function sendTelegram(text: string): Promise<boolean> {
   if (!telegramOn()) return false;
-  try {
-    const res = await undiciFetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: CHAT, text: text.slice(0, 3500), disable_web_page_preview: true }),
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    return res.ok;
-  } catch (err: any) {
-    // The address holds the token: only the error's own words are logged.
-    console.error("[telegram]", String(err?.name ?? "error"), String(err?.cause?.code ?? ""));
-    return false;
+  const until = Date.now() + SEND_WITHIN_MS;
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await undiciFetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: CHAT, text: text.slice(0, 3500), disable_web_page_preview: true }),
+        signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
+      });
+      if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      return res.ok;
+    } catch (err: any) {
+      const pause = AGAIN_AFTER_MS[tries];
+      if (pause != null && Date.now() + pause < until) {
+        await new Promise((r) => setTimeout(r, pause));
+        continue;
+      }
+      // The address holds the token: only the error's own words are logged.
+      console.error("[telegram] not sent:", String(err?.name ?? "error"), String(err?.cause?.code ?? ""));
+      return false;
+    }
   }
 }
 

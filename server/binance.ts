@@ -145,30 +145,39 @@ export function forgetRefusals(): void {
   perpTickers = null;
 }
 
-/** Try each host in turn; the last failure is what gets reported. */
+/**
+ * Try each host in turn. The first host's failure is what gets reported: it is the venue's main one, and the
+ * spare futures hosts answer some reads with an empty body, which hid what the main one had said. A connection
+ * to it that dropped is tried once more at the end; an answer, a ban or a timeout is not.
+ */
 async function getAny(hosts: string[], path: string): Promise<any> {
   let failure: unknown;
+  const ask = async (host: string, key: string) => {
+    const out = await get(host, path);
+    status.lastOkAt = new Date().toISOString();
+    status.lastError = null;
+    refusals.delete(key);
+    return out;
+  };
   for (const host of hosts) {
     const key = host + bookOf(path);
     const held = refusals.get(key);
     if (held && Date.now() - held.at < REFUSAL_TTL_MS) {
-      failure = new Error(held.error);
+      failure ??= new Error(held.error);
       continue;
     }
     try {
-      const out = await get(host, path);
-      status.lastOkAt = new Date().toISOString();
-      status.lastError = null;
-      refusals.delete(key);
-      return out;
+      return await ask(host, key);
     } catch (err: any) {
-      failure = err;
+      failure ??= err;
       const msg = String(err?.message ?? err);
       if (/HTTP 451\b/.test(msg)) {
         refusals.set(key, { at: Date.now(), error: `${msg} (remembered; not asked again for a few hours)` });
       }
     }
   }
+  // What undici throws when no answer came at all.
+  if (failure instanceof TypeError) return ask(hosts[0], hosts[0] + bookOf(path));
   throw failure ?? new Error("no hosts configured");
 }
 const klinePath = (m: Market) => (m === "futures" ? "/fapi/v1/klines" : "/api/v3/klines");
