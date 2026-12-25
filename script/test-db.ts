@@ -27,12 +27,21 @@ const freePort = () =>
     });
   });
 
+// Stopped halfway, at any point: vitest is stopped and waited for, so the database is still cleared away.
+let stopped: NodeJS.Signals | null = null;
+let stop = (_: NodeJS.Signals): void => {};
+for (const signal of ["SIGINT", "SIGTERM"] as const)
+  process.on(signal, () => {
+    stopped = signal;
+    stop(signal);
+  });
+
 const vitest = (url: string) =>
   new Promise<number>((resolve, reject) => {
     const args = [path.resolve("node_modules/vitest/vitest.mjs"), "run", ...process.argv.slice(2)];
     const child = spawn(process.execPath, args, { stdio: "inherit", env: { ...process.env, DATABASE_URL: url } });
-    // Ctrl-C reaches vitest too: wait for it, so the database is still cleared away.
-    for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal));
+    if (stopped) child.kill(stopped);
+    stop = (signal) => child.kill(signal);
     child.once("error", reject).once("exit", (code) => resolve(code ?? 1));
   });
 
