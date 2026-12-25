@@ -203,6 +203,10 @@ describe("propr: what a reclaim takes, by the coach's own rule", () => {
     expect(reclaimOf(c({ source: "haven-pierre", trigger: "D1 trend reclaim" }))).toEqual({ tf: "1d", closes: 1, ema: "4h", band: true });
     expect(reclaimOf(c({ source: "haven-pierre", trigger: "H4 close above 104" }))).toEqual({ tf: "4h", closes: 1, ema: "1h" });
     expect(reclaimOf(c({ source: "x-daniel", trigger: "reclaim of the POC" }))).toEqual({ tf: "15m", closes: 2 });
+    expect(reclaimOf(c({ source: "haven-krillin", trigger: "1h trend reclaim" }))).toEqual({ tf: "1h", closes: 1, band: true });
+    expect(reclaimOf(c({ source: "haven-krillin", trigger: "reclaim of 104" }))).toEqual({ tf: "1h", closes: 1 });
+    expect(reclaimOf(c({ source: "haven-loma", trigger: "close above 840" }))).toEqual({ tf: "4h", closes: 1 });
+    expect(reclaimOf(c({ source: "haven-loma", trigger: "daily close above 840" }))).toEqual({ tf: "1d", closes: 1 });
     expect(reclaimOf(c({ source: "tz-igor", trigger: "look below and fail, reclaim 104" }))).toEqual({ tf: "15m", closes: 2 });
   });
   it("needs the closes, and the lower timeframe's 200 EMA where his rule asks for it", () => {

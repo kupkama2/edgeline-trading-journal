@@ -161,6 +161,8 @@ export interface Reclaim {
  * - Trend flips: a close beyond the band AND the next timeframe down's 200 EMA flipped (H4 uses H1, D1 uses H4).
  * - "A reclaim with closes": two of them.
  * - Acceptance of 15 to 30 minutes beyond the level: two 15-minute closes when he names no timeframe.
+ * - A trend reclaim without the second condition: a close beyond the band alone.
+ * - Levels judged on their own timeframe: the four-hour close when none is named.
  */
 export function reclaimOf(t: CoachTrade): Reclaim | null {
   const said = `${typeof t.trigger === "string" ? t.trigger : ""} ${typeof t.tf === "string" ? t.tf : ""}`;
@@ -168,6 +170,10 @@ export function reclaimOf(t: CoachTrade): Reclaim | null {
   const named: CloseTf | null = /\b(w1|1w|weekly|d1|1d|daily)\b/i.test(said) ? "1d" : /\b(h4|4h|4[- ]hour)\b/i.test(said) ? "4h" : /\b(h1|1h|hourly)\b/i.test(said) ? "1h" : /\b(m15|15m)\b/i.test(said) ? "15m" : null;
   const coach = String(t.source ?? "");
   if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"], ...(/trend/i.test(said) ? { band: true as const } : {}) };
+  // The same 13/25/32 trend, taken on its own: a close beyond it on the timeframe he names, the hourly one otherwise.
+  if (/krillin/.test(coach) && /trend/i.test(said)) return { tf: named ?? "1h", closes: 1, band: true };
+  // A level is judged on its own timeframe; with none named, the four-hour close these two trade from.
+  if (/cred|loma/.test(coach)) return { tf: named ?? "4h", closes: 1 };
   if (/daniel/.test(coach)) return { tf: named ?? "15m", closes: 2 };
   if (/igor/.test(coach)) return { tf: named ?? "15m", closes: named ? 1 : 2 };
   return { tf: named ?? "1h", closes: 1 };

@@ -93,16 +93,32 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // What was sent and is in Propr's list has arrived. A refusal that is not there was one.
   for (const s of [...t.sends]) {
     const arrived = known.has(s.orders[0].intentId);
-    if (!arrived && !s.refused) continue;
+    const isStop = s.orders[0].type === "stop_market";
+    if (!arrived && !s.refused) {
+      // Sent several times and still not in the list (an order done at once may never be listed): no longer waited for,
+      // so the trade is looked at again. Its stop has its own brake, a part taken off is not taken twice.
+      if (s.sent >= STALE_SENDS && s.orders[0].intentId !== first) {
+        t.sends = t.sends.filter((x) => x !== s);
+        // A stop that never showed is not the one in force: the record goes back to the one before.
+        if (isStop && s.was != null) t.stop = s.was;
+      }
+      continue;
+    }
     t.sends = t.sends.filter((x) => x !== s);
     if (arrived) {
       t.bad = 0;
+      if (isStop) t.badStop = 0;
       continue;
+    }
+    if (isStop) {
+      t.badStop = (t.badStop ?? 0) + 1;
+      // The stop on the book is still the one before: the record says so, and the risk is counted to it.
+      if (s.was != null) t.stop = s.was;
     }
     // Said once: the next pass may well try the same again.
     if (!t.bad) console.error(`[propr-live] ${name}: order refused, ${s.refused}`);
-    // A refused stop is not one to wait for.
-    delete t.stopSent;
+    // A refused stop is not one to wait for when the position has none; with one on the book, the next try keeps its brake.
+    if (!isStop || s.bare) delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
     if (s.orders[0].intentId === first) {
       Object.assign(t, { state: "done", how: `refused: ${s.refused}`, closedAt: now, pnl: 0 });
@@ -118,6 +134,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
 
   const pos = positions.find((p) => p.base === k.coin && p.positionSide === k.side) ?? null;
   t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + 1;
+  // An order that filled while it was being taken back only to be sent again is a trade like any other: kept, with its stop.
+  if (t.state === "resting" && pos && KEEP_IF_FILLED.includes(t.how ?? "")) delete t.how;
   if (pos) t.qty = Math.max(t.qty ?? 0, num(pos.quantity));
   const { szDecimals } = await hlMarket(k.coin);
   // An order still on its way is waited for before another is thought of.
@@ -131,22 +149,28 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined });
         tell(`${name} filled at ${hlWire(k.entry)}, stop ${hlWire(t.stop)}`);
       } else if (s.do === "stop") {
-        if (s.bare && (t.bad ?? 0) >= 3) {
+        if (s.bare && (t.badStop ?? 0) >= 3) {
           t.how = "its stop was refused";
           queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, s.qty, true, id())] });
           break;
         }
         // What Propr lists for the coin, when none of it reads as this trade's stop.
         console.error(`[propr-live] ${name}: no stop found at ${hlWire(s.price)} among ${JSON.stringify(orders.filter((o) => isLive(o)).slice(0, 6).map((o) => [o.type, o.side, o.positionSide, o.status, o.quantity, o.triggerPrice]))}`);
+        // Refusals count toward closing only while the position has no stop at all.
+        if (!s.bare) t.badStop = 0;
+        const was = t.stop;
         t.stop = s.price;
         t.stopSent = now;
-        queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
+        queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())], was, bare: s.bare });
       } else if (s.do === "target") {
         if ((t.bad ?? 0) >= 3) {
           // Refused three times: his target is let go, the one on the book stays.
           delete t.mine?.target;
           tell(`${name}: Propr refused your target, the old one stays`);
-        } else queue(t, { orders: [targetOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
+        } else {
+          t.targetSent = now;
+          queue(t, { orders: [targetOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
+        }
       } else if (s.do === "reduce") {
         t.took.push(s.at);
         const qty = hlSize(s.qty, szDecimals);
@@ -253,7 +277,14 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached"];
+/** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
+const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized"];
+/** How many times an order is sent before it is no longer waited for (a pass every 20 s). */
+const STALE_SENDS = 4;
+/** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
+const ACCOUNT_GONE_PASSES = 5;
+let accountGone = 0;
 /** When the account was last read (ms). */
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
@@ -280,6 +311,11 @@ async function pass(now: number): Promise<void> {
   const before = JSON.stringify(doc);
   const account = doc.account;
   if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
+    // One read without it is not the end: nothing is touched, stops stay on the book, until several in a row agree.
+    if (++accountGone < ACCOUNT_GONE_PASSES) {
+      console.error(`[propr-live] the account was not in Propr's list (${accountGone} of ${ACCOUNT_GONE_PASSES})`);
+      return;
+    }
     if (doc.on) tell("the challenge is no longer active. Switched off.");
     doc.on = false;
     doc.halted = "the challenge is no longer active";
@@ -287,6 +323,7 @@ async function pass(now: number): Promise<void> {
     await save(doc);
     return;
   }
+  accountGone = 0;
   const [fills, positions] = await Promise.all([propr.fills(account), propr.positions(account)]);
   const { day, total } = results(fills, positions, now);
   doc.day = Math.round(day * 100) / 100;
@@ -612,6 +649,7 @@ export function registerProprLiveRoutes(app: Express): void {
             // Part of a filled trade off at the market; the next pass does it.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state === "open");
             if (!t) return { message: "That trade is not on." };
+            if ((t.cuts ?? []).some((k) => !t.took.includes(k.at))) return { message: "One part is being taken off already." };
             t.cuts = [...(t.cuts ?? []), { at: new Date().toISOString(), pct: want.data.pct ?? 50 }];
             await save(doc);
           } else if (want.data.do === "edit") {
@@ -629,6 +667,8 @@ export function registerProprLiveRoutes(app: Express): void {
             if (problem) return { message: problem };
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
+            // A new target of his goes out on the next pass, not after the wait for the one before.
+            if (want.data.target !== undefined) delete t.targetSent;
             await save(doc);
           } else if (want.data.do === "close") {
             // Marked here; the next pass cancels what waits or closes what is on, and the call is not taken again.

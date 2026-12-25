@@ -54,6 +54,31 @@ describe("propr live: what a trade needs", () => {
     expect(mineProblem(short, { stop: 106 }, 98)).toMatch(/nearer/);
     expect(mineProblem(short, { stop: 101, target: 90 }, 98)).toBeNull();
   });
+  it("keeps the stop through one read that misses the position, and a target the price has reached is not a spare stop", () => {
+    const tp = (px: number) => order({ orderId: `t${px}`, intentId: `t${px}`, type: "take_profit_limit", side: "sell", triggerPrice: String(px) });
+    // One or two passes without the position: nothing is cancelled, the trade is not ended.
+    expect(steps(live({ gone: 1 }), call({ status: "open" }), filled, [filled, stopAt(95)], null)).toEqual([]);
+    expect(steps(live({ gone: 2 }), call({ status: "open" }), filled, [filled, stopAt(95)], null)).toEqual([]);
+    expect(steps(live({ gone: 3 }), call({ status: "open" }), filled, [filled, stopAt(95)], null)).toEqual([{ do: "cancel", orders: ["s95"] }, { do: "ended", how: "stop or target" }]);
+    // The price is past the target while its limit waits: it stays, the stop stays.
+    expect(steps(live(), call({ status: "open" }), filled, [filled, stopAt(95), tp(115)], pos({ markPrice: "115.5" }))).toEqual([]);
+    // The owner's target is sent once, then given time to show.
+    const t = live({ mine: { target: 110 } });
+    expect(steps(t, call({ status: "open" }), filled, [filled, stopAt(95)], pos())).toEqual([{ do: "target", price: 110, positionId: "p1", qty: 2 }]);
+    expect(steps({ ...t, targetSent: NOW + 50_000 }, call({ status: "open" }), filled, [filled, stopAt(95)], pos())).toEqual([]);
+  });
+  it("keeps a position whose call cannot be read, takes back an order still waiting for one", () => {
+    expect(steps(live(), null, filled, [filled, stopAt(95)], pos())).toEqual([]);
+    const o = order();
+    expect(steps(live({ state: "resting", filledAt: undefined }), null, o, [o], null)).toEqual([{ do: "cancel", orders: ["o1"], why: "the coach is out" }]);
+  });
+  it("takes the coach's share of what the owner left on", () => {
+    const at = iso(NOW + 1000);
+    const c = call({ status: "open", events: [{ at, kind: "tp", pct: 50, price: 108 }] as never });
+    // The owner took half off before: the coach's half is half of the rest, not all of it.
+    const t = live({ qty: 2, cuts: [{ at: "mine", pct: 50 }], took: ["mine"] });
+    expect(steps(t, c, filled, [filled, stopAt(95)], pos({ quantity: "1" }))).toEqual([{ do: "reduce", at, positionId: "p1", qty: 0.5 }]);
+  });
   it("knows its stop however Propr names it, waits for one just sent, and clears the copies", () => {
     // Listed under another type and with no position side: still an order that sells at 95.
     const odd = stopAt(95, { type: "stop", positionSide: "" });
