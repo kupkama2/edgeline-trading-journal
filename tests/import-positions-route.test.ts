@@ -22,6 +22,9 @@ beforeAll(async () => {
   const { initSchema, accounts } = await import("../server/storage");
   const { registerRoutes } = await import("../server/routes");
   await initSchema();
+  // A pair is stored under its coin only when the pair list knows it, and the exchange is not reached from here.
+  const { catalogue } = await import("../server/stores");
+  await catalogue.replace([{ symbol: "LTCUSDT", baseAsset: "LTC", quoteAsset: "USDT", status: "TRADING", market: "futures" }]);
   const account = await accounts.create({ googleSub: `pos-${stamp}`, email: `pos-${stamp}@x.test` });
   const app = express();
   app.use(express.json({ limit: "25mb" }));
@@ -38,6 +41,10 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (server) await new Promise((r) => server.close(r));
+  if (!DB) return;
+  // The next file on this database starts without the pair list, as this one did.
+  const { sql } = await import("../server/db");
+  await sql`DELETE FROM binance_symbols`;
 });
 
 const post = (body: unknown) =>
