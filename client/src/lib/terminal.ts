@@ -163,11 +163,13 @@ export const emptyAfter = (was: unknown, now: unknown): boolean => !(now as any)
  * timeframes, its history), and last the markets nobody has opened.
  */
 const onScreen = new Map<string, number>();
+/** The markets drawn as a line over a chart (Compare), the same way: on screen, but not the chart itself. */
+const compared = new Map<string, number>();
 type ReadFor = "chart" | "beside" | "ahead";
 const readFor = (url: string): ReadFor => {
   if (onScreen.has(url)) return "chart";
   const market = marketPart(url);
-  return Array.from(onScreen.keys()).some((k) => marketPart(k) === market) ? "beside" : "ahead";
+  return [...Array.from(onScreen.keys()), ...Array.from(compared.keys())].some((k) => marketPart(k) === market) ? "beside" : "ahead";
 };
 /** The reads not answered yet, and what each was asked for. */
 const asking = new Map<string, ReadFor>();
@@ -187,14 +189,15 @@ export const candlesQuery = (symbol: string | null, interval: string, feed: Feed
   const queryKey = candlesKey(symbol, interval, feed);
   return { queryKey, queryFn: ({ signal }: { signal?: AbortSignal }) => readCandles(queryKey[0], signal) };
 };
-function useOnScreen(symbol: string | null, interval: string, feed: Feed): void {
+export function useOnScreen(symbol: string | null, interval: string, feed: Feed, as: "chart" | "beside" = "chart"): void {
   // A layout effect, so it is known before any part of the page sends its read (those go out in effects).
-  useLayoutEffect(() => (symbol ? putOnScreen(symbol, interval, feed) : undefined), [symbol, interval, feed]);
+  useLayoutEffect(() => (symbol ? putOnScreen(symbol, interval, feed, as) : undefined), [symbol, interval, feed, as]);
 }
-/** A chart is on screen, until the function returned is called. */
-export function putOnScreen(symbol: string, interval: string, feed: Feed): () => void {
+/** A chart, or a line `beside` one, is on screen until the function returned is called. */
+export function putOnScreen(symbol: string, interval: string, feed: Feed, as: "chart" | "beside" = "chart"): () => void {
   const url = candlesKey(symbol, interval, feed)[0];
-  onScreen.set(url, (onScreen.get(url) ?? 0) + 1);
+  const shown = as === "chart" ? onScreen : compared;
+  shown.set(url, (shown.get(url) ?? 0) + 1);
   // This market's reads already on their way for less: asked again for what they are now, which moves the server's one read of each up.
   if (feed === "hyperliquid")
     asking.forEach((why, at) => {
@@ -203,9 +206,9 @@ export function putOnScreen(symbol: string, interval: string, feed: Feed): () =>
       void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ ...drawn, queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal), staleTime: 0 }));
     });
   return () => {
-    const n = (onScreen.get(url) ?? 1) - 1;
-    if (n > 0) onScreen.set(url, n);
-    else onScreen.delete(url);
+    const n = (shown.get(url) ?? 1) - 1;
+    if (n > 0) shown.set(url, n);
+    else shown.delete(url);
   };
 }
 /** The market and feed in a candles key, without the timeframe or the page. */

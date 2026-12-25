@@ -14,6 +14,7 @@ import { readCandlesAt } from "./candles";
 import { notifyAll } from "./events";
 import { buildCandleDoc, liveCoin, priceSources, sourceName, wantedSymbols, type Bar, type CandleDoc, type PriceSource, type SymbolRegistry } from "@shared/call-sheet";
 import { metered } from "./meter";
+import { Turn } from "./read-turn";
 
 const YAHOO_BASE = () => (process.env.YAHOO_BASE || "https://query1.finance.yahoo.com").replace(/\/+$/, "");
 const EVERY_MS = () => Math.max(2, Number(process.env.CALL_SHEET_PRICES_MIN) || 10) * 60_000;
@@ -83,14 +84,14 @@ async function yahooBars(ticker: string, tf: Tf): Promise<Bar[]> {
   }
 }
 
-async function barsFrom(src: PriceSource, tf: Tf, fromMs: number, now: number): Promise<Bar[]> {
-  if (src.venue === "hyperliquid") return (await readHlCandles(src.coin, tf, fromMs, now, 5000)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
+async function barsFrom(src: PriceSource, tf: Tf, fromMs: number, now: number, turn: Turn): Promise<Bar[]> {
+  if (src.venue === "hyperliquid") return (await readHlCandles(src.coin, tf, fromMs, now, 5000, turn)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
   if (src.venue === "binance") return (await readCandlesAt({ symbol: src.symbol, market: src.market }, tf, fromMs, now, 5000, true)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
   return yahooBars(src.ticker, tf);
 }
 
-/** One symbol at one timeframe: the first source that answers with bars. Returns the document saved, or why none was. `since` asks for bars from then on, whatever is kept. */
-export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.now(), since?: number): Promise<{ doc: CandleDoc | null; error: string | null }> {
+/** One symbol at one timeframe: the first source that answers with bars. Returns the document saved, or why none was. `since` asks for bars from then on, whatever is kept; `turn` is its place in the venue's queue. */
+export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.now(), since?: number, turn = new Turn()): Promise<{ doc: CandleDoc | null; error: string | null }> {
   const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols"))?.body) ?? {};
   const sources = priceSources(symbol, await hyperliquidCoins(now), registry);
   if (!sources.length) return { doc: null, error: "no price source for this symbol" };
@@ -103,7 +104,7 @@ export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.n
     const kept = prev && prev.src === name && prev.t?.length ? prev.t[prev.t.length - 1] * 1000 - 3600_000 : 0;
     const from = since ?? Math.max(now - BACK_MS[tf], kept);
     try {
-      const bars = await barsFrom(src, tf, from, now);
+      const bars = await barsFrom(src, tf, from, now, turn);
       const doc = buildCandleDoc(symbol, bars, name, prev, Math.floor(now / 1000), TF_S[tf]);
       if (!doc) continue;
       await callSheetStore.set("candles", id, JSON.stringify(doc), new Date(now).toISOString());
@@ -128,16 +129,21 @@ export async function keptCandles(symbol: string, tf: Tf, now = Date.now()): Pro
   return { doc: r.doc ?? doc, error: r.doc ? null : r.error };
 }
 
-let running: Promise<{ done: number; failed: string[] }> | null = null;
+let running: { run: Promise<{ done: number; failed: string[] }>; turn: Turn } | null = null;
 /** The symbols worth pricing, worked out again only when a document, the day or the kept candles changed. */
 let wanted: { key: string; symbols: string[] } | null = null;
 let lastRun = 0;
 export let lastPriceRun: { at: string; done: number; failed: string[] } | null = null;
 
-/** Every wanted symbol, one after another: a few dozen small requests, gentle on each venue. */
-export function refreshCallSheetPrices(now = Date.now()): Promise<{ done: number; failed: string[] }> {
-  if (running) return running;
-  running = (async () => {
+/** Every wanted symbol, one after another: a few dozen small requests, gentle on each venue. Someone who asks while the clock's run is on moves it up. */
+export function refreshCallSheetPrices(now = Date.now(), turn = new Turn()): Promise<{ done: number; failed: string[] }> {
+  if (running) {
+    running.turn.join(turn);
+    return running.run;
+  }
+  // However busy the charts are, a run is over before the next is due: what is left halfway there waits behind them no longer.
+  const hurry = setTimeout(() => turn.join(new Turn()), EVERY_MS() / 2);
+  const run = (async () => {
     const kept = (await callSheetStore.ids("candles")).map((d) => d.id);
     const today = new Date(now).toISOString().slice(0, 10);
     const key = `${callSheetGen.docs}|${today}|${kept.length}`;
@@ -150,7 +156,7 @@ export function refreshCallSheetPrices(now = Date.now()): Promise<{ done: number
     let done = 0;
     const failed: string[] = [];
     for (const k of symbols) {
-      const r = await refreshSymbol(k, "15m", now).catch((err) => ({ doc: null, error: String(err?.message ?? err) }));
+      const r = await refreshSymbol(k, "15m", now, undefined, turn).catch((err) => ({ doc: null, error: String(err?.message ?? err) }));
       if (r.doc) done++;
       else failed.push(k);
     }
@@ -159,9 +165,11 @@ export function refreshCallSheetPrices(now = Date.now()): Promise<{ done: number
     if (done) notifyAll("callsheetprices");
     return { done, failed };
   })().finally(() => {
+    clearTimeout(hurry);
     running = null;
   });
-  return running;
+  running = { run, turn };
+  return run;
 }
 
 /** The clock's tick: a run when the last one is ten minutes old and there is anything to price. */
@@ -170,7 +178,8 @@ export async function callSheetPricesTick(now = Date.now()): Promise<boolean> {
   // Nothing imported yet: nothing to price, and no reason to ask again for a while.
   const counts = await callSheetStore.count();
   if (!counts.calls && !counts.trades) return void (lastRun = now), false;
-  void refreshCallSheetPrices(now).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
+  // Nobody is waiting for it: a chart just opened goes first.
+  void refreshCallSheetPrices(now, new Turn("beside")).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
   return true;
 }
 

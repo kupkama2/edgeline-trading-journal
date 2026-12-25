@@ -158,6 +158,8 @@ describe("whose read the venue's minute goes to", () => {
   it("reads what waits beside a chart in the end, though charts keep the minute full", async () => {
     // Several people stepping through markets: the charts on screen alone take more than what is read beside them may fill.
     let on = true;
+    const at: number[] = [];
+    trouble = () => void at.push(Date.now()) as undefined;
     void (async () => {
       for (let i = 0; on; i++) {
         void chart(`C${i}`, new Turn("chart"));
@@ -166,11 +168,12 @@ describe("whose read the venue's minute goes to", () => {
     })();
     await vi.advanceTimersByTimeAsync(60_000);
     void chart("HISTORY", new Turn("beside"));
-    void chart("LATER", new Turn("ahead"));
+    for (let i = 0; i < 40; i++) void chart("LATER", new Turn("ahead"));
     await vi.advanceTimersByTimeAsync(4 * 60_000);
     expect(asked).toContain("HISTORY");
     expect(asked).toContain("LATER");
-    // However long they waited, the last tenth stays with the orders.
+    // However long they waited, the last tenth stays with the orders: no minute held more than 30 of these, 900 in all.
+    expect(Math.max(...at.map((t, i) => at.slice(i).filter((x) => x < t + 60_000).length))).toBe(30);
     asked.length = 0;
     void hl.hlInfo({ type: "clearinghouseState", user: "0x" });
     await vi.advanceTimersByTimeAsync(0);

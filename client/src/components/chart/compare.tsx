@@ -15,7 +15,7 @@ import { useQuery } from "@tanstack/react-query";
 import { LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { ChartSpline, GitCompareArrows, X } from "lucide-react";
 import type { Candle } from "@/components/chart/bits";
-import { fetchTerminalPage, SHEET_FUTURES, sheetFeed, sources, useHlSymbols, useTerminalCandles } from "@/lib/terminal";
+import { fetchTerminalPage, SHEET_FUTURES, sheetFeed, sources, useHlSymbols, useOnScreen, useTerminalCandles } from "@/lib/terminal";
 import { scopedKey } from "@/lib/scoped-storage";
 import { alignCloses, compareSymbol, feedInterval, firstVisibleIndex, keptList, MAX_COMPARED, marketName, onMainScale, pairedSymbol, pctText, percentFrom, toggleCompared, type Close } from "@/components/chart/compare-math";
 import { LineStyle } from "lightweight-charts";
@@ -88,6 +88,7 @@ function CompareLine({
   const step = n >= 2 ? candles[n - 1].t - candles[n - 2].t : 0;
   const recent = lastT == null || !(step > 0) || lastT >= Date.now() - 300 * step;
   const before = !recent && lastT != null ? Math.ceil((lastT + step) / step) * step : 0;
+  useOnScreen(feed?.symbol ?? null, tf, feed?.feed ?? "binance", "beside");
   const live = useTerminalCandles(feed && recent ? feed.symbol : null, tf, feed?.feed);
   const past = useQuery({
     queryKey: ["compare-page", feed?.symbol, tf, feed?.feed, before],
