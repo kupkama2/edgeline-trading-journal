@@ -21,7 +21,7 @@ import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { CLOSE_MS, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_MS, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -195,10 +195,12 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
     const g = x.status === "planned" ? triggerOf(x) : null;
     if (g && !doc.triggered?.[c.id]) {
-      const at = hlWire(Number(g.price.toPrecision(6)));
-      // A reclaim is a finished candle beyond the price; anything else, the price getting there.
-      const met = g.close ? reclaimMet(g.close, g.price, g.dir, await closesOf(coin, g.close.tf, g.close.closes, now), g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
-      if (!met) return { waits: true, cond: g.close ? reclaimSays(g.close, at, g.dir) : `${g.dir} ${at}` };
+      // A reclaim is a finished candle beyond the price, or beyond his trend where it is now; anything else, the price getting there.
+      const bars = g.close ? await closesOf(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, now) : [];
+      const met = g.close ? reclaimMet(g.close, g.price, g.dir, bars, g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
+      // Where the level stands now: his trend as of the last candle, or the price he gave when it cannot be worked out.
+      const at = hlWire(Number(((g.close?.band ? trendBand(bars, g.dir) : null) ?? g.price).toPrecision(5)));
+      if (!met) return { waits: true, cond: g.close ? reclaimSays(g.close, g.close.band && trendBand(bars, g.dir) == null ? `${at}, too little history` : at, g.dir) : `${g.dir} ${at}` };
       (doc.triggered ??= {})[c.id] = now;
     }
     return waitsFar(x, px) ? { waits: true, off: typeof x.entry === "number" && px > 0 ? Math.abs(x.entry - px) / px : undefined } : null;
