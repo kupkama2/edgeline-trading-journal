@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 
@@ -11,10 +12,11 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
-    // The account-isolation suite talks to a real Postgres and creates rows;
-    // running files in parallel would let two of them interleave inside the
-    // same database and blame each other for the result.
-    fileParallelism: false,
+    // Files run in parallel, each worker on a database of its own (tests/setup), so two of them
+    // never interleave inside the same one and blame each other for the result.
+    maxWorkers: os.availableParallelism(),
+    globalSetup: ["tests/setup/databases.ts"],
+    setupFiles: ["tests/setup/before-each-file.ts"],
     // The fakes stand in for the venue: no need to pace requests to them like the real one.
     env: { HL_WEIGHT_PER_MIN: "1000000", HL_RETRY_WAITS: "10,10", HL_BACKOFF_MS: "50" },
   },

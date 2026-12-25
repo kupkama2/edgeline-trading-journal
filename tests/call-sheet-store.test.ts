@@ -138,6 +138,15 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       const tag = first.headers.get("etag")!;
       expect(tag).toBeTruthy();
       expect((await fetch(`${base}/api/call-sheet`, { headers: { ...owner, "If-None-Match": tag } })).status).toBe(304);
+      // The same sheet to a page that takes brotli and to one that does not, and the new one after a write.
+      const sheetAs = async (encoding: string) => {
+        const r = await fetch(`${base}/api/call-sheet`, { headers: { ...owner, "Accept-Encoding": encoding } });
+        return { encoding: r.headers.get("content-encoding"), body: await r.json() };
+      };
+      expect(await sheetAs("br")).toEqual({ encoding: "br", body: page });
+      expect(await sheetAs("identity")).toEqual({ encoding: null, body: page });
+      await push([{ op: "update", collection: "trades", id: "t1", data: { entry: 101 } }], TOKEN);
+      expect((await sheetAs("br")).body.trades[0].entry).toBe(101);
       expect(page.trades[0]).toMatchObject({ id: "t1", instrument: "SOL" });
       expect(Object.keys(page.meta)).toEqual(["feed"]);
       expect(page.tokenSet).toBe(true);
