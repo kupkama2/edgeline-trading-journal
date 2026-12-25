@@ -153,6 +153,8 @@ export interface Reclaim {
   tf: CloseTf;
   closes: number;
   ema?: CloseTf;
+  /** The level is his trend, the 13/25/32 EMA band of `tf`: worked out again on every candle, not the price it was at when he said it. */
+  band?: true;
 }
 /**
  * How each coach defines a reclaim, from his rule card. One whose card says nothing of it: a close on the timeframe he names.
@@ -165,30 +167,41 @@ export function reclaimOf(t: CoachTrade): Reclaim | null {
   if (!/reclaim|flip|clos(e|es|ing)|accept/i.test(said)) return null;
   const named: CloseTf | null = /\b(w1|1w|weekly|d1|1d|daily)\b/i.test(said) ? "1d" : /\b(h4|4h|4[- ]hour)\b/i.test(said) ? "4h" : /\b(h1|1h|hourly)\b/i.test(said) ? "1h" : /\b(m15|15m)\b/i.test(said) ? "15m" : null;
   const coach = String(t.source ?? "");
-  if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"] };
+  if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"], ...(/trend/i.test(said) ? { band: true as const } : {}) };
   if (/daniel/.test(coach)) return { tf: named ?? "15m", closes: 2 };
   if (/igor/.test(coach)) return { tf: named ?? "15m", closes: named ? 1 : 2 };
   return { tf: named ?? "1h", closes: 1 };
 }
-/** The 200 EMA of a run of closes, oldest first; null with too few to mean anything. */
-export function ema200(closes: number[]): number | null {
-  if (closes.length < 200) return null;
-  const k = 2 / 201;
-  let e = closes.slice(0, 200).reduce((s, x) => s + x, 0) / 200;
-  for (const c of closes.slice(200)) e = c * k + e * (1 - k);
+/** The EMA of a run of closes, oldest first; null with too few to mean anything. */
+export function emaOf(closes: number[], n: number): number | null {
+  if (closes.length < n) return null;
+  const k = 2 / (n + 1);
+  let e = closes.slice(0, n).reduce((s, x) => s + x, 0) / n;
+  for (const c of closes.slice(n)) e = c * k + e * (1 - k);
   return e;
+}
+export const ema200 = (closes: number[]): number | null => emaOf(closes, 200);
+/** How many candles the band is read from: enough for its slowest average to have settled. */
+export const BAND_BARS = 200;
+/** The far edge of the 13/25/32 EMA band, the one a close has to get beyond; null with too little history. */
+export function trendBand(closes: number[], dir: "above" | "below"): number | null {
+  const es = [13, 25, 32].map((n) => emaOf(closes, n));
+  if (es.some((e) => e == null) || closes.length < 96) return null;
+  return dir === "above" ? Math.max(...(es as number[])) : Math.min(...(es as number[]));
 }
 /** Whether the reclaim has printed. `bars` and `lower` are finished candles' closes, oldest first. */
 export function reclaimMet(r: Reclaim, price: number, dir: "above" | "below", bars: number[], lower: number[]): boolean {
   const past = (c: number, level: number) => (dir === "above" ? c > level : c < level);
+  const level = r.band ? trendBand(bars, dir) : price;
   const last = bars.slice(-r.closes);
-  if (last.length < r.closes || !last.every((c) => past(c, price))) return false;
+  if (level == null || last.length < r.closes || !last.every((c) => past(c, level))) return false;
   if (!r.ema) return true;
   const e = ema200(lower);
   return e != null && past(lower[lower.length - 1], e);
 }
 /** In words, for the page: "4h close above 92, 1h above its 200 EMA". */
-export const reclaimSays = (r: Reclaim, price: string, dir: "above" | "below"): string => `${r.closes > 1 ? `${r.closes} ${r.tf} closes` : `${r.tf} close`} ${dir} ${price}${r.ema ? `, ${r.ema} ${dir} its 200 EMA` : ""}`;
+export const reclaimSays = (r: Reclaim, price: string, dir: "above" | "below"): string =>
+  `${r.closes > 1 ? `${r.closes} ${r.tf} closes` : `${r.tf} close`} ${dir} ${r.band ? `the ${r.tf} trend (${price})` : price}${r.ema ? `, ${r.ema} ${dir} its 200 EMA` : ""}`;
 
 /** The price a waiting call's own condition names ("above 92"), where it points the trade's way, and what a reclaim of it takes. */
 export function triggerOf(t: CoachTrade): { price: number; dir: "above" | "below"; close?: Reclaim } | null {
