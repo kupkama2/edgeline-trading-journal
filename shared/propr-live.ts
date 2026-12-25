@@ -101,6 +101,8 @@ export interface LiveTrade {
   bad?: number;
   /** Refused stops in a row: only these count toward closing a position that cannot be given one. */
   badStop?: number;
+  /** The owner was told that no stop shows for it. Once. */
+  noStopTold?: boolean;
   /** When the owner's target was last sent (ms): one at a time, as with the stop. */
   targetSent?: number;
   /** Passes in a row the position was not in Propr's list. */

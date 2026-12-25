@@ -21,7 +21,7 @@ import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_MS, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -101,6 +101,13 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         t.sends = t.sends.filter((x) => x !== s);
         // A stop that never showed is not the one in force: the record goes back to the one before.
         if (isStop && s.was != null) t.stop = s.was;
+        // No answer either way, though the entry shows the list is being read, and nothing on it could be its stop:
+        // said once, so the owner can look. It is not closed for it: a list read badly must not take a trade off.
+        const exit = k.side === "long" ? "sell" : "buy";
+        if (isStop && s.bare && entry && !t.noStopTold && !orders.some((o) => isLive(o) && o.side === exit && num(o.triggerPrice) > 0 && !/take/i.test(o.type))) {
+          t.noStopTold = true;
+          tell(`${name}: no stop shows on Propr for it. Check the order book.`);
+        }
       }
       continue;
     }
@@ -136,6 +143,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + 1;
   // An order that filled while it was being taken back only to be sent again is a trade like any other: kept, with its stop.
   if (t.state === "resting" && pos && KEEP_IF_FILLED.includes(t.how ?? "")) delete t.how;
+  // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
+  if (orders.some((o) => isLive(o) && o.side === (k.side === "long" ? "sell" : "buy") && num(o.triggerPrice) > 0 && /stop/i.test(o.type))) t.badStop = 0;
   if (pos) t.qty = Math.max(t.qty ?? 0, num(pos.quantity));
   const { szDecimals } = await hlMarket(k.coin);
   // An order still on its way is waited for before another is thought of.
@@ -261,7 +270,10 @@ async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Prom
   let bars: number[] = [];
   try {
     const { coin: name } = await hlMarket(coin);
-    bars = (await readHlCandles(name, tf, now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[tf] <= now).map((b) => b.c);
+    // A timeframe the feed has no candles of is read from the ones it is made of: its close is the close of the last of them.
+    const from = CLOSE_FROM[tf] ?? tf;
+    const got = (await readHlCandles(name, from as "15m" | "1h" | "4h" | "1d", now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[from] <= now);
+    bars = (from === tf ? got : got.filter((b) => (b.t + CLOSE_MS[from]) % CLOSE_MS[tf] === 0)).map((b) => b.c);
   } catch (err) {
     console.error(`[propr-live] ${coin} ${tf} candles: ${said(err)}`);
   }
