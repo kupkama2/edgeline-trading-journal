@@ -10,6 +10,16 @@ import { nestList, parseInline, parseMarkdown } from "../shared/markdown";
  * and what was stored.
  */
 
+describe("a range of trades asked for by day", () => {
+  it("counts the whole of its last day", async () => {
+    const { inRange } = await import("../server/chat");
+    const t = { entryTime: "2026-03-09T10:00:00.000Z", exitTime: "2026-03-10T14:00:00.000Z" } as any;
+    expect(inRange(t, "2026-03-10", "2026-03-10")).toBe(true);
+    expect(inRange(t, undefined, "2026-03-09")).toBe(false);
+    expect(inRange(t, undefined, "2026-03-10T13:00:00.000Z")).toBe(false);
+  });
+});
+
 describe("the Markdown an answer is written in", () => {
   it("reads paragraphs, headings, lists and a table into a tree", () => {
     const blocks = parseMarkdown(["## Strongest", "", "SOL leads on **alpha**, not beta.", "still the same paragraph", "", "- one", "- two", "  - nested", "", "1. first", "2. second", "", "| Coin | RS |", "|---|---:|", "| SOL | +3% |", "| TAO | -1% |", "", "---", "", "> careful"].join("\n"));

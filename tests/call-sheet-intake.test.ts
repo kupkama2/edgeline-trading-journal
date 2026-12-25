@@ -125,6 +125,12 @@ describe("what a read post writes", () => {
     expect(w[1].data).toMatchObject({ source: "zz-alba", instrument: "BTC", side: "long", status: "open", entry: 60000, stop: 59000 });
     expect(w[2].data).toMatchObject({ source: "zz-alba", kind: "youtube", title: "Daily Update" });
   });
+  it("keeps what an earlier, fuller reading of the day gave when a later post does not say it", () => {
+    const existing = { items: [{ instrument: "BTC", bias: "bullish", context: "holding the range low", lead: "Long from 95k", plan: ["Long 95,000, stop 94,000"], levels: [{ kind: "support", price: 95000 }] }] };
+    const later = parsedPostSchema.parse({ kind: "call", confidence: 0.9, items: [{ instrument: "BTC", levels: [{ kind: "resistance", price: 97000 }] }] });
+    const [w] = writesFor(later, post({ messageId: "m9" }), "zz-alba", existing);
+    expect((w.data as { items: unknown[] }).items[0]).toMatchObject({ bias: "bullish", context: "holding the range low", lead: "Long from 95k", plan: ["Long 95,000, stop 94,000"] });
+  });
   it("adds a later post's levels to the ones already called that day, and keeps the first headline", () => {
     const existing = { headline: "Morning plan", items: [{ instrument: "BTC", bias: "bullish", levels: [{ kind: "support", price: 95000 }, { kind: "resistance", price: 99000 }] }] };
     const later = parsedPostSchema.parse({ kind: "call", confidence: 0.9, headline: "Update", items: [{ instrument: "BTC", bias: "bearish", context: "lost 97k", levels: [{ kind: "resistance", price: 97000 }, { kind: "support", price: 95000 }] }] });
