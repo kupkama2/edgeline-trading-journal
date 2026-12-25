@@ -419,6 +419,8 @@ const bumpGen = (collection: string) => {
 type KeptDoc = { body: string; version: number; updatedAt: string } | null;
 const keptDocs = new Map<string, { at: number; doc: KeptDoc }>();
 const KEPT = (collection: string) => collection === "meta" || collection === "candles";
+// A ceiling on what is held: about 24 MB of text, and so many documents.
+const keptFull = (more: number) => keptBytes + more > 24_000_000 || keptDocs.size > 600;
 let keptBytes = 0;
 const dropDoc = (key: string) => {
   keptBytes -= keptDocs.get(key)?.doc?.body.length ?? 0;
@@ -427,8 +429,8 @@ const dropDoc = (key: string) => {
 const keepDoc = (collection: string, id: string, doc: KeptDoc) => {
   const key = `${collection}/${id}`;
   dropDoc(key);
-  // A ceiling on what is held (about 24 MB of text): past it everything is let go and read again as asked for.
-  if (keptBytes + (doc?.body.length ?? 0) > 24_000_000 || keptDocs.size > 600) {
+  // Past the ceiling everything is let go and read again as asked for.
+  if (keptFull(doc?.body.length ?? 0)) {
     keptDocs.clear();
     keptBytes = 0;
   }
@@ -476,6 +478,27 @@ export const callSheetStore = {
     // Candles read while others were written may be the ones just replaced: not kept over them.
     if (KEPT(collection) && (collection !== "candles" || callSheetGen.candles === gen)) keepDoc(collection, id, doc);
     return doc;
+  },
+  /** The candle documents of these symbols, by id: what is kept, and the rest in one query (after a start that is all of them). */
+  async candleBodies(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const takeKept = () => ids.forEach((id) => {
+      const doc = keptDocs.get(`candles/${id}`)?.doc;
+      if (doc) out.set(id, doc.body);
+    });
+    takeKept();
+    const missing = ids.filter((id) => !keptDocs.has(`candles/${id}`));
+    if (!missing.length) return out;
+    const gen = callSheetGen.candles;
+    const rows = await sql<{ id: string; body: string; version: number; updated_at: string }[]>`SELECT id, body, version, updated_at FROM call_sheet_docs WHERE collection = 'candles' AND id IN ${sql(missing)}`;
+    for (const r of rows) {
+      out.set(r.id, r.body);
+      // As in `get`: read while others were written, it is not kept. Nor over what is kept by now, nor past the ceiling.
+      if (callSheetGen.candles === gen && !keptDocs.has(`candles/${r.id}`) && !keptFull(r.body.length)) keepDoc("candles", r.id, { body: r.body, version: r.version, updatedAt: r.updated_at });
+    }
+    // One written meanwhile is newer than the row read here.
+    takeKept();
+    return out;
   },
   /** The posts still to be read: new, or failed. Chosen in the database, so the read ones never leave it. */
   async postsWaiting(): Promise<{ id: string; body: string }[]> {
