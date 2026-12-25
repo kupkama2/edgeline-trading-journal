@@ -10,32 +10,7 @@ const brotli = promisify(zlib.brotliCompress);
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
-const allowlist = [
-  "@google/generative-ai",
-  "axios",
-  "cors",
-  "date-fns",
-  "drizzle-orm",
-  "drizzle-zod",
-  "express",
-  "express-rate-limit",
-  "express-session",
-  "fflate",
-  "jsonwebtoken",
-  "memorystore",
-  "multer",
-  "nanoid",
-  "nodemailer",
-  "openai",
-  "passport",
-  "passport-local",
-  "stripe",
-  "uuid",
-  "ws",
-  "xlsx",
-  "zod",
-  "zod-validation-error",
-];
+const allowlist = ["drizzle-orm", "drizzle-zod", "express", "express-session", "fflate", "ws", "zod"];
 
 async function buildAll() {
   await rm("dist", { recursive: true, force: true });

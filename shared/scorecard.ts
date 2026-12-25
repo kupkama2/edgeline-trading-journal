@@ -31,7 +31,6 @@
  */
 import type { TradeWithTags } from "./schema";
 import { closedTrades, computeMetrics } from "./metrics";
-import { parseHighlights } from "./highlights";
 
 /** Under this many closed trades, the figures are not yet evidence. */
 export const SCORE_MIN_SAMPLE = 20;

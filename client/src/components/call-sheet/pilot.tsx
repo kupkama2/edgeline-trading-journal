@@ -1,10 +1,11 @@
 import { SymbolIcon } from "@/components/symbol-icon";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { fmtMoney } from "@shared/metrics";
-import { coachName, fmtCallPrice } from "@shared/call-sheet-view";
-import { PILOT_RISK, PILOT_RISK_INFERRED, pilotWhy, wasFilled, type PilotDoc, type PilotPos, type PilotStats, type PilotTierStats } from "@shared/pilot";
-import { coachColor } from "@/lib/call-sheet";
+import { fmtFees, fmtMoney } from "@shared/metrics";
+import { EquityCurve } from "@/components/equity-curve";
+import { coachName } from "@shared/call-sheet-view";
+import { inView, netOf, openNet, pilotReasons, tally, wasFilled, wayOf, type PilotBook, type PilotDoc, type PilotPos, type PilotTally, type PilotView, type PilotWay } from "@shared/pilot";
+import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import { SideWord, fmtCallTime, rText, tone } from "./record-bits";
 import type { SectionProps } from "./traders";
 import ProprTest from "./propr-test";
@@ -15,46 +16,110 @@ interface PilotData {
   enabled: boolean;
   run: { at: string; moved: number; failed: string[] } | null;
   doc: PilotDoc | null;
-  stats: PilotStats | null;
   marks: Record<string, number>;
 }
 const label = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
 const HOW: Record<string, string> = { target: "target", stop: "stop", coach: "closed", cancelled: "cancelled", expired: "expired", missed: "missed", time: "time" };
-const WAY: Record<string, [string, string]> = { confirm: ["conf", "Built from a level: entered on the pullback after the confirmation candle"], limit: ["limit", "Built from a level: a resting order at the box"] };
 
-/** Where a running position stands, in R: what is banked plus what is still on, at the latest price. */
+const WAYS: [PilotWay, string, string][] = [
+  ["clear", "Clear", "The coach gave the entry, the stop and the target"],
+  ["inferred", "Inferred", "Part of the setup was worked out: half risk"],
+  ["confirm", "Confirm", "Built from a level: entered after the confirmation candle, half risk"],
+  ["limit", "Limit", "Built from a level: a resting order at the box, half risk"],
+];
+const BOOKS: [PilotBook | null, string][] = [
+  [null, "All"],
+  ["crypto", "Crypto"],
+  ["tradfi", "Tradfi"],
+];
+
 const liveR = (p: PilotPos, mark: number | undefined): number | null => {
-  const per = Math.abs(p.entry - p.stop0);
-  if (mark == null || !(per > 0) || !(p.risk > 0)) return null;
-  const dir = p.side === "long" ? 1 : -1;
-  return (p.realised + dir * (mark - p.entry) * p.qty * p.left) / p.risk;
+  const net = openNet(p, mark);
+  return net == null || !(p.risk > 0) ? null : net / p.risk;
 };
 
-function Tier({ name, risk, s }: { name: string; risk: string; s: PilotTierStats }) {
+function Way({ name, title, s }: { name: string; title: string; s: PilotTally }) {
   return (
-    <div className="flex items-baseline gap-4 tabular-nums" data-testid={`pilot-tier-${name}`}>
-      <span className={`${label} w-24`}>{name} <span className="font-normal normal-case tracking-normal">{risk}</span></span>
+    <div className="flex items-baseline gap-4 text-sm tabular-nums" data-testid={`pilot-way-${name}`}>
+      <span className={`${label} w-20`} title={title}>{name}</span>
       <b className={`w-20 text-right ${tone(s.pnl)}`}>{fmtMoney(s.pnl)}</b>
-      <span className={`w-14 text-right ${tone(s.r)}`}>{rText(s.r)}</span>
-      <span className="w-16 text-right text-muted-foreground">{s.n ? `${s.wins}/${s.n}` : "–"}</span>
-      <span className="text-[11px] text-muted-foreground">{s.open} open · {s.waiting} waiting</span>
+      <span className={`w-16 text-right ${tone(s.r)}`}>{rText(s.r)}</span>
+      <span className="w-12 text-right text-muted-foreground">{s.n ? `${s.wins}/${s.n}` : "–"}</span>
     </div>
   );
 }
+function Figure({ what, title, children, cls = "" }: { what: string; title: string; children: React.ReactNode; cls?: string }) {
+  return (
+    <span className="flex flex-col" title={title}>
+      <span className="text-[11px] text-muted-foreground">{what}</span>
+      <b className={`text-sm tabular-nums ${cls}`}>{children}</b>
+    </span>
+  );
+}
 
-/** The paper account that takes every coach trade: what it holds, what it waits for, what it did. One line each; the trade's page has the rest. */
+/** Why a trade is on: a line for each thing known, the coach's page a click away. */
+function Reasons({ p, sheet }: { p: PilotPos; sheet: SectionProps["sheet"] }) {
+  const ctx = sheet.ctx;
+  const lines = pilotReasons(p, ctx.trades.find((x) => x.id === p.id), ctx.calls);
+  const paid = (p.fees ?? 0) + (p.slip ?? 0) + (p.funding ?? 0);
+  return (
+    <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1 px-1 text-xs leading-relaxed max-sm:grid-cols-[5.5rem_1fr]" data-testid={`pilot-why-${p.id}`}>
+      {lines.map((l, i) => (
+        <div key={i} className="contents">
+          <dt className="text-muted-foreground">{l.what}</dt>
+          <dd>
+            {l.text}
+            {l.link && <a href={l.link} target="_blank" rel="noopener noreferrer" className="ml-1.5 whitespace-nowrap text-sky-400 underline-offset-2 hover:underline">Open ↗</a>}
+          </dd>
+        </div>
+      ))}
+      {wasFilled(p) && (
+        <div className="contents">
+          <dt className="text-muted-foreground">Costs</dt>
+          <dd className="tabular-nums" title={`Fees ${fmtFees(p.fees ?? 0)}, slippage ${fmtFees(p.slip ?? 0)}, funding ${fmtMoney(-(p.funding ?? 0))}`}>{fmtMoney(-paid)}{p.state === "done" && <> of {fmtMoney(p.realised)} → <b className={tone(netOf(p))}>{fmtMoney(netOf(p))}</b></>}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+/** The paper account that takes every coach trade: what it made by market and coach, what it holds, waits for and did. One line each; a click says why. */
 export default function PilotSection({ sheet, go }: SectionProps) {
   const q = useQuery<PilotData>({ queryKey: ["/api/call-sheet/pilot"], refetchInterval: 60_000 });
   const d = q.data;
   // The row opened: its trade on the chart, as the Terminal draws one.
   const [shown, setShown] = useState<string | null>(null);
+  const [saveErr, setSaveErr] = useState(false);
+  const view = ((sheet.data?.meta as { pilotView?: PilotView } | undefined)?.pilotView ?? {}) as PilotView;
+  const doc = d?.doc;
+  const marks = d?.marks;
+  const figures = useMemo(() => {
+    if (!doc) return null;
+    const seen = doc.positions.filter((p) => inView(p, view));
+    const off = view.off ?? [];
+    const inBook = doc.positions.filter((p) => inView(p, { book: view.book }));
+    return {
+      seen,
+      total: tally(seen, marks),
+      books: BOOKS.map(([id, name]) => ({ id, name, s: tally(doc.positions.filter((p) => inView(p, { book: id, off })), marks) })),
+      ways: WAYS.map(([id, name, title]) => ({ name, title, s: tally(seen.filter((p) => wayOf(p) === id), marks) })),
+      coaches: Array.from(new Set(inBook.map((p) => p.source)))
+        .map((id) => ({ id, s: tally(inBook.filter((p) => p.source === id), marks) }))
+        .sort((a, b) => b.s.r - a.s.r || a.id.localeCompare(b.id)),
+    };
+  }, [doc, marks, view.book, view.off]);
   if (!d) return <p className="text-sm text-muted-foreground">{q.isError ? "The pilot could not be read." : "Loading…"}</p>;
-  if (!d.doc || !d.stats) return <p className="text-sm text-muted-foreground">{d.enabled ? "The pilot has not run yet." : "The pilot is switched off."}</p>;
-  const { doc, stats } = d;
+  if (!doc || !figures) return <p className="text-sm text-muted-foreground">{d.enabled ? "The pilot has not run yet." : "The pilot is switched off."}</p>;
   const ctx = sheet.ctx;
+  const { seen, total } = figures;
+  const off = view.off ?? [];
+  const look = (next: PilotView) => {
+    setSaveErr(false);
+    saveCallDoc("meta", "pilotView", { book: next.book ?? null, off: next.off ?? [] }).catch(() => setSaveErr(true));
+  };
   const row = (p: PilotPos) => {
     const r = p.state === "done" ? (wasFilled(p) ? p.r ?? null : null) : p.state === "open" ? liveR(p, d.marks[p.instrument]) : null;
-    const why = pilotWhy(p, ctx.trades.find((x) => x.id === p.id));
+    const way = WAYS.find(([id]) => id === wayOf(p))!;
     return (
       <div key={p.id} className="border-b border-border/50">
       <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
@@ -62,15 +127,13 @@ export default function PilotSection({ sheet, go }: SectionProps) {
         <span className="w-28 truncate text-muted-foreground">{coachName(ctx, p.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={p.instrument} size={14} />{p.instrument}</b>
         <span className="w-12"><SideWord side={p.side} /></span>
-        <span className="w-24 text-right text-muted-foreground">{fmtCallPrice(p.entry, p.instrument)}</span>
-        <span className="w-10 text-center text-[11px] text-muted-foreground" title={p.strategy ? WAY[p.strategy][1] : p.tier === 2 ? "Something in this setup was inferred: half risk" : "The coach's own numbers"}>{p.strategy ? WAY[p.strategy][0] : p.tier === 2 ? "½" : ""}</span>
+        <span className="w-16 text-[11px] text-muted-foreground max-sm:hidden" title={way[2]}>{way[1]}</span>
         <b className={`w-16 text-right ${tone(r)}`}>{r != null ? rText(r) : "–"}</b>
-        <span className="w-20 text-right text-[11px] text-muted-foreground">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : p.chased ? "market" : ""}</span>
-        <span className="ml-auto text-[11px] text-muted-foreground">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
+        <span className="w-20 text-right text-[11px] text-muted-foreground max-sm:hidden">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : ""}</span>
+        <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
       </button>
-      {why && <p className="pb-1.5 pl-[1.125rem] pr-1 text-[11px] leading-snug text-muted-foreground" data-testid={`pilot-why-${p.id}`}>{why}</p>}
       {shown === p.id && (
-        <div className="space-y-1.5 pb-2" data-testid={`pilot-chart-${p.id}`}>
+        <div className="space-y-2 pb-3" data-testid={`pilot-chart-${p.id}`}>
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <TradeTerminalChart
               symbol={p.instrument}
@@ -82,6 +145,7 @@ export default function PilotSection({ sheet, go }: SectionProps) {
               testId="pilot-chart"
             />
           </Suspense>
+          <Reasons p={p} sheet={sheet} />
           <p className="px-1 text-right">
             <button type="button" onClick={() => (p.strategy ? go("symbols", p.instrument) : go("traders", `trade:${p.id}`))} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="pilot-open">
               {p.strategy ? "The level's market →" : "The coach's trade →"}
@@ -92,9 +156,10 @@ export default function PilotSection({ sheet, go }: SectionProps) {
       </div>
     );
   };
-  const open = doc.positions.filter((p) => p.state === "open");
-  const waiting = doc.positions.filter((p) => p.state === "waiting");
-  const done = doc.positions.filter((p) => p.state === "done");
+  const open = seen.filter((p) => p.state === "open");
+  const waiting = seen.filter((p) => p.state === "waiting");
+  const done = seen.filter((p) => p.state === "done" && wasFilled(p));
+  const never = seen.filter((p) => p.state === "done" && !wasFilled(p));
   const group = (name: string, list: PilotPos[]) =>
     list.length > 0 && (
       <section className="space-y-1">
@@ -104,22 +169,51 @@ export default function PilotSection({ sheet, go }: SectionProps) {
     );
   return (
     <div className="space-y-5" data-testid="pilot">
-      <div className="space-y-2">
-        <div className="flex items-baseline gap-3 tabular-nums">
-          <b className="text-2xl" data-testid="pilot-equity">{fmtMoney(stats.equity)}</b>
-          <span className={`text-sm ${tone(stats.equity - stats.start)}`}>{fmtMoney(stats.equity - stats.start)}</span>
-          <span className="text-[11px] text-muted-foreground">paper · since {fmtCallTime(doc.from)}{d.run?.failed.length ? ` · no prices: ${d.run.failed.join(", ")}` : ""}</span>
+      <div className="space-y-3">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Market">
+          {figures.books.map(({ id, name, s }) => (
+            <button key={name} type="button" aria-pressed={(view.book ?? null) === id} onClick={() => look({ ...view, book: id })} className={`flex min-w-[8.5rem] flex-col rounded-md border px-3 py-2 text-left tabular-nums ${(view.book ?? null) === id ? "border-primary bg-secondary/60" : "border-border hover:bg-secondary/40"}`} data-testid={`pilot-book-${id ?? "all"}`}>
+              <span className={label}>{name}</span>
+              <b className={`text-xl ${tone(s.pnl)}`}>{fmtMoney(s.pnl)}</b>
+              <span className="text-[11px] text-muted-foreground"><span className={tone(s.r)}>{rText(s.r)}</span> · {s.wins}/{s.n}</span>
+            </button>
+          ))}
         </div>
-        <Tier name="Clear" risk={fmtMoney(PILOT_RISK)} s={stats.tiers[1]} />
-        <Tier name="Inferred" risk={fmtMoney(PILOT_RISK_INFERRED)} s={stats.tiers[2]} />
-        {stats.levels && <Tier name="Confirm" risk={fmtMoney(PILOT_RISK_INFERRED)} s={stats.levels.confirm} />}
-        {stats.levels && <Tier name="Limit" risk={fmtMoney(PILOT_RISK_INFERRED)} s={stats.levels.limit} />}
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Coaches counted">
+          {figures.coaches.map(({ id, s }) => {
+            const on = !off.includes(id);
+            return (
+              <button key={id} type="button" aria-pressed={on} onClick={() => look({ ...view, off: on ? [...off, id] : off.filter((x) => x !== id) })} title={on ? "Leave out of the figures" : "Count again"} className={`inline-flex items-center gap-1.5 rounded border border-border px-2 py-1 text-xs tabular-nums hover:bg-secondary ${on ? "" : "opacity-40"}`} data-testid={`pilot-coach-${id}`}>
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: coachColor(ctx, id) }} aria-hidden />
+                <span className={on ? "" : "line-through"}>{coachName(ctx, id)}</span>
+                {s.n > 0 && <b className={tone(s.r)}>{rText(s.r)}</b>}
+              </button>
+            );
+          })}
+        </div>
+        {saveErr && <p className="text-xs text-loss">Couldn't save that. Try again.</p>}
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          <Figure what="Open" title={`${total.open} open trades at the latest price, after costs`} cls={tone(total.openPnl)}>{fmtMoney(total.openPnl)}</Figure>
+          <Figure what="At risk" title="Lost if every open stop is hit">{fmtFees(total.atRisk)}</Figure>
+          <Figure what="Per trade" title="Average result of a finished trade" cls={tone(total.n ? total.r / total.n : 0)}>{total.n ? rText(total.r / total.n) : "–"}</Figure>
+          <Figure what="Drawdown" title="Most the finished trades gave back from their best">{fmtFees(total.drawdown)}</Figure>
+          <Figure what="Costs" title="Venue fees, estimated slippage and funding: already taken off every figure here">{fmtFees(total.costs)}</Figure>
+        </div>
+        {total.curve.length > 1 && <EquityCurve points={total.curve} />}
+        <div className="space-y-1">{figures.ways.map((w) => <Way key={w.name} {...w} />)}</div>
+        <p className="text-[11px] text-muted-foreground">Paper · since {fmtCallTime(doc.from)}{d.run?.failed.length ? ` · no prices: ${d.run.failed.join(", ")}` : ""}</p>
       </div>
       {group("Open", open)}
       {group("Waiting", waiting)}
       {group("Done", done)}
+      {never.length > 0 && (
+        <details>
+          <summary className={`${label} cursor-pointer`}>Never filled <span className="font-normal">{never.length}</span></summary>
+          <div className="mt-1">{never.map(row)}</div>
+        </details>
+      )}
+      {!seen.length && <p className="text-sm text-muted-foreground">{doc.positions.length ? "No trades in this choice." : "Nothing taken yet: it takes each trade a coach posts from here on."}</p>}
       <ProprTest />
-      {!doc.positions.length && <p className="text-sm text-muted-foreground">Nothing taken yet: it takes each trade a coach posts from here on.</p>}
     </div>
   );
 }

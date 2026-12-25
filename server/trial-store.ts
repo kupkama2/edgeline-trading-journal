@@ -194,9 +194,3 @@ export function adoptPatch(mine: TradeWithTags, g: TradeWithTags): Record<string
   if (closed && mine.exitReason == null && g.exitReason && g.exitReason !== "other") p.exitReason = g.exitReason;
   return p;
 }
-
-/** How many trial journals there are now: for the admin's eye, and the log. */
-export async function guestCount(): Promise<number> {
-  const [row] = await db.select({ n: sqlx<number>`count(*)::int` }).from(users).where(isNotNull(users.guestWallet));
-  return row?.n ?? 0;
-}

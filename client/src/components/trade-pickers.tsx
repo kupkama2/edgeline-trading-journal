@@ -11,9 +11,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Sparkles } from "lucide-react";
-import { HIGHLIGHT_TAXONOMY } from "@shared/highlights";
-import { SETUP_TAGS } from "@shared/setups";
 import type { TradingStyle } from "@shared/schema";
 import { styleColor } from "@/lib/style-filter";
 

@@ -151,22 +151,6 @@ export function redAnswers(questions: GateQuestion[], g: GateRecord | null): str
   return questions.filter((q) => g.answers[q.id] != null && g.answers[q.id] !== q.good).map((q) => q.id);
 }
 
-/** Green: every question answered, and every answer the good one. */
-export function gatePassed(questions: GateQuestion[], g: GateRecord | null): boolean {
-  if (!g || g.skipped || g.signal) return false;
-  return questions.every((q) => g.answers[q.id] === q.good);
-}
-
-/** How many have no answer yet — the count on a gate asked after the fact, where red is an answer too. */
-export function gateUnanswered(questions: GateQuestion[], answers: Record<string, "yes" | "no">): number {
-  return questions.filter((q) => answers[q.id] == null).length;
-}
-
-/** How many are still to answer, or answered red — the "6 left" of the card. */
-export function gateLeft(questions: GateQuestion[], answers: Record<string, "yes" | "no">): number {
-  return questions.filter((q) => answers[q.id] !== q.good).length;
-}
-
 /**
  * The gate's record across closed trades: how the trades that passed did
  * against the trades that did not, and which question went red most.

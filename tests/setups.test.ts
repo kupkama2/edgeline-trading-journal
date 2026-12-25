@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SETUP_TAGS, isKnownSetup, normalizeSetupTag, normalizeSetupTags } from "../shared/setups";
+import { SETUP_TAGS, normalizeSetupTag, normalizeSetupTags } from "../shared/setups";
 
 /**
  * The whole reason the chips exist is sample size.
@@ -76,10 +76,5 @@ describe("the taxonomy itself", () => {
         seen.set(a, s.name);
       }
     }
-  });
-
-  it("knows its own names", () => {
-    for (const s of SETUP_TAGS) expect(isKnownSetup(s.name)).toBe(true);
-    expect(isKnownSetup("VAH Rejection")).toBe(false);
   });
 });

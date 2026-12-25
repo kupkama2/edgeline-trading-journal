@@ -5,7 +5,6 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { chapterTrades } from "@shared/chapters";
 import { useChapters } from "./chapters";
 import type { CloseRead } from "@shared/close-read";
-import type { ReadCloseRequest } from "@shared/schema";
 import { apiRequest, queryClient } from "./queryClient";
 import type {
   AccountSettings,

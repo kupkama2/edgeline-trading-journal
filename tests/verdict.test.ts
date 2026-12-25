@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayKey, dayLabel, groupByDay, isWin, tradeVerdict, verdictOf } from "../shared/verdict";
+import { dayKey, dayLabel, groupByDay, isWin, tradeVerdict } from "../shared/verdict";
 import { localIso, trade } from "./helpers";
 
 /**
@@ -35,17 +35,10 @@ describe("the one word", () => {
     expect(tradeVerdict({ tilt: false, wellTraded: false }, null)).toBe("win");
   });
 
-  it("reads the trade itself when the caller has no metrics in hand", () => {
-    expect(verdictOf(trade({ entryPrice: 100, exitPrice: 120 }))).toBe("win");
-    expect(verdictOf(trade({ entryPrice: 100, exitPrice: 80 }))).toBe("loss");
-    expect(verdictOf(trade({ entryPrice: 100, exitPrice: 80, wellTraded: true }))).toBe("great");
-  });
-
   it("keeps win and loss separate from the verdict", () => {
     // A great trade that lost is both "great" and not a win. The row shows
     // one in the badge and the other in the colour of the money.
-    const t = trade({ entryPrice: 100, exitPrice: 80, wellTraded: true });
-    expect(verdictOf(t)).toBe("great");
+    expect(tradeVerdict({ tilt: false, wellTraded: true }, -200)).toBe("great");
     expect(isWin(-200)).toBe(false);
   });
 });

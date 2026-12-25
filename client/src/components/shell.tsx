@@ -11,14 +11,19 @@ import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import {
   BarChart3,
-  CalendarDays, CalendarRange,
+  CalendarDays,
+  CalendarRange,
   CandlestickChart,
   Check,
   EyeOff,
-  LineChart,
   NotebookPen,
   Palette,
-  Settings2, BookOpen, Radar, Wallet, PhoneCall } from "lucide-react";
+  Settings2,
+  BookOpen,
+  Radar,
+  Wallet,
+  PhoneCall,
+} from "lucide-react";
 import { ChatDock } from "@/components/chat-dock";
 import { useQuery } from "@tanstack/react-query";
 import type { SessionResponse } from "@/components/login-gate";

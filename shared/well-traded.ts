@@ -112,8 +112,3 @@ export function wellTradedStreak(trades: TradeWithTags[]): WellTradedStreak {
     atRisk: current > 0 ? (unjudged[0] ?? null) : null,
   };
 }
-
-/** Milestones the record has actually reached. */
-export function milestonesEarned(best: number): number[] {
-  return WELL_TRADED_MILESTONES.filter((m) => best >= m);
-}

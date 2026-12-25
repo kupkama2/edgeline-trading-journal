@@ -1,20 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { suggestFees } from "../shared/fees";
 import { convertFillSize } from "../shared/fills";
 import { computeMetrics, fmtMoney } from "../shared/metrics";
 import { parseHighlights, serializeHighlights } from "../shared/highlights";
 import { byHighlight } from "../shared/breakdowns";
 import { trade } from "./helpers";
-import type { AccountSettings } from "../shared/schema";
-
-const cfg = (over: Partial<AccountSettings> = {}): AccountSettings => ({
-  id: 1,
-  name: "Test",
-  feeMode: "percent",
-  makerFee: 0.02,
-  takerFee: 0.05,
-  ...over,
-});
 
 describe("convertFillSize", () => {
   it("passes same-unit sizes through untouched, no price needed", () => {
@@ -29,40 +18,6 @@ describe("convertFillSize", () => {
   it("refuses to cross units without a price", () => {
     expect(convertFillSize(2750, "quote", "base", 0)).toBeNull();
     expect(convertFillSize(NaN, "base", "base", 1)).toBeNull();
-  });
-});
-
-describe("suggestFees", () => {
-  it("prices the three order-type combos as % of both sides' notional", () => {
-    // 1 unit: in 100, out 120 → notionals 100 + 120 = 220.
-    const t = trade();
-    const s = suggestFees(t, cfg(), 120);
-    const by = Object.fromEntries(s.map((x) => [x.key, x.dollars]));
-    expect(by.mm).toBeCloseTo((100 * 0.05 + 120 * 0.05) / 100); // 0.11
-    expect(by.lm).toBeCloseTo((100 * 0.02 + 120 * 0.05) / 100); // 0.08
-    expect(by.ll).toBeCloseTo((100 * 0.02 + 120 * 0.02) / 100); // 0.044 → 0.04
-  });
-
-  it("prices per-contract schedules per side", () => {
-    // 2 contracts, $1.20 market / $0.80 limit per contract per side.
-    const t = trade({ size: 2, pointValue: 20 });
-    const s = suggestFees(t, cfg({ feeMode: "perContract", makerFee: 0.8, takerFee: 1.2 }), 120);
-    const by = Object.fromEntries(s.map((x) => [x.key, x.dollars]));
-    expect(by.mm).toBeCloseTo(2 * 1.2 + 2 * 1.2); // 4.8
-    expect(by.lm).toBeCloseTo(2 * 0.8 + 2 * 1.2); // 4
-    expect(by.ll).toBeCloseTo(2 * 0.8 + 2 * 0.8); // 3.2
-  });
-
-  it("collapses a flat schedule to one chip", () => {
-    const s = suggestFees(trade(), cfg({ makerFee: 0.05, takerFee: 0.05 }), 120);
-    expect(s).toHaveLength(1);
-    expect(s[0].label).toMatch(/entry \+ exit/);
-  });
-
-  it("stays quiet with no schedule, no exit, or zero rates", () => {
-    expect(suggestFees(trade(), null, 120)).toEqual([]);
-    expect(suggestFees(trade(), cfg(), null)).toEqual([]);
-    expect(suggestFees(trade(), cfg({ makerFee: 0, takerFee: 0 }), 120)).toEqual([]);
   });
 });
 

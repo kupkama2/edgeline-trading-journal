@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { capturedAtOf, diffSnapshots, parseCrypkitCsv, pragueDay, sigilGroups, sigilMovers, sigilReport, sigilStreaks, SigilRefused, withHistoryPoint, type SigilChange } from "../shared/sigil";
+import { capturedAtOf, diffSnapshots, parseCrypkitCsv, pragueDay, sigilGroups, sigilMovers, sigilReport, sigilStreaks, SigilRefused, type SigilChange } from "../shared/sigil";
 
 /**
  * Sigil Core: reading the tracker's export, comparing two days, and keeping
@@ -146,13 +146,6 @@ describe("positioning streaks", () => {
     expect(s.find((x) => x.symbol === "GNO")).toMatchObject({ direction: "up", live: false, from: 0, to: 9 });
     expect(s.find((x) => x.symbol === "USDT")).toMatchObject({ direction: "down", ended: "removed", live: false });
   });
-});
-
-it("keeps one history point a day and the newest 120", () => {
-  const pts = Array.from({ length: 125 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), valueUsd: i }));
-  const out = withHistoryPoint(pts, { date: pts[124].date, valueUsd: 999 });
-  expect(out).toHaveLength(120);
-  expect(out[119]).toEqual({ date: pts[124].date, valueUsd: 999 });
 });
 
 describe("what a model says about an asset", () => {

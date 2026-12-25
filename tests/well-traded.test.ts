@@ -3,7 +3,6 @@ import {
   exclusiveVerdict,
   isWellTraded,
   judgedCloses,
-  milestonesEarned,
   wellTradedStreak,
 } from "../shared/well-traded";
 import { tradeXp } from "../shared/xp";
@@ -81,7 +80,6 @@ describe("the run", () => {
   it("says what the next run worth naming is, and stops past the last", () => {
     expect(wellTradedStreak([good(1)]).next).toEqual({ at: 3, name: "Three in a row", toGo: 2 });
     expect(wellTradedStreak(Array.from({ length: 21 }, (_, i) => good(i + 1))).next).toBeNull();
-    expect(milestonesEarned(6)).toEqual([3, 5]);
   });
 });
 

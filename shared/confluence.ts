@@ -37,11 +37,3 @@ export const CONFLUENCE_LABELS: Record<ConfluenceBucket, string> = {
   two: "Two reasons",
   "three-plus": "Three or more",
 };
-
-/** What the card says under the reasons, at the moment of the decision. */
-export function confluenceNudge(n: number): string {
-  if (n <= 0) return "No reason named yet. What is the setup?";
-  if (n === 1) return "One reason is a hunch. What else lines up?";
-  if (n === 2) return "Two reasons — a setup.";
-  return `${n} reasons — a trade.`;
-}

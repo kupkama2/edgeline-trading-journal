@@ -58,7 +58,6 @@ import {
 import { useDenom, useFig } from "@/lib/denom";
 import { usePublicMode } from "@/lib/public-mode";
 import { Segmented } from "@/components/trade-shared";
-import type { TradeWithTags } from "@shared/schema";
 
 /* ------------------------------ utilities ------------------------------ */
 
@@ -86,7 +85,6 @@ function ChartCard({
   children,
   testId,
   className = "",
-  anchorId,
   action,
 }: {
   title: string;
@@ -95,15 +93,12 @@ function ChartCard({
   children: React.ReactNode;
   testId?: string;
   className?: string;
-  /** Landing target for a figure clicked on the homepage; see lib/jump.ts. */
-  anchorId?: string;
   /** A control on the right of the header, such as the unit switch. */
   action?: React.ReactNode;
 }) {
   return (
     <Fold id={`stats.${title}`} title={title}>
     <Card
-      id={anchorId}
       className={`scroll-mt-20 border-card-border bg-card p-4 transition-shadow sm:p-5 ${className}`}
       data-testid={testId}
     >
@@ -494,7 +489,6 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
         subtitle={`Cumulative ${usd ? "P&L" : "R"} if you managed the trade (green) vs. leaving the original stop and target untouched (blue). Amber is the running ${usd ? "money" : "R"} your management added or destroyed. A trade with no known plan outcome counts the same on both lines.`}
         icon={TrendingUp}
         testId="chart-equity"
-        anchorId="jump-equity"
         action={
           <Segmented
             size="xs"

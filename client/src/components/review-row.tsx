@@ -27,7 +27,7 @@ import { isMiss, isReviewed } from "@shared/review";
 import { StyleChip } from "@/components/style-switcher";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { useToast } from "@/hooks/use-toast";
-import type { TradeWithTags, UpdateTrade } from "@shared/schema";
+import type { TradeWithTags } from "@shared/schema";
 import { rewardToRisk } from "@shared/missed";
 
 const TradeChart = lazy(() =>

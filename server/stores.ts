@@ -96,12 +96,6 @@ export const screenerStore = {
       await sql`INSERT INTO screener_snapshots ${sql(chunk)} ON CONFLICT (at, coin) DO NOTHING`;
     }
   },
-  /** The snapshot before `before` for every coin: what "OI change" is measured against. */
-  async previousSnapshot(before: string): Promise<Map<string, { at: string; funding: number | null; openInterest: number | null; mark: number | null }>> {
-    const rows = await sql<{ at: string; coin: string; funding: number | null; open_interest: number | null; mark: number | null }[]>`
-      SELECT DISTINCT ON (coin) at, coin, funding, open_interest, mark FROM screener_snapshots WHERE at < ${before} AND at >= ${new Date(Date.parse(before) - 6 * 3600_000).toISOString()} ORDER BY coin, at DESC`;
-    return new Map(rows.map((r) => [r.coin, { at: r.at, funding: r.funding, openInterest: r.open_interest, mark: r.mark }]));
-  },
   /** For every coin, the snapshot at or before `target` and no older than `tolerance` before it. */
   async snapshotNear(target: string, tolerance: string): Promise<Map<string, { at: string; openInterest: number | null; mark: number | null }>> {
     const rows = await sql<{ at: string; coin: string; open_interest: number | null; mark: number | null }[]>`

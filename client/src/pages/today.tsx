@@ -18,7 +18,7 @@ import type { SessionResponse } from "@/components/login-gate";
 import type { CalendarEvent } from "@shared/calendar";
 import type { MoveEvent } from "@shared/position-moves";
 import { edgeScore } from "@shared/edge-score";
-import { fmtAmount, fmtMoney, fmtR, positionQty } from "@shared/metrics";
+import { fmtAmount, fmtMoney, fmtR } from "@shared/metrics";
 import { needsYou, standingBar, todayBoard, waitingStanding, type OpenLine, type Tally } from "@shared/today";
 import { planTickers } from "@shared/plan-tickers";
 import { waitingSets } from "@shared/trade-sets";

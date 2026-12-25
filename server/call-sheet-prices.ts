@@ -50,6 +50,12 @@ async function hyperliquidCoins(now: number): Promise<Set<string>> {
   return hlCoins.names;
 }
 
+/** The Hyperliquid market a symbol is priced from, when it is: whose funding a position in it pays. */
+export async function hyperliquidCoin(symbol: string, now = Date.now()): Promise<string | null> {
+  const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols"))?.body) ?? {};
+  return liveCoin(symbol, await hyperliquidCoins(now), registry);
+}
+
 async function yahooBars(ticker: string, tf: Tf): Promise<Bar[]> {
   const [interval, range] = YAHOO_ASK[tf];
   const ctl = new AbortController();
@@ -78,13 +84,13 @@ async function yahooBars(ticker: string, tf: Tf): Promise<Bar[]> {
 }
 
 async function barsFrom(src: PriceSource, tf: Tf, fromMs: number, now: number): Promise<Bar[]> {
-  if (src.venue === "hyperliquid") return (await readHlCandles(src.coin, tf, fromMs, now, 1200)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
-  if (src.venue === "binance") return (await readCandlesAt({ symbol: src.symbol, market: src.market }, tf, fromMs, now, 1200, true)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
+  if (src.venue === "hyperliquid") return (await readHlCandles(src.coin, tf, fromMs, now, 5000)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
+  if (src.venue === "binance") return (await readCandlesAt({ symbol: src.symbol, market: src.market }, tf, fromMs, now, 5000, true)).candles.map((k) => ({ t: k.t, o: k.o, h: k.h, l: k.l, c: k.c }));
   return yahooBars(src.ticker, tf);
 }
 
-/** One symbol at one timeframe: the first source that answers with bars. Returns the document saved, or why none was. */
-export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.now()): Promise<{ doc: CandleDoc | null; error: string | null }> {
+/** One symbol at one timeframe: the first source that answers with bars. Returns the document saved, or why none was. `since` asks for bars from then on, whatever is kept. */
+export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.now(), since?: number): Promise<{ doc: CandleDoc | null; error: string | null }> {
   const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols"))?.body) ?? {};
   const sources = priceSources(symbol, await hyperliquidCoins(now), registry);
   if (!sources.length) return { doc: null, error: "no price source for this symbol" };
@@ -95,7 +101,7 @@ export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.n
     const name = sourceName(src);
     // From where the kept bars end, with an hour's overlap; from the start when there are none, or they are another venue's.
     const kept = prev && prev.src === name && prev.t?.length ? prev.t[prev.t.length - 1] * 1000 - 3600_000 : 0;
-    const from = Math.max(now - BACK_MS[tf], kept);
+    const from = since ?? Math.max(now - BACK_MS[tf], kept);
     try {
       const bars = await barsFrom(src, tf, from, now);
       const doc = buildCandleDoc(symbol, bars, name, prev, Math.floor(now / 1000), TF_S[tf]);
