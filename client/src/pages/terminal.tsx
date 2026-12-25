@@ -20,7 +20,7 @@ import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChartColumnBig, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Gauge, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Percent, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
@@ -156,7 +156,7 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
   ["squeeze", "Compression", "The 100, 200 and 300 averages together and flat"],
   ["oi", "Open interest", "In a pane under the chart; its bars say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way"],
   ["cvd", "CVD", "In a pane under the chart: cumulative volume delta (Binance only) with liquidations as they happen"],
-  ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
+  ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read with each screener update and kept (white heat)"],
   ["liqest", "Liquidation estimate", "Where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
   ["acvd", "Agg CVD", "In a pane under the chart: taker buys minus sells in dollars, summed across Binance, Bybit and OKX (Coinalyze)"],
   ["tdelta", "Taker delta", "In a pane under the chart: each bar's taker buys minus sells across Binance, Bybit and OKX (Coinalyze)"],
@@ -187,14 +187,18 @@ const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ def
 /** A typed number, decimal comma or thousands separators and all ("0,5" is a half, not five). */
 const numOrNull = (s: string): number | null => parseLooseNumber(s);
 
+/** The account and the chart on screen: outlives a redraw of the terminal. */
+type View = MutableRefObject<{ account: string; symbol: string; interval: string } | null>;
+
 /**
- * The terminal, drawn again from what is saved when its charts changed on another device (drawings, indicators,
- * styles): every setting below is read when it mounts.
+ * The terminal, drawn again from what is saved when its charts were set up differently on another device (indicators,
+ * pins, timeframes): those settings are read when it mounts.
  */
 export default function TerminalPage() {
   const [gen, setGen] = useState(0);
+  const view: View = useRef(null);
   useEffect(() => {
-    // What was looked at last changes with every chart opened anywhere, and drawings take themselves in: neither is worth a redraw that empties the ticket.
+    // What is taken in as it stands (charts looked at, drawings, lists, stars) is not worth a redraw that empties the ticket.
     const on = (e: Event) => {
       const keys: string[] = (e as CustomEvent).detail?.keys ?? [];
       if (keys.some(remountsTerminal)) setGen((g) => g + 1);
@@ -202,14 +206,14 @@ export default function TerminalPage() {
     window.addEventListener(CHART_STATE_EVENT, on);
     return () => window.removeEventListener(CHART_STATE_EVENT, on);
   }, []);
-  return <TerminalScreen key={gen} />;
+  return <TerminalScreen key={gen} view={view} />;
 }
 
-function TerminalScreen() {
+function TerminalScreen({ view }: { view: View }) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const allowed = session.data?.terminal === true;
   const status = useTerminalStatus(allowed);
-  const [account, setAccount] = useState<string | null>(null);
+  const [account, setAccount] = useState<string | null>(view.current?.account || null);
   const accounts = status.data?.accounts ?? [];
   useEffect(() => {
     if (!account && accounts.length) setAccount(accounts[0].name);
@@ -281,9 +285,9 @@ function TerminalScreen() {
       )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
-      {acct && <Desk account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
+      {acct && <Desk view={view} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
       {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
-      {!acct && accounts.length === 0 && !status.isLoading && <Desk account="" env="live" hedge={false} free={null} quote="USDC" />}
+      {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }
@@ -332,13 +336,18 @@ function HedgeModeBar({ account }: { account: string }) {
 
 /* ------------------------------ the desk ------------------------------ */
 
-function Desk({ account, env, hedge, free, quote }: { account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
+function Desk({ view, account, env, hedge, free, quote }: { view: View; account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
   const { toast } = useToast();
   const { data: rules = [] } = useTerminalSymbols(account);
   /** No trading account: the chart alone, on Hyperliquid's markets. */
   const chartOnly = !account;
-  const [symbol, setSymbol] = useState(chartOnly ? "BTC" : "BTCUSDT");
-  const [interval, setInterval_] = useState<string>("15m");
+  // Drawn again: back on the chart that was up.
+  const [was] = useState(() => (view.current?.account === account ? view.current : null));
+  const [symbol, setSymbol] = useState(was?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
+  const [interval, setInterval_] = useState<string>(was?.interval ?? "15m");
+  useEffect(() => {
+    view.current = { account, symbol, interval };
+  }, [view, account, symbol, interval]);
   // The feed timeframe the chart's is built from: itself for the venues' own, a finer one for the owner's (3m from 1m).
   const baseTf = baseOf(interval) ?? "15m";
   const tfFold = baseTf === interval ? null : tfMs(interval);
@@ -356,7 +365,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
   const [, routed] = useRoute("/terminal/:symbol");
   const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
-  const took = useRef<string | null>(null);
+  const took = useRef<string | null>(was ? `${asked}|${rules.length}` : null);
   useEffect(() => {
     if (!asked || took.current === `${asked}|${rules.length}`) return;
     took.current = `${asked}|${rules.length}`;

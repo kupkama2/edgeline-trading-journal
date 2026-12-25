@@ -9,6 +9,7 @@ import CoachesSection from "@/components/call-sheet/coaches";
 import VideosSection from "@/components/call-sheet/videos";
 import TradersSection from "@/components/call-sheet/traders";
 import PilotSection from "@/components/call-sheet/pilot";
+import ProprSection from "@/components/call-sheet/propr";
 import { silentChannels, type ChannelMap, type IntakeMeta } from "@shared/call-sheet-intake";
 import { CoachPicker, EventsStrip, JumpBar, WalkBar, useCallPage } from "@/components/call-sheet/chrome";
 import { fmtDay } from "@/components/call-sheet/bits";
@@ -20,6 +21,7 @@ const TABS = [
   { id: "coaches", label: "Coaches" },
   { id: "videos", label: "Videos" },
   { id: "traders", label: "Traders" },
+  { id: "propr", label: "Propr" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -208,7 +210,7 @@ export default function CallSheetPage() {
   // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
   const stale = readAge == null || readAge > 2.5;
-  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection }[tab];
+  const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection }[tab];
 
   return (
     <div className="mx-auto w-full max-w-[1500px] space-y-4 px-3 py-4 max-sm:px-0 max-sm:pt-0 sm:px-5" data-testid="page-call-sheet">
@@ -260,14 +262,14 @@ export default function CallSheetPage() {
         </div>
       ) : (
         <>
-          {tab !== "pilot" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
+          {tab !== "pilot" && tab !== "propr" && <JumpBar sheet={sheet} page={page} go={go} tab={tab} arg={arg} />}
           {/* As on the old page: the day's events on the desk and the symbols; what is new, prices near a level and the running trades on the desk alone. */}
           {(tab === "desk" || tab === "symbols") && <EventsStrip sheet={sheet} page={page} />}
           {/* Who counts and who gives the day's levels: set where the coaches are. */}
           {tab === "coaches" && !arg && <CoachPicker sheet={sheet} />}
           <Section sheet={sheet} arg={arg} go={go} page={page} day={page.day} />
           {tradeOpen && <TradersSection sheet={sheet} arg={urlArg} go={go} />}
-          {tab !== "pilot" && <WalkBar sheet={sheet} page={page} go={go} />}
+          {tab !== "pilot" && tab !== "propr" && <WalkBar sheet={sheet} page={page} go={go} />}
           {/* Until every task writes here, a newer export of the old page can be laid over what is here. */}
           {tab === "coaches" && !arg && (
             <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">

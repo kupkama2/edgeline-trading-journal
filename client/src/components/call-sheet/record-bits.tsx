@@ -2,6 +2,7 @@ import { useState } from "react";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, isUntracked, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { closeDefault, closePatch, livePnl, winNeeds } from "@shared/call-sheet-trades";
+import { CONF_PARTS, confidenceSays, type CallConfidence } from "@shared/pilot";
 import { TRADE_STATUS_WORD } from "@shared/call-sheet-stats";
 import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
 
@@ -42,6 +43,18 @@ export function ResBadge({ status, short }: { status: string; short?: boolean })
 export function SideWord({ side }: { side?: string }) {
   if (!side || side === "unknown") return null;
   return <span className={`text-[11px] font-semibold uppercase tracking-wide ${side === "long" ? "text-bull" : side === "short" ? "text-bear" : "text-muted-foreground"}`}>{side}</span>;
+}
+/** How much of a call is the coach's own: a mark each for entry, stop and target (full when given, faint when worked out, hollow when missing) and the score. */
+export function ConfMark({ c, className = "" }: { c?: CallConfidence | null; className?: string }) {
+  if (!c) return <span className={className} />;
+  return (
+    <span className={`inline-flex items-center gap-1.5 ${className}`} title={`Confidence ${c.score} · ${confidenceSays(c)}`} data-testid="conf-mark">
+      <span className="flex gap-0.5" aria-hidden>
+        {CONF_PARTS.map((k) => <span key={k} className={`h-3 w-1 rounded-sm ${c[k] === "given" ? "bg-foreground" : c[k] === "worked" ? "bg-muted-foreground/50" : "border border-border"}`} />)}
+      </span>
+      <span className="text-[11px] tabular-nums text-muted-foreground">{c.score}</span>
+    </span>
+  );
 }
 export const NewTag = () => <span className="rounded bg-primary px-1 py-0.5 text-[11px] font-bold leading-none text-primary-foreground">NEW</span>;
 export const tone = (n: number | null | undefined): string => (n == null || n === 0 ? "" : n > 0 ? "text-gain" : "text-loss");

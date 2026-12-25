@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createServer, type Server } from "node:http";
 
 /**
- * What a following Fib writes to the terminal log: a turn that ended an alert or a pegged order is there, one with
- * nothing on it is not. A Fib can turn thousands of times a day, and the page reads only the newest hundred rows.
+ * What a following Fib writes to the terminal log: that price went past its start, once. A retrace writes nothing:
+ * price can cross a level thousands of times a day, and the page reads only the newest hundred rows.
  * A stub venue (one-minute bars flat at the mid) and a real database.
  */
 const DB = process.env.DATABASE_URL;
@@ -38,7 +38,7 @@ const startVenue = () =>
     venue.listen(0, "127.0.0.1", () => ready(`http://127.0.0.1:${(venue.address() as any).port}`));
   });
 
-describe.skipIf(!DB)("what a Fib's turn writes to the terminal log", () => {
+describe.skipIf(!DB)("what a following Fib writes to the terminal log", () => {
   let userId = 0;
   let store: any;
   let rules: typeof import("../server/terminal-rules");
@@ -76,58 +76,34 @@ describe.skipIf(!DB)("what a Fib's turn writes to the terminal log", () => {
     told.length = 0;
   });
 
-  it("writes nothing for a turn with nothing on the Fib, and keeps its state", async () => {
-    await arm();
-    const after = await newest();
-    await pass(96_000);
-    expect(await written(after)).toEqual([]);
-    // Turned: from the high it followed, now following the lows.
-    expect((await one(fibId)).state).toMatchObject({ a: { p: 100_000 }, b: { p: 96_000 }, following: true, retraced: { p: 96_180 } });
-    expect(told).toEqual([]);
-  });
-
-  it("writes the turn and the ending of an alert it ended", async () => {
-    await arm([{ from: 0.786, to: 0.786 }]);
-    const after = await newest();
-    await pass(96_000);
-    const turn = [
-      ["rule-fired", "retraced to 0.382 at 96180"],
-      ["rule-fired", "turned: from 100000, following the lows"],
-      ["rule-ended", "the fib turned"],
-    ];
-    expect(await written(after)).toEqual(turn);
-    // Nothing is left on it: the next turn is not written.
-    await pass(98_000);
-    expect((await one(fibId)).state.a.p).toBe(96_000);
-    expect(await written(after)).toEqual(turn);
-  });
-
-  it("writes the turn once when it ended an alert and a pegged order, and tells the owner of the order", async () => {
+  it("writes nothing for a retrace, and keeps the Fib, its deeper alert and its pegged order", async () => {
     await arm([{ from: 0.786, to: 0.786 }]);
     const { db } = await import("../server/storage");
     const { terminalRules } = await import("../shared/schema");
     const at = new Date().toISOString();
     const params = { account: "test", long: true, risk: 100, source: { fib: { fibId, coeff: 0.618 } }, stopOff: 1000 };
     const [peg] = await db.insert(terminalRules).values({ userId, kind: "pegged_order", coin: "BTC", params: JSON.stringify(params), state: "{}", status: "live", createdAt: at, armedAt: at } as any).returning();
+    const alert = (await rules.listRules(userId)).find((r) => r.kind === "fib_alert" && r.status === "live")!;
     const after = await newest();
-    await pass(96_000);
-    expect((await written(after)).map(([action]) => action)).toEqual(["rule-fired", "rule-fired", "rule-ended", "rule-ended"]);
-    expect(await one(peg.id)).toMatchObject({ status: "done", note: "the fib turned" });
-    expect(told).toEqual(["BTC: the fib turned, so the order pegged to it stopped following. It stays at its price."]);
+    for (let i = 0; i < 6; i++) await pass(i % 2 ? 98_000 : 96_000);
+    expect(await written(after)).toEqual([]);
+    expect((await one(fibId)).state).toMatchObject({ a: { p: 90_000 }, b: { p: 100_000 }, following: true });
+    expect((await one(peg.id)).status).toBe("live");
+    // 0.786 is at 92,140.
+    await pass(92_000);
+    expect((await one(alert.id)).status).toBe("done");
+    expect(told).toHaveLength(1);
   });
 
-  it("keeps a real trade change in the newest hundred rows, however often the Fib turns", async () => {
+  it("writes once that price went past the start, and holds the Fib there", async () => {
     await arm();
-    await store.logTerminal({ at: new Date().toISOString(), account: "test", action: "trade-changed", tradeId: null, request: "{}", response: null, ok: true });
-    let turns = 0;
-    let from = (await one(fibId)).state.a.p;
-    for (let i = 0; i < 60; i++) {
-      await pass(i % 2 ? 98_000 : 96_000);
-      const a = (await one(fibId)).state.a.p;
-      if (a !== from) turns++;
-      from = a;
-    }
-    expect(turns).toBe(60);
-    expect(((await store.listTerminalLog(100)) as any[]).map((r) => r.action)).toContain("trade-changed");
+    const after = await newest();
+    await pass(89_000);
+    await pass(101_000);
+    await pass(89_000);
+    expect(await written(after)).toEqual([["rule-fired", "price went past its start at 90000: held"]]);
+    const f = await one(fibId);
+    expect(f.state).toMatchObject({ a: { p: 90_000 }, b: { p: 100_000 }, following: false });
+    expect(f.line).toContain("broken");
   });
 });

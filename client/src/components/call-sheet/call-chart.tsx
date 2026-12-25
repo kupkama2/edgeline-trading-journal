@@ -94,6 +94,8 @@ export interface ChartPosition {
   stops?: { from: number; price: number }[];
   /** What the coach did along the way, at its time and price: "stop → entry", "TP1 50%". */
   tags?: { at: number; price: number; text: string; color: string }[];
+  /** Not filled yet: drawn past the last candle, dashed, as a position tool laid ahead of price. */
+  ahead?: boolean;
 }
 export interface ChartEdit {
   lines: EditLine[];

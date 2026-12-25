@@ -186,7 +186,8 @@ export const screenerStore = {
   async prune(before: string, runsBefore = before): Promise<void> {
     await sql`DELETE FROM screener_snapshots WHERE at < ${before}`;
     await sql`DELETE FROM screener_flag_log WHERE at < ${before}`;
-    await sql`DELETE FROM screener_runs WHERE at < ${runsBefore}`;
+    // The latest run stays however old it is: it is the one the page shows until the next update.
+    await sql`DELETE FROM screener_runs WHERE at < ${runsBefore} AND id < (SELECT max(id) FROM screener_runs)`;
   },
 };
 

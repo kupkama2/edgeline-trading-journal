@@ -19,8 +19,8 @@ import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
 import { registerProprRoutes } from "./propr";
 import { registerProprLiveRoutes } from "./propr-live";
-import express, { type Express, type Request, type Response } from "express";
-import { bearerOnly } from "./bearer";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { bearerMatches, bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
@@ -70,11 +70,16 @@ async function sendCoachPine(req: Request, res: Response): Promise<void> {
   }
 }
 
+/** Documents that hold code: written only with CALL_SHEET_CODE_TOKEN, or by the owner's own import. */
+export const CODE_META: readonly string[] = ["pinegen", "pinepost", "pinepatch", "tools", "addon"];
+
 /** Apply writes in order. An update merges top-level fields into what is there; a field given as null is removed. */
-export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString()): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
+export async function applyCallWrites(writes: CallWrite[], now = new Date().toISOString(), mayWriteCode = false): Promise<{ collection: string; id: string; op: string; version: number | null }[]> {
   const out: { collection: string; id: string; op: string; version: number | null }[] = [];
   // The record of real orders is the sender's alone (server/propr-live.ts): neither a task nor the page writes it.
   if (writes.some((w) => w.collection === "meta" && w.id === "proprLive")) throw Object.assign(new Error("meta/proprLive cannot be written"), { status: 403 });
+  const code = mayWriteCode ? undefined : writes.find((w) => w.collection === "meta" && CODE_META.includes(w.id));
+  if (code) throw Object.assign(new Error(`meta/${code.id} is written with CALL_SHEET_CODE_TOKEN`), { status: 403 });
   for (const w of writes) {
     if (w.op === "delete") {
       await callSheetStore.remove(w.collection, w.id);
@@ -157,14 +162,21 @@ function tellPage(prices: boolean): void {
 const fail = (res: Response, err: any) => res.status(Number(err?.status) || 500).json({ message: String(err?.message ?? "That could not be saved.").slice(0, 300) });
 
 export const tokenOnly = bearerOnly("CALL_SHEET_TOKEN");
+/** The push door takes either token; only the code token, when it is one of its own, may write the documents that hold code. */
+function pushToken(req: Request, res: Response, next: NextFunction): void {
+  const code = process.env.CALL_SHEET_CODE_TOKEN ?? "";
+  res.locals.mayWriteCode = code.length >= 24 && code !== process.env.CALL_SHEET_TOKEN && bearerMatches(req, code);
+  if (res.locals.mayWriteCode) return next();
+  tokenOnly(req, res, next);
+}
 
 /** The task's door, registered before the sign-in wall. The token is checked before a byte of the body is read. */
 export function registerCallSheetPush(app: Express): void {
-  app.post("/api/call-sheet/push", tokenOnly, express.json({ limit: "25mb" }), async (req: Request, res: Response) => {
+  app.post("/api/call-sheet/push", pushToken, express.json({ limit: "25mb" }), async (req: Request, res: Response) => {
     const parsed = callPushSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: `Send {"writes":[{op, collection, id, data}]}: ${parsed.error.issues[0]?.path.join(".")} ${parsed.error.issues[0]?.message}`.slice(0, 300) });
     try {
-      res.json({ written: await applyCallWrites(parsed.data.writes) });
+      res.json({ written: await applyCallWrites(parsed.data.writes, undefined, res.locals.mayWriteCode === true) });
     } catch (err) {
       fail(res, err);
     }
@@ -376,7 +388,7 @@ export function registerCallSheetRoutes(app: Express): void {
 
   /**
    * The Trade Ticket add-on's newest version, kept in the sheet's meta ("addon": {version, zip as base64}) by a push
-   * with the task's token. Its code holds the owner's own rules, so it lives here and not in the repository. The
+   * with the code token. Its code holds the owner's own rules, so it lives here and not in the repository. The
    * page compares it with the add-on that said hello and offers the download.
    */
   const addonDoc = async (): Promise<{ version: string; zip: string } | null> => {
@@ -483,7 +495,7 @@ export function registerCallSheetRoutes(app: Express): void {
     }
     if (!writes.length) return res.status(400).json({ message: "There is nothing in that file." });
     try {
-      await applyCallWrites(writes);
+      await applyCallWrites(writes, undefined, true);
       res.json({ imported: await callSheetStore.count() });
     } catch (err) {
       fail(res, err);

@@ -240,12 +240,8 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
 
   const onAsk = async () => {
     try {
-      const r = (await ask.mutateAsync()) as { refreshing?: boolean };
-      toast(
-        r?.refreshing
-          ? { title: "Refreshing the data first", description: "The last run is over an hour old. The read follows the new run, in a few minutes." }
-          : { title: "Reading the run", description: "The read appears here when it lands, in a minute or two." },
-      );
+      await ask.mutateAsync();
+      toast({ title: "Reading the run", description: "The read appears here when it lands, in a minute or two." });
     } catch (err: any) {
       toast({ title: "Not now", description: String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"|".*$/g, "").slice(0, 160), variant: "destructive" });
     }
@@ -285,8 +281,8 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
       </p>
 
       {!status?.enabled && !viewOnly && <p className="mt-2 text-xs text-muted-foreground">The AI read needs ANTHROPIC_API_KEY on the server. The anomalies below need nothing.</p>}
-      {status?.enabled && !latest && <p className="mt-2 text-xs text-muted-foreground">No read yet. It comes after the 08:00 and 13:30 runs, or ask for one.</p>}
-      <p className="mt-1 text-[12px] text-muted-foreground">An AI reads the scan and writes the market in a sentence, the coins worth a look and why, and what would prove each idea wrong. Written after the 08:00 and 13:30 scans, or when you press Read now.</p>
+      {status?.enabled && !latest && <p className="mt-2 text-xs text-muted-foreground">No read yet.</p>}
+      <p className="mt-1 text-[12px] text-muted-foreground">An AI reads the scan and writes the market in a sentence, the coins worth a look and why, and what would prove each idea wrong. Written when you press Read now.</p>
       {latest?.error && !read && !viewOnly && (
         <p className="mt-2 text-xs text-amber-500" data-testid="screener-ai-error">
           {/authentication_error|invalid x-api-key|\b401\b/i.test(latest.error)

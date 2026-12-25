@@ -99,7 +99,7 @@ export function registerScreenerRoutes(app: Express): void {
     res.json(await flagTrackRecord());
   });
 
-  /** Ask for a read of the latest run now: at most every half hour, and answered at once — the page hears "screener" when it lands. */
+  /** Ask for a read of the latest run now: at most every half hour, and answered at once — the page hears "screener" when it lands. It reads the run there is and starts none: its age goes with it. */
   app.post("/api/screener/ai", async (_req, res) => {
     const { analyzeRun, aiStatus, AI_COOLDOWN_MS } = await import("./screener-ai");
     const st = aiStatus();
@@ -107,14 +107,7 @@ export function registerScreenerRoutes(app: Express): void {
     if (st.running) return res.status(429).json({ message: "A read is already on." });
     if (st.nextAllowedAt && Date.now() < new Date(st.nextAllowedAt).getTime()) return res.status(429).json({ message: `Asked less than ${AI_COOLDOWN_MS / 60_000} minutes ago.`, retryAt: st.nextAllowedAt });
     const run = await latestScreenerRun();
-    // A read of old data reads old data: past an hour and a quarter, the run is refreshed first and the read follows it.
-    if (!run || Date.now() - new Date(run.at).getTime() > 75 * 60_000) {
-      const { runScreener, refreshAllowed } = await import("./screener");
-      const allowed = refreshAllowed(run?.at);
-      if (!allowed.ok) return res.status(429).json({ message: "The data is over an hour old, and a refresh was tried in the last five minutes. Try again shortly.", retryAt: allowed.retryAt });
-      void runScreener({ ai: true }).catch(() => {});
-      return res.json({ started: true, refreshing: true });
-    }
+    if (!run) return res.status(409).json({ message: "No run yet; update the screener first." });
     void analyzeRun(run);
     res.json({ started: true });
   });
@@ -125,20 +118,22 @@ export function registerScreenerRoutes(app: Express): void {
     res.json(screenerStatus(run?.at));
   });
 
-  /** A refresh now: starts the run and answers at once; the page hears "screener" when it lands. */
-  app.post("/api/screener/run", async (_req, res) => {
+  /** An update now, the only thing that starts a run: crypto, or every market when asked. Answers at once; the page hears "screener" when it lands. */
+  app.post("/api/screener/run", async (req, res) => {
+    const body = z.object({ markets: z.enum(["crypto", "all"]).default("crypto") }).safeParse(req.body ?? {});
+    if (!body.success) return res.status(400).json({ message: "Which markets: crypto or all?" });
     const run = await latestScreenerRun();
     const allowed = refreshAllowed(run?.at);
     if (!allowed.ok) {
-      return res.status(429).json({ message: allowed.retryAt ? "Refreshed less than five minutes ago." : "A run is on.", retryAt: allowed.retryAt, status: screenerStatus(run?.at) });
+      return res.status(429).json({ message: allowed.retryAt ? "Updated less than five minutes ago." : "A run is on.", retryAt: allowed.retryAt, status: screenerStatus(run?.at) });
     }
-    runScreener({ force: true }).catch(() => {});
+    runScreener({ force: true, markets: body.data.markets }).catch(() => {});
     res.json({ started: true, status: screenerStatus(run?.at) });
   });
 
   app.get("/api/screener/settings", async (req, res) => res.json(await settingsFor(req)));
   app.put("/api/screener/settings", async (req, res) => {
-    const body = z.object({ minVolume: z.number().optional(), rvolMin: z.number().optional(), stopLookback: z.number().optional(), riskDollars: z.number().optional(), oiJumpMin: z.number().optional(), builderBooks: z.boolean().optional(), minVolumeBooks: z.number().optional(), liqMap: z.boolean().optional() }).strict().safeParse(req.body);
+    const body = z.object({ minVolume: z.number().optional(), rvolMin: z.number().optional(), stopLookback: z.number().optional(), riskDollars: z.number().optional(), oiJumpMin: z.number().optional(), minVolumeBooks: z.number().optional(), liqMap: z.boolean().optional() }).strict().safeParse(req.body);
     if (!body.success) return res.status(400).json({ message: "Invalid settings", issues: body.error.issues });
     res.json(await saveScreenerSettings(body.data));
   });
@@ -206,19 +201,21 @@ export function registerScreenerRoutes(app: Express): void {
         pinned,
         canPin: !pinned,
         reason: pinned
-          ? `Pinned: it can go on the chart now, and every run reads it from the next one on, whatever its volume.`
+          ? `Pinned: it can go on the chart now, and every ${listed.coin.includes(":") ? "All markets update" : "update"} reads it from the next one on, whatever its volume.`
           : under
-            ? `Listed on Hyperliquid, but its 24h volume at the last run was ${fmtUsd(listed.volume)}, under the ${fmtUsd(line)} line. Add it to the chart to compare it anyway; it is read in every run from then on.`
-            : `Listed on Hyperliquid with ${fmtUsd(listed.volume)} of 24h volume, but not in the last run — it was listed after the run started, or was delisted. Add it to the chart, or refresh.`,
+            ? `Listed on Hyperliquid, but its 24h volume at the last run was ${fmtUsd(listed.volume)}, under the ${fmtUsd(line)} line. Add it to the chart to compare it anyway; it is read in every ${listed.coin.includes(":") ? "All markets update" : "update"} from then on.`
+            : `Listed on Hyperliquid with ${fmtUsd(listed.volume)} of 24h volume, but not in the last run — it was listed after the run started, or was delisted. Add it to the chart, or update.`,
       });
     }
     return res.json({
       asked,
       coin: null,
       where: "not-listed",
-      reason: snap
-        ? `Not on Hyperliquid's perp list at the last run (${new Date(snap.at).toISOString().slice(0, 16).replace("T", " ")}Z). Tokens often trade under another name — Lighter is LIT.`
-        : "No run yet; refresh first.",
+      reason: asked.includes(":")
+        ? "Stocks and the other markets are read when All markets is updated. Scan one market reads it now."
+        : snap
+        ? `Not on Hyperliquid's perp list at the last look (${new Date(snap.at).toISOString().slice(0, 16).replace("T", " ")}Z). Tokens often trade under another name — Lighter is LIT.`
+        : "No run yet; update first.",
     });
   });
 

@@ -39,6 +39,12 @@ export interface OwnStop {
 export interface OwnLevels {
   stop?: number;
   target?: number;
+  /** The entry as the reader corrected it. */
+  entry?: number;
+  /** The reader's own word on the trade. */
+  comment?: string;
+  /** When the reader went over how the call was read and stood by it. */
+  checked?: string;
   /** The first stop of the trade: the coach's if they gave one, otherwise the first one the reader set. R is measured from it. */
   stopInitial?: number;
   /** Every stop the trade has had, oldest first. */
@@ -93,7 +99,9 @@ export function withOwn(t0: CoachTrade): CoachTrade {
   const own = ownOf(t0);
   // A limit the reader filled by hand runs from then, whatever the coach's copy still says.
   const filled = own.filledAt && t0.status === "planned" ? { ...t0, status: "open", openedAt: own.filledAt, filledBy: "you" } : t0;
-  const t = stillRunning(filled) ? { ...filled, status: "open", keptOpen: filled.status, r: undefined, closedAt: undefined, exit: undefined } : filled;
+  const t1 = stillRunning(filled) ? { ...filled, status: "open", keptOpen: filled.status, r: undefined, closedAt: undefined, exit: undefined } : filled;
+  // The entry the reader corrected, the coach's kept beside it.
+  const t = isNum(own.entry) ? { ...t1, coachEntry: "coachEntry" in t1 ? t1.coachEntry : isNum(t1.entry) ? t1.entry : null, entry: own.entry } : t1;
   if (!isNum(own.stop) && !isNum(own.target)) return t;
   const coachStop = isNum(t.stop) ? t.stop : null;
   const coachTarget = isNum(t.target) ? t.target : null;
@@ -132,6 +140,17 @@ export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: n
   return { own };
 }
 export { coachStopOf };
+/** What to save from the reader's review of a trade: a corrected entry (null takes it back), a comment, the checked mark. */
+export function reviewPatchOf(t: CoachTrade, r: { entry: number | null; comment: string; checked: boolean }, now: string): { own: OwnLevels } {
+  const own = { ...ownOf(t) };
+  if (r.entry != null && r.entry > 0) own.entry = r.entry;
+  else delete own.entry;
+  if (r.comment.trim()) own.comment = r.comment.trim().slice(0, 2000);
+  else delete own.comment;
+  if (!r.checked) delete own.checked;
+  else own.checked ??= now;
+  return { own };
+}
 
 /* --------------------------- the coach's management ----------------------- */
 

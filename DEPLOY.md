@@ -192,35 +192,30 @@ and restarts itself. `journalctl -u edgeline-relay -f` watches it.
 
 ## The screener's schedule
 
-The relative-strength screener (the Screener tab) reads Hyperliquid at five
-past every hour, once the hour's bar is complete, and the AI read comes with
-the runs after 08:00 and 13:30 Europe/Prague. The server keeps that clock
-itself, and runs a missed hour as soon as it is up again — so on a free
-Render service, which sleeps after about 15 minutes without a visit, the
-data is only as fresh as the last visit. The page shows the last stored run
-at once, says when it is over an hour old, and refreshes on its own when the
-new one lands.
+The relative-strength screener (the Screener tab) has none. It reads the venue
+only when Update is pressed on its page: crypto, or stocks, indices,
+commodities, FX and pre-IPO as well with "All markets" picked for that one
+update. The page shows the last run, with its time and age, until then. The AI
+read is written when "Read now" is pressed, on the run there is.
 
-To have the runs happen every hour while nobody is on the site, keep the
-service awake and let it run on its own clock:
+One request an hour goes on: a snapshot of every perp's open interest, funding
+and price. Hyperliquid keeps no history of those, and the screener and the
+Terminal read theirs from it.
+
+A free Render service sleeps after about 15 minutes without a visit. To keep it
+awake, for the coaches' posts and the rest of the clock:
 
 1. Set `SCREENER_CRON_TOKEN` in the Render dashboard to a long random string.
 2. Call `POST https://<your-render-host>/api/screener/cron` with the header
-   `Authorization: Bearer <token>` every 10 minutes. A free pinger such as
-   cron-job.org works (or a Render Cron Job:
-   `curl -X POST -H "Authorization: Bearer $TOKEN" <url>`). Each call wakes
-   the service and runs whatever is due — the hourly run, the AI read at its
-   slots — and answers at once; a call with nothing due does nothing.
-   Every 10 minutes keeps a free service from sleeping; one always-on
-   service fits inside Render's 750 free hours a month.
+   `Authorization: Bearer <token>` every 10 minutes, from a free pinger such as
+   cron-job.org or a Render Cron Job. It starts no screener run.
 
 Nothing is placed anywhere by the screener; it only reads. The first run
 reads two series per coin (near 60 of Hyperliquid's weight units each);
 every run after that reads only the hours since the last stored bar (about
 21 per coin) and derives the days from them, so a hundred coins take about
 two and a half minutes at the 900-per-minute cap the run keeps under the
-venue's 1200. Manual refresh on the page is limited to once every five
-minutes; a failed run counts, which is the back-off.
+venue's 1200. Update is limited to once every five minutes; a failed run counts, which is the back-off.
 
 ## Binance flow, the liquidation map and the AI read (Screener)
 
@@ -241,12 +236,10 @@ minutes; a failed run counts, which is the back-off.
 - **The liquidation map** reads Hyperliquid's public leaderboard and the
   positions of its 300 largest accounts each run (set `LIQ_ACCOUNTS` to
   change it). The same positions give each coin's net among those accounts.
-- **Stocks, indices and commodities** on Hyperliquid's builder books are
-  read too, over the same volume line; a switch in the Screener's settings
-  turns them off.
-- **The AI read** comes with the runs after 08:00 and 13:30 Prague,
-  or on "Read now" at most every 30 minutes (data over an hour old is refreshed first), when `ANTHROPIC_API_KEY` is
-  set. `SCREENER_AI_MODEL` picks the model.
+- **Stocks, indices and commodities** on Hyperliquid's builder books are read
+  only when an update is asked for "All markets", over their own volume line.
+- **The AI read** comes on "Read now", at most every 30 minutes, when
+  `ANTHROPIC_API_KEY` is set. `SCREENER_AI_MODEL` picks the model.
 
 ## The demo
 
@@ -380,6 +373,12 @@ service itself.
   more). Until it is set the two task addresses below answer 404 and
   nothing can write. Set it in Render, never in the repository, and give
   the same value to the task as a secret, not in its prompt.
+- `CALL_SHEET_CODE_TOKEN`: a second one, different from the first, for the
+  documents that hold code (`meta/pinegen`, `pinepost`, `pinepatch`,
+  `tools`, `addon`). Only a push with it may write them, and it opens nothing
+  but the push: a job that also reads needs both. Keep it out of the hourly
+  task and the browser script; until it is set those documents stay as
+  they are.
 - `CALL_SHEET_PRICES=off` stops the price job; `CALL_SHEET_PRICES_MIN`
   changes how often it runs (default 10 minutes).
 
@@ -524,11 +523,10 @@ What keeps the figure down, and what to watch if it climbs:
   replace. Every series is read once per boot, so a service that sleeps
   and wakes often reads them often.
 - The AI read's track record is recomputed hourly, not every five minutes.
-- Screener runs are kept seven days, snapshots sixty.
+- Screener runs are kept seven days (the latest always), snapshots sixty.
 
 Neon's console shows the running total under the project's usage. A
-service that is awake all day (the cron pinger) runs the hourly screener
-on time but also keeps every timer reading.
+service that is awake all day (the cron pinger) keeps every timer reading.
 
 ## Propr
 
@@ -539,9 +537,13 @@ server, three buttons there do it for real:
 - **Test** buys the smallest BTC order on the account, checks that its stop
   and target are attached, moves the stop, and closes it. Costs about $0.15.
 - **Start** (once the test passed on that account) sends the coaches' calls of
-  the last seven days that are still on, and new ones: a waiting call when price
-  is within 2% of its entry, one the coach is in only near his entry and if he
-  has not moved his stop or taken profit since.
+  the last seven days that are still on, and new ones: a waiting call rests as an
+  order once price is within 10% of its entry (and once its own condition price,
+  if it has one, was reached); one the coach is in is taken at the price now,
+  only near his entry and if he has not moved his stop or taken profit since.
+  The cap on risk counts what is filled: orders still resting are pulled when
+  fills take it there, and everything resting and filled together may never
+  lose more than the day allows.
 - **Test other markets** does the same with about $50 of gold. Once passed,
   calls on stocks, metals, oil, forex and indices are sent too, at an eighth
   of a crypto trade's risk (0.05% of the account), and so are the levels of the
@@ -557,7 +559,7 @@ do not run it on those). Every limit is a share of the account's own size. What 
 
 | Variable | Default | |
 |---|---|---|
-| `PROPR_API_KEY` | none | Only if the key is not saved on the pilot page, where it is kept encrypted. The key needs Orders and Account details read and write; Positions, Trades and Challenges read. |
+| `PROPR_API_KEY` | none | Only if the key is not saved on the Propr page, where it is kept encrypted. The key needs Orders and Account details read and write; Positions, Trades and Challenges read. |
 | `PROPR_SIZE` | 5000 | The size the paper decisions use without a key. A real account's size is read from Propr; this stands in only if Propr does not say. |
 | `PROPR_LIVE` | on | `off` stops everything that sends, open positions included: their stops stay at Propr, nobody follows them. |
 | `PROPR_OTHER` | on | `off` takes nothing new beside crypto. |

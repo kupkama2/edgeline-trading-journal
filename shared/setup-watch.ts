@@ -9,7 +9,7 @@
  *
  * Pure: the server (server/setup-watch.ts) reads bars and the mid and asks these functions what happened. The leg
  * is a Terminal Fib (shared/terminal-rules.ts): its moving end follows each new high (low) with `stepFib`, and its
- * turn at the ratio is the touch. Stop and target are placed as a pegged order's are (`pegPrices`), and the
+ * retrace to the ratio is the touch. Stop and target are placed as a pegged order's are (`pegPrices`), and the
  * outcome is read with the journal's own `firstTouch` and `rewardToRisk`.
  */
 import { firstTouch, type Candle } from "./binance";
@@ -155,7 +155,7 @@ function resolve(p: WatchParams, s: WatchState, bars: Bar[], mid: number | null,
 /**
  * One pass of a watch over the bars since the last (one-minute bars in time order; the mid may close the list as a
  * bar at `now`). Waiting, a fib leg follows its extreme; the touch is price reaching the level (on a fib, the leg's
- * turn at the ratio, so the level is where it stood on the leg as it was then). Once touched, the leg is frozen and
+ * retrace to the ratio, so the level is where it stood on the leg as it was then). Once touched, the leg is frozen and
  * the bars after the touch say which came first, stop or target. Untouched by `expires`, it is over.
  */
 export function stepWatch(p: WatchParams, s: WatchState, bars: Bar[], mid: number | null, now: number, barMs = 60_000): { state: WatchState; events: WatchEvent[]; status: WatchStatus } {
@@ -171,9 +171,8 @@ export function stepWatch(p: WatchParams, s: WatchState, bars: Bar[], mid: numbe
     const out = stepFib(s.leg, { follow: true, until: p.ratio }, [], bars, now, barMs);
     const ret = out.events.find((e): e is Extract<typeof e, { kind: "retraced" }> => e.kind === "retraced");
     if (ret) {
-      // The leg as it stood at the touch: its start, and the extreme it had followed to (the turn's new start).
-      const turned = out.events.find((e): e is Extract<typeof e, { kind: "turned" }> => e.kind === "turned");
-      const leg: FibState = { ...s.leg, b: turned ? turned.a : out.state.a, following: false, through: ret.at, retraced: { t: ret.at, p: ret.price } };
+      // The leg as it stood at the touch: its start, and the extreme it had followed to.
+      const leg: FibState = { ...s.leg, b: ret.b, following: false, through: ret.at, retraced: { t: ret.at, p: ret.price } };
       const at = watchPrices(p, leg);
       state = { ...s, leg, entry: at?.entry ?? ret.price, stop: at?.stop ?? s.stop, target: at?.target ?? null };
       touchAt = ret.at;
