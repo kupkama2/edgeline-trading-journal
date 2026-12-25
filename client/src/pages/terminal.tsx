@@ -15,6 +15,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
  * one line saying so, and the API behind it answers 404.
  */
 import { useChartHabits } from "@/lib/chart-habits";
+import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
@@ -35,7 +36,6 @@ import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen
 import { FloatingBar } from "@/components/floating-bar";
 import { CoachPicker } from "@/components/coach-picker";
 import { CHART_STATE_EVENT, remountsTerminal } from "@/lib/chart-sync";
-import { useTakenIn } from "@/lib/kept";
 import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { useMediaQuery } from "@/hooks/use-media-query";
