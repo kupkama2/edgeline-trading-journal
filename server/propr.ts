@@ -3,8 +3,8 @@
  * the answer is kept, with the orders it would be, in the Call Sheet's `meta/propr`. There is no code here that
  * sends an order.
  *
- * `PROPR_TEST=off` stops it. `PROPR_SIZE` is the account's size in dollars (5000 unless set). With `PROPR_API_KEY`
- * set, the page also says whether Propr answers to it; that is one read of the account list, nothing else.
+ * `PROPR_TEST=off` stops it. `PROPR_SIZE` is the account's size in dollars (5000 unless set). With a key
+ * saved, the page also says whether Propr answers to it; that is one read of the account list, nothing else.
  */
 import { createHash } from "node:crypto";
 import type { Express, Request, Response } from "express";
@@ -17,6 +17,7 @@ import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { metered } from "./meter";
 import { readPilot } from "./pilot";
+import { proprKey } from "./propr-api";
 
 const SIZE = () => Number(process.env.PROPR_SIZE) || 5000;
 const BASE = () => (process.env.PROPR_BASE || "https://api.propr.xyz/v1").replace(/\/+$/, "");
@@ -105,7 +106,7 @@ export function ordersOf(d: ProprDecision, accountId = "test") {
 let link: { at: number; ok: boolean; text: string } | null = null;
 /** Whether Propr answers to the key, asked at most every ten minutes. Null without a key. */
 async function proprLink(now = Date.now()): Promise<{ ok: boolean; text: string } | null> {
-  const key = process.env.PROPR_API_KEY;
+  const key = await proprKey();
   if (!key) return null;
   if (link && now - link.at < 600_000) return link;
   try {

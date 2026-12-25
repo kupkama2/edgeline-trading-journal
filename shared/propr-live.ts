@@ -22,6 +22,8 @@ export interface PxOrder {
   orderId: string;
   intentId: string;
   positionId: string | null;
+  /** "xyz:GOLD" for a market beside crypto. */
+  asset?: string;
   type: string;
   side: string;
   positionSide: string;
@@ -33,6 +35,7 @@ export interface PxOrder {
 }
 export interface PxPosition {
   positionId: string;
+  asset?: string;
   base: string;
   positionSide: string;
   quantity: string;
@@ -66,6 +69,8 @@ export interface LiveTrade {
   instrument: string;
   ticket: ProprTicket;
   leverage: number;
+  /** What the coach's prices are above this market's: he quotes the future. */
+  gap?: number;
   /** When it was sent (ms). */
   at: number;
   /** When the coach posted it (ms). */
@@ -98,6 +103,8 @@ export interface LiveTest {
   at: string;
   state: "running" | "passed" | "failed";
   steps: { what: string; ok: boolean; note?: string }[];
+  /** What each fill cost, as a share of its size. */
+  fee?: number;
 }
 export interface ProprLive {
   on: boolean;
@@ -106,6 +113,10 @@ export interface ProprLive {
   /** Seconds: when it was switched on. Calls posted before are not taken. */
   from: number;
   test?: LiveTest;
+  /** The same on a market beside crypto. Passed, those are traded too. */
+  testOther?: LiveTest;
+  /** Coaches' levels being worked: when each was first seen (seconds), and the gap then. */
+  levels?: Record<string, { at: number; gap: number }>;
   /** Why it switched itself off. */
   halted?: string;
   trades: LiveTrade[];

@@ -193,6 +193,12 @@ ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS track BOOLEAN NOT NULL DEF
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS relay_token TEXT;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS tracked_through TEXT;
 ALTER TABLE account_settings ADD COLUMN IF NOT EXISTS hl_agent_key TEXT;
+-- Keys that belong to the server, not to one account: sealed (server/secrets.ts), and in no list a task can read.
+CREATE TABLE IF NOT EXISTS server_secrets (
+  name TEXT PRIMARY KEY,
+  sealed TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS price_alerts (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL,
