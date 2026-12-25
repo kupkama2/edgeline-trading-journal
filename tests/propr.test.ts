@@ -27,10 +27,16 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
     expect(judge(trade({ stop: null })).why).toBe("no usable entry and stop");
   });
+  it("does not rest a limit where a planned breakout would fill early", () => {
+    expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");
+    expect(judge(trade({ side: "short", stop: 105, target: 85 }), { ...market, mid: 102 }).why).toBe("waits for a breakout");
+    // The coach is already in: a slightly better price is only a better fill.
+    expect(judge(trade({ status: "open" }), { ...market, mid: 98 }).ticket).not.toBeNull();
+  });
   it("never holds both sides of a coin, nor the same side twice", () => {
     const book = { ...empty(), sides: new Map([["ABC", "short" as const]]) };
     expect(judge(trade(), market, book).why).toBe("opposes the short on ABC");
-    expect(judge(trade({ side: "short", stop: 105, target: 85 }), market, book).why).toBe("already short ABC");
+    expect(judge(trade({ side: "short", entry: 102, stop: 107, target: 87 }), market, book).why).toBe("already short ABC");
   });
   it("stops at the open-risk, margin and day limits", () => {
     expect(judge(trade(), market, { ...empty(), openRisk: 62.5 }).ticket).not.toBeNull();
@@ -82,7 +88,7 @@ describe("propr: the orders", () => {
     expect(orders.every((o) => o.quantity === "2.5" && o.positionSide === "long" && o.asset === "ABC")).toBe(true);
   });
   it("leaves the target out when there is none, and turns the sides for a short", () => {
-    const { orders } = proprOrders("acc", judge(trade({ side: "short", stop: 105, target: null })).ticket!, ids);
+    const { orders } = proprOrders("acc", judge(trade({ side: "short", entry: 102, stop: 107, target: null })).ticket!, ids);
     expect(orders.map((o) => o.side)).toEqual(["sell", "buy"]);
   });
   it("makes a valid ULID, the same for the same input", () => {
@@ -125,7 +131,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr: the clock", () => {
     const later = NOW + 30 * 60_000;
     const at = new Date(later - 60_000).toISOString();
     await put(trade({ id: "one", postedAt: at }));
-    await put(trade({ id: "other-side", side: "short", stop: 105, target: 85, postedAt: new Date(later - 30_000).toISOString() }));
+    await put(trade({ id: "other-side", side: "short", entry: 102, stop: 107, target: 87, postedAt: new Date(later - 30_000).toISOString() }));
     await put(trade({ id: "unlisted", instrument: "QQZ", postedAt: at }));
     await put(trade({ id: "wallet", wallet: true, postedAt: at }));
     const got = Object.fromEntries((await runPropr(later)).map((d) => [d.id, d.why]));

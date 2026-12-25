@@ -131,6 +131,8 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
   if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
   if (!waiting && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price has left the entry");
+  // A limit on the far side of price fills at once, before the breakout the coach is waiting for.
+  if (waiting && dir * (m.mid - plan.entry) < 0) return no("waits for a breakout");
 
   const other = book.sides.get(m.coin);
   if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
