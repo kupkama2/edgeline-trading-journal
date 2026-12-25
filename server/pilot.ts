@@ -78,7 +78,7 @@ export async function readPilot(): Promise<PilotDoc | null> {
  * The levels the pilot trades on its own: from the coaches and markets named in `meta/pilotPrefs`
  * ({ levelSources: [...], instruments: [...] }), posted since `from`. Who that is stays in the data.
  */
-async function pilotLevels(from: number): Promise<PilotLevel[]> {
+export async function pilotLevels(from: number): Promise<PilotLevel[]> {
   const prefs = parse<{ levelSources?: string[]; instruments?: string[] }>((await callSheetStore.get("meta", "pilotPrefs"))?.body ?? null);
   const sources = new Set(prefs?.levelSources ?? []);
   if (!sources.size) return [];

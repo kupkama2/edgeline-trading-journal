@@ -22,8 +22,8 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
     expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price is past the target");
-    expect(judge(trade(), null).why).toBe("not a crypto market");
-    expect(judge(trade({ instrument: "XAU" })).why).toBe("not a crypto market");
+    expect(judge(trade(), null).why).toBe("not a market it trades");
+    expect(judge(trade({ instrument: "XAU" })).why).toBe("not a market it trades");
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
     expect(judge(trade({ stop: null })).why).toBe("no usable entry and stop");
   });
@@ -135,7 +135,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr: the clock", () => {
     await put(trade({ id: "unlisted", instrument: "QQZ", postedAt: at }));
     await put(trade({ id: "wallet", wallet: true, postedAt: at }));
     const got = Object.fromEntries((await runPropr(later)).map((d) => [d.id, d.why]));
-    expect(got).toEqual({ one: null, "other-side": "opposes the long on ABC", unlisted: "not a crypto market" });
+    expect(got).toEqual({ one: null, "other-side": "opposes the long on ABC", unlisted: "not a market it trades" });
     expect(await runPropr(later + 60_000)).toEqual([]);
 
     const doc = (await readPropr())!;

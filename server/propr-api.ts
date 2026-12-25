@@ -74,6 +74,9 @@ const startOf = (x: Attempt): number | null => {
   return n > 0 ? n : null;
 };
 
+/** Rows under the market's whole name: Propr may give "xyz:GOLD" as the asset and the short name as the base. */
+const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => rows.map((x) => (x.asset?.includes(":") ? { ...x, base: x.asset } : x));
+
 const at = (account: string) => `/accounts/${encodeURIComponent(account)}`;
 export const propr = {
   /** The accounts of the running challenges, each with the balance it started on (null when Propr does not say). */
@@ -90,8 +93,13 @@ export const propr = {
     const r = await call<Attempt & { data?: Attempt }>("GET", `/challenge-attempts/${encodeURIComponent(a.attemptId)}`);
     return startOf(r.data ?? r);
   },
-  orders: (account: string, coin?: string) => all<PxOrder>(`${at(account)}/orders`, coin ? { base: coin } : {}, (o) => o.orderId),
-  positions: async (account: string) => (await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),
+  /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. */
+  async orders(account: string, coin?: string): Promise<PxOrder[]> {
+    const plain = coin && !coin.includes(":");
+    const rows = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId));
+    return coin && !plain ? rows.filter((o) => o.base === coin) : rows;
+  },
+  positions: async (account: string) => named(await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),
   fills: (account: string) => all<PxFill>(`${at(account)}/trades`, {}, (t) => t.tradeId),
   /** The leverage set on a coin, or null when Propr does not list it. */
   async leverage(account: string, coin: string): Promise<number | null> {

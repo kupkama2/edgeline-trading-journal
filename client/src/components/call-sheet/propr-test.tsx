@@ -16,7 +16,8 @@ interface ProprData {
   size: number;
   decisions: ProprDecision[];
 }
-type LiveData = { enabled: false } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; day: number | null; total: number | null; trades: LiveTrade[]; decisions: ProprDecision[] };
+type LiveData = { enabled: false } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; trades: LiveTrade[]; decisions: ProprDecision[] };
+type Press = "test" | "testOther" | "start" | "stop";
 const SHOWN = 20;
 const LIVE = ["/api/call-sheet/propr/live"];
 
@@ -39,9 +40,9 @@ const title = "text-[11px] font-semibold uppercase tracking-wider text-muted-for
 
 function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
   const qc = useQueryClient();
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Press | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const press = async (what: "test" | "start" | "stop") => {
+  const press = async (what: Press) => {
     setBusy(what);
     setErr(null);
     try {
@@ -54,13 +55,14 @@ function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
     setBusy(null);
   };
   const running = d.trades.some((t) => t.state !== "done");
-  const button = (what: "test" | "start" | "stop", name: string, main: boolean) => (
+  const button = (what: Press, name: string, main: boolean) => (
     <button type="button" disabled={!!busy} onClick={() => press(what)} className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${main ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-secondary"}`} data-testid={`propr-${what}`}>
       {busy === what ? `${name}…` : name}
     </button>
   );
   const ready = d.test?.state === "passed";
-  const failed = d.test?.state === "failed" ? d.test.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what}: ${s.note}` : s.what)).join(", ") : null;
+  const bad = [d.test, d.testOther].find((t) => t?.state === "failed");
+  const failed = bad ? bad.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what}: ${s.note}` : s.what)).join(", ") : null;
   return (
     <section className="space-y-1" data-testid="propr-live">
       <div className="flex flex-wrap items-center gap-2">
@@ -68,6 +70,7 @@ function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
         {d.on && d.day != null && <span className="text-xs tabular-nums">Today <b className={tone(d.day)}>{fmtMoney(d.day)}</b></span>}
         {d.total != null && <span className="text-xs tabular-nums">All <b className={tone(d.total)}>{fmtMoney(d.total)}</b></span>}
         <span className="ml-auto flex gap-2">
+          {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
           {d.on ? button("stop", "Stop", false) : (
             <>
               {!running && button("test", "Test", !ready)}
