@@ -2,7 +2,7 @@
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
  * chart without the order form, for reading a Call Sheet post where it was clicked.
  */
-import { Suspense, lazy, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { Activity, History, Maximize2 } from "lucide-react";
 import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
@@ -100,6 +100,14 @@ const BIAS_TONE: Record<string, string> = { bullish: "text-bull", bearish: "text
  */
 export function LevelCard({ coach, picked, onClose, className = "", style }: { coach: CoachLevels; picked: ContextLevel; onClose: () => void; className?: string; style?: CSSProperties }) {
   const about = picked.about;
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    // Over a small chart the card lies on its tools: Escape closes it, as it does any menu.
+    const key = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && close.current();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   if (!about) return null;
   const who = coach.said.find((c) => c.src === picked.src) ?? coach.all.find((c) => c.id === picked.src);
   const how = about.inferred ? "inferred" : about.fromChart ? "from his chart" : null;

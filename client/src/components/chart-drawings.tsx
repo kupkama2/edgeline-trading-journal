@@ -24,9 +24,9 @@ import { ChevronRight, Copy, DollarSign, Ellipsis, Lock, LockOpen, Trash2 } from
 import { scopedKey } from "@/lib/scoped-storage";
 import { DRAWINGS_EVENT } from "@/lib/chat-drawings";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
-import { setToolHost, useFavourites } from "@/lib/favorites";
+import { addToolHost, useFavourites } from "@/lib/favorites";
 import { defaultStyleOf, deleteTemplate, saveTemplate, setDefaultStyle, useDefaultStyles, useTemplates, type Template } from "@/lib/drawing-templates";
-import { EMOJI, groupOf, ICONS_GROUP, moveTool, noteTool, setToolBar, stretchOf, toolOf, topOf, useLastTools, useToolBar } from "@/lib/draw-tools";
+import { EMOJI, groupOf, ICONS_GROUP, moveTool, noteTool, setDrawMode, setToolBar, stretchOf, toolOf, topOf, useDrawMode, useLastTools, useToolBar } from "@/lib/draw-tools";
 import { chartMode, setChartMode, useChartMode, useZoomed, zoomOut } from "@/lib/chart-mode";
 import { ICONS } from "@/components/chart/tool-icons";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -118,6 +118,20 @@ const fastFormat = {
     return String(Math.round(value));
   },
 };
+
+/**
+ * The labels the library words worse than they need to be; undefined leaves its own. A drawn trade says how far the
+ * target and the stop are and what it pays for its risk: the library adds an amount and a quantity worked out from an
+ * account of 1000 it made up (on BTC the quantity read 0). A measured move loses its count of ticks (369047 on BTC),
+ * and a regression's fit its sixteen decimals.
+ */
+export function plainLabel(l: { id: string; text?: string; distance?: number; percent?: number; ratio?: number; digits?: number; r?: number }): string | undefined {
+  if (l.id === "position-middle") return l.ratio == null ? undefined : `${Number(l.ratio.toFixed(2))}R`;
+  if (l.id === "position-target" || l.id === "position-stop") return l.distance == null || l.percent == null ? undefined : `${fastNumber(l.distance, l.digits ?? 2, true)} (${l.percent.toFixed(2)}%)`;
+  if (l.id === "price-range") return l.text?.replace(/%\),? [\u2212\d,.-]+$/, "%)");
+  if (l.id === "pearson") return l.r?.toFixed(2);
+  return undefined;
+}
 
 function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDefaults }: DrawingLib) {
   if (defaultsSet) return;
@@ -225,6 +239,13 @@ export const drawingExtras = (dm: DrawingManager | null): Extras | null => (dm ?
 const magnets = new WeakMap<object, boolean>();
 export const magnetOn = (dm: DrawingManager | null): boolean => (dm ? magnets.get(dm) ?? true : false);
 
+/** Shift is the drawings' own now: a tool is in hand, or the pointer is on a picked drawing. */
+export const drawingBusy = (dm: DrawingManager | null): boolean => {
+  if (!dm) return false;
+  const on = dm.hoveredId();
+  return dm.tool() != null || (on != null && dm.selection().includes(on));
+};
+
 /** A fib's level price: 1 where it was drawn from, 0 where it was drawn to, as on TradingView. */
 const fibPrice = (d: { points: { price: number }[] }, coeff: number) => d.points[1].price + (d.points[0].price - d.points[1].price) * coeff;
 /** A colour's alpha times k ("rgba(…,a)" or "#rrggbb"). */
@@ -311,8 +332,15 @@ export function useChartDrawings(
       const m = new lib.DrawingManager(chart.chart, chart.series, {
         magnet: "weak",
         keyboard: false,
+        // Press, drag, release draws a line in one go, as on TradingView; two clicks still do. A point let go past the edge lands on it.
+        dragToPlace: true,
+        clampToPane: true,
+        // A fingertip is wider than a mouse's point.
+        touchHitTolerance: 16,
         // A shading step of a fib is a level to the library, but not one to name: its line is too thin to see.
-        formatLabel: ((l: { id: string; coeff?: number; drawingId?: string; kind?: string }) => {
+        formatLabel: ((l: { id: string; text: string; coeff?: number; drawingId?: string; kind?: string; r?: number; distance?: number; percent?: number; ratio?: number; digits?: number }) => {
+          const said = plainLabel(l);
+          if (said != null) return said;
           if (l.id !== "fib-level" || l.kind !== "fib-retracement" || l.coeff == null || FIB_MAIN.includes(l.coeff)) return undefined;
           const d = m.get(l.drawingId ?? "");
           const lv = (d ? baseOf(d).levels : null)?.find((x: Lvl) => Math.abs(x.coeff - l.coeff!) < 1e-6 && isLine(x));
@@ -330,14 +358,22 @@ export function useChartDrawings(
       const canon = new Map<string, any>();
       let quiet = false;
       const baseOf = (d: any) => canon.get(d.id) ?? d.style;
+      const market = drawingsMarket(symbol);
+      let telling: ReturnType<typeof setTimeout> | null = null;
       const save = () => {
         try {
-          if (!m.drawings().length) return localStorage.removeItem(storeKey(symbol));
-          const list = JSON.parse(m.exportJSON()).map((d: any) => (canon.has(d.id) ? { ...d, style: canon.get(d.id) } : d));
-          localStorage.setItem(storeKey(symbol), JSON.stringify(list));
+          if (!m.drawings().length) localStorage.removeItem(storeKey(symbol));
+          else localStorage.setItem(storeKey(symbol), snap());
         } catch {
           /* Storage full or blocked: the drawings stay on screen for this visit. */
         }
+        // Another chart of the same market on the page takes them in, once a drag rests.
+        if (telling) clearTimeout(telling);
+        telling = setTimeout(tell, 60);
+      };
+      const tell = () => {
+        telling = null;
+        window.dispatchEvent(new CustomEvent(DRAWINGS_EVENT, { detail: { market } }));
       };
       /* While a fib is lit its 0 and 1 run across the whole chart, so the range's top and bottom can be lined up
          with the candles it was drawn from. */
@@ -460,6 +496,12 @@ export function useChartDrawings(
       const future: string[] = [];
       let last = snap();
       let lastAt = 0;
+      // The chart is built anew for another theme or market: back on this one, its steps are still there to take back.
+      const kept = steps.get(storeKey(symbol));
+      if (kept?.last === last) {
+        history.push(...kept.history);
+        future.push(...kept.future);
+      }
       let count = m.drawings().length;
       const off = m.on("change", () => {
         if (quiet) return;
@@ -479,6 +521,7 @@ export function useChartDrawings(
       });
       const restore = (to: string) => {
         quiet = true;
+        const picked = m.selection().slice();
         try {
           m.clear();
           canon.clear();
@@ -486,10 +529,14 @@ export function useChartDrawings(
         } finally {
           quiet = false;
         }
-        last = to;
+        // As the layer writes it, not as it came: else its own save would look like another chart's.
+        last = snap();
         lastAt = 0;
         count = m.drawings().length;
         save();
+        // What was picked stays picked, where it is still there: its panel does not close on an undo.
+        const still = picked.filter((id) => m.get(id));
+        if (still.length) m.select(still);
         dress();
       };
       const redo = () => {
@@ -511,7 +558,6 @@ export function useChartDrawings(
          library's own gesture ends first; a new text left empty is taken away again. */
       const offText = m.on("textEdit", (d: any) => setTimeout(() => askText(m, d.id, !d.text), 0));
       /* Drawings added from elsewhere (the chat, or another device): taken in as one step that Ctrl+Z takes back. */
-      const market = drawingsMarket(symbol);
       const takeIn = (e: Event) => {
         const d = (e as CustomEvent).detail ?? {};
         if (d.market !== market && !(Array.isArray(d.keys) && d.keys.includes(`drawings.v1.${market}`))) return;
@@ -527,6 +573,11 @@ export function useChartDrawings(
         future.length = 0;
         restore(stored);
       };
+      /* Drawn in another tab or window of this browser: taken in, or the next line drawn here would be saved over it. */
+      const otherTab = (e: StorageEvent) => {
+        if (e.key === storeKey(symbol)) takeIn(new CustomEvent(DRAWINGS_EVENT, { detail: { market } }));
+      };
+      window.addEventListener("storage", otherTab);
       window.addEventListener(DRAWINGS_EVENT, takeIn);
       window.addEventListener(CHART_STATE_EVENT, takeIn);
       // Hover, pan, zoom and new prices all change how a fib is dressed.
@@ -573,6 +624,12 @@ export function useChartDrawings(
       });
       setDm(m);
       cleanup = () => {
+        steps.set(storeKey(symbol), { last, history, future });
+        if (telling) {
+          clearTimeout(telling);
+          tell();
+        }
+        window.removeEventListener("storage", otherTab);
         off();
         offAdd();
         offUpd();
@@ -614,6 +671,9 @@ export function useChartDrawings(
   return dm;
 }
 
+/* Each market's undo steps while no chart of it is up. */
+const steps = new Map<string, { last: string; history: string[]; future: string[] }>();
+
 /* The drawing whose words are being typed: the layer asks, the selected drawing's panel opens its field. */
 let asking: { dm: object; id: string; fresh: boolean } | null = null;
 const askers = new Set<() => void>();
@@ -623,6 +683,8 @@ function askText(dm: DrawingManager, id: string, fresh: boolean) {
   askers.forEach((l) => l());
 }
 
+/** Tools with as many points as are clicked: a double-click, or Enter, ends them. */
+const OPEN_ENDED = new Set<string>(["path", "polyline", "ghost-feed"]);
 /** The selected drawings, but for the locked ones. */
 const removePicked = (m: DrawingManager) => m.selection().slice().forEach((id) => !(m.get(id) as any)?.locked && m.remove(id));
 
@@ -632,8 +694,9 @@ export type DrawnPosition = { side: "long" | "short"; entry: number; stop: numbe
 /** The tool column beside the chart, in TradingView's order: a group's button is the tool last used from it, the arrow beside it opens the rest. Drag a button to move it; the three dots hold everything, on the bar or not. */
 export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingManager | null; /** The chart's: with more buttons than fit beside it, they scroll. */ height?: number; onSetUp?: (p: DrawnPosition) => void; /** A Hyperliquid market: its Fibs can follow the high and alert, on the server. */ rulesCoin?: string }) {
   const [tool, setTool] = useState<DrawingKind | null>(null);
-  const [magnet, setMagnet] = useState<"off" | "weak" | "strong">("weak");
-  const [stay, setStay] = useState(false);
+  const { magnet, stay } = useDrawMode();
+  const setMagnet = (next: "off" | "weak" | "strong") => setDrawMode({ magnet: next, stay });
+  const setStay = (next: boolean) => setDrawMode({ magnet, stay: next });
   const [arrow, setArrow] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [selected, setSelected] = useState(0);
@@ -652,15 +715,20 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
     if (!dm) return;
     setTool(dm.tool());
     setHidden(!dm.drawingsVisible());
-    setToolHost({ tool: () => dm.tool(), setTool: (k, o?: { glyph?: string }) => dm.setTool(k, o), on: (_ev, f) => dm.on("tool", f), undo: () => void drawingExtras(dm)?.undo(), redo: () => void drawingExtras(dm)?.redo() });
+    const host = addToolHost({ tool: () => dm.tool(), setTool: (k, o?: { glyph?: string }) => dm.setTool(k, o), on: (_ev, f) => dm.on("tool", f), undo: () => void drawingExtras(dm)?.undo(), redo: () => void drawingExtras(dm)?.redo() });
     const count = () => {
       const list = dm.drawings() as readonly { locked?: boolean }[];
       const next = { n: list.length, locked: list.length > 0 && list.every((d) => d.locked) };
       setAll((was) => (was.n === next.n && was.locked === next.locked ? was : next));
     };
     count();
+    const el = drawingExtras(dm)?.chart.chartElement();
+    el?.addEventListener("pointerenter", host.use);
     const offs = [
-      () => setToolHost(null),
+      () => {
+        el?.removeEventListener("pointerenter", host.use);
+        host.off();
+      },
       dm.on("tool", (k) => {
         setTool(k);
         if (!k) return;
@@ -699,6 +767,9 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
         if (chartMode() === "eraser") setChartMode(null);
         else if (m.tool()) m.setTool(null);
         else m.select([]);
+      } else if (e.key === "Enter" && OPEN_ENDED.has(m.tool() ?? "")) {
+        // Ends a path as a double-click does (which is what the library listens for).
+        drawingExtras(m)?.chart.chartElement().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       } else if ((e.key === "Delete" || e.key === "Backspace") && m.selection().length) {
         e.preventDefault();
         removePicked(m);
@@ -772,16 +843,16 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
 
   /** A small menu beside a button. */
   const menu = (id: string, body: React.ReactNode, wide = "w-44") => (
-    <Popover>
-      <PopoverTrigger asChild>
+    <PickOnce
+      className={`${wide} p-1`}
+      trigger={
         <button type="button" className="absolute right-0 top-0 flex h-8 w-2.5 items-center justify-center rounded-r text-muted-foreground opacity-0 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-60" aria-label="More" data-testid={`draw-open-${id.slice(2)}`}>
           <ChevronRight className="h-2.5 w-2.5" />
         </button>
-      </PopoverTrigger>
-      <PopoverContent side="right" align="start" className={`${wide} p-1`}>
-        {body}
-      </PopoverContent>
-    </Popover>
+      }
+    >
+      {body}
+    </PickOnce>
   );
 
   const button = (id: string) => {
@@ -807,20 +878,20 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
     switch (id) {
       case ICONS_GROUP:
         return (
-          <Popover>
-            <PopoverTrigger asChild>
+          <PickOnce
+            className="grid w-auto grid-cols-6 gap-0.5 p-1.5"
+            trigger={
               <button type="button" title="Icons" className={btn(tool === "font-icon")} data-testid="draw-icons">
                 {ICONS["font-icon"]({ className: glyph })}
               </button>
-            </PopoverTrigger>
-            <PopoverContent side="right" align="start" className="grid w-auto grid-cols-6 gap-0.5 p-1.5">
-              {EMOJI.map((e) => (
-                <button key={e} type="button" onClick={() => dm?.setTool("font-icon", { glyph: e })} className="h-8 w-8 rounded text-[18px] hover:bg-secondary" aria-label={e}>
-                  {e}
-                </button>
-              ))}
-            </PopoverContent>
-          </Popover>
+            }
+          >
+            {EMOJI.map((e) => (
+              <button key={e} type="button" onClick={() => dm?.setTool("font-icon", { glyph: e })} className="h-8 w-8 rounded text-[18px] hover:bg-secondary" aria-label={e}>
+                {e}
+              </button>
+            ))}
+          </PickOnce>
         );
       case "a:cursor": {
         const Icon = mode === "eraser" ? ICONS.eraser : arrow ? ICONS.pointer : ICONS.cross;
@@ -831,7 +902,7 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
         };
         return (
           <>
-            <button type="button" title={mode === "eraser" ? "Eraser" : arrow ? "Arrow" : "Cross"} className={btn(tool === null && (mode === null || mode === "eraser"))} onClick={() => dm?.setTool(null)} data-testid="draw-cursor">
+            <button type="button" title={mode === "eraser" ? "Eraser" : arrow ? "Arrow" : "Cross"} className={btn(tool === null && (mode === null || mode === "eraser"))} onClick={() => { dm?.setTool(null); if (mode !== "eraser") setChartMode(null); }} data-testid="draw-cursor">
               <Icon className={glyph} />
             </button>
             {menu(id, (
@@ -911,18 +982,19 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
             <ICONS.trash className={glyph} />
           </button>
         ) : (
-          <Popover>
-            <PopoverTrigger asChild>
+          <PickOnce
+            align="end"
+            className="w-44 p-1"
+            trigger={
               <button type="button" title="Remove drawings" disabled={!all.n} className={btn(false)} data-testid="draw-delete">
                 <ICONS.trash className={glyph} />
               </button>
-            </PopoverTrigger>
-            <PopoverContent side="right" align="end" className="w-44 p-1">
-              <button type="button" className={row(false)} onClick={() => dm?.clear()} data-testid="draw-remove-all">
-                Remove {all.n} drawing{all.n === 1 ? "" : "s"}
-              </button>
-            </PopoverContent>
-          </Popover>
+            }
+          >
+            <button type="button" className={row(false)} onClick={() => dm?.clear()} data-testid="draw-remove-all">
+              Remove {all.n} drawing{all.n === 1 ? "" : "s"}
+            </button>
+          </PickOnce>
         );
       default:
         return null;
@@ -974,8 +1046,21 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
   );
 }
 
+/** A bar button's menu, done once something in it is clicked: left open, it would lie over the chart while the tool is used. */
+function PickOnce({ trigger, align = "start", className, children }: { trigger: React.ReactElement; align?: "start" | "end"; className: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent side="right" align={align} className={className} onClick={() => setOpen(false)} onCloseAutoFocus={(e) => e.preventDefault()}>
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /** Short names for the panel, where a tool's own is long. */
-const SHORT: Record<string, string> = { "fib-retracement": "Fib", "long-position": "Long", "short-position": "Short", "fixed-range-volume-profile": "Volume profile", "anchored-volume-profile": "Volume profile" };
+const SHORT: Record<string, string> = { "fib-retracement": "Fib", "long-position": "Long", "short-position": "Short", "fixed-range-volume-profile": "Volume profile", "anchored-volume-profile": "Volume profile", "font-icon": "Icon" };
 
 /**
  * The selected drawing's panel, as TradingView's: its colours, line, words and levels, its templates (his Bull and

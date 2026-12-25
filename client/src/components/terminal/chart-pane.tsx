@@ -13,8 +13,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 import { baseOf, foldBars, tfMs } from "@/lib/timeframes";
 import { useCoachLevels } from "@/lib/coach-levels";
-import { chatMarket, DRAWINGS_EVENT } from "@/lib/chat-drawings";
-import { scopedKey } from "@/lib/scoped-storage";
 import type { PaneSetup } from "@/lib/chart-layout";
 import type { TradeWithTags } from "@shared/schema";
 
@@ -29,36 +27,6 @@ export function usePaneMarket(pane: PaneSetup, main: { charted: string | null; f
     const r = sheetFeed(pane.symbol, hl.data, hl.isLoading);
     return r ? { charted: r.symbol, feed: r.feed } : { charted: null, feed: "binance" };
   }, [pane.link, pane.symbol, main, hl.data, hl.isLoading]);
-}
-
-/**
- * Every chart of a market keeps the same drawings, but each chart reads them when it opens: with the same market
- * on two charts at once, a line drawn on one would not be on the other, and an edit there would save over it. So
- * while a pane is up, a change to its market's drawings (from whichever chart) is told to all charts of it, as the
- * chat's drawings are. The chart that wrote it already has it and does nothing.
- */
-function useDrawingsEcho(symbol: string | null) {
-  useEffect(() => {
-    if (!symbol) return;
-    const market = chatMarket(symbol);
-    const key = scopedKey(`edgeline.drawings.v1.${market}`);
-    const read = () => {
-      try {
-        return localStorage.getItem(key);
-      } catch {
-        return null;
-      }
-    };
-    let was = read();
-    const id = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      const now = read();
-      if (now === was) return;
-      was = now;
-      window.dispatchEvent(new CustomEvent(DRAWINGS_EVENT, { detail: { market } }));
-    }, 1000);
-    return () => clearInterval(id);
-  }, [symbol]);
 }
 
 export function ChartPane({
@@ -89,7 +57,6 @@ export function ChartPane({
   const { candles } = useLiveKlines(charted, baseTf, q.data?.candles ?? [], feed, q.isPlaceholderData, fold);
   const last = candles.length ? candles[candles.length - 1].c : null;
   const coach = useCoachLevels(charted, last, feed);
-  useDrawingsEcho(charted);
 
   // The field is typed into freely; the pane changes market on a pick, on Enter, or when the field is left.
   const [draft, setDraft] = useState(pane.symbol);
