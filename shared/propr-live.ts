@@ -62,6 +62,8 @@ export interface LiveSend {
   sent: number;
   /** The first of those was by a pass that was woken, between two of the loop's. */
   woken?: boolean;
+  /** When the first of those had been answered, or had not (ms, the server's clock). Not in records kept before it was. */
+  at?: number;
   /** Propr said no. Believed only once the order is not in its list. */
   refused?: string;
   /** For a stop: the one in force before it, put back in the record when this one is refused. */

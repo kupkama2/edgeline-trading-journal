@@ -126,6 +126,10 @@ class FakePropr {
   /** Requests wait for this before they are answered; `held` counts the ones that did. */
   hold: Promise<void> | null = null;
   held = 0;
+  /** Which requests wait for `hold`: all of them when not set. */
+  holdOnly: ((method: string) => boolean) | null = null;
+  /** How long after it was taken a new order is first in the list (ms). */
+  late = 0;
   /** What was sent to Telegram. */
   told: string[] = [];
   /** Take the next order in, then drop the line. */
@@ -200,7 +204,7 @@ class FakePropr {
       o.status = "cancelled";
       return { status: 201, json: o };
     }
-    if (method === "GET") return page(this.orders.filter((o) => !u.searchParams.get("base") || o.base === u.searchParams.get("base")));
+    if (method === "GET") return page(this.orders.filter((o) => !(o.listedFrom > Date.now()) && (!u.searchParams.get("base") || o.base === u.searchParams.get("base"))));
     this.posts++;
     if (body.orders.length > 1 && !body.orderGroupId) return { status: 400, json: { code: 13059, message: "group id required" } };
     for (const o of body.orders) {
@@ -208,7 +212,7 @@ class FakePropr {
       if (this.orders.some((x) => x.intentId === o.intentId)) continue;
       if (this.swallow?.(o)) continue;
       if (!this.attach && o.type === "stop_market" && body.orders.length > 1) continue;
-      const row = { ...order(), triggerPrice: null, ...o, orderId: `O${++this.n}`, status: "open", cumulativeQuantity: "0" };
+      const row = { ...order(), triggerPrice: null, ...o, orderId: `O${++this.n}`, status: "open", cumulativeQuantity: "0", ...(this.late ? { listedFrom: Date.now() + this.late } : {}) };
       this.orders.push(row);
       if (o.type === "market" || (o.type === "limit" && Number(o.price) >= this.mark)) this.fill(row);
     }
@@ -284,7 +288,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         const u = new URL(String(url));
         const asked = { method: String(init?.method ?? "GET"), path: u.pathname.replace(/^\/v1/, ""), q: u.searchParams };
         fake.log.push(asked);
-        if (fake.hold) {
+        if (fake.hold && (fake.holdOnly?.(asked.method) ?? true)) {
           fake.held++;
           await fake.hold;
         }
@@ -847,17 +851,17 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   };
   const woken = () => m.proprLiveTick(now() + 2000, true);
   /** The loop at a pace a test can wait for, stopped when the test ends. */
-  let loops: ReturnType<typeof setInterval>[] = [];
+  let loops: (() => void)[] = [];
   const loopEvery = (ms: number) => {
-    const made = vi.spyOn(globalThis, "setInterval");
     m.startProprLive(ms);
-    loops.push(made.mock.results[made.mock.results.length - 1].value);
-    made.mockRestore();
+    loops.push(m.stopProprLive);
   };
   afterEach(() => {
-    loops.forEach((l) => clearInterval(l));
+    loops.forEach((stop) => stop());
     loops = [];
   });
+  /** The coach says the call waits for a price it has not reached: an order resting for it is no longer wanted. */
+  const nowWaits = () => put(fresh({ trigger: "above 104", triggerPrice: 104, triggerDir: "above" }));
 
   it("gives up on an order sent four times at the loop's next pass, not at a woken pass before it", async () => {
     await noStopListed();
@@ -934,6 +938,128 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.passes - from).toBeGreaterThanOrEqual(16);
     expect(fake.passes - from).toBeLessThanOrEqual(40);
   }, 15_000);
+  it("an order a woken pass has just sent is not written off by the loop's pass that follows at once", async () => {
+    await begin();
+    // Propr lists a new order 400 ms after it took it.
+    fake.late = 400;
+    await put(fresh());
+    const from = fake.passes;
+    loopEvery(700);
+    const began = Date.now();
+    // The woken pass has read the call and is sending its order when the coach changes what it waits for.
+    fake.holdOnly = (method) => method === "POST";
+    const free = holdPropr();
+    m.wakeProprLive(0, "press");
+    expect(await seen(() => fake.held > 0)).toBe(true);
+    await nowWaits();
+    // The loop's pass at 700 ms falls into it, and is made the moment it ends: the order is not in the list yet.
+    await wait(800 - (Date.now() - began));
+    free();
+    expect(await seen(() => fake.passes === from + 2, 300)).toBe(true);
+    await wait(100);
+    expect(fake.entries.map((o) => o.status)).toEqual(["open"]);
+    expect((await doc()).trades[0]).toMatchObject({ state: "resting", sends: [{ woken: true }] });
+    // Listed, it is taken back like any order that is no longer wanted: nothing rests at Propr that the record does not know.
+    expect(await seen(() => fake.entries[0].status === "cancelled")).toBe(true);
+    expect(await seen(() => fake.on.length === 0)).toBe(true);
+    expect(fake.entries).toHaveLength(1);
+  });
+  it("nor by a pass of the loop's that comes a moment after the woken one, and one that never arrived is written off an interval later", async () => {
+    await begin();
+    fake.late = 400;
+    await put(fresh());
+    await woken();
+    expect(fake.entries).toHaveLength(1);
+    await nowWaits();
+    // The woken pass ended a moment before the loop's own came due.
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ state: "resting", sends: [{ sent: 2, woken: true }] });
+    expect(fake.entries[0].status).toBe("open");
+    // The loop's next, twenty seconds on: in the list by then, and cancelled.
+    await wait(450);
+    await m.proprLiveTick(now() + 22_000);
+    expect(fake.entries[0].status).toBe("cancelled");
+    await m.proprLiveTick(now() + 42_000);
+    expect((await doc()).trades.filter((t) => t.state !== "done")).toHaveLength(0);
+    // One that Propr never lists, sent by a woken pass and no longer wanted: left by the loop's pass a moment later,
+    // written off by its next, as one the loop sent first is.
+    fake.swallow = (o) => !o.reduceOnly;
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await woken();
+    expect((await doc()).trades[0]).toMatchObject({ id: "t2", state: "resting", sends: [{ sent: 1, woken: true }] });
+    await press("stop");
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "t2", state: "resting" });
+    await m.proprLiveTick(now() + 22_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "t2", state: "done", how: "switched off" });
+  });
+  it("a record kept before a send had its time is read as it always was", async () => {
+    await begin();
+    fake.swallow = (o) => !o.reduceOnly;
+    await put(fresh());
+    await woken();
+    const kept = await doc();
+    expect(kept.trades[0].sends[0]).toMatchObject({ sent: 1, woken: true, at: expect.any(Number) });
+    delete kept.trades[0].sends[0].at;
+    await store.set("meta", "proprLive", JSON.stringify(kept), iso(now()));
+    await press("stop");
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "switched off" });
+  });
+  it("acts on a refusal a woken pass got a whole interval later, as on one the loop got", async () => {
+    await begin();
+    fake.attach = false;
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    fake.refuse = (o) => o.type === "stop_market";
+    for (let i = 0; i < 4 && (await doc()).trades[0].sends[0]?.orders[0].type !== "stop_market"; i++) await woken();
+    expect((await doc()).trades[0].sends[0]).toMatchObject({ sent: 1, woken: true, refused: expect.any(String) });
+    // The loop's pass a moment later: the refusal is not counted yet, and no other stop is sent on its heels.
+    const posts = fake.posts;
+    await tick();
+    expect((await doc()).trades[0].badStop ?? 0).toBe(0);
+    expect((await doc()).trades[0].sends).toHaveLength(1);
+    expect(fake.posts).toBe(posts);
+    // Its next, twenty seconds on, counts it and sends the stop again.
+    await m.proprLiveTick(now() + 22_000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", badStop: 1 });
+    expect(fake.posts).toBe(posts + 1);
+  });
+  it("never makes two of the loop's passes closer together than its interval: the one made after a woken pass starts the wait anew", async () => {
+    await begin();
+    await put(fresh({ id: "far", entry: 50, stop: 45 }));
+    const from = fake.passes;
+    loopEvery(700);
+    const began = Date.now();
+    const free = holdPropr();
+    m.wakeProprLive(0, "press");
+    expect(await seen(() => fake.held > 0)).toBe(true);
+    // The loop's pass at 700 ms falls into the woken one, and is made when that ends, at 1000 ms.
+    await wait(1000 - (Date.now() - began));
+    free();
+    expect(await seen(() => fake.passes === from + 3, 2000)).toBe(true);
+    // Its next is 700 ms after that, not at 1400 ms where it was due before.
+    expect(fake.passAt[from + 2] - fake.passAt[from + 1]).toBeGreaterThanOrEqual(650);
+    expect(fake.passAt[from + 2] - fake.passAt[from + 1]).toBeLessThan(1000);
+  });
+  it("makes no pass on the heels of one of the loop's own that ran long", async () => {
+    await begin();
+    await put(fresh({ id: "far", entry: 50, stop: 45 }));
+    const from = fake.passes;
+    const free = holdPropr();
+    loopEvery(500);
+    const began = Date.now();
+    // The loop's pass at 500 ms is still reading when its next two come due, at 1000 and 1500 ms.
+    expect(await seen(() => fake.held > 0)).toBe(true);
+    await wait(1600 - (Date.now() - began));
+    free();
+    expect(await seen(() => fake.passes === from + 1, 300)).toBe(true);
+    // Nothing follows it before the pass at 2000 ms.
+    await wait(1900 - (Date.now() - began));
+    expect(fake.passes).toBe(from + 1);
+    expect(await seen(() => fake.passes === from + 2, 400)).toBe(true);
+  });
   it("counts only the loop's own passes toward the account being gone", async () => {
     await begin();
     await put(fresh());

@@ -67,14 +67,26 @@ async function deliver(account: string, s: LiveSend): Promise<void> {
   if (!counts && s.sent) return;
   // Sent first by a woken pass, it is not one of the loop's four: the loop sends it as often, and waits as long, as one it sent first.
   if (!counts) s.woken = true;
+  const first = !s.sent;
   s.sent++;
   try {
     await propr.send(account, s.orders, s.orderGroupId);
   } catch (err) {
     if (err instanceof ProprRefused) s.refused = said(err);
     else if (!(err instanceof ProprNoAnswer)) throw err;
+  } finally {
+    // Once Propr has answered, or has not: from here on its list may be asked about the order.
+    if (first) s.at = Date.now();
   }
 }
+/**
+ * Whether Propr's list can be believed about an order that is not in it. One the loop sent first is looked at by the
+ * loop's next pass, an interval later. One a woken pass sent first may be looked at by a pass of the loop's a moment
+ * later (the one made right after the woken pass, or one that came due then), before Propr lists it: that pass
+ * concludes nothing from the list, and the loop does only once the order has been out for an interval, which is when
+ * it would have looked had it sent the order itself. A record kept before sends had a time is read as it always was.
+ */
+const settled = (s: LiveSend, now: number) => !s.woken || s.at == null || now - s.at >= every;
 const queue = (t: LiveTrade, s: Omit<LiveSend, "sent">) => t.sends.push({ ...s, sent: 0 });
 
 const coachTrade = (body: string, id: string): CoachTrade | null => {
@@ -117,7 +129,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       continue;
     }
     // A refusal is the loop's to act on: refusals in a row close a position, and woken passes must not bring that sooner by the clock.
-    if (!arrived && !counts) continue;
+    // Nor one a woken pass got a moment ago: it is acted on when one the loop got would be.
+    if (!arrived && (!counts || !settled(s, now))) continue;
     t.sends = t.sends.filter((x) => x !== s);
     if (arrived) {
       t.bad = 0;
@@ -139,8 +152,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       return;
     }
   }
-  // The loop's passes only: woken a moment after the order went out, Propr's list may not have it yet.
-  if (counts && t.state === "resting" && !entry && t.sends.length && t.sends[0].sent && (off || now - t.at > 5 * 60_000)) {
+  // The loop's passes only, and not a moment after a woken pass sent it: Propr's list may not have the order yet.
+  if (counts && t.sends.length && settled(t.sends[0], now) && t.state === "resting" && !entry && t.sends[0].sent && (off || now - t.at > 5 * 60_000)) {
     // Never arrived and no longer wanted. It is not in the list, so there is nothing to cancel.
     t.sends = [];
     Object.assign(t, { state: "done", how: off ?? "never reached Propr", closedAt: now, pnl: 0 });
@@ -622,6 +635,8 @@ async function pass(now: number): Promise<void> {
 }
 
 let busy = false;
+/** How far apart the loop's own passes are (ms). */
+let every = 20_000;
 /**
  * Whether this pass counts toward "so many in a row" (a position missing, the account missing, an order sent and not
  * listed, an order refused). Those are the loop's own passes, twenty seconds apart. A pass that was woken in between
@@ -667,8 +682,11 @@ function run(woken: boolean, by: "write" | "press" = "write", tries = 0): void {
     )
     .finally(() => {
       // What only the loop's passes do (send again, act on a refusal, count what is missing) is not put off twenty seconds.
+      // The loop's next is an interval after this one, not where it was due: two of its passes are never closer than
+      // that, so what waits for several of them waits no shorter by the clock.
       if (owed) {
         owed = false;
+        if (loop) loopAnew();
         run(false);
       }
       if (!wanted) return;
@@ -715,10 +733,24 @@ export function wakeProprLive(inMs = 250, by: keyof typeof WAKES_A_MIN = "write"
   }, at - now);
   soon.unref();
 }
+/** The loop's own passes, `every` ms apart. */
+let loop: ReturnType<typeof setInterval> | null = null;
+const loopAnew = () => {
+  if (loop) clearInterval(loop);
+  loop = setInterval(() => run(false), every);
+  loop.unref();
+};
 export function startProprLive(everyMs = 20_000): void {
   looping = true;
-  setInterval(() => run(false), everyMs).unref();
+  every = everyMs;
+  loopAnew();
 }
+/** For tests. */
+export const stopProprLive = () => {
+  looping = false;
+  if (loop) clearInterval(loop);
+  loop = null;
+};
 
 /* ---------------------------------- the test --------------------------------- */
 
