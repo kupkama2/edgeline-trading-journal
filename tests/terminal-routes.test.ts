@@ -81,6 +81,9 @@ let nextTid = 5000;
 const calls: { method: string; path: string; params: Record<string, string> }[] = [];
 /** How many of the next bracket placements the venue refuses. */
 let refuseAlgo = 0;
+/** How many bracket cancels the venue refuses for a reason that says nothing about the order. */
+let refuseAlgoCancel = 0;
+let fillBeforeCancel = false;
 
 /** The test's hand on the venue: fill an order, and move the position accordingly. */
 function fillOrder(orderId: number, price: number, qty?: number) {
@@ -201,6 +204,12 @@ function startVenue(): Promise<string> {
         case "DELETE /fapi/v1/order": {
           const o = orders.find((x) => x.orderId === Number(params.orderId));
           if (!o) return json({ code: -2011, msg: "Unknown order sent." }, 400);
+          if (fillBeforeCancel) {
+            // Filled in the moment before the cancel reached it: the venue no longer has it to cancel.
+            fillBeforeCancel = false;
+            fillOrder(o.orderId, Number(o.price));
+            return json({ code: -2011, msg: "Unknown order sent." }, 400);
+          }
           o.status = "CANCELED";
           return json(o);
         }
@@ -235,6 +244,10 @@ function startVenue(): Promise<string> {
         }
         case "DELETE /fapi/v1/algoOrder": {
           const a = algos.find((x) => x.algoId === Number(params.algoId));
+          if (refuseAlgoCancel > 0) {
+            refuseAlgoCancel -= 1;
+            return json({ code: -1021, msg: "Timestamp for this request is outside of the recvWindow." }, 400);
+          }
           if (!a) return json({ code: -2011, msg: "Unknown order sent." }, 400);
           a.algoStatus = "CANCELED";
           return json(a);
@@ -569,6 +582,17 @@ describe.skipIf(!DB)("the terminal against a stub venue", () => {
     expect(ref.unprotected).toBe(false);
   });
 
+  it("keeps the old stop on record when the venue would not take it off, and puts no second one on", async () => {
+    const before = JSON.parse((await store.getTrade(tradeId)).terminal);
+    calls.length = 0;
+    refuseAlgoCancel = 1;
+    const r = await send("POST", `/api/terminal/trades/${tradeId}/stop`, { price: 79700 });
+    expect(r.status).toBeGreaterThanOrEqual(400);
+    expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+    expect(algos.find((a) => a.algoId === before.stopOrderId)!.algoStatus).toBe("NEW");
+    expect(JSON.parse((await store.getTrade(tradeId)).terminal)).toMatchObject({ stopOrderId: before.stopOrderId, unprotected: false });
+  });
+
   it("does not take one 'no such order' as the end of a bracket", async () => {
     // The venue's lookup can not know an order for a beat. Taken as final, the fills of the order the stop later
     // fired into were read as a close by hand; so it is noted, asked again, and forgotten when the order shows.
@@ -801,6 +825,23 @@ describe.skipIf(!DB)("the terminal against a stub venue", () => {
     const open = await send("POST", `/api/terminal/trades/${trade.id}/reduce`, {});
     expect(open.status).toBe(400);
     await send("POST", `/api/terminal/trades/${trade.id}/cancel`, {});
+  });
+
+  it("does not place a moved entry again when the old one filled before the cancel", async () => {
+    const r = await send("POST", "/api/terminal/send", {
+      account: ACCOUNT,
+      plan: { symbol: "BTCUSDT", side: "long", entryType: "limit", entryPrice: 79000, stop: 78000, targets: [81000], qty: 0.01, leverage: 2 },
+    });
+    const { trade } = await r.json();
+    calls.length = 0;
+    fillBeforeCancel = true;
+    const m = await send("POST", `/api/terminal/trades/${trade.id}/entry`, { price: 79200 });
+    expect(m.status).toBe(200);
+    const body = await m.json();
+    expect(body.order).toBeNull();
+    expect(body.trade).toMatchObject({ status: "open", entryPrice: 79000 });
+    expect(calls.filter((c) => c.method === "POST" && c.path === "/fapi/v1/order")).toEqual([]);
+    expect((await send("POST", `/api/terminal/trades/${trade.id}/close`, {})).status).toBe(200);
   });
 
   it("pins the idea, logs each move with the mark and R it was made at, sees the original target hit on the tape, and reviews the management once closed", async () => {
