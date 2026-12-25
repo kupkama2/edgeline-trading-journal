@@ -871,14 +871,18 @@ export function Candles({
       return false;
     }
   };
+  // What bars() reads: the latest render's, so a drawing that keeps the function never draws with an old price.
+  const shownNow = useRef({ candles, until: visibleUntil });
+  shownNow.current = { candles, until: visibleUntil };
   // Asked for by every overlay on every tick: put together once for the same pages, candles and replay clock.
   const barsKept = useRef<{ older: Candle[]; candles: Candle[]; until: number | null | undefined; out: Candle[] } | null>(null);
   const bars = () => {
+    const { candles, until } = shownNow.current;
     const kept = barsKept.current;
-    if (kept && kept.older === olderRef.current && kept.candles === candles && kept.until === visibleUntil) return kept.out;
+    if (kept && kept.older === olderRef.current && kept.candles === candles && kept.until === until) return kept.out;
     const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
-    const out = visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
-    barsKept.current = { older: olderRef.current, candles, until: visibleUntil, out };
+    const out = until == null ? all : all.filter((k) => k.t <= until);
+    barsKept.current = { older: olderRef.current, candles, until, out };
     return out;
   };
   /** Which bars these are, the forming one's prices left out: the same from tick to tick, new with a bar, a page or a market. */
