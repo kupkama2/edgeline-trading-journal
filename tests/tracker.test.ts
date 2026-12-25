@@ -222,6 +222,17 @@ describe.skipIf(!DB)("the journal following an account on its venue", () => {
     await shut(app);
   });
 
+  it("counts a position as stopped only when its stops close all of it", async () => {
+    const { stopCover } = await import("../server/tracker");
+    const stop = (sz: number, over = {}) => ({ coin: "ETH", oid: 1, side: "A", isTrigger: true, triggerPx: 3000, orderType: "Stop Market", reduceOnly: true, isPositionTpsl: false, sz, timestamp: 1, limitPx: null, ...over }) as any;
+    expect(stopCover([], "ETH", true, 2)).toBe("none");
+    expect(stopCover([stop(1)], "ETH", true, 2)).toBe("part");
+    expect(stopCover([stop(1), stop(1)], "ETH", true, 2)).toBe("whole");
+    expect(stopCover([stop(0, { isPositionTpsl: true })], "ETH", true, 2)).toBe("whole");
+    // A target, or a stop for the other side, closes none of it.
+    expect(stopCover([stop(2, { orderType: "Take Profit Market" }), stop(2, { side: "B" })], "ETH", true, 2)).toBe("none");
+  });
+
   it("does nothing until an account is asked to be watched", async () => {
     await send("PUT", "/api/account-settings", { name: HL, feeMode: "percent", makerFee: 0, takerFee: 0, wallet: WALLET });
     expect((await run()).accounts).toEqual([]);

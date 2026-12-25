@@ -90,10 +90,20 @@ async function setRule(id: number, patch: Partial<{ state: unknown; status: Rule
  * Ends a rule only if it is still live: a rule he stopped meanwhile keeps his word. True when it was this call
  * that ended it.
  */
-async function endIfLive(id: number, status: "done" | "stopped", note: string, extra: Partial<{ state: unknown }> = {}): Promise<boolean> {
+async function endIfLive(id: number, status: "done" | "stopped", note: string, extra: Partial<{ state: unknown; firedAt: string }> = {}): Promise<boolean> {
   const set: Record<string, unknown> = { status, note: note.slice(0, 500), endedAt: iso() };
   if (extra.state !== undefined) set.state = JSON.stringify(extra.state);
+  if (extra.firedAt) set.firedAt = extra.firedAt;
   const out = await db.update(terminalRules).set(set).where(and(eq(terminalRules.id, id), eq(terminalRules.status, "live"))).returning({ id: terminalRules.id });
+  return out.length > 0;
+}
+/** Writes a Fib's step only over the state it was worked out from. False when he stopped or moved it meanwhile: his word stands. */
+async function keepFibStep(id: number, from: FibState, to: FibState): Promise<boolean> {
+  const out = await db
+    .update(terminalRules)
+    .set({ state: JSON.stringify(to) })
+    .where(and(eq(terminalRules.id, id), eq(terminalRules.status, "live"), eq(terminalRules.state, JSON.stringify(from))))
+    .returning({ id: terminalRules.id });
   return out.length > 0;
 }
 /** Takes the firing of a live rule that has not fired: one pass, once. False when it was stopped or already fired. */
@@ -238,7 +248,11 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
     bars,
     now,
   );
-  if (JSON.stringify(out.state) !== JSON.stringify(s)) await setRule(f.id, { state: out.state });
+  if (JSON.stringify(out.state) !== JSON.stringify(s) && !(await keepFibStep(f.id, s, out.state))) {
+    // Nothing of this step counts: what is pegged to it follows the ends he set.
+    const [kept] = await db.select({ state: terminalRules.state }).from(terminalRules).where(eq(terminalRules.id, f.id));
+    return kept?.state ? (JSON.parse(kept.state) as FibState) : s;
+  }
   for (const e of out.events) {
     if (e.kind === "retraced") await logRule(f, "rule-fired", `retraced to ${(f.params as FibParams).until} at ${e.price}`);
     if (e.kind === "turned") {
@@ -253,7 +267,8 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
     }
     if (e.kind !== "alert") continue;
     const a = alerts.find((x) => x.id === e.id)!;
-    await setRule(a.id, { status: "done", firedAt: iso(), note: `at ${e.price}`, state: { price: e.price, at: e.at } });
+    // One he stopped meanwhile keeps his word.
+    if (!(await endIfLive(a.id, "done", `at ${e.price}`, { firedAt: iso(), state: { price: e.price, at: e.at } }))) continue;
     await logRule(a, "rule-fired", `into the fib at ${e.price}`);
     await tellOwner(a.userId, fibAlertText(a.coin, a.params as FibAlertParams, e.price, e.at, mid, now));
   }
@@ -702,9 +717,19 @@ export async function createWhen(userId: number, c: z.infer<typeof whenIn>): Pro
   };
   const placed: { account: string; coin: string; oid: number }[] = [];
   const armed: Rule[] = [];
-  const undo = async () => {
-    for (const x of placed) await cancelOidFor(userId, x.account, x.coin, x.oid).catch((e) => console.error("[rules] undo:", said(e)));
+  /** Takes back what was placed, and says what became of it: an order that filled, or would not come off, is his to look at. */
+  const undo = async (): Promise<string> => {
+    let pulled = 0;
+    const left: string[] = [];
+    for (let i = 0; i < placed.length; i++) {
+      const x = placed[i];
+      const what = refs.get(i)?.what ?? `order ${x.oid}`;
+      const how = await cancelOidFor(userId, x.account, x.coin, x.oid).catch((e) => (console.error("[rules] undo:", said(e)), "failed" as const));
+      if (how === "cancelled") pulled++;
+      else left.push(how === "gone" ? `${what} was no longer resting: it may have filled` : `${what} could not be pulled and may still rest`);
+    }
     for (const r of armed) await endIfLive(r.id, "stopped", "not armed: the plan failed").catch(() => false);
+    return `${pulled ? ` ${pulled} order${pulled > 1 ? "s" : ""} already placed ${pulled > 1 ? "were" : "was"} pulled again.` : ""}${left.length ? ` Look at the venue: ${left.join("; ")}.` : ""}`;
   };
   try {
     for (let i = 0; i < c.orders.length; i++) {
@@ -721,8 +746,7 @@ export async function createWhen(userId: number, c: z.infer<typeof whenIn>): Pro
       armed.push(await insertRule(userId, { kind: "when", coin: m.coin, tradeId: first, params }));
     }
   } catch (err) {
-    await undo();
-    throw httpError(400, `${said(err)}${placed.length ? ` The ${placed.length} order${placed.length > 1 ? "s" : ""} already placed ${placed.length > 1 ? "were" : "was"} pulled again.` : ""}`);
+    throw httpError(400, `${said(err)}${await undo()}`);
   }
   return armed;
 }

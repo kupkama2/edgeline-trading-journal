@@ -37,11 +37,15 @@ export async function sendTelegram(text: string): Promise<boolean> {
 }
 
 let owner: { at: number; id: number | null } | null = null;
-async function ownerId(): Promise<number | null> {
+/** Undefined when the database did not say and it was not known before: asked again next time, never remembered as nobody. */
+async function ownerId(): Promise<number | null | undefined> {
   if (owner && Date.now() - owner.at < 600_000) return owner.id;
-  const row = await accounts.owner().catch(() => null);
-  owner = { at: Date.now(), id: row?.id ?? null };
-  return owner.id;
+  try {
+    owner = { at: Date.now(), id: (await accounts.owner())?.id ?? null };
+  } catch (err) {
+    console.error("[telegram] owner:", String((err as Error)?.message ?? err).slice(0, 200));
+  }
+  return owner?.id;
 }
 
 /** A message for the owner about something of theirs (a Terminal rule that fired); others' are not told: the chat is the owner's. */
@@ -88,6 +92,8 @@ export async function checkAlerts(now = Date.now()): Promise<void> {
       if (gone.length) await db.delete(priceAlerts).where(inArray(priceAlerts.id, gone));
       waiting = waiting.filter((a) => a.tradeId == null || live.has(a.tradeId));
     }
+    // An alert is told once: with no telling whose chat it is, it waits for the next look rather than being spent unsaid.
+    if (telegramOn() && (await ownerId()) === undefined) return;
     const books = Array.from(new Set(waiting.map((a) => (a.coin.includes(":") ? a.coin.slice(0, a.coin.indexOf(":")) : ""))));
     const mids: Record<string, number> = {};
     for (const dex of books) Object.assign(mids, await fetchAllMids(dex || undefined).catch(() => ({})));

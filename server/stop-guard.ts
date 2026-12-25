@@ -30,7 +30,10 @@ export interface GuardPosition {
   coin: string;
   long: boolean;
   size: number;
+  /** Its stops close all of it. */
   hasStop: boolean;
+  /** Its stops close only a part of it: the rest is bare. */
+  partStop?: boolean;
   /** The journal's stop for this trade (its current one), when the trade is tracked. */
   stop: number | null;
   tradeId: number | null;
@@ -118,8 +121,8 @@ export async function guardStops(s: DatabaseStorage, acct: AccountSettings, user
     const mins = Math.max(1, Math.round((now - b.since) / 60_000));
     const text =
       placed != null
-        ? `🛑 ${name} had no stop (${acct.name}, ${mins}m). Stop placed at ${fmt(placed)}.`
-        : `🚨 ${name} has NO STOP (${acct.name}, ${mins}m): ${why}. Set one now.`;
+        ? `🛑 ${name} ${p.partStop ? "had a stop on only part of it" : "had no stop"} (${acct.name}, ${mins}m). Stop placed at ${fmt(placed)}.`
+        : `🚨 ${name} ${p.partStop ? "has a stop on ONLY PART of it" : "has NO STOP"} (${acct.name}, ${mins}m): ${why}. Set one now.`;
     // Told once a spell, unless placing just failed again or it was placed: each of those is news.
     if (!b.told || placed != null || why?.startsWith("placing")) await tellOwner(userId, text).catch(() => false);
     b.told = placed == null;
