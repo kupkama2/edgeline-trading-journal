@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { EDGE_SCORE_MIN_TRADES, edgeScore } from "../shared/edge-score";
+import { dayKeyOfIso } from "../shared/daily";
+import { DEFAULT_GUARDRAILS } from "../shared/guardrails";
 import { trade } from "./helpers";
 import type { TradeWithTags } from "../shared/schema";
 
@@ -100,5 +102,64 @@ describe("edge score", () => {
     const s = edgeScore(obeyed, { now: NOW });
     expect(part(s, "losses").detail).toMatch(/stayed near the 1R planned/);
     expect(part(s, "losses").score).toBe(100);
+  });
+
+  /** The rule as it reads, trade by trade and slowly: opened soon after a loss, or after the day's losses in a row. */
+  const afterLoss = (ts: TradeWithTags[], { reentryMinutes, lossStreakLimit }: typeof DEFAULT_GUARDRAILS): number[] => {
+    const at = (iso: string | null) => new Date(iso!).getTime();
+    const shut = ts.filter((x) => x.status === "closed" && x.initialStop != null).sort((a, b) => at(a.entryTime) - at(b.entryTime)).sort((a, b) => at(a.exitTime) - at(b.exitTime));
+    const lost = (x: TradeWithTags) => x.exitPrice! < 100;
+    return ts
+      .filter((x) => {
+        const soon = shut.some((l) => lost(l) && l !== x && at(x.entryTime) >= at(l.exitTime) && at(x.entryTime) - at(l.exitTime) <= reentryMinutes * 60_000);
+        const day = shut.filter((y) => at(y.exitTime) <= at(x.entryTime) && dayKeyOfIso(y.exitTime) === dayKeyOfIso(x.entryTime));
+        return soon || (day.length >= lossStreakLimit && day.slice(-lossStreakLimit).every(lost));
+      })
+      .map((x) => x.id)
+      .sort((a, b) => a - b);
+  };
+
+  it("finds the same trades after a loss as reading the rule trade by trade, wherever the day begins", () => {
+    let seed = 11;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const was = process.env.TZ;
+    let found = 0;
+    try {
+      // Both clock changes, on three continents: 23 and 25 hour days, and days that begin on another UTC date.
+      for (const [tz, change] of [["UTC", "2026-03-29"], ["Europe/Prague", "2026-03-29"], ["Europe/Prague", "2026-10-25"], ["America/New_York", "2026-03-08"], ["America/New_York", "2026-11-01"], ["Pacific/Auckland", "2026-04-05"], ["Pacific/Auckland", "2026-09-27"]]) {
+        process.env.TZ = tz;
+        for (const n of [12, 60, 250]) {
+          const from = new Date(`${change}T00:00:00Z`).getTime() - 3 * DAY;
+          const trades = Array.from({ length: n }, (_, i) => {
+            // On whole five minutes, so some open and close at the same instant.
+            const at = from + Math.floor(random() * 6 * 288) * 300_000;
+            const open = random() < 0.05;
+            return trade({ id: i + 1, entryTime: new Date(at).toISOString(), exitTime: open ? null : new Date(at + Math.floor(random() * 60) * 300_000).toISOString(), status: open ? "open" : "closed", exitPrice: open ? null : random() < 0.7 ? 90 : 120, initialStop: random() < 0.1 ? null : 90 });
+          });
+          const rails = { ...DEFAULT_GUARDRAILS, reentryMinutes: 5, lossStreakLimit: 2 + (n % 3) };
+          const got = part(edgeScore(trades, { now: from + 7 * DAY, rails }), "after-loss").tradeIds;
+          expect(got.slice().sort((a, b) => a - b), `${tz} ${change}, ${n} trades`).toEqual(afterLoss(trades, rails));
+          found += got.length;
+        }
+      }
+    } finally {
+      if (was === undefined) delete process.env.TZ;
+      else process.env.TZ = was;
+    }
+    expect(found).toBeGreaterThan(100);
+  });
+
+  it("reads a journal four times as long about four times, not sixteen", () => {
+    const reads = (n: number) => {
+      let count = 0;
+      const trades = Array.from({ length: n }, (_, i) => {
+        const x = t(1 + (i % 25), i % 2 ? -1 : 2, {}, i % 20);
+        const exitTime = x.exitTime;
+        return Object.defineProperty(x, "exitTime", { get: () => (count++, exitTime) });
+      });
+      edgeScore(trades, { now: NOW });
+      return count;
+    };
+    expect(reads(800) / reads(200)).toBeLessThan(5);
   });
 });
