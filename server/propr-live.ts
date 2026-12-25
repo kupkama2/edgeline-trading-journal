@@ -236,7 +236,10 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
     if (g && !doc.triggered?.[c.id]) {
       // A reclaim is a finished candle beyond the price, or beyond his trend where it is now; anything else, the price getting there.
       const bars = g.close ? await closesOf(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, now) : [];
-      const met = g.close ? reclaimMet(g.close, g.price, g.dir, bars, g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
+      // His own rule counts from when he set it: a candle that had closed before is not the one he waits for.
+      const setAt = x.condBy === "you" ? Date.parse(String(ownOf(c).cond?.at ?? "")) : NaN;
+      const fresh = !g.close || !(setAt > 0) || closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes;
+      const met = g.close ? fresh && reclaimMet(g.close, g.price, g.dir, bars, g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
       // Where the level stands now: his trend as of the last candle, or the price he gave when it cannot be worked out.
       const at = hlWire(Number(((g.close?.band ? trendBand(bars, g.dir) : null) ?? g.price).toPrecision(5)));
       if (!met) return { waits: true, cond: g.close ? reclaimSays(g.close, g.close.band && trendBand(bars, g.dir) == null ? `${at}, too little history` : at, g.dir) : `${g.dir} ${at}` };
@@ -266,25 +269,35 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   return { c: shiftCall(c, gap), market: await marketOf(account, other.coin, read.mid, fee), ...(gap ? { gap } : {}) };
 }
 
-const closes = new Map<string, { at: number; bars: number[] }>();
+const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>();
 /** The closes of a market's finished candles, oldest first, read at most once a minute. Empty when they cannot be read: nothing is met by them. */
 async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
   const key = `${coin} ${tf} ${n}`;
   const had = closes.get(key);
   if (had && now >= had.at && now - had.at < 60_000) return had.bars;
   let bars: number[] = [];
+  let ends: number[] = [];
   try {
     const { coin: name } = await hlMarket(coin);
     // A timeframe the feed has no candles of is read from the ones it is made of: its close is the close of the last of them.
     const from = CLOSE_FROM[tf] ?? tf;
     const got = (await readHlCandles(name, from as "15m" | "1h" | "4h" | "1d", now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[from] <= now);
-    bars = (from === tf ? got : got.filter((b) => closesTf(b.t + CLOSE_MS[from], tf))).map((b) => b.c);
+    const kept = from === tf ? got : got.filter((b) => closesTf(b.t + CLOSE_MS[from], tf));
+    bars = kept.map((b) => b.c);
+    ends = kept.map((b) => b.t + CLOSE_MS[from]);
   } catch (err) {
     console.error(`[propr-live] ${coin} ${tf} candles: ${said(err)}`);
   }
-  closes.set(key, { at: now, bars });
+  closes.set(key, { at: now, bars, ends });
   return bars;
 }
+/** How many of the last closes just read ended after `since`: a rule the owner set counts only candles that closed after he set it. */
+const closedSince = (coin: string, tf: CloseTf, n: number, since: number): number => {
+  const ends = closes.get(`${coin} ${tf} ${n}`)?.ends ?? [];
+  let k = 0;
+  while (k < ends.length && ends[ends.length - 1 - k] > since) k++;
+  return k;
+};
 
 interface Waits {
   waits: true;

@@ -83,7 +83,10 @@ describe("propr: which calls it takes", () => {
     const now = "2026-03-02T09:00:00Z";
     expect(condPatch(trade(), "4h close above 160", now)).toHaveProperty("error");
     const p = condPatch(trade(), " 2 4h  closes above 103 ", now) as { own: object };
-    expect(p.own).toEqual({ cond: { said: "2 4h closes above 103", price: 103, tf: "4h", closes: 2 }, editedAt: now });
+    expect(p.own).toEqual({ cond: { said: "2 4h closes above 103", price: 103, tf: "4h", closes: 2, at: now }, editedAt: now });
+    // "Reclaim of" is a long's word; a stored line that no longer reads, or whose side changed, leaves the coach's.
+    expect(read("4h reclaim of 100", "short")).toHaveProperty("error");
+    expect(triggerOf(proprCall(trade({ ...p, side: "short", stop: 105, target: 90 } as never)))).toBeNull();
     // Checked as he set it, whoever the coach is; the size stays as the call was read.
     const mine = proprCall(trade({ ...p, source: "haven-pierre", inferred: ["trigger", "stop"] } as never));
     expect(mine).toMatchObject({ trigger: "2 4h closes above 103", triggerPrice: 103, triggerDir: "above", condBy: "you", inferred: ["trigger", "stop"] });

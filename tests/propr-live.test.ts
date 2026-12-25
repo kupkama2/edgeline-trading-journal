@@ -781,6 +781,23 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).triggered).toHaveProperty("rc");
     expect((await doc()).trades[0]).toMatchObject({ id: "rc", state: "resting" });
   });
+  it("counts only candles that close after the owner set his condition", async () => {
+    await begin();
+    const H4 = 14_400_000;
+    const open = Math.floor(now() / H4) * H4;
+    const own = (at: number) => ({ cond: { said: "4h close above 104", price: 104, at: iso(at) }, editedAt: iso(at) });
+    // The last finished candle closed above it before he said so: not the close he waits for.
+    await put(fresh({ id: "oc", entry: 100, stop: 95, own: own(now()) } as never));
+    mids.ABC = "105";
+    bars.ABC = [{ t: open - 2 * H4, c: 103 }, { t: open - H4, c: 104.5 }, { t: open, c: 105 }];
+    await tick();
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "oc", cond: "4h close above 104" });
+    expect((await doc()).triggered ?? {}).not.toHaveProperty("oc");
+    // Set before that candle closed, the same close counts.
+    await put(fresh({ id: "oc", entry: 100, stop: 95, own: own(open - 60_000) } as never));
+    await m.proprLiveTick(now() + 70_000);
+    expect((await doc()).triggered).toHaveProperty("oc");
+  });
   it("reads a timeframe the feed has no candles of from the ones it is made of", async () => {
     await begin();
     const H4 = 14_400_000;

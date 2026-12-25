@@ -123,8 +123,11 @@ export function withOwn(t0: CoachTrade): CoachTrade {
  * coach's, which stay on as `coachTrigger`. The side says which way the price has to go.
  */
 export function withCond(t: CoachTrade): CoachTrade {
-  const cond = ownOf(t).cond;
-  if (!cond || !isNum(cond.price) || (t.side !== "long" && t.side !== "short") || t.condBy === "you") return t;
+  const had = ownOf(t).cond;
+  if (!had || t.condBy === "you") return t;
+  // Read again from his words, as they are read now and for the side the trade has now: not one, the coach's stands.
+  const cond = readCondition(had.said, t.side);
+  if ("error" in cond) return t;
   const inferred = Array.isArray(t.inferred) ? t.inferred.filter((x) => x !== "trigger" && x !== "tf") : t.inferred;
   return { ...t, coachTrigger: typeof t.trigger === "string" ? t.trigger : null, trigger: cond.said, triggerPrice: cond.price, triggerDir: t.side === "long" ? "above" : "below", tf: undefined, condBy: "you", condRule: cond.tf ? { tf: cond.tf, closes: cond.closes ?? 1 } : null, inferred };
 }
@@ -166,6 +169,8 @@ export { coachStopOf };
 export interface OwnCond {
   said: string;
   price: number;
+  /** When it was set: only candles that close after count. */
+  at?: string;
   tf?: "15m" | "30m" | "1h" | "2h" | "4h" | "8h" | "12h" | "1d" | "1w";
   closes?: number;
 }
@@ -187,7 +192,8 @@ export function readCondition(said: string, side: unknown): OwnCond | { error: s
   if (!(price > 0) || !Number.isFinite(price)) return { error: COND_HELP };
   if (side !== "long" && side !== "short") return { error: "The trade has no side to wait with." };
   const of = way.toLowerCase() === "of";
-  if (of && !kind) return { error: COND_HELP };
+  // "Reclaim of" is said of a price taken back from below.
+  if (of && (!kind || side !== "long")) return { error: COND_HELP };
   const up = /above|over/i.test(way);
   if (!of && up !== (side === "long")) return { error: side === "long" ? "A long waits for a price above." : "A short waits for a price below." };
   if (tfA && tfB && COND_TF[tfA.toLowerCase()] !== COND_TF[tfB.toLowerCase()]) return { error: "Name one timeframe." };
@@ -214,7 +220,7 @@ export function condPatch(t: CoachTrade, said: string, now: string): { own: OwnL
   const entry = isNum(own.entry) ? own.entry : isNum(t.coachEntry) ? t.coachEntry : t.entry;
   // Far from the entry it is a slip of the hand more likely than a plan.
   if (isNum(entry) && entry > 0 && (cond.price > entry * 1.5 || cond.price < entry / 1.5)) return { error: `${cond.price} is far from the entry.` };
-  own.cond = cond;
+  own.cond = { ...cond, at: now };
   return { own };
 }
 
@@ -227,7 +233,7 @@ export function reviewPatchOf(t: CoachTrade, r: { entry: number | null; comment:
     own.editedAt = now;
     own.at = { ...own.at, entry: now };
     if (own.entry == null) delete own.at.entry;
-  }
+  } else if (own.entry != null && !own.at?.entry) own.at = { ...own.at, entry: now };
   if (r.comment.trim()) own.comment = r.comment.trim().slice(0, 2000);
   else delete own.comment;
   if (!r.checked) delete own.checked;
