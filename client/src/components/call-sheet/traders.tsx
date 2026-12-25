@@ -617,6 +617,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     // Only while it waits: once filled, the position box says where it went.
     const trig = boxed ? null : triggerLevel(t);
     if (trig) {
+      // Named as it is checked: "4h close above", not only the side.
+      const rule = triggerOf(t);
+      if (rule?.close) trig.title = `${rule.close.closes > 1 ? `${rule.close.closes} ${rule.close.tf} closes` : `${rule.close.tf} close`} ${trig.title}`;
       const onEntry = out.find((x) => x.title.startsWith("entry") && Math.abs(x.price - trig.price) <= Math.abs(trig.price) * 1e-6);
       if (onEntry && !onEntry.bare) onEntry.title = trig.title;
       else out.push(trig);
@@ -651,7 +654,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   // The trade as a box from where it opened to where it ended: the first of its target or stop being hit, its close, or now.
   // Its entry, stop and target need no lines across. Behind it, how far price went its way: the most it could have made.
   const position = useMemo(() => {
-    if (!num(t.entry) || t.status === "planned" || !dir) return null;
+    if (!num(t.entry) || !dir) return null;
+    // Still waiting: the box it would be, ahead of price.
+    if (t.status === "planned") return num(t.stop) || num(t.target) ? { from: Math.floor(t0 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
     return {
       from: Math.floor(t0 / 1000),

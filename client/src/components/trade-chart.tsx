@@ -61,7 +61,7 @@ import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared
 import { useLineLooks, type LineLooks } from "@/lib/indicator-styles";
 import { styleCandles, type CandleStyle } from "@/lib/candle-style";
 import { keepSlid, olderThan } from "@/lib/older-bars";
-import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lineOpts, PositionShade, SQUEEZE, VolumeProfileShade, ZoneShade, type Seg } from "@/components/chart/shades";
+import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lineOpts, POSITION_AHEAD_BARS, PositionShade, SQUEEZE, VolumeProfileShade, ZoneShade, type Seg } from "@/components/chart/shades";
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
@@ -1528,12 +1528,17 @@ export function Candles({
 
   /* The trade's box, behind the candles. Redrawn when it changes or a bar is added. */
   const positionKey = JSON.stringify(position ?? null);
+  // A trade still on, or still waiting, reaches past the last candle: the view opens with room for it there.
+  const aheadRef = useRef(0);
+  aheadRef.current = position && (position.ahead || position.to == null) ? POSITION_AHEAD_BARS + 2 : 0;
   useEffect(() => {
     const a = api.current;
     if (!a) return;
     const shade = new PositionShade();
     a.series.attachPrimitive(shade as any);
     shade.set(position ?? null, bars().map((k) => Math.floor(k.t / 1000)), barMsOf(interval) / 1000);
+    const ts = a.chart.timeScale();
+    if (ts.options().rightOffset < aheadRef.current) ts.applyOptions({ rightOffset: aheadRef.current });
     return () => {
       try {
         a.series.detachPrimitive(shade as any);
@@ -2506,7 +2511,7 @@ export function Candles({
           const at = candles.findIndex((k) => k.t >= until);
           return at < 0 ? n - 1 : at;
         })();
-        let hi = until == null ? n + 3 : Math.min(n + 3, j + 20);
+        let hi = until == null ? n + 3 + aheadRef.current : Math.min(n + 3, j + 20);
         let lo = Math.max(0, i - 20);
         if (hi - lo < 60) lo = Math.max(0, hi - 60);
         if (hi - lo < 60) hi = lo + 60;
@@ -2514,7 +2519,7 @@ export function Candles({
         a.chart.timeScale().setVisibleLogicalRange({ from: lo, to: hi });
       } else if (from != null) {
         const i = candles.findIndex((k) => k.t >= from);
-        if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 });
+        if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 + aheadRef.current });
       } else showLatest(a.chart, candles.length);
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills, candleStyle]);
