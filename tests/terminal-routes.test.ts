@@ -705,8 +705,10 @@ describe.skipIf(!DB)("the terminal against a stub venue", () => {
     expect(calls.map((c) => c.path)).toEqual([]);
     // The venue speaks on the stream: a full read follows within the second.
     streamSockets[0].send(JSON.stringify({ e: "ALGO_UPDATE", T: Date.now(), E: Date.now(), o: { s: "BTCUSDT", aid: 1, X: "NEW" } }));
-    await waitFor(async () => calls.length, (n) => n > 0);
-    expect(calls.some((c) => c.path === "/fapi/v2/positionRisk" || c.path === "/fapi/v1/openOrders")).toBe(true);
+    // Waited for by name: another call can leave first, and looking then failed the run about once a week.
+    const fullRead = () => calls.some((c) => c.path === "/fapi/v2/positionRisk" || c.path === "/fapi/v1/openOrders");
+    await waitFor(async () => fullRead(), Boolean);
+    expect(fullRead()).toBe(true);
     // Tidy.
     await send("POST", `/api/terminal/trades/${trade.id}/close`, {});
     await send("PUT", "/api/account-settings", { name: "Binance Watched", feeMode: "percent", makerFee: 0, takerFee: 0, track: false }, me);
