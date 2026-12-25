@@ -160,7 +160,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   let m: typeof import("../server/propr-live");
   let store: (typeof import("../server/storage"))["callSheetStore"];
   let saveKey: (key: string) => Promise<{ status: number; body: any }>;
-  let press: (what: string) => Promise<{ status: number; body: any }>;
+  let press: (what: string, id?: string) => Promise<{ status: number; body: any }>;
   const put = (t: CoachTrade) => store.set("trades", t.id, JSON.stringify(t), iso(Date.now()));
   const now = () => Date.now();
   const fresh = (x: Partial<CoachTrade> = {}) => call({ postedAt: iso(now() + 1500), ...x });
@@ -201,7 +201,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await posts[path]({ body }, res);
       return out;
     };
-    press = (what) => to("live")({ do: what });
+    press = (what, id) => to("live")({ do: what, id });
     saveKey = (key) => to("key")({ key });
   });
   afterEach(() => {
@@ -406,7 +406,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await put(fresh({ id: "on", instrument: "BTC", postedAt: days(2), status: "open" }));
     await tick();
     expect((await doc()).trades.map((t) => t.id)).toEqual(["on"]);
-    expect((await doc()).waiting).toEqual([{ id: "far", instrument: "ABC", side: "long", entry: 90 }]);
+    expect((await doc()).waiting).toEqual([{ id: "far", source: "coach-a", instrument: "ABC", side: "long", entry: 90, off: 0.109 }]);
     mids.ABC = "91";
     await tick();
     expect((await doc()).trades.map((t) => t.id)).toEqual(["far", "on"]);
@@ -434,6 +434,67 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake.phaseOf = () => ({ currentPhaseId: null, phases: [{ attemptPhaseId: "ap1", phaseId: "ph1", order: 1, status: "not_started", startingBalance: "10000" }] });
     expect((await press("test")).status).toBe(200);
     expect((await doc()).size).toBe(10000);
+  });
+  it("gets in at the price now when the coach is already in, and never rests at his entry for a retest", async () => {
+    await begin();
+    await put(fresh({ id: "in", status: "open" }));
+    await tick();
+    // The stand-in fills an order through the price at once.
+    expect(fake.entries[0]).toMatchObject({ type: "limit", price: "101.2", status: "filled" });
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "in", state: "open", ticket: { market: true, stop: 95 } });
+    // One that waited at the entry while the coach got in is taken back, and looked at again at the price now.
+    await put(fresh({ id: "w", instrument: "BTC", entry: 100, stop: 95 }));
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "w", state: "resting" });
+    await put(fresh({ id: "w", instrument: "BTC", entry: 100, stop: 95, status: "open" }));
+    mids.BTC = "104";
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 90_000);
+    expect(fake.on.filter((o) => o.base === "BTC")).toEqual([]);
+    expect((await doc()).decisions.find((d) => d.id === "w")).toMatchObject({ ticket: null, why: "price has left the entry" });
+  });
+  it("waits for a call's own condition, remembers it once met, and only then for the entry", async () => {
+    await begin();
+    await put(fresh({ id: "tr", entry: 100, stop: 95, triggerPrice: 106, triggerDir: "above" } as never));
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting).toEqual([{ id: "tr", source: "coach-a", instrument: "ABC", side: "long", entry: 100, cond: "above 106" }]);
+    mids.ABC = "107";
+    await tick();
+    expect((await doc()).triggered).toHaveProperty("tr");
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "tr", off: 0.065 });
+    mids.ABC = "101";
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "tr", state: "resting" });
+  });
+  it("takes back an order that went out before its condition was met", async () => {
+    await begin();
+    await put(fresh({ id: "tr" }));
+    await tick();
+    expect(fake.on).toHaveLength(3);
+    await put(fresh({ id: "tr", triggerPrice: 106, triggerDir: "above" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.on).toEqual([]);
+    expect((await doc()).trades).toEqual([]);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "tr", cond: "above 106" });
+  });
+  it("closes a trade the owner does not want: the order cancelled or the position closed, and not taken again", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await put(fresh({ id: "b", instrument: "BTC", status: "open" }));
+    await tick();
+    await tick();
+    expect((await doc()).trades.map((t) => [t.id, t.state])).toEqual([["b", "open"], ["a", "resting"]]);
+    expect((await press("close", "a")).status).toBe(200);
+    expect((await press("close", "b")).status).toBe(200);
+    expect((await press("close", "nope")).body.message).toMatch(/not running/);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 10_000);
+    expect(fake.on).toEqual([]);
+    expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+    expect((await doc()).trades.map((t) => [t.id, t.state, t.how])).toEqual([["b", "done", "closed by you"], ["a", "done", "closed by you"]]);
+    for (let i = 0; i < 2; i++) await m.proprLiveTick(now() + 20_000);
+    expect(fake.entries.filter((o) => o.status === "open")).toEqual([]);
+    expect((await doc()).trades).toHaveLength(2);
   });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();

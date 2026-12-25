@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { callConfidence } from "../shared/pilot";
+import { reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
 import { PROPR_LIMITS, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
@@ -30,11 +32,36 @@ describe("propr: which calls it takes", () => {
   });
   it("takes a trade the coach has been in for days only near his entry and untouched", () => {
     const old = (x: Partial<CoachTrade> = {}) => trade({ status: "open", postedAt: ago(3 * 24 * 60), ...x });
-    expect(judge(old()).ticket?.entry).toBe(100);
-    expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.entry).toBe(100);
+    // In at the price now (101, and a little through it so that it fills), sized to the stop from there.
+    expect(judge(old()).ticket).toMatchObject({ entry: 101.2, stop: 95, market: true });
+    expect(judge(old()).ticket!.risk).toBeCloseTo(judge().ticket!.risk, 0);
+    expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.market).toBe(true);
+    expect(judge(old(), { ...market, mid: 97 }).why).toBe("price is too near the stop");
+    expect(judge().ticket?.market).toBeUndefined();
     expect(judge(old(), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(old({ stopInitial: 95, stop: 100 })).why).toBe("he has changed it since");
     expect(judge(old({ events: [{ at: ago(60), kind: "tp", pct: 50 }] as never })).why).toBe("he has changed it since");
+  });
+  it("rates a call by how much of it is the coach's own, and by what the owner checked or set", () => {
+    expect(callConfidence(trade())).toEqual({ score: 100, entry: "given", stop: "given", target: "given" });
+    expect(callConfidence(trade({ inferred: ["stop"] })).score).toBe(76);
+    expect(callConfidence(trade({ target: undefined }))).toMatchObject({ score: 70, target: "none" });
+    expect(callConfidence(trade({ target: undefined, inferred: ["entry", "stop"] })).score).toBe(28);
+    expect(callConfidence(trade({ entry: undefined, stop: undefined, target: undefined }))).toMatchObject({ score: 0, entry: "none", stop: "none" });
+    // His own stop is no longer a guess; the checked mark vouches for what was worked out, not for what is missing.
+    expect(callConfidence(trade({ inferred: ["stop", "target"], own: { stop: 94 } })).score).toBe(82);
+    expect(callConfidence(trade({ target: undefined, inferred: ["entry", "stop"], own: { checked: "2026-03-01T00:00:00Z" } }))).toEqual({ score: 70, entry: "given", stop: "given", target: "none", checked: true });
+    const sized = (x: Partial<CoachTrade>) => judge(trade(x)).ticket?.risk;
+    expect(sized({ inferred: ["stop"], own: { checked: "2026-03-01T00:00:00Z" } })).toBe(sized({ inferred: ["stop"] }));
+  });
+  it("lays the owner's corrected entry over the coach's, and keeps his comment and checked mark", () => {
+    const t = trade({ own: { stop: 94 } });
+    const p = reviewPatchOf(t, { entry: 101, comment: " late fill ", checked: true }, "2026-03-01T00:00:00Z");
+    expect(p.own).toEqual({ stop: 94, entry: 101, comment: "late fill", checked: "2026-03-01T00:00:00Z" });
+    const laid = withOwn({ ...t, ...p });
+    expect(laid).toMatchObject({ entry: 101, coachEntry: 100, stop: 94 });
+    expect(withOwn(laid)).toMatchObject({ entry: 101, coachEntry: 100 });
+    expect(reviewPatchOf(laid, { entry: null, comment: "", checked: false }, "x").own).toEqual({ stop: 94 });
   });
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");

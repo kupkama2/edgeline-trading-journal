@@ -32,6 +32,10 @@ export const PROPR_LIMITS = {
   leave: 0.05,
   /** How far price may have gone from the entry towards the target, in R, when the coach is already in. */
   drift: 0.25,
+  /** The coach is in: the order goes in at the price now, this far through it so that it fills. */
+  cross: 0.002,
+  /** Of the way from the coach's entry to his stop: nearer the stop than this, the trade is nearly over. */
+  nearStop: 0.5,
 } as const;
 
 /** Propr's fee on each fill, resting or not. In and out it is 0.15% of the position, which a near stop feels. */
@@ -59,6 +63,8 @@ export interface ProprTicket {
   size: number;
   /** Dollars lost at the stop, fees in and out included. */
   risk: number;
+  /** The coach was already in: taken at the price then, not at his entry. */
+  market?: true;
 }
 /** One call, decided once. `why` says what kept it out. */
 export interface ProprDecision {
@@ -137,6 +143,16 @@ const touched = (t0: CoachTrade, nowMs: number): boolean => {
   return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
 };
 
+/** The price a waiting call's own condition names ("above 92"), where it points the trade's way. */
+export function triggerOf(t: CoachTrade): { price: number; dir: "above" | "below" } | null {
+  const dir = t.side === "long" ? "above" : t.side === "short" ? "below" : null;
+  return dir && typeof t.triggerPrice === "number" && t.triggerPrice > 0 && t.triggerDir === dir ? { price: t.triggerPrice, dir } : null;
+}
+export const triggerHit = (t: CoachTrade, mid: number): boolean => {
+  const g = triggerOf(t);
+  return !g || (g.dir === "above" ? mid >= g.price : mid <= g.price);
+};
+
 const no = (why: string) => ({ ticket: null, why });
 
 /** A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. */
@@ -162,12 +178,17 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   // A limit on the far side of price fills at once, before the breakout the coach is waiting for.
   if (waiting && dir * (m.mid - plan.entry) < 0) return no("waits for a breakout");
 
+  // The coach is in: taken now, at the price now, as the paper pilot does. Never at his entry on a later retest.
+  if (!waiting && (dir * (m.mid - plan.stop)) / per < PROPR_LIMITS.nearStop) return no("price is too near the stop");
+  const entry = waiting ? plan.entry : m.mid * (1 + dir * PROPR_LIMITS.cross);
+  const away = Math.abs(entry - plan.stop);
+
   const fee = m.other?.fee ?? PROPR_FEE;
   if (m.other) {
     if (Math.abs(plan.entry - m.mid) > OTHER.far * m.mid) return no("its price is not this market's");
-    if (2 * fee * plan.entry > per) return no("the stop is nearer than the fees");
+    if (2 * fee * entry > away) return no("the stop is nearer than the fees");
     // Each of these markets is held on its own margin, and is closed when that is gone.
-    if (per / plan.entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
+    if (away / entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
   }
 
   const other = book.sides.get(m.coin);
@@ -176,12 +197,12 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
 
   const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target");
   const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1);
-  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: plan.entry, stop: plan.stop, target: plan.target, risk: (risk * per) / (per + plan.entry * 2 * fee) });
+  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
   if (book.openRisk + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100 }, why: null };
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(waiting ? {} : { market: true as const }) }, why: null };
 }
 
 /* -------------------------------- the orders ------------------------------- */
