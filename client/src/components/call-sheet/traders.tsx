@@ -9,7 +9,7 @@ import { reclaimSays, triggerOf } from "@shared/propr";
 import { askChat } from "@/lib/chat-ask";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, COND_HELP, condPatch, withCond, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeLead, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, entryRange, entryText, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, COND_HELP, condPatch, withCond, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeLead, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, ConfMark, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
@@ -410,7 +410,7 @@ function ReviewForm({ t }: { t: CoachTrade }) {
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
           Entry
-          <input className={`${input} w-28`} type="number" step="any" inputMode="decimal" placeholder={typeof coach === "number" ? String(coach) : "not given"} value={entry} onChange={(e) => setEntry(e.target.value)} data-testid="input-review-entry" />
+          <input className={`${input} w-28`} type="number" step="any" inputMode="decimal" placeholder={t.status === "planned" && entryRange(t) ? entryText(t) : typeof coach === "number" ? String(coach) : "not given"} value={entry} onChange={(e) => setEntry(e.target.value)} data-testid="input-review-entry" />
         </label>
         {t.status === "planned" && (
           <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
@@ -634,10 +634,13 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
   const candles = ctx.candles[k];
   // Drawn as a box on the chart: an entry, a side, and a fill.
   const boxed = num(t.entry) && t.status !== "planned" && !!dir;
+  // A range to enter between: while it waits, its two edges are the entry and nothing is drawn at the middle.
+  const range = entryRange(t);
   const levels = useMemo(() => {
     const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean; bare?: boolean }[] = [];
     // A price the scan worked out, not one the coach gave, is dashed and says so.
-    if (num(t.entry)) out.push({ price: t.entry, title: got ? "coach entry" : isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
+    const at = range && !boxed ? [range.hi, range.lo] : num(t.entry) ? [t.entry] : [];
+    for (const price of at) out.push({ price, title: got ? "coach entry" : isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
     // A layered entry: every rung, filled ones solid, resting ones dotted. The entry line is their filled average.
     tradeLadders(t).forEach((r) => {
       if (num(t.entry) && Math.abs(r.price - t.entry) <= Math.abs(t.entry) * 1e-6) return;
@@ -646,11 +649,10 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
     laterTargets(t).forEach((p, i) => out.push({ price: p, title: `TP${i + 2}`, color: upColor(), dotted: true, keep: true }));
     // Where the stop started, faint, once it has been moved: the stop and target themselves are the draggable lines.
     if (stopMoved) out.push({ price: s0 as number, title: "initial stop", color: "#787b86", dotted: true });
-    // A zone the coach gave for the entry, the stop or the target: its far edge drawn beside the price itself.
+    // A zone the coach gave for the stop or the target: its far edge drawn beside the price itself.
     const zone = (lo: unknown, hi: unknown, title: string, color: string) => {
       if (num(lo) && num(hi) && hi !== lo) out.push({ price: hi, title: `${title} zone`, color, dotted: true, keep: true });
     };
-    zone(t.entry, t.entryHigh, "entry", coachColor(ctx, t.source));
     zone(t.stop, t.stopHigh, "stop", downColor());
     zone(t.target, t.targetHigh, "target", upColor());
     // The condition the trade waits on, labelled with its side and target ("above → 49,950"). On the entry, it names the entry line.
@@ -672,7 +674,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [!!got, boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, t.inferred, t.triggerPrice, t.triggerDir, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  }, [!!got, boxed, t.ladders, t.filled, t.targets, t.entry, range?.lo, range?.hi, t.stopHigh, t.targetHigh, t.entryImplied, t.note, t.inferred, t.triggerPrice, t.triggerDir, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
   // The stop over the trade's life and what the coach did along the way, each at its time and price.
   const path = useMemo(() => stopPath(t), [t]);
   const tags = useMemo(() => {
@@ -698,19 +700,20 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
     // Our own trade of it: from our fill, at our price, to the stop and target on our book.
     if (got) return { whole: true, from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: num(got.target) ? got.target : num(t.target) ? t.target : null };
     // Still waiting: the box it would be, ahead of price.
-    if (t.status === "planned") return num(t.stop) || num(t.target) ? { from: Math.floor(t0 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
+    if (t.status === "planned") return num(t.stop) || num(t.target) || range ? { from: Math.floor(t0 / 1000), entry: t.entry, range, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
     return {
       from: Math.floor(t0 / 1000),
       to: ends.length ? Math.min(...ends) : null,
       entry: t.entry,
+      range,
       stop: num(t.stop) ? t.stop : null,
       target: num(t.target) ? t.target : null,
       best: ex && ex.fav > 0 && ex.favAt ? { price: t.entry + dir * ex.fav, at: ex.favAt } : null,
       stops: path.length > 1 ? path : undefined,
       tags: tags.length ? tags : undefined,
     };
-  }, [t.entry, t.stop, t.target, t.status, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt, path, tags, got?.from, got?.entry, got?.stop, got?.target]);
+  }, [t.entry, range?.lo, range?.hi, t.stop, t.target, t.status, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt, path, tags, got?.from, got?.entry, got?.stop, got?.target]);
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(

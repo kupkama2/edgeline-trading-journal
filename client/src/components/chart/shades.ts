@@ -10,6 +10,7 @@ import {
 } from "lightweight-charts";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartPosition } from "@/components/call-sheet/call-chart";
+import { boxFrom } from "@shared/call-sheet-trades";
 import { tfMs } from "@/lib/timeframes";
 import { lookColor, type LineDash, type LineLook } from "@/lib/indicator-styles";
 import { type Profile } from "@shared/indicators";
@@ -539,10 +540,12 @@ export class PositionShade {
               const wide = pos.ahead ? left + POSITION_AHEAD_BARS * sp : pos.to == null ? Math.max(left + POSITION_MIN_BARS * sp, xl + sp / 2 + POSITION_AHEAD_BARS * sp) : xl + sp / 2;
               const right = Math.min(W, wide);
               if (right <= left) return;
-              const box = (py: number | null, rgb: string, x0: number, x1: number, fill: number, edge: number, dash: boolean) => {
+              const box = (price: number | null | undefined, rgb: string, x0: number, x1: number, fill: number, edge: number, dash: boolean, from?: number) => {
+                const py = Y(price);
                 if (py == null) return;
-                const top = Math.max(0, Math.min(ey, py));
-                const bottom = Math.min(H, Math.max(ey, py));
+                const fy = Y(from ?? boxFrom(pos, price as number)) ?? ey;
+                const top = Math.max(0, Math.min(fy, py));
+                const bottom = Math.min(H, Math.max(fy, py));
                 if (bottom - top < 1 || x1 - x0 <= 1) return;
                 c.fillStyle = `rgba(${rgb},${fill})`;
                 c.fillRect(x0, top, x1 - x0, bottom - top);
@@ -565,9 +568,9 @@ export class PositionShade {
                 while (bi < n - 1 && t[bi] < pos.best.at) bi++;
                 while (bi > 0 && t[bi] > pos.best.at) bi--;
                 const xg = X(bi);
-                if (xg != null) box(Y(pos.best.price), "178,181,190", left, Math.min(W, Math.max(right, xg + sp / 2)), 0.05, 0.35, true);
+                if (xg != null) box(pos.best.price, "178,181,190", left, Math.min(W, Math.max(right, xg + sp / 2)), 0.05, 0.35, true);
               }
-              box(Y(pos.target), "178,181,190", left, right, pos.ahead ? 0.08 : 0.14, 0.4, !!pos.ahead);
+              box(pos.target, "178,181,190", left, right, pos.ahead ? 0.08 : 0.14, 0.4, !!pos.ahead);
               const steps = pos.stops && pos.stops.length > 1 ? pos.stops : null;
               if (steps) {
                 // A moved stop: each stop from its time to the next move, so the zone steps where it was moved.
@@ -576,16 +579,20 @@ export class PositionShade {
                   const xe = i + 1 < steps.length ? xAt(steps[i + 1].from) : right;
                   if (xs == null || xe == null) return;
                   const lastStep = i === steps.length - 1;
-                  box(Y(st.price), "41,98,255", Math.max(left, xs), Math.min(right, xe), lastStep ? 0.2 : 0.1, 0.5, !lastStep);
+                  box(st.price, "41,98,255", Math.max(left, xs), Math.min(right, xe), lastStep ? 0.2 : 0.1, 0.5, !lastStep);
                 });
-              } else box(Y(pos.stop), "41,98,255", left, right, pos.ahead ? 0.12 : 0.2, 0.5, !!pos.ahead);
+              } else box(pos.stop, "41,98,255", left, right, pos.ahead ? 0.12 : 0.2, 0.5, !!pos.ahead);
+              // The range he enters between: what the box opens from while it waits, a faint band behind the fill after.
+              if (pos.range) box(pos.range.hi, "178,181,190", left, right, pos.ahead ? 0.22 : 0.12, pos.ahead ? 0.9 : 0.45, !pos.ahead, pos.range.lo);
               // The entry, across the box.
               c.setLineDash([]);
-              c.strokeStyle = "rgba(178,181,190,0.9)";
-              c.beginPath();
-              c.moveTo(left, Math.round(ey) + 0.5);
-              c.lineTo(right, Math.round(ey) + 0.5);
-              c.stroke();
+              if (!(pos.range && pos.ahead)) {
+                c.strokeStyle = "rgba(178,181,190,0.9)";
+                c.beginPath();
+                c.moveTo(left, Math.round(ey) + 0.5);
+                c.lineTo(right, Math.round(ey) + 0.5);
+                c.stroke();
+              }
               // The coach's management, tagged at its time and price.
               c.font = `${Math.round(10 * vr)}px sans-serif`;
               c.textBaseline = "middle";
