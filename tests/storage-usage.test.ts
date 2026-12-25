@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * How much the screenshots take, counted in one statement.
  *
  * The count used to read every trade id of the account and send them back, one parameter each: slower with every
- * trade, and no answer at all once there were more than Postgres's 65,535 parameters. It is one join now. This holds
+ * trade, and no answer at all once there were more than Postgres's 65,535 parameters. It also counted characters,
+ * which reads every screenshot whole. It is one join over the stored sizes now. This holds
  * it to the old count on a journal of every kind of trade beside another account's, and to an answer on a journal
  * longer than that limit.
  */
@@ -89,6 +90,19 @@ describe.skipIf(!DB)("storage usage", () => {
     const b = await B.imageUsage();
     expect(b).toEqual({ images: 2, bytes: 333 + 4444 });
     expect(b).toEqual(await asBefore(B));
+  });
+
+  it("counts bytes, which for a screenshot is its characters", async () => {
+    const { sql } = await import("../server/db");
+    // Every screenshot the app stores is a base64 data URL: plain ASCII, so as many bytes as characters.
+    const [row] = await sql`SELECT count(*)::int AS n, count(*) FILTER (WHERE length(data) = octet_length(data))::int AS same FROM trade_images i JOIN trades t ON t.id = i.trade_id WHERE t.user_id IN ${sql([idOf(A), idOf(B)])}`;
+    expect(row.n).toBe(17);
+    expect(row.same).toBe(17);
+    // Text that is not ASCII, which no screenshot is, counts what it takes to store: "é" is two bytes.
+    const [t] = await Empty.createTrades([{ ...base, entryTime: at(5), status: "open" } as any]);
+    await Empty.addTradeImage(t.id, "other", "é".repeat(10));
+    expect(await Empty.imageUsage()).toEqual({ images: 1, bytes: 20 });
+    await Empty.deleteTrade(t.id);
   });
 
   it("is nothing for an account with no trades, and for trades with no screenshots", async () => {
