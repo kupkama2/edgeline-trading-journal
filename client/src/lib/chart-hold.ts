@@ -17,3 +17,6 @@ export const priceLetGo = (drag: { moved: boolean; price?: number } | null): num
 
 /** The pointer's height kept on the price pane, so a held line is never set to a price nobody can see. */
 export const insidePane = (y: number, height: number): number => (height > 0 ? Math.min(Math.max(y, 0), height - 1) : y);
+
+/** Whether a line stands where the owner let it go, as near as the venue's rounding of the price leaves it. */
+export const putThere = (price: number, letGo: number | null): boolean => letGo != null && Math.abs(price - letGo) <= Math.abs(letGo) * 1e-4;
