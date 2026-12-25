@@ -226,6 +226,26 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       const now = await read("", tag);
       expect(now.status).toBe(200);
       expect((await now.json()).videos).toEqual([{ id: "v1", title: "Two" }]);
+      // Every kind of document the page is given, come, changed by one letter and gone: never answered as the same.
+      let last = now.headers.get("etag")!;
+      const moved = async (what: string, write: any) => {
+        await applyCallWrites([write]);
+        const r = await read("", last);
+        expect(r.status, what).toBe(200);
+        last = r.headers.get("etag")!;
+        expect((await read("", last)).status, `after ${what}`).toBe(304);
+        return r.json();
+      };
+      const empty = (await (await read()).json()) as Record<string, any>;
+      for (const collection of ["calls", "days", "trades", "videos", "meta"]) {
+        const id = "2026-03-10__one";
+        const text = async (data: object) => JSON.stringify((await moved(`${collection} written`, { op: "set", collection, id, data }))[collection]);
+        expect(await text({ note: "a" })).toContain('"note":"a"');
+        expect(await text({ note: "b" })).toContain('"note":"b"');
+        expect((await moved(`${collection} deleted`, { op: "delete", collection, id }))[collection]).toEqual(empty[collection]);
+      }
+      // Of the copy's own document the page is given only when it last ran.
+      expect((await moved("the copy ran", { op: "set", collection: "meta", id: "artifactSync", data: { lastRunAt: at } })).copy.lastRunAt).toBe(at);
     } finally {
       delete process.env.CALL_SHEET_TOKEN;
       await callSheetStore.clear();
