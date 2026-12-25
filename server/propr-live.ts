@@ -241,6 +241,7 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
       const at = hlWire(Number(((g.close?.band ? trendBand(bars, g.dir) : null) ?? g.price).toPrecision(5)));
       if (!met) return { waits: true, cond: g.close ? reclaimSays(g.close, g.close.band && trendBand(bars, g.dir) == null ? `${at}, too little history` : at, g.dir) : `${g.dir} ${at}` };
       (doc.triggered ??= {})[c.id] = now;
+      (doc.metAs ??= {})[c.id] = JSON.stringify(triggerOf(c));
     }
     return waitsFar(x, px) ? { waits: true, off: typeof x.entry === "number" && px > 0 ? Math.abs(x.entry - px) / px : undefined } : null;
   };
@@ -436,6 +437,17 @@ async function pass(now: number): Promise<void> {
   for (const id of calls.size ? Object.keys(doc.broke ?? {}) : []) {
     const c = calls.get(id);
     if (!c || c.status !== "planned" || !brokeFor(doc, c)) delete doc.broke![id];
+  }
+  // A condition that was met is met as it stood: changed by the coach since, it is checked anew.
+  for (const id of calls.size ? Object.keys(doc.triggered ?? {}) : []) {
+    const c = calls.get(id);
+    if (!c) continue;
+    const as = JSON.stringify(triggerOf(c));
+    if (doc.metAs?.[id] == null) (doc.metAs ??= {})[id] = as;
+    else if (doc.metAs[id] !== as && c.status === "planned") {
+      delete doc.triggered![id];
+      delete doc.metAs[id];
+    }
   }
   for (const id of calls.size ? Object.keys(doc.unfilled ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.unfilled![id];
   // Conditions marked as met on the paper pilot's word before closes were checked here (25 Dec 2026, 18:35 UTC): a

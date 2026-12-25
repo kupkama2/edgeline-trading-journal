@@ -258,7 +258,8 @@ const no = (why: string) => ({ ticket: null, why });
  * short of the entry, so that the condition being met is the breakout.
  */
 export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: number }, broke: boolean): boolean {
-  if (t.status !== "planned") return false;
+  // A level is a limit only.
+  if (t.status !== "planned" || t.id.startsWith("lv:")) return false;
   const g = triggerOf(t);
   return broke || (!!g && (plan.side === "long" ? plan.entry >= g.price : plan.entry <= g.price));
 }

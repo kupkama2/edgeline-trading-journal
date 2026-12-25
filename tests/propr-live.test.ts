@@ -651,6 +651,25 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(cd.ticket).toMatchObject({ entry: 100 });
     expect(cd.ticket).not.toHaveProperty("market");
   });
+  it("checks a condition anew when the coach changes it after it was met", async () => {
+    await begin();
+    mids.ABC = "97";
+    const call = (x: object) => fresh({ id: "ch", entry: 100, stop: 95, target: 115, triggerDir: "above", ...x } as never);
+    await put(call({ trigger: "above 98", triggerPrice: 98 }));
+    await tick();
+    mids.ABC = "98.5";
+    await tick();
+    expect((await doc()).triggered?.ch).toBeDefined();
+    // Now he wants price above 102 first: 100.1 is not it, and nothing is bought.
+    await put(call({ trigger: "above 102", triggerPrice: 102 }));
+    mids.ABC = "100.1";
+    fake.mark = 100.1;
+    await tick();
+    await tick();
+    expect((await doc()).triggered?.ch).toBeUndefined();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.find((w) => w.id === "ch")?.cond).toBe("above 102");
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";
