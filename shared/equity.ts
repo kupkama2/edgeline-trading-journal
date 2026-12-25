@@ -12,7 +12,6 @@
  * what was at risk then, and a trade from before the first snapshot has no
  * percentage at all — a blank rather than a number borrowed from later.
  */
-import { parseLooseNumber } from "./loose-number";
 
 export interface BalanceRow {
   account: string;
@@ -67,16 +66,16 @@ export function parseRiskBudget(
 ): { dollars: number | null; percent: number | null } {
   const s = text.trim();
   if (!s) return { dollars: null, percent: null };
-  const n = parseLooseNumber(s);
-  if (n == null || n < 0) return { dollars: null, percent: null };
-  if (s.endsWith("%")) {
-    const percent = n;
+  const pct = /^(\d+(?:\.\d+)?)\s*%$/.exec(s);
+  if (pct) {
+    const percent = Number(pct[1]);
     return {
       percent,
       dollars: equity != null && equity > 0 ? (equity * percent) / 100 : null,
     };
   }
-  return { dollars: n > 0 ? n : null, percent: null };
+  const n = Number(s.replace(/^\$/, ""));
+  return Number.isFinite(n) && n > 0 ? { dollars: n, percent: null } : { dollars: null, percent: null };
 }
 
 /** "0.9%" — one decimal, two when it is under a tenth of a percent. */

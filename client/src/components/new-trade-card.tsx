@@ -590,8 +590,9 @@ export function NewTradeCard({
     const s = Number(v.initialStop);
     const t = Number(v.initialTarget);
     const sz = Number(v.size);
-    if (![e, s].every((x) => isFinite(x) && x !== 0)) return null;
+    if (![e, s, t].every((x) => isFinite(x) && x !== 0)) return null;
     const risk = Math.abs(e - s);
+    const reward = Math.abs(t - e);
     if (!risk) return null;
 
     // 1R has to agree with the broker, so it needs the same two adjustments the
@@ -603,8 +604,7 @@ export function NewTradeCard({
     const perPoint = qty * perContract;
     return {
       risk,
-      // A target is optional: without one there is a risk but no R:R yet.
-      rr: isFinite(t) && t !== 0 ? Math.abs(t - e) / risk : null,
+      rr: reward / risk,
       /*
        * No size is no dollar risk — not a risk of nothing.
        *
@@ -1930,14 +1930,12 @@ export function NewTradeCard({
                 <span title="how far the stop is from the entry, in price">
                   stop <span className="text-foreground">{num(preview.risk)}</span> pts
                 </span>
-                {preview.rr != null && (
-                  <span>
-                    R:R{" "}
-                    <span className={preview.rr >= 2 ? "text-gain" : "text-foreground"}>
-                      {num(preview.rr, 1)}
-                    </span>
+                <span>
+                  R:R{" "}
+                  <span className={preview.rr >= 2 ? "text-gain" : "text-foreground"}>
+                    {num(preview.rr, 1)}
                   </span>
-                )}
+                </span>
                 {preview.exposure && (
                   <span
                     data-testid="text-exposure"

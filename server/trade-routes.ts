@@ -127,10 +127,6 @@ const importPositionsBodySchema = z.object({
  * so an entry time is required — a backfilled trade with no timestamp would sit
  * on today's calendar and quietly corrupt every time-of-day breakdown.
  */
-/** The instrument an imported row belongs to, as the entry card files it: BTCUSDT is BTC, MNQU6 is NQ. Comparing the raw text let a second upload double the history. */
-const instrumentOf = (raw: string, cat: Parameters<typeof collapseToInstrument>[1]) =>
-  splitTypedSymbol(raw).contract ? normalizeSymbol(raw) : collapseToInstrument(normalizeSymbol(raw), cat);
-
 const csvImportBodySchema = z.object({
   styleId: z.number().int().nullable().optional(),
   trades: z
@@ -140,7 +136,6 @@ const csvImportBodySchema = z.object({
         direction: directionEnum,
         size: z.number().positive(),
         sizeUnit: sizeUnitEnum.optional(),
-        pointValue: z.number().positive().nullable().optional(),
         entryPrice: z.number(),
         initialStop: z.number().nullable().optional(),
         initialTarget: z.number().nullable().optional(),
@@ -329,16 +324,15 @@ export function registerTradeRoutes(app: Express): void {
       typedEdit && !contractFor(typedEdit) ? await ensureCatalogue().catch(() => []) : [];
     const instrumentChanged = nextSymbol != null && nextSymbol !== existing.symbol;
     const split = typedEdit ? splitTypedSymbol(typedEdit) : null;
-    // MNQ corrected to NQ is the same instrument at ten times the size, so a different contract re-derives too.
-    const contractChanged =
-      typedEdit != null && typedEdit !== (existing.contract || existing.symbol) && (split!.contract != null || existing.contract != null);
-    const rederive = parsed.data.trade.pointValue == null && (instrumentChanged || contractChanged);
-    const remembered = rederive ? lastPointValueFor(typedEdit, await store(req).pointValueHistory()) : null;
 
     const trade = typedEdit
       ? {
           ...parsed.data.trade,
-          ...(rederive ? { pointValue: pointValueFor(typedEdit, remembered) } : {}),
+          ...(parsed.data.trade.pointValue != null
+            ? {}
+            : instrumentChanged
+              ? { pointValue: pointValueFor(typedEdit) }
+              : {}),
           symbol: split!.contract ? split!.symbol : collapseToInstrument(split!.symbol, editCat),
           // A spot pair clears it, a contract sets it, and a round-trip of the
           // same text leaves the stored value exactly as it was.
@@ -412,11 +406,10 @@ export function registerTradeRoutes(app: Express): void {
     const now = new Date().toISOString();
     // An order already waiting in the journal (same instrument, side, entry and size) is not written again: pasting
     // the same orders twice does not double them.
-    const cat = await ensureCatalogue().catch(() => []);
     const waiting = (await store(req).listOnOrWaiting()).filter((t) => t.status === "pending");
     const rows = parsed.data.trades.map((c) => ({
       styleId: parsed.data.styleId ?? null,
-      symbol: instrumentOf(c.symbol, cat),
+      symbol: normalizeSymbol(c.symbol),
       pointValue: pointValueFor(c.symbol),
       direction: c.direction,
       size: c.size,
@@ -611,13 +604,12 @@ export function registerTradeRoutes(app: Express): void {
     if (!parsed.success)
       return res.status(400).json({ message: "Invalid import", issues: parsed.error.issues });
 
-    const cat = await ensureCatalogue().catch(() => []);
     const rows = parsed.data.trades.map((c) => {
       const closed = c.exitPrice != null;
       return {
         styleId: parsed.data.styleId ?? null,
-        symbol: instrumentOf(c.symbol, cat),
-        pointValue: c.pointValue ?? pointValueFor(c.symbol),
+        symbol: normalizeSymbol(c.symbol),
+        pointValue: pointValueFor(c.symbol),
         direction: c.direction,
         size: c.size,
         sizeUnit: c.sizeUnit ?? "base",
