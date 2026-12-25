@@ -209,13 +209,15 @@ async function get(base: string, path: string, timeoutMs = 12_000): Promise<any>
       // diagnosis and a shrug. A 429 or 418 is remembered until the end the
       // venue names, so the next request waits instead of making it longer.
       let said = "";
-      if (res.status === 429 || res.status === 418) {
+      // A 400 says what was wrong with the question ("Invalid symbol."), which the status alone does not.
+      if (res.status === 400 || res.status === 429 || res.status === 418) {
         try {
           const j: any = await res.json();
           said = j?.msg ? ` — ${String(j.msg)}` : "";
         } catch {
           /* no body worth reading */
         }
+        // Only a 429 or a 418 is held against the host.
         noteRateLimit(host, res.status, said, Number(res.headers.get("retry-after")) || null);
       }
       throw new Error(`${host} → HTTP ${res.status} on ${path.split("?")[0]}${said}`);
@@ -256,7 +258,8 @@ export async function fetchCatalogue(): Promise<BinanceSymbol[]> {
   status.lastTriedAt = new Date().toISOString();
   const [futures, spot] = await Promise.allSettled([
     getAny(FUTURES_HOSTS, "/fapi/v1/exchangeInfo"),
-    getAny(SPOT_HOSTS, "/api/v3/exchangeInfo"),
+    // Without the permission lists, most of a 17 MB answer nothing here reads; parsing it whole once a day nearly filled the host's memory.
+    getAny(SPOT_HOSTS, "/api/v3/exchangeInfo?showPermissionSets=false"),
   ]);
 
   const out: BinanceSymbol[] = [];
