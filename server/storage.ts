@@ -554,12 +554,6 @@ export class DatabaseStorage implements IStorage {
     return Boolean(row);
   }
 
-  /** Our trade ids, for the child-table lookups that fan out from a list. */
-  private async myTradeIds(): Promise<number[]> {
-    const rows = await db.select({ id: trades.id }).from(trades).where(this.owns(trades));
-    return rows.map((r) => r.id);
-  }
-
   /* --------------------------- trading styles --------------------------- */
 
   async listTradingStyles(): Promise<TradingStyle[]> {
@@ -1226,15 +1220,16 @@ export class DatabaseStorage implements IStorage {
    * account: someone else's screenshots are not your storage problem.
    */
   async imageUsage(): Promise<{ images: number; bytes: number }> {
-    const ids = await this.myTradeIds();
-    if (ids.length === 0) return { images: 0, bytes: 0 };
+    // Joined to the account's trades in the database. Reading every trade id and sending them back, one parameter
+    // each, grew with the journal and could not pass Postgres's 65,535 parameters: no answer past that many trades.
     const [row] = await db
       .select({
         images: sqlx<number>`count(*)::int`,
         bytes: sqlx<number>`coalesce(sum(length(${tradeImages.data})), 0)::bigint`,
       })
       .from(tradeImages)
-      .where(inArray(tradeImages.tradeId, ids));
+      .innerJoin(trades, eq(trades.id, tradeImages.tradeId))
+      .where(this.owns(trades));
     return { images: row?.images ?? 0, bytes: Number(row?.bytes ?? 0) };
   }
 
