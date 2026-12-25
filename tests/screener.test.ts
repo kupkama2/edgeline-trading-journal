@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
+import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import {
   basketSeries,
@@ -545,6 +546,7 @@ describe.skipIf(!DB)("the screener's run", () => {
   it("refuses a refresh inside the cooldown, and measures OI against the previous snapshot on the next run", async () => {
     const { runScreener } = await import("../server/screener");
     await expect(runScreener()).rejects.toMatchObject({ status: 429 });
+    expect((await fetch(`${base}/api/screener/run`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ markets: "stocks" }) })).status).toBe(400);
     const refused = await fetch(`${base}/api/screener/run`, { method: "POST" });
     expect(refused.status).toBe(429);
     fail = new Set();
@@ -735,44 +737,20 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect(later?.perps).toBe(7);
   });
 
-  it("knows when a run is due on the Prague clock", async () => {
-    const { runDue: hourlyDue, aiReadDue: runDue, nextRunAt, aiRidesHourly } = await import("../server/screener");
-    const prague = (iso: string) => new Date(iso).getTime();
-    // The hourly run: at five past, once per hour; the slot before five past is the previous hour's.
-    expect(hourlyDue(prague("2026-01-10T14:06:00Z"), "2026-01-10T13:05:30Z")).toBe(true);
-    expect(hourlyDue(prague("2026-01-10T14:06:00Z"), "2026-01-10T14:05:10Z")).toBe(false);
-    expect(hourlyDue(prague("2026-01-10T14:03:00Z"), "2026-01-10T13:05:30Z")).toBe(false);
-    expect(hourlyDue(prague("2026-01-10T14:03:00Z"), null)).toBe(true);
-    expect(new Date(nextRunAt(prague("2026-01-10T14:03:00Z"))).toISOString()).toBe("2026-01-10T14:05:00.000Z");
-    expect(new Date(nextRunAt(prague("2026-01-10T14:06:00Z"))).toISOString()).toBe("2026-01-10T15:05:00.000Z");
-    // 08:00 Prague's read goes with the 08:05 run; 13:30's, half an hour from the next, gets a run of its own.
-    expect(aiRidesHourly(prague("2026-01-10T07:00:00Z"))).toBe(true);
-    expect(aiRidesHourly(prague("2026-01-10T07:06:00Z"))).toBe(false);
-    expect(aiRidesHourly(prague("2026-01-10T12:30:00Z"))).toBe(false);
-    // The AI read's slots, 08:00 and 13:30 Prague:
-    // 09:00 Prague in winter is 08:00Z. Nothing ran today: due.
-    expect(runDue(prague("2026-01-10T08:00:00Z"), "2026-01-09T12:40:00Z")).toBe(true);
-    // Ran at 08:05 Prague today, now 09:00: not due. At 13:30 Prague (12:30Z): due. Ran at 13:31: not.
-    expect(runDue(prague("2026-01-10T08:00:00Z"), "2026-01-10T07:05:00Z")).toBe(false);
-    expect(runDue(prague("2026-01-10T12:30:00Z"), "2026-01-10T07:05:00Z")).toBe(true);
-    expect(runDue(prague("2026-01-10T12:40:00Z"), "2026-01-10T12:31:00Z")).toBe(false);
-    // 02:00 Prague with the 13:30 of yesterday done: not due; with only yesterday's morning run: due.
-    expect(runDue(prague("2026-01-10T01:00:00Z"), "2026-01-09T12:35:00Z")).toBe(false);
-    expect(runDue(prague("2026-01-10T01:00:00Z"), "2026-01-09T07:05:00Z")).toBe(true);
-    // Never ran: due.
-    expect(runDue(prague("2026-01-10T01:00:00Z"), null)).toBe(true);
-    // Two runs and one hourly snapshot.
+  it("asked the venue no more than the runs, the snapshot and the bias board needed", () => {
+    // Two runs and one hourly snapshot; no builder book asked for by either run.
     expect(calls.filter((c) => c.startsWith("metaAndAssetCtxs")).length).toBe(3);
+    expect(calls.filter((c) => c.startsWith("perpDexs")).length).toBe(0);
     expect(calls.filter((c) => c === "candleSnapshot:SOL:1h").length).toBe(2);
-    // Run one: the universe, BTC twice, SOL and ETH twice, DOGE once (its hourly read failed). Run two: all nine.
-    // The night the clocks go forward (2026-03-29): at 00:30 on the 30th, yesterday is still the 29th.
-    expect(runDue(prague("2026-03-29T22:30:00Z"), "2026-03-29T11:35:00Z")).toBe(false);
-    expect(runDue(prague("2026-03-29T22:30:00Z"), "2026-03-29T06:05:00Z")).toBe(true);
     // Run one: the universe, BTC twice, SOL and ETH twice, DOGE once (its hourly read failed).
     // Run two: the universe, BTC, SOL and ETH once each (the hours since the last bar), DOGE twice.
-    // And each run asks once for the builder books (none here).
     // The bias board asked the venue for the daily candles of the two indices and two metals the runs did not read.
-    expect(infoCalls).toBe(8 + 6 + 1 + 2 + 4);
+    expect(infoCalls).toBe(8 + 6 + 1 + 4);
+  });
+
+  it("starts a run from the Update route and nowhere else on the server", () => {
+    const from = readdirSync("server").filter((f) => f.endsWith(".ts")).flatMap((f) => (readFileSync(`server/${f}`, "utf8").match(/(?<!function )runScreener\(/g) ?? []).map(() => f));
+    expect(from).toEqual(["screener-routes.ts"]);
   });
 
   it("pins a coin found by the search under the volume line: on the chart now, in every run after, until unpinned", async () => {
@@ -830,5 +808,17 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect((await fetch(`${base}/api/screener/scan/USDC`)).status).toBe(400);
     expect((await fetch(`${base}/api/screener/scan/LIGHTER`)).status).toBe(404);
     expect((await fetch(`${base}/api/screener/scan/no%20such`)).status).toBe(400);
+  });
+
+  it("keeps the latest run however old it is, and clears the ones before it with the hourly snapshot", async () => {
+    const { latestScreenerRun, takeSnapshot } = await import("../server/screener");
+    const { screenerStore } = await import("../server/storage");
+    const run = (await latestScreenerRun())!;
+    const older = () => screenerStore.runNear(new Date(new Date(run.at).getTime() - 1).toISOString(), "2000-01-01");
+    expect(await older()).not.toBeNull();
+    // Nine days with no update: past the week runs are kept.
+    expect(await takeSnapshot(() => Date.now() + 9 * DAY)).not.toBeNull();
+    expect(await older()).toBeNull();
+    expect((await screenerStore.latestRun())?.id).toBe(run.id);
   });
 });

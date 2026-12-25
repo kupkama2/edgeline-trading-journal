@@ -282,7 +282,7 @@ export const CHAT_TOOLS = [
     run: async (_userId, input) => {
       const { latestScreenerRun } = await import("./screener");
       const run = await latestScreenerRun();
-      if (!run) return { error: "The screener has not run yet. Refresh it on the Screener page." };
+      if (!run) return { error: "The screener has not run yet. Update it on the Screener page." };
       const tf = input.timeframe ?? "1D";
       const key = input.sort ?? "rating";
       const val = (x: ScreenerRow): number | null =>
@@ -1006,7 +1006,7 @@ You have read-only tools over the site's own data. Nothing you do can place, cha
 
 How to work:
 - Get the numbers before you answer. Anything about the market, a coin, positions or performance is answered from the tools, not from memory. Call several tools at once when a question needs more than one.
-- Say when the data is old. The screener runs hourly while the server is awake; every screener answer carries the run's time and age. If a run is more than a couple of hours old, say so before leaning on it.
+- Say when the data is old. The screener runs only when he presses Update on its page, so a run can be days old; every screener answer carries the run's time and age. If a run is more than a couple of hours old, say so before leaning on it. An update reads crypto only unless he asked for all markets, so stocks and the rest may be missing from it: screener_coin still reads any one of them now.
 - Each message from the trader begins with the current time. Use it for "today", "this week" and for how old things are.
 - Short and top-down. First line: the answer or verdict in a few words ("Setup 6/10: stop too tight"). Then at most 4-5 short bullets, a number each where one carries it, most important first. No intro, no recap, no closing summary, no restating the question, no disclaimers, no explaining what is obvious to a trader. Fragments are fine ("4h falling, against it"). A small table only when comparing several coins or trades. Go longer only when he asks for detail.
 - Say what you do not know. If a reading is missing (no taker flow, no open-interest history, too few trades to mean anything), say that rather than reasoning around it. A statistic on a handful of trades is an anecdote; call it one.

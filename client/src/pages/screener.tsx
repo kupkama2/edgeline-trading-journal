@@ -40,15 +40,11 @@ function defaultSet(rows: ScreenerRow[], tf: Timeframe): string[] {
  * The screener: alts ranked against BTC on six timeframes, the ones
  * moving fast with volume behind them badged, a chart of their relative
  * strength, and a drawer per coin with the way out planned first. Reads
- * the last stored run; a refresh asks the venue again, five minutes apart
- * at most. Never places a trade.
+ * the last stored run; only Update asks the venue again, five minutes
+ * apart at most: crypto, or every market when picked. Never places a trade.
  */
-/** Five past the next hour: when the server's hourly run starts. */
-const nextHourly = (now: number) => {
-  const H = 3600_000;
-  const off = 5 * 60_000;
-  return Math.floor((now - off) / H) * H + off + H;
-};
+/** How old a run is, in one figure: "3 h", "2 d". */
+const ageLabel = (ms: number) => (ms < 48 * 3600_000 ? `${Math.floor(ms / 3600_000)} h` : `${Math.floor(ms / 86400_000)} d`);
 
 export default function ScreenerPage() {
   // The demo shows the owner's latest scan: nothing here refreshes it, changes its settings or asks the venue.
@@ -57,6 +53,8 @@ export default function ScreenerPage() {
   const refresh = useScreenerRefresh();
   const save = useSaveScreenerSettings();
   const { toast } = useToast();
+  // Crypto each time: the other markets are read only when picked for that one update.
+  const [markets, setMarkets] = useState<"crypto" | "all">("crypto");
   const [tf, setTf] = useState<Timeframe>(() => {
     try {
       const v = localStorage.getItem(TF_KEY);
@@ -248,8 +246,9 @@ export default function ScreenerPage() {
   const canRefresh = !!page.data && !status?.running && waitMs === 0 && !refresh.isPending;
   const onRefresh = async () => {
     try {
-      await refresh.mutateAsync();
-      toast({ title: "Reading the venue", description: "The table refreshes on its own when the run lands." });
+      await refresh.mutateAsync(markets);
+      setMarkets("crypto");
+      toast({ title: markets === "all" ? "Updating all markets" : "Updating crypto" });
     } catch (err: any) {
       toast({ title: "Not now", description: String(err?.message ?? err).replace(/^\d+:\s*/, "").slice(0, 160), variant: "destructive" });
     }
@@ -286,10 +285,10 @@ export default function ScreenerPage() {
           <p className="text-[12px] text-muted-foreground" data-testid="screener-asof">
             {run ? (
               <>
-                Data as of <span className="font-mono text-foreground">{fmtPrague(run.at)}</span> Prague · bars to {new Date(run.barsTo).toISOString().slice(11, 16)}Z · {run.universe} coins · read in {(run.tookMs / 1000).toFixed(0)}s {viewOnly ? " · the latest scan, to look at" : ` · runs hourly, next ${new Date(nextHourly(Date.now())).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}
+                Data as of <span className="font-mono text-foreground">{fmtPrague(run.at)}</span> Prague · bars to {new Date(run.barsTo).toISOString().slice(11, 16)}Z · {run.universe} coins · read in {(run.tookMs / 1000).toFixed(0)}s {viewOnly && " · the latest scan, to look at"}
                 {Date.now() - new Date(run.at).getTime() > 75 * 60_000 && !status?.running && (
                   <span className="ml-1 text-amber-500" data-testid="screener-stale">
-                    · over an hour old: refresh, or it updates when the server next runs
+                    · {ageLabel(Date.now() - new Date(run.at).getTime())} old
                   </span>
                 )}
                 {run.breadth != null && " "}
@@ -307,7 +306,7 @@ export default function ScreenerPage() {
             ) : page.isLoading ? (
               "Loading…"
             ) : (
-              "No run yet. Refresh to read the venue."
+              "No run yet"
             )}
             {status?.running && status.progress && (
               <span className="ml-2 inline-flex items-center gap-1 text-sky-400" data-testid="screener-progress">
@@ -376,19 +375,6 @@ export default function ScreenerPage() {
                   <input
                     type="checkbox"
                     className="mt-0.5"
-                    checked={settings.builderBooks}
-                    onChange={(e) => save.mutate({ builderBooks: e.target.checked })}
-                    data-testid="screener-setting-builderBooks"
-                  />
-                  <span>
-                    Stocks, indices, commodities, pre-IPO
-                    <span className="block text-[11px] text-muted-foreground">Hyperliquid's builder markets (xyz:XYZ100 and the like), over their own volume line.</span>
-                  </span>
-                </label>
-                <label className="flex items-start gap-2">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5"
                     checked={settings.liqMap}
                     onChange={(e) => save.mutate({ liqMap: e.target.checked })}
                     data-testid="screener-setting-liqMap"
@@ -398,7 +384,7 @@ export default function ScreenerPage() {
                     <span className="block text-[11px] text-muted-foreground">The 800 largest accounts' positions, read every run: about 10 GB a month of downloads.</span>
                   </span>
                 </label>
-                <p className="text-[11px] text-muted-foreground">The volume line and the markets read apply on the next run.</p>
+                <p className="text-[11px] text-muted-foreground">The volume lines apply on the next update.</p>
                 <div data-testid="screener-pinned">
                   <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Pinned coins</span>
                   {settings.pinned.length === 0 ? (
@@ -419,9 +405,10 @@ export default function ScreenerPage() {
               </PopoverContent>
             </Popover>
           )}
-          <Button size="sm" variant="outline" className="h-8" disabled={!canRefresh} onClick={onRefresh} data-testid="screener-refresh" title={waitMs ? `Again in ${Math.ceil(waitMs / 1000)}s` : "Read the venue now"}>
+          <Segmented value={markets} onChange={setMarkets} options={[{ id: "crypto" as const, label: "Crypto" }, { id: "all" as const, label: "All markets" }]} size="sm" ariaLabel="Markets to update" testId="screener-markets" />
+          <Button size="sm" variant="outline" className="h-8" disabled={!canRefresh} onClick={onRefresh} data-testid="screener-refresh" title={waitMs ? `Again in ${Math.ceil(waitMs / 1000)}s` : undefined}>
             {status?.running || refresh.isPending ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
-            {status?.running ? "Running" : waitMs ? `Refresh in ${Math.ceil(waitMs / 1000)}s` : "Refresh now"}
+            {status?.running ? "Running" : waitMs ? `Update in ${Math.ceil(waitMs / 1000)}s` : "Update"}
           </Button>
         </div>
       </div>

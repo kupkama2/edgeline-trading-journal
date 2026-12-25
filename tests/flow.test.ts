@@ -245,10 +245,10 @@ function startFake(): Promise<string> {
         const u = new URL(req.url ?? "/", "http://x");
         if (u.pathname === "/info") {
           const q = JSON.parse(body || "{}");
-          // One builder book, with one market on it over the volume line.
+          // One builder book, with an index over the volume line and a stock under it.
           if (q.type === "perpDexs") return json([null, { name: "xyz", full_name: "XYZ" }]);
           if (q.type === "metaAndAssetCtxs" && q.dex === "xyz") {
-            return json([{ universe: [{ name: "xyz:XYZ100", szDecimals: 2 }] }, [{ funding: "0.00001", openInterest: "500", dayNtlVlm: "30000000", markPx: "28000", oraclePx: "28000" }]]);
+            return json([{ universe: [{ name: "xyz:XYZ100", szDecimals: 2 }, { name: "xyz:NVDA", szDecimals: 2 }] }, [{ funding: "0.00001", openInterest: "500", dayNtlVlm: "30000000", markPx: "28000", oraclePx: "28000" }, { funding: "0.00001", openInterest: "5", dayNtlVlm: "1000", markPx: "180", oraclePx: "180" }]]);
           }
           if (q.type === "metaAndAssetCtxs") {
             const names = ["BTC", "SOL", "ETH", "kPEPE", "HYPE"];
@@ -407,7 +407,7 @@ describe.skipIf(!DB)("a run with the flow, the map and the read", () => {
   it("says to update a relay that cannot make public reads", async () => {
     relay = await fakeRelay(relayToken, []);
     const { runScreener } = await import("../server/screener");
-    const run = await runScreener({ force: true });
+    const run = await runScreener({ force: true, markets: "all" });
     expect(run.flowStatus).toMatchObject({ source: "none", outdated: true });
     expect(run.flowStatus!.error).toMatch(/older copy/);
     expect(relayAsked).toEqual([]);
@@ -437,6 +437,8 @@ describe.skipIf(!DB)("a run with the flow, the map and the read", () => {
     relay = await fakeRelay(relayToken, ["public"]);
     const { runScreener } = await import("../server/screener");
     const run = await runScreener({ force: true });
+    // Crypto unless every market is asked for.
+    expect(run.rows.map((r) => r.coin).sort()).toEqual(["ETH", "HYPE", "SOL", "kPEPE"]);
     // Every read went through the relay as a public one.
     expect(relayAsked.length).toBeGreaterThan(5);
     expect(relayAsked.every((a) => a.public)).toBe(true);
@@ -486,6 +488,12 @@ describe.skipIf(!DB)("a run with the flow, the map and the read", () => {
     await runScreener({ force: true });
     const { flagTrackRecord } = await import("../server/screener");
     expect((await flagTrackRecord(() => Date.now() + 11 * 60_000)).entries).toBe(before);
+  });
+
+  it("scans one stock after a crypto run, against the stock index", async () => {
+    const got = await (await fetch(`${base}/api/screener/scan/xyz:NVDA`)).json();
+    expect(got).toMatchObject({ coin: "xyz:NVDA", source: "scanned", row: { benchmark: "xyz:XYZ100" } });
+    expect(got.barsTo).toBe(Math.floor(new Date(got.at).getTime() / HOUR) * HOUR);
   });
 
   it("reads the run with Claude when asked, and stores the answer for the page", async () => {

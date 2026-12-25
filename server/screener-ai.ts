@@ -3,8 +3,8 @@
  * agrees and what disagrees across relative strength, momentum, open
  * interest, Binance's taker flow and positioning, funding on both venues
  * and where liquidations sit — and the anomalies the run found — handed
- * to Claude once, after each scheduled run (twice a day) or when the
- * owner asks (at most every half hour). It reads the numbers it is given
+ * to Claude when the owner asks (at most every half hour), never on its
+ * own. It reads the numbers it is given
  * and nothing else: no news, no prices it was not shown.
  *
  * Only on the server with ANTHROPIC_API_KEY set. The answer is stored and
@@ -100,6 +100,7 @@ export function digestOf(run: ScreenerRun, events: { title: string; at: string; 
   }
   return {
     at: run.at,
+    ageMinutes: Math.round((Date.now() - new Date(run.at).getTime()) / 60_000),
     barsTo: new Date(run.barsTo).toISOString(),
     universe: run.universe,
     breadth: r2(run.breadth, 2),

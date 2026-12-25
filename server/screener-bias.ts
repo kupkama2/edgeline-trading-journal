@@ -4,7 +4,7 @@
  *
  * Read from each market's daily candles (shared/bias.ts). The candles are
  * the ones the screener's run stored, where the run read the market; a
- * market it did not read (the builder books off, or the market under the
+ * market it did not read (a crypto run, an old one, or the market under the
  * volume line) is asked of the venue directly, daily bars only, and kept
  * for a quarter of an hour. So the panel does not depend on the screener's
  * settings, and opening the page does not start a run.
