@@ -111,6 +111,7 @@ export function shortcutList(symbolSearch: boolean): [string, string][] {
     ["Alt F", "Fib retracement"],
     ["Alt R", "Rectangle"],
     ["Alt J · V · C", "Horizontal ray · Vertical line · Cross line"],
+    ["Alt W", "On or off the watchlist"],
     ["F · L · S", "Fib · Long · Short"],
     ["R", "Reset view"],
     ["Del", "Delete selected"],
