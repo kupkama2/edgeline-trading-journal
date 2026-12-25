@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { queryClient } from "@/lib/queryClient";
 import { saveAiSetup } from "@/lib/ai-setup";
+import { HL_RISK_KEY } from "@/lib/venues";
+import { parseLooseNumber } from "@shared/loose-number";
 import { setUpTrade } from "@/lib/trade-setup";
 import { useLocation } from "wouter";
 import { addChatDrawings } from "@/lib/chat-drawings";
@@ -169,7 +171,7 @@ function SetUpRow({ s }: { s: ChatSetup }) {
  */
 function ProposalRow({ p }: { p: Proposal }) {
   const [state, setState] = useState<{ busy: boolean; done: string | null; error: string | null }>({ busy: false, done: null, error: null });
-  const risk = Number(localStorage.getItem("edgeline.terminal.hl-risk.v1") ?? "100") || 100;
+  const risk = parseLooseNumber(localStorage.getItem(HL_RISK_KEY)) || 100;
   const places = p.orders.length + p.rules.reduce((n, r) => n + r.then.filter((a) => a.place).length, 0) + (p.peg ? 1 : 0);
   /*
    * Each request is sent at most once, whatever came back: one that failed may still have placed orders (an answer

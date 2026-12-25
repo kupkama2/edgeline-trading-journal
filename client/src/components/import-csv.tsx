@@ -73,6 +73,8 @@ export function ImportCsvDialog({ open, onClose }: { open: boolean; onClose: () 
           symbol: r.symbol,
           direction: r.direction,
           size: r.size,
+          sizeUnit: r.sizeUnit,
+          pointValue: r.pointValue,
           entryPrice: r.entryPrice,
           initialStop: r.initialStop,
           initialTarget: r.initialTarget,
