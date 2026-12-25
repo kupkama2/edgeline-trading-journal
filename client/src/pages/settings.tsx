@@ -217,11 +217,8 @@ function AccountFeesRow({
   }
 
   async function logBalance() {
-    const v = parseLooseNumber(balance);
-    if (v == null || v < 0) {
-      toast({ title: "Balance not logged", description: "Type it as a number.", variant: "destructive" });
-      return;
-    }
+    const v = Number(balance.replace(/[,$\s]/g, ""));
+    if (!Number.isFinite(v) || v < 0) return;
     if (!(await attempt("Balance not logged", () => addBalance.mutateAsync({ account: name, balance: v })))) return;
     setBalance("");
     toast({ title: "Balance logged", description: `${name} is ${fmtAmount(v, 0)} as of now.` });
@@ -1470,9 +1467,8 @@ function GuardRailsCard() {
   const parsed = (): GuardRails | string => {
     const out = { ...rails };
     for (const k of Object.keys(DEFAULT_GUARDRAILS) as (keyof GuardRails)[]) {
-      const text = shown(k).trim();
-      const n = text === "" ? 0 : parseLooseNumber(text);
-      if (n == null || n < 0) return `${FIELDS.find((f) => f.key === k)?.label ?? k} needs a number.`;
+      const n = Number(String(shown(k)).replace(/[,$\s]/g, ""));
+      if (!Number.isFinite(n) || n < 0) return `${FIELDS.find((f) => f.key === k)?.label ?? k} needs a number.`;
       out[k] = k === "dailyLossAlert" || k === "dailyLossStop" ? n : Math.round(n);
     }
     const problem = guardRailsProblem(out);

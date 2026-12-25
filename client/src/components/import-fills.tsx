@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -56,13 +56,6 @@ export function FillLogReview({
    */
   const [plan, setPlan] = useState<Record<number, { stop: string; target: string }>>({});
   const [saving, setSaving] = useState(false);
-  /*
-   * What a save that stopped halfway already wrote: the trade's id and how many of its legs. Pressing Log again carries
-   * on from there instead of writing the same trades twice. Keyed on the trade itself, so a new log starts clean.
-   */
-  const written = useRef(new Map<string, { id: number; legs: number }>());
-  const [logged, setLogged] = useState<Record<string, true>>({});
-  const keyOf = (i: number, t: ReconstructedTrade) => `${i}|${JSON.stringify(t)}`;
   /*
    * Which trade is being looked at. The reconstruction is an inference, and
    * a list of three invites the eye to scan and accept; one at a time is the
@@ -152,7 +145,7 @@ export function FillLogReview({
 
   const chosen = trades
     .map((t, i) => ({ t, i }))
-    .filter(({ t, i }) => !skip[i] && !logged[keyOf(i, t)] && ready(i, t));
+    .filter(({ t, i }) => !skip[i] && ready(i, t));
   const waiting = trades.filter((t, i) => !skip[i] && !ready(i, t)).length;
 
   async function save() {
@@ -161,58 +154,48 @@ export function FillLogReview({
     try {
       for (const { t, i } of chosen) {
         const l = levels(i, t);
-        const key = keyOf(i, t);
-        const before = written.current.get(key);
-        const done = before ?? { id: 0, legs: 0 };
-        if (!before) {
-          const created = await createTrade.mutateAsync({
-            trade: {
-              symbol: t.symbol,
-              direction: t.direction,
-              size: t.size,
-              sizeUnit: "base",
-              entryPrice: t.entryPrice,
-              // The log's times are the broker's wall clock with no zone — read
-              // as local here, the same as the fills below, rather than stored
-              // bare for the server to read as UTC.
-              entryTime: new Date(t.entryTime).toISOString(),
-              // Only where a fired stop proved it. Everything else about a trade
-              // can be corrected later from memory; a stop that was never the
-              // plan sets 1R wrong and quietly rescales the whole book.
-              initialStop: numOrNull(l.stop),
-              initialTarget: numOrNull(l.target),
-              exitPrice: t.stillOpen ? null : t.exitPrice,
-              exitTime: t.stillOpen || !t.exitTime ? null : new Date(t.exitTime).toISOString(),
-              status: t.stillOpen ? "open" : "closed",
-              exitReason: t.stillOpen ? null : t.exitReason,
-              source: "broker-log",
-              account: account.trim() || null,
-              styleId: styleFor(i),
-            } as any,
-            mistakeTagIds: [],
-          });
-          done.id = created.id;
-          written.current.set(key, done);
-        }
+        const created = await createTrade.mutateAsync({
+          trade: {
+            symbol: t.symbol,
+            direction: t.direction,
+            size: t.size,
+            sizeUnit: "base",
+            entryPrice: t.entryPrice,
+            // The log's times are the broker's wall clock with no zone — read
+            // as local here, the same as the fills below, rather than stored
+            // bare for the server to read as UTC.
+            entryTime: new Date(t.entryTime).toISOString(),
+            // Only where a fired stop proved it. Everything else about a trade
+            // can be corrected later from memory; a stop that was never the
+            // plan sets 1R wrong and quietly rescales the whole book.
+            initialStop: numOrNull(l.stop),
+            initialTarget: numOrNull(l.target),
+            exitPrice: t.stillOpen ? null : t.exitPrice,
+            exitTime: t.stillOpen || !t.exitTime ? null : new Date(t.exitTime).toISOString(),
+            status: t.stillOpen ? "open" : "closed",
+            exitReason: t.stillOpen ? null : t.exitReason,
+            source: "broker-log",
+            account: account.trim() || null,
+            styleId: styleFor(i),
+          } as any,
+          mistakeTagIds: [],
+        });
 
         // The legs, in the order they happened. Adds move the average entry,
         // partials bank against it — the ledger does the rest.
-        const legs = [
+        for (const leg of [
           ...t.adds.map((l) => ({ ...l, kind: "add" as const })),
           ...t.partials.map((l) => ({ ...l, kind: "partial" as const })),
-        ].sort((a, b) => (a.time < b.time ? -1 : 1));
-        for (const leg of legs.slice(done.legs)) {
+        ].sort((a, b) => (a.time < b.time ? -1 : 1))) {
           await addFill.mutateAsync({
-            tradeId: done.id,
+            tradeId: created.id,
             kind: leg.kind,
             price: leg.price,
             size: leg.size,
             time: new Date(leg.time).toISOString(),
             note: "from a broker order log",
           });
-          done.legs++;
         }
-        setLogged((x) => ({ ...x, [key]: true }));
         made++;
       }
       toast({

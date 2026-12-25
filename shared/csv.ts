@@ -189,8 +189,6 @@ const HEADER_PATTERNS: [RegExp, string][] = [
   [/(take.?profit|target|^tp$)/, "initialTarget"],
   [/(entry|open|trade).*(time|date)|^(time|date|datetime|timestamp)$/, "entryTime"],
   [/(exit|close|closing).*(time|date)/, "exitTime"],
-  [/^size ?unit$/, "sizeUnit"],
-  [/^point ?value$/, "pointValue"],
   [/^(pnl|p&l|profit|realized|realised|net.?pnl|gross.?pnl)/, "pnl"],
   [/^(note|notes|comment|comments|remark)/, "notes"],
 ];
@@ -198,26 +196,9 @@ const HEADER_PATTERNS: [RegExp, string][] = [
 export function mapHeaders(headers: string[]): Record<number, string> {
   const map: Record<number, string> = {};
   const taken = new Set<string>();
-  const norms = headers.map((h) => h.toLowerCase().replace(/[_\-.]/g, " ").replace(/\s+/g, " ").trim());
 
-  // The two instants first: a column that says entry beats a bare "Date", and a day and a clock in two columns are one time.
-  const instant = (field: string, clock: string, named: RegExp, bare: RegExp | null) => {
-    const own = norms.flatMap((n, i) => (named.test(n) ? [i] : []));
-    const spare = bare ? norms.flatMap((n, i) => (bare.test(n) ? [i] : [])) : [];
-    const cols = [...own, ...spare];
-    if (!cols.length) return;
-    const day = cols.find((i) => /date/.test(norms[i]) && !/time/.test(norms[i]));
-    const time = cols.find((i) => /time$/.test(norms[i]) && !/date/.test(norms[i]));
-    if (day != null && time != null) map[time] = clock;
-    map[day != null && time != null ? day : cols[0]] = field;
-    taken.add(field);
-  };
-  instant("entryTime", "entryClock", /(entry|open|trade).*(time|date)/, /^(time|date|datetime|timestamp)$/);
-  instant("exitTime", "exitClock", /(exit|close|closing).*(time|date)/, null);
-
-  headers.forEach((_, i) => {
-    if (map[i]) return;
-    const norm = norms[i];
+  headers.forEach((h, i) => {
+    const norm = h.toLowerCase().replace(/[_\-.]/g, " ").replace(/\s+/g, " ").trim();
     for (const [re, field] of HEADER_PATTERNS) {
       // One source column per field: a file with both "Time" and "Entry Time"
       // must not have the second silently overwrite the first.
@@ -237,9 +218,6 @@ export interface CsvTradeRow {
   symbol: string;
   direction: "long" | "short";
   size: number;
-  /** Set only when the file says so (our own export does). */
-  sizeUnit?: "base" | "quote";
-  pointValue?: number;
   entryPrice: number;
   initialStop: number | null;
   initialTarget: number | null;
@@ -283,59 +261,6 @@ function toIso(raw: string | undefined): string | null {
   return isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
-/** One time out of a day column and, when the file has one, a clock column. A day cell that already has its clock is left alone. */
-function instantOf(day: string | undefined, clock: string | undefined): string | null {
-  const c = clock?.trim();
-  if (!day || !c) return toIso(day);
-  // The clock column may itself be the whole timestamp.
-  if (/\d{4}-\d{2}-\d{2}/.test(c)) return toIso(c);
-  return toIso(/\d:\d{2}/.test(day) ? day : `${day.trim()} ${c}`) ?? toIso(day);
-}
-
-/** The file's records with the line each starts on. A quoted note may run over several lines; a quote that never closes is read line by line. */
-function csvRecords(text: string): { text: string; line: number }[] {
-  const lines = text.split(/\r?\n/);
-  const out: { text: string; line: number }[] = [];
-  const open = (s: string) => {
-    let quoted = false;
-    let start = true;
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (quoted) {
-        if (c !== '"') continue;
-        if (s[i + 1] === '"') i++;
-        else if (i + 1 < s.length && s[i + 1] !== ",") return true; // text after a closing quote: this quote closes something else
-        else quoted = false;
-      } else if (c === '"' && start) quoted = true;
-      else if (c === ",") {
-        start = true;
-        continue;
-      }
-      start = false;
-    }
-    return quoted;
-  };
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === "") continue;
-    let record = lines[i];
-    let end = i;
-    if (open(record)) {
-      // 60 lines is far past any note; it keeps one stray quote from swallowing the file.
-      for (let j = i + 1; j < lines.length && j <= i + 60; j++) {
-        record += `\n${lines[j]}`;
-        if (!open(record)) {
-          end = j;
-          break;
-        }
-      }
-      if (end === i) record = lines[i];
-    }
-    out.push({ text: record, line: i + 1 });
-    i = end;
-  }
-  return out;
-}
-
 const REQUIRED = ["symbol", "direction", "size", "entryPrice"];
 
 /**
@@ -347,12 +272,12 @@ const REQUIRED = ["symbol", "direction", "size", "entryPrice"];
  * rather than let it be discovered later in a broken statistic.
  */
 export function parseTradeCsv(text: string): CsvParseResult {
-  const lines = csvRecords(text);
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== "");
   if (!lines.length) {
     return { rows: [], unmapped: [], skipped: [], missingFields: REQUIRED };
   }
 
-  const headers = splitCsvLine(lines[0].text);
+  const headers = splitCsvLine(lines[0]);
   const map = mapHeaders(headers);
   const mapped = new Set(Object.values(map));
 
@@ -366,8 +291,7 @@ export function parseTradeCsv(text: string): CsvParseResult {
   const skipped: { line: number; reason: string }[] = [];
 
   for (let i = 1; i < lines.length; i++) {
-    const cols = splitCsvLine(lines[i].text);
-    const line = lines[i].line;
+    const cols = splitCsvLine(lines[i]);
     const get = (field: string): string | undefined => {
       const idx = Object.keys(map).find((k) => map[Number(k)] === field);
       return idx == null ? undefined : cols[Number(idx)];
@@ -384,40 +308,36 @@ export function parseTradeCsv(text: string): CsvParseResult {
     const entryPrice = num(get("entryPrice"));
 
     if (!symbol) {
-      skipped.push({ line, reason: "no symbol" });
+      skipped.push({ line: i + 1, reason: "no symbol" });
       continue;
     }
     if (!direction) {
-      skipped.push({ line, reason: `could not read a side from "${rawSide}"` });
+      skipped.push({ line: i + 1, reason: `could not read a side from "${rawSide}"` });
       continue;
     }
     if (size == null || size <= 0) {
-      skipped.push({ line, reason: "no usable size" });
+      skipped.push({ line: i + 1, reason: "no usable size" });
       continue;
     }
     if (entryPrice == null) {
-      skipped.push({ line, reason: "no entry price" });
+      skipped.push({ line: i + 1, reason: "no entry price" });
       continue;
     }
 
-    const unit = (get("sizeUnit") ?? "").trim().toLowerCase();
-    const pointValue = num(get("pointValue"));
     rows.push({
       symbol,
       direction,
       size,
-      ...(unit === "base" || unit === "quote" ? { sizeUnit: unit } : {}),
-      ...(pointValue != null && pointValue > 0 ? { pointValue } : {}),
       entryPrice,
       initialStop: num(get("initialStop")),
       initialTarget: num(get("initialTarget")),
       exitPrice: num(get("exitPrice")),
       // No timestamp is survivable — the import stamps it — but it costs every
       // time-of-day breakdown, which the preview warns about.
-      entryTime: instantOf(get("entryTime"), get("entryClock")) ?? new Date().toISOString(),
-      exitTime: instantOf(get("exitTime"), get("exitClock")),
+      entryTime: toIso(get("entryTime")) ?? new Date().toISOString(),
+      exitTime: toIso(get("exitTime")),
       notes: (get("notes") ?? "").trim() || null,
-      line,
+      line: i + 1,
     });
   }
 

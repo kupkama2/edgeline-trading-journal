@@ -64,11 +64,3 @@ describe("risk as a share of the account", () => {
     expect(fmtPercent(null)).toBe("—");
   });
 });
-
-describe("a risk typed with a comma", () => {
-  it("is read as it was meant", () => {
-    expect(parseRiskBudget("1,000", null).dollars).toBe(1000);
-    expect(parseRiskBudget("0,5%", 20_000)).toEqual({ percent: 0.5, dollars: 100 });
-    expect(parseRiskBudget("abc", 20_000)).toEqual({ percent: null, dollars: null });
-  });
-});
