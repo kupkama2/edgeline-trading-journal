@@ -268,7 +268,7 @@ export function proprCall(t: CoachTrade): CoachTrade {
 }
 
 /** From when a new call of a coach who ladders his bids is held: the owner sets how its rungs are sent first. */
-const LADDER_HOLD = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25, 21) / 1000 };
+const LADDER_HOLD = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25) / 1000 };
 /**
  * Whether a call not yet traded is held back from Propr until the owner lets it go: one saved with `hold`, or a new call
  * of a coach whose zone is bid in rungs. The owner's own word (`own.hold`) stands over both.
