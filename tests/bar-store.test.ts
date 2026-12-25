@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { BARS_MAX, PER_SERIES, SERIES_MAX, barStoreSize, forgetBars, liveBars, mergeBars, restoreSeries, snapshotSeries, type BarRead } from "../server/bar-store";
+import { BARS_MAX, PER_SERIES, REACH_BARS, SERIES_MAX, barStoreSize, forgetBars, liveBars, mergeBars, restoreSeries, snapshotSeries, type BarRead } from "../server/bar-store";
 import type { CandleRead } from "../server/binance";
 
 const MIN = 60_000;
@@ -48,14 +48,68 @@ describe("the bar store", () => {
     // Fresh for fifteen seconds at one-minute bars.
     await liveBars("k", "1m", T0 - 10 * MIN, T0, 1200, v.read, { now: T0 + 10_000 });
     expect(v.asked).toHaveLength(1);
-    const r = await liveBars("k", "1m", T0 - 12 * MIN, T0 + 2 * MIN, 1200, v.read, { now: T0 + 2 * MIN });
-    expect(v.asked.slice(1)).toEqual([
-      { from: T0 - 12 * MIN, to: T0 - 10 * MIN - 1 },
+    // Thirty bars further back than asked, each time bars have to be read.
+    const r = await liveBars("k", "1m", T0 - 42 * MIN, T0 + 2 * MIN, 1200, v.read, { now: T0 + 2 * MIN });
+    expect(v.asked).toEqual([
+      { from: T0 - 40 * MIN, to: T0 },
+      { from: T0 - 72 * MIN, to: T0 - 40 * MIN - 1 },
       { from: T0, to: T0 + 2 * MIN },
     ]);
-    expect(r!.candles.map((k) => k.t)).toEqual(Array.from({ length: 15 }, (_, i) => T0 - 12 * MIN + i * MIN));
+    expect(r!.candles.map((k) => k.t)).toEqual(Array.from({ length: 45 }, (_, i) => T0 - 42 * MIN + i * MIN));
     // The forming bar was replaced by the newer read of it.
     expect(r!.candles.find((k) => k.t === T0)!.c).toBe(T0 + 2 * MIN);
+  });
+
+  it("draws an open trade's chart without waiting when its start has moved back over a bar since the warm-up", async () => {
+    const v = venue();
+    await liveBars("k", "1m", T0 - 90 * MIN, T0, 1200, v.read, { now: T0 });
+    const now = T0 + 30_000;
+    const r = await liveBars("k", "1m", T0 - 91 * MIN, now, 1200, v.read, { now, staleOk: true });
+    // Exactly the window asked for, and only the bars since the warm-up read, behind it.
+    expect(r!.candles).toEqual(Array.from({ length: 92 }, (_, i) => bar(T0 - 91 * MIN + i * MIN, T0)));
+    expect(r!.coveredTo).toBe(now);
+    expect(v.asked.slice(1)).toEqual([{ from: T0, to: now }]);
+    await new Promise((res) => setTimeout(res, 20));
+  });
+
+  it("never reaches back past the length of a series", async () => {
+    const v = venue();
+    // Ten bars of room: ten bars further back, not thirty, and no bar at either end lost to the cap.
+    const from = T0 - (PER_SERIES - 11) * MIN;
+    const r = await liveBars("k", "1m", from, T0, 5000, v.read, { now: T0 });
+    expect(v.asked).toEqual([{ from: from - 10 * MIN, to: T0 }]);
+    expect(barStoreSize().bars).toBe(PER_SERIES);
+    expect([r!.candles[0].t, r!.candles.at(-1)!.t]).toEqual([from, T0]);
+    // No room at all: read as asked.
+    const w = venue();
+    expect(await liveBars("full", "1m", T0 - PER_SERIES * MIN, T0, 5000, w.read, { now: T0 })).not.toBeNull();
+    expect(w.asked).toEqual([{ from: T0 - PER_SERIES * MIN, to: T0 }]);
+  });
+
+  it("does not ask again for the time before a coin was listed", async () => {
+    const v = venue();
+    const listed = T0 - 20 * MIN;
+    const read: BarRead = async (from, to, late, max) => {
+      const r = await v.read(from, to, late, max);
+      return { ...r, candles: r.candles.filter((k) => k.t >= listed) };
+    };
+    for (let i = 0; i <= 10; i++) {
+      const r = await liveBars("new", "1m", T0 - (25 + i) * MIN, T0, 1200, read, { now: T0 + i });
+      expect(r!.candles[0].t).toBe(listed);
+      expect(r!.candles).toHaveLength(21);
+    }
+    expect(v.asked).toEqual([{ from: T0 - 55 * MIN, to: T0 }]);
+  });
+
+  it("still leaves the day-files to the caller when a coin was listed just before the window", async () => {
+    // As the archive answers: a run that begins late is refused unless the caller allows it (server/binance-archive.ts).
+    const from = T0 - 10 * MIN;
+    const archive: BarRead = async (a, to, late) => {
+      if (a < from && !late) throw new Error("451");
+      return { candles: [bar(from)], coveredTo: to, source: "archive" };
+    };
+    expect(await liveBars("a", "1m", from, T0, 1200, archive, { now: T0 })).toBeNull();
+    expect(barStoreSize().series).toBe(0);
   });
 
   it("answers a chart from what is held at once when it may, and catches up behind it", async () => {
@@ -125,7 +179,7 @@ describe("the bar store", () => {
     await liveBars("k", "1m", from, T0, 1200, v.read, { now: T0 });
     const saved = JSON.parse(JSON.stringify(snapshotSeries()));
     expect(saved).toHaveLength(1);
-    expect(saved[0].bars).toHaveLength(101);
+    expect(saved[0].bars).toHaveLength(101 + REACH_BARS);
     forgetBars();
     expect(restoreSeries(saved, T0 + 2 * MIN)).toBe(1);
     // Two minutes on: drawn from what was saved, the new bars read behind it, from the last bar held.
