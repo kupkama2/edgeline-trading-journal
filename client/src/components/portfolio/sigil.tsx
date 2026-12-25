@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { useToast } from "@/hooks/use-toast";
 import { fmtAmount } from "@shared/metrics";
 import { changeCount, ecoOf, isQuiet, isUnverified, pragueDay, segmentOf, sigilGroups, sigilMovers, sigilReport, sigilStreaks, type SigilAsset, type SigilChange, type SigilPosition } from "@shared/sigil";
+import { parseLooseNumber } from "@shared/loose-number";
 import { useEnrichSigilAsset, useSaveSigilAsset, useSaveSigilEntry, useTypedPositions, useSigil, useSigilSeed, useSigilUpload, sigilSaid, type SigilState } from "@/lib/sigil";
 import { Donut, ValueLine } from "./charts";
 import { Section, Sections } from "@/components/sections";
@@ -526,8 +527,8 @@ export function SigilSection({ withStable = true }: { withStable?: boolean } = {
                 className="flex items-center gap-1"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const v = Number(entryDraft.replace(/[^0-9.]/g, ""));
-                  if (v > 0) saveEntry.mutate(v);
+                  const v = parseLooseNumber(entryDraft);
+                  if (v != null && v > 0) saveEntry.mutate(v);
                   setEditingEntry(false);
                 }}
               >

@@ -112,4 +112,22 @@ describe.skipIf(!DB)("importing a Positions tab", () => {
     });
     expect(res.status).toBe(400);
   });
+
+  const send = (path: string, method: string, body: unknown) =>
+    fetch(`${base}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+
+  it.skipIf(!DB)("a history uploaded twice is stored once, under the coin", async () => {
+    const trades = [{ symbol: "LTCUSDT", direction: "long", size: 3, entryPrice: 81.5, exitPrice: 84, entryTime: "2026-09-01T09:00:00.000Z" }];
+    expect((await send("/api/trades/import-csv", "POST", { trades })).imported).toBe(1);
+    expect(await send("/api/trades/import-csv", "POST", { trades })).toMatchObject({ imported: 0, skipped: 1 });
+    const all = await fetch(`${base}/api/trades`).then((r) => r.json());
+    expect((all.trades ?? all).filter((t: any) => t.entryPrice === 81.5).map((t: any) => t.symbol)).toEqual(["LTC"]);
+  });
+
+  it.skipIf(!DB)("a micro corrected to the full-size contract takes its point value, and the same text keeps it", async () => {
+    const made = await send("/api/trades", "POST", { trade: { symbol: "MNQU6", direction: "long", size: 1, sizeUnit: "base", entryPrice: 20000, initialStop: 19990, initialTarget: 20020, entryTime: "2026-09-02T09:00:00.000Z", status: "open" } });
+    expect(made.pointValue).toBe(2);
+    expect((await send(`/api/trades/${made.id}`, "PATCH", { trade: { symbol: "MNQU6" } })).pointValue).toBe(2);
+    expect((await send(`/api/trades/${made.id}`, "PATCH", { trade: { symbol: "NQU6" } })).pointValue).toBe(20);
+  });
 });
