@@ -156,7 +156,6 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
   const main = useMemo(() => mainPlaces(session, prefs), [session, prefs]);
   const topHrefs = main.map((p) => p.href);
   const setTop = (top: string[]) => save({ ...prefs, top });
-  const flatOrder = groups.flatMap((g) => g.places.map((p) => p.href));
   /** A sidebar place moved within its group, by a step or onto another place's spot. */
   const moveSide = (href: string, to: (i: number, n: number) => number) => {
     const g = groups.find((x) => x.places.some((p) => p.href === href));

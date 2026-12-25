@@ -45,11 +45,6 @@ export function tradeVerdict(
   return (pnl ?? 0) >= 0 ? "win" : "loss";
 }
 
-/** The verdict from the trade alone, for callers without metrics in hand. */
-export function verdictOf(t: TradeWithTags): Verdict {
-  return tradeVerdict(t, computeMetrics(t).actualPnL);
-}
-
 /**
  * Did this trade make money? Separate from the verdict on purpose: a great
  * trade can lose and a tilt trade can win, and a row wants to show both facts

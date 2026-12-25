@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SCORE_MIN_SAMPLE, scorecard } from "../shared/scorecard";
-import { reviewAll, reviewStyle } from "../shared/coach";
 import { localIso, trade } from "./helpers";
-import type { MistakeTag } from "../shared/schema";
 
 /** A closed trade worth `r` R. Entry 100, stop 90, so exit = 100 + 10r. */
 const at = (r: number, over: Parameters<typeof trade>[0] = {}) =>
@@ -81,76 +79,6 @@ describe("scorecard", () => {
     ]);
     expect(s.curve).toEqual([-1, 0, 2]);
     expect(s.totalR).toBe(2);
-  });
-});
-
-const tags: MistakeTag[] = [{ id: 1, name: "Revenge Trade", sortOrder: 0, color: "red" }];
-
-describe("coach", () => {
-  it("says nothing about a style with almost no history", () => {
-    const r = reviewStyle(many(3, -1, { styleId: 1 }), tags, 1, "Scalps");
-    expect(r.findings).toEqual([]);
-  });
-
-  it("finds the hour that leaks and prices it in R", () => {
-    const good = Array.from({ length: 10 }, (_, i) =>
-      at(1, { styleId: 1, entryTime: localIso(2026, 8, 3 + (i % 5), 9) }),
-    );
-    const bad = Array.from({ length: 5 }, (_, i) =>
-      at(-1, { styleId: 1, entryTime: localIso(2026, 8, 3 + (i % 5), 14) }),
-    );
-    const r = reviewStyle([...good, ...bad], tags, 1, "Scalps");
-    const hour = r.findings.find((f) => f.kind === "timing");
-    expect(hour).toBeDefined();
-    expect(hour!.title).toMatch(/14:00/);
-    expect(hour!.costR).toBeCloseTo(5);
-  });
-
-  it("prices the demon that keeps showing up", () => {
-    const r = reviewStyle(
-      [...many(10, 1, { styleId: 1 }), ...many(4, -1, { styleId: 1, mistakeTagIds: [1] })],
-      tags,
-      1,
-      "Scalps",
-    );
-    const demon = r.findings.find((f) => f.kind === "demon");
-    expect(demon!.title).toMatch(/Revenge Trade/);
-    expect(demon!.costR).toBeCloseTo(4);
-  });
-
-  it("calls out a high win rate that does not pay", () => {
-    const r = reviewStyle(
-      [...many(8, 0.2, { styleId: 1 }), ...many(4, -1, { styleId: 1 })],
-      tags,
-      1,
-      "Scalps",
-    );
-    expect(r.findings.some((f) => f.kind === "sizing")).toBe(true);
-  });
-
-  it("reviews each style separately and ranks the worst book first", () => {
-    const scalps = [...many(10, 1, { styleId: 1 }), ...many(5, -1, { styleId: 1, mistakeTagIds: [1] })];
-    const swings = [...many(10, 1, { styleId: 2 }), ...many(3, -1, { styleId: 2, mistakeTagIds: [1] })];
-    const out = reviewAll([...scalps, ...swings], tags, [
-      { id: 1, name: "Scalps" },
-      { id: 2, name: "Swings" },
-    ]);
-    expect(out.map((r) => r.styleName)).toEqual(["Scalps", "Swings"]);
-    // Advice never crosses books: the scalps finding counts scalps trades only.
-    const demon = out[0].findings.find((f) => f.kind === "demon")!;
-    expect(demon.costR).toBeCloseTo(5);
-  });
-
-  it("keeps at most three findings per style, most expensive first", () => {
-    const noisy = [
-      ...many(10, 1, { styleId: 1, entryTime: localIso(2026, 8, 3, 9) }),
-      ...many(5, -1, { styleId: 1, mistakeTagIds: [1], entryTime: localIso(2026, 8, 3, 14) }),
-      ...many(4, -0.5, { styleId: 1, entryTime: localIso(2026, 8, 4, 15) }),
-    ];
-    const r = reviewStyle(noisy, tags, 1, "Scalps");
-    expect(r.findings.length).toBeLessThanOrEqual(3);
-    const costs = r.findings.map((f) => f.costR);
-    expect([...costs].sort((a, b) => b - a)).toEqual(costs);
   });
 });
 

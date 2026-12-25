@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  REENTRY_MINUTES,
   TILT_LOCK,
   TILT_STRICT,
-  WALK_MINUTES,
   bookTotals,
   closesOn,
   entriesOn,
@@ -16,6 +14,7 @@ import {
   tiltSignals,
   trailingLosses,
 } from "../shared/tilt";
+import { DEFAULT_GUARDRAILS } from "../shared/guardrails";
 import type { TradingStyle } from "../shared/schema";
 import { DEFAULT_GUARDRAILS } from "../shared/guardrails";
 import { localIso, trade } from "./helpers";
@@ -92,7 +91,7 @@ describe("what is wrong with the next trade", () => {
     expect(s).toEqual([{ kind: "reentry", symbol: "ETH", minutesAgo: 10 }]);
     // Long enough after, a different symbol, or a win on it: not a re-entry.
     expect(
-      kinds(tiltSignals({ ...cand(10, "ETH"), entryTime: new Date(Y, M - 1, D, 10, REENTRY_MINUTES + 1) }, ts, style())),
+      kinds(tiltSignals({ ...cand(10, "ETH"), entryTime: new Date(Y, M - 1, D, 10, DEFAULT_GUARDRAILS.reentryMinutes + 1) }, ts, style())),
     ).toEqual([]);
     expect(kinds(tiltSignals({ ...cand(10, "BTC"), entryTime: new Date(Y, M - 1, D, 10, 5) }, ts, style()))).toEqual([]);
     const win = [today(1, 10, { symbol: "ETH", exitTime: at(10, 0) })];
@@ -144,7 +143,7 @@ describe("the meter", () => {
     const five = [...three, tilt(4, 11), tilt(5, 11)];
     const m = tiltMeter(five, NOW);
     expect(m).toMatchObject({ filled: TILT_LOCK, state: "locked" });
-    expect(m.walkEndsAt).toBe(new Date(Y, M - 1, D, 11, WALK_MINUTES).getTime());
+    expect(m.walkEndsAt).toBe(new Date(Y, M - 1, D, 11, DEFAULT_GUARDRAILS.walkMinutes).getTime());
     expect(m.lockKey).toBeTruthy();
   });
 
@@ -166,7 +165,7 @@ describe("the meter", () => {
     const five = [1, 2, 3, 4, 5].map((id) => tilt(id, 11));
     const m = tiltMeter(five, NOW);
     const during = new Date(Y, M - 1, D, 11, 10);
-    const after = new Date(Y, M - 1, D, 11, WALK_MINUTES + 1);
+    const after = new Date(Y, M - 1, D, 11, DEFAULT_GUARDRAILS.walkMinutes + 1);
     expect(tiltLocked(m, new Set(), during)).toBe(true);
     expect(tiltLocked(m, new Set([m.lockKey!]), during)).toBe(true);
     expect(tiltLocked(m, new Set(), after)).toBe(true);

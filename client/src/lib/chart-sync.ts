@@ -175,13 +175,3 @@ export function startChartSync(id: number, demo: boolean): void {
   };
 }
 let stopWatching: (() => void) | null = null;
-
-/** For tests: back to nothing started. */
-export function _resetChartSync(): void {
-  if (origSet) Storage.prototype.setItem = origSet;
-  if (origRemove) Storage.prototype.removeItem = origRemove;
-  stopWatching?.();
-  account = null;
-  since = null;
-  pending.clear();
-}

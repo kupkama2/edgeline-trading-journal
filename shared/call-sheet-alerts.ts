@@ -4,7 +4,7 @@
  * whose limit price, stop or target the market has just crossed. Each has a
  * key, so it is told once however often the sheet is read.
  */
-import { FEED_KIND, feedKey, feedMs, newsItems, type Feed } from "./call-sheet-desk";
+import { FEED_KIND, feedKey, newsItems, type Feed } from "./call-sheet-desk";
 import { isInferred, tradeDir, tradeTime } from "./call-sheet-trades";
 import { coachName, fmtCallPrice, hasT1, isHidden, isT1, isUntracked, lastPrice, type CallCtx, type CoachTrade } from "./call-sheet-view";
 

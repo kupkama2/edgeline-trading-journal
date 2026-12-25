@@ -34,10 +34,6 @@ export const GRADES = {
   exit: ["early", "perfect", "late"],
 } as const;
 
-export type EntryGrade = (typeof GRADES.entry)[number];
-export type StopGrade = (typeof GRADES.stop)[number];
-export type ExitGrade = (typeof GRADES.exit)[number];
-
 export interface GradeMeta {
   grade: string;
   label: string;

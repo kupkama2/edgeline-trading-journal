@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, coachStopOf, fillPatch, fmtDuration, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, postedAtSec, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
@@ -343,7 +343,6 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
 /* ------------------------------- one trade ------------------------------- */
 
 const when = (ms: number): string => fmtCallTime(new Date(ms).toISOString());
-const tfLabel = (s: number): string => (s >= 86400 ? `${Math.round(s / 86400)}d` : s >= 3600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 60)}m`);
 const RESULTS = [
   ["win", "Win"],
   ["loss", "Loss"],
@@ -507,7 +506,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
       },
     );
   };
-  const rr = risk && num(t.entry) && num(t.target) ? Math.abs(t.target - t.entry) / risk : null;
   const p = livePnl(t, ctx.candles);
   const blend = blendedR(t, p?.px ?? null);
   const ex = tradeExcursion(t, ctx.candles, ctx.now);
@@ -526,8 +524,6 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
   const t0 = tradeStart(t);
   const t1 = open ? ctx.now : tradeTime(t);
   const note = typeof t.note === "string" ? t.note : "";
-  const approx = /approx/i.test(note);
-  const dist = (n: unknown) => (num(t.entry) && num(n) ? `${fmtCallDist(Math.abs(n - t.entry), k)} from entry` : "");
   const found = tradeCall(t, ctx.calls);
   const stLbl = TRADE_STATUS_WORD[t.status] ?? t.status;
   const mine = !!t.closedBy;

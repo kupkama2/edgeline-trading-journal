@@ -32,10 +32,6 @@ export const TILT_SEGMENTS = 5;
 export const TILT_STRICT = 3;
 /** Five filled: locked. Go take a walk. */
 export const TILT_LOCK = 5;
-/** How long the walk is by default. The lock holds at least this long past the last sign; the person's own is in their rails. */
-export const WALK_MINUTES = DEFAULT_GUARDRAILS.walkMinutes;
-/** Back into the same symbol this soon after losing on it is a re-entry, by default. */
-export const REENTRY_MINUTES = DEFAULT_GUARDRAILS.reentryMinutes;
 
 const MINUTE = 60_000;
 

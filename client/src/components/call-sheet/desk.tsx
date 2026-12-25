@@ -1,11 +1,11 @@
 import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
-import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, fmtCallPrice, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
+import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSymbol, type AheadBlock } from "@shared/call-sheet-desk";
-import { postedMark, signalState, tradeStart, tradeTime } from "@shared/call-sheet-trades";
-import { setUntracked, type CallSheet } from "@/lib/call-sheet";
+import { postedMark, tradeStart } from "@shared/call-sheet-trades";
+import { type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel, type ChartMark } from "./call-chart";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, TerminalLink, LeadLine, LevelLadder, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, ago, chartLevels, fmtDay, fmtWhen, triggerLevel } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LeadLine, LevelLadder, MINI, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen, triggerLevel } from "./bits";
 import { NearBar, NewsCard, RunningTrades, type CallPage } from "./chrome";
 import { TradeUnfold } from "./traders";
 import { useUnfold } from "./unfold";
@@ -22,7 +22,6 @@ export interface SectionProps {
 }
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
-const SIG_TONE: Record<string, string> = { up: "text-bull", dn: "text-bear", warn: "text-amber-500", at: "text-sky-400", "": "text-muted-foreground" };
 
 function TradingViewLink({ k, src }: { k: string; src?: string }) {
   const sym = tradingViewSymbol(k, src);
@@ -38,7 +37,6 @@ function TradingViewLink({ k, src }: { k: string; src?: string }) {
 function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; open: boolean; onToggle: () => void }) {
   const k = t.instrument || "";
   const rr = postedRR(t);
-  const P = (x: unknown) => (isNum(x) ? fmtCallPrice(x, k) : "–");
   const px = lastPrice(ctx.candles, k);
   // How far price is from the limit, as one number.
   const away = px != null && isNum(t.entry) ? `${((Math.abs(px - t.entry) / t.entry) * 100).toFixed(1)}% away` : "";

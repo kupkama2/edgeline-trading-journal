@@ -403,8 +403,3 @@ export function sigilReport(change: SigilChange, opts: { previousValueUsd?: numb
 export const isUnverified = (a: SigilAsset | undefined) => !!a?.tldr && a.tldr.includes(UNVERIFIED);
 /** Whether an asset still needs describing: no entry, or no segment or ecosystem. */
 export const needsEnriching = (a: SigilAsset | undefined) => !a || !a.segment?.trim() || !a.eco?.trim();
-
-/** Add or replace a day's point in the value history, oldest first, keeping the newest 120. */
-export function withHistoryPoint<T extends { date: string }>(points: T[], point: T, keep = HISTORY_KEEP): T[] {
-  return [...points.filter((p) => p.date !== point.date), point].sort((a, b) => a.date.localeCompare(b.date)).slice(-keep);
-}

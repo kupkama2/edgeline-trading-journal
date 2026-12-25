@@ -24,11 +24,11 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useGuardRails } from "@/lib/prefs";
-import { ArrowDownRight, ArrowUpRight, Ban, CheckCircle2, ChevronDown, ClipboardList, Clock3, Loader2, Skull, Sparkles } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Ban, CheckCircle2, ChevronDown, Clock3, Loader2, Skull, Sparkles } from "lucide-react";
 import { useTrades, useMistakeTags, useStyles, useCreateTrade, useAddTradeImage, archiveDataUrl, parseScreenshot, fileToDownscaledDataUrl, analyzeRationale } from "@/lib/data";
-import { OWN_IDEA, styleColor, styleName, useStyleFilter } from "@/lib/style-filter";
-import { missingRisk, parsePlaybook } from "@shared/trade-helpers";
-import { EXIT_REASON_LABELS, fmtAmount } from "@shared/metrics";
+import { OWN_IDEA, styleName, useStyleFilter } from "@/lib/style-filter";
+import { missingRisk } from "@shared/trade-helpers";
+import { fmtAmount } from "@shared/metrics";
 import { maskAmount } from "@shared/redact";
 import { useDemonGuard, useTiltGuard } from "@/components/daily-guard";
 import { fmtCountdown } from "@/components/tilt-meter";
@@ -42,8 +42,8 @@ import {
   pointValueFor,
 } from "@shared/symbols";
 import { dropBracketLegs, type ImportCandidate } from "@shared/import-parse";
-import { DateTime24, Dropzone, EXIT_REASONS, RationaleTags, Segmented, TimeField, localNow, num, parseTags, toIso, LABEL_ROW, NoteField } from "@/components/trade-shared";
-import { EMPTY_GRADES, GradePicker, type GradeState } from "@/components/grade-picker";
+import { DateTime24, Dropzone, Segmented, localNow, num, toIso, LABEL_ROW, NoteField } from "@/components/trade-shared";
+import { EMPTY_GRADES, type GradeState } from "@/components/grade-picker";
 import { AccountPicker, StylePicker } from "@/components/trade-pickers";
 import { TradeOutcomeFields } from "@/components/trade-outcome";
 import { normalizeSetupTags } from "@shared/setups";
@@ -222,8 +222,6 @@ export function NewTradeCard({
   const [showSource, setShowSource] = useState(false);
   const { data: demons = [] } = useMistakeTags();
 
-  /* Optional playbook / edge checklist — never required. */
-  const [showPlaybook, setShowPlaybook] = useState(false);
   const [pb, setPb] = useState<{
     setupName: string;
     stopLogic: string;
@@ -232,14 +230,6 @@ export function NewTradeCard({
     standAside: string;
   }>({ setupName: "", stopLogic: "", targetLogic: "", confidence: null, standAside: "" });
   const { data: allTrades = [] } = useTrades();
-  const knownSetups = useMemo(() => {
-    const names = new Set<string>();
-    for (const t of allTrades) {
-      const p = parsePlaybook(t.playbook);
-      if (p?.setupName?.trim()) names.add(p.setupName.trim());
-    }
-    return Array.from(names).sort();
-  }, [allTrades]);
   /* Which book this trade belongs to. Falls back to the journal's active style,
      then the first style, so logging stays one-click for a single-book day. */
   const { data: styles = [] } = useStyles();
@@ -280,11 +270,6 @@ export function NewTradeCard({
    * read as "5,093 USDT" booked as 5,093 coins is wrong by a factor of ten.
    */
   const [readUnit, setReadUnit] = useState<{ symbol: string; unit: "base" | "quote" } | null>(null);
-  // The risk budget is a account-level habit, not a per-trade fact — it
-  // survives reloads so it is typed once, not every morning.
-  const [riskBudget, setRiskBudget] = useState<string>(
-    () => store.get(RISK_BUDGET_KEY) ?? "",
-  );
   // Planned scale-out levels beyond the first target. Most trades have one
   // TP, so this starts empty and only the "+" reveals more rows.
   const [extraTps, setExtraTps] = useState<string[]>([]);
@@ -1094,36 +1079,6 @@ export function NewTradeCard({
     />
   );
 
-  const numField = (
-    name: keyof SetupForm,
-    label: string,
-    step = "any",
-    testId?: string,
-  ) => (
-    <FormField
-      control={form.control}
-      name={name as any}
-      render={({ field }) => (
-        <FormItem className="space-y-1">
-          <FormLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
-            {label}
-          </FormLabel>
-          <FormControl>
-            <Input
-              {...field}
-              type="number"
-              step={step}
-              inputMode="decimal"
-              className="h-9 font-mono text-sm"
-              data-testid={testId ?? `input-${String(name)}`}
-              value={(field.value as any) ?? ""}
-            />
-          </FormControl>
-          <FormMessage className="text-[11px]" />
-        </FormItem>
-      )}
-    />
-  );
 
   return (
     /* min-w-0 is load-bearing. Inside the trade dialog this card is a grid

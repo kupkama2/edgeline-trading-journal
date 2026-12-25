@@ -526,7 +526,7 @@ export const HlDesk = forwardRef<
       }
     }
     setSending(false);
-    const okIds = todo.filter((v, i) => results[i]?.ok).map((v) => v.id);
+    const okIds = todo.filter((_v, i) => results[i]?.ok).map((v) => v.id);
     setSent((was) => ({ sig: planSig, ids: Array.from(new Set([...(was.sig === planSig ? was.ids : []), ...okIds])) }));
     const entryAt = todo[0]?.p.entry ?? n(entry) ?? 0;
     const row: SendLog = { at: new Date().toISOString(), coin, long, entry: entryAt, results };

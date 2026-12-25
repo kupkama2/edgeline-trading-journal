@@ -1,6 +1,6 @@
 import { useState, type HTMLAttributes, type ReactNode } from "react";
 import { Link } from "wouter";
-import { LEVEL, biasColor } from "@/lib/chart-theme";
+import { biasColor } from "@/lib/chart-theme";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, coachShort, fmtCallDist, fmtCallPrice, lastPrice, levelMid, levelOutcome, outcomeText, type BoardLevel, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { CHART_BOX_COLOR, LEVEL_KIND_COLOR } from "@shared/terminal-levels";
@@ -8,7 +8,7 @@ import { levelFades, levelLean, levelSort, nearestRungs, shortLabel, type LevelS
 import { livePnl, tradeLead } from "@shared/call-sheet-trades";
 import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
 import { readCall } from "@shared/call-sheet-read";
-import { coachColor, saveCallDoc } from "@/lib/call-sheet";
+import { coachColor } from "@/lib/call-sheet";
 import { copyText } from "@/lib/copy-text";
 import type { ChartLevel, ChartMark } from "./call-chart";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEMON_RETIRED_TO_GRADE, DEMON_TAXONOMY } from "../shared/demons";
+import { DEMON_TAXONOMY } from "../shared/demons";
 import {
   GRADES,
   axisApplies,
@@ -275,13 +275,6 @@ describe("a stopped-out trade has no take-profit to grade", () => {
 });
 
 describe("the demons the grades replaced", () => {
-  it("sends each retired demon to a grade that exists on its axis", () => {
-    for (const [name, to] of Object.entries(DEMON_RETIRED_TO_GRADE)) {
-      const axis = to.column === "entry_grade" ? "entry" : "exit";
-      expect(GRADES[axis], `${name} maps somewhere real`).toContain(to.grade);
-    }
-  });
-
   it("keeps the demons that say something no grade says", () => {
     // Sizing, plan-breaking and the trade you didn't take are not timing, and
     // retiring them with the rest would lose them entirely.

@@ -13,14 +13,11 @@ export const LAYOUTS: readonly Layout[] = ["1", "2h", "2v", "4"];
 export type PaneSetup = { symbol: string; tf: string; link: boolean };
 export type LayoutState = { layout: Layout; panes: PaneSetup[] };
 
-/** At most three panes beside the main chart. */
-export const MAX_PANES = 3;
 export const DEFAULT_PANES: readonly PaneSetup[] = [
   { symbol: "BTC", tf: "1h", link: true },
   { symbol: "ES", tf: "15m", link: false },
   { symbol: "NQ", tf: "15m", link: false },
 ];
-export const DEFAULT_LAYOUT: LayoutState = { layout: "1", panes: DEFAULT_PANES.map((p) => ({ ...p })) };
 
 /** How many panes a layout shows beside the main chart. */
 export const extraPanes = (l: Layout): number => (l === "1" ? 0 : l === "4" ? 3 : 1);
@@ -67,4 +64,3 @@ export function saveLayout(s: LayoutState): void {
     /* kept for this visit only */
   }
 }
-
