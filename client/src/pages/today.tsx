@@ -1,6 +1,7 @@
 import { SymbolIcon } from "@/components/symbol-icon";
 import { VenueMarks, readOwnitSends, venuesOf } from "@/lib/venue-marks";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { failed, reportFailure } from "@/lib/report";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { ArrowDownRight, ArrowUpRight, Check, ChevronRight } from "lucide-react";
@@ -116,8 +117,18 @@ function Plan({ day }: { day: string }) {
   const save = useSaveDailyNote();
   const saved = notes?.find((n) => n.day === day)?.body ?? "";
   const [text, setText] = useState<string | null>(null);
+  /** Typed and not saved yet, with the day it was typed for: midnight or leaving the page saves it instead of dropping it. */
+  const typed = useRef<{ day: string; body: string } | null>(null);
   // The note as stored, until it is typed into here.
-  useEffect(() => setText(null), [day]);
+  useEffect(() => {
+    setText(null);
+    return () => {
+      const p = typed.current;
+      typed.current = null;
+      if (p) save.mutateAsync(p).catch((err) => reportFailure("Plan", err));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day]);
   const shown = text ?? saved;
   const dirty = text != null && text !== saved;
   // The tickers the plan names, with what to do with each, read as it is typed: the markets the journal has traded count as known.
@@ -163,8 +174,20 @@ function Plan({ day }: { day: string }) {
     <div className="space-y-1.5">
       <Textarea
         value={shown}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={() => (dirty ? save.mutate({ day, body: shown }, { onSuccess: () => (setText(null), setEditing(false), readNow()) }) : setEditing(false))}
+        onChange={(e) => {
+          setText(e.target.value);
+          typed.current = { day, body: e.target.value };
+        }}
+        onBlur={() => {
+          if (!dirty) {
+            typed.current = null;
+            setEditing(false);
+          } else
+            save.mutate(
+              { day, body: shown },
+              { onSuccess: () => ((typed.current = null), setText(null), setEditing(false), readNow()), onError: failed("Plan") },
+            );
+        }}
         autoFocus={editing}
         placeholder="Bias for the day, what would change it, and your limits. Saved when you click away."
         className="min-h-[7.5rem] resize-y text-sm"

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chart-theme";
 import { useQuery } from "@tanstack/react-query";
 import { CandlestickSeries, ColorType, CrosshairMode, LineStyle, createChart, createSeriesMarkers, type SeriesMarker, type UTCTimestamp } from "lightweight-charts";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import type { PositionMoves } from "@shared/position-moves";
 
 /**

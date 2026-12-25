@@ -5,7 +5,7 @@ import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
 import { invalidateCallSheet, useCallCandles } from "@/lib/call-sheet";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import { copyText } from "@/lib/copy-text";
 
 /** The clock the times are drawn in: this device's own, named, so a chart opened elsewhere says so. */
