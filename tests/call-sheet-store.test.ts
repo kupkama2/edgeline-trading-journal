@@ -189,6 +189,8 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect((await again.json()).imported).toMatchObject({ calls: 2 });
       expect((await (await pull("collection=calls&id=2026-03-09__coach-b")).json()).data.headline).toBe("newer");
       expect((await (await pull("collection=meta&id=coachPrefs")).json()).data).toMatchObject({ tiers: { "coach-b": "t1" }, roles: { daily: ["coach-a"] } });
+      // The owner's own import may carry the documents that hold code.
+      expect((await fetch(`${base}/api/call-sheet/import`, { method: "POST", headers: owner, body: JSON.stringify({ collections: { meta: { pinegen: { big: "imported" } } } }) })).status).toBe(200);
       expect((await fetch(`${base}/api/call-sheet/import`, { method: "POST", headers: owner, body: JSON.stringify({ collections: { nope: { a: {} } } }) })).status).toBe(400);
       const candles = await (await fetch(`${base}/api/call-sheet/candles`, { headers: owner })).json();
       expect(candles.candles.ES.c).toEqual([5000]);

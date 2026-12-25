@@ -382,9 +382,10 @@ service itself.
   the same value to the task as a secret, not in its prompt.
 - `CALL_SHEET_CODE_TOKEN`: a second one, different from the first, for the
   documents that hold code (`meta/pinegen`, `pinepost`, `pinepatch`,
-  `tools`, `addon`). Only a push with it may write them. Keep it out of the
-  hourly task and the browser script; until it is set those documents stay
-  as they are.
+  `tools`, `addon`). Only a push with it may write them, and it opens nothing
+  but the push: a job that also reads needs both. Keep it out of the hourly
+  task and the browser script; until it is set those documents stay as
+  they are.
 - `CALL_SHEET_PRICES=off` stops the price job; `CALL_SHEET_PRICES_MIN`
   changes how often it runs (default 10 minutes).
 

@@ -384,7 +384,7 @@ export function registerCallSheetRoutes(app: Express): void {
 
   /**
    * The Trade Ticket add-on's newest version, kept in the sheet's meta ("addon": {version, zip as base64}) by a push
-   * with the task's token. Its code holds the owner's own rules, so it lives here and not in the repository. The
+   * with the code token. Its code holds the owner's own rules, so it lives here and not in the repository. The
    * page compares it with the add-on that said hello and offers the download.
    */
   const addonDoc = async (): Promise<{ version: string; zip: string } | null> => {
