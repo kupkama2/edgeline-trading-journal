@@ -17,10 +17,10 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useChartHabits } from "@/lib/chart-habits";
 import { marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
-import { changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
+import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChartColumnBig, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Gauge, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Percent, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
@@ -156,7 +156,7 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
   ["squeeze", "Compression", "The 100, 200 and 300 averages together and flat"],
   ["oi", "Open interest", "In a pane under the chart; its bars say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way"],
   ["cvd", "CVD", "In a pane under the chart: cumulative volume delta (Binance only) with liquidations as they happen"],
-  ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
+  ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read with each screener update and kept (white heat)"],
   ["liqest", "Liquidation estimate", "Where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
   ["acvd", "Agg CVD", "In a pane under the chart: taker buys minus sells in dollars, summed across Binance, Bybit and OKX (Coinalyze)"],
   ["tdelta", "Taker delta", "In a pane under the chart: each bar's taker buys minus sells across Binance, Bybit and OKX (Coinalyze)"],
@@ -187,14 +187,18 @@ const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ def
 /** A typed number, decimal comma or thousands separators and all ("0,5" is a half, not five). */
 const numOrNull = (s: string): number | null => parseLooseNumber(s);
 
+/** The account and the chart on screen: outlives a redraw of the terminal. */
+type View = MutableRefObject<{ account: string; symbol: string; interval: string } | null>;
+
 /**
- * The terminal, drawn again from what is saved when its charts changed on another device (drawings, indicators,
- * styles): every setting below is read when it mounts.
+ * The terminal, drawn again from what is saved when its charts were set up differently on another device (indicators,
+ * pins, timeframes): those settings are read when it mounts.
  */
 export default function TerminalPage() {
   const [gen, setGen] = useState(0);
+  const view: View = useRef(null);
   useEffect(() => {
-    // What was looked at last changes with every chart opened anywhere, and drawings take themselves in: neither is worth a redraw that empties the ticket.
+    // What is taken in as it stands (charts looked at, drawings, lists, stars) is not worth a redraw that empties the ticket.
     const on = (e: Event) => {
       const keys: string[] = (e as CustomEvent).detail?.keys ?? [];
       if (keys.some(remountsTerminal)) setGen((g) => g + 1);
@@ -202,14 +206,26 @@ export default function TerminalPage() {
     window.addEventListener(CHART_STATE_EVENT, on);
     return () => window.removeEventListener(CHART_STATE_EVENT, on);
   }, []);
-  return <TerminalScreen key={gen} />;
+  return <TerminalScreen key={gen} view={view} />;
 }
 
-function TerminalScreen() {
+/** One empty list each, not a new one per render: without a Binance key `rules` is never filled, and all that hangs on it was worked out again on every tick. */
+const NO_RULES: SymbolRules[] = [];
+const NO_NAMES: string[] = [];
+const NO_TRADES: TradeWithTags[] = [];
+
+/** A function that stays the same from render to render and runs the latest version of itself. */
+function useSteady<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
+  const now = useRef(fn);
+  now.current = fn;
+  return useCallback((...a: A) => now.current(...a), []);
+}
+
+function TerminalScreen({ view }: { view: View }) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const allowed = session.data?.terminal === true;
   const status = useTerminalStatus(allowed);
-  const [account, setAccount] = useState<string | null>(null);
+  const [account, setAccount] = useState<string | null>(view.current?.account || null);
   const accounts = status.data?.accounts ?? [];
   useEffect(() => {
     if (!account && accounts.length) setAccount(accounts[0].name);
@@ -281,9 +297,9 @@ function TerminalScreen() {
       )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
-      {acct && <Desk account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
+      {acct && <Desk view={view} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
       {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
-      {!acct && accounts.length === 0 && !status.isLoading && <Desk account="" env="live" hedge={false} free={null} quote="USDC" />}
+      {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
   );
 }
@@ -332,13 +348,18 @@ function HedgeModeBar({ account }: { account: string }) {
 
 /* ------------------------------ the desk ------------------------------ */
 
-function Desk({ account, env, hedge, free, quote }: { account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
+function Desk({ view, account, env, hedge, free, quote }: { view: View; account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
   const { toast } = useToast();
-  const { data: rules = [] } = useTerminalSymbols(account);
+  const { data: rules = NO_RULES } = useTerminalSymbols(account);
   /** No trading account: the chart alone, on Hyperliquid's markets. */
   const chartOnly = !account;
-  const [symbol, setSymbol] = useState(chartOnly ? "BTC" : "BTCUSDT");
-  const [interval, setInterval_] = useState<string>("15m");
+  // Drawn again: back on the chart that was up.
+  const [was] = useState(() => (view.current?.account === account ? view.current : null));
+  const [symbol, setSymbol] = useState(was?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
+  const [interval, setInterval_] = useState<string>(was?.interval ?? "15m");
+  useEffect(() => {
+    view.current = { account, symbol, interval };
+  }, [view, account, symbol, interval]);
   // The feed timeframe the chart's is built from: itself for the venues' own, a finer one for the owner's (3m from 1m).
   const baseTf = baseOf(interval) ?? "15m";
   const tfFold = baseTf === interval ? null : tfMs(interval);
@@ -356,7 +377,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
   const [, routed] = useRoute("/terminal/:symbol");
   const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
-  const took = useRef<string | null>(null);
+  const took = useRef<string | null>(was ? `${asked}|${rules.length}` : null);
   useEffect(() => {
     if (!asked || took.current === `${asked}|${rules.length}`) return;
     took.current = `${asked}|${rules.length}`;
@@ -420,7 +441,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
-  const { data: hlNames = [], isPending: hlPending } = useHlSymbols(true);
+  const { data: hlNames = NO_NAMES, isPending: hlPending } = useHlSymbols(true);
   // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
   const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
@@ -739,7 +760,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account]);
 
-  const { data: trades = [] } = useTerminalTrades();
+  const { data: trades = NO_TRADES } = useTerminalTrades();
   const mine = useMemo(
     () =>
       trades
@@ -787,7 +808,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   /* ---------------- the ticket ---------------- */
   const [side, setSide] = useState<"long" | "short">("long");
   const [entryType, setEntryType] = useState<"market" | "limit">("market");
-  const [entry, setEntry] = useState("");
+  const [typedEntry, setEntry] = useState("");
   const [stop, setStop] = useState("");
   const [targets, setTargets] = useState<string[]>([""]);
   const [sizeMode, setSizeMode] = useState<"risk" | "qty">("risk");
@@ -818,10 +839,14 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const ownBars = candlesQ.isPlaceholderData ? undefined : candlesQ.data?.candles;
   const marketAt = ownBars ? last : null;
   const limitAt = ownBars?.[ownBars.length - 1]?.c ?? null;
+  // On a market this ticket cannot trade (Hyperliquid, a future) the price is read, not stored: storing it drew the whole page a second time on every tick.
+  const untraded = !rule && entryType === "market" && marketAt != null;
+  const entry = untraded ? String(marketAt) : typedEntry;
   useEffect(() => {
+    if (untraded) return;
     if (entryType === "market" && marketAt != null) setEntry(String(marketAt));
     if (entryType === "limit" && limitAt != null) setEntry((e) => (numOrNull(e) == null ? String(limitAt) : e));
-  }, [entryType, marketAt, limitAt, symbol]);
+  }, [untraded, entryType, marketAt, limitAt, symbol]);
 
   /*
    * How far a stop sits when it is added from the chart: about two bars'
@@ -1119,6 +1144,32 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     setConfirm(true);
   };
 
+  // Hundreds of names to look up: put together when the lists change, not on every tick of the price.
+  const symbolOptions = useMemo(
+    () => (
+      <datalist id="terminal-symbols">
+        {rules.slice(0, 400).map((r) => (
+          <option key={r.symbol} value={r.symbol} />
+        ))}
+        {FUTURES.map((n) => (
+          <option key={`fut-${n}`} value={n} label="Futures, 15 min late" />
+        ))}
+        {hlNames.map((n) => (
+          <option key={`hl-${n}`} value={n.toUpperCase()} label="Hyperliquid" />
+        ))}
+        {Object.entries(SYMBOL_ALIASES).map(([name, t]) => {
+          const hl = resolveHlName(t, hlNames);
+          return hl ? <option key={`alias-${name}`} value={name} label={hl} /> : null;
+        })}
+      </datalist>
+    ),
+    [rules, hlNames],
+  );
+  // The same functions from one tick to the next, always doing what the latest drawing of the page would.
+  const listOpenRow = useSteady((m: ListMarket) => setSymbol(m.charted));
+  const listFold = useSteady(() => foldList(false));
+  const newsClose = useSteady(() => setPicked(null));
+
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
       {switching && <QuickSwitch current={charted ?? symbol} open={switchOpen} all={switchAll} onPick={switchTo} onClose={() => setSwitching(false)} />}
@@ -1197,21 +1248,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 {onList ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
               </button>
             )}
-            <datalist id="terminal-symbols">
-              {rules.slice(0, 400).map((r) => (
-                <option key={r.symbol} value={r.symbol} />
-              ))}
-              {FUTURES.map((n) => (
-                <option key={`fut-${n}`} value={n} label="Futures, 15 min late" />
-              ))}
-              {hlNames.map((n) => (
-                <option key={`hl-${n}`} value={n.toUpperCase()} label="Hyperliquid" />
-              ))}
-              {Object.entries(SYMBOL_ALIASES).map(([name, t]) => {
-                const hl = resolveHlName(t, hlNames);
-                return hl ? <option key={`alias-${name}`} value={name} label={hl} /> : null;
-              })}
-            </datalist>
+            {symbolOptions}
             {last != null && (
               <span className={`flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums ${tk?.changePct != null ? (up ? UP : DOWN) : ""}`} data-testid="text-terminal-last">
                 {num(last)}
@@ -1664,7 +1701,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             ))}
             </div>
             {listOpen && !phone && (
-              <Watchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={(m) => setSymbol(m.charted)} onFold={() => foldList(false)} />
+              <Watchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />
             )}
             </div>
           </div>
@@ -1686,7 +1723,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
           )}
           {coach.said.length > 0 && (
             <BottomDock id="terminal-news" label="News" icon={<Newspaper className="h-4 w-4" />} open={newsOpen} onOpen={setNewsOpen} at={!hlSymbol ? "left-3" : tradesOpen ? "left-[464px]" : "left-[132px]"} atPhone={hlSymbol ? "max-sm:left-[132px]" : ""}>
-              <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating onHoverText={setSaidText} />
+              <CoachPanel coach={coach} picked={picked} onClose={newsClose} solo={solo} onSolo={setSolo} floating onHoverText={setSaidText} />
             </BottomDock>
           )}
           {/* In full screen too: the chart fills the screen, the positions and orders are a scroll below it. */}
@@ -1715,7 +1752,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     <button
                       key={k}
                       type="button"
-                      onClick={() => setEntryType(k)}
+                      onClick={() => {
+                        setEntry(entry); // a limit starts from the price on show
+                        setEntryType(k);
+                      }}
                       className={`-mb-px border-b-2 pb-1.5 capitalize transition-colors ${entryType === k ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
                       aria-pressed={entryType === k}
                       data-testid={`button-terminal-${k}`}

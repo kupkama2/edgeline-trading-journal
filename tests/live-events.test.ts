@@ -98,6 +98,12 @@ describe.skipIf(!DB)("the page told when the record changes", () => {
     expect(listening(other)).toBe(MAX_STREAMS);
     // 204 is the answer that tells an EventSource to stop asking, so a tab too many does not push another out.
     expect(tabs.map((t) => t.res.status)).toEqual([...Array.from({ length: MAX_STREAMS }, () => 200), 204, 204, 204]);
+    // A refused page asking why hears the same, and an account with room is told so without a stream being opened.
+    const head = (as: string) => fetch(`${base}/api/events`, { method: "HEAD", headers: { "x-as": as } });
+    expect((await head("other")).status).toBe(204);
+    expect((await head("me")).status).toBe(200);
+    expect(listening(other)).toBe(MAX_STREAMS);
+    expect(listening(me)).toBe(0);
     for (const t of tabs) t.close();
     const end = Date.now() + 2000;
     while (listening(other) > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 25));

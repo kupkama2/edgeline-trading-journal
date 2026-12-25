@@ -20,7 +20,7 @@
  *
  * Everything here is pure: the server reads the trades and the bars, and saves what this returns.
  */
-import { initialStop, isInferred, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
+import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import { marketOf, type Market } from "./call-sheet-live";
 import type { CallDoc, CallItem, CallLevel, CoachTrade } from "./call-sheet-view";
 
@@ -136,6 +136,44 @@ export interface PilotPlan {
 }
 /** The coach's own levels: nothing the reader moved on his chart. */
 const coachOnly = (t: CoachTrade): CoachTrade => ({ ...t, own: undefined });
+
+/** How much of a call is the coach's own: each part given by him, worked out from what he said, or missing. */
+export interface CallConfidence {
+  /** 0 to 100. Only tracked: it sizes nothing. */
+  score: number;
+  entry: ConfPart;
+  stop: ConfPart;
+  target: ConfPart;
+  /** The owner went over the reading and stands by it. */
+  checked?: true;
+}
+type ConfPart = "given" | "worked" | "none";
+const CONF = { entry: 30, stop: 40, target: 30, worked: 0.4 } as const;
+export const CONF_PARTS = ["entry", "stop", "target"] as const;
+/** A part the owner set himself, or a reading he checked, is no longer a guess; a part nobody gave stays missing. */
+export function callConfidence(t: CoachTrade): CallConfidence {
+  const own = ownOf(t);
+  const part = (k: (typeof CONF_PARTS)[number]): ConfPart => {
+    const mine = isNum(own[k]);
+    if (!mine && !isNum(k === "stop" ? initialStop(t) : t[k])) return "none";
+    return mine || own.checked || !isInferred(t, k) ? "given" : "worked";
+  };
+  const c = { entry: part("entry"), stop: part("stop"), target: part("target") };
+  const score = CONF_PARTS.reduce((s, k) => s + CONF[k] * (c[k] === "given" ? 1 : c[k] === "worked" ? CONF.worked : 0), 0);
+  return { score: Math.round(score), ...c, ...(own.checked ? { checked: true as const } : {}) };
+}
+/** A level traded by rule: the coach gave the level, the rest is worked out. */
+export const LEVEL_CONFIDENCE: CallConfidence = { score: Math.round((CONF.entry + CONF.stop) * CONF.worked), entry: "worked", stop: "worked", target: "none" };
+export const CONF_BANDS = [
+  { name: "High", from: 80 },
+  { name: "Medium", from: 50 },
+  { name: "Low", from: 0 },
+] as const;
+/** What a rating says in words, for the hover. */
+export function confidenceSays(c: CallConfidence): string {
+  const list = (how: ConfPart) => CONF_PARTS.filter((k) => c[k] === how).join(", ");
+  return [c.checked ? "Checked by you" : "", list("given") && `Given: ${list("given")}`, list("worked") && `Worked out: ${list("worked")}`, list("none") && `No ${list("none")}`].filter(Boolean).join(" · ");
+}
 
 /** What the pilot would take from a trade, or null when it cannot be traded (no side, no entry, no stop, or a stop on the wrong side). */
 export function pilotPlan(t0: CoachTrade): PilotPlan | null {

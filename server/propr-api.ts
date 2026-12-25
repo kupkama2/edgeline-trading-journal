@@ -74,6 +74,8 @@ interface MarginConfig {
 }
 interface Phase {
   phaseId?: string;
+  attemptPhaseId?: string;
+  order?: number;
   status?: string;
   startingBalance?: string;
 }
@@ -91,10 +93,20 @@ export interface ProprAccount {
   attemptId?: string;
 }
 const startOf = (x: Attempt): number | null => {
-  const phase = x.currentPhase ?? x.phases?.find((p) => (x.currentPhaseId ? p.phaseId === x.currentPhaseId : p.status === "active"));
-  const n = Number(phase?.startingBalance);
-  return n > 0 ? n : null;
+  // The phase it is in, by either of its ids; an attempt not traded yet may name none and have none active: its first then.
+  const phases = [...(x.phases ?? [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const tried = [x.currentPhase, phases.find((p) => x.currentPhaseId && (p.phaseId === x.currentPhaseId || p.attemptPhaseId === x.currentPhaseId)), phases.find((p) => p.status === "active"), ...phases];
+  for (const p of tried) {
+    const n = Number(p?.startingBalance);
+    if (n > 0) return n;
+  }
+  return null;
 };
+
+const fieldsOf = (x: unknown, at = "", depth = 0): string =>
+  x && typeof x === "object" && depth < 4
+    ? Object.entries(Array.isArray(x) ? { "0": x[0] } : x).map(([k, v]) => fieldsOf(v, at ? `${at}.${k}` : k, depth + 1)).join(" ").slice(0, 1500)
+    : at;
 
 /** Rows under the market's whole name: Propr may give "xyz:GOLD" as the asset and the short name as the base. */
 const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => rows.map((x) => (x.asset?.includes(":") ? { ...x, base: x.asset } : x));
@@ -113,7 +125,11 @@ export const propr = {
   async size(a: ProprAccount): Promise<number | null> {
     if (a.size != null || !a.attemptId) return a.size;
     const r = await call<Attempt & { data?: Attempt }>("GET", `/challenge-attempts/${encodeURIComponent(a.attemptId)}`);
-    return startOf(r.data ?? r);
+    const got = r.data ?? r;
+    const n = startOf(got);
+    // What it does say, by name alone, to read it right next time.
+    if (n == null) console.error(`[propr] no starting balance in: ${fieldsOf(got)}`);
+    return n;
   },
   /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. */
   async orders(account: string, coin?: string): Promise<PxOrder[]> {

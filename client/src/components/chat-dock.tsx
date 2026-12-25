@@ -3,6 +3,7 @@ import { MessagesSquare } from "lucide-react";
 import { ThinkingDots } from "@/components/thinking-dots";
 import { usePublicMode } from "@/lib/public-mode";
 import { useFloating } from "@/components/floating-window";
+import { CHAT_ASK } from "@/lib/chat-ask";
 
 // The panel brings the charts with it; it is fetched the first time the window is opened.
 const ChatPanel = lazy(() => import("@/components/chat-panel"));
@@ -44,6 +45,12 @@ export function ChatDock() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open, show]);
+  // A question from the page opens it.
+  useEffect(() => {
+    const onAsk = () => show(true);
+    window.addEventListener(CHAT_ASK, onAsk);
+    return () => window.removeEventListener(CHAT_ASK, onAsk);
+  }, [show]);
   /* Folds only from its header (or Escape): a click on the page behind leaves it open. */
   const box = useRef<HTMLDivElement>(null);
   const fl = useFloating("chat");

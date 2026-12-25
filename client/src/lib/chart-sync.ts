@@ -17,8 +17,10 @@ const SYNCED = /^(drawings\.v1\.[A-Za-z0-9._:-]{1,40}|terminal\.[a-z0-9.-]{1,80}
 const LOCAL_ONLY = /^terminal\.(market-read\.place|floating-bar)/;
 export const syncedKey = (k: string): boolean => SYNCED.test(k) && !LOCAL_ONLY.test(k);
 
+/** Settings read each time they are wanted (the charts looked at last and most), or followed by whoever shows them. */
+const TAKEN_IN = /^terminal\.(chart-habits|recent|seen-levels|watchlists|favourites|line-styles|drawing-templates|drawing-defaults|draw-mode|toolbar|last-tools|ai-setup)\./;
 /** Whether a key taken in from another device is a setting the Terminal reads when it mounts. */
-export const remountsTerminal = (k: string): boolean => k.startsWith("terminal.") && !/^terminal\.(chart-habits|recent|seen-levels)\./.test(k);
+export const remountsTerminal = (k: string): boolean => k.startsWith("terminal.") && !TAKEN_IN.test(k);
 
 export const CHART_STATE_EVENT = "edgeline:chart-state";
 

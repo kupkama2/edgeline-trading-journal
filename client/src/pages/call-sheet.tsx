@@ -224,7 +224,7 @@ export default function CallSheetPage() {
           <span className={stale ? "font-medium text-amber-500" : ""} title={stale ? "The hourly reading of the coaches' channels has not written for a while: check that the task is running." : undefined}>
             Coaches read {ago(lastRead)}
           </span>{" "}
-          · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : "not read yet"}
+          · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
         {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
         <CopyIndicator />

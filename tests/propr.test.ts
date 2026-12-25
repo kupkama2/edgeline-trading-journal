@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PROPR_LIMITS, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { callConfidence } from "../shared/pilot";
+import { reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
+import { PROPR_LIMITS, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -15,6 +17,9 @@ describe("propr: which calls it takes", () => {
   it("sizes a call to 0.4 percent, and half that when something was inferred", () => {
     expect(judge().ticket).toEqual({ coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 3.88, risk: 19.98 });
     expect(judge(trade({ inferred: ["stop"] })).ticket?.risk).toBe(9.99);
+    // A condition the scan worked out counts the same as a price it worked out.
+    expect(judge(trade({ inferred: ["trigger"] })).ticket?.risk).toBe(9.99);
+    expect(judge(trade({ inferred: ["tf"] })).ticket?.risk).toBe(9.99);
   });
   it("refuses what is late, gone, or not crypto", () => {
     expect(judge(trade({ postedAt: ago(8 * 24 * 60) })).why).toBe("seen too late");
@@ -30,11 +35,36 @@ describe("propr: which calls it takes", () => {
   });
   it("takes a trade the coach has been in for days only near his entry and untouched", () => {
     const old = (x: Partial<CoachTrade> = {}) => trade({ status: "open", postedAt: ago(3 * 24 * 60), ...x });
-    expect(judge(old()).ticket?.entry).toBe(100);
-    expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.entry).toBe(100);
+    // In at the price now (101, and a little through it so that it fills), sized to the stop from there.
+    expect(judge(old()).ticket).toMatchObject({ entry: 101.2, stop: 95, market: true });
+    expect(judge(old()).ticket!.risk).toBeCloseTo(judge().ticket!.risk, 0);
+    expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.market).toBe(true);
+    expect(judge(old(), { ...market, mid: 97 }).why).toBe("price is too near the stop");
+    expect(judge().ticket?.market).toBeUndefined();
     expect(judge(old(), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(old({ stopInitial: 95, stop: 100 })).why).toBe("he has changed it since");
     expect(judge(old({ events: [{ at: ago(60), kind: "tp", pct: 50 }] as never })).why).toBe("he has changed it since");
+  });
+  it("rates a call by how much of it is the coach's own, and by what the owner checked or set", () => {
+    expect(callConfidence(trade())).toEqual({ score: 100, entry: "given", stop: "given", target: "given" });
+    expect(callConfidence(trade({ inferred: ["stop"] })).score).toBe(76);
+    expect(callConfidence(trade({ target: undefined }))).toMatchObject({ score: 70, target: "none" });
+    expect(callConfidence(trade({ target: undefined, inferred: ["entry", "stop"] })).score).toBe(28);
+    expect(callConfidence(trade({ entry: undefined, stop: undefined, target: undefined }))).toMatchObject({ score: 0, entry: "none", stop: "none" });
+    // His own stop is no longer a guess; the checked mark vouches for what was worked out, not for what is missing.
+    expect(callConfidence(trade({ inferred: ["stop", "target"], own: { stop: 94 } })).score).toBe(82);
+    expect(callConfidence(trade({ target: undefined, inferred: ["entry", "stop"], own: { checked: "2026-03-01T00:00:00Z" } }))).toEqual({ score: 70, entry: "given", stop: "given", target: "none", checked: true });
+    const sized = (x: Partial<CoachTrade>) => judge(trade(x)).ticket?.risk;
+    expect(sized({ inferred: ["stop"], own: { checked: "2026-03-01T00:00:00Z" } })).toBe(sized({ inferred: ["stop"] }));
+  });
+  it("lays the owner's corrected entry over the coach's, and keeps his comment and checked mark", () => {
+    const t = trade({ own: { stop: 94 } });
+    const p = reviewPatchOf(t, { entry: 101, comment: " late fill ", checked: true }, "2026-03-01T00:00:00Z");
+    expect(p.own).toEqual({ stop: 94, entry: 101, comment: "late fill", checked: "2026-03-01T00:00:00Z" });
+    const laid = withOwn({ ...t, ...p });
+    expect(laid).toMatchObject({ entry: 101, coachEntry: 100, stop: 94 });
+    expect(withOwn(laid)).toMatchObject({ entry: 101, coachEntry: 100 });
+    expect(reviewPatchOf(laid, { entry: null, comment: "", checked: false }, "x").own).toEqual({ stop: 94 });
   });
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");
@@ -161,5 +191,70 @@ describe.skipIf(!process.env.DATABASE_URL)("propr: the clock", () => {
     expect(sent.decisions).toHaveLength(3);
     // Propr was only ever read from.
     expect(asked.filter((a) => a.url.includes("propr.xyz")).map((a) => a.method)).toEqual(["GET"]);
+  });
+});
+
+describe("propr: what a reclaim takes, by the coach's own rule", () => {
+  const c = (x: object) => ({ id: "t", source: "coach-a", instrument: "ABC", status: "planned", side: "long", entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above", ...x }) as never;
+  it("is a touch unless he says reclaim, flip or close", () => {
+    expect(triggerOf(c({ trigger: "break of 104" }))).toEqual({ price: 104, dir: "above" });
+    expect(triggerOf(c({ trigger: "H4 close above 104" }))?.close).toEqual({ tf: "4h", closes: 1 });
+    expect(triggerOf(c({ trigger: "reclaim of the level" }))?.close).toEqual({ tf: "1h", closes: 1 });
+  });
+  it("reads each coach's own definition", () => {
+    expect(reclaimOf(c({ source: "haven-pierre", trigger: "must reclaim/flip H4 trend support", tf: "H4" }))).toEqual({ tf: "4h", closes: 1, ema: "1h", band: true });
+    expect(reclaimOf(c({ source: "haven-pierre", trigger: "D1 trend reclaim" }))).toEqual({ tf: "1d", closes: 1, ema: "4h", band: true });
+    expect(reclaimOf(c({ source: "haven-pierre", trigger: "H4 close above 104" }))).toEqual({ tf: "4h", closes: 1, ema: "1h" });
+    expect(reclaimOf(c({ source: "x-daniel", trigger: "reclaim of the POC" }))).toEqual({ tf: "15m", closes: 2 });
+    expect(reclaimOf(c({ source: "haven-krillin", trigger: "1h trend reclaim" }))).toEqual({ tf: "1h", closes: 1, band: true });
+    expect(reclaimOf(c({ source: "haven-krillin", trigger: "reclaim of 104" }))).toEqual({ tf: "1h", closes: 1 });
+    expect(reclaimOf(c({ source: "haven-loma", trigger: "close above 840" }))).toEqual({ tf: "4h", closes: 1 });
+    expect(reclaimOf(c({ source: "haven-loma", trigger: "daily close above 840" }))).toEqual({ tf: "1d", closes: 1 });
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "look below and fail, reclaim 104" }))).toEqual({ tf: "15m", closes: 2 });
+    // Naming the quarter or the half hour does not make his acceptance one candle.
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "acceptance above 104", tf: "15m" }))).toEqual({ tf: "15m", closes: 2 });
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "acceptance above 104", tf: "30m" }))).toEqual({ tf: "15m", closes: 2 });
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "H1 close above 104" }))).toEqual({ tf: "1h", closes: 1 });
+    // A trendline he drew is not his trend: the price he gave is the level.
+    expect(reclaimOf(c({ source: "haven-pierre", trigger: "D1 close above the D1 downtrend x S/R flip box (~1,610)" }))).toEqual({ tf: "1d", closes: 1, ema: "4h" });
+    // A timeframe is the one he named, never his usual one in its place.
+    expect(reclaimOf(c({ source: "x-someone", trigger: "8h close above 104" }))).toEqual({ tf: "8h", closes: 1 });
+    expect(reclaimOf(c({ source: "x-someone", trigger: "close above 104", tf: "12h" }))).toEqual({ tf: "12h", closes: 1 });
+    expect(reclaimOf(c({ source: "x-someone", trigger: "2h close above 104" }))).toEqual({ tf: "2h", closes: 1 });
+    expect(reclaimOf(c({ source: "x-someone", trigger: "30 min close above 104" }))).toEqual({ tf: "30m", closes: 1 });
+    for (const [said, tf] of [["4hr close above 104", "4h"], ["4 hr close above 104", "4h"], ["30min close above 104", "30m"], ["15min close above 104", "15m"], ["weekly close above 104", "1w"], ["12h close above 104", "12h"], ["1 hour close above 104", "1h"]] as const) expect(namedTf(said), said).toBe(tf);
+    // A number that happens to stand before an h or an m is not a timeframe.
+    for (const said of ["$15 m cap above 104", "target 1 h away", "0.4 h", "break of 4 highs", "21h", "24h", "level 2 hold"]) expect(namedTf(said), said).toBeNull();
+    // A week closes as Monday begins (UTC), a twelve-hour candle at midnight and noon.
+    expect(closesTf(Date.UTC(2026, 11, 21), "1w")).toBe(true);
+    expect(closesTf(Date.UTC(2026, 11, 22), "1w")).toBe(false);
+    expect(closesTf(Date.UTC(2026, 11, 22, 12), "12h")).toBe(true);
+    expect(closesTf(Date.UTC(2026, 11, 22, 8), "12h")).toBe(false);
+  });
+  it("needs the closes, and the lower timeframe's 200 EMA where his rule asks for it", () => {
+    const flat = (n: number, v: number) => Array.from({ length: n }, () => v);
+    expect(reclaimMet({ tf: "4h", closes: 1 }, 104, "above", [103, 104.5], [])).toBe(true);
+    expect(reclaimMet({ tf: "4h", closes: 1 }, 104, "above", [105, 103.9], [])).toBe(false);
+    expect(reclaimMet({ tf: "15m", closes: 2 }, 104, "above", [103, 105], [])).toBe(false);
+    expect(reclaimMet({ tf: "15m", closes: 2 }, 104, "above", [104.2, 105], [])).toBe(true);
+    expect(reclaimMet({ tf: "4h", closes: 1, ema: "1h" }, 104, "above", [105], [...flat(250, 110), 105])).toBe(false);
+    expect(reclaimMet({ tf: "4h", closes: 1, ema: "1h" }, 104, "above", [105], [...flat(250, 100), 105])).toBe(true);
+    expect(reclaimMet({ tf: "4h", closes: 1, ema: "1h" }, 104, "above", [105], flat(50, 100))).toBe(false);
+    expect(reclaimMet({ tf: "4h", closes: 1 }, 104, "below", [103], [])).toBe(true);
+    expect(reclaimSays({ tf: "4h", closes: 1, ema: "1h" }, "92", "above")).toBe("4h close above 92, 1h above its 200 EMA");
+  });
+  it("moves the level with his trend: the band as it stands on the last candle, not the price it had when he said it", () => {
+    const flat = (n: number, v: number) => Array.from({ length: n }, () => v);
+    const r = { tf: "4h", closes: 1, ema: "1h", band: true } as const;
+    // The trend has come down from 110 to 100 since: 104 no longer means anything, the band at 100 does.
+    const falling = [...flat(100, 110), ...flat(150, 100)];
+    expect(trendBand(falling, "above")).toBeCloseTo(100, 1);
+    expect(reclaimMet(r, 104, "above", [...falling, 101], [...flat(250, 99), 101])).toBe(true);
+    // And the other way: price over the old 104 but still under a band that has risen.
+    const rising = [...flat(100, 100), ...flat(150, 110)];
+    expect(reclaimMet(r, 104, "above", [...rising, 105], [...flat(250, 99), 105])).toBe(false);
+    expect(trendBand(flat(40, 100), "above")).toBeNull();
+    expect(reclaimMet(r, 104, "above", flat(40, 120), [...flat(250, 99), 120])).toBe(false);
+    expect(reclaimSays(r, "91.4", "above")).toBe("4h close above the 4h trend (91.4), 1h above its 200 EMA");
   });
 });
