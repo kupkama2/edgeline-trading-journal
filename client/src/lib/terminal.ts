@@ -10,6 +10,7 @@ import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
 import { chartMoving } from "./after-move";
+import { keepStream } from "./live-stream";
 import type { SymbolRules, TerminalPlan, TerminalRef } from "@shared/terminal";
 import type { TradeWithTags } from "@shared/schema";
 import { HL_TRADFI } from "@shared/call-sheet";
@@ -307,6 +308,17 @@ const feedBarMs = (interval: string) => {
   return m ? Number(m[1]) * UNIT_MS[m[2]] : 0;
 };
 
+/** Where bars are missing between the history's last and the first live one after it, as a name for that gap; null when none are. */
+export function barsMissing(history: Candle[], live: Map<number, Candle>, barMs: number): string | null {
+  const last = history.length ? history[history.length - 1].t : null;
+  if (last == null || !(barMs > 0)) return null;
+  let next = Infinity;
+  live.forEach((_, t) => {
+    if (t > last && t < next) next = t;
+  });
+  return next !== Infinity && next - last > barMs * 1.5 ? `${last}|${next}` : null;
+}
+
 /**
  * `held`: the history is still the market shown before, so the new market's live bars are kept off it.
  * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
@@ -321,9 +333,6 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     setLive(false);
     // The Call Sheet's delayed source has no stream: its bars arrive with the history's own refetch.
     if (!symbol || feed === "sheet") return;
-    let socket: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout> | null = null;
-    let gone = false;
     // The stream says more than a screen can show: what arrives is put on the chart a few times a second, and not
     // at all in the middle of a pan or zoom (a short wait, then it catches up), so a tick never costs a frame of the move.
     const pending = new Map<number, Candle>();
@@ -332,7 +341,7 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
     let since = 0;
     const flush = () => {
       timer = null;
-      if (gone || pending.size === 0) return;
+      if (pending.size === 0) return;
       if (chartMoving() && performance.now() - since < LIVE_HOLD_MS) {
         timer = setTimeout(flush, 60);
         return;
@@ -346,24 +355,22 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
       shown = next;
       setTail(next);
     };
-    const open = () => {
-      if (gone) return;
-      try {
-        socket = new WebSocket(feed === "hyperliquid" ? HL_WS : `${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`);
-      } catch {
-        return;
-      }
-      const ws = socket;
-      socket.onopen = () => {
-        // Hyperliquid's one socket is told what to send; Binance's address already says it.
-        if (feed === "hyperliquid") ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "candle", coin: symbol, interval } }));
-        setLive(true);
-      };
-      socket.onmessage = (ev) => {
-        // A socket of the market left behind says nothing here any more.
-        if (gone) return;
+    const close = keepStream({
+      url: feed === "hyperliquid" ? HL_WS : `${KLINE_WS}/ws/${symbol.toLowerCase()}@kline_${interval}`,
+      // Hyperliquid's one socket is told what to send; Binance's address already says it.
+      hello: feed === "hyperliquid" ? JSON.stringify({ method: "subscribe", subscription: { type: "candle", coin: symbol, interval } }) : undefined,
+      ask: feed === "hyperliquid" ? '{"method":"ping"}' : '{"method":"LIST_SUBSCRIPTIONS","id":1}',
+      onLive: (on) => {
+        setLive(on);
+        // The bar that was forming when the stream was lost stopped there: from now on it is the history's.
+        if (on) return;
+        shown = new Map();
+        pending.clear();
+        since = 0;
+      },
+      onText: (text) => {
         try {
-          const msg = JSON.parse(ev.data);
+          const msg = JSON.parse(text);
           // Hyperliquid: { channel: "candle", data: { t, o, h, l, c, s, i } }, for this coin and interval only.
           const k = feed === "hyperliquid" ? (msg.channel === "candle" && msg.data?.s === symbol && msg.data?.i === interval ? msg.data : null) : msg.k;
           if (!k) return;
@@ -376,23 +383,27 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
         } catch {
           /* not a kline */
         }
-      };
-      socket.onclose = () => {
-        // Closed because the market changed: the new market's socket says whether it is live.
-        if (gone || ws !== socket) return;
-        setLive(false);
-        retry = setTimeout(open, 5_000);
-      };
-      socket.onerror = () => socket?.close();
-    };
-    open();
+      },
+    });
     return () => {
-      gone = true;
-      if (retry) clearTimeout(retry);
+      close();
       if (timer) clearTimeout(timer);
-      socket?.close();
     };
   }, [symbol, interval, feed]);
+
+  /*
+   * Bars missing between the history and the live ones (a chart come back to within five minutes, a connection that was
+   * down): the history is read again now, and once more if that did not fill them, as the server may answer the first from
+   * memory. In a market with no trades in those bars they are missing for good, and that is the end of it.
+   */
+  const missing = held ? null : barsMissing(history, tail, feedBarMs(interval));
+  useEffect(() => {
+    if (!missing) return;
+    const again = () => void queryClient.refetchQueries({ queryKey: candlesKey(symbol, interval, feed), exact: true });
+    again();
+    const t = setTimeout(again, 2_500);
+    return () => clearTimeout(t);
+  }, [missing, symbol, interval, feed]);
 
   // The history folded once, however often the stream ticks; a tick folds only the bars under the last one again.
   const settled = useMemo(() => (foldMs ? foldBars(history, foldMs) : history), [history, foldMs]);
