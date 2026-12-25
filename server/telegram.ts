@@ -39,7 +39,7 @@ export async function sendTelegram(text: string): Promise<boolean> {
         body: JSON.stringify({ chat_id: CHAT, text: text.slice(0, 3500), disable_web_page_preview: true }),
         signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
       });
-      if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
       return res.ok;
     } catch (err: any) {
       const pause = AGAIN_AFTER_MS[tries];

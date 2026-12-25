@@ -146,39 +146,46 @@ export function forgetRefusals(): void {
 }
 
 /**
- * Try each host in turn. The first host's failure is what gets reported: it is the venue's main one, and the
- * spare futures hosts answer some reads with an empty body, which hid what the main one had said. A connection
- * to it that dropped is tried once more at the end; an answer, a ban or a timeout is not.
+ * Try each host in turn. What gets reported is the first failure that says something: the spare futures hosts
+ * answer some reads with an empty body and a geo-block says nothing about the question, and either would hide
+ * what another host said. With nothing better, the first failure stands. When the one reported is a connection
+ * that dropped, that host is asked once more at the end; an answer, a ban or a timeout is not repeated.
  */
 async function getAny(hosts: string[], path: string): Promise<any> {
-  let failure: unknown;
-  const ask = async (host: string, key: string) => {
+  let failed: { host: string; err: any; vague: boolean } | null = null;
+  const note = (host: string, err: any) => {
+    const vague = /HTTP 451\b|unreadable reply/.test(String(err?.message ?? err));
+    if (!failed || (failed.vague && !vague)) failed = { host, err, vague };
+  };
+  const ask = async (host: string) => {
     const out = await get(host, path);
     status.lastOkAt = new Date().toISOString();
     status.lastError = null;
-    refusals.delete(key);
+    refusals.delete(host + bookOf(path));
     return out;
   };
   for (const host of hosts) {
     const key = host + bookOf(path);
     const held = refusals.get(key);
     if (held && Date.now() - held.at < REFUSAL_TTL_MS) {
-      failure ??= new Error(held.error);
+      note(host, new Error(held.error));
       continue;
     }
     try {
-      return await ask(host, key);
+      return await ask(host);
     } catch (err: any) {
-      failure ??= err;
+      note(host, err);
       const msg = String(err?.message ?? err);
       if (/HTTP 451\b/.test(msg)) {
         refusals.set(key, { at: Date.now(), error: `${msg} (remembered; not asked again for a few hours)` });
       }
     }
   }
-  // What undici throws when no answer came at all.
-  if (failure instanceof TypeError) return ask(hosts[0], hosts[0] + bookOf(path));
-  throw failure ?? new Error("no hosts configured");
+  const told = failed as { host: string; err: any } | null;
+  if (!told) throw new Error("no hosts configured");
+  // A TypeError is what undici throws when no answer came at all, a connect timeout included.
+  if (told.err instanceof TypeError && (told.err as any).cause?.code !== "UND_ERR_CONNECT_TIMEOUT") return ask(told.host);
+  throw told.err;
 }
 const klinePath = (m: Market) => (m === "futures" ? "/fapi/v1/klines" : "/api/v3/klines");
 

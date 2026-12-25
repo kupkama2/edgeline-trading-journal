@@ -58,4 +58,22 @@ describe("sending to Telegram", () => {
     expect(await sent()).toBe(false);
     expect(calls).toBe(1);
   });
+  it("does not send again when the connection drops while a refusal is read", async () => {
+    answers.push(async () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }), { status: 429 }));
+    expect(await sent()).toBe(false);
+    expect(calls).toBe(1);
+  });
+  it("gives a later try only what is left of the eight seconds", async () => {
+    // AbortSignal.timeout runs on the real clock: the time each try was given is read off the call.
+    const given: number[] = [];
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => (given.push(ms), new AbortController().signal));
+    const after = (ms: number) => async (): Promise<Response> => {
+      await new Promise((r) => setTimeout(r, ms));
+      throw new TypeError("fetch failed");
+    };
+    answers.push(after(3_000), after(4_000));
+    expect(await sent()).toBe(false);
+    // 3 s and a pause of 0.5 leave 4.5; after 4 more, the next pause would end past the eight.
+    expect(given).toEqual([8_000, 4_500]);
+  });
 });
