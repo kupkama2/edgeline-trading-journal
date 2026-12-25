@@ -4,7 +4,7 @@
  */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { fmtMoney } from "@shared/metrics";
+import { fmtFees, fmtMoney } from "@shared/metrics";
 import type { ProprDecision } from "@shared/propr";
 import type { LiveTest, LiveTrade } from "@shared/propr-live";
 import { apiRequest } from "@/lib/queryClient";
@@ -31,7 +31,7 @@ const Row = ({ id, instrument, side, at, cls = "", children }: { id: string; ins
 const Skipped = ({ list }: { list: ProprDecision[] }) => (
   <>
     {list.slice(0, SHOWN).map((x) => (
-      <Row key={x.id} id={x.id} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtMoney(x.ticket.risk) : x.why}</Row>
+      <Row key={x.id} id={x.id} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtFees(x.ticket.risk) : x.why}</Row>
     ))}
   </>
 );
@@ -64,7 +64,7 @@ function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
   return (
     <section className="space-y-1" data-testid="propr-live">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{fmtMoney(d.size)} · {d.on ? "on" : "off"}</span></h3>
+        <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{fmtFees(d.size)} · {d.on ? "on" : "off"}</span></h3>
         {d.on && d.day != null && <span className="text-xs tabular-nums">Today <b className={tone(d.day)}>{fmtMoney(d.day)}</b></span>}
         {d.total != null && <span className="text-xs tabular-nums">All <b className={tone(d.total)}>{fmtMoney(d.total)}</b></span>}
         <span className="ml-auto flex gap-2">
@@ -76,7 +76,7 @@ function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
           )}
         </span>
       </div>
-      {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? failed}</p>}
+      {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
       {d.trades.slice(0, SHOWN).map((t) => (
         <Row key={t.id} id={t.id} instrument={t.instrument} side={t.ticket.side} at={t.at / 1000} cls={t.state !== "done" || !t.filledAt ? "text-muted-foreground" : tone(t.pnl)}>
           {t.state === "resting" ? "waiting" : t.state === "open" ? "open" : t.filledAt ? fmtMoney(t.pnl ?? 0) : t.how}
@@ -100,7 +100,7 @@ export default function ProprTest() {
   return (
     <section className="space-y-1" data-testid="propr-test">
       <h3 className={title}>
-        Propr <span className="font-normal normal-case tracking-normal">{fmtMoney(d.size)} · test, nothing sent</span>
+        Propr <span className="font-normal normal-case tracking-normal">{fmtFees(d.size)} · test, nothing sent</span>
       </h3>
       <Skipped list={d.decisions} />
     </section>
