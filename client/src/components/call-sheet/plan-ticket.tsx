@@ -88,9 +88,13 @@ const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: x 
 const money = (x: number) => fmtMoney(Math.round(x));
 const field = "w-full rounded border border-border/60 bg-background px-1.5 py-1 text-right font-mono text-[12px] outline-none focus:border-primary";
 
-/** What a ladder comes to at one risk, previewed at Hyperliquid's rounding (Ownit is sized on the same book). */
-function useLadderPreview(plan: object | null) {
-  return useQuery<LadderPreview>({
+/**
+ * What a ladder comes to at one risk, previewed at Hyperliquid's rounding (Ownit is sized on the same book). The
+ * last preview stays up while the next is read; `current` says whether what is shown is for the plan as it stands.
+ */
+function useLadderPreview(asked: object | null) {
+  const plan = useSettled(asked);
+  const q = useQuery<LadderPreview>({
     queryKey: ["/api/terminal/hl/ladder-preview", plan],
     enabled: !!plan,
     retry: false,
@@ -98,6 +102,7 @@ function useLadderPreview(plan: object | null) {
     placeholderData: (prev: unknown) => prev as any,
     queryFn: async () => (await apiRequest("POST", "/api/terminal/hl/ladder-preview", plan)).json(),
   });
+  return { ...q, current: asked != null && q.isSuccess && !q.isPlaceholderData && JSON.stringify(plan) === JSON.stringify(asked) };
 }
 
 type Result = { venue: VenueId; ok: boolean; text: string };
@@ -187,20 +192,21 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
   };
   const on = (v: VenueId) => ticks[v] && can[v];
   // Ownit is sized on the same book; the account only names one for the preview.
-  const hlQ = useLadderPreview(useSettled(base && can.hl && account && num(risks.hl) ? { ...base, account, risk: num(risks.hl)! } : null));
-  const owQ = useLadderPreview(useSettled(base && num(risks.ownit) ? { ...base, account: account ?? "ownit", risk: num(risks.ownit)! } : null));
+  const hlQ = useLadderPreview(base && can.hl && account && num(risks.hl) ? { ...base, account, risk: num(risks.hl)! } : null);
+  const owQ = useLadderPreview(base && num(risks.ownit) ? { ...base, account: account ?? "ownit", risk: num(risks.ownit)! } : null);
   // The shape at once, while the controls move: the venues' rounded sizes follow.
   const local = useMemo(() => (base ? ladder({ ...base, risk: 1 }) : null), [JSON.stringify(base)]);
   const pv: Record<VenueId, LadderPreview | undefined> = { hl: hlQ.data, ownit: owQ.data };
+  const current: Record<VenueId, boolean> = { hl: hlQ.current, ownit: owQ.current };
   const problemsOf = (v: VenueId): string[] => {
     const p = pv[v];
     if (!p) return [];
     // Hyperliquid's cap is not Ownit's; Ownit's form needs a target.
     return v === "hl" ? p.problems : [...p.problems.filter((x) => !/cap/.test(x)), ...(base && base.target == null ? ["Ownit needs a target"] : [])];
   };
-  const going = (["hl", "ownit"] as const).filter((v) => on(v) && pv[v]);
+  const going = (["hl", "ownit"] as const).filter((v) => on(v) && num(risks[v]) && pv[v]);
   const problems = Array.from(new Set(going.flatMap(problemsOf)));
-  const ready = going.length > 0 && !problems.length && !hlQ.isFetching && !owQ.isFetching;
+  const ready = going.length > 0 && !problems.length && going.every((v) => current[v]) && !hlQ.isFetching && !owQ.isFetching;
   const [armed, setArmed] = useState(false);
   useEffect(() => setArmed(false), [JSON.stringify(base), risks.hl, risks.ownit, ticks.hl, ticks.ownit]);
 
@@ -373,7 +379,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
                   {!can[v] ? (
                     <span className="text-muted-foreground">{why[v]}</span>
                   ) : (
-                    p && (
+                    p && num(risks[v]) && (
                       <span className={`flex gap-2 font-mono tabular-nums ${(v === "hl" ? hlQ : owQ).isFetching ? "opacity-60" : ""}`}>
                         <span className="text-bear">{money(-p.loss)}</span>
                         {p.gain != null && <span className="text-bull">{money(p.gain)}</span>}
@@ -428,7 +434,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
                     {shown.length < 2 && <span className="w-8 text-right text-[10px] text-muted-foreground">{Math.round((b.size / total) * 100)}%</span>}
                     {shown.map((v) => (
                       <span key={v} className="w-16 text-right text-muted-foreground">
-                        {pv[v]?.bits.length === local.bits.length ? fmt(pv[v]!.bits[i].size) : "—"}
+                        {num(risks[v]) && pv[v]?.bits.length === local.bits.length ? fmt(pv[v]!.bits[i].size) : "—"}
                       </span>
                     ))}
                   </div>
@@ -447,7 +453,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
           <div className="flex flex-wrap items-center gap-2">
             {armed ? (
               <>
-                <button type="button" disabled={sending} onClick={() => void sendAll()} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-ticket-confirm">
+                <button type="button" disabled={sending || !ready} onClick={() => void sendAll()} className="rounded bg-primary px-2.5 py-1 text-[12px] font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-ticket-confirm">
                   {sending ? (progress ? `${VENUE_NAME[progress.venue]}: ${progress.placed} of ${progress.of} placed…` : "Placing…") : `Confirm ${n} ${long ? "long" : "short"} ${n === 1 ? "limit" : "limits"} on ${where}`}
                 </button>
                 <button type="button" onClick={() => setArmed(false)} className="text-muted-foreground hover:text-foreground">
