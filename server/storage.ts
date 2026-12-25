@@ -391,6 +391,8 @@ export interface IStorage {
   /** Open and waiting for a fill: what a live price is wanted for. */
   listOnOrWaiting(): Promise<TradeWithTags[]>;
   listLiveTrades(since: string): Promise<TradeWithTags[]>;
+  listTradesByIds(ids: number[]): Promise<TradeWithTags[]>;
+  listTradesWithoutEntryType(): Promise<TradeWithTags[]>;
   getTrade(id: number): Promise<TradeWithTags | undefined>;
   createTrade(t: InsertTrade, tagIds?: number[]): Promise<TradeWithTags>;
   updateTrade(id: number, t: UpdateTrade, tagIds?: number[], opts?: { quiet?: boolean }): Promise<TradeWithTags | undefined>;
@@ -774,6 +776,35 @@ export class DatabaseStorage implements IStorage {
       imageCount: await this.imageCountFor(id),
       fills: await this.fillsFor(id),
     };
+  }
+
+  /*
+   * The narrow reads below stand in for `listTrades()` followed by a filter, where the caller wanted a few trades of
+   * a long journal. Each gives the rows that filter kept, whole and in the journal's order, and never a paper trade.
+   */
+
+  /** The journal's trades among these ids: the ones a day's debrief names. Someone else's id finds nothing. */
+  async listTradesByIds(ids: number[]): Promise<TradeWithTags[]> {
+    if (ids.length === 0) return [];
+    return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), inArray(trades.id, ids)));
+  }
+
+  /** The journal's trades whose way in (limit or market) was never recorded: what the venue is asked about. */
+  async listTradesWithoutEntryType(): Promise<TradeWithTags[]> {
+    return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), isNull(trades.entryType)));
+  }
+
+  /**
+   * Where and when he got in, one way: the six columns "did he take this setup" reads (shared/setup-watch.ts), for
+   * every journal trade in that direction. No notes, fills, demons or screenshots come with them.
+   */
+  async entriesOf(
+    direction: string,
+  ): Promise<{ symbol: string; direction: string; entryPrice: number; entryTime: string; status: string; cancelReason: string | null }[]> {
+    return db
+      .select({ symbol: trades.symbol, direction: trades.direction, entryPrice: trades.entryPrice, entryTime: trades.entryTime, status: trades.status, cancelReason: trades.cancelReason })
+      .from(trades)
+      .where(and(this.owns(trades), eq(trades.paper, false), eq(trades.direction, direction)));
   }
 
   /** A trade as it is written: every writer comes through here — the form, an import, a sync — so the 1R default is applied once, here, for all of them. */
