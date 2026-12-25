@@ -42,6 +42,11 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # Four machines, a quarter of the test files each. One going red does not hide what the others found.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     # A real Postgres, because the account-isolation tests are the only proof
     # that one person's journal cannot read another's, and a suite that skips
@@ -77,4 +82,4 @@ jobs:
       # The shared modules are the app's arithmetic — R, point values, parsing,
       # drawdown. These tests encode every regression found so far.
       - name: Test
-        run: npm test
+        run: npm test -- --shard=${{ matrix.shard }}/4

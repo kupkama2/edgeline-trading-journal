@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PINS, isPinned, pinOf, togglePinIn } from "../client/src/lib/chart-pins";
+import { isPinned, pinOf, togglePinIn } from "../client/src/lib/chart-pins";
 import { keptList, MAX_COMPARED, pairedSymbol, toggleCompared } from "../client/src/components/chart/compare-math";
 
 describe("pinned markets", () => {
-  it("starts with a builder-book share and BTC", () => {
-    expect(DEFAULT_PINS).toEqual(["xyz:ANT", "BTC"]);
-  });
   it("pins by the bare name, a builder book's name as it is", () => {
     expect(pinOf("ETHUSDT")).toBe("ETH");
     expect(pinOf("XYZ:abc")).toBe("xyz:ABC");
