@@ -142,7 +142,7 @@ async function sendChart(tradeId: number): Promise<void> {
   const form = new FormData();
   form.set("chat_id", CHAT);
   form.set("caption", `${t.symbol} ${t.direction} · entry ${fmtPx(t.entryPrice)}${mid != null ? ` · now ${fmtPx(mid)}` : ""}`);
-  form.set("photo", new Blob([png], { type: "image/png" }), `${t.symbol}.png`);
+  form.set("photo", new Blob([new Uint8Array(png)], { type: "image/png" }), `${t.symbol}.png`);
   const res = await undiciFetch(`https://api.telegram.org/bot${TOKEN}/sendPhoto`, { method: "POST", body: form, signal: AbortSignal.timeout(20_000) });
   if (!res.ok) console.error(`[telegram-bot] photo: HTTP ${res.status}`);
 }
