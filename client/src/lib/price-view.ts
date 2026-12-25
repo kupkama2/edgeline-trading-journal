@@ -58,3 +58,8 @@ export function scaledView(v: PriceView, f: number, log: boolean): PriceView {
   const half = ((v.to - v.from) / 2) * f;
   return { from: mid - half, to: mid + half };
 }
+
+/** The newest bars that fit a chart this wide at 6 pixels each (TradingView's own), never fewer than 60, and 5 bars of room. */
+export function latestBars(n: number, width: number): { from: number; to: number } {
+  return { from: Math.max(0, n - Math.max(60, Math.round(width / 6))), to: n + 5 };
+}

@@ -42,8 +42,9 @@ import { chartLevels, type Level, type LevelDraft, type LevelField } from "@/com
 import { type ReplayEvent } from "@shared/replay";
 import { ChevronRight, Eye, EyeOff, Play } from "lucide-react";
 import { DAYS_ID, levelId, useChartHidden } from "@/lib/chart-hidden";
-import { DrawingBar, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
-import { ChartKeys, type ChartKeysOpts } from "@/components/chart/chart-keys";
+import { DrawingBar, drawingBusy, drawingExtras, magnetOn, useChartDrawings, useFibActions, type DrawnPosition } from "@/components/chart-drawings";
+import { latestBars } from "@/lib/price-view";
+import { ChartKeys, takesKey, type ChartKeysOpts } from "@/components/chart/chart-keys";
 import { FIB_BANDS, FIB_LEVELS, sameBand } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp } from "@shared/terminal-rules";
 import { setUpTrade } from "@/lib/trade-setup";
@@ -169,6 +170,11 @@ export function withAlpha(c: string, a: number): string {
   const rgb = /^rgba?\(([^,]+),([^,]+),([^,)]+)(?:,([^)]+))?\)$/.exec(c);
   if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${+(Number(rgb[4] ?? 1) * a).toFixed(3)})`;
   return c;
+}
+
+/** The newest bars at a width candles read at, with a little room on the right: how a chart opens, and what "Reset view" goes back to. */
+function showLatest(chart: IChartApi, n: number) {
+  if (n > 0) chart.timeScale().setVisibleLogicalRange(latestBars(n, chart.timeScale().width()));
 }
 
 function palette(host: HTMLElement) {
@@ -2509,7 +2515,7 @@ export function Candles({
       } else if (from != null) {
         const i = candles.findIndex((k) => k.t >= from);
         if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 });
-      }
+      } else showLatest(a.chart, candles.length);
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills, candleStyle]);
 
@@ -2686,47 +2692,36 @@ export function Candles({
     if (!a) return;
     a.series.priceScale().setAutoScale(true);
     setFreeScale(null);
-    const n = bars().length;
-    if (n > 0) a.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 200), to: n + 5 });
+    showLatest(a.chart, bars().length);
     askThin();
   };
-  /* Keys while the chart is the last thing clicked: R resets the view, F a fib, L and S a long or short position,
+  /* Keys while the chart is under the pointer or the last thing clicked: R resets the view, F a fib, L and S a long or short position,
      Ctrl+Z (Cmd+Z) takes back the last drawing change, Ctrl+Shift+Z or Ctrl+Y brings it again. Typing in a field never reaches them. */
   const resetRef = useRef(resetView);
   resetRef.current = resetView;
   useEffect(() => {
-    let active = false;
-    const press = (e: PointerEvent) => {
-      const host = hostRef.current;
-      active = !!host && e.target instanceof Node && (host.parentElement?.parentElement ?? host).contains(e.target);
-    };
     const key = (e: KeyboardEvent) => {
-      if (!active) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
       const dm = drawingsRef.current;
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && !e.altKey && ((k === "z" && e.shiftKey) || (k === "y" && !e.shiftKey))) {
-        if (drawingExtras(dm)?.redo()) e.preventDefault();
+        if (takesKey(hostRef.current, "undo") && drawingExtras(dm)?.redo()) e.preventDefault();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && k === "z") {
-        if (drawingExtras(dm)?.undo()) e.preventDefault();
+        if (takesKey(hostRef.current, "undo") && drawingExtras(dm)?.undo()) e.preventDefault();
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || !takesKey(hostRef.current, "letter")) return;
       const tool = k === "f" ? "fib-retracement" : k === "l" ? "long-position" : k === "s" ? "short-position" : null;
       if (k === "r") resetRef.current();
       else if (tool && dm) dm.setTool(dm.tool() === tool ? null : (tool as any));
       else return;
       e.preventDefault();
     };
-    document.addEventListener("pointerdown", press, true);
     window.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", press, true);
-      window.removeEventListener("keydown", key);
-    };
+    return () => window.removeEventListener("keydown", key);
   }, []);
   const autoScale = () => {
     const ps = api.current?.series.priceScale();
@@ -2957,7 +2952,7 @@ export function Candles({
           </button>
         </div>
       )}
-      <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} />
+      <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} busy={() => drawingBusy(drawingsRef.current)} />
       <ZoomBox api={api as any} host={hostRef} epoch={epoch} />
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}

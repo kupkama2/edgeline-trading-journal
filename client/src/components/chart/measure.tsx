@@ -32,13 +32,13 @@ export function measureOf(a: Pt, b: Pt, barMs: number): { change: number; pct: n
 /** How far the magnet reaches when it is on but Ctrl is not held, in pixels. */
 const WEAK_PX = 24;
 
-export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<{ chart: IChartApi; series: ISeriesApi<"Candlestick"> } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[]; /** The drawings' magnet is on. */ magnet?: () => boolean }) {
+export function Measure({ api, host, candles, magnet, busy }: { api: MutableRefObject<{ chart: IChartApi; series: ISeriesApi<"Candlestick"> } | null>; host: MutableRefObject<HTMLDivElement | null>; candles: Candle[]; /** The drawings' magnet is on. */ magnet?: () => boolean; /** A tool is in hand, or a picked drawing is under the pointer: Shift is theirs (a line kept to 45 degrees). */ busy?: () => boolean }) {
   const [m, setM] = useState<{ a: Pt; b: Pt; mode: Mode } | null>(null);
   const state = useRef(m);
   state.current = m;
   const [, redraw] = useState(0);
-  const snap = useRef({ candles, magnet });
-  snap.current = { candles, magnet };
+  const snap = useRef({ candles, magnet, busy });
+  snap.current = { candles, magnet, busy };
   const n = candles.length;
   const barMs = n >= 2 ? candles[n - 1].t - candles[n - 2].t : 0;
 
@@ -85,6 +85,7 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
         if (s) setM(null);
         return;
       }
+      if (!armed && snap.current.busy?.()) return;
       const p = at(e);
       if (!p) return;
       stop(e);
@@ -96,7 +97,7 @@ export function Measure({ api, host, candles, magnet }: { api: MutableRefObject<
     };
     // The chart pans on mousedown and touchstart of its own: a Shift press, or the click that ends a measure, is ours.
     const block = (e: MouseEvent) => {
-      if (e.button === 0 && (e.shiftKey || pressed || state.current?.mode === "follow")) stop(e);
+      if (e.button === 0 && ((e.shiftKey && !snap.current.busy?.()) || pressed || state.current?.mode === "follow")) stop(e);
     };
     const touch = (e: TouchEvent) => {
       if (pressed || state.current?.mode === "follow") stop(e);

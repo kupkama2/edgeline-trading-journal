@@ -221,3 +221,18 @@ export function noteTool(kind: string): void {
   const g = HOME.get(kind);
   if (g && last.read()[g] !== kind) last.set({ ...last.read(), [g]: kind });
 }
+
+/** How drawing goes: the magnet, and whether a tool stays in hand after a drawing. Kept between visits, as on TradingView. */
+export type DrawMode = { magnet: "off" | "weak" | "strong"; stay: boolean };
+export function drawModeOf(raw: string | null): DrawMode {
+  let v: any = null;
+  try {
+    v = JSON.parse(raw ?? "null");
+  } catch {
+    /* the default */
+  }
+  return { magnet: v?.magnet === "off" || v?.magnet === "strong" ? v.magnet : "weak", stay: v?.stay === true };
+}
+const drawMode = kept<DrawMode>("edgeline.terminal.draw-mode.v1", drawModeOf);
+export const setDrawMode = drawMode.set;
+export const useDrawMode = drawMode.use;
