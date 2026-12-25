@@ -21,6 +21,7 @@ import { isPinned, moveInList, nextInList, readPins, savePins, togglePinIn } fro
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChartColumnBig, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Gauge, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Percent, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
@@ -1608,6 +1609,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                   {candlesQ.isLoading ? "Loading the tape…" : charted ? "No candles." : "Pick a perpetual."}
                 </p>
               ) : (
+                <ErrorBoundary resetKey={`${charted}|${interval}|${look.candleStyle}`} what="The chart" note="Your drawings, orders and ticket are untouched.">
                 <Suspense fallback={<div className="h-[500px] animate-pulse rounded-md bg-secondary/30" />}>
                   <Candles
                     keys={{ timeframes: tfs.all, onTimeframe: setInterval_, onLetter: () => {
@@ -1616,6 +1618,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     } }}
                     seriesKey={charted ?? symbol}
                     interval={interval}
+                    held={candlesQ.isPlaceholderData}
                     candles={chartCandles}
                     levels={hlSymbol ? hlLines : levels}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
@@ -1661,6 +1664,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     link={panesShown ? "terminal" : undefined}
                   />
                 </Suspense>
+                </ErrorBoundary>
               )}
             </div>
             {lay.panes.slice(0, panesShown).map((p, i) => (

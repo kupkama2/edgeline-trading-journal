@@ -7,6 +7,7 @@
  */
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link2 } from "lucide-react";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { SymbolPicker } from "@/components/symbol-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
@@ -159,10 +160,12 @@ export function ChartPane({
           {q.isLoading ? "Loading…" : q.isError || !charted ? "No candles." : "…"}
         </p>
       ) : (
+        <ErrorBoundary resetKey={`${charted}|${pane.tf}`} what="The chart" note="Your drawings are kept.">
         <Suspense fallback={<div className="animate-pulse rounded-md bg-secondary/30" style={{ height }} />}>
           <Candles
             seriesKey={`${charted}|${pane.tf}`}
             interval={pane.tf}
+            held={q.isPlaceholderData}
             candles={candles}
             levels={NO_LEVELS}
             loadPage={(before) => fetchTerminalPage(charted!, baseTf, before, feed).then((r) => (fold ? { ...r, candles: foldBars(r.candles, fold) } : r))}
@@ -175,6 +178,7 @@ export function ChartPane({
             link={link}
           />
         </Suspense>
+        </ErrorBoundary>
       )}
     </div>
   );
