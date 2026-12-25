@@ -2,7 +2,7 @@
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
  * chart without the order form, for reading a Call Sheet post where it was clicked.
  */
-import { Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { Activity, History, Maximize2 } from "lucide-react";
 import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
@@ -15,7 +15,7 @@ import { useCoachLevels, type CoachLevels } from "@/lib/coach-levels";
 import { drawnByBox } from "@shared/coach-trade-boxes";
 import { linkNames, maNow, maRefs, readLine, type MaRef } from "@shared/plan-links";
 import { useQueries } from "@tanstack/react-query";
-import { candlesKey } from "@/lib/terminal";
+import { candlesQuery } from "@/lib/terminal";
 import { readChartLook, readIndicators } from "@/lib/chart-setup";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { h4Structure } from "@shared/indicators";
@@ -140,7 +140,7 @@ export function LevelCard({ coach, picked, onClose, className = "", style }: { c
   );
 }
 
-export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = false, onHoverText }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void; solo?: string | null; onSolo?: (src: string | null) => void; /** The card is drawn over the chart, not here. */ floating?: boolean; /** A line of his notes under the pointer, for the chart to show what it names. */ onHoverText?: (text: string | null) => void }) {
+export const CoachPanel = memo(function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = false, onHoverText }: { coach: CoachLevels; picked: ContextLevel | null; onClose: () => void; solo?: string | null; onSolo?: (src: string | null) => void; /** The card is drawn over the chart, not here. */ floating?: boolean; /** A line of his notes under the pointer, for the chart to show what it names. */ onHoverText?: (text: string | null) => void }) {
   const [, navigate] = useLocation();
   const [open, setOpen] = useState<string | null>(null);
   // A clicked level opens its coach, unless its card is shown over the chart instead.
@@ -195,7 +195,7 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = fa
       })}
     </div>
   );
-}
+});
 
 /**
  * One market on the Terminal's chart with one coach's levels: each from where it was posted, dated, his boxes
@@ -205,7 +205,7 @@ export function CoachPanel({ coach, picked, onClose, solo, onSolo, floating = fa
 export function useMaValues(symbol: string | null, feed: Feed, lines: string[]) {
   const refs = useMemo(() => lines.flatMap(maRefs), [lines]);
   const tfs = useMemo(() => Array.from(new Set(refs.map((r) => r.tf))), [refs]);
-  const bars = useQueries({ queries: tfs.map((tf) => ({ queryKey: candlesKey(symbol, tf, feed), enabled: !!symbol, staleTime: 60_000 })) });
+  const bars = useQueries({ queries: tfs.map((tf) => ({ ...candlesQuery(symbol, tf, feed), enabled: !!symbol, staleTime: 60_000 })) });
   const closes = new Map(tfs.map((tf, i) => [tf, ((bars[i]?.data as { candles?: { c: number }[] } | undefined)?.candles ?? []).map((k) => k.c)]));
   return (r: MaRef) => maNow(closes.get(r.tf) ?? [], r.len, r.kind);
 }

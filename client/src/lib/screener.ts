@@ -55,8 +55,8 @@ export const invalidateScreener = () => {
 
 export function useScreenerRefresh() {
   return useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/screener/run");
+    mutationFn: async (markets: "crypto" | "all") => {
+      const res = await apiRequest("POST", "/api/screener/run", { markets });
       return res.json();
     },
     // The answer carries the run's status: put where the progress line reads it, so the button is off at once

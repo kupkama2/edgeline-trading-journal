@@ -96,6 +96,8 @@ export interface ChartPosition {
   tags?: { at: number; price: number; text: string; color: string }[];
   /** Not filled yet: drawn past the last candle, dashed, as a position tool laid ahead of price. */
   ahead?: boolean;
+  /** Our own trade: its stop and target stay in view however far from price. */
+  whole?: boolean;
 }
 export interface ChartEdit {
   lines: EditLine[];

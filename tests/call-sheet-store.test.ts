@@ -111,13 +111,25 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
         [
           { op: "set", collection: "calls", id: "2026-03-10__coach-a", data: call },
           { op: "set", collection: "meta", id: "feed", data: { items: [{ t: "one" }], lastRunAt: 1 } },
-          { op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } },
           { op: "set", collection: "trades", id: "t1", data: { source: "coach-a", instrument: "SOL", status: "open", entry: 100 } },
         ],
         TOKEN,
       );
       expect(ok.status).toBe(200);
-      expect((await ok.json()).written.map((w: any) => w.version)).toEqual([1, 1, 1, 1]);
+      expect((await ok.json()).written.map((w: any) => w.version)).toEqual([1, 1, 1]);
+
+      // The documents that hold code take a token of their own; the everyday one is refused, whatever it sends beside them.
+      const CODE = "another-long-token-for-the-code";
+      const pinegen = { op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } };
+      expect((await push([pinegen], CODE)).status).toBe(401);
+      process.env.CALL_SHEET_CODE_TOKEN = TOKEN;
+      expect((await push([pinegen], TOKEN)).status).toBe(403);
+      process.env.CALL_SHEET_CODE_TOKEN = CODE;
+      for (const id of ["pinegen", "pinepost", "pinepatch", "tools", "addon"])
+        for (const op of ["set", "update", "delete"])
+          expect((await push([{ op: "set", collection: "meta", id: "feed", data: { lastRunAt: 9 } }, { op, collection: "meta", id, data: {} }], TOKEN)).status, `${op} ${id}`).toBe(403);
+      expect((await (await pull("collection=meta&id=feed")).json()).version).toBe(1);
+      expect((await push([pinegen], CODE)).status).toBe(200);
 
       // An update merges top-level fields and drops the ones sent as null.
       await push([{ op: "update", collection: "meta", id: "feed", data: { lastRunAt: 2, lastChangeAt: 2, items: null } }], TOKEN);
@@ -177,12 +189,80 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect((await again.json()).imported).toMatchObject({ calls: 2 });
       expect((await (await pull("collection=calls&id=2026-03-09__coach-b")).json()).data.headline).toBe("newer");
       expect((await (await pull("collection=meta&id=coachPrefs")).json()).data).toMatchObject({ tiers: { "coach-b": "t1" }, roles: { daily: ["coach-a"] } });
+      // The owner's own import may carry the documents that hold code.
+      expect((await fetch(`${base}/api/call-sheet/import`, { method: "POST", headers: owner, body: JSON.stringify({ collections: { meta: { pinegen: { big: "imported" } } } }) })).status).toBe(200);
       expect((await fetch(`${base}/api/call-sheet/import`, { method: "POST", headers: owner, body: JSON.stringify({ collections: { nope: { a: {} } } }) })).status).toBe(400);
       const candles = await (await fetch(`${base}/api/call-sheet/candles`, { headers: owner })).json();
       expect(candles.candles.ES.c).toEqual([5000]);
     } finally {
       delete process.env.CALL_SHEET_TOKEN;
+      delete process.env.CALL_SHEET_CODE_TOKEN;
       delete process.env.CALL_SHEET_PRICES;
+      await callSheetStore.clear();
+      await new Promise((r) => server.close(r));
+    }
+  }, 60_000);
+
+  it("sends the sheet again only when something on it changed", async () => {
+    const { initSchema, callSheetGen, callSheetStore } = await import("../server/storage");
+    const { refreshCallSheetPrices } = await import("../server/call-sheet-prices");
+    const { applyCallWrites, registerCallSheetRoutes } = await import("../server/call-sheet-api");
+    await initSchema();
+    await callSheetStore.clear();
+    const app = (await import("express")).default();
+    app.use((req: any, _res, next) => {
+      req.account = { isOwner: true };
+      next();
+    });
+    registerCallSheetRoutes(app);
+    const server = app.listen(0);
+    const read = (path = "", tag = "") => fetch(`http://127.0.0.1:${(server.address() as any).port}/api/call-sheet${path}`, { headers: { "If-None-Match": tag } });
+    try {
+      // Nothing here has a price to read, so the price run asks no venue.
+      await applyCallWrites([{ op: "set", collection: "videos", id: "v1", data: { title: "One" } }]);
+      const tag = (await read()).headers.get("etag")!;
+      const status = async () => (await read("", tag)).status;
+      expect(await status()).toBe(304);
+      const at = "2026-03-10T12:00:00.000Z";
+      await refreshCallSheetPrices(Date.parse(at));
+      expect((await (await read("/candles")).json()).prices).toMatchObject({ at });
+      expect(await status()).toBe(304);
+      // A document the page is not given.
+      await applyCallWrites([{ op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } }], undefined, true);
+      expect(await status()).toBe(304);
+      // Another server's numbering, as after a restart.
+      callSheetGen.docs += 1_000_000;
+      expect(await status()).toBe(304);
+      // What stands beside the documents counts too.
+      process.env.CALL_SHEET_TOKEN = "a-long-personal-token-for-the-test";
+      expect(await status()).toBe(200);
+      delete process.env.CALL_SHEET_TOKEN;
+      await applyCallWrites([{ op: "set", collection: "videos", id: "v1", data: { title: "Two" } }]);
+      const now = await read("", tag);
+      expect(now.status).toBe(200);
+      expect((await now.json()).videos).toEqual([{ id: "v1", title: "Two" }]);
+      // Every kind of document the page is given, come, changed by one letter and gone: never answered as the same.
+      let last = now.headers.get("etag")!;
+      const moved = async (what: string, write: any) => {
+        await applyCallWrites([write]);
+        const r = await read("", last);
+        expect(r.status, what).toBe(200);
+        last = r.headers.get("etag")!;
+        expect((await read("", last)).status, `after ${what}`).toBe(304);
+        return r.json();
+      };
+      const empty = (await (await read()).json()) as Record<string, any>;
+      for (const collection of ["calls", "days", "trades", "videos", "meta"]) {
+        const id = "2026-03-10__one";
+        const text = async (data: object) => JSON.stringify((await moved(`${collection} written`, { op: "set", collection, id, data }))[collection]);
+        expect(await text({ note: "a" })).toContain('"note":"a"');
+        expect(await text({ note: "b" })).toContain('"note":"b"');
+        expect((await moved(`${collection} deleted`, { op: "delete", collection, id }))[collection]).toEqual(empty[collection]);
+      }
+      // Of the copy's own document the page is given only when it last ran.
+      expect((await moved("the copy ran", { op: "set", collection: "meta", id: "artifactSync", data: { lastRunAt: at } })).copy.lastRunAt).toBe(at);
+    } finally {
+      delete process.env.CALL_SHEET_TOKEN;
       await callSheetStore.clear();
       await new Promise((r) => server.close(r));
     }

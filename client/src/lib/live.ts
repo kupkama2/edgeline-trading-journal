@@ -4,6 +4,7 @@ import { invalidateTrades } from "./data";
 import { invalidateScreener } from "./screener";
 import { invalidateFollowed } from "./sigil";
 import { invalidateCallSheet } from "./call-sheet";
+import { keepEventLine } from "./event-line";
 import { patchTradeList, readTradesWord } from "@shared/trade-patch";
 import type { TradeWithTags } from "@shared/schema";
 
@@ -57,25 +58,21 @@ export async function applyTradesWord(data: string | null | undefined): Promise<
  * anything wrote to the record — a position the tracker found, a stop
  * moved, a fill — and "settings" when a relay came or went. Each word is a
  * cue to ask for that data again; nothing is pushed but the cue, and for the
- * trades, which trade it was about. The browser reconnects on its own when
- * the connection drops.
+ * trades, which trade it was about. A line that was lost is opened again
+ * (lib/event-line.ts), and everything it speaks of is read once more: a word
+ * said in the gap is never repeated.
  */
 export function useLiveUpdates(): void {
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
-    const es = new EventSource("/api/events");
     // One word at a time, in the order they came: two rows read at once could land in the wrong order.
     let chain: Promise<unknown> = Promise.resolve();
-    const trades = (e: MessageEvent) => {
-      chain = chain.then(() => applyTradesWord(e.data)).catch(() => void invalidateTrades());
+    const trades = (e?: MessageEvent) => {
+      chain = chain.then(() => applyTradesWord(e?.data)).catch(() => void invalidateTrades());
       void queryClient.invalidateQueries({ queryKey: ["/api/terminal/trades"] });
       void queryClient.invalidateQueries({ queryKey: ["/api/marks"] });
     };
     const settings = () => void queryClient.invalidateQueries({ queryKey: ["/api/account-settings"] });
-    es.addEventListener("trades", trades as EventListener);
-    es.addEventListener("settings", settings);
-    es.addEventListener("screener", invalidateScreener);
-    es.addEventListener("sigil", invalidateFollowed);
     const genOf = (e: Event): number | undefined => {
       try {
         const g = JSON.parse((e as MessageEvent).data)?.gen;
@@ -84,8 +81,23 @@ export function useLiveUpdates(): void {
         return undefined;
       }
     };
-    es.addEventListener("callsheet", (e) => invalidateCallSheet(false, genOf(e)));
-    es.addEventListener("callsheetprices", (e) => invalidateCallSheet(true, genOf(e)));
-    return () => es.close();
+    return keepEventLine(
+      (es) => {
+        es.addEventListener("trades", trades);
+        es.addEventListener("settings", settings);
+        es.addEventListener("screener", invalidateScreener);
+        es.addEventListener("sigil", invalidateFollowed);
+        es.addEventListener("callsheet", (e) => invalidateCallSheet(false, genOf(e)));
+        es.addEventListener("callsheetprices", (e) => invalidateCallSheet(true, genOf(e)));
+      },
+      () => {
+        trades();
+        settings();
+        invalidateScreener();
+        invalidateFollowed();
+        invalidateCallSheet(false);
+        invalidateCallSheet(true);
+      },
+    );
   }, []);
 }
