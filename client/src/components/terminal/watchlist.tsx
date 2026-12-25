@@ -174,7 +174,8 @@ export function FoldedWatchlist({ onUnfold, ...list }: Props & { onUnfold: () =>
     const over = (e: MouseEvent) => (inside(e) ? stay() : leave());
     // A press on the chart need not take the caret out of a field here, so it closes the list itself, the name typed so far taken.
     const press = (e: PointerEvent) => {
-      if (inside(e)) return;
+      // With the menu open, a press only closes the menu.
+      if (inside(e) || panel.current?.querySelector("[data-state=open]")) return;
       if (panel.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
       setPeek(false);
     };
@@ -396,6 +397,9 @@ export const Watchlist = memo(function Watchlist({
               <DropdownMenuContent
                 align="start"
                 className="max-h-[70vh] w-52 overflow-y-auto"
+                // Used with the mouse, the menu does not hand the keyboard back to its button: Space would open it again.
+                onClick={(e) => e.detail && (keepFocus.current = true)}
+                onPointerDownOutside={() => (keepFocus.current = true)}
                 onCloseAutoFocus={(e) => {
                   // A name field that opened from the menu keeps the caret.
                   if (keepFocus.current) e.preventDefault();
