@@ -74,7 +74,7 @@ export function noteLook(look: Look): void {
   }
 }
 
-const SCAN_KEY = "edgeline.terminal.scan-added.v1";
+export const SCAN_KEY = "edgeline.terminal.scan-added.v1";
 
 /**
  * The markets the scan reads: the ones looked at last, then the ones added to it by hand, then the fallback (the

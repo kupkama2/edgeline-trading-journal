@@ -1,7 +1,21 @@
 /** One setting kept in this browser per account (and synced where its key is), read by any part of the page through a hook. */
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
 import { scopedKey } from "@/lib/scoped-storage";
+
+/** Runs `take` when another device changed this setting, for what is read from storage once, when its part of the page opens. */
+export function useTakenIn(key: string, take: () => void): void {
+  const now = useRef(take);
+  now.current = take;
+  useEffect(() => {
+    const on = (e: Event) => {
+      const keys: string[] = (e as CustomEvent).detail?.keys ?? [];
+      if (keys.includes(key.replace(/^edgeline\./, ""))) now.current();
+    };
+    window.addEventListener(CHART_STATE_EVENT, on);
+    return () => window.removeEventListener(CHART_STATE_EVENT, on);
+  }, [key]);
+}
 
 export function kept<T>(key: string, parse: (raw: string | null) => T) {
   const at = () => scopedKey(key);

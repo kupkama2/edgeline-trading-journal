@@ -21,6 +21,8 @@ import { ownitMovesEntry, ownitMovesExits, reloadOwnitTab, sendOwnitEntry, sendO
 import { HL_RISK_KEY, OWNIT_RISK_KEY, VENUE_TICK_KEY } from "@/lib/venues";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
+import { SEND_LOG_KEEP } from "@/lib/chart-sync";
+import { useTakenIn } from "@/lib/kept";
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
@@ -151,6 +153,7 @@ export const HlDesk = forwardRef<
   const [hovered, setHovered] = useState<number | null>(null);
   const shown = mine.find((t) => t.id === hovered) ?? live;
   const [hidden, setHidden] = useState<Set<number>>(readHidden);
+  useTakenIn(HIDDEN_KEY, () => setHidden(readHidden()));
   const [offCoins, setOffCoins] = useState<Set<string>>(readOff);
   const tradesOff = offCoins.has(coin);
   const toggleOff = () =>
@@ -374,6 +377,12 @@ export const HlDesk = forwardRef<
   const [sending, setSending] = useState(false);
   const [log, setLog] = useState<SendLog[]>(readLog);
   const [sends, setSends] = useState<OwnitSend[]>(readSends);
+  // Sent from another device: listed here too, the ticket left as it is.
+  useTakenIn(LOG_KEY, () => {
+    setLog(readLog());
+    setSends(readSends()); // an Ownit send is read out of the log until its own record arrives
+  });
+  useTakenIn(SENDS_KEY, () => setSends(readSends()));
   const saveSends = (next: OwnitSend[]) => {
     writeSends(next);
     setSends(next);
@@ -530,7 +539,7 @@ export const HlDesk = forwardRef<
     setSent((was) => ({ sig: planSig, ids: Array.from(new Set([...(was.sig === planSig ? was.ids : []), ...okIds])) }));
     const entryAt = todo[0]?.p.entry ?? n(entry) ?? 0;
     const row: SendLog = { at: new Date().toISOString(), coin, long, entry: entryAt, results };
-    const next = [row, ...readLog()].slice(0, 50);
+    const next = [row, ...readLog()].slice(0, SEND_LOG_KEEP);
     localStorage.setItem(scopedKey(LOG_KEY), JSON.stringify(next));
     setLog(next);
     const ow = todo.find((v, i) => v.id === "ownit" && results[i]?.ok);
@@ -564,6 +573,8 @@ export const HlDesk = forwardRef<
   const [edits, setEdits] = useState<Record<number, Edit>>({});
   /** A trade's line while it is held: the box, its R and its labels follow the pointer, not the line alone. */
   const [held, setHeld] = useState<{ id: number; kind: "entry" | "stop" | "target"; price: number } | null>(null);
+  // Off to another market with a line in hand: the chart drops it, and so does this.
+  useEffect(() => setHeld(null), [coin]);
   const heldOf = (t: TradeWithTags, k: "entry" | "stop" | "target") => (held?.id === t.id && held.kind === k ? held.price : undefined);
   const entryOf = (t: TradeWithTags) => heldOf(t, "entry") ?? edits[t.id]?.entry ?? t.entryPrice;
   const stopOf = (t: TradeWithTags) => heldOf(t, "stop") ?? edits[t.id]?.stop ?? currentStop(t);
@@ -632,10 +643,10 @@ export const HlDesk = forwardRef<
       const paused = !!(shown as any).pausedAt;
       const waiting = shown.status === "pending";
       const on = shown.status === "open";
-      const out: Level[] = [{ price: entryOf(shown), label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id, hidden: on }];
+      const out: Level[] = [{ price: entryOf(shown), label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id, hidden: on, changed: edits[shown.id]?.entry != null }];
       const s = stopOf(shown);
-      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", tradeId: shown.id, hidden: on });
-      if (targetOf(shown) != null) out.push({ price: targetOf(shown)!, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id, hidden: on });
+      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", tradeId: shown.id, hidden: on, changed: edits[shown.id]?.stop != null });
+      if (targetOf(shown) != null) out.push({ price: targetOf(shown)!, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id, hidden: on, changed: edits[shown.id]?.target != null });
       return out;
     }
     const out: Level[] = [];
@@ -658,10 +669,10 @@ export const HlDesk = forwardRef<
       // An open one is drawn as a position; its lines stay for dragging and its prices on the scale.
       const on = t.status === "open";
       // Each line can be dragged: let go, the trade moves there on the venue.
-      out.push({ price: entryOf(t), label: "", color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id, hidden: on });
+      out.push({ price: entryOf(t), label: "", color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id, hidden: on, changed: edits[t.id]?.entry != null });
       const s = stopOf(t);
-      if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: !on, field: "initialStop", tradeId: t.id, hidden: on });
-      if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: !on, field: "initialTarget", tradeId: t.id, hidden: on });
+      if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: !on, field: "initialStop", tradeId: t.id, hidden: on, changed: edits[t.id]?.stop != null });
+      if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: !on, field: "initialTarget", tradeId: t.id, hidden: on, changed: edits[t.id]?.target != null });
     }
     return out;
   }, [focusLines, kept, edits, peek, held]);
@@ -694,7 +705,7 @@ export const HlDesk = forwardRef<
   const boxSig = box ? `${JSON.stringify(box.tag ?? null)}|${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${JSON.stringify(box.open?.stops ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}`).join(",");
+  const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}|${l.changed ? 1 : 0}`).join(",");
   useEffect(() => onLines(lines), [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps
 

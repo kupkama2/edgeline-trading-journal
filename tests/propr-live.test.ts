@@ -708,6 +708,41 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.entries).toEqual([]);
     expect((await doc()).waiting?.find((w) => w.id === "ch")?.cond).toBe("above 102");
   });
+  it("trades a waiting call as the owner set it: his condition first, his entry, and looks again after his edit", async () => {
+    await begin();
+    // No condition from the coach, and the paper pilot already counts it as waiting at its entry.
+    await store.set("meta", "pilot", JSON.stringify({ positions: [{ id: "ow", state: "waiting", via: "limit" }] }), iso(now()));
+    const base = { id: "ow", entry: 100, stop: 95, target: 115 };
+    await put(fresh({ ...base, own: { cond: { said: "above 103", price: 103 }, editedAt: iso(now()) } } as never));
+    await tick();
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.find((w) => w.id === "ow")?.cond).toBe("above 103");
+    // Met: his entry is the pullback after it.
+    mids.ABC = "103.5";
+    fake.mark = 103.5;
+    await tick();
+    expect(fake.entries.at(-1)).toMatchObject({ type: "limit", price: "100", status: "open" });
+    // He moves the entry: the order is taken back and goes out again at his price.
+    await put(fresh({ ...base, own: { cond: { said: "above 103", price: 103 }, entry: 101, editedAt: iso(now()), at: { entry: iso(now()) } } } as never));
+    for (let i = 0; i < 4; i++) await tick();
+    expect(fake.on.filter((o) => o.type === "limit").map((o) => o.price)).toEqual(["101"]);
+    // A call put aside (no stop) is looked at again once he gives it one.
+    await put(fresh({ id: "ns", instrument: "BTC", entry: 100, stop: undefined, target: 115 } as never));
+    await tick();
+    expect((await doc()).decisions.find((d) => d.id === "ns")).toMatchObject({ ticket: null });
+    await put(fresh({ id: "ns", instrument: "BTC", entry: 100, stop: undefined, target: 115, own: { stop: 96, editedAt: iso(now() + 60_000), at: { stop: iso(now()) } } } as never));
+    for (let i = 0; i < 2; i++) await m.proprLiveTick(now() + 61_000 + i * 20_000);
+    expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ ticket: { stop: 96 }, mine: { stop: 96 } });
+    // Filled, and he then drags the stop on the call sheet: the position's stop stays where the trade has it.
+    const order = fake.on.find((o) => o.base === "BTC" && o.type === "limit")!;
+    fake.fill(order);
+    await m.proprLiveTick(now() + 120_000);
+    await put(fresh({ id: "ns", instrument: "BTC", entry: 100, stop: undefined, target: 115, own: { stop: 99.5, editedAt: iso(now() + 130_000), at: { stop: iso(now()) } } } as never));
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 140_000 + i * 20_000);
+    expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ state: "open", stop: 96 });
+    expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["96"]);
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";
@@ -782,6 +817,37 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 70_000);
     expect((await doc()).triggered).toHaveProperty("rc");
     expect((await doc()).trades[0]).toMatchObject({ id: "rc", state: "resting" });
+  });
+  it("counts only candles that close after the owner set his condition", async () => {
+    await begin();
+    const H4 = 14_400_000;
+    const open = Math.floor(now() / H4) * H4;
+    const own = (at: number) => ({ cond: { said: "4h close above 104", price: 104, at: iso(at) }, editedAt: iso(at) });
+    // The last finished candle closed above it before he said so: not the close he waits for.
+    await put(fresh({ id: "oc", entry: 100, stop: 95, own: own(now()) } as never));
+    mids.ABC = "105";
+    bars.ABC = [{ t: open - 2 * H4, c: 103 }, { t: open - H4, c: 104.5 }, { t: open, c: 105 }];
+    await tick();
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "oc", cond: "4h close above 104" });
+    expect((await doc()).triggered ?? {}).not.toHaveProperty("oc");
+    // Set before that candle closed, the same close counts.
+    await put(fresh({ id: "oc", entry: 100, stop: 95, own: own(open - 60_000) } as never));
+    await m.proprLiveTick(now() + 70_000);
+    expect((await doc()).triggered).toHaveProperty("oc");
+    // Words that do not read as a rule: it waits, and nothing is sent on the coach's word or on none.
+    mids.BTC = "100.2";
+    await put(fresh({ id: "bad", instrument: "BTC", entry: 100, stop: 95, own: { cond: { said: "reclaim 2.3 on the hourly", price: 2.3 }, editedAt: iso(now()) } } as never));
+    await m.proprLiveTick(now() + 90_000);
+    expect((await doc()).waiting?.find((w) => w.id === "bad")?.cond).toMatch(/does not read/);
+    expect(fake.on.filter((o) => o.base === "BTC")).toEqual([]);
+    // An order already resting when the words stop reading is taken back.
+    mids.ETH = "100.2";
+    await put(fresh({ id: "rb", instrument: "ETH", entry: 100, stop: 95 }));
+    await m.proprLiveTick(now() + 110_000);
+    expect(fake.on.filter((o) => o.base === "ETH" && o.type === "limit")).toHaveLength(1);
+    await put(fresh({ id: "rb", instrument: "ETH", entry: 100, stop: 95, own: { cond: { said: "reclaim 2.3 on the hourly", price: 2.3 }, editedAt: iso(now()) } } as never));
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 130_000 + i * 20_000);
+    expect(fake.on.filter((o) => o.base === "ETH")).toEqual([]);
   });
   it("reads a timeframe the feed has no candles of from the ones it is made of", async () => {
     await begin();

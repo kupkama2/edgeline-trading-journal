@@ -17,6 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Pin } from "lucide-react";
 import { fetchTerminalPage, notificationsAllowed, useTerminalCandles, type Candle, type Feed } from "@/lib/terminal";
 import { scopedKey } from "@/lib/scoped-storage";
+import { useTakenIn } from "@/lib/kept";
 import { tfMs } from "@/lib/timeframes";
 import { advice, higherOf, maContext, maCurves, realizedVol, volState, weeklyCurves, type MaCurve } from "@shared/market-read-context";
 import { dailyAtrLevels, structureMAs, trendBand, type BandPoint } from "@shared/indicators";
@@ -158,7 +159,15 @@ function Spark({ values }: { values: number[] }) {
 
 const PIN_KEY = () => scopedKey("edgeline.terminal.market-read.pins.v2");
 const HTF_KEY = () => scopedKey("edgeline.terminal.market-read.htf.v1");
-const OPEN_KEY = () => scopedKey("edgeline.terminal.market-read.open.v1");
+const OPEN = "edgeline.terminal.market-read.open.v1";
+const OPEN_KEY = () => scopedKey(OPEN);
+const readOpen = () => {
+  try {
+    return localStorage.getItem(OPEN_KEY()) === "1";
+  } catch {
+    return false;
+  }
+};
 /** The chart each horizon opens: its lower timeframe. */
 const HORIZON_IV = ["15m", "1h", "4h"] as const;
 
@@ -225,13 +234,8 @@ export const MarketRead = memo(function MarketRead({
     }
   };
   // Short by default: the tiles and the three horizons; the rest under the arrow.
-  const [open, setOpenState] = useState(() => {
-    try {
-      return localStorage.getItem(OPEN_KEY()) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [open, setOpenState] = useState(readOpen);
+  useTakenIn(OPEN, () => setOpenState(readOpen()));
   const setOpen = (v: boolean) => {
     setOpenState(v);
     try {
