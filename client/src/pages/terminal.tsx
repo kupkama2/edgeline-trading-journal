@@ -792,7 +792,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   /* ---------------- the ticket ---------------- */
   const [side, setSide] = useState<"long" | "short">("long");
   const [entryType, setEntryType] = useState<"market" | "limit">("market");
-  const [entry, setEntry] = useState("");
+  const [typedEntry, setEntry] = useState("");
   const [stop, setStop] = useState("");
   const [targets, setTargets] = useState<string[]>([""]);
   const [sizeMode, setSizeMode] = useState<"risk" | "qty">("risk");
@@ -823,10 +823,14 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const ownBars = candlesQ.isPlaceholderData ? undefined : candlesQ.data?.candles;
   const marketAt = ownBars ? last : null;
   const limitAt = ownBars?.[ownBars.length - 1]?.c ?? null;
+  // On a market this ticket cannot trade (Hyperliquid, a future) the price is read, not stored: storing it drew the whole page a second time on every tick.
+  const untraded = !rule && entryType === "market" && marketAt != null;
+  const entry = untraded ? String(marketAt) : typedEntry;
   useEffect(() => {
+    if (untraded) return;
     if (entryType === "market" && marketAt != null) setEntry(String(marketAt));
     if (entryType === "limit" && limitAt != null) setEntry((e) => (numOrNull(e) == null ? String(limitAt) : e));
-  }, [entryType, marketAt, limitAt, symbol]);
+  }, [untraded, entryType, marketAt, limitAt, symbol]);
 
   /*
    * How far a stop sits when it is added from the chart: about two bars'
@@ -1729,7 +1733,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     <button
                       key={k}
                       type="button"
-                      onClick={() => setEntryType(k)}
+                      onClick={() => {
+                        setEntry(entry); // a limit starts from the price on show
+                        setEntryType(k);
+                      }}
                       className={`-mb-px border-b-2 pb-1.5 capitalize transition-colors ${entryType === k ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
                       aria-pressed={entryType === k}
                       data-testid={`button-terminal-${k}`}
