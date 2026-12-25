@@ -538,10 +538,13 @@ server, three buttons there do it for real:
 
 - **Test** buys the smallest BTC order on the account, checks that its stop
   and target are attached, moves the stop, and closes it. Costs about $0.15.
-- **Start** (once the test passed on that account) sends new calls as orders.
+- **Start** (once the test passed on that account) sends the coaches' calls of
+  the last seven days that are still on, and new ones: a waiting call when price
+  is within 2% of its entry, one the coach is in only near his entry and if he
+  has not moved his stop or taken profit since.
 - **Test other markets** does the same with about $50 of gold. Once passed,
-  calls on stocks, metals, oil, forex and indices are sent too, at a fifth of
-  a crypto trade's risk (0.05% of the account), and so are the levels of the
+  calls on stocks, metals, oil, forex and indices are sent too, at an eighth
+  of a crypto trade's risk (0.05% of the account), and so are the levels of the
   coaches in `meta/pilotPrefs`, at half of that. Futures prices (ES, NQ) are
   moved by the gap to the index perp, measured on the same minutes of both;
   while the futures are closed or change contract, nothing new is taken.
@@ -550,7 +553,7 @@ server, three buttons there do it for real:
 
 It switches itself off, closing everything, at 2.6% lost in a day or 5.5% in
 all (a Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so
-do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram.
+do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram, with each day's result after midnight UTC.
 
 | Variable | Default | |
 |---|---|---|

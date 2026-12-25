@@ -10,7 +10,7 @@
  * Stop, or a loss limit (shared/propr-live.ts), cancels what is waiting. Positions keep their stops and are followed
  * to their end. `PROPR_LIVE=off` stops the passes altogether.
  *
- * Markets beside crypto (shared/propr-other.ts) are sent once a test of their own passed, at a fifth of the risk;
+ * Markets beside crypto (shared/propr-other.ts) are sent once a test of their own passed, at an eighth of the risk;
  * `PROPR_OTHER=off` takes nothing new on them.
  */
 import { createHash } from "node:crypto";
@@ -21,7 +21,7 @@ import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLeverage, proprOrders, ulidOf, withDecision, type ProprMarket } from "@shared/propr";
+import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLeverage, proprOrders, saidSec, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, liveSteps, num, outOrder, results, stopOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { pilotPlan } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -170,27 +170,30 @@ async function marketOf(account: string, coin: string, mid: (coin: string) => Pr
 }
 
 /**
- * A call with the market it is traded on. Null when it cannot be told yet (a futures call while the futures are
- * closed): it is looked at again on the next pass.
+ * A call with the market it is traded on. Null when it cannot be told yet (its price is far off, the futures are
+ * closed, its market is not switched on): it is looked at again on the next pass.
  */
 async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Promise<number>, read: OtherReader): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | null> {
   const account = doc.account!;
   let other = otherMarket(c.instrument);
   if (!other) {
+    // The price first: most calls wait, and asking Propr about each on every pass would be a hundred requests a minute.
+    if (waitsFar(c, await mid(c.instrument))) return null;
     const market = HL_TRADFI[c.instrument] ? null : await marketOf(account, c.instrument, mid);
     // Not a coin: a stock no list here names. Its price says whether it is the same one.
     if (market || !/^[A-Z]{1,5}$/.test(c.instrument)) return { c, market };
     other = { coin: `xyz:${c.instrument}` };
   }
-  if (!otherOn(doc)) return { c, market: null };
+  if (!otherOn(doc)) return null;
   const fee = doc.testOther?.fee ?? PROPR_FEE;
   // A level comes in the market's own prices.
   if (c.id.startsWith("lv:")) return { c, market: await marketOf(account, other.coin, read.mid, fee) };
   const gap = await read.gap(other);
-  if (gap == null) return null;
+  if (gap == null || waitsFar(shiftCall(c, gap), await read.mid(other.coin))) return null;
   return { c: shiftCall(c, gap), market: await marketOf(account, other.coin, read.mid, fee), ...(gap ? { gap } : {}) };
 }
 
+const AWAY = "price went away";
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
 async function pass(now: number): Promise<void> {
   const kept = await readLive();
@@ -237,6 +240,8 @@ async function pass(now: number): Promise<void> {
   }
   const off = !doc.on ? doc.halted ?? "switched off" : day <= -PROPR_LIMITS.dayLoss * doc.size ? "the day's loss limit is reached" : null;
   const read = otherReader(now);
+  let all: Promise<Record<string, number>> | null = null;
+  const mid = async (coin: string) => (await (all ??= fetchAllMidsNow()))[coin];
   const levels = await levelCalls(doc, !off && otherOn(doc), now, read).catch((err) => {
     console.error(`[propr-live] levels: ${said(err)}`);
     return null;
@@ -248,27 +253,48 @@ async function pass(now: number): Promise<void> {
     if (level && !levels && !t.how) continue;
     const call = level ? levels?.running.get(t.id) : calls.get(t.id);
     try {
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, off);
+      const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin);
+      const away = px > 0 && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, off ?? away);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
     }
   }
 
+  const today = new Date(now).toISOString().slice(0, 10);
+  if (doc.reported !== today) {
+    if (doc.reported) {
+      const ended = doc.trades.filter((t) => t.state === "done" && t.filledAt && t.closedAt && new Date(t.closedAt).toISOString().slice(0, 10) === doc.reported);
+      tell(`${doc.reported}: ${usd(ended.reduce((s, t) => s + (t.pnl ?? 0), 0))} from ${ended.length} closed, ${running().filter((t) => t.state === "open").length} open, ${usd(total)} in all`);
+    }
+    doc.reported = today;
+  }
+  // Taken back only because price left: the call still stands, and goes out again when price is near.
+  const back = new Set(doc.trades.filter((t) => t.state === "done" && t.how === AWAY && !t.filledAt).map((t) => t.id));
+  if (back.size) {
+    doc.trades = doc.trades.filter((t) => !back.has(t.id));
+    doc.decisions = doc.decisions.filter((d) => !back.has(d.id));
+  }
+
   if (!off) {
     const seen = new Set(doc.decisions.map((d) => d.id));
     const fresh = Array.from(calls.values())
-      .map((c) => ({ c, posted: postedAtSec(c) }))
-      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && x.posted >= doc.from && x.c.wallet !== true && !seen.has(x.c.id) && now - x.posted * 1000 < 2 * PROPR_LIMITS.staleWaitMs)
-      .sort((a, b) => a.posted - b.posted);
+      .map((c) => ({ c, posted: saidSec(c) }))
+      .filter((x): x is { c: CoachTrade; posted: number } => x.posted != null && (x.c.status === "planned" || x.c.status === "open" || x.posted >= doc.from) && x.c.wallet !== true && !seen.has(x.c.id) && now - x.posted * 1000 < PROPR_LIMITS.staleWaitMs)
+      // The newest first: there is room for a few at once.
+      .sort((a, b) => b.posted - a.posted);
     for (const c of levels?.fresh ?? []) fresh.push({ c, posted: postedAtSec(c)! });
+    const waiting: NonNullable<ProprLive["waiting"]> = (doc.waiting = []);
     if (fresh.length) {
-      const mids = await fetchAllMidsNow();
-      const mid = async (coin: string) => mids[coin];
       for (const { c: his, posted } of fresh) {
         const over = his.status !== "planned" && his.status !== "open";
         const on = over ? { c: his, market: null } : await placed(doc, his, mid, read);
-        if (!on) continue;
+        if (!on || (on.market && waitsFar(on.c, on.market.mid))) {
+          const plan = pilotPlan(his);
+          if (plan) waiting.push({ id: his.id, instrument: his.instrument, side: plan.side, entry: plan.entry });
+          continue;
+        }
         const { c, market, gap } = on as { c: CoachTrade; market: ProprMarket | null; gap?: number };
         const book = liveBook(doc, await propr.positions(account), await propr.orders(account), day);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now);
@@ -436,7 +462,7 @@ export function registerProprLiveRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     if (!(await enabled())) return res.json({ enabled: false, key: !!(await proprKey()) });
     const d = (await readLive()) ?? emptyLive(SIZE());
-    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket) });
+    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   // The key goes in and never comes out. Propr has to know it, and it has to reach the account that has trades on.
   app.post("/api/call-sheet/propr/key", async (req: Request, res: Response) => {

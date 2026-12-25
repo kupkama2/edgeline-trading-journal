@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan } from "./pilot";
-import { PROPR_LIMITS, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
+import { PROPR_LIMITS, expired, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
 
 export const LIVE_LIMITS = {
   /** Of the account's size. Everything at risk going wrong at once may not lose more than this in a day: Propr's end is 3%. */
@@ -110,7 +110,7 @@ export interface ProprLive {
   on: boolean;
   account: string | null;
   size: number;
-  /** Seconds: when it was switched on. Calls posted before are not taken. */
+  /** Seconds: when it was switched on. */
   from: number;
   test?: LiveTest;
   /** The same on a market beside crypto. Passed, those are traded too. */
@@ -121,6 +121,10 @@ export interface ProprLive {
   halted?: string;
   trades: LiveTrade[];
   decisions: ProprDecision[];
+  /** Calls whose price is still far off, as last looked at. */
+  waiting?: { id: string; instrument: string; side: string; entry: number }[];
+  /** The day (UTC, as Propr counts them) whose end is told next. */
+  reported?: string;
   /** Dollars, as last read. */
   day?: number;
   total?: number;
@@ -203,7 +207,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     if (off) drop = off;
     else if (over) drop = "the coach is out";
     else if (!plan || plan.side !== t.ticket.side || plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")) drop = "the coach changed it";
-    else if (nowMs - t.posted > PROPR_LIMITS.staleWaitMs) drop = "not filled in a day";
+    else if (nowMs - t.posted > PROPR_LIMITS.staleWaitMs || (c && expired(c, nowMs))) drop = "not filled in time";
   }
 
   if (t.state === "resting" && !(filled > 0) && !pos) {

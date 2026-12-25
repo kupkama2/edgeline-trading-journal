@@ -12,13 +12,14 @@ const empty = (): ProprBook => ({ openRisk: 0, margin: 0, day: 0, sides: new Map
 const judge = (t = trade(), m: ProprMarket | null = market, book = empty()) => proprJudge(t, m, 5000, book, NOW);
 
 describe("propr: which calls it takes", () => {
-  it("sizes a call to a quarter percent, and half that when something was inferred", () => {
-    expect(judge().ticket).toEqual({ coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 2.42, risk: 12.46 });
-    expect(judge(trade({ inferred: ["stop"] })).ticket?.risk).toBe(6.23);
+  it("sizes a call to 0.4 percent, and half that when something was inferred", () => {
+    expect(judge().ticket).toEqual({ coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 3.88, risk: 19.98 });
+    expect(judge(trade({ inferred: ["stop"] })).ticket?.risk).toBe(9.99);
   });
   it("refuses what is late, gone, or not crypto", () => {
-    expect(judge(trade({ status: "open", postedAt: ago(16) })).why).toBe("seen too late");
-    expect(judge(trade({ postedAt: ago(25 * 60) })).why).toBe("seen too late");
+    expect(judge(trade({ postedAt: ago(8 * 24 * 60) })).why).toBe("seen too late");
+    expect(judge(trade({ expiresAt: ago(1) })).why).toBe("seen too late");
+    expect(judge(trade({ inferred: ["setup", "side"] })).why).toBe("not a call he made");
     expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
     expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price is past the target");
@@ -26,6 +27,14 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade({ instrument: "XAU" })).why).toBe("not a market it trades");
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
     expect(judge(trade({ stop: null })).why).toBe("no usable entry and stop");
+  });
+  it("takes a trade the coach has been in for days only near his entry and untouched", () => {
+    const old = (x: Partial<CoachTrade> = {}) => trade({ status: "open", postedAt: ago(3 * 24 * 60), ...x });
+    expect(judge(old()).ticket?.entry).toBe(100);
+    expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.entry).toBe(100);
+    expect(judge(old(), { ...market, mid: 102 }).why).toBe("price has left the entry");
+    expect(judge(old({ stopInitial: 95, stop: 100 })).why).toBe("he has changed it since");
+    expect(judge(old({ events: [{ at: ago(60), kind: "tp", pct: 50 }] as never })).why).toBe("he has changed it since");
   });
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");
@@ -39,8 +48,8 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade({ side: "short", entry: 102, stop: 107, target: 87 }), market, book).why).toBe("already short ABC");
   });
   it("stops at the open-risk, margin and day limits", () => {
-    expect(judge(trade(), market, { ...empty(), openRisk: 62.5 }).ticket).not.toBeNull();
-    expect(judge(trade(), market, { ...empty(), openRisk: 63 }).why).toBe("too much is at risk already");
+    expect(judge(trade(), market, { ...empty(), openRisk: 55 }).ticket).not.toBeNull();
+    expect(judge(trade(), market, { ...empty(), openRisk: 55.1 }).why).toBe("too much is at risk already");
     expect(judge(trade(), market, { ...empty(), margin: 2400 }).why).toBe("needs too much margin");
     expect(judge(trade(), market, { ...empty(), day: -PROPR_LIMITS.dayLoss * 5000 }).why).toBe("the day's loss limit is reached");
   });
@@ -85,7 +94,7 @@ describe("propr: the orders", () => {
       ["stop_market", "sell", undefined, "95", true, "ID-stop"],
       ["take_profit_limit", "sell", "115", "115", true, "ID-target"],
     ]);
-    expect(orders.every((o) => o.quantity === "2.42" && o.positionSide === "long" && o.asset === "ABC")).toBe(true);
+    expect(orders.every((o) => o.quantity === "3.88" && o.positionSide === "long" && o.asset === "ABC")).toBe(true);
   });
   it("leaves the target out when there is none, and turns the sides for a short", () => {
     const { orders } = proprOrders("acc", judge(trade({ side: "short", entry: 102, stop: 107, target: null })).ticket!, ids);

@@ -8,7 +8,7 @@
  * a breach is final and counts open losses.
  */
 import { HL_TRADFI } from "./call-sheet";
-import { isInferred, postedAtSec } from "./call-sheet-trades";
+import { initialStop, isInferred, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { hlWire, sizeHlPlan } from "./hl-orders";
 import { pilotPlan, type PilotPos } from "./pilot";
@@ -16,17 +16,20 @@ import { OTHER } from "./propr-other";
 
 export const PROPR_LIMITS = {
   /** Of the account's size, on one trade. Half when something in the call was inferred. */
-  risk: 0.0025,
+  risk: 0.004,
   /** On everything resting or running at once, to the stops in force. */
   openRisk: 0.015,
   /** Lost since midnight UTC, when Propr's day starts: nothing new until the next. */
   dayLoss: 0.02,
   /** Of the account's size, held as margin by everything at once. */
   margin: 0.5,
-  /** A call the coach is already in, by its age. */
+  /** A call the coach is already in is his trade as it began for this long; after it, only if he has not touched it since. */
   staleOpenMs: 15 * 60_000,
-  /** A waiting call, by its age. */
-  staleWaitMs: 24 * 3600_000,
+  /** Any call, by its age. */
+  staleWaitMs: 7 * 24 * 3600_000,
+  /** A waiting call's order goes out when price is this near, and comes back when it is `leave` away: a far one would hold risk the next call needs. */
+  near: 0.02,
+  leave: 0.05,
   /** How far price may have gone from the entry towards the target, in R, when the coach is already in. */
   drift: 0.25,
 } as const;
@@ -119,6 +122,21 @@ export function proprBook(doc: ProprDoc, positions: PilotPos[], nowMs: number): 
   return book;
 }
 
+/** When a call was made (seconds): its minute, or the start of its day when that is all it has. */
+export function saidSec(t: CoachTrade): number | null {
+  const day = typeof t.date === "string" ? Date.parse(`${t.date}T00:00:00Z`) : NaN;
+  return postedAtSec(t) ?? (Number.isFinite(day) ? day / 1000 : null);
+}
+/** Past the time the call was good for, where it has one. */
+export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
+/** A waiting call whose entry price is still far away: nothing to send yet. */
+export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
+/** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */
+const touched = (t0: CoachTrade, nowMs: number): boolean => {
+  const t = { ...t0, own: undefined };
+  return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
+};
+
 const no = (why: string) => ({ ticket: null, why });
 
 /** A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. */
@@ -127,10 +145,13 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (!plan) return no("no usable entry and stop");
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
   if (!(m.mid > 0)) return no("no live price");
-  const posted = postedAtSec(t);
+  if (Array.isArray(t.inferred) && t.inferred.includes("setup")) return no("not a call he made");
+  const posted = saidSec(t);
   if (posted == null) return no("no time on the call");
   const waiting = t.status === "planned";
-  if (nowMs - posted * 1000 > (waiting ? PROPR_LIMITS.staleWaitMs : PROPR_LIMITS.staleOpenMs)) return no("seen too late");
+  const age = nowMs - posted * 1000;
+  if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
+  if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
