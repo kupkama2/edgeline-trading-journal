@@ -302,6 +302,8 @@ const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
 const ACCOUNT_GONE_PASSES = 5;
 let accountGone = 0;
+/** In place of a met condition's wording: the coach changed it, and only this record's own check may mark it met again. */
+const ANEW = "anew";
 /** Orders for one breakout that may go unfilled before it is put aside. */
 const BREAK_TRIES = 5;
 /** Whether a call was seen short of its entry, as it stands now: a changed side or entry is a new call. */
@@ -381,13 +383,28 @@ async function pass(now: number): Promise<void> {
     console.error(`[propr-live] levels: ${said(err)}`);
     return null;
   });
+  // A condition that was met is met as it stood: changed by the coach since, it is checked anew, here on prices
+  // and candles only, as the paper pilot does not look again when a condition changes.
+  for (const id of calls.size ? Object.keys(doc.triggered ?? {}) : []) {
+    const c = calls.get(id);
+    if (!c) {
+      delete doc.metAs?.[id];
+      continue;
+    }
+    const as = JSON.stringify(triggerOf(c));
+    if (doc.metAs?.[id] == null) (doc.metAs ??= {})[id] = as;
+    else if (doc.metAs[id] !== as && c.status === "planned") {
+      delete doc.triggered![id];
+      doc.metAs[id] = ANEW;
+    }
+  }
   // What the paper pilot has seen of a waiting call's condition, for the calls this record does not know it of yet.
   const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && !!triggerOf(c) && !doc.triggered?.[c.id];
   if (Array.from(calls.values()).some((c) => unsure(c) && now - (saidSec(c) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs)) {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
-    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
+    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
   // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
   const onNow = liveBook(doc, positions, [], day).filled ?? 0;
@@ -437,17 +454,6 @@ async function pass(now: number): Promise<void> {
   for (const id of calls.size ? Object.keys(doc.broke ?? {}) : []) {
     const c = calls.get(id);
     if (!c || c.status !== "planned" || !brokeFor(doc, c)) delete doc.broke![id];
-  }
-  // A condition that was met is met as it stood: changed by the coach since, it is checked anew.
-  for (const id of calls.size ? Object.keys(doc.triggered ?? {}) : []) {
-    const c = calls.get(id);
-    if (!c) continue;
-    const as = JSON.stringify(triggerOf(c));
-    if (doc.metAs?.[id] == null) (doc.metAs ??= {})[id] = as;
-    else if (doc.metAs[id] !== as && c.status === "planned") {
-      delete doc.triggered![id];
-      delete doc.metAs[id];
-    }
   }
   for (const id of calls.size ? Object.keys(doc.unfilled ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.unfilled![id];
   // Conditions marked as met on the paper pilot's word before closes were checked here (25 Dec 2026, 18:35 UTC): a

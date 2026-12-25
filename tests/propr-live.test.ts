@@ -662,10 +662,11 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).triggered?.ch).toBeDefined();
     // Now he wants price above 102 first: 100.1 is not it, and nothing is bought.
     await put(call({ trigger: "above 102", triggerPrice: 102 }));
+    // The paper pilot still holds its old word that the condition was met: not taken for the changed one.
+    await store.set("meta", "pilot", JSON.stringify({ positions: [{ id: "ch", state: "waiting", via: "limit" }] }), iso(now()));
     mids.ABC = "100.1";
     fake.mark = 100.1;
-    await tick();
-    await tick();
+    for (let i = 0; i < 4; i++) await tick();
     expect((await doc()).triggered?.ch).toBeUndefined();
     expect(fake.entries).toEqual([]);
     expect((await doc()).waiting?.find((w) => w.id === "ch")?.cond).toBe("above 102");
