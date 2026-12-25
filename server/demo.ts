@@ -95,6 +95,9 @@ export function demoAccount(nowFn: () => number = Date.now): Promise<number> {
   return building;
 }
 
+/** The rebuild going on behind the door, if one is: for a test to wait on. */
+export const demoRefreshing = (): Promise<void> => refreshing ?? Promise.resolve();
+
 /** The venue is given this long for a coin's candles before a stand-in walk is used. */
 const CANDLE_WAIT_MS = 8_000;
 const late = <T,>(ms: number) => new Promise<T>((_, no) => setTimeout(() => no(new Error("slow")), ms).unref?.());
