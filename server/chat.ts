@@ -282,7 +282,7 @@ export const CHAT_TOOLS = [
     run: async (_userId, input) => {
       const { latestScreenerRun } = await import("./screener");
       const run = await latestScreenerRun();
-      if (!run) return { error: "The screener has not run yet. Refresh it on the Screener page." };
+      if (!run) return { error: "The screener has not run yet. Update it on the Screener page." };
       const tf = input.timeframe ?? "1D";
       const key = input.sort ?? "rating";
       const val = (x: ScreenerRow): number | null =>
@@ -320,7 +320,7 @@ export const CHAT_TOOLS = [
   tool({
     name: "screener_coin",
     description:
-      "Everything the screener knows about up to five coins, on every timeframe at once: RS, acceleration, RSI, trend, alpha, efficiency, the score and its votes, divergences, beta and capture, taker flow on spot and perp, open interest and funding on Hyperliquid and Binance, the largest accounts' net position, where they would be liquidated, and the structure stop on each timeframe (the lowest low of the last candles: where a long is wrong). Works for any coin Hyperliquid lists, including ones outside the table; those are read from the venue now. Use it before suggesting a setup in a coin, or to explain why a coin is or is not strong.",
+      "Everything the screener knows about up to five coins, on every timeframe at once: RS, acceleration, RSI, trend, alpha, efficiency, the score and its votes, divergences, beta and capture, taker flow on spot and perp, open interest and funding on Hyperliquid and Binance, the largest accounts' net position, where they would be liquidated, and the structure stop on each timeframe (the lowest low of the last candles: where a long is wrong). Works for any coin Hyperliquid lists, including ones outside the table; those, and any coin when the run is over two hours old, are read from the venue now. Use it before suggesting a setup in a coin, or to explain why a coin is or is not strong.",
     schema: z.object({ coins: z.array(z.string().regex(/^[A-Za-z0-9:_-]{1,24}$/)).min(1).max(5) }),
     input_schema: obj({ coins: { type: "array", minItems: 1, maxItems: 5, items: { type: "string" }, description: "Hyperliquid's names for the coins, e.g. [\"SOL\", \"kPEPE\", \"xyz:XYZ100\"]." } }, ["coins"]),
     run: async (_userId, input) => {
@@ -334,7 +334,7 @@ export const CHAT_TOOLS = [
           const all = (f: (tf: Timeframe) => unknown) => Object.fromEntries(TIMEFRAMES.map((tf) => [tf, f(tf)]));
           out.push({
             ...coinDigest(row),
-            source: s.source === "run" ? `the run at ${s.at}` : `read from the venue at ${s.at}; no Binance flow or largest-accounts read for a coin outside the run`,
+            source: s.source === "run" ? `the run at ${s.at}` : `read from the venue at ${s.at}; no Binance flow or largest-accounts read, which only a run under two hours old has`,
             mark: row.mark,
             volume24h: row.volume24h != null ? Math.round(row.volume24h) : null,
             rsAllTimeframes: all((tf) => r(row.tf[tf]?.rs)),
@@ -973,11 +973,9 @@ export async function candlesFor(coin: string, tf: CandleTf): Promise<ScreenerCa
     }
   }
   if (!(TIMEFRAMES as readonly string[]).includes(tf)) throw new Error(`No ${tf} candles for ${coin}.`);
-  const { scanCoin, storedSeries, measuredSeries } = await import("./screener");
+  const { scanWithSeries } = await import("./screener");
   const { TF_SPEC } = await import("@shared/screener");
-  // The scan stores the series for a market outside the run, and gives the venue's own spelling of the name.
-  const scan = await scanCoin(coin);
-  const series = measuredSeries(await storedSeries(scan.coin), Date.now());
+  const { series } = await scanWithSeries(coin);
   return blockCandles(series[TF_SPEC[tf as Timeframe].base], tf as Timeframe);
 }
 
@@ -1006,7 +1004,7 @@ You have read-only tools over the site's own data. Nothing you do can place, cha
 
 How to work:
 - Get the numbers before you answer. Anything about the market, a coin, positions or performance is answered from the tools, not from memory. Call several tools at once when a question needs more than one.
-- Say when the data is old. The screener runs hourly while the server is awake; every screener answer carries the run's time and age. If a run is more than a couple of hours old, say so before leaning on it.
+- Say when the data is old. The screener runs only when he presses Update on its page, so a run can be days old; every screener answer carries the run's time and age. If a run is more than a couple of hours old, say so before leaning on it. An update reads crypto only unless he asked for all markets, so stocks and the rest may be missing from it: screener_coin still reads any one of them now.
 - Each message from the trader begins with the current time. Use it for "today", "this week" and for how old things are.
 - Short and top-down. First line: the answer or verdict in a few words ("Setup 6/10: stop too tight"). Then at most 4-5 short bullets, a number each where one carries it, most important first. No intro, no recap, no closing summary, no restating the question, no disclaimers, no explaining what is obvious to a trader. Fragments are fine ("4h falling, against it"). A small table only when comparing several coins or trades. Go longer only when he asks for detail.
 - Say what you do not know. If a reading is missing (no taker flow, no open-interest history, too few trades to mean anything), say that rather than reasoning around it. A statistic on a handful of trades is an anecdote; call it one.

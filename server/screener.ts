@@ -21,17 +21,14 @@
  * completed hour — whatever minute of the run it was fetched in; today's
  * daily bar is built from those hours.
  *
- * Schedule. A run at five past every hour, once the hour's bar is complete,
- * kept by an in-process clock, and a catch-up at boot when the hour's run
- * was missed (a free Render service sleeps; it wakes for the first visit
- * and runs then). The AI read comes with the runs after 08:00 and 13:30
- * Europe/Prague — a run of its own at 13:30, which is not on the hour. A
- * cron outside — Render's, or any pinger — can call POST /api/screener/cron
- * with the token to wake the service; it runs whatever is due. Manual refresh keeps a five-minute cooldown; a failed run
- * counts for it too, which is the back-off.
+ * No schedule. A run starts only when the owner presses Update, and reads
+ * crypto unless every market was asked for. What the clock below still does
+ * for the screener is the hourly snapshot: one request, the open-interest
+ * history the next run and the Terminal read. Updates are five minutes
+ * apart at least; a failed run counts for it too, which is the back-off.
  */
 import { hlInfo, HlHttpError } from "./hyperliquid";
-import { screenerAiStore, screenerStore } from "./storage";
+import { screenerStore } from "./storage";
 import { notifyAll } from "./events";
 import { readBinanceFlow, readLiqMap, readSpotFlow, type FlowStatus, type LiqStatus, type SpotStatus } from "./flow";
 import { findAnomalies, type Anomaly, type TopAccounts } from "@shared/flow";
@@ -206,7 +203,7 @@ async function ask(budget: Budget, weight: number, body: Record<string, unknown>
 const MAX_BOOKS = 30;
 
 /**
- * The venue's own perps, and with the setting on, every builder book's too
+ * The venue's own perps, and when every market is asked for, the builder books' too
  * (stocks, indices, commodities). A book that does not answer is left out
  * of this run and the rest go on: the builder books are an addition, and
  * the alts are not held up for them.
@@ -358,6 +355,9 @@ export async function latestScreenerRun(): Promise<ScreenerRun | null> {
 
 /* ------------------------------- the run ------------------------------- */
 
+/** What an update reads: the venue's own perps, or the builder books too (stocks, indices, commodities, FX, pre-IPO). */
+export type ScreenerMarkets = "crypto" | "all";
+
 const status: ScreenerStatus = { running: false, startedAt: null, progress: null, phase: null, lastError: null, nextAllowedAt: null };
 let lastRunAt = 0;
 let current: Promise<ScreenerRun> | null = null;
@@ -407,7 +407,7 @@ export async function saveScreenerSettings(patch: unknown): Promise<ScreenerSett
 export async function pinCoin(asked: string): Promise<{ coin: string; settings: ScreenerSettings }> {
   const snap = await screenerStore.latestSnapshot();
   const listed = snap?.coins.find((c) => c.coin.toLowerCase() === asked.toLowerCase());
-  if (!listed) throw Object.assign(new Error("Not on Hyperliquid's perp list at the last snapshot."), { status: 404 });
+  if (!listed) throw Object.assign(new Error(asked.includes(":") ? "Stocks and the other markets can be pinned right after an All markets update." : "Not on Hyperliquid's perp list at the last snapshot."), { status: 404 });
   if (NOT_AN_ALT.test(listed.coin)) throw Object.assign(new Error("BTC and the dollar-pegged coins are not alts."), { status: 400 });
   const before = await screenerSettings();
   if (!before.pinned.includes(listed.coin) && before.pinned.length >= PIN_LIMIT) throw Object.assign(new Error(`At most ${PIN_LIMIT} pinned coins; unpin one in the settings.`), { status: 400 });
@@ -523,6 +523,11 @@ function measureRow(
   return base;
 }
 
+/** How old a run may be and still answer for a coin asked about now. */
+const RUN_FRESH_MS = 2 * HOUR_MS;
+/** BTC, ETH and the stock index as the scans of this hour read them: a handful, dropped when the hour turns. */
+let yardsticks: { hour: number; read: Map<string, Series> } = { hour: 0, read: new Map() };
+
 /** One coin on every timeframe, as the scan returns it. */
 export interface CoinScan {
   coin: string;
@@ -539,20 +544,22 @@ export interface CoinScan {
 }
 
 /**
- * Any listed coin on every timeframe at once. A coin the latest run read is
- * its row from that run; any other — under the volume line, listed since —
+ * Any listed coin on every timeframe at once. A coin a run of the last two
+ * hours read is its row from that run; any other — an older run's, under the volume line, listed since —
  * has its candles read now and is measured exactly as the run would have,
  * against the same BTC and ETH, with its flags ranked against the run's
  * universe. The alt basket is the run's own and is not rebuilt for one coin,
  * so RS against the basket is left out for a scanned coin.
  */
-export async function scanCoin(asked: string): Promise<CoinScan> {
+export const scanCoin = async (asked: string): Promise<CoinScan> => (await scanWithSeries(asked)).scan;
+
+/** The scan, and the series it was measured on. */
+export async function scanWithSeries(asked: string): Promise<{ scan: CoinScan; series: Series }> {
   const run = await latestScreenerRun();
-  if (!run) throw Object.assign(new Error("No run yet; refresh the screener first."), { status: 409 });
+  if (!run) throw Object.assign(new Error("No run yet; update the screener first."), { status: 409 });
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
   if (NOT_AN_ALT.test(asked)) throw Object.assign(new Error("BTC and the dollar-pegged coins are not alts; the screener measures the rest against BTC."), { status: 400 });
   const settings = await screenerSettings();
-  const to = run.barsTo ?? Date.now();
   const stopsFor = (alt: Series, row: ScreenerRow): CoinScan["stops"] => {
     const out = {} as CoinScan["stops"];
     for (const tf of TIMEFRAMES) {
@@ -562,27 +569,52 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
     return out;
   };
 
-  const fromRun = run.rows.find((r) => same(r.coin, asked) && !r.error);
+  // The run's own row while it speaks for now. An older run's mark and stop are of another day: the coin is read again.
+  const inRun = run.rows.find((r) => same(r.coin, asked) && !r.error);
+  const fromRun = Date.now() - new Date(run.at).getTime() < RUN_FRESH_MS ? inRun : undefined;
   if (fromRun) {
+    const to = run.barsTo;
     const alt = measuredSeries(await storedSeries(fromRun.coin), to);
-    return { coin: fromRun.coin, source: "run", at: run.at, barsTo: to, row: fromRun, stops: stopsFor(alt, fromRun), universe: run.rows.length };
+    return { scan: { coin: fromRun.coin, source: "run", at: run.at, barsTo: to, row: fromRun, stops: stopsFor(alt, fromRun), universe: run.rows.length }, series: alt };
   }
 
   const budget = new Budget(WEIGHT_PER_MIN);
-  const listed = await universeCtxs(budget, settings.builderBooks || asked.includes(":"));
+  const listed = await universeCtxs(budget, asked.includes(":"));
   const c = listed.find((x) => same(x.coin, asked) && !x.delisted);
   if (!c) throw Object.assign(new Error("Not on Hyperliquid's perp list. Tokens often trade under another name — Lighter is LIT."), { status: 404 });
   const now = Date.now();
   const { series } = await fetchSeries(budget, c.coin, now, await storedSeries(c.coin));
   if (series["1h"].length === 0) throw Object.assign(new Error("Hyperliquid sent no candles for it."), { status: 502 });
-  keepSeries(c.coin, series);
-  await screenerStore.saveSeries(c.coin, series["1h"], series["1d"]);
-  // Measured to the run's hour, so it lines up with the BTC the run measured against.
+  // Stored only for a coin outside the run. The run's charts are drawn from its coins' series to its own hour, and
+  // a series read now has let go of the oldest hours those charts begin with.
+  if (!inRun) {
+    keepSeries(c.coin, series);
+    await screenerStore.saveSeries(c.coin, series["1h"], series["1d"]);
+  }
+  // Measured to the last completed hour, whatever the run's age: a run is as old as the last update, and a stop
+  // from its hour against the price now would be days apart.
+  const to = Math.floor(now / HOUR_MS) * HOUR_MS;
+  /** A yardstick to the same hour: as stored when the run is that fresh, else read now and kept for the hour's other scans. */
+  const yardstick = async (coin: string): Promise<Series> => {
+    const stored = await storedSeries(coin);
+    // Only a store that holds the hour now forming: its last bar is always one half done, and in an older store that
+    // is an hour since finished at another price.
+    if ((stored["1h"].at(-1)?.t ?? 0) >= to) return measuredSeries(stored, to);
+    if (yardsticks.hour !== to) yardsticks = { hour: to, read: new Map() };
+    // This hour's, held on to: the clock can turn while the read is out.
+    const kept = yardsticks.read;
+    const hit = kept.get(coin);
+    if (hit) return hit;
+    const { series: read } = await fetchSeries(budget, coin, now, stored);
+    const upTo = measuredSeries(read, to);
+    if (upTo["1h"].length) kept.set(coin, upTo);
+    return upTo;
+  };
   const alt = measuredSeries(series, to);
-  const btc = measuredSeries(await storedSeries("BTC"), to);
-  if (btc["1h"].length === 0) throw Object.assign(new Error("No BTC series stored to measure against; refresh the screener first."), { status: 409 });
-  const ethStored = await storedSeries("ETH");
-  const eth = ethStored["1h"].length ? measuredSeries(ethStored, to) : null;
+  const btc = await yardstick("BTC");
+  if (btc["1h"].length === 0) throw Object.assign(new Error("Hyperliquid sent no BTC candles to measure against."), { status: 502 });
+  const ethRead = await yardstick("ETH").catch(() => null);
+  const eth = ethRead?.["1h"].length ? ethRead : null;
   const dayPartial = Math.max(1 / 24, ((to - Math.floor(to / DAY_MS) * DAY_MS) / DAY_MS) || 1);
   const ago = (ms: number) => new Date(now - ms).toISOString();
   const [h1, h4, d1] = await Promise.all([
@@ -590,15 +622,15 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
     screenerStore.snapshotNear(ago(4 * HOUR_MS), ago(6 * HOUR_MS)),
     screenerStore.snapshotNear(ago(DAY_MS), ago(DAY_MS + 6 * HOUR_MS)),
   ]);
-  // The same yardstick the run used for its kind: the index the run read, from its stored series.
-  const benchName = benchmarkCoin(c.coin, pickIndexBenchmarks(run.rows.filter((r) => !r.error).map((r) => ({ coin: r.coin, volume: r.volume24h }))));
-  const benchStored = benchName === "BTC" ? null : measuredSeries(await storedSeries(benchName), to);
+  // Its kind's yardstick: for a stock the venue's index, found on the list just read, since a crypto run holds none.
+  const benchName = benchmarkCoin(c.coin, pickIndexBenchmarks(listed.filter((x) => !x.delisted).map((x) => ({ coin: x.coin, volume: x.dayNtlVlm }))));
+  const benchStored = benchName === "BTC" ? null : await yardstick(benchName);
   const bench = benchStored && benchStored["1h"].length ? { coin: benchName, series: benchStored } : null;
   const measured = measureRow(c, alt, { btc, bench, eth, basket: { "1h": [], "1d": [] }, dayPartial, snaps: { h1, h4, d1 }, pinned: settings.pinned.includes(c.coin), error: null, volume: await volumeCtx(listed, now) });
   // Ranked against the run's universe: "moving fast" and "weakest" are places in it, not properties of the coin.
   const others = run.rows.filter((r) => r.coin !== c.coin);
   const row = flagRows([...others, measured], settings)[others.length];
-  return { coin: c.coin, source: "scanned", at: new Date(now).toISOString(), barsTo: to, row, stops: stopsFor(alt, row), universe: others.length + 1 };
+  return { scan: { coin: c.coin, source: "scanned", at: new Date(now).toISOString(), barsTo: to, row, stops: stopsFor(alt, row), universe: others.length + 1 }, series: alt };
 }
 
 export async function unpinCoin(coin: string): Promise<ScreenerSettings> {
@@ -612,19 +644,19 @@ export async function unpinCoin(coin: string): Promise<ScreenerSettings> {
  * A run, one at a time. A second call while one is on gets the same
  * promise; a call inside the cooldown is refused unless `force`.
  */
-export function runScreener(opts: { force?: boolean; now?: () => number; ai?: boolean } = {}): Promise<ScreenerRun> {
+export function runScreener(opts: { force?: boolean; now?: () => number; markets?: ScreenerMarkets } = {}): Promise<ScreenerRun> {
   if (current) return current;
   const nowFn = opts.now ?? Date.now;
   if (!opts.force && lastRunAt && nowFn() - lastRunAt < COOLDOWN_MS) {
-    return Promise.reject(Object.assign(new Error("Refreshed less than five minutes ago."), { status: 429, retryAt: new Date(lastRunAt + COOLDOWN_MS).toISOString() }));
+    return Promise.reject(Object.assign(new Error("Updated less than five minutes ago."), { status: 429, retryAt: new Date(lastRunAt + COOLDOWN_MS).toISOString() }));
   }
-  current = run(nowFn, !!opts.ai).finally(() => {
+  current = run(nowFn, opts.markets ?? "crypto").finally(() => {
     current = null;
   });
   return current;
 }
 
-async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
+async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<ScreenerRun> {
   const t0 = nowFn();
   const now = t0;
   // The instant every coin is measured at: the last completed hour.
@@ -638,7 +670,7 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
   try {
     const settings = await screenerSettings();
     const budget = new Budget(WEIGHT_PER_MIN);
-    const ctxs = await universeCtxs(budget, settings.builderBooks);
+    const ctxs = await universeCtxs(budget, markets === "all");
     if (ctxs.length === 0) throw new Error("metaAndAssetCtxs answered with no universe");
     // Over the volume line, or pinned by hand from the search whatever its volume.
     const pinned = new Set(settings.pinned);
@@ -761,30 +793,13 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
       at,
       ctxs.map((c) => ({ coin: c.coin, funding: c.funding, openInterest: c.openInterest, volume: c.dayNtlVlm, mark: c.markPx, oracle: c.oraclePx })),
     );
-    snapshotAt = t0;
+    snapshotAt = Math.max(snapshotAt ?? 0, t0);
     // What this run flagged, written down for the track record: a failure here costs the record a run, never the run.
     await logFlags(at, t0, flagged).catch((err) => console.error(`[screener] flag log: ${String(err?.message ?? err).slice(0, 160)}`));
-    await screenerStore.prune(new Date(t0 - KEEP_DAYS * DAY_MS).toISOString(), new Date(t0 - RUNS_KEEP_DAYS * DAY_MS).toISOString()).catch(() => {});
-    await Promise.resolve()
-      .then(() => screenerStore.pruneLiqHistory(new Date(t0 - LIQ_KEEP_DAYS * DAY_MS).toISOString()))
-      .catch(() => {});
-    if (t0 - thinnedAt > THIN_EVERY_MS) {
-      thinnedAt = t0;
-      await screenerStore
-        .thinSnapshots(new Date(t0 - HOURLY_SNAPSHOT_DAYS * DAY_MS).toISOString(), THIN_STEP_MS)
-        .then((n) => n && console.log(`[screener] thinned ${n} snapshots older than a week to one per 4h`))
-        .catch((err) => console.error(`[screener] thin: ${String(err?.message ?? err).slice(0, 160)}`));
-    }
+    await housekeep(t0);
     console.log(`[screener] ${flagged.length} coins in ${(tookMs / 1000).toFixed(1)}s, ${fullReads} full reads, ${errors} could not be read, ${ctxs.length} perps listed`);
     latest = { id, at, barsTo, tookMs, errors, universe: flagged.length, fullReads, breadth, btc: btcMove, flowStatus: flowPass.status, liqStatus: liqPass.status, spotStatus: spotPass.status, anomalies, settings, rows: flagged };
     notifyAll("screener");
-    // The AI read, after the scheduled runs only; it is slow and costs, so it never holds the run up.
-    if (ai) {
-      // Counted as tried here, where the read actually starts: counted before the run, a run that failed cancelled the slot's read.
-      aiTriedAt = Date.now();
-      const done = latest;
-      void import("./screener-ai").then((m) => m.analyzeRun(done)).catch((err) => console.error(`[screener-ai] ${String(err?.message ?? err)}`));
-    }
     return latest;
   } catch (err: any) {
     status.lastError = String(err?.message ?? err).slice(0, 300);
@@ -915,26 +930,48 @@ export async function flagTrackRecord(nowFn: () => number = Date.now): Promise<F
 
 /* ------------------------------- the hourly snapshot ------------------------------- */
 
+/**
+ * What is past keeping, gone: old snapshots, flags, runs and liquidation maps, and the snapshots past a week
+ * thinned. After each run and each hourly snapshot, since weeks can pass between runs. A failure costs nothing.
+ */
+async function housekeep(t0: number): Promise<void> {
+  await screenerStore.prune(new Date(t0 - KEEP_DAYS * DAY_MS).toISOString(), new Date(t0 - RUNS_KEEP_DAYS * DAY_MS).toISOString()).catch(() => {});
+  await screenerStore.pruneLiqHistory(new Date(t0 - LIQ_KEEP_DAYS * DAY_MS).toISOString()).catch(() => {});
+  if (t0 - thinnedAt <= THIN_EVERY_MS) return;
+  thinnedAt = t0;
+  await screenerStore
+    .thinSnapshots(new Date(t0 - HOURLY_SNAPSHOT_DAYS * DAY_MS).toISOString(), THIN_STEP_MS)
+    .then((n) => n && console.log(`[screener] thinned ${n} snapshots older than a week to one per 4h`))
+    .catch((err) => console.error(`[screener] thin: ${String(err?.message ?? err).slice(0, 160)}`));
+}
+
 /** When the last snapshot was written, in memory; null until first asked. A run sets it too. */
 let snapshotAt: number | null = null;
-/** A little over the hour: a snapshot written between two hourly runs made the second measure OI against one nine minutes old. */
+/** A little over the hour, so a slow tick does not put two in one. */
 const SNAPSHOT_GAP_MS = 65 * 60_000;
 
 /**
  * Open interest, funding, mark and oracle for every perp, once an hour:
  * one request (20 of the venue's 1200 weight a minute). Hyperliquid keeps
  * no OI history, so these rows are the history the positioning read is
- * made from. Skipped when a snapshot under 50 minutes old exists, so a run
- * and the hourly tick do not both write one.
+ * made from. The venue's own perps only: the builder books' markets have
+ * open interest from the updates that read them.
  */
-export async function takeSnapshot(nowFn: () => number = Date.now): Promise<{ at: string; perps: number } | null> {
+export function takeSnapshot(nowFn: () => number = Date.now): Promise<{ at: string; perps: number } | null> {
+  // One at a time: the read can wait minutes for its turn at the venue, and the clock asks again every minute.
+  snapshotOn ??= snapshot(nowFn).finally(() => (snapshotOn = null));
+  return snapshotOn;
+}
+let snapshotOn: Promise<{ at: string; perps: number } | null> | null = null;
+
+async function snapshot(nowFn: () => number): Promise<{ at: string; perps: number } | null> {
   const now = nowFn();
   // Remembered between ticks: asked of the database every minute it was a read a minute for an answer that changes hourly.
   if (snapshotAt == null) {
     const last = await screenerStore.latestSnapshotAt();
     snapshotAt = last ? new Date(last).getTime() : 0;
   }
-  // Each run writes its own snapshot, so on the hourly schedule this has nothing to do; it fills in when runs are failing.
+  // A run writes its own snapshot, so this skips the hour after one.
   if (snapshotAt && now - snapshotAt < SNAPSHOT_GAP_MS) return null;
   const ctxs = parseMetaAndAssetCtxs(await hlInfo({ type: "metaAndAssetCtxs" }, 20_000, { lane: "background" }));
   if (ctxs.length === 0) return null;
@@ -944,68 +981,11 @@ export async function takeSnapshot(nowFn: () => number = Date.now): Promise<{ at
     ctxs.map((c) => ({ coin: c.coin, funding: c.funding, openInterest: c.openInterest, volume: c.dayNtlVlm, mark: c.markPx, oracle: c.oraclePx })),
   );
   snapshotAt = now;
+  await housekeep(now);
   return { at, perps: ctxs.length };
 }
 
 /* ------------------------------- the clock ------------------------------- */
-
-/** The run times, Europe/Prague, as "HH:MM". */
-/** The AI read's slots, Europe/Prague. The screener itself runs every hour. */
-export const AI_SCHEDULE = ["08:00", "13:30"];
-/** The hourly run, this long after the hour: the hour's bar is complete by then. */
-export const RUN_OFFSET_MS = 5 * 60_000;
-const TZ = "Europe/Prague";
-
-/** The Prague wall clock for an instant: the day as YYYY-MM-DD and the minutes since its midnight. */
-export function pragueClock(ms: number): { day: string; minutes: number } {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(ms));
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
-  return { day: `${get("year")}-${get("month")}-${get("day")}`, minutes: (Number(get("hour")) % 24) * 60 + Number(get("minute")) };
-}
-
-/** The calendar day before a YYYY-MM-DD, by the calendar rather than by 24 hours, so a clock change does not skip a day. */
-const dayBefore = (day: string): string => {
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d) - DAY_MS).toISOString().slice(0, 10);
-};
-
-const slotMinutes = AI_SCHEDULE.map((s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5)));
-
-/** The start of the hourly slot `now` is in: five past the hour (Prague's offset is whole hours, so UTC's hour is its hour). */
-const hourSlot = (now: number) => Math.floor((now - RUN_OFFSET_MS) / HOUR_MS) * HOUR_MS + RUN_OFFSET_MS;
-
-/** Whether the hourly run is due: none since this hour's slot. Pure, so the clock can be tested. */
-export function runDue(now: number, lastRunIso: string | null): boolean {
-  if (!lastRunIso) return true;
-  const last = new Date(lastRunIso).getTime();
-  return !Number.isFinite(last) || last < hourSlot(now);
-}
-
-/** When the next hourly run starts. */
-export const nextRunAt = (now: number): number => hourSlot(now) + HOUR_MS;
-
-/**
- * Whether the AI read is due: one of its slots has passed today, or
- * yesterday after the last read, with no read since. Pure, so the clock
- * can be tested.
- */
-export function aiReadDue(now: number, lastRunIso: string | null): boolean {
-  const { day, minutes } = pragueClock(now);
-  const last = lastRunIso ? pragueClock(new Date(lastRunIso).getTime()) : null;
-  const passedToday = slotMinutes.filter((m) => m <= minutes);
-  if (passedToday.length) {
-    const latestSlot = Math.max(...passedToday);
-    if (!last || last.day < day || (last.day === day && last.minutes < latestSlot)) return true;
-    return false;
-  }
-  // Before the first slot of the day: the last slot of yesterday is the one to have run.
-  const lastSlot = Math.max(...slotMinutes);
-  const yesterday = dayBefore(day);
-  if (!last) return true;
-  if (last.day < yesterday) return true;
-  if (last.day === yesterday && last.minutes < lastSlot) return true;
-  return false;
-}
 
 /**
  * The owner's portfolio read once an hour, so its chart fills in with the
@@ -1030,54 +1010,7 @@ async function ownerPortfolioTick(now = Date.now()): Promise<void> {
   await readPortfolio(owner.id, { fresh: true });
 }
 
-/**
- * Whether this moment's run should bring the AI read: the key is set and a
- * slot has passed with no read, or attempt, since. The attempt counts so a
- * read that is refused or fails is not retried by every tick.
- */
-let aiTriedAt = 0;
-/*
- * The last read's time as last seen in the database. A read only ever gets
- * newer, so if the one remembered is recent enough that nothing is due, the
- * real one is too, and the database is not asked: the minute's tick used to
- * fetch the whole read to learn that. Only when the remembered one says
- * "due" is the database asked, since a read may have been written since.
- */
-let aiSeenAt = 0;
-export async function aiDueNow(now = Date.now()): Promise<boolean> {
-  if (!process.env.ANTHROPIC_API_KEY) return false;
-  const due = (at: number) => aiReadDue(now, at ? new Date(at).toISOString() : null);
-  if (!due(Math.max(aiSeenAt, aiTriedAt))) return false;
-  const last = await screenerAiStore.latest();
-  aiSeenAt = Math.max(aiSeenAt, last ? new Date(last.at).getTime() : 0);
-  return due(Math.max(aiSeenAt, aiTriedAt));
-}
-
-/** Whatever is due now — the hourly run, the AI read's run — started; false when nothing is. */
-export async function scheduledRun(now = Date.now()): Promise<boolean> {
-  if (status.running) return false;
-  // A run that failed is not tried again at once, whoever asks: the clock every minute, or a pinger as often as it likes.
-  if (lastRunAt && now - lastRunAt < COOLDOWN_MS) return false;
-  const last = await latestScreenerRun();
-  const hourly = runDue(now, last?.at ?? null);
-  const ai = await aiDueNow(now);
-  /*
-   * The read rides the hourly run when one is minutes away: 08:00's goes
-   * with the 08:05 run. Forced at 08:00 it made two full runs back to back
-   * every morning, and the read described the one the page had already
-   * replaced. 13:30, half an hour from the next, gets a run of its own.
-   */
-  const aiOwnRun = ai && !aiRidesHourly(now);
-  if (!hourly && !aiOwnRun) return false;
-  await runScreener({ force: true, ai });
-  return true;
-}
-
-const AI_RIDES_WITHIN_MS = 10 * 60_000;
-/** Whether a read due now waits for the hourly run about to start, rather than forcing a run of its own. */
-export const aiRidesHourly = (now: number): boolean => nextRunAt(now) - now <= AI_RIDES_WITHIN_MS;
-
-/** The clock: a minute's tick, a run when one is due. `SCREENER_CLOCK_MS=0` is off (tests). */
+/** The clock: a minute's tick for what is read on its own. It never starts a screener run. `SCREENER_CLOCK_MS=0` is off (tests). */
 export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_MS ?? "60000")): void {
   if (!(everyMs > 0)) return;
   const tick = async () => {
@@ -1094,23 +1027,14 @@ export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_M
     // The same calls as Propr orders, in test mode: written down, never sent.
     void import("./propr").then((m) => m.proprTick()).catch((err) => console.error(`[propr] ${String(err?.message ?? err)}`));
     // The coaches' posts: the Discord bot and YouTube feeds polled, and anything waiting read into calls.
-    // Not waited for: a batch of model reads must not hold up the screener's run. It keeps its own guard against running twice.
+    // Not waited for: a batch of model reads must not hold up the snapshot. It keeps its own guard against running twice.
     void import("./call-sheet-intake").then((m) => m.intakeTick()).catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
-    try {
-      if (status.running) return;
-      await scheduledRun();
-    } catch (err: any) {
-      console.error(`[screener] clock: ${String(err?.message ?? err)}`);
-    }
-    // The snapshot after the run, not before it: a run writes its own, and one written a second earlier was the
-    // "previous" its OI change was then measured against. This one only fills in when no run has for over an hour.
-    if (!status.running) await takeSnapshot().catch((err) => console.error(`[screener] snapshot: ${String(err?.message ?? err)}`));
+    // While a run is on too: a long one would leave hours without a reading.
+    await takeSnapshot().catch((err) => console.error(`[screener] snapshot: ${String(err?.message ?? err)}`));
   };
   /*
-   * The catch-up: a service that slept through a slot runs once it is up.
-   * Two minutes up, not fifteen seconds: the run is a hundred coins' worth
-   * of requests on a small machine, and it was starting in the middle of the
-   * first page load of whoever had just woken the service.
+   * The first tick two minutes up, not at once: it was landing in the middle
+   * of the first page load of whoever had just woken the service.
    */
   setTimeout(() => void tick(), Number(process.env.SCREENER_CATCHUP_MS ?? "120000")).unref?.();
   setInterval(() => void tick(), everyMs).unref?.();

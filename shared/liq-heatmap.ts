@@ -12,8 +12,8 @@
  *   liquidations would cluster if the guess holds, not where they are.
  * - Hyperliquid's real positions (`liqFineOf`, `hlLiqHeat`): positions there
  *   are public, each with its own liquidation price. Edgeline reads the
- *   largest accounts once an hour and keeps the result, so this one is real
- *   but covers only those accounts, an hour at a time.
+ *   largest accounts with each screener update and keeps the result, so this
+ *   one is real but covers only those accounts, at those moments.
  */
 import type { FlowBar, OiPoint } from "./terminal-flow";
 import { oiOnBars } from "./terminal-flow";
@@ -150,8 +150,8 @@ export function liqFineOf(mark: number, positions: { szi: number; liquidationPx:
     .map(([b, usd]) => [sig(mark * (1 + b * FINE_STEP)), Math.round(usd)]);
 }
 
-/** Hyperliquid's hourly reads as a heatmap: each read stands until the next (the last to the right edge). */
-export function hlLiqHeat(reads: { at: number; cells: FineLiq }[], step: number, from = -Infinity): Heat {
+/** Hyperliquid's reads as a heatmap: each read stands until the next (the last to the right edge while it is recent). */
+export function hlLiqHeat(reads: { at: number; cells: FineLiq }[], step: number, from = -Infinity, now = Date.now()): Heat {
   const out: Heat = { step, cols: [], ref: 0 };
   if (!(step > 0)) return out;
   const rs = reads.filter((r) => Number.isFinite(r.at)).sort((a, b) => a.at - b.at);
@@ -159,7 +159,7 @@ export function hlLiqHeat(reads: { at: number; cells: FineLiq }[], step: number,
     const to = i === rs.length - 1 ? null : rs[i + 1].at;
     if (to != null && to < from) continue;
     // A gap of more than three hours is not one read standing: it stops after an hour.
-    const end = to != null && to - rs[i].at > 3 * 3_600_000 ? rs[i].at + 3_600_000 : to;
+    const end = (to ?? now) - rs[i].at > 3 * 3_600_000 ? rs[i].at + 3_600_000 : to;
     out.cols.push({ t: rs[i].at, to: end, cells: binned(rs[i].cells.map(([price, usd]) => ({ price, usd: Math.abs(usd) })), step) });
   }
   out.ref = refOf(out.cols);
