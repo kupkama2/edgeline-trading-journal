@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
 import { callConfidence, confidenceSays } from "@shared/pilot";
+import { reclaimSays, triggerOf } from "@shared/propr";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
@@ -374,6 +375,7 @@ function ReviewForm({ t }: { t: CoachTrade }) {
   const changed = entry.trim() !== (own.entry != null ? String(own.entry) : "") || comment.trim() !== (own.comment ?? "");
   const coach = typeof t.coachEntry === "number" ? t.coachEntry : t.entry;
   const conf = callConfidence(t);
+  const rule = triggerOf(t);
   return (
     <Card className="space-y-3 p-4" data-testid="card-trade-review">
       <div className="flex flex-wrap items-center gap-3">
@@ -382,6 +384,7 @@ function ReviewForm({ t }: { t: CoachTrade }) {
         <span className="text-xs text-muted-foreground" data-testid="text-review-parts">
           {confidenceSays(conf)}
           {t.status === "planned" && typeof t.trigger === "string" && t.trigger ? ` · Waits for: ${t.trigger}` : ""}
+          {t.status === "planned" && rule ? ` · Checked as: ${rule.close ? reclaimSays(rule.close, String(rule.price), rule.dir) : `${rule.dir} ${rule.price}`}` : ""}
         </span>
       </div>
       <textarea className={`${input} min-h-[4rem] w-full font-sans`} placeholder="Comment" value={comment} onChange={(e) => setComment(e.target.value)} data-testid="input-review-comment" />

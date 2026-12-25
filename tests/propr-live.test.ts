@@ -163,11 +163,14 @@ class FakePropr {
 }
 
 const mids: Record<string, string> = {};
+/** Candles by coin, as Hyperliquid sends them. */
+const bars: Record<string, { t: number; c: number }[]> = {};
 /** Hyperliquid, its own book and the one with stocks, metals and indices. */
 const venue = (body: any) => {
   const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": "7000" } : { ...mids };
   if (body.type === "allMids") return coins;
   if (body.type === "perpDexs") return [null, { name: "xyz" }];
+  if (body.type === "candleSnapshot") return (bars[body.req.coin] ?? []).map((b) => ({ t: b.t, T: b.t + 14_399_999, s: body.req.coin, i: body.req.interval, o: String(b.c), h: String(b.c), l: String(b.c), c: String(b.c), v: "1", n: 1 }));
   return { universe: Object.keys(coins).map((name) => ({ name, szDecimals: 3, maxLeverage: 10 })) };
 };
 
@@ -497,6 +500,22 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     mids.ABC = "101";
     await tick();
     expect((await doc()).trades[0]).toMatchObject({ id: "tr", state: "resting" });
+  });
+  it("takes a reclaim as a finished candle closing beyond the price, not a wick", async () => {
+    await begin();
+    const H4 = 14_400_000;
+    const open = Math.floor(now() / H4) * H4;
+    await put(fresh({ id: "rc", entry: 100, stop: 95, trigger: "must reclaim the H4 trend", tf: "H4", triggerPrice: 104, triggerDir: "above" } as never));
+    // Price is through it, the last finished candle is not, and the one still forming does not count.
+    mids.ABC = "105";
+    bars.ABC = [{ t: open - H4, c: 103 }, { t: open, c: 105 }];
+    await tick();
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "rc", cond: "4h close above 104" });
+    expect((await doc()).triggered ?? {}).not.toHaveProperty("rc");
+    bars.ABC = [{ t: open - H4, c: 104.5 }, { t: open, c: 105 }];
+    await m.proprLiveTick(now() + 70_000);
+    expect((await doc()).triggered).toHaveProperty("rc");
+    expect((await doc()).trades[0]).toMatchObject({ id: "rc", state: "resting" });
   });
   it("takes back an order that went out before its condition was met", async () => {
     await begin();
