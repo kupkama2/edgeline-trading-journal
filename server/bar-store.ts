@@ -32,7 +32,7 @@ export type BarRead = (from: number, to: number, allowLateStart: boolean, maxBar
 const FRESH_MS: Record<string, number> = { "1m": 15_000, "5m": 30_000, "15m": 60_000, "1h": 2 * 60_000, "4h": 5 * 60_000, "1d": 10 * 60_000 };
 export const PER_SERIES = 3_000;
 /** How many bars further back than asked a read reaches: an open trade's window starts a bar earlier every few minutes, and each of those used to be a read of its own. */
-export const REACH_BARS = 30;
+const REACH_BARS = 30;
 export const SERIES_MAX = 120;
 export const BARS_MAX = 200_000;
 
@@ -110,12 +110,11 @@ function reachBack(from: number, now: number, bar: number): number {
 }
 
 /** One step of bringing a series up to `from` .. now. False when the venue's answer is not one to keep. */
-async function sync(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean): Promise<boolean> {
+async function sync(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean, chart: boolean): Promise<boolean> {
   const bar = BAR_MS[s.interval] ?? 60_000;
   if (s.bars.length === 0 && s.syncedAt === 0) {
-    const start = reachBack(from, now, bar);
-    // The bars before `from` are extra: a coin not listed yet back then must not fail the read of the window asked for.
-    const r = await read(start, now, allowLateStart || start < from, PER_SERIES);
+    const start = chart ? reachBack(from, now, bar) : from;
+    const r = await read(start, now, allowLateStart, PER_SERIES);
     if (r.source !== "api" || r.coveredTo < now - bar) return false;
     s.from = start;
     setBars(s, r.candles.slice());
@@ -124,7 +123,7 @@ async function sync(key: string, s: Series, from: number, now: number, read: Bar
   }
   if (from < s.from) {
     // Only the bars before the first one held.
-    const start = reachBack(from, now, bar);
+    const start = chart ? reachBack(from, now, bar) : from;
     const r = await read(start, s.from - 1, true, PER_SERIES);
     if (r.source !== "api") return false;
     setBars(s, mergeBars(r.candles, s.bars));
@@ -175,6 +174,8 @@ export async function liveBars(
 ): Promise<CandleRead | null> {
   const now = opts.now ?? Date.now();
   const bar = BAR_MS[interval] ?? 60_000;
+  // Only a chart's reads reach back. The settler, which takes neither, reads exactly the window it judges.
+  const chart = !!(opts.allowLateStart || opts.staleOk);
   if (!(to > now - bar) || (now - from) / bar > PER_SERIES) return null;
   let s = store.get(key);
   if (!s) {
@@ -188,7 +189,7 @@ export async function liveBars(
   if (fresh) return cut(s, from, to, maxBars);
   if (covered && opts.staleOk && now - s.syncedAt < 10 * 60_000) {
     // Drawn now from what is held; the series catches up behind it for the next ask.
-    if (!s.busy) void run(key, s, from, now, read, opts.allowLateStart ?? false).catch(() => {});
+    if (!s.busy) void run(key, s, from, now, read, opts.allowLateStart ?? false, chart).catch(() => {});
     return cut(s, from, to, maxBars);
   }
   for (let round = 0; round < 3; round++) {
@@ -196,15 +197,15 @@ export async function liveBars(
     if (store.get(key) !== s) return null;
     if (s.syncedAt > 0 && s.from <= from && now - s.syncedAt < (FRESH_MS[interval] ?? 60_000)) return cut(s, from, to, maxBars);
     if (s.busy) continue;
-    const ok = await run(key, s, from, now, read, opts.allowLateStart ?? false);
+    const ok = await run(key, s, from, now, read, opts.allowLateStart ?? false, chart);
     if (!ok) return null;
     return cut(s, from, to, maxBars);
   }
   return null;
 }
 
-function run(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean): Promise<boolean> {
-  const p = sync(key, s, from, now, read, allowLateStart)
+function run(key: string, s: Series, from: number, now: number, read: BarRead, allowLateStart: boolean, chart: boolean): Promise<boolean> {
+  const p = sync(key, s, from, now, read, allowLateStart, chart)
     .then((ok) => {
       if (!ok) drop(key);
       else evict(key);
