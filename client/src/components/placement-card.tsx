@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { apiRequest } from "@/lib/queryClient";
-import { invalidateTrades } from "@/lib/data";
+import { applyReplays, invalidateTrades } from "@/lib/data";
+import { readReplays } from "@shared/trade-patch";
 import { closedTrades, computeMetrics, fmtR } from "@shared/metrics";
 import { BREAKEVEN_AT, STOP_WIDTHS, parseReplay, placement, type Bucket } from "@shared/placement";
 import type { TradeWithTags } from "@shared/schema";
@@ -53,6 +54,10 @@ const Fact = ({ n, what }: { n: string | number; what: string }) => (
   </span>
 );
 
+/** Replays held before they are put on the list: this many, or this long, whichever comes first. */
+const HOLD_REPLAYS = 40;
+const HOLD_MS = 20_000;
+
 /**
  * Where the stops, targets and entries have been paying or costing: every closed trade played again on the candles
  * by the server (shared/placement.ts) and read here for whatever chapter and style the page is on. Trades not yet
@@ -72,20 +77,60 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
   const p = useMemo(() => placement(rows), [rows]);
   // Still to replay: neither done nor marked as having no bars anywhere.
   const pending = closed.filter((t) => !t.replay).length;
+  /*
+   * What the server replayed goes onto the list the page holds, a batch at a time.
+   *
+   * Each answer used to end in the whole journal being read again, for one field on five trades, and every card on
+   * the page worked out again from the new list: on a journal with thousands still to replay that was the journal
+   * downloaded every few seconds for as long as the page stayed open. The answer now carries what was written, so
+   * nothing is read again; and it is put on the list every few answers, not each one, so the page is worked out
+   * again a few times a minute at most. The count below moves with every answer all the same.
+   */
+  const held = useRef<{ id: number; replay: string }[]>([]);
+  const heldSince = useRef(0);
+  // One more than the answers held: asks for the next few without the list having changed.
+  const [round, setRound] = useState(0);
   const busy = useRef(false);
+  const flush = () => {
+    const got = held.current;
+    held.current = [];
+    if (got.length) applyReplays(got);
+  };
   useEffect(() => {
     if (!pending || busy.current) return;
     busy.current = true;
+    let more = false;
     apiRequest("POST", "/api/placement/replay", {})
       .then((r) => r.json())
-      .then((r: { done?: number }) => {
-        if (r.done) invalidateTrades();
+      .then((r: { done?: number; pending?: number }) => {
+        if (!r.done) return;
+        const replays = readReplays(r);
+        // A server that does not say what it wrote: the list is read again, as before.
+        if (!replays) return void invalidateTrades();
+        if (!held.current.length) heldSince.current = Date.now();
+        held.current.push(...replays);
+        more = (r.pending ?? 0) > 0 && held.current.length < HOLD_REPLAYS && Date.now() - heldSince.current < HOLD_MS;
       })
       .catch(() => {})
       .finally(() => {
         busy.current = false;
+        // The list changing asks for the next few on its own; while answers are held, the round does.
+        // Answered after the page was left: nothing will ask again, so what is held goes on now.
+        if (more && shown.current) setRound((n) => n + 1);
+        else flush();
       });
-  }, [pending]);
+  }, [pending, round]);
+  // Leaving the page with answers held: they go onto the list, or it would say "to go" for trades already done.
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+      flush();
+    };
+  }, []);
+  const heldIds = new Set(held.current.map((r) => r.id));
+  const waiting = heldIds.size ? closed.filter((t) => !t.replay && !heldIds.has(t.id)).length : pending;
 
   if (!p && !pending) return null;
   return (
@@ -94,7 +139,7 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
         <h2 className="text-sm font-semibold">Placement</h2>
         <span className="text-xs text-muted-foreground" title="Each closed trade played again on the candles: the plan left alone, tighter and wider stops, and where the entry sat against the day before.">
           {p ? `${p.n} replayed${p.fine < p.n ? ` · ${p.fine} on 5m` : ""}` : ""}
-          {pending ? `${p ? " · " : ""}${pending} to go` : ""}
+          {waiting ? `${p ? " · " : ""}${waiting} to go` : ""}
         </span>
         {p && (
           <span className="ml-auto text-xs">

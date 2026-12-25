@@ -31,6 +31,31 @@ export function patchTradeList<T extends Listed>(list: T[], id: number, row: T |
   return [...rest.slice(0, i), row, ...rest.slice(i)];
 }
 
+/**
+ * The list with the server's replays written onto the trades they are of (server/placement.ts): the one field the
+ * replay changes, so the page need not read a trade again, let alone the journal. The rows keep their places. A trade
+ * the list does not hold is left out, and a list nothing was written to is returned as it came.
+ */
+export function withReplays<T extends { id: number; replay?: string | null }>(list: T[], replays: { id: number; replay: string }[]): T[] {
+  const by = new Map(replays.map((r) => [r.id, r.replay]));
+  let changed = false;
+  const next = list.map((t) => {
+    const replay = by.get(t.id);
+    if (replay === undefined || t.replay === replay) return t;
+    changed = true;
+    return { ...t, replay };
+  });
+  return changed ? next : list;
+}
+
+/** What a sweep's answer carried as replays, or null when it carried none that can be used (an older server, a broken answer). */
+export function readReplays(answer: unknown): { id: number; replay: string }[] | null {
+  const xs = (answer as { replays?: unknown } | null)?.replays;
+  if (!Array.isArray(xs)) return null;
+  const ok = xs.every((x) => x && typeof x.id === "number" && Number.isInteger(x.id) && x.id > 0 && typeof x.replay === "string" && x.replay.length > 0);
+  return ok ? (xs as { id: number; replay: string }[]) : null;
+}
+
 /** What a "trades" word carried: the trades to read again and the ones gone, or null when it named none and the list is to be read whole. */
 export function readTradesWord(data: string | null | undefined): { ids: number[]; gone: number[] } | null {
   try {

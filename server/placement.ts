@@ -37,17 +37,25 @@ const wanted = (t: TradeWithTags, now: number): boolean => {
   return true;
 };
 
-let running: Promise<{ done: number; pending: number }> | null = null;
+/** What a sweep did: how many trades it replayed, how many still wait, and what it wrote on each, for a page to put into the list it holds. */
+export interface SweepResult {
+  done: number;
+  pending: number;
+  replays: { id: number; replay: string }[];
+}
+
+let running: Promise<SweepResult> | null = null;
 /** Replay up to `max` of the account's trades that have not been. One run at a time: a second ask shares the first. */
-export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<{ done: number; pending: number }> {
+export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<SweepResult> {
   if (running) return running;
   running = (async () => {
     const store = storageFor(userId);
     const due = (await store.listTrades()).filter((t) => wanted(t, now)).sort((a, b) => b.entryTime.localeCompare(a.entryTime));
-    if (!due.length) return { done: 0, pending: 0 };
+    if (!due.length) return { done: 0, pending: 0, replays: [] };
     const cat = await ensureCatalogue().catch(() => []);
     const hlNames = due.some((t) => venueOfAccount(t.account) === "hyperliquid") ? await hyperliquidAssets().catch(() => []) : [];
     let done = 0;
+    const replays: SweepResult["replays"] = [];
     for (const t of due.slice(0, max)) {
       const t0 = Date.parse(t.entryTime);
       const exit = t.exitTime ? Date.parse(t.exitTime) : t0;
@@ -75,10 +83,12 @@ export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<
           /* the next venue or bar size */
         }
       }
-      await store.setReplay(t.id, JSON.stringify(facts ?? { v: REPLAY_VERSION, none: new Date(now).toISOString() }));
+      const replay = JSON.stringify(facts ?? { v: REPLAY_VERSION, none: new Date(now).toISOString() });
+      await store.setReplay(t.id, replay);
+      replays.push({ id: t.id, replay });
       done++;
     }
-    return { done, pending: Math.max(0, due.length - done) };
+    return { done, pending: Math.max(0, due.length - done), replays };
   })().finally(() => {
     running = null;
   });

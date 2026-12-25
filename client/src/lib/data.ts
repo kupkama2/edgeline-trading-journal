@@ -1,6 +1,7 @@
 import { inTradeOrder } from "./in-order";
 import { useMemo } from "react";
 import type { PositionRow } from "@shared/positions-read";
+import { withReplays } from "@shared/trade-patch";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { chapterTrades } from "@shared/chapters";
 import { useChapters } from "./chapters";
@@ -300,6 +301,18 @@ export function useSaveDailyNote() {
 
 export const invalidateTrades = () =>
   queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
+
+/**
+ * The server's replays put onto the list the page already holds (shared/trade-patch.ts), in place of reading the
+ * journal again for one field on a few trades. Anything in doubt reads the whole list, as every replay used to: no
+ * list yet, or one being read right now, which may have left the server before the replays were written.
+ */
+export function applyReplays(replays: { id: number; replay: string }[]): void {
+  if (!replays.length) return;
+  const key = ["/api/trades"];
+  if (!queryClient.getQueryData<TradeWithTags[]>(key) || queryClient.isFetching({ queryKey: key, exact: true }) > 0) return void invalidateTrades();
+  queryClient.setQueryData<TradeWithTags[]>(key, (old) => (old ? withReplays(old, replays) : old));
+}
 
 /*
  * A save that left a closed trade with a new or changed note starts a read of
