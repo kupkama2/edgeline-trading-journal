@@ -63,8 +63,9 @@ const idOf = (account: string, ms: number, id: string, part: string) => ulidOf(m
 
 /** Send what is waiting to go, saved beforehand. A refusal is kept for the next pass to check against the list. */
 async function deliver(account: string, s: LiveSend): Promise<void> {
-  // Sent again by a pass that was woken, it is the same try: the count of tries stays the loop's own.
-  if (counts || !s.sent) s.sent++;
+  // Already sent, it is the loop's to send again: a woken pass waits for it like any other, so a burst sends nothing twice.
+  if (!counts && s.sent) return;
+  s.sent++;
   try {
     await propr.send(account, s.orders, s.orderGroupId);
   } catch (err) {
@@ -112,6 +113,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       }
       continue;
     }
+    // A refusal is the loop's to act on: refusals in a row close a position, and woken passes must not bring that sooner by the clock.
+    if (!arrived && !counts) continue;
     t.sends = t.sends.filter((x) => x !== s);
     if (arrived) {
       t.bad = 0;
@@ -133,7 +136,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       return;
     }
   }
-  if (t.state === "resting" && !entry && t.sends.length && t.sends[0].sent && (off || now - t.at > 5 * 60_000)) {
+  // The loop's passes only: woken a moment after the order went out, Propr's list may not have it yet.
+  if (counts && t.state === "resting" && !entry && t.sends.length && t.sends[0].sent && (off || now - t.at > 5 * 60_000)) {
     // Never arrived and no longer wanted. It is not in the list, so there is nothing to cancel.
     t.sends = [];
     Object.assign(t, { state: "done", how: off ?? "never reached Propr", closedAt: now, pnl: 0 });
@@ -565,29 +569,38 @@ async function pass(now: number): Promise<void> {
 
 let busy = false;
 /**
- * Whether this pass counts toward "so many passes in a row" (a position missing, the account missing, an order sent
- * and not listed). Those are the loop's own passes, twenty seconds apart. A pass that was woken in between looks and
- * acts like any other and counts nothing, so what waits for several passes still waits as long by the clock.
+ * Whether this pass counts toward "so many in a row" (a position missing, the account missing, an order sent and not
+ * listed, an order refused). Those are the loop's own passes, twenty seconds apart. A pass that was woken in between
+ * looks and acts like any other and counts nothing, so what waits for several passes still waits as long by the clock.
  */
 let counts = true;
-/** A pass was asked for while one was running: one more goes right after it. */
-let wanted = false;
-export async function proprLiveTick(now = Date.now(), woken = false): Promise<void> {
-  if (busy) return;
+/** A pass was asked for while one was running: one more follows it. Who asked. */
+let wanted: "write" | "press" | null = null;
+/** When the last pass ended (ms), whoever asked for it. */
+let endedAt = 0;
+/** False when another server held the lock, so no pass was made: one of two, for the minute a deploy has both running. */
+export async function proprLiveTick(now = Date.now(), woken = false): Promise<boolean> {
+  if (busy) return true;
   busy = true;
   try {
     counts = !woken;
-    if (await enabled()) await alone(() => pass(now));
+    return !(await enabled()) || (await alone(async () => (await pass(now), true))) === true;
   } finally {
     counts = true;
     busy = false;
+    endedAt = Date.now();
   }
 }
 let failing = 0;
-function run(woken: boolean): void {
+function run(woken: boolean, by: "write" | "press" = "write", tries = 0): void {
+  let again = 0;
   proprLiveTick(Date.now(), woken)
     .then(
-      () => (failing = 0),
+      (made) => {
+        if (made) failing = 0;
+        // The other server was in its pass: asked again shortly, a few times, then left to the loop.
+        else if (woken && tries < LOCK_TRIES) [wanted, again] = [wanted ?? by, tries + 1];
+      },
       (err) => {
         console.error(`[propr-live] ${said(err)}`);
         // Five minutes blind with something running is worth a message; every pass is not.
@@ -596,23 +609,47 @@ function run(woken: boolean): void {
     )
     .finally(() => {
       if (!wanted) return;
-      wanted = false;
-      wakeProprLive();
+      const who = wanted;
+      wanted = null;
+      wakeProprLive(again ? 1_000 : 250, who, again);
     });
 }
 let looping = false;
 let soon: ReturnType<typeof setTimeout> | null = null;
+/** When the pass that waits in `soon` is due (ms). */
+let soonAt = 0;
+/** The least time between the end of one pass and one woken by a write to the sheet: writes come in bursts. */
+let wakeGap = 2_000;
+/** The most woken passes in a minute, by what woke them, so that a burst cannot hammer Propr and cannot use up the owner's. */
+const WAKES_A_MIN = { write: 6, press: 10 } as const;
+/** How often a woken pass is asked again when the other server holds the lock. */
+const LOCK_TRIES = 5;
+const woke: Record<keyof typeof WAKES_A_MIN, number[]> = { write: [], press: [] };
+/** For tests. */
+export const setWakeGap = (ms: number) => ((wakeGap = ms), (woke.write.length = 0), (woke.press.length = 0), (endedAt = 0));
 /**
- * A pass now, not at the next of the twenty seconds: the owner pressed something, or a coach's trade was written.
- * Several at once make one pass; asked for during a pass, one more follows it. Nothing before the loop is started.
+ * A pass now, not at the next of the twenty seconds: the owner pressed something (`press`), or a coach's trade was
+ * written (`write`). Several at once make one pass; asked for during a pass, one more follows it. One woken by a write
+ * is never sooner than `wakeGap` after the pass before, and there are six of those a minute at most, ten for what
+ * the owner presses: past that it is the loop's own pass, twenty seconds away at most. Nothing before the loop is started.
  */
-export function wakeProprLive(inMs = 250): void {
-  if (!looping || soon) return;
+export function wakeProprLive(inMs = 250, by: keyof typeof WAKES_A_MIN = "write", tries = 0): void {
+  if (!looping) return;
+  const now = Date.now();
+  const at = now + Math.max(inMs, by === "write" ? endedAt + wakeGap - now : 0);
+  // One already waits: what the owner pressed may bring it forward.
+  if (soon && at >= soonAt) return;
+  const list = woke[by];
+  while (list.length && now - list[0] >= 60_000) list.shift();
+  if (list.length >= WAKES_A_MIN[by]) return;
+  if (soon) clearTimeout(soon);
+  soonAt = at;
   soon = setTimeout(() => {
     soon = null;
-    if (busy) wanted = true;
-    else run(true);
-  }, inMs);
+    if (busy) return void (wanted = wanted === "press" ? wanted : by);
+    list.push(Date.now());
+    run(true, by, tries);
+  }, at - now);
   soon.unref();
 }
 export function startProprLive(everyMs = 20_000): void {
@@ -845,7 +882,7 @@ export function registerProprLiveRoutes(app: Express): void {
       if (!done) return res.status(409).json({ message: "Busy. Try again." });
       if ("message" in done && done.message) return res.status(409).json(done);
       // What was pressed is carried out now, not at the next pass.
-      if (!want.data.do.startsWith("test")) wakeProprLive(0);
+      if (!want.data.do.startsWith("test")) wakeProprLive(0, "press");
       res.json({ ok: true });
     } catch (err) {
       res.status(502).json({ message: said(err) });

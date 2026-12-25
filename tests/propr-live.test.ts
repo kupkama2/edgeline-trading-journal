@@ -113,6 +113,8 @@ class FakePropr {
   positions: PxPosition[] = [];
   fills: any[] = [];
   posts = 0;
+  /** How often the account list was asked for: once a pass. */
+  passes = 0;
   /** Take the next order in, then drop the line. */
   loseNext = false;
   refuse: ((o: any) => boolean) | null = null;
@@ -150,6 +152,7 @@ class FakePropr {
     // Pages of two, whatever is asked for: the reader must not trust the page size.
     const short = (x: any) => (this.shortNames && String(x.base).includes(":") ? { ...x, asset: x.base, base: x.base.split(":")[1] } : x);
     const page = (list: unknown[]) => ({ status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
+    if (path === "/challenge-attempts") this.passes++;
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
     if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
     if (path.includes("/margin-config/")) {
@@ -434,6 +437,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await begin();
     // The loop as it runs live, its own passes an hour apart: whatever happens below is a pass that was woken.
     m.startProprLive(3_600_000);
+    m.setWakeGap(0);
     const { applyCallWrites } = await import("../server/call-sheet-api");
     const seen = async (what: () => boolean) => {
       for (let i = 0; i < 300 && !what(); i++) await new Promise((r) => setTimeout(r, 10));
@@ -469,6 +473,93 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake.positions = [];
     for (let i = 0; i < 4; i++) await tick();
     expect((await doc()).trades[0].state).toBe("done");
+  });
+  it("a burst of writes makes few passes: none sooner than the gap after the one before, six a minute, and a press still gets its own", async () => {
+    await begin();
+    m.startProprLive(3_600_000);
+    const { applyCallWrites } = await import("../server/call-sheet-api");
+    const edit = (i: number) => applyCallWrites([{ op: "set", collection: "trades", id: "far", data: fresh({ id: "far", entry: 50, stop: 45, note: `edit ${i}` }) }]);
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    m.setWakeGap(300);
+    let before = fake.passes;
+    for (let i = 0; i < 40; i++) {
+      await edit(i);
+      await wait(25);
+    }
+    await wait(400);
+    // Forty writes in about a second: a pass every 300 ms at the most, not forty.
+    expect(fake.passes - before).toBeGreaterThanOrEqual(2);
+    expect(fake.passes - before).toBeLessThanOrEqual(6);
+    // With no gap at all, the minute's six are the ceiling.
+    m.setWakeGap(0);
+    before = fake.passes;
+    for (let i = 0; i < 70; i++) {
+      await edit(100 + i);
+      await wait(60);
+    }
+    await wait(400);
+    expect(fake.passes - before).toBe(6);
+    // What the owner presses is not held up by them: its pass comes at once, on a count of its own.
+    before = fake.passes;
+    await edit(999);
+    await wait(400);
+    expect(fake.passes).toBe(before);
+    expect((await press("scale", "far", { x: 0.5 })).status).toBe(200);
+    await wait(300);
+    expect(fake.passes).toBe(before + 1);
+  }, 20_000);
+  it("a woken pass sends nothing twice, leaves a refusal to the loop, and does not give up on an order just sent", async () => {
+    await begin();
+    // The answer to the entry is lost and Propr does not list it yet: sent once, waited for.
+    fake.swallow = (o) => !o.reduceOnly;
+    await put(fresh());
+    await tick();
+    expect(fake.posts).toBe(1);
+    for (let i = 0; i < 6; i++) await m.proprLiveTick(now() + 2000, true);
+    expect(fake.posts).toBe(1);
+    expect((await doc()).trades[0]).toMatchObject({ state: "resting", sends: [{ sent: 1 }] });
+    // Stop pressed a moment after it went out: a woken pass does not write it off, the loop's own decides.
+    await press("stop");
+    await m.proprLiveTick(now() + 2000, true);
+    expect((await doc()).trades[0].state).toBe("resting");
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "switched off" });
+  });
+  it("refused stops close a position by the loop's count alone, however many passes are woken in between", async () => {
+    await begin();
+    fake.attach = false;
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    fake.refuse = (o) => o.type === "stop_market";
+    await tick();
+    await tick();
+    const was = (await doc()).trades[0];
+    expect(was).toMatchObject({ state: "open", badStop: 1 });
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 2000, true);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", badStop: 1 });
+    expect(fake.positions.some((p) => Number(p.quantity) > 0)).toBe(true);
+  });
+  it("asks again when the other server holds the lock, and makes the pass once it lets go", async () => {
+    await begin();
+    m.startProprLive(3_600_000);
+    m.setWakeGap(0);
+    const { applyCallWrites } = await import("../server/call-sheet-api");
+    const { sql } = await import("../server/db");
+    let free = () => {};
+    const held = sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(7205512)`;
+      await new Promise<void>((r) => (free = r));
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(await m.proprLiveTick(now(), true)).toBe(false);
+    await applyCallWrites([{ op: "set", collection: "trades", id: "t1", data: fresh({ postedAt: iso(now() - 1000) }) }]);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(fake.entries).toHaveLength(0);
+    free();
+    await held;
+    for (let i = 0; i < 300 && !fake.entries.length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(fake.entries).toHaveLength(1);
   });
   it("drops a refused order and says why", async () => {
     await begin();
