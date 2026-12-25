@@ -151,8 +151,14 @@ export interface ProprLive {
   waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
   /** The owner's scale of a call's risk (1 left out): half, double. Kept by call, so it stands when the order is sent again. */
   scale?: Record<string, number>;
+  /** Waiting calls seen with price still short of their entry, as they stood then: taken as price goes through it, not on a pullback. */
+  broke?: Record<string, { side: string; entry: number }>;
+  /** Orders for a breakout that did not fill, by call. */
+  unfilled?: Record<string, number>;
   /** Waiting calls whose own condition price has since been reached: when (ms). */
   triggered?: Record<string, number>;
+  /** The condition each of those was met as: one the coach changes since is checked anew. */
+  metAs?: Record<string, string>;
   /** The day (UTC, as Propr counts them) whose end is told next. */
   reported?: string;
   /** Dollars, as last read. */
