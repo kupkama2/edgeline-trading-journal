@@ -2,8 +2,7 @@
  * The pilot's crypto trades as Propr orders: whether a coach's trade may be taken on a prop account, how large, and
  * the exact orders Propr's API would be sent.
  *
- * TEST MODE ONLY. Nothing here or in server/propr.ts sends an order: each decision is written down so it can be
- * read against what the coach and the price then did.
+ * Test mode (server/propr.ts) only writes each decision down; server/propr-live.ts sends them, once switched on.
  *
  * The limits are tighter than the account's own (a one-step challenge ends at 3% lost in a day or 6% in all), since
  * a breach is final and counts open losses.
@@ -31,6 +30,9 @@ export const PROPR_LIMITS = {
   drift: 0.25,
 } as const;
 
+/** Propr's fee on each fill, resting or not. In and out it is 0.15% of the position, which a near stop feels. */
+export const PROPR_FEE = 0.00075;
+
 /** What Propr's API answers for leverage where it was not asked: 5 on BTC and ETH, 2 on every other coin. */
 export const proprLeverage = (coin: string): number => (coin === "BTC" || coin === "ETH" ? 5 : 2);
 
@@ -39,6 +41,8 @@ export interface ProprMarket {
   coin: string;
   szDecimals: number;
   mid: number;
+  /** What the account is set to on this coin, when it was asked. */
+  leverage?: number;
 }
 export interface ProprTicket {
   coin: string;
@@ -47,7 +51,7 @@ export interface ProprTicket {
   stop: number;
   target: number | null;
   size: number;
-  /** Dollars lost at the stop. */
+  /** Dollars lost at the stop, fees in and out included. */
   risk: number;
 }
 /** One call, decided once. `why` says what kept it out. */
@@ -140,11 +144,12 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
 
   const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target");
   const risk = size * PROPR_LIMITS.risk * (inferred ? 0.5 : 1);
-  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: plan.entry, stop: plan.stop, target: plan.target, risk });
+  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: plan.entry, stop: plan.stop, target: plan.target, risk: (risk * per) / (per + plan.entry * 2 * PROPR_FEE) });
   if (z.problems.length) return no(z.problems[0]);
-  if (book.openRisk + z.loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
-  if (book.margin + z.notional / proprLeverage(m.coin) > PROPR_LIMITS.margin * size) return no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(z.loss * 100) / 100 }, why: null };
+  const loss = z.loss + z.notional * 2 * PROPR_FEE;
+  if (book.openRisk + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
+  if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100 }, why: null };
 }
 
 /* -------------------------------- the orders ------------------------------- */

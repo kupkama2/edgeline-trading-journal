@@ -59,6 +59,7 @@ import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, typ
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
 import { useLineLooks, type LineLooks } from "@/lib/indicator-styles";
 import { styleCandles, type CandleStyle } from "@/lib/candle-style";
+import { keepSlid, olderThan } from "@/lib/older-bars";
 import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lineOpts, PositionShade, SQUEEZE, VolumeProfileShade, ZoneShade, type Seg } from "@/components/chart/shades";
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
@@ -226,7 +227,7 @@ export function TradeChart({
   onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
 }) {
   const [tf, setTf] = useState<Timeframe>("auto");
-  const { data, isLoading, isFetching } = useTradeCandles(
+  const { data, isLoading, isFetching, isPlaceholderData } = useTradeCandles(
     trade.id,
     tf === "auto" ? undefined : tf,
   );
@@ -431,6 +432,7 @@ export function TradeChart({
         <Candles
           tradeId={trade.id}
           interval={data.interval ?? "1h"}
+          held={isPlaceholderData}
           candles={candles}
           levels={replaying ? replay.levels : shownLevels}
           onLevel={replaying ? undefined : onLevel}
@@ -504,6 +506,7 @@ export function Candles({
   exitMs,
   loadPage,
   seriesKey,
+  held = false,
   height = HEIGHT,
   entryActions,
   visibleUntil,
@@ -570,6 +573,8 @@ export function Candles({
   loadPage?: (before: number) => Promise<{ candles?: Candle[] }>;
   /** What "a new set of bars" means when there is no trade id: the symbol. */
   seriesKey?: string;
+  /** The bars are still the ones shown before (another market's or timeframe's), kept up until the asked ones are in. */
+  held?: boolean;
   height?: number;
   /**
    * Buttons that ride the entry line — "+TP" and "+SL", the way a charting
@@ -867,7 +872,18 @@ export function Candles({
     // A fetch still in flight belongs to the old timeframe; it must not hold
     // the loader shut for the new one either.
     loadingRef.current = false;
-  }, [tradeId, seriesKey, interval]);
+    // Bricks have no pages, and the bars paged in before are no part of them.
+  }, [tradeId, seriesKey, interval, held, candleStyle === "renko"]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The window moves on a bar at a time: what leaves its front joins the pages before it.
+  const slidFrom = useRef(candles);
+  useEffect(() => {
+    const was = slidFrom.current;
+    slidFrom.current = candles;
+    const next = keepSlid(olderRef.current, was, candles);
+    if (next === olderRef.current) return;
+    olderRef.current = next;
+    setOlderN(next.length);
+  }, [candles]);
 
   /** Everything drawn: pages scrolled into, then the trade's own window — cut at the replay's clock when there is one. */
   /** A tick on a series' last bar. The chart refuses a time older than what it holds: false then, and the caller draws the series whole. */
@@ -888,7 +904,8 @@ export function Candles({
     const { candles, until } = shownNow.current;
     const kept = barsKept.current;
     if (kept && kept.older === olderRef.current && kept.candles === candles && kept.until === until) return kept.out;
-    const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
+    const older = olderThan(olderRef.current, candles);
+    const all = older.length ? [...older, ...candles] : candles;
     const out = until == null ? all : all.filter((k) => k.t <= until);
     barsKept.current = { older: olderRef.current, candles, until, out };
     return out;
@@ -1054,7 +1071,8 @@ export function Candles({
    */
   async function loadOlder() {
     const a = api.current;
-    if (!a || loadingRef.current || exhaustedRef.current) return;
+    // Bars kept up for another market or timeframe are not the ones to page back from.
+    if (!a || held || loadingRef.current || exhaustedRef.current) return;
     const drawn = bars();
     if (drawn.length === 0) return;
     loadingRef.current = true;
@@ -2460,8 +2478,10 @@ export function Candles({
     // bar appended every minute must not yank the view back to the default.
     // The server's window slides forward a bar at a time: bars that overlap the ones drawn before are the same
     // window, and only a market, a timeframe or a stretch of time not seen before fits the view again.
-    const shape = `${seriesKey ?? tradeId}:${interval}`;
-    const slid = !!was && was.step === step && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
+    // Bars held over from before are not yet this market's; bricks are cut afresh as their size moves.
+    const bricks = candleStyle === "renko";
+    const shape = `${seriesKey ?? tradeId}:${interval}${held ? ":held" : ""}${bricks ? ":renko" : ""}`;
+    const slid = !!was && (bricks || was.step === step) && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
     if (shape !== a.shape || !slid) {
       a.shape = shape;
       // Another market or timeframe: the price scale goes back to automatic, or the new bars could sit off screen.
@@ -2741,7 +2761,7 @@ export function Candles({
   useEffect(() => {
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
-  }, [seriesKey, tradeId, interval, epoch]);
+  }, [seriesKey, tradeId, interval, held, epoch]);
   // A pane that comes or goes changes the price pane's height, once the chart has laid itself out again.
   useEffect(() => {
     const t = setTimeout(readFree, 60);
