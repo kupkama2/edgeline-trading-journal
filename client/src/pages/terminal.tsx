@@ -26,7 +26,7 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChartColumnBig, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Gauge, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Percent, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
-import { Watchlist, useWatchlistKeys } from "@/components/terminal/watchlist";
+import { FoldedWatchlist, Watchlist, letGo, useWatchlistKeys } from "@/components/terminal/watchlist";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard, useMaValues } from "@/components/coach-chart";
 import { linkNames, readLine as readSaid } from "@shared/plan-links";
@@ -1166,6 +1166,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   // The same functions from one tick to the next, always doing what the latest drawing of the page would.
   const listOpenRow = useSteady((m: ListMarket) => setSymbol(m.charted));
   const listFold = useSteady(() => foldList(false));
+  const listUnfold = useSteady(() => foldList(true));
   const newsClose = useSteady(() => setPicked(null));
 
   return (
@@ -1552,7 +1553,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               )}
               {!narrow && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
               {!phone && (
-                <button type="button" onClick={() => foldList(!listOpen)} className={`order-last flex shrink-0 items-center rounded p-1 transition-colors hover:text-foreground ${listOpen ? "text-foreground" : "text-muted-foreground"}`} title="Watchlist · Space steps through it" aria-pressed={listOpen} data-testid="terminal-list-toggle">
+                <button type="button" onClick={(e) => (foldList(!listOpen), e.detail && letGo())} className={`order-last flex shrink-0 items-center rounded p-1 transition-colors hover:text-foreground ${listOpen ? "text-foreground" : "text-muted-foreground"}`} title="Watchlist · Space steps through it" aria-pressed={listOpen} data-testid="terminal-list-toggle">
                   <List className="h-3.5 w-3.5" />
                 </button>
               )}
@@ -1578,7 +1579,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 </p>
               )}
             </div>
-            <div className="flex min-w-0 gap-px bg-border/40">
+            <div className="relative flex min-w-0 gap-px bg-border/40">
             <div className={panesShown ? `grid min-w-0 flex-1 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0 flex-1"} data-testid="terminal-charts">
             <div ref={chartBox} className="relative min-w-0 overflow-hidden bg-card p-1.5">
               {/* Candles on their way: a new market, a new timeframe, or the first load. */}
@@ -1700,6 +1701,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             </div>
             {listOpen && !phone && (
               <Watchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />
+            )}
+            {!listOpen && !phone && (
+              <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onUnfold={listUnfold} />
             )}
             </div>
           </div>
