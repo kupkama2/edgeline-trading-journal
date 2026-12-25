@@ -554,7 +554,7 @@ do not run it on those). Every limit is a share of the account's own size. What 
 
 | Variable | Default | |
 |---|---|---|
-| `PROPR_API_KEY` | none | From Settings in the Propr app. Set it in Render only. |
+| `PROPR_API_KEY` | none | Only if the key is not saved on the pilot page, where it is kept encrypted. The key needs Orders and Account details read and write; Positions, Trades and Challenges read. |
 | `PROPR_SIZE` | 5000 | The size the paper decisions use without a key. A real account's size is read from Propr; this stands in only if Propr does not say. |
 | `PROPR_LIVE` | on | `off` stops everything that sends, open positions included: their stops stay at Propr, nobody follows them. |
 | `PROPR_OTHER` | on | `off` takes nothing new beside crypto. |

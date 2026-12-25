@@ -9,6 +9,8 @@ import type { PilotBar } from "./pilot";
 import { LEVEL_LIFE_S, confirmation, runLevel, type LevelStrategy, type PilotLevel } from "./pilot-levels";
 
 export const OTHER = {
+  /** The least Propr allows on any of them is 4. */
+  leverage: 4,
   /** Of the account's size, on one trade: a fifth of a crypto one. Half when something in the call was inferred. */
   risk: 0.0005,
   /** How far from the live price an entry may be before it is taken for another market of the same name. */

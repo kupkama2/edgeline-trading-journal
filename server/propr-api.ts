@@ -1,6 +1,8 @@
-/** Propr's trading API, as far as the pilot uses it. The key is read from the environment and never logged. */
+/** Propr's trading API, as far as the pilot uses it. The key is the one saved on the pilot page, or the environment's; it is never logged. */
 import type { LiveOrder, PxFill, PxOrder, PxPosition } from "@shared/propr-live";
+import { sql } from "./db";
 import { metered } from "./meter";
+import { open, seal } from "./secrets";
 
 /** Propr answered no: the request did nothing. */
 export class ProprRefused extends Error {}
@@ -8,15 +10,30 @@ export class ProprRefused extends Error {}
 export class ProprNoAnswer extends Error {}
 
 const BASE = () => (process.env.PROPR_BASE || "https://api.propr.xyz/v1").replace(/\/+$/, "");
-export const proprKey = (): string => process.env.PROPR_API_KEY?.trim() || "";
+let saved: string | null | undefined;
+/** The key in use, "" for none. The saved one is read from the database once. */
+export async function proprKey(): Promise<string> {
+  if (saved === undefined) {
+    const [row] = await sql<{ sealed: string }[]>`SELECT sealed FROM server_secrets WHERE name = 'propr'`;
+    saved = open(row?.sealed);
+  }
+  return saved || process.env.PROPR_API_KEY?.trim() || "";
+}
+export async function saveProprKey(key: string): Promise<void> {
+  const at = new Date().toISOString();
+  await sql`INSERT INTO server_secrets (name, sealed, updated_at) VALUES ('propr', ${seal(key)}, ${at})
+    ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = EXCLUDED.updated_at`;
+  saved = key;
+}
 
-async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, key?: string): Promise<T> {
+  key ??= await proprKey();
   let res: Response;
   let text: string;
   try {
     res = metered("propr", await fetch(`${BASE()}${path}`, {
       method,
-      headers: { "X-API-Key": proprKey(), accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { "X-API-Key": key, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(12_000),
     }));
@@ -50,6 +67,11 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
   throw new ProprNoAnswer("Propr's list does not end");
 }
 
+interface MarginConfig {
+  configId?: string;
+  marginMode?: string;
+  leverage?: string | number;
+}
 interface Phase {
   phaseId?: string;
   status?: string;
@@ -80,8 +102,8 @@ const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => ro
 const at = (account: string) => `/accounts/${encodeURIComponent(account)}`;
 export const propr = {
   /** The accounts of the running challenges, each with the balance it started on (null when Propr does not say). */
-  async accounts(): Promise<ProprAccount[]> {
-    const { data } = await call<{ data?: Attempt[] }>("GET", "/challenge-attempts?status=active");
+  async accounts(key?: string): Promise<ProprAccount[]> {
+    const { data } = await call<{ data?: Attempt[] }>("GET", "/challenge-attempts?status=active", undefined, key);
     if (!Array.isArray(data)) throw new ProprNoAnswer("Propr sent a list that cannot be read");
     const out = new Map<string, ProprAccount>();
     for (const x of data) if (x.accountId && (x.status ?? "active") === "active") out.set(x.accountId, { id: x.accountId, size: startOf(x), attemptId: x.attemptId });
@@ -101,11 +123,21 @@ export const propr = {
   },
   positions: async (account: string) => named(await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),
   fills: (account: string) => all<PxFill>(`${at(account)}/trades`, {}, (t) => t.tradeId),
-  /** The leverage set on a coin, or null when Propr does not list it. */
-  async leverage(account: string, coin: string): Promise<number | null> {
+  /** The leverage on a coin, raised to `want` when it is under it and Propr lets it be; null when Propr does not list the coin. */
+  async leverage(account: string, coin: string, want: number): Promise<number | null> {
     try {
-      const r = await call<{ leverage?: string; data?: { leverage?: string } }>("GET", `${at(account)}/margin-config/${encodeURIComponent(coin)}`);
-      return Math.max(1, Number(r.leverage ?? r.data?.leverage) || 1);
+      const got = await call<MarginConfig & { data?: MarginConfig }>("GET", `${at(account)}/margin-config/${encodeURIComponent(coin)}`);
+      const r = got.data ?? got;
+      const is = Math.max(1, Number(r.leverage) || 1);
+      if (is >= want || !r.configId) return is;
+      try {
+        await call("PUT", `${at(account)}/margin-config/${encodeURIComponent(r.configId)}`, { exchange: "hyperliquid", asset: coin, marginMode: r.marginMode ?? "cross", leverage: want });
+        return want;
+      } catch (err) {
+        // Not allowed, or no clear answer: the lower one is the safe one to count with.
+        if (err instanceof ProprRefused || err instanceof ProprNoAnswer) return is;
+        throw err;
+      }
     } catch (err) {
       if (err instanceof ProprRefused) return null;
       throw err;

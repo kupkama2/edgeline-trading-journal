@@ -67,6 +67,9 @@ class FakePropr {
     return { currentPhaseId: "ph", phases: [{ phaseId: "ph", status: "active", startingBalance: this.size }] };
   }
   mark = 101;
+  leverage: Record<string, number> = {};
+  fixedLeverage = false;
+  keys = ["pk_test"];
   /** List "GOLD" as the base of "xyz:GOLD", as Propr may. */
   shortNames = false;
   private n = 0;
@@ -90,7 +93,13 @@ class FakePropr {
     const page = (list: unknown[]) => ({ status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
     if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
-    if (path.includes("/margin-config/")) return { status: 200, json: { leverage: "2" } };
+    if (path.includes("/margin-config/")) {
+      if (method === "PUT") {
+        if (this.fixedLeverage) return { status: 403, json: { code: 1, message: "not allowed" } };
+        this.leverage[body.asset] = body.leverage;
+      }
+      return { status: 200, json: { configId: "urn:cfg", marginMode: "cross", leverage: String(this.leverage[path.split("/").pop()!] ?? 1) } };
+    }
     if (path.endsWith("/positions")) return page(this.positions);
     if (path.endsWith("/trades")) return page(this.fills);
     const cancel = path.match(/orders\/(.+)\/cancel$/);
@@ -133,6 +142,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   let fake: FakePropr;
   let m: typeof import("../server/propr-live");
   let store: (typeof import("../server/storage"))["callSheetStore"];
+  let saveKey: (key: string) => Promise<{ status: number; body: any }>;
   let press: (what: string) => Promise<{ status: number; body: any }>;
   const put = (t: CoachTrade) => store.set("trades", t.id, JSON.stringify(t), iso(Date.now()));
   const now = () => Date.now();
@@ -148,7 +158,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
       if (String(url).includes("propr.xyz")) {
-        out = fake.handle(String(url), init?.method ?? "GET", body);
+        out = fake.keys.includes(init?.headers?.["X-API-Key"]) ? fake.handle(String(url), init?.method ?? "GET", body) : { status: 401, json: { message: "unknown key" } };
         if (fake.loseNext && init?.method === "POST") {
           fake.loseNext = false;
           throw new TypeError("fetch failed");
@@ -165,14 +175,16 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await store.clear();
     m = await import("../server/propr-live");
     m.setTestWait(1);
-    let post!: (req: unknown, res: unknown) => Promise<void>;
-    m.registerProprLiveRoutes({ get() {}, post: (_p: string, h: typeof post) => (post = h) } as never);
-    press = async (what) => {
+    const posts: Record<string, (req: unknown, res: unknown) => Promise<void>> = {};
+    m.registerProprLiveRoutes({ get() {}, post: (p: string, h: (typeof posts)[string]) => (posts[p.split("/").pop()!] = h) } as never);
+    const to = (path: string) => async (body: unknown) => {
       const out = { status: 200, body: null as any };
       const res = { status: (s: number) => ((out.status = s), res), json: (b: unknown) => ((out.body = b), res), setHeader() {} };
-      await post({ body: { do: what } }, res);
+      await posts[path]({ body }, res);
       return out;
     };
+    press = (what) => to("live")({ do: what });
+    saveKey = (key) => to("key")({ key });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -366,6 +378,32 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick((at + 301) * 1000);
     expect(fake.entries.map((o) => o.price)).toEqual(["6990"]);
     expect((await doc()).trades[0]).toMatchObject({ id: expect.stringMatching(/^lv:limit:/), state: "resting" });
+  });
+  it("raises the leverage before an order, and counts with the old one when it may not", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    expect(fake.leverage).toEqual({ ABC: 2 });
+    expect((await doc()).trades[0].leverage).toBe(2);
+    fake.leverage = {};
+    fake.fixedLeverage = true;
+    fake.orders = [];
+    await put(fresh({ id: "t2", instrument: "BTC" }));
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "t2", leverage: 1 });
+  });
+  it("takes a key Propr knows, keeps it sealed, and uses it over the environment's", async () => {
+    const { sql } = await import("../server/db");
+    await sql`DELETE FROM server_secrets`;
+    expect((await saveKey("hello")).status).toBe(400);
+    expect((await saveKey("pk_live_wrong123")).body.message).toMatch(/refused the key/);
+    fake.keys = ["pk_live_right123"];
+    expect((await saveKey(" pk_live_right123 ")).status).toBe(200);
+    const [row] = await sql<{ sealed: string }[]>`SELECT sealed FROM server_secrets`;
+    expect(row.sealed).toMatch(/^v1\./);
+    expect(row.sealed).not.toContain("right");
+    expect((await press("test")).status).toBe(200);
+    await sql`DELETE FROM server_secrets`;
   });
   it("is not a document a task may write", async () => {
     const { applyCallWrites } = await import("../server/call-sheet-api");

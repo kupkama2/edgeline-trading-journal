@@ -20,8 +20,8 @@ import { HL_TRADFI } from "@shared/call-sheet";
 import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
-import { otherMarket, shiftCall } from "@shared/propr-other";
-import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprOrders, ulidOf, withDecision, type ProprMarket } from "@shared/propr";
+import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
+import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLeverage, proprOrders, ulidOf, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, liveSteps, num, outOrder, results, stopOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { pilotPlan } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -29,13 +29,13 @@ import { sql } from "./db";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
-import { ProprNoAnswer, ProprRefused, propr, proprKey } from "./propr-api";
+import { ProprNoAnswer, ProprRefused, propr, proprKey, saveProprKey } from "./propr-api";
 import { sendTelegram } from "./telegram";
 
 const LOCK = 7_205_512;
 /** Only for an account whose size Propr does not say: it is read from the account otherwise. */
 const SIZE = () => Number(process.env.PROPR_SIZE) || 0;
-const enabled = () => !!proprKey() && process.env.PROPR_LIVE !== "off";
+const enabled = async () => process.env.PROPR_LIVE !== "off" && !!(await proprKey());
 const otherOn = (d: ProprLive) => d.testOther?.state === "passed" && process.env.PROPR_OTHER !== "off";
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
@@ -161,7 +161,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
 async function marketOf(account: string, coin: string, mid: (coin: string) => Promise<number>, fee?: number): Promise<ProprMarket | null> {
   try {
     const m = await hlMarket(coin);
-    const leverage = await propr.leverage(account, m.coin);
+    const leverage = await propr.leverage(account, m.coin, fee == null ? proprLeverage(m.coin) : OTHER.leverage);
     return leverage == null ? null : { coin: m.coin, szDecimals: m.szDecimals, mid: await mid(m.coin), leverage, ...(fee == null ? {} : { other: { fee } }) };
   } catch (err) {
     if (err instanceof HlExchangeError) return null;
@@ -293,10 +293,10 @@ async function pass(now: number): Promise<void> {
 
 let busy = false;
 export async function proprLiveTick(now = Date.now()): Promise<void> {
-  if (busy || !enabled()) return;
+  if (busy) return;
   busy = true;
   try {
-    await alone(() => pass(now));
+    if (await enabled()) await alone(() => pass(now));
   } finally {
     busy = false;
   }
@@ -434,14 +434,29 @@ const failedAs = (t: LiveTest) => ({ message: `Test failed: ${t.steps.filter((s)
 export function registerProprLiveRoutes(app: Express): void {
   app.get("/api/call-sheet/propr/live", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
-    if (!enabled()) return res.json({ enabled: false });
+    if (!(await enabled())) return res.json({ enabled: false, key: !!(await proprKey()) });
     const d = (await readLive()) ?? emptyLive(SIZE());
     res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket) });
+  });
+  // The key goes in and never comes out. Propr has to know it, and it has to reach the account that has trades on.
+  app.post("/api/call-sheet/propr/key", async (req: Request, res: Response) => {
+    const want = z.object({ key: z.string().trim().regex(/^pk_\w{8,200}$/) }).safeParse(req.body);
+    if (!want.success) return res.status(400).json({ message: "A Propr key starts with pk_." });
+    try {
+      const accounts = await propr.accounts(want.data.key);
+      const doc = await readLive();
+      if (!accounts.length) return res.status(409).json({ message: "This key has no active challenge." });
+      if (doc && (doc.on || doc.trades.some((t) => t.state !== "done")) && !accounts.some((a) => a.id === doc.account)) return res.status(409).json({ message: "This key is another account's. Stop first." });
+      await saveProprKey(want.data.key);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(502).json({ message: err instanceof ProprRefused ? `Propr refused the key: ${said(err)}` : said(err) });
+    }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
     const want = z.object({ do: z.enum(["test", "testOther", "start", "stop"]) }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
-    if (!enabled()) return res.status(409).json({ message: "There is no Propr key on the server." });
+    if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
       const done = await until(() =>
         alone(async () => {
