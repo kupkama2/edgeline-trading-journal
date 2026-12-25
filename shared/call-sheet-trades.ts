@@ -44,7 +44,9 @@ export interface OwnLevels {
   /** The reader's own word on the trade. */
   comment?: string;
   /** What the trade waits for, in the reader's words, and the price read from them. It stands over the coach's. */
-  cond?: { said: string; price: number };
+  cond?: OwnCond;
+  /** When the reader set each price: only ones set since Propr trades a call as they set it are put in force there. */
+  at?: { entry?: string; stop?: string; target?: string };
   /** When the reader last changed a price or the condition: a call put aside before that is looked at again. */
   editedAt?: string;
   /** When the reader went over how the call was read and stood by it. */
@@ -124,7 +126,7 @@ export function withCond(t: CoachTrade): CoachTrade {
   const cond = ownOf(t).cond;
   if (!cond || !isNum(cond.price) || (t.side !== "long" && t.side !== "short") || t.condBy === "you") return t;
   const inferred = Array.isArray(t.inferred) ? t.inferred.filter((x) => x !== "trigger" && x !== "tf") : t.inferred;
-  return { ...t, coachTrigger: typeof t.trigger === "string" ? t.trigger : null, trigger: cond.said, triggerPrice: cond.price, triggerDir: t.side === "long" ? "above" : "below", tf: undefined, condBy: "you", inferred };
+  return { ...t, coachTrigger: typeof t.trigger === "string" ? t.trigger : null, trigger: cond.said, triggerPrice: cond.price, triggerDir: t.side === "long" ? "above" : "below", tf: undefined, condBy: "you", condRule: cond.tf ? { tf: cond.tf, closes: cond.closes ?? 1 } : null, inferred };
 }
 
 /** The stop R is measured from: the first one the trade had. */
@@ -136,6 +138,8 @@ export const initialStop = (t: CoachTrade): number | null => (isNum(t.stopInitia
  */
 export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: number | null, now: string): { own: OwnLevels } {
   const own = { ...ownOf(t), editedAt: now };
+  own.at = { ...own.at, [which]: now };
+  if (price == null) delete own.at[which];
   if (which === "target") {
     if (price == null) delete own.target;
     else own.target = price;
@@ -158,46 +162,59 @@ export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: n
 }
 export { coachStopOf };
 /** What to save from the reader's review of a trade: a corrected entry (null takes it back), a comment, the checked mark. */
+/** A condition as the reader set it: the price, and for a candle that has to close beyond it, which one and how many. */
+export interface OwnCond {
+  said: string;
+  price: number;
+  tf?: "15m" | "30m" | "1h" | "2h" | "4h" | "8h" | "12h" | "1d" | "1w";
+  closes?: number;
+}
+const COND_TF: Record<string, OwnCond["tf"]> = { "15m": "15m", "30m": "30m", "1h": "1h", hourly: "1h", "2h": "2h", "4h": "4h", "8h": "8h", "12h": "12h", "1d": "1d", daily: "1d", "1w": "1w", weekly: "1w" };
+const TF_WORD = Object.keys(COND_TF).join("|");
+const COND = new RegExp(`^(?:(2|3|two|three)\\s+)?(?:(${TF_WORD})\\s+)?(?:(close|closes|closed|reclaim|flip|acceptance)\\s+)?(above|over|below|under|of)\\s+(\\d{1,3}(?:,\\d{3})+|\\d+)?(\\.\\d+)?(k)?(?:\\s+on\\s+(?:the\\s+)?(${TF_WORD}))?\\.?$`, "i");
+export const COND_HELP = 'Say it like "4h close above 92,400", "2 15m closes above 0.52" or "above 48k". For anything else, ask in the chat.';
+
 /**
- * The price in a condition said in words ("4h close above 92,400", "reclaim 2.3 on the hourly", "above 48k"): the
- * one number that is not part of a timeframe, an average's length or a count of candles. Null when there is none,
- * more than one, or one that cannot be read for sure: a wrong price would put a real order on.
+ * A condition read from one plain line, or why it is not one. Only lines it reads whole are taken: a price read
+ * wrong would put a real order on. `side` says which way the price has to go.
  */
-export function conditionPrice(said: string): number | null {
-  const bare = said
-    .replace(/(?<![\d.,])\b(\d+\s?-?\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)|[hmdw]\d+)\b/gi, " ")
-    .replace(/(?<![\d.,])\b\d+(\s?\/\s?\d+)*\s?(ema|sma|ma|dma|wma)s?\b|\b(ema|sma|ma)\s?\d+\b/gi, " ")
-    .replace(/(?<![\d.,])\b(\d+)\s+(closes?|candles?|bars?)\b/gi, " ");
-  const found = bare.match(/[\d.,]*\d[\w.,%/]*/g) ?? [];
-  if (found.length !== 1) return null;
-  // Whole thousands by comma, a decimal point, and "k": anything else (1,5 · 1e5 · 50% · 2nd · 3pm · 21/55) is not read.
-  const m = /^(\d{1,3}(?:,\d{3})+|\d+)?(\.\d+)?(k)?[.,]?$/i.exec(found[0]);
-  if (!m || (!m[1] && !m[2])) return null;
-  const n = Number(`${(m[1] ?? "0").replace(/,/g, "")}${m[2] ?? ""}`) * (m[3] ? 1000 : 1);
-  return n > 0 && Number.isFinite(n) ? n : null;
+export function readCondition(said: string, side: unknown): OwnCond | { error: string } {
+  const words = said.trim().replace(/\s+/g, " ");
+  const m = COND.exec(words);
+  if (!m || (!m[5] && !m[6])) return { error: COND_HELP };
+  const [, count, tfA, kind, way, whole, frac, k, tfB] = m;
+  const price = Number(`${(whole ?? "0").replace(/,/g, "")}${frac ?? ""}`) * (k ? 1000 : 1);
+  if (!(price > 0) || !Number.isFinite(price)) return { error: COND_HELP };
+  if (side !== "long" && side !== "short") return { error: "The trade has no side to wait with." };
+  const of = way.toLowerCase() === "of";
+  if (of && !kind) return { error: COND_HELP };
+  const up = /above|over/i.test(way);
+  if (!of && up !== (side === "long")) return { error: side === "long" ? "A long waits for a price above." : "A short waits for a price below." };
+  if (tfA && tfB && COND_TF[tfA.toLowerCase()] !== COND_TF[tfB.toLowerCase()]) return { error: "Name one timeframe." };
+  const tf = COND_TF[(tfA ?? tfB ?? "").toLowerCase()];
+  const closes = count ? (/3|three/i.test(count) ? 3 : 2) : 1;
+  // A candle that has to close there needs its timeframe; a count or a timeframe without one is not a touch.
+  if (kind && !tf) return { error: "Name the timeframe of the close, like 4h." };
+  if (!kind && (tf || count)) return { error: COND_HELP };
+  return { said: words, price, ...(kind ? { tf, closes } : {}) };
 }
 
 /**
- * What to save when the reader says in words what a trade waits for; empty words take theirs away, back to the
- * coach's. An error when no price can be read from them.
+ * What to save when the reader says what a trade waits for; empty words take theirs away, back to the coach's.
+ * An error when the line is not one that is read whole, or its price is far from the entry.
  */
 export function condPatch(t: CoachTrade, said: string, now: string): { own: OwnLevels } | { error: string } {
   const own = { ...ownOf(t), editedAt: now };
-  const words = said.trim().slice(0, 300);
-  if (!words) {
+  if (!said.trim()) {
     delete own.cond;
     return { own };
   }
-  const price = conditionPrice(words);
-  if (price == null) return { error: "Name one price it waits for, like \"4h close above 92,400\"." };
-  // Far from the entry it is a misreading more likely than a plan.
-  if (isNum(t.entry) && t.entry > 0 && (price > t.entry * 1.5 || price < t.entry / 1.5)) return { error: `${price} is far from the entry. Say the price it waits for.` };
-  // The side says which way: a long waits for a price above, a short for one below.
-  const up = /\b(above|over|reclaims?|breaks?|breakout|flips?)\b/i.test(words);
-  const down = /\b(below|under|beneath|loses?|lost|breakdown)\b/i.test(words);
-  if (t.side === "long" && down && !up) return { error: "A long waits for a price above. Say it that way, or change the side." };
-  if (t.side === "short" && up && !down && !/\b(reclaims?|flips?)\b/i.test(words)) return { error: "A short waits for a price below. Say it that way, or change the side." };
-  own.cond = { said: words, price };
+  const cond = readCondition(said.slice(0, 300), t.side);
+  if ("error" in cond) return cond;
+  const entry = isNum(own.entry) ? own.entry : isNum(t.coachEntry) ? t.coachEntry : t.entry;
+  // Far from the entry it is a slip of the hand more likely than a plan.
+  if (isNum(entry) && entry > 0 && (cond.price > entry * 1.5 || cond.price < entry / 1.5)) return { error: `${cond.price} is far from the entry.` };
+  own.cond = cond;
   return { own };
 }
 
@@ -206,7 +223,11 @@ export function reviewPatchOf(t: CoachTrade, r: { entry: number | null; comment:
   const had = own.entry;
   if (r.entry != null && r.entry > 0) own.entry = r.entry;
   else delete own.entry;
-  if (own.entry !== had) own.editedAt = now;
+  if (own.entry !== had) {
+    own.editedAt = now;
+    own.at = { ...own.at, entry: now };
+    if (own.entry == null) delete own.at.entry;
+  }
   if (r.comment.trim()) own.comment = r.comment.trim().slice(0, 2000);
   else delete own.comment;
   if (!r.checked) delete own.checked;

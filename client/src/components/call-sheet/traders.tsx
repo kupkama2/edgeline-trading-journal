@@ -9,7 +9,7 @@ import { reclaimSays, triggerOf } from "@shared/propr";
 import { askChat } from "@/lib/chat-ask";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, condPatch, withCond, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeLead, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, COND_HELP, condPatch, withCond, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeLead, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, ConfMark, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
@@ -420,7 +420,7 @@ function ReviewForm({ t }: { t: CoachTrade }) {
               placeholder={typeof t.coachTrigger === "string" && t.coachTrigger ? t.coachTrigger : typeof t.trigger === "string" && t.trigger && !own.cond ? t.trigger : "4h close above 92,400"}
               value={cond}
               onChange={(e) => setCond(e.target.value)}
-              title="In your own words: a price, and a timeframe if it has to close there. Empty goes back to the coach's."
+              title={`${COND_HELP} Empty goes back to the coach's.`}
               data-testid="input-review-cond"
             />
             {draft && (

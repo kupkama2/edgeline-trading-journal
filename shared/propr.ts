@@ -186,6 +186,8 @@ export interface Reclaim {
  * - Levels judged on their own timeframe: the four-hour close when none is named.
  */
 export function reclaimOf(t: CoachTrade): Reclaim | null {
+  // The owner's own condition is checked as he set it, not by a coach's habits.
+  if (t.condBy === "you") return (t.condRule as Reclaim | null | undefined) ?? null;
   const said = `${typeof t.trigger === "string" ? t.trigger : ""} ${typeof t.tf === "string" ? t.tf : ""}`;
   if (!/reclaim|flip|clos(e|es|ing)|accept/i.test(said)) return null;
   const named = namedTf(said);
@@ -245,22 +247,24 @@ export const triggerHit = (t: CoachTrade, mid: number): boolean => {
 
 /**
  * A waiting call as it is traded here: the owner's own entry, stop, target and condition, where they set one since
- * this began (`editedAt`), in place of what was read from the coach. The size stays as the call was read: a price
- * the owner gives does not make it a full-size trade. A call the coach is in is his.
+ * this began (a time on each), in place of what was read from the coach. `stopBy` and `targetBy` say which are
+ * his. The size stays as the call was read: what the owner gives does not make it a full-size trade. A call the
+ * coach is in is his.
  */
 export function proprCall(t: CoachTrade): CoachTrade {
   if (t.status !== "planned") return t;
   const own = ownOf(t);
-  if (!own.editedAt) return t;
+  const at = own.at ?? {};
   const c = withCond(t);
   const up = t.side === "long";
-  const entry = typeof own.entry === "number" && own.entry > 0 ? own.entry : null;
-  const stop = typeof own.stop === "number" && own.stop > 0 ? own.stop : null;
+  const price = (k: "entry" | "stop" | "target") => (at[k] && typeof own[k] === "number" && own[k]! > 0 ? own[k]! : null);
+  const entry = price("entry");
+  const stop = price("stop");
   const from = entry ?? (typeof c.entry === "number" ? c.entry : null);
   // A target on the wrong side of the entry is not one: the coach's stays.
-  const target = typeof own.target === "number" && own.target > 0 && from != null && (up ? own.target > from : own.target < from) ? own.target : null;
+  const target = price("target") != null && from != null && (up ? price("target")! > from : price("target")! < from) ? price("target") : null;
   if (entry == null && stop == null && target == null && c === t) return t;
-  return { ...c, ...(entry != null ? { entry } : {}), ...(stop != null ? { stop, stopInitial: stop } : {}), ...(target != null ? { target } : {}) };
+  return { ...c, inferred: t.inferred, ...(entry != null ? { entry } : {}), ...(stop != null ? { stop, stopInitial: stop, stopBy: "you" } : {}), ...(target != null ? { target, targetBy: "you" } : {}) };
 }
 
 /** How far the owner may scale one call's risk, down and up. */

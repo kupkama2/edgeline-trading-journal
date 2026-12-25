@@ -867,8 +867,9 @@ export const CHAT_TOOLS = [
         condition: {
           type: ["string", "null"],
           description:
-            "What the trade waits for before it is entered, put from his words into one plain line with the price and, when a candle has to close there, the timeframe: '4h close above 92,400', 'reclaim of 2.30 on the 1h', 'above 48,000'. " +
-            "The price must be on the trade's side (above for a long, below for a short). Null goes back to the coach's condition. Read back from the result how it is checked and tell him.",
+            "What the trade waits for before it is entered. Turn what he says into exactly one line of this form, and nothing else: an optional count (2 or 3), a timeframe (15m, 30m, 1h, 2h, 4h, 8h, 12h, 1d, 1w), 'close' or 'closes', 'above' or 'below', and one price: '4h close above 92,400', '2 15m closes above 0.52'. " +
+            "For a price that only has to trade there: 'above 48,000'. Above for a long, below for a short. If his words need more than this form can say (an average, a retest, a sweep), tell him so and do not save it. " +
+            "Null goes back to the coach's condition. Read back from the result how it is checked and tell him.",
         },
         comment: { type: ["string", "null"], description: "His word on the trade; null removes it." },
         checked: { type: "boolean", description: "True when he says the reading is right as it stands." },
