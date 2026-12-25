@@ -67,6 +67,11 @@ class FakePropr {
     return { currentPhaseId: "ph", phases: [{ phaseId: "ph", status: "active", startingBalance: this.size }] };
   }
   mark = 101;
+  leverage: Record<string, number> = {};
+  fixedLeverage = false;
+  keys = ["pk_test"];
+  /** List "GOLD" as the base of "xyz:GOLD", as Propr may. */
+  shortNames = false;
   private n = 0;
   fill(o: any) {
     o.status = "filled";
@@ -84,10 +89,17 @@ class FakePropr {
     const u = new URL(url);
     const path = u.pathname.replace(/^\/v1/, "");
     // Pages of two, whatever is asked for: the reader must not trust the page size.
-    const page = (list: unknown[]) => ({ status: 200, json: { data: list.slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
+    const short = (x: any) => (this.shortNames && String(x.base).includes(":") ? { ...x, asset: x.base, base: x.base.split(":")[1] } : x);
+    const page = (list: unknown[]) => ({ status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
     if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
-    if (path.includes("/margin-config/")) return { status: 200, json: { leverage: "2" } };
+    if (path.includes("/margin-config/")) {
+      if (method === "PUT") {
+        if (this.fixedLeverage) return { status: 403, json: { code: 1, message: "not allowed" } };
+        this.leverage[body.asset] = body.leverage;
+      }
+      return { status: 200, json: { configId: "urn:cfg", marginMode: "cross", leverage: String(this.leverage[path.split("/").pop()!] ?? 1) } };
+    }
     if (path.endsWith("/positions")) return page(this.positions);
     if (path.endsWith("/trades")) return page(this.fills);
     const cancel = path.match(/orders\/(.+)\/cancel$/);
@@ -118,10 +130,19 @@ class FakePropr {
   }
 }
 
+/** Hyperliquid, its own book and the one with stocks, metals and indices. */
+const venue = (body: any) => {
+  const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": "7000" } : { ABC: "101", BTC: "101" };
+  if (body.type === "allMids") return coins;
+  if (body.type === "perpDexs") return [null, { name: "xyz" }];
+  return { universe: Object.keys(coins).map((name) => ({ name, szDecimals: 3, maxLeverage: 10 })) };
+};
+
 describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for Propr", () => {
   let fake: FakePropr;
   let m: typeof import("../server/propr-live");
   let store: (typeof import("../server/storage"))["callSheetStore"];
+  let saveKey: (key: string) => Promise<{ status: number; body: any }>;
   let press: (what: string) => Promise<{ status: number; body: any }>;
   const put = (t: CoachTrade) => store.set("trades", t.id, JSON.stringify(t), iso(Date.now()));
   const now = () => Date.now();
@@ -137,12 +158,12 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
       if (String(url).includes("propr.xyz")) {
-        out = fake.handle(String(url), init?.method ?? "GET", body);
+        out = fake.keys.includes(init?.headers?.["X-API-Key"]) ? fake.handle(String(url), init?.method ?? "GET", body) : { status: 401, json: { message: "unknown key" } };
         if (fake.loseNext && init?.method === "POST") {
           fake.loseNext = false;
           throw new TypeError("fetch failed");
         }
-      } else out = { status: 200, json: body.type === "allMids" ? { ABC: "101", BTC: "101" } : { universe: ["ABC", "BTC"].map((name) => ({ name, szDecimals: 3, maxLeverage: 10 })) } };
+      } else out = { status: 200, json: venue(body) };
       return new Response(JSON.stringify(out.json), { status: out.status, headers: { "content-type": "application/json" } });
     };
     vi.resetModules();
@@ -154,14 +175,16 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await store.clear();
     m = await import("../server/propr-live");
     m.setTestWait(1);
-    let post!: (req: unknown, res: unknown) => Promise<void>;
-    m.registerProprLiveRoutes({ get() {}, post: (_p: string, h: typeof post) => (post = h) } as never);
-    press = async (what) => {
+    const posts: Record<string, (req: unknown, res: unknown) => Promise<void>> = {};
+    m.registerProprLiveRoutes({ get() {}, post: (p: string, h: (typeof posts)[string]) => (posts[p.split("/").pop()!] = h) } as never);
+    const to = (path: string) => async (body: unknown) => {
       const out = { status: 200, body: null as any };
       const res = { status: (s: number) => ((out.status = s), res), json: (b: unknown) => ((out.body = b), res), setHeader() {} };
-      await post({ body: { do: what } }, res);
+      await posts[path]({ body }, res);
       return out;
     };
+    press = (what) => to("live")({ do: what });
+    saveKey = (key) => to("key")({ key });
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -290,6 +313,97 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect(await doc()).toMatchObject({ on: false, halted: expect.stringMatching(/loss limit/) });
     expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+  });
+  it("sends other markets only after their own test, small, under their whole name", async () => {
+    await begin();
+    const gold = (id: string) => fresh({ id, instrument: "XAU", entry: 2990, stop: 2960, target: 3100 });
+    fake.mark = 3000;
+    await put(gold("g1"));
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).decisions[0]).toMatchObject({ id: "g1", why: "not a market it trades" });
+    fake.shortNames = true;
+    expect((await press("testOther")).status).toBe(200);
+    expect(fake.on).toEqual([]);
+    expect((await doc()).testOther!.fee).toBeCloseTo(0.2 / (2 * 0.02 * 3000));
+    expect((await doc()).on).toBe(true);
+    fake.orders = [];
+    await put(gold("g2"));
+    await tick();
+    await tick();
+    expect(fake.entries).toHaveLength(1);
+    expect(fake.entries[0]).toMatchObject({ asset: "xyz:GOLD", price: "2990" });
+    const t = (await doc()).trades[0];
+    expect(t.sends).toEqual([]);
+    expect(t.ticket.risk).toBeGreaterThan(2.3);
+    expect(t.ticket.risk).toBeLessThanOrEqual(2.5);
+  });
+  it("sends a futures call and a coach's level at the index's own price", async () => {
+    await begin();
+    fake.mark = 7000;
+    const at = Math.floor(now() / 300_000) * 300;
+    const bars = (src: string, base: number, upTo: number, later = 0) => {
+      const t = Array.from({ length: 40 }, (_, i) => upTo - (40 - i) * 300);
+      const flat = (x: number) => t.map(() => x);
+      return JSON.stringify({ instrument: "X", tf: 300, t, o: flat(base), h: flat(base + 2), l: flat(base - 2), c: flat(base), updatedAt: at, fetchedAt: Math.floor(now() / 1000) + 5 + later, src });
+    };
+    await store.set("candles", "SPX@5m", bars("hyperliquid-tradfi", 7000, at), iso(now()));
+    await store.set("candles", "ES@5m", bars("yahoo", 7015, at - 900), iso(now()));
+    await store.set("meta", "pilotPrefs", JSON.stringify({ levelSources: ["coach-a"], instruments: ["ES"] }), iso(now()));
+    const live = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...live, testOther: { at: "", state: "passed", steps: [], fee: 0.0001 } }), iso(now()));
+    await put(fresh({ id: "e1", instrument: "ES", entry: 6990, stop: 6960, target: 7100 }));
+    await tick();
+    const roll = (await import("../shared/propr-other")).contractRoll(now());
+    if (roll) return expect(fake.entries).toEqual([]);
+    expect(fake.entries.map((o) => o.price)).toEqual(["6975"]);
+    expect(fake.on.find((o) => o.type === "stop_market")!.triggerPrice).toBe("6945");
+    // The coach moves his stop, in his own prices.
+    fake.fill(fake.entries[0]);
+    await tick();
+    await put(fresh({ id: "e1", instrument: "ES", status: "open", entry: 6990, stop: 6960, target: 7100, events: [{ at: iso(now() + 5000), kind: "stop", price: 6980 }] as never }));
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 10_000);
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["6965"]);
+    await put(fresh({ id: "e1", instrument: "ES", status: "win" }));
+    for (let i = 0; i < 4; i++) await tick();
+    expect(fake.on).toEqual([]);
+    // A box near price, his numbers; one far away waits.
+    const box = (price: number) => ({ label: "Box", price, priceHigh: price + 5, tradable: true });
+    await store.set("calls", "c1", JSON.stringify({ id: "c1", source: "coach-a", date: iso(now()).slice(0, 10), items: [{ instrument: "ES", at: iso(now()), levels: [box(7000), box(6800)] }] }), iso(now()));
+    fake.orders = [];
+    await tick();
+    expect(fake.entries).toEqual([]);
+    // Worked from the next finished bar on.
+    await store.set("candles", "SPX@5m", bars("hyperliquid-tradfi", 7000, at + 300, 300), iso(now()));
+    await m.proprLiveTick((at + 301) * 1000);
+    expect(fake.entries.map((o) => o.price)).toEqual(["6990"]);
+    expect((await doc()).trades[0]).toMatchObject({ id: expect.stringMatching(/^lv:limit:/), state: "resting" });
+  });
+  it("raises the leverage before an order, and counts with the old one when it may not", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    expect(fake.leverage).toEqual({ ABC: 2 });
+    expect((await doc()).trades[0].leverage).toBe(2);
+    fake.leverage = {};
+    fake.fixedLeverage = true;
+    fake.orders = [];
+    await put(fresh({ id: "t2", instrument: "BTC" }));
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "t2", leverage: 1 });
+  });
+  it("takes a key Propr knows, keeps it sealed, and uses it over the environment's", async () => {
+    const { sql } = await import("../server/db");
+    await sql`DELETE FROM server_secrets`;
+    expect((await saveKey("hello")).status).toBe(400);
+    expect((await saveKey("pk_live_wrong123")).body.message).toMatch(/refused the key/);
+    fake.keys = ["pk_live_right123"];
+    expect((await saveKey(" pk_live_right123 ")).status).toBe(200);
+    const [row] = await sql<{ sealed: string }[]>`SELECT sealed FROM server_secrets`;
+    expect(row.sealed).toMatch(/^v1\./);
+    expect(row.sealed).not.toContain("right");
+    expect((await press("test")).status).toBe(200);
+    await sql`DELETE FROM server_secrets`;
   });
   it("is not a document a task may write", async () => {
     const { applyCallWrites } = await import("../server/call-sheet-api");

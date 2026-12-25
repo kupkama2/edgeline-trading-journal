@@ -539,6 +539,12 @@ server, three buttons there do it for real:
 - **Test** buys the smallest BTC order on the account, checks that its stop
   and target are attached, moves the stop, and closes it. Costs about $0.15.
 - **Start** (once the test passed on that account) sends new calls as orders.
+- **Test other markets** does the same with about $50 of gold. Once passed,
+  calls on stocks, metals, oil, forex and indices are sent too, at a fifth of
+  a crypto trade's risk (0.05% of the account), and so are the levels of the
+  coaches in `meta/pilotPrefs`, at half of that. Futures prices (ES, NQ) are
+  moved by the gap to the index perp, measured on the same minutes of both;
+  while the futures are closed or change contract, nothing new is taken.
 - **Stop** cancels what is waiting. Open positions keep their stops and are
   followed to their end.
 
@@ -548,8 +554,9 @@ do not run it on those). Every limit is a share of the account's own size. What 
 
 | Variable | Default | |
 |---|---|---|
-| `PROPR_API_KEY` | none | From Settings in the Propr app. Set it in Render only. |
+| `PROPR_API_KEY` | none | Only if the key is not saved on the pilot page, where it is kept encrypted. The key needs Orders and Account details read and write; Positions, Trades and Challenges read. |
 | `PROPR_SIZE` | 5000 | The size the paper decisions use without a key. A real account's size is read from Propr; this stands in only if Propr does not say. |
 | `PROPR_LIVE` | on | `off` stops everything that sends, open positions included: their stops stay at Propr, nobody follows them. |
+| `PROPR_OTHER` | on | `off` takes nothing new beside crypto. |
 | `PROPR_TEST` | on | `off` stops the paper decisions. |
 | `PROPR_BASE` | `https://api.propr.xyz/v1` | `https://api.beta.propr.xyz/v1` for Propr's test system. |
