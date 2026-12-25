@@ -379,27 +379,38 @@ export async function placeOrder(v: Venue, o: OrderParams): Promise<VenueOrder> 
 /**
  * Take a bracket off the book. It is an algo order on any current host; a
  * trade sent before the venue moved them may still hold a plain one, so a
- * refusal from the algo endpoint falls through to the plain cancel.
+ * refusal from the algo endpoint falls through to the plain cancel. Only
+ * "no such order" from both means it is gone: a bad signature, a rate limit
+ * or a venue error on the first says nothing about an order still resting.
  */
 export async function cancelBracket(v: Venue, symbol: string, id: number): Promise<void> {
   try {
     await call(v, "DELETE", "/fapi/v1/algoOrder", { algoId: id });
     return;
   } catch (err) {
-    if (!(err instanceof BinanceError)) throw err;
+    if (!(err instanceof BinanceError) || err.rateLimited) throw err;
+    if (await cancelledPlain(v, symbol, id)) return;
+    if (!noSuchOrder(err)) throw err;
   }
-  await cancelOrder(v, symbol, id);
 }
 
-export async function cancelOrder(v: Venue, symbol: string, orderId: number): Promise<void> {
+/** The venue does not know the order: filled, cancelled already, or never of this kind. */
+const noSuchOrder = (err: unknown) => err instanceof BinanceError && (err.code === -2011 || err.code === -2013 || err.status === 404);
+
+/** Cancelled now: true. Not there to cancel: false. */
+async function cancelledPlain(v: Venue, symbol: string, orderId: number): Promise<boolean> {
   try {
     await call(v, "DELETE", "/fapi/v1/order", { symbol, orderId });
+    return true;
   } catch (err) {
-    // Already gone — filled, or cancelled from the venue's own screen. The
-    // outcome asked for is the outcome there is.
-    if (err instanceof BinanceError && (err.code === -2011 || err.code === -2013)) return;
+    if (err instanceof BinanceError && (err.code === -2011 || err.code === -2013)) return false;
     throw err;
   }
+}
+
+/** Already gone (filled, or cancelled from the venue's own screen) counts as cancelled: the outcome asked for is the outcome there is. */
+export async function cancelOrder(v: Venue, symbol: string, orderId: number): Promise<void> {
+  await cancelledPlain(v, symbol, orderId);
 }
 
 export interface Placed {

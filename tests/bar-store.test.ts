@@ -58,6 +58,57 @@ describe("the bar store", () => {
     expect(r!.candles.find((k) => k.t === T0)!.c).toBe(T0 + 2 * MIN);
   });
 
+  it("draws an open trade's chart without waiting when its start has moved back over a bar since the warm-up", async () => {
+    const v = venue();
+    await liveBars("k", "1m", T0 - 90 * MIN, T0, 1200, v.read, { now: T0, allowLateStart: true });
+    const now = T0 + 30_000;
+    const r = await liveBars("k", "1m", T0 - 91 * MIN, now, 1200, v.read, { now, staleOk: true });
+    // Exactly the window asked for, and only the bars since the warm-up read, behind it.
+    expect(r!.candles).toEqual(Array.from({ length: 92 }, (_, i) => bar(T0 - 91 * MIN + i * MIN, T0)));
+    expect(r!.coveredTo).toBe(now);
+    expect(v.asked.slice(1)).toEqual([{ from: T0, to: now }]);
+    await new Promise((res) => setTimeout(res, 20));
+  });
+
+  it("never reaches back past the length of a series", async () => {
+    const v = venue();
+    // Ten bars of room: ten bars further back, not thirty, and no bar at either end lost to the cap.
+    const from = T0 - (PER_SERIES - 11) * MIN;
+    const r = await liveBars("k", "1m", from, T0, 5000, v.read, { now: T0, allowLateStart: true });
+    expect(v.asked).toEqual([{ from: from - 10 * MIN, to: T0 }]);
+    expect(barStoreSize().bars).toBe(PER_SERIES);
+    expect([r!.candles[0].t, r!.candles.at(-1)!.t]).toEqual([from, T0]);
+    // No room at all: read as asked.
+    const w = venue();
+    expect(await liveBars("full", "1m", T0 - PER_SERIES * MIN, T0, 5000, w.read, { now: T0, allowLateStart: true })).not.toBeNull();
+    expect(w.asked).toEqual([{ from: T0 - PER_SERIES * MIN, to: T0 }]);
+  });
+
+  it("does not ask again for the time before a coin was listed", async () => {
+    const v = venue();
+    const listed = T0 - 20 * MIN;
+    const read: BarRead = async (from, to, late, max) => {
+      const r = await v.read(from, to, late, max);
+      return { ...r, candles: r.candles.filter((k) => k.t >= listed) };
+    };
+    for (let i = 0; i <= 10; i++) {
+      const r = await liveBars("new", "1m", T0 - (25 + i) * MIN, T0, 1200, read, { now: T0 + i, allowLateStart: true });
+      expect(r!.candles[0].t).toBe(listed);
+      expect(r!.candles).toHaveLength(21);
+    }
+    expect(v.asked).toEqual([{ from: T0 - 55 * MIN, to: T0 }]);
+  });
+
+  it("reads exactly the window asked for when it is not a chart's: the settler judges on those bars", async () => {
+    const v = venue();
+    await liveBars("k", "1m", T0 - 10 * MIN, T0, 1200, v.read, { now: T0 });
+    await liveBars("k", "1m", T0 - 12 * MIN, T0, 1200, v.read, { now: T0 });
+    expect(v.asked).toEqual([
+      { from: T0 - 10 * MIN, to: T0 },
+      { from: T0 - 12 * MIN, to: T0 - 10 * MIN - 1 },
+    ]);
+  });
+
   it("answers a chart from what is held at once when it may, and catches up behind it", async () => {
     const v = venue();
     await liveBars("k", "1m", T0 - 10 * MIN, T0, 1200, v.read, { now: T0 });

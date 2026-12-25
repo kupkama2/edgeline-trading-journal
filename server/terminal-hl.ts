@@ -257,8 +257,9 @@ async function moveWaiting(userId: number, tradeId: number, change: LevelChange)
     }
     try {
       return { was, now: levels, out: (await rest(x, levels)) as Record<string, unknown> };
-    } catch (err) {
+    } catch (err: any) {
       await x.s.updateTrade(x.t.id, { entryPrice: levels.entry, initialStop: levels.stop, ...targetPatch(x.t, levels.target) } as any);
+      if (err?.status === 504) throw httpError(504, `The old order is off the book and the trade is paused. ${said(err)}`);
       throw httpError(400, `The old order is off the book and the new one was refused, so the trade is paused: ${said(err)}`);
     }
   });
@@ -802,6 +803,10 @@ export function registerTerminalHlRoutes(app: Express): void {
     if (rest <= v.size * 1e-6) throw httpError(400, `With the other ${what} that is the whole position: move the main one instead.`);
     return sz;
   };
+  /** A set keeps one stop and one target (server/stop-guard.ts merges whatever else is on the book), so a partial would be pulled or grow to the whole position. */
+  const refuseOnSet = (t: TradeWithTags) => {
+    if ((t as any).setId) throw httpError(400, "A ladder keeps one stop and one target for the whole position, so a partial can't rest on it. Close part of it at market instead.");
+  };
   /** The take-profits of the open position on a coin: the master (takes the rest) and each partial, with its share of the size now. */
   app.get(
     "/api/terminal/hl/exits",
@@ -846,6 +851,7 @@ export function registerTerminalHlRoutes(app: Express): void {
       const { tradeId, price, pct, oid } = tradeBody.extend({ price: z.number().positive(), pct: z.number().positive().max(99), oid: z.number().int().positive().optional() }).parse(req.body);
       const out = await locked(req, async () => {
         const v = await onVenue(req, tradeId);
+        refuseOnSet(v.t);
         const px = hlPrice(price, v.m.szDecimals);
         if (v.mid != null && (v.long ? px <= v.mid : px >= v.mid)) throw httpError(400, "Price is already past that: close at market instead.");
         const book = await openOrdersFor(v.a.wallet, v.m.coin);
@@ -877,6 +883,7 @@ export function registerTerminalHlRoutes(app: Express): void {
       const { tradeId, price, pct, oid } = tradeBody.extend({ price: z.number().positive(), pct: z.number().positive().max(99), oid: z.number().int().positive().optional() }).parse(req.body);
       const out = await locked(req, async () => {
         const v = await onVenue(req, tradeId);
+        refuseOnSet(v.t);
         const px = hlPrice(price, v.m.szDecimals);
         if (v.mid != null && (v.long ? px >= v.mid : px <= v.mid)) throw httpError(400, `Price ${v.mid} is already through ${px}: close that part at market instead.`);
         const book = await openOrdersFor(v.a.wallet, v.m.coin);

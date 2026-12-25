@@ -8,6 +8,7 @@ import { inView, netOf, openNet, pilotReasons, tally, wasFilled, wayOf, type Pil
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import { SideWord, fmtCallTime, rText, tone } from "./record-bits";
 import type { SectionProps } from "./traders";
+import ProprTest from "./propr-test";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 
@@ -212,6 +213,7 @@ export default function PilotSection({ sheet, go }: SectionProps) {
         </details>
       )}
       {!seen.length && <p className="text-sm text-muted-foreground">{doc.positions.length ? "No trades in this choice." : "Nothing taken yet: it takes each trade a coach posts from here on."}</p>}
+      <ProprTest />
     </div>
   );
 }

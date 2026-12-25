@@ -44,6 +44,13 @@ describe("stop guard", () => {
     expect(logs[0]).toMatchObject({ action: "stop-guard", tradeId: 7, ok: true });
   });
 
+  it("places one for a position whose stop closes only a part of it, and says that is what it was", async () => {
+    await guardStops(s, acct, 1, [pos({ partStop: true })], { ETH: 3100 }, 0);
+    await guardStops(s, acct, 1, [pos({ partStop: true })], { ETH: 3100 }, STOP_GRACE_MS);
+    expect(sent).toHaveLength(1);
+    expect(told[0]).toMatch(/ETH long had a stop on only part of it.*Stop placed at 3,000/);
+  });
+
   it("does nothing while a stop rests", async () => {
     await guardStops(s, acct, 1, [pos({ hasStop: true })], { ETH: 3100 }, 0);
     await guardStops(s, acct, 1, [pos({ hasStop: true })], { ETH: 3100 }, STOP_GRACE_MS * 10);

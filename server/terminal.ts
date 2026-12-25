@@ -785,7 +785,13 @@ const openTo = new Map<number, { at: number; ok: boolean }>();
 async function terminalOpenTo(userId: number): Promise<boolean> {
   const hit = openTo.get(userId);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.ok;
-  const u = await accounts.byId(userId).catch(() => undefined);
+  let u: Awaited<ReturnType<typeof accounts.byId>>;
+  try {
+    u = await accounts.byId(userId);
+  } catch {
+    // The database did not answer: asked again next pass, not remembered as a no.
+    return false;
+  }
   // The allowlist: the routes also ask for the owner, which the session knows; here the list is the gate.
   const ok = terminalAllowed(u?.email);
   openTo.set(userId, { at: Date.now(), ok });
@@ -1441,12 +1447,16 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
       }
       const was = currentStop(t);
       let next: Awaited<ReturnType<typeof placeOrder>>;
+      let oldOff = false;
       try {
         next = await logged(store(req), "move-stop", ref.account, t.id, { price }, async () => {
           if (ref.stopOrderId != null) await cancelBracket(venue, ref.symbol, ref.stopOrderId);
+          oldOff = true;
           return placeOrder(venue, bracketAt("stop", price, rules, side, `${ref.tag}-s${Date.now().toString(36)}`));
         });
       } catch (err) {
+        // The old stop was not taken off: it stands, and so does the record of it. Were it gone after all, the read-back says so.
+        if (!oldOff) throw err;
         // The cancel may have gone through and the placement not: the old stop goes back where it was, and if that fails too the record says the position has none.
         const back =
           ref.stopOrderId != null && was != null
@@ -1506,12 +1516,21 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
       }
       const lastTarget = [...(ref.moves ?? [])].reverse().find((m) => m.kind === "target")?.to ?? t.initialTarget ?? null;
       let next: Awaited<ReturnType<typeof placeOrder>>;
+      const on = new Set(ref.targetOrderIds);
       try {
         next = await logged(store(req), "move-target", ref.account, t.id, { price }, async () => {
-          for (const id of ref.targetOrderIds) await cancelBracket(venue, ref.symbol, id);
+          for (const id of ref.targetOrderIds) {
+            await cancelBracket(venue, ref.symbol, id);
+            on.delete(id);
+          }
           return placeOrder(venue, bracketAt("target", price, rules, side, `${ref.tag}-t${Date.now().toString(36)}`));
         });
       } catch (err) {
+        // One could not be taken off: it stands, and the record names what still rests.
+        if (on.size) {
+          if (on.size < ref.targetOrderIds.length) await s.updateTrade(t.id, { terminal: formatTerminalRef({ ...ref, targetOrderIds: Array.from(on) }) } as any);
+          throw err;
+        }
         // The targets may be off and the new one not on: the last one goes back, or the record stops naming orders that no longer rest.
         const back =
           ref.targetOrderIds.length && lastTarget != null
@@ -1655,19 +1674,25 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
           closeAtMarket(venue, ref.symbol, ref.positionSide, fmtQty(Math.abs(pos.amt), rules), `${ref.tag}-x${Date.now().toString(36)}`),
         );
       }
+      // The position is flat by now: an order that will not come off is said once the close is on record, and does not keep the others on.
+      let left: unknown = null;
       await logged(store(req), "cancel-brackets", ref.account, t.id, {}, async () => {
-        for (const id of [ref.stopOrderId, ...ref.targetOrderIds]) if (id != null) await cancelBracket(venue, ref.symbol, id);
         // A resting add would reopen the side after the close.
-        for (const id of ref.addOrderIds ?? []) await cancelOrder(venue, ref.symbol, id);
+        const off = [...[ref.stopOrderId, ...ref.targetOrderIds].map((id) => [cancelBracket, id] as const), ...(ref.addOrderIds ?? []).map((id) => [cancelOrder, id] as const)];
+        let failed: unknown = null;
+        for (const [cancel, id] of off) if (id != null) await cancel(venue, ref.symbol, id).catch((err) => (failed ??= err));
+        if (failed) throw failed;
         return { cancelled: true };
-      });
+      }).catch((err) => (left = err));
       const nextRef: TerminalRef = {
         ...ref,
         closeOrderIds: [...(ref.closeOrderIds ?? []), ...(closeOrder ? [closeOrder.orderId] : [])],
         ...(closeOrder ? { moves: [...(ref.moves ?? []), moveAt(t, ref, "close", mark, { qty: Math.abs(pos!.amt) })] } : {}),
       };
       const stamped = (await s.updateTrade(t.id, { terminal: formatTerminalRef(nextRef) } as any)) ?? t;
-      res.json({ trade: await reconcileOne(store(req), stamped, { venue, acct }) });
+      const after = await reconcileOne(store(req), stamped, { venue, acct });
+      if (left) throw httpError(502, `Closed, but an order of it could not be taken off the book: ${said(left)}`);
+      res.json({ trade: after });
     })),
   );
 
@@ -1747,7 +1772,12 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
       // Filled in the meantime: the ordinary read-back opens it, and there is nothing to move.
       if (current && current.executedQty > 0) return res.json({ trade: await reconcileOne(s, t, { venue, acct }), order: null });
       const next = await logged(store(req), "move-entry", ref.account, t.id, { price }, async () => {
-        if (ref.entryOrderId != null) await cancelOrder(venue, ref.symbol, ref.entryOrderId);
+        if (ref.entryOrderId != null) {
+          await cancelOrder(venue, ref.symbol, ref.entryOrderId);
+          // It may have filled, in part or whole, before the cancel reached it: the whole size again would be on top of that.
+          const old = await orderById(venue, ref.symbol, ref.entryOrderId);
+          if (old && old.executedQty > 0) return null;
+        }
         return placeOrder(venue, {
           symbol: ref.symbol,
           positionSide: ref.positionSide,
@@ -1759,6 +1789,7 @@ export function registerTerminalRoutes(app: Express, deps: { llm?: (prompt: stri
           newClientOrderId: `${ref.tag}-e${Date.now().toString(36)}`,
         });
       });
+      if (!next) return res.json({ trade: await reconcileOne(s, t, { venue, acct }), order: null });
       const to = Number(next.price ?? price);
       const stop = ref.armOnFill ? Number(ref.armOnFill.stop.stopPrice) : (t.initialStop ?? null);
       const after = await s.updateTrade(t.id, {

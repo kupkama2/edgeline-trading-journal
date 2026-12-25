@@ -808,15 +808,31 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
   const [confirm, setConfirm] = useState(false);
   // Real money asks for a word, not a click: a second click is a reflex.
   const [typed, setTyped] = useState("");
+  // However it closes, the word goes with it: the next plan asks for it again.
+  const closeConfirm = () => {
+    setConfirm(false);
+    setTyped("");
+  };
   const armedToSend = env !== "live" || typed.trim().toUpperCase() === "SEND";
+
+  // A new symbol is a new drawing, and its price is its own: cleared before the entry is filled in below.
+  useEffect(() => {
+    setEntry("");
+    setStop("");
+    setTargets([""]);
+    setQty("");
+  }, [symbol]);
 
   // A market entry is priced where the market is; the field follows the tape.
   // A limit starts there too, as a line to drag — not as a blank to fill.
+  // While a new market's bars load the chart still holds the last one's: neither takes that price.
+  const ownBars = candlesQ.isPlaceholderData ? undefined : candlesQ.data?.candles;
+  const marketAt = ownBars ? last : null;
+  const limitAt = ownBars?.[ownBars.length - 1]?.c ?? null;
   useEffect(() => {
-    if (entryType === "market" && last != null) setEntry(String(last));
-    if (entryType === "limit" && last != null && numOrNull(entry) == null) setEntry(String(last));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entryType, last]);
+    if (entryType === "market" && marketAt != null) setEntry(String(marketAt));
+    if (entryType === "limit" && limitAt != null) setEntry((e) => (numOrNull(e) == null ? String(limitAt) : e));
+  }, [entryType, marketAt, limitAt, symbol]);
 
   /*
    * How far a stop sits when it is added from the chart: about two bars'
@@ -848,13 +864,6 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, ticketToo, entry, stop, targets, side, typicalRange, rule]);
-  // A new symbol is a new drawing.
-  useEffect(() => {
-    setStop("");
-    setTargets([""]);
-    setQty("");
-  }, [symbol]);
-
   const planFor = useCallback(
     (forSide: "long" | "short"): TerminalPlan | null => {
       const e = numOrNull(entry);
@@ -1070,8 +1079,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
       const now = chartNowRef.current();
       const context = buildEntryContext({ market: symbol, tf: now.tf, side: plan.side, entry: plan.entryPrice, stop: plan.stop, target: plan.targets[0] ?? null, levels: now.levels, fibs: now.fibs, tick: rule?.tickSize ?? null });
       const r = await send.mutateAsync({ account, plan, gate: gatePassFor(gateKey) ?? undefined, context });
-      setConfirm(false);
-      setTyped("");
+      closeConfirm();
       if (r.refused.length) {
         toast({
           title: "Sent — but the venue refused part of it",
@@ -1848,7 +1856,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
         </DialogContent>
       </Dialog>
 
-      <Dialog open={confirm} onOpenChange={(o) => !o && setConfirm(false)}>
+      <Dialog open={confirm} onOpenChange={(o) => !o && closeConfirm()}>
         <DialogContent className="max-w-sm" data-testid="dialog-terminal-confirm">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-sm">
@@ -1879,7 +1887,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
             </label>
           )}
           <div className="flex justify-end gap-2 pt-2">
-            <Button variant="ghost" size="sm" onClick={() => { setConfirm(false); setTyped(""); }} data-testid="button-terminal-confirm-no">
+            <Button variant="ghost" size="sm" onClick={closeConfirm} data-testid="button-terminal-confirm-no">
               Not yet
             </Button>
             <Button size="sm" className={side === "long" ? "bg-gain text-black hover:bg-gain/85" : "bg-loss text-white hover:bg-loss/85"} onClick={() => void doSend()} disabled={send.isPending || !armedToSend} data-testid="button-terminal-confirm-yes">

@@ -150,6 +150,9 @@ export function sizePlan(p: TerminalPlan, r: SymbolRules): SizedPlan {
       problems.push(`That is below ${r.symbol}'s smallest size (${r.minQty}). Risk more, or move the stop closer.`);
     else if (r.minNotional > 0 && notional < r.minNotional)
       problems.push(`${r.symbol} needs at least ${r.minNotional} USDT of notional; this is ${notional.toFixed(2)}.`);
+    // Every target but the last takes an equal share by quantity (ordersForPlan).
+    else if (p.targets.length > 1 && (Number(fmtQty(qtyNumber / p.targets.length, r)) < r.minQty || Number(fmtQty(qtyNumber / p.targets.length, r)) <= 0))
+      problems.push(`${qty} over ${p.targets.length} targets is below ${r.symbol}'s smallest size (${r.minQty}) each. Use fewer targets, or risk more.`);
   }
   return {
     qty,

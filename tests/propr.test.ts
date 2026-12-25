@@ -1,0 +1,156 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PROPR_LIMITS, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import type { PilotPos } from "../shared/pilot";
+import type { CoachTrade } from "../shared/call-sheet-view";
+
+// Made-up coach, market and prices.
+const NOW = Date.parse("2026-03-02T10:00:00Z");
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const trade = (x: Partial<CoachTrade> = {}): CoachTrade => ({ id: "t1", source: "coach-a", instrument: "ABC", status: "planned", side: "long", entry: 100, stop: 95, target: 115, postedAt: ago(5), ...x });
+const market: ProprMarket = { coin: "ABC", szDecimals: 2, mid: 101 };
+const empty = (): ProprBook => ({ openRisk: 0, margin: 0, day: 0, sides: new Map() });
+const judge = (t = trade(), m: ProprMarket | null = market, book = empty()) => proprJudge(t, m, 5000, book, NOW);
+
+describe("propr: which calls it takes", () => {
+  it("sizes a call to a quarter percent, and half that when something was inferred", () => {
+    expect(judge().ticket).toEqual({ coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 2.5, risk: 12.5 });
+    expect(judge(trade({ inferred: ["stop"] })).ticket?.risk).toBe(6.25);
+  });
+  it("refuses what is late, gone, or not crypto", () => {
+    expect(judge(trade({ status: "open", postedAt: ago(16) })).why).toBe("seen too late");
+    expect(judge(trade({ postedAt: ago(25 * 60) })).why).toBe("seen too late");
+    expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
+    expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
+    expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price is past the target");
+    expect(judge(trade(), null).why).toBe("not a crypto market");
+    expect(judge(trade({ instrument: "XAU" })).why).toBe("not a crypto market");
+    expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
+    expect(judge(trade({ stop: null })).why).toBe("no usable entry and stop");
+  });
+  it("does not rest a limit where a planned breakout would fill early", () => {
+    expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");
+    expect(judge(trade({ side: "short", stop: 105, target: 85 }), { ...market, mid: 102 }).why).toBe("waits for a breakout");
+    // The coach is already in: a slightly better price is only a better fill.
+    expect(judge(trade({ status: "open" }), { ...market, mid: 98 }).ticket).not.toBeNull();
+  });
+  it("never holds both sides of a coin, nor the same side twice", () => {
+    const book = { ...empty(), sides: new Map([["ABC", "short" as const]]) };
+    expect(judge(trade(), market, book).why).toBe("opposes the short on ABC");
+    expect(judge(trade({ side: "short", entry: 102, stop: 107, target: 87 }), market, book).why).toBe("already short ABC");
+  });
+  it("stops at the open-risk, margin and day limits", () => {
+    expect(judge(trade(), market, { ...empty(), openRisk: 62.5 }).ticket).not.toBeNull();
+    expect(judge(trade(), market, { ...empty(), openRisk: 63 }).why).toBe("too much is at risk already");
+    expect(judge(trade(), market, { ...empty(), margin: 2400 }).why).toBe("needs too much margin");
+    expect(judge(trade(), market, { ...empty(), day: -PROPR_LIMITS.dayLoss * 5000 }).why).toBe("the day's loss limit is reached");
+  });
+});
+
+describe("propr: where the account stands", () => {
+  const decision = (id: string, coin = "ABC"): ProprDecision => ({ id, at: ago(60), source: "coach-a", instrument: coin, side: "long", ticket: { coin, side: "long", entry: 100, stop: 95, target: null, size: 2, risk: 10 }, why: null });
+  const pos = (x: Partial<PilotPos>): PilotPos => ({ id: "a", source: "", instrument: "ABC", side: "long", tier: 1, risk: 100, entry: 100, stop0: 95, stop: 95, target: null, qty: 20, state: "open", seenAt: 0, checkedTo: 0, left: 1, realised: 0, took: [], ...x });
+  const doc = (...d: ProprDecision[]): ProprDoc => ({ size: 5000, from: 0, decisions: d });
+  it("counts a call in full until the paper position says otherwise", () => {
+    expect(proprBook(doc(decision("a")), [], NOW)).toMatchObject({ openRisk: 10, margin: 100, day: 0 });
+    expect(proprBook(doc(decision("a")), [pos({ stop: 100 })], NOW).openRisk).toBe(0);
+    expect(proprBook(doc(decision("a")), [pos({ left: 0.5 })], NOW)).toMatchObject({ openRisk: 5, margin: 50 });
+  });
+  it("counts today's closed trades, from midnight UTC", () => {
+    const today = NOW / 1000 - 3600;
+    const b = proprBook(doc(decision("a"), decision("b", "XYZ")), [pos({ state: "done", r: -1, closedAt: today }), pos({ id: "b", state: "done", r: -1, closedAt: today - 86_400 })], NOW);
+    expect(b).toMatchObject({ openRisk: 0, day: -10 });
+    expect(b.sides.size).toBe(0);
+  });
+  it("lets go of a trade the pilot no longer knows after two days", () => {
+    const old = { ...decision("a"), at: ago(49 * 60) };
+    expect(proprBook(doc(old), [], NOW).openRisk).toBe(0);
+    expect(proprBook(doc(old), [pos({ state: "open" })], NOW).openRisk).toBe(10);
+  });
+  it("keeps one decision a call, and a taken trade through any number of refusals", () => {
+    expect(withDecision(doc(decision("a")), decision("a")).decisions).toHaveLength(1);
+    let d = doc(decision("a"));
+    for (let i = 0; i < 400; i++) d = withDecision(d, { ...decision(`r${i}`), ticket: null, why: "seen too late" });
+    expect(d.decisions).toHaveLength(301);
+    expect(d.decisions.some((x) => x.id === "a")).toBe(true);
+  });
+});
+
+describe("propr: the orders", () => {
+  const ids = (p: string) => `ID-${p}`;
+  it("sends the entry, stop and target as one group", () => {
+    const { orderGroupId, orders } = proprOrders("acc", judge().ticket!, ids);
+    expect(orderGroupId).toBe("ID-group");
+    expect(orders.map((o) => [o.type, o.side, o.price, o.triggerPrice, o.reduceOnly, o.intentId])).toEqual([
+      ["limit", "buy", "100", undefined, false, "ID-entry"],
+      ["stop_market", "sell", undefined, "95", true, "ID-stop"],
+      ["take_profit_limit", "sell", "115", "115", true, "ID-target"],
+    ]);
+    expect(orders.every((o) => o.quantity === "2.5" && o.positionSide === "long" && o.asset === "ABC")).toBe(true);
+  });
+  it("leaves the target out when there is none, and turns the sides for a short", () => {
+    const { orders } = proprOrders("acc", judge(trade({ side: "short", entry: 102, stop: 107, target: null })).ticket!, ids);
+    expect(orders.map((o) => o.side)).toEqual(["sell", "buy"]);
+  });
+  it("makes a valid ULID, the same for the same input", () => {
+    const h = Uint8Array.from({ length: 32 }, (_, i) => i * 7);
+    const a = ulidOf(1469918176385, h);
+    expect(a).toMatch(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/);
+    expect(a.slice(0, 10)).toBe("01ARYZ6S41");
+    expect(ulidOf(1469918176385, h)).toBe(a);
+  });
+});
+
+describe.skipIf(!process.env.DATABASE_URL)("propr: the clock", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.doUnmock("undici");
+    vi.resetModules();
+  });
+  it("decides each new call once, sends nothing, and leaves alone what came before it started", async () => {
+    vi.stubEnv("PROPR_API_KEY", "pk_test");
+    const asked: { url: string; method: string; type?: string }[] = [];
+    const answerFetch = async (url: unknown, init?: RequestInit) => {
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      asked.push({ url: String(url), method: init?.method ?? "GET", type: body.type });
+      const answer = body.type === "allMids" ? { ABC: "101" } : body.type === "meta" ? { universe: [{ name: "ABC", szDecimals: 2, maxLeverage: 10 }] } : { data: [{ accountId: "urn:prp-account:x" }] };
+      return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    // Hyperliquid is read through undici, Propr through the plain fetch.
+    vi.stubGlobal("fetch", answerFetch);
+    vi.resetModules();
+    vi.doMock("undici", async (actual) => ({ ...(await actual<typeof import("undici")>()), fetch: answerFetch }));
+    const { initSchema, callSheetStore } = await import("../server/storage");
+    await initSchema();
+    await callSheetStore.clear();
+    const { runPropr, readPropr, ordersOf, registerProprRoutes } = await import("../server/propr");
+    const put = (t: CoachTrade) => callSheetStore.set("trades", t.id, JSON.stringify(t), ago(0));
+
+    await put(trade({ id: "before", postedAt: ago(10) }));
+    expect(await runPropr(NOW)).toEqual([]);
+    const later = NOW + 30 * 60_000;
+    const at = new Date(later - 60_000).toISOString();
+    await put(trade({ id: "one", postedAt: at }));
+    await put(trade({ id: "other-side", side: "short", entry: 102, stop: 107, target: 87, postedAt: new Date(later - 30_000).toISOString() }));
+    await put(trade({ id: "unlisted", instrument: "QQZ", postedAt: at }));
+    await put(trade({ id: "wallet", wallet: true, postedAt: at }));
+    const got = Object.fromEntries((await runPropr(later)).map((d) => [d.id, d.why]));
+    expect(got).toEqual({ one: null, "other-side": "opposes the long on ABC", unlisted: "not a crypto market" });
+    expect(await runPropr(later + 60_000)).toEqual([]);
+
+    const doc = (await readPropr())!;
+    const one = doc.decisions.find((d) => d.id === "one")!;
+    expect(ordersOf(one)!.orders).toHaveLength(3);
+    expect(ordersOf(one)).toEqual(ordersOf(one));
+    expect(new Set(ordersOf(one)!.orders.map((o) => o.intentId)).size).toBe(3);
+
+    let route!: (req: unknown, res: unknown) => Promise<void>;
+    registerProprRoutes({ get: (_p: string, h: typeof route) => (route = h) } as never);
+    let sent: any;
+    await route({}, { setHeader() {}, json: (x: unknown) => (sent = x) });
+    expect(sent.link).toEqual({ ok: true, text: "Propr connected" });
+    expect(sent.decisions).toHaveLength(3);
+    // Propr was only ever read from.
+    expect(asked.filter((a) => a.url.includes("propr.xyz")).map((a) => a.method)).toEqual(["GET"]);
+  });
+});
