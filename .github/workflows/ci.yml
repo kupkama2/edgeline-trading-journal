@@ -13,8 +13,32 @@ on:
   push:
     branches: [main, "claude/**"]
 
-# Two jobs side by side: the build needs no database, and neither waits on the other.
+# Jobs side by side: the build needs no database, and neither waits on the other.
 jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --include=dev
+
+      # What tsc worked out last time, so it checks again only what a change touches.
+      # It compares file contents, so an old copy costs time and never hides an error.
+      - uses: actions/cache@v4
+        with:
+          path: node_modules/typescript/tsbuildinfo
+          key: tsc-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}
+          restore-keys: tsc-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -29,9 +53,6 @@ jobs:
       # devDependencies, and vite/esbuild/tsx all live there.
       - name: Install
         run: npm ci --include=dev
-
-      - name: Typecheck
-        run: npx tsc --noEmit
 
       # Runs the real build script, so a broken vite/esbuild config fails here
       # rather than on Render.
