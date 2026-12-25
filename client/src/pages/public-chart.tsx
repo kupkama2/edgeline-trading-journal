@@ -6,6 +6,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Camera, ChartCandlestick, ChevronDown, Download, Maximize2, Minimize2, Moon, Redo2, Search, Settings2, Sun, Undo2, Upload } from "lucide-react";
+import { ErrorBoundary } from "@/components/error-boundary";
 import { FloatingBar } from "@/components/floating-bar";
 import { LineStyles } from "@/components/line-styles";
 import { Logo } from "@/components/logo";
@@ -259,11 +260,13 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
             {q.isError || (q.isSuccess && !q.isPlaceholderData) ? `No candles for ${symbol}.` : ""}
           </p>
         ) : (
+          <ErrorBoundary resetKey={`${charted}|${tf}|${style}`} what="The chart" note="Your drawings are kept.">
           <Suspense fallback={null}>
             <Candles
               keys={{ timeframes: ALL_TFS, onTimeframe: (f) => change({ tf: f }), onLetter: () => setFinding("") }}
               seriesKey={charted ?? symbol}
               interval={tf}
+              held={q.isPlaceholderData}
               candles={drawn}
               levels={NO_LEVELS}
               loadPage={(before) => (style === "renko" || !charted ? Promise.resolve({ candles: [] }) : fetchTerminalPage(charted, baseTf, before, feed).then((r) => (fold ? { ...r, candles: foldBars(r.candles, fold) } : r)))}
@@ -282,6 +285,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
               snapRef={snap as any}
             />
           </Suspense>
+          </ErrorBoundary>
         )}
       </div>
     </div>

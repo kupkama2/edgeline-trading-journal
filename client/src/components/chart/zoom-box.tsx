@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { chartMode, forgetZooms, pushZoom, setChartMode } from "@/lib/chart-mode";
+import { readPriceView, setPriceView } from "@/lib/price-view";
 
 type Box = { x0: number; y0: number; x1: number; y1: number; held: boolean };
 /** A smaller box is a slip of the hand, not a stretch to look at. */
@@ -42,18 +43,18 @@ export function ZoomBox({ api, host, epoch }: { api: MutableRefObject<{ chart: I
       if (l0 == null || l1 == null || hi == null || lo == null || !was || Number(l1) - Number(l0) < 1) return;
       const scale = a.series.priceScale();
       const auto = scale.options().autoScale;
-      const prices = scale.getVisibleRange();
+      const prices = readPriceView(a.chart, a.series);
       pushZoom(owner, () => {
         try {
           ts.setVisibleLogicalRange(was);
           if (auto || !prices) scale.setAutoScale(true);
-          else scale.setVisibleRange(prices);
+          else setPriceView(a.chart, a.series, prices);
         } catch {
           /* the chart is gone */
         }
       });
       ts.setVisibleLogicalRange({ from: Number(l0), to: Number(l1) });
-      scale.setVisibleRange({ from: Number(lo), to: Number(hi) });
+      setPriceView(a.chart, a.series, { from: Number(lo), to: Number(hi) });
     };
     const finish = (b: Box) => {
       put(null);
