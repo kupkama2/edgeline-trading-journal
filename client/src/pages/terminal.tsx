@@ -33,7 +33,7 @@ import { aiMarket, clearAiSetup, showAiSetups, useAiSetups } from "@/lib/ai-setu
 import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen";
 import { FloatingBar } from "@/components/floating-bar";
 import { CoachPicker } from "@/components/coach-picker";
-import { CHART_STATE_EVENT } from "@/lib/chart-sync";
+import { CHART_STATE_EVENT, remountsTerminal } from "@/lib/chart-sync";
 import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -187,7 +187,11 @@ const numOrNull = (s: string): number | null => parseLooseNumber(s);
 export default function TerminalPage() {
   const [gen, setGen] = useState(0);
   useEffect(() => {
-    const on = () => setGen((g) => g + 1);
+    // What was looked at last changes with every chart opened anywhere, and drawings take themselves in: neither is worth a redraw that empties the ticket.
+    const on = (e: Event) => {
+      const keys: string[] = (e as CustomEvent).detail?.keys ?? [];
+      if (keys.some(remountsTerminal)) setGen((g) => g + 1);
+    };
     window.addEventListener(CHART_STATE_EVENT, on);
     return () => window.removeEventListener(CHART_STATE_EVENT, on);
   }, []);
@@ -556,7 +560,10 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     setInd((was) => {
       const next = { ...was, [k]: !was[k] };
       try {
-        localStorage.setItem(IND_KEY(), JSON.stringify({ ...next, v: SETUP_VERSION }));
+        // While they are hidden, the setup underneath is what is saved, with this one changed in it.
+        const kept = indStash ? { ...indStash, [k]: next[k] } : next;
+        if (indStash) setIndStash(kept);
+        localStorage.setItem(IND_KEY(), JSON.stringify({ ...kept, v: SETUP_VERSION }));
       } catch {
         /* not kept */
       }

@@ -475,6 +475,7 @@ export default function JournalV2() {
         onEdit={() => {
           setOpenId(t.id);
           setEditingId(t.id);
+          setPastedCard(null);
         }}
         onResolve={() => setResolving(t)}
         onAdd={() => setFilling({ trade: t, kind: "add" })}
@@ -512,8 +513,8 @@ export default function JournalV2() {
         ) : (
           <TradeBody
             trade={t}
-            onEdit={() => setEditingId(t.id)}
-            onCloseTrade={() => setEditingId(t.id)}
+            onEdit={() => (setPastedCard(null), setEditingId(t.id))}
+            onCloseTrade={() => (setPastedCard(null), setEditingId(t.id))}
             onResolve={() => setResolving(t)}
             onFill={(kind) => setFilling({ trade: t, kind })}
             onDeleted={() => setOpenId(null)}
@@ -784,6 +785,7 @@ export default function JournalV2() {
                             onEdit={() => {
                               setOpenId(t.id);
                               setEditingId(t.id);
+                              setPastedCard(null);
                             }}
                           />
                           {panel(t)}

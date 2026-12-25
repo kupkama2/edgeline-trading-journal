@@ -1,5 +1,6 @@
 import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { reportFailure } from "@/lib/report";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -85,12 +86,18 @@ export default function Daily() {
   /* ------------------------------ editor ------------------------------ */
 
   // The draft belongs to one day; switching days must never carry text across.
+  /** What was typed and has not reached the server, by day. */
+  const unsaved = useRef(new Map<string, string>());
   const stored = noteByDay.get(selected)?.body ?? "";
   const [draft, setDraft] = useState(stored);
   const [dirty, setDirty] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   useEffect(() => {
-    setDraft(stored);
-    setDirty(false);
+    // Text that is not saved yet, or whose save failed, is still here when its day is opened again.
+    const kept = unsaved.current.get(selected);
+    setDraft(kept ?? stored);
+    setDirty(kept != null);
+    setSaveFailed(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
   // Adopt a background refetch only while the editor has no unsaved typing.
@@ -102,16 +109,29 @@ export default function Daily() {
   // Debounced autosave: the note should survive a tab close without a save
   // button, but not cost a write per keystroke.
   const timer = useRef<ReturnType<typeof setTimeout>>();
-  /** The write still waiting on the debounce, so leaving can send it instead of dropping it. */
-  const pending = useRef<{ day: string; body: string } | null>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const send = (day: string, body: string) =>
+    save.mutateAsync({ day, body }).then(
+      () => {
+        if (unsaved.current.get(day) !== body) return;
+        unsaved.current.delete(day);
+        if (selectedRef.current === day) (setDirty(false), setSaveFailed(false));
+      },
+      (err) => {
+        if (selectedRef.current === day) setSaveFailed(true);
+        reportFailure(`Note for ${day}`, err);
+      },
+    );
   function onType(next: string) {
     setDraft(next);
     setDirty(true);
+    setSaveFailed(false);
     clearTimeout(timer.current);
-    pending.current = { day: selected, body: next };
+    unsaved.current.set(selected, next);
+    // Every day still waiting goes, not only the one typed in last.
     timer.current = setTimeout(() => {
-      pending.current = null;
-      save.mutate({ day: selected, body: next }, { onSuccess: () => setDirty(false) });
+      for (const [day, body] of Array.from(unsaved.current)) void send(day, body);
     }, 800);
   }
   /*
@@ -122,19 +142,18 @@ export default function Daily() {
    */
   useEffect(() => {
     const flush = () => {
-      const p = pending.current;
-      if (!p) return;
-      pending.current = null;
       clearTimeout(timer.current);
-      void fetch(apiUrl(`/api/daily-notes/${p.day}`), {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ body: p.body }),
-        credentials: "include",
-        keepalive: true,
-      })
-        .then(() => queryClient.invalidateQueries({ queryKey: ["/api/daily-notes"] }))
-        .catch(() => {});
+      for (const [day, body] of Array.from(unsaved.current)) {
+        void fetch(apiUrl(`/api/daily-notes/${day}`), {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ body }),
+          credentials: "include",
+          keepalive: true,
+        })
+          .then(() => queryClient.invalidateQueries({ queryKey: ["/api/daily-notes"] }))
+          .catch(() => {});
+      }
     };
     window.addEventListener("pagehide", flush);
     return () => {
@@ -430,6 +449,10 @@ export default function Daily() {
                 <span className="text-[11px] text-muted-foreground" data-testid="text-save-state">
                   {save.isPending ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : saveFailed ? (
+                    <button type="button" className="text-amber-500 underline" onClick={() => void send(selected, draft)}>
+                      not saved · try again
+                    </button>
                   ) : dirty ? (
                     "typing…"
                   ) : (noteByDay.get(selected) ?? null) ? (
