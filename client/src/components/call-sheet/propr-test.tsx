@@ -64,7 +64,7 @@ function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
   return (
     <section className="space-y-1" data-testid="propr-live">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{fmtFees(d.size)} · {d.on ? "on" : "off"}</span></h3>
+        <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "on" : "off"}</span></h3>
         {d.on && d.day != null && <span className="text-xs tabular-nums">Today <b className={tone(d.day)}>{fmtMoney(d.day)}</b></span>}
         {d.total != null && <span className="text-xs tabular-nums">All <b className={tone(d.total)}>{fmtMoney(d.total)}</b></span>}
         <span className="ml-auto flex gap-2">

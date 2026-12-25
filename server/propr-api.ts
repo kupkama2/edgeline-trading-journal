@@ -50,13 +50,45 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
   throw new ProprNoAnswer("Propr's list does not end");
 }
 
+interface Phase {
+  phaseId?: string;
+  status?: string;
+  startingBalance?: string;
+}
+interface Attempt {
+  attemptId?: string;
+  accountId?: string;
+  status?: string;
+  currentPhaseId?: string | null;
+  currentPhase?: Phase;
+  phases?: Phase[];
+}
+export interface ProprAccount {
+  id: string;
+  size: number | null;
+  attemptId?: string;
+}
+const startOf = (x: Attempt): number | null => {
+  const phase = x.currentPhase ?? x.phases?.find((p) => (x.currentPhaseId ? p.phaseId === x.currentPhaseId : p.status === "active"));
+  const n = Number(phase?.startingBalance);
+  return n > 0 ? n : null;
+};
+
 const at = (account: string) => `/accounts/${encodeURIComponent(account)}`;
 export const propr = {
-  /** The accounts of the running challenges. */
-  async accounts(): Promise<string[]> {
-    const { data } = await call<{ data?: { accountId?: string; status?: string }[] }>("GET", "/challenge-attempts?status=active");
+  /** The accounts of the running challenges, each with the balance it started on (null when Propr does not say). */
+  async accounts(): Promise<ProprAccount[]> {
+    const { data } = await call<{ data?: Attempt[] }>("GET", "/challenge-attempts?status=active");
     if (!Array.isArray(data)) throw new ProprNoAnswer("Propr sent a list that cannot be read");
-    return Array.from(new Set(data.filter((x) => x.accountId && (x.status ?? "active") === "active").map((x) => String(x.accountId))));
+    const out = new Map<string, ProprAccount>();
+    for (const x of data) if (x.accountId && (x.status ?? "active") === "active") out.set(x.accountId, { id: x.accountId, size: startOf(x), attemptId: x.attemptId });
+    return Array.from(out.values());
+  },
+  /** The same balance from the attempt's own page, for when the list leaves its phases out. */
+  async size(a: ProprAccount): Promise<number | null> {
+    if (a.size != null || !a.attemptId) return a.size;
+    const r = await call<Attempt & { data?: Attempt }>("GET", `/challenge-attempts/${encodeURIComponent(a.attemptId)}`);
+    return startOf(r.data ?? r);
   },
   orders: (account: string, coin?: string) => all<PxOrder>(`${at(account)}/orders`, coin ? { base: coin } : {}, (o) => o.orderId),
   positions: async (account: string) => (await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),

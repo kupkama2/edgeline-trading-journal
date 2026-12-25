@@ -28,7 +28,8 @@ import { ProprNoAnswer, ProprRefused, propr, proprKey } from "./propr-api";
 import { sendTelegram } from "./telegram";
 
 const LOCK = 7_205_512;
-const SIZE = () => Number(process.env.PROPR_SIZE) || 5000;
+/** Only for an account whose size Propr does not say: it is read from the account otherwise. */
+const SIZE = () => Number(process.env.PROPR_SIZE) || 0;
 const enabled = () => !!proprKey() && process.env.PROPR_LIVE !== "off";
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
@@ -178,7 +179,7 @@ async function pass(now: number): Promise<void> {
   if (!doc.account || (!doc.on && !running().length)) return;
   const before = JSON.stringify(doc);
   const account = doc.account;
-  if (!(await propr.accounts()).includes(account)) {
+  if (!(await propr.accounts()).some((a) => a.id === account)) {
     if (doc.on) tell("the challenge is no longer active. Switched off.");
     doc.on = false;
     doc.halted = "the challenge is no longer active";
@@ -324,8 +325,11 @@ async function runTest(): Promise<LiveTest> {
   try {
     const accounts = await propr.accounts();
     step("Account found", accounts.length === 1, accounts.length > 1 ? "more than one is active" : undefined);
-    account = accounts[0];
+    account = accounts[0].id;
+    const size = (await propr.size(accounts[0])) ?? SIZE();
+    step("Account size read", size > 0);
     if (doc.account !== account) Object.assign(doc, { account, trades: [], decisions: [], day: undefined, total: undefined });
+    doc.size = size;
     const busyCoin = (await propr.positions(account)).some((p) => p.base === TEST_COIN) || (await propr.orders(account, TEST_COIN)).some(isLive);
     step(`${TEST_COIN} is free`, !busyCoin);
     const { szDecimals } = await hlMarket(TEST_COIN);
@@ -388,8 +392,8 @@ export function registerProprLiveRoutes(app: Express): void {
             return t.state === "passed" ? {} : { message: `Test failed: ${t.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what} (${s.note})` : s.what)).join(", ")}` };
           } else {
             const accounts = await propr.accounts();
-            if (doc.test?.state !== "passed" || accounts.length !== 1 || accounts[0] !== doc.account) return { message: "The test has to pass on this account first." };
-            await save({ ...doc, on: true, halted: undefined, size: SIZE(), from: Math.floor(Date.now() / 1000) });
+            if (doc.test?.state !== "passed" || accounts.length !== 1 || accounts[0].id !== doc.account || !(doc.size > 0)) return { message: "The test has to pass on this account first." };
+            await save({ ...doc, on: true, halted: undefined, from: Math.floor(Date.now() / 1000) });
           }
           return {};
         }),

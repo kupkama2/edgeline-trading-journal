@@ -61,6 +61,11 @@ class FakePropr {
   loseNext = false;
   refuse: ((o: any) => boolean) | null = null;
   attach = true;
+  size: string | undefined = "5000";
+  phasesInList = true;
+  get phase() {
+    return { currentPhaseId: "ph", phases: [{ phaseId: "ph", status: "active", startingBalance: this.size }] };
+  }
   mark = 101;
   private n = 0;
   fill(o: any) {
@@ -80,7 +85,8 @@ class FakePropr {
     const path = u.pathname.replace(/^\/v1/, "");
     // Pages of two, whatever is asked for: the reader must not trust the page size.
     const page = (list: unknown[]) => ({ status: 200, json: { data: list.slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
-    if (path === "/challenge-attempts") return { status: 200, json: { data: [{ accountId: "acc", status: "active" }] } };
+    if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
+    if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
     if (path.includes("/margin-config/")) return { status: 200, json: { leverage: "2" } };
     if (path.endsWith("/positions")) return page(this.positions);
     if (path.endsWith("/trades")) return page(this.fills);
@@ -175,7 +181,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   it("will not start before its test passed, and the test leaves nothing behind", async () => {
     expect((await press("start")).body.message).toMatch(/test has to pass/);
     expect((await press("test")).status).toBe(200);
-    expect((await doc()).test!.steps.map((s) => s.what)).toEqual(["Account found", "BTC is free", "Price read", "Order filled", "Stop attached", "Target attached", "Stop moved", "Closed", "Nothing left"]);
+    expect((await doc()).test!.steps.map((s) => s.what)).toEqual(["Account found", "Account size read", "BTC is free", "Price read", "Order filled", "Stop attached", "Target attached", "Stop moved", "Closed", "Nothing left"]);
     expect(fake.on).toEqual([]);
     expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
     expect((await press("start")).status).toBe(200);
@@ -208,6 +214,22 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const t = (await doc()).trades[0];
     expect(t).toMatchObject({ state: "done", how: "the coach is out", pnl: 2.8 });
     expect(fake.on).toEqual([]);
+  });
+  it("risks a share of the account's own size, wherever Propr says it, and does not guess one", async () => {
+    fake.size = "25000";
+    fake.phasesInList = false;
+    await begin();
+    await put(fresh());
+    await tick();
+    expect((await doc()).size).toBe(25000);
+    const { risk } = (await doc()).trades[0].ticket;
+    expect(risk).toBeGreaterThan(62);
+    expect(risk).toBeLessThanOrEqual(62.5);
+    await press("stop");
+    for (let i = 0; i < 3; i++) await tick();
+    fake.size = undefined;
+    expect((await press("test")).body.message).toBe("Test failed: Account size read");
+    expect((await press("start")).status).toBe(409);
   });
   it("does not send twice after a lost answer, arrived or not, nor from two servers", async () => {
     await begin();

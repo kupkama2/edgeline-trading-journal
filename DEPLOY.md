@@ -543,12 +543,13 @@ server, three buttons there do it for real:
   followed to their end.
 
 It switches itself off, closing everything, at 2.6% lost in a day or 5.5% in
-all (Propr's own ends are 3% and 6%). What it does is told on Telegram.
+all (a Classic 1-Step ends at 3% and 6%; Turbo and Pro end sooner in all, so
+do not run it on those). Every limit is a share of the account's own size. What it does is told on Telegram.
 
 | Variable | Default | |
 |---|---|---|
 | `PROPR_API_KEY` | none | From Settings in the Propr app. Set it in Render only. |
-| `PROPR_SIZE` | 5000 | The account's size in dollars. |
+| `PROPR_SIZE` | 5000 | The size the paper decisions use without a key. A real account's size is read from Propr; this stands in only if Propr does not say. |
 | `PROPR_LIVE` | on | `off` stops everything that sends, open positions included: their stops stay at Propr, nobody follows them. |
 | `PROPR_TEST` | on | `off` stops the paper decisions. |
 | `PROPR_BASE` | `https://api.propr.xyz/v1` | `https://api.beta.propr.xyz/v1` for Propr's test system. |
