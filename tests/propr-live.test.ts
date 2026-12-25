@@ -148,11 +148,11 @@ class FakePropr {
   }
   handle(url: string, method: string, body: any): { status: number; json: unknown } {
     const u = new URL(url);
+    if (u.pathname.endsWith("/challenge-attempts")) this.passes++;
     const path = u.pathname.replace(/^\/v1/, "");
     // Pages of two, whatever is asked for: the reader must not trust the page size.
     const short = (x: any) => (this.shortNames && String(x.base).includes(":") ? { ...x, asset: x.base, base: x.base.split(":")[1] } : x);
     const page = (list: unknown[]) => ({ status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
-    if (path === "/challenge-attempts") this.passes++;
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
     if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
     if (path.includes("/margin-config/")) {
