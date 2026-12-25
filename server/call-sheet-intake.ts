@@ -27,6 +27,7 @@ import {
   videoTier,
   withHeartbeat,
   withTabBeat,
+  readerNews,
   tabBeatSchema,
   writesFor,
   type ChannelMap,
@@ -44,6 +45,7 @@ import type { CallWrite } from "@shared/call-sheet";
 import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
 import { coachHistory, marketsNamed, priceSince } from "@shared/call-sheet-history";
 import { keptCandles } from "./call-sheet-prices";
+import { sendTelegram } from "./telegram";
 
 const PARSE_MODEL = () => process.env.CALL_SHEET_PARSE_MODEL || "claude-haiku-5-5";
 const ESCALATE_MODEL = () => process.env.CALL_SHEET_ESCALATE_MODEL || "claude-sonnet-5-5";
@@ -91,7 +93,27 @@ export async function ingestPost(post: IntakePost, now = new Date()): Promise<{ 
   return { id, stored: true };
 }
 
+/**
+ * The reader runs in a browser somewhere else. When every one of its tabs has stopped saying it is open, the owner is
+ * told once on Telegram, and once more when one is heard again. What was told is kept in meta/intake, so a restart
+ * does not say it twice.
+ */
+export async function watchReader(now = Date.now(), tell: (text: string) => Promise<boolean> = sendTelegram): Promise<"down" | "up" | null> {
+  const news = readerNews((await meta<IntakeMeta>("intake")) ?? {}, now);
+  if (!news) return null;
+  const mins = Math.round((now - news.lastAt) / 60_000);
+  const told = await tell(news.say === "down" ? `Edgeline: the Discord reader has been silent for ${mins} min (${news.tabs} tabs). Its browser, machine or Discord sign-in needs a look.` : "Edgeline: the Discord reader is back.");
+  // Not told (Telegram off or failing): left as it was, to be tried again at the next look.
+  if (!told) return null;
+  await changeIntakeMeta((m) => {
+    const { readerDownAt: _was, ...rest } = m;
+    return news.say === "down" ? { ...m, readerDownAt: new Date(now).toISOString() } : rest;
+  }, new Date(now));
+  return news.say;
+}
+
 export function registerCallSheetIntake(app: Express): void {
+  setInterval(() => void watchReader().catch((err) => console.error(`[intake] reader watch: ${String(err?.message ?? err).slice(0, 200)}`)), 60_000).unref();
   /** The door a poller or a script posts to: one post, or {posts: [...]}. Stored at once; read in the background. */
   app.post("/api/call-sheet/intake", tokenOnly, express.json({ limit: "25mb" }), async (req: Request, res: Response) => {
     const parsed = intakeBodySchema.safeParse(req.body);

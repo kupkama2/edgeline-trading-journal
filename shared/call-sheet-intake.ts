@@ -120,7 +120,25 @@ export interface IntakeMeta {
   /** How many posts stand at each status, counted every few minutes, for the page's intake line. */
   counts?: Partial<Record<PostStatus, number>>;
   youtube?: Record<string, string>;
+  /** Since when every reader's tab has been silent, once the owner has been told; cleared when one is heard again. */
+  readerDownAt?: string;
   updatedAt?: string;
+}
+
+/** A reader's tab says it is open every five minutes: three missed and the reader (its browser, its machine, its sign-in) is taken to be down. */
+export const READER_QUIET_MS = 16 * 60_000;
+/**
+ * What to tell the owner about the reader, if anything: "down" the first time every tab has been silent too long,
+ * "up" the first time one is heard after that. Nothing where no tab ever reported: there is no reader to miss.
+ */
+export function readerNews(meta: IntakeMeta, now: number, quietMs = READER_QUIET_MS): { say: "down" | "up"; lastAt: number; tabs: number } | null {
+  const seen = Object.values(meta.tabs ?? {}).map((t) => Date.parse(t.seenAt)).filter(Number.isFinite);
+  if (!seen.length) return null;
+  const lastAt = Math.max(...seen);
+  const down = now - lastAt > quietMs;
+  if (down && !meta.readerDownAt) return { say: "down", lastAt, tabs: seen.length };
+  if (!down && meta.readerDownAt) return { say: "up", lastAt, tabs: seen.length };
+  return null;
 }
 
 /** The heartbeat after a post: the channel's last post moves forward, never back. */

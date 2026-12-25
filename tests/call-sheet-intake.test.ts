@@ -7,6 +7,7 @@ import {
   parsedPostSchema,
   postDocId,
   silentChannels,
+  readerNews,
   slotFor,
   videoTier,
   withHeartbeat,
@@ -322,5 +323,20 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
     expect(reply).toMatchObject({ channelId: "111", messageId: "901" });
     const w = withVideoTier({ op: "update", collection: "videos", id: "yt_abcdefghijk", data: { source: "zz-alba", title: "Daily Update" } }, [{ coach: "zz-alba", titleMatch: "daily update", tier: "watch" }], {});
     expect(w.data).toMatchObject({ watchTier: "watch", matchedRule: 0, deepRead: { state: "queued" } });
+  });
+});
+
+describe("the reader going silent", () => {
+  const at = Date.parse("2026-03-10T14:00:00.000Z");
+  const tabs = { c1: { seenAt: "2026-03-10T13:58:00.000Z", source: "discord" as const }, c2: { seenAt: "2026-03-10T13:20:00.000Z", source: "discord" as const } };
+  it("says nothing while one tab is heard, or where none ever was", () => {
+    expect(readerNews({ tabs }, at)).toBeNull();
+    expect(readerNews({}, at)).toBeNull();
+  });
+  it("says down once when every tab has been silent, and up once when one is back", () => {
+    const later = at + 30 * 60_000;
+    expect(readerNews({ tabs }, later)?.say).toBe("down");
+    expect(readerNews({ tabs, readerDownAt: "2026-03-10T14:20:00.000Z" }, later)).toBeNull();
+    expect(readerNews({ tabs, readerDownAt: "2026-03-10T14:20:00.000Z" }, at)?.say).toBe("up");
   });
 });
