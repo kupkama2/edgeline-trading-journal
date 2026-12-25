@@ -4,10 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { EquityCurve } from "@/components/equity-curve";
 import { coachName } from "@shared/call-sheet-view";
-import { inView, netOf, openNet, pilotReasons, tally, wasFilled, wayOf, type PilotBook, type PilotDoc, type PilotPos, type PilotTally, type PilotView, type PilotWay } from "@shared/pilot";
+import { LEVEL_CONFIDENCE, callConfidence, inView, netOf, openNet, pilotReasons, tally, wasFilled, wayOf, type PilotBook, type PilotDoc, type PilotPos, type PilotTally, type PilotView, type PilotWay } from "@shared/pilot";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
-import { SideWord, fmtCallTime, rText, tone } from "./record-bits";
-import type { SectionProps } from "./traders";
+import { ConfMark, SideWord, fmtCallTime, rText, tone } from "./record-bits";
+import { TradeUnfold, type SectionProps } from "./traders";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 
@@ -119,6 +119,7 @@ export default function PilotSection({ sheet, go }: SectionProps) {
   const row = (p: PilotPos) => {
     const r = p.state === "done" ? (wasFilled(p) ? p.r ?? null : null) : p.state === "open" ? liveR(p, d.marks[p.instrument]) : null;
     const way = WAYS.find(([id]) => id === wayOf(p))!;
+    const call = ctx.trades.find((x) => x.id === p.id);
     return (
       <div key={p.id} className="border-b border-border/50">
       <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
@@ -127,29 +128,36 @@ export default function PilotSection({ sheet, go }: SectionProps) {
         <b className="w-24 truncate"><SymbolIcon symbol={p.instrument} size={14} />{p.instrument}</b>
         <span className="w-12"><SideWord side={p.side} /></span>
         <span className="w-16 text-[11px] text-muted-foreground max-sm:hidden" title={way[2]}>{way[1]}</span>
+        <ConfMark c={p.strategy ? LEVEL_CONFIDENCE : (call && callConfidence(call))} className="w-14 max-sm:hidden" />
         <b className={`w-16 text-right ${tone(r)}`}>{r != null ? rText(r) : "–"}</b>
         <span className="w-20 text-right text-[11px] text-muted-foreground max-sm:hidden">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
       </button>
       {shown === p.id && (
         <div className="space-y-2 pb-3" data-testid={`pilot-chart-${p.id}`}>
-          <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
-            <TradeTerminalChart
-              symbol={p.instrument}
-              levels={[]}
-              height={420}
-              from={p.filledAt ?? p.seenAt}
-              position={{ from: p.filledAt ?? p.seenAt, to: p.closedAt ?? null, entry: p.entry, stop: p.state === "done" ? p.stop0 : p.stop, target: p.target }}
-              fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
-              testId="pilot-chart"
-            />
-          </Suspense>
+          {call && !p.strategy ? (
+            <TradeUnfold ctx={ctx} t={call} go={go} />
+          ) : (
+            <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
+              <TradeTerminalChart
+                symbol={p.instrument}
+                levels={[]}
+                height={420}
+                from={p.filledAt ?? p.seenAt}
+                position={{ from: p.filledAt ?? p.seenAt, to: p.closedAt ?? null, entry: p.entry, stop: p.state === "done" ? p.stop0 : p.stop, target: p.target }}
+                fallback={<p className="px-1 text-xs text-muted-foreground">No chart for this market.</p>}
+                testId="pilot-chart"
+              />
+            </Suspense>
+          )}
           <Reasons p={p} sheet={sheet} />
-          <p className="px-1 text-right">
-            <button type="button" onClick={() => (p.strategy ? go("symbols", p.instrument) : go("traders", `trade:${p.id}`))} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="pilot-open">
-              {p.strategy ? "The level's market →" : "The coach's trade →"}
-            </button>
-          </p>
+          {(p.strategy || !call) && (
+            <p className="px-1 text-right">
+              <button type="button" onClick={() => (p.strategy ? go("symbols", p.instrument) : go("traders", `trade:${p.id}`))} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="pilot-open">
+                {p.strategy ? "The level's market →" : "The coach's trade →"}
+              </button>
+            </p>
+          )}
         </div>
       )}
       </div>

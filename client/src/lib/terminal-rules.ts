@@ -59,5 +59,5 @@ export const FIB_BANDS: { name: string; from: number; to: number }[] = [
   ...[0.382, 0.5, 0.618, 0.66, 0.7275, 0.757, 0.786].map((c) => ({ name: String(c), from: c, to: c })),
 ];
 export const sameBand = (r: { params: any }, b: { from: number; to: number }) => Math.min(r.params.from, r.params.to) === Math.min(b.from, b.to) && Math.max(r.params.from, r.params.to) === Math.max(b.from, b.to);
-/** The level whose touch ends the following: the first one he chose to be told about (the shallowest), else his first level. */
+/** The level that counts as the retrace: the first one he chose to be told about (the shallowest), else his first level. */
 export const untilOf = (bands: { from: number; to: number }[]) => (bands.length ? Math.min(...bands.map((b) => Math.min(b.from, b.to))) : 0.382);

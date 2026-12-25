@@ -21,12 +21,12 @@ import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLeverage, proprOrders, saidSec, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, num, outOrder, results, stopOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
-import { pilotPlan } from "@shared/pilot";
+import { CLOSE_MS, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
+import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
-import { fetchAllMidsNow } from "./hyperliquid";
+import { fetchAllMidsNow, readHlCandles } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, saveProprKey } from "./propr-api";
@@ -100,7 +100,9 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       continue;
     }
     // Said once: the next pass may well try the same again.
-    if (!t.bad) tell(`${name}: order refused, ${s.refused}`);
+    if (!t.bad) console.error(`[propr-live] ${name}: order refused, ${s.refused}`);
+    // A refused stop is not one to wait for.
+    delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
     if (s.orders[0].intentId === first) {
       Object.assign(t, { state: "done", how: `refused: ${s.refused}`, closedAt: now, pnl: 0 });
@@ -127,16 +129,24 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         for (const o of s.orders) await propr.cancel(account, o);
       } else if (s.do === "opened") {
         Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined });
-        tell(`${name} is on, stop ${hlWire(t.stop)}`);
+        tell(`${name} filled at ${hlWire(k.entry)}, stop ${hlWire(t.stop)}`);
       } else if (s.do === "stop") {
         if (s.bare && (t.bad ?? 0) >= 3) {
           t.how = "its stop was refused";
           queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, s.qty, true, id())] });
           break;
         }
-        if (s.bare && !t.bad) tell(`${name} had no stop on the book: placing ${hlWire(s.price)}`);
+        // What Propr lists for the coin, when none of it reads as this trade's stop.
+        console.error(`[propr-live] ${name}: no stop found at ${hlWire(s.price)} among ${JSON.stringify(orders.filter((o) => isLive(o)).slice(0, 6).map((o) => [o.type, o.side, o.positionSide, o.status, o.quantity, o.triggerPrice]))}`);
         t.stop = s.price;
+        t.stopSent = now;
         queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
+      } else if (s.do === "target") {
+        if ((t.bad ?? 0) >= 3) {
+          // Refused three times: his target is let go, the one on the book stays.
+          delete t.mine?.target;
+          tell(`${name}: Propr refused your target, the old one stays`);
+        } else queue(t, { orders: [targetOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
       } else if (s.do === "reduce") {
         t.took.push(s.at);
         const qty = hlSize(s.qty, szDecimals);
@@ -147,7 +157,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       } else {
         const fills = t.filledAt ? (await propr.fills(account)).filter((f) => f.positionId === t.positionId) : [];
         Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl: Math.round(fills.reduce((x, f) => x + num(f.realizedPnl) - num(f.fee), 0) * 100) / 100 });
-        tell(t.filledAt ? `${name} closed, ${usd(t.pnl ?? 0)} (${s.how})` : `${name} not filled (${s.how})`);
+        // Only what happened to a trade that was on: stopped, target, or closed and why.
+        if (t.filledAt) tell(s.how === "stop or target" ? `${name} ${(t.pnl ?? 0) < 0 ? "stopped" : "target hit"}, ${usd(t.pnl ?? 0)}` : `${name} closed, ${usd(t.pnl ?? 0)} (${s.how})`);
       }
     }
     if (pos && t.state === "open") t.positionId = pos.positionId;
@@ -158,10 +169,15 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
 }
 
 /** The market of a call as Hyperliquid and Propr list it, or null when either does not. `fee` is set for one beside crypto. */
+const levers = new Map<string, { leverage: number; at: number }>();
 async function marketOf(account: string, coin: string, mid: (coin: string) => Promise<number>, fee?: number): Promise<ProprMarket | null> {
   try {
     const m = await hlMarket(coin);
-    const leverage = await propr.leverage(account, m.coin, fee == null ? proprLeverage(m.coin) : OTHER.leverage);
+    // Asked once in a while: a call that waits for room is looked at on every pass.
+    const key = `${account} ${m.coin}`;
+    const had = levers.get(key);
+    const leverage = had && Date.now() - had.at < 10 * 60_000 ? had.leverage : await propr.leverage(account, m.coin, fee == null ? proprLeverage(m.coin) : OTHER.leverage);
+    if (leverage != null) levers.set(key, { leverage, at: had && Date.now() - had.at < 10 * 60_000 ? had.at : Date.now() });
     return leverage == null ? null : { coin: m.coin, szDecimals: m.szDecimals, mid: await mid(m.coin), leverage, ...(fee == null ? {} : { other: { fee } }) };
   } catch (err) {
     if (err instanceof HlExchangeError) return null;
@@ -173,27 +189,67 @@ async function marketOf(account: string, coin: string, mid: (coin: string) => Pr
  * A call with the market it is traded on. Null when it cannot be told yet (its price is far off, the futures are
  * closed, its market is not switched on): it is looked at again on the next pass.
  */
-async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Promise<number>, read: OtherReader): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | null> {
+async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Promise<number>, read: OtherReader, now: number): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | Waits> {
   const account = doc.account!;
+  /** Not yet: its own condition is unmet (and remembered once met), or price is far from the entry. `x` is the call in this market's prices. */
+  const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
+    const g = x.status === "planned" ? triggerOf(x) : null;
+    if (g && !doc.triggered?.[c.id]) {
+      const at = hlWire(Number(g.price.toPrecision(6)));
+      // A reclaim is a finished candle beyond the price; anything else, the price getting there.
+      const met = g.close ? reclaimMet(g.close, g.price, g.dir, await closesOf(coin, g.close.tf, g.close.closes, now), g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
+      if (!met) return { waits: true, cond: g.close ? reclaimSays(g.close, at, g.dir) : `${g.dir} ${at}` };
+      (doc.triggered ??= {})[c.id] = now;
+    }
+    return waitsFar(x, px) ? { waits: true, off: typeof x.entry === "number" && px > 0 ? Math.abs(x.entry - px) / px : undefined } : null;
+  };
   let other = otherMarket(c.instrument);
   if (!other) {
     // The price first: most calls wait, and asking Propr about each on every pass would be a hundred requests a minute.
-    if (waitsFar(c, await mid(c.instrument))) return null;
+    const far = await waits(c, await mid(c.instrument), c.instrument);
+    if (far) return far;
     const market = HL_TRADFI[c.instrument] ? null : await marketOf(account, c.instrument, mid);
     // Not a coin: a stock no list here names. Its price says whether it is the same one.
     if (market || !/^[A-Z]{1,5}$/.test(c.instrument)) return { c, market };
     other = { coin: `xyz:${c.instrument}` };
   }
-  if (!otherOn(doc)) return null;
+  if (!otherOn(doc)) return { waits: true };
   const fee = doc.testOther?.fee ?? PROPR_FEE;
   // A level comes in the market's own prices.
   if (c.id.startsWith("lv:")) return { c, market: await marketOf(account, other.coin, read.mid, fee) };
   const gap = await read.gap(other);
-  if (gap == null || waitsFar(shiftCall(c, gap), await read.mid(other.coin))) return null;
+  if (gap == null) return { waits: true };
+  const far = await waits(shiftCall(c, gap), await read.mid(other.coin), other.coin);
+  if (far) return far;
   return { c: shiftCall(c, gap), market: await marketOf(account, other.coin, read.mid, fee), ...(gap ? { gap } : {}) };
 }
 
+const closes = new Map<string, { at: number; bars: number[] }>();
+/** The closes of a market's finished candles, oldest first, read at most once a minute. Empty when they cannot be read: nothing is met by them. */
+async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
+  const key = `${coin} ${tf} ${n}`;
+  const had = closes.get(key);
+  if (had && now >= had.at && now - had.at < 60_000) return had.bars;
+  let bars: number[] = [];
+  try {
+    const { coin: name } = await hlMarket(coin);
+    bars = (await readHlCandles(name, tf, now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[tf] <= now).map((b) => b.c);
+  } catch (err) {
+    console.error(`[propr-live] ${coin} ${tf} candles: ${said(err)}`);
+  }
+  closes.set(key, { at: now, bars });
+  return bars;
+}
+
+interface Waits {
+  waits: true;
+  off?: number;
+  cond?: string;
+}
+const QUIT = "closed by you";
 const AWAY = "price went away";
+/** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on"];
 /** When the account was last read (ms). */
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
@@ -256,16 +312,31 @@ async function pass(now: number): Promise<void> {
     console.error(`[propr-live] levels: ${said(err)}`);
     return null;
   });
+  // What the paper pilot has seen of a waiting call's condition, for the calls this record does not know it of yet.
+  const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && !!triggerOf(c) && !doc.triggered?.[c.id];
+  if (Array.from(calls.values()).some((c) => unsure(c) && now - (saidSec(c) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs)) {
+    const row = await callSheetStore.get("meta", "pilot");
+    const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
+    // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
+    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
+  }
+  // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
+  const onNow = liveBook(doc, positions, [], day).filled ?? 0;
   for (const t of running()) {
     if (out && t.state === "open") t.how ??= "loss limit";
+    if (t.quit && t.state === "open") t.how ??= QUIT;
     const level = t.id.startsWith("lv:");
     // A level whose prices could not be read is left as it stands, its stop on the book.
     if (level && !levels && !t.how) continue;
     const call = level ? levels?.running.get(t.id) : calls.get(t.id);
     try {
       const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin);
-      const away = px > 0 && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, off ?? away);
+      const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
+      // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
+      const late = t.state === "resting" && !level && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
+      const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
+      const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -281,7 +352,7 @@ async function pass(now: number): Promise<void> {
     doc.reported = today;
   }
   // Taken back only because price left: the call still stands, and goes out again when price is near.
-  const back = new Set(doc.trades.filter((t) => t.state === "done" && t.how === AWAY && !t.filledAt).map((t) => t.id));
+  const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit).map((t) => t.id));
   if (back.size) {
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
     doc.decisions = doc.decisions.filter((d) => !back.has(d.id));
@@ -297,27 +368,36 @@ async function pass(now: number): Promise<void> {
     for (const c of levels?.fresh ?? []) fresh.push({ c, posted: postedAtSec(c)! });
     const waiting: NonNullable<ProprLive["waiting"]> = (doc.waiting = []);
     if (fresh.length) {
+      let seenNow: { positions: Awaited<ReturnType<typeof propr.positions>>; orders: PxOrder[] } | null = null;
       for (const { c: his, posted } of fresh) {
         const over = his.status !== "planned" && his.status !== "open";
-        const on = over ? { c: his, market: null } : await placed(doc, his, mid, read);
-        if (!on || (on.market && waitsFar(on.c, on.market.mid))) {
+        let on = over ? { c: his, market: null } : await placed(doc, his, mid, read, now);
+        // A level comes with its market: far from it, it waits like the rest.
+        if (!("waits" in on) && on.market && waitsFar(on.c, on.market.mid)) on = { waits: true, off: typeof on.c.entry === "number" ? Math.abs(on.c.entry - on.market.mid) / on.market.mid : undefined };
+        if ("waits" in on) {
           const plan = pilotPlan(his);
-          if (plan) waiting.push({ id: his.id, instrument: his.instrument, side: plan.side, entry: plan.entry });
+          if (plan) waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: plan.side, entry: plan.entry, ...(on.off == null ? {} : { off: Math.round(on.off * 1000) / 1000 }), ...(on.cond ? { cond: on.cond } : {}) });
           continue;
         }
         const { c, market, gap } = on as { c: CoachTrade; market: ProprMarket | null; gap?: number };
-        const book = liveBook(doc, await propr.positions(account), await propr.orders(account), day);
+        // Read once a pass: what is sent in it is in the record.
+        seenNow ??= { positions: await propr.positions(account), orders: await propr.orders(account) };
+        const book = liveBook(doc, seenNow.positions, seenNow.orders, day);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now);
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
+        // Room for it may come: it waits, and is looked at again.
+        if (proprLater(why)) {
+          waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: String(c.side ?? ""), entry: pilotPlan(his)?.entry ?? 0, cond: why! });
+          continue;
+        }
         doc = withDecision(doc, { id: c.id, at: new Date(now).toISOString(), source: String(c.source ?? ""), instrument: c.instrument, side: String(c.side ?? ""), ticket, why }) as ProprLive;
         if (!ticket || !market) continue;
         const plan = pilotPlan(c)!;
         const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         doc.trades = [t, ...doc.trades];
         await save(doc);
         await deliver(account, t.sends[0]);
-        tell(`${ticket.coin} ${ticket.side} sent: entry ${hlWire(ticket.entry)}, stop ${hlWire(ticket.stop)}, ${usd(ticket.risk)} at risk`);
       }
     }
   }
@@ -490,14 +570,36 @@ export function registerProprLiveRoutes(app: Express): void {
     }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
-    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop"]) }).safeParse(req.body);
+    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit"]), id: z.string().max(200).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish() }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
     if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
       const done = await until(() =>
         alone(async () => {
           const doc = (await readLive()) ?? emptyLive(SIZE());
-          if (want.data.do === "stop") {
+          if (want.data.do === "edit") {
+            // The owner's stop and target for one trade; null takes his away. The next pass moves the orders.
+            const t = doc.trades.find((x) => x.id === want.data.id && x.state !== "done");
+            if (!t) return { message: "That trade is not running." };
+            const mine = { ...t.mine };
+            for (const k of ["stop", "target"] as const) {
+              const v = want.data[k];
+              if (v === null) delete mine[k];
+              else if (v !== undefined) mine[k] = v;
+            }
+            const mark = doc.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)?.mark ?? null;
+            const problem = mineProblem(t, mine, t.state === "open" ? mark : null);
+            if (problem) return { message: problem };
+            if (Object.keys(mine).length) t.mine = mine;
+            else delete t.mine;
+            await save(doc);
+          } else if (want.data.do === "close") {
+            // Marked here; the next pass cancels what waits or closes what is on, and the call is not taken again.
+            const t = doc.trades.find((x) => x.id === want.data.id && x.state !== "done");
+            if (!t) return { message: "That trade is not running." };
+            t.quit = true;
+            await save(doc);
+          } else if (want.data.do === "stop") {
             await save({ ...doc, on: false, halted: undefined });
           } else if (want.data.do === "testOther") {
             const t = await runTest("testOther");

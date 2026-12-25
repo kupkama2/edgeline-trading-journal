@@ -1200,7 +1200,7 @@ const anchorKey = (a: { t: number; p: number }, b: { t: number; p: number }) => 
 export type FibActions = NonNullable<ReturnType<typeof useFibActions>>;
 /**
  * What a Fib drawing can ask of the server on a Hyperliquid market: follow the high (the low, drawn downward)
- * until the first level he chose is touched, and tell him on Telegram when price first comes into a band of its
+ * while its start stays, and tell him on Telegram when price first comes into a band of its
  * levels. The first of either makes the server's copy of the drawing; null off such a market.
  */
 export function useFibActions(dm: DrawingManager | null, coin: string | undefined) {
