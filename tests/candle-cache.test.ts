@@ -132,12 +132,16 @@ describe("the candle cache", () => {
       const from = t0 - 3 * HOUR;
       const first = await readCandlesAt(pair, "1m", from, t0, 1200, true);
       expect(hits).toBe(1);
-      // A window that starts a minute earlier, a few seconds on: only that minute is read.
+      // A window that starts a minute earlier, a few seconds on: already held, the read reached thirty bars further back.
       vi.setSystemTime(t0 + 5_000);
       const again = await readCandlesAt(pair, "1m", from - 60_000, t0 + 5_000, 1200, true);
-      expect(hits).toBe(2);
-      expect(asked.at(-1)!.end).toBeLessThan(from);
+      expect(hits).toBe(1);
       expect(again.candles.length).toBe(first.candles.length + 1);
+      // One that starts before those too: only the bars before the first one held are read.
+      const earlier = await readCandlesAt(pair, "1m", from - 31 * 60_000, t0 + 5_000, 1200, true);
+      expect(hits).toBe(2);
+      expect(asked.at(-1)!.end).toBeLessThan(from - 30 * 60_000);
+      expect(earlier.candles.length).toBe(first.candles.length + 31);
       // A minute on: only the bars since the last one held.
       vi.setSystemTime(t0 + 60_000);
       const later = await readCandlesAt(pair, "1m", from, t0 + 60_000, 1200, true);
