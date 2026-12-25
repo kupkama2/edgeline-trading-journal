@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { barWindow, type BarWindow } from "@shared/bar-window";
 import { fmtR } from "@shared/metrics";
 import type { Excursion } from "@shared/excursion";
 
@@ -53,6 +54,16 @@ export function ExcursionChart({
   // Tracked in state rather than via a :focus-visible CSS variant: an <svg>
   // <g> is an unusual focus target and the variant silently did nothing.
   const [focus, setFocus] = useState<number | null>(null);
+  /*
+   * Only the bars in view are drawn, and a screen's worth to each side.
+   *
+   * Every trade is a column ten pixels wide, so a long journal is a strip many screens long with one screen of it
+   * showing. All of it used to be built: at 10,000 trades that was 49,000 elements, most of the time the Stats page
+   * took to open, and all of them were gone over again each time the pointer crossed to the next bar. The strip keeps
+   * its full length, so the scrollbar is the same; the bars are drawn as they come near.
+   */
+  const scroller = useRef<HTMLDivElement>(null);
+  const [win, setWin] = useState<BarWindow>(() => barWindow(rows.length, 0, 0, 0));
 
   const geom = useMemo(() => {
     if (!rows.length) return null;
@@ -124,13 +135,39 @@ export function ExcursionChart({
     };
   }, [rows]);
 
+  const count = rows.length;
+  const stripWidth = geom?.width ?? 0;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !count) return;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      // The strip is stretched to the card when it is narrower than it, so a bar's width is read off the page.
+      const next = barWindow(count, el.scrollLeft, el.clientWidth, Math.max(el.scrollWidth, stripWidth) / count);
+      setWin((was) => (was.from === next.from && was.to === next.to ? was : next));
+    };
+    const soon = () => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    };
+    measure();
+    el.addEventListener("scroll", soon, { passive: true });
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(soon);
+    sized?.observe(el);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", soon);
+      sized?.disconnect();
+    };
+  }, [count, stripWidth]);
+
   if (!geom) return null;
   const { barW, width, y, zero, clipped, over, hi, lo, rawHi, rawLo } = geom;
   const h = hover != null ? rows[hover] : null;
 
   return (
     <div className="relative">
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" ref={scroller}>
         {/* Stretches to fill the card when there are few trades and scrolls
             once there are many. Horizontal-only scaling (preserveAspectRatio
             "none" at a fixed height) widens the bars without stretching the R
@@ -155,7 +192,8 @@ export function ExcursionChart({
             vectorEffect="non-scaling-stroke"
           />
 
-          {rows.map((r, i) => {
+          {rows.slice(win.from, Math.min(win.to, rows.length)).map((r, at) => {
+            const i = win.from + at;
             const cx = i * barW + barW / 2;
             const bw = Math.max(3, barW * 0.6);
             const topY = y(r.mfeR);
