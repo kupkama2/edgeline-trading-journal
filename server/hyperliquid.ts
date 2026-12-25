@@ -228,6 +228,19 @@ const MAX_DEXES = 40;
  * so a builder DEX that is slow, renamed or gone leaves the journal exactly
  * where it was rather than taking the coin perps down with it.
  */
+/** Which builder books gave no answer at the last read: their names, or "all" when the list of books itself did not come. */
+let unanswered: string[] | "all" = [];
+
+/** A fresh list, with the rows already stored for the books that did not answer kept in it: silence is not a delisting. */
+export function withUnanswered(fresh: HyperliquidPerp[], stored: HyperliquidPerp[], silent: string[] | "all"): HyperliquidPerp[] {
+  if (silent !== "all" && silent.length === 0) return fresh;
+  const key = (p: HyperliquidPerp) => `${p.dex ?? ""}:${p.name.toUpperCase()}`;
+  const kept = stored.filter((p) => p.dex && (silent === "all" || silent.includes(p.dex)));
+  // The stored row wins: what the price feed alone knows of a market lacks its leverage.
+  const have = new Set(kept.map(key));
+  return [...fresh.filter((p) => !have.has(key(p))), ...kept];
+}
+
 export async function fetchHyperliquidPerps(): Promise<HyperliquidPerp[]> {
   status.lastTriedAt = new Date().toISOString();
   try {
@@ -328,6 +341,7 @@ export async function fetchHyperliquidPerps(): Promise<HyperliquidPerp[]> {
       dexError = `all ${dexes.length} builder books answered with no perps, and none are quoted either (${empty.slice(0, 3).join(", ")})`;
     }
     status.fromMids = fromMids;
+    unanswered = dexes.length === 0 && dexError ? "all" : refused;
     status.dexError = dexError;
 
     status.lastOkAt = new Date().toISOString();
@@ -715,7 +729,7 @@ export async function ensureHyperliquid(force = false): Promise<HyperliquidPerp[
     const refresh = (async () => {
       try {
         const perps = await fetchHyperliquidPerps();
-        if (perps.length) await universe.replace(perps);
+        if (perps.length) await universe.replace(withUnanswered(perps, rows, unanswered));
         universeMemo = null;
         universeGeneration += 1;
       } catch {

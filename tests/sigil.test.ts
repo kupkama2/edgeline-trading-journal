@@ -93,6 +93,16 @@ describe("comparing two days", () => {
     expect(c.resized.map((r) => r.name)).toEqual(["Euro", "Verulink Bridged ALEO (BSC)"]);
   });
 
+  it("does not report a holding as sold and bought when a second row with its symbol comes or goes", () => {
+    const one = parseCrypkitCsv(DAY2.split("\n").filter((l) => !l.startsWith("Verulink")).join("\n"), NAME("2026-11-15"));
+    const came = diffSnapshots(one, b, "2026-11-16", "2026-11-15");
+    expect(came.added.map((x) => x.name)).toEqual(["Verulink Bridged ALEO (BSC)"]);
+    expect(came.removed).toEqual([]);
+    const went = diffSnapshots(b, one, "2026-11-16", "2026-11-15");
+    expect(went.removed.map((x) => x.name)).toEqual(["Verulink Bridged ALEO (BSC)"]);
+    expect(went.added).toEqual([]);
+  });
+
   it("is a baseline with nothing before it", () => {
     const c = diffSnapshots(null, a, "2026-11-12");
     expect(c.status).toBe("baseline");

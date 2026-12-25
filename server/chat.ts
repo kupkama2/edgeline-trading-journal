@@ -133,10 +133,11 @@ function tradeDigest(t: TradeWithTags, full = false) {
   };
 }
 
-const inRange = (t: TradeWithTags, since?: string, until?: string) => {
+/** `until` may be a bare day: then the whole of that day counts. */
+export const inRange = (t: Pick<TradeWithTags, "entryTime" | "exitTime">, since?: string, until?: string) => {
   const at = t.exitTime ?? t.entryTime;
   if (since && at < since) return false;
-  if (until && at > until) return false;
+  if (until && at.slice(0, until.length) > until) return false;
   return true;
 };
 
