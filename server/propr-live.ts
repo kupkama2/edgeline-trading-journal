@@ -89,6 +89,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   const first = idOf(account, t.at, t.id, "entry");
   const known = new Set(orders.map((o) => o.intentId));
   const entry = orders.find((o) => o.intentId === first) ?? null;
+  // The stops that come with parts of a zone still resting: not this position's, and not a sign that it has one.
+  const notYet = new Set((t.rungs ?? []).filter((r) => orders.some((o) => o.intentId === r.id && isLive(o))).map((r) => r.stop));
 
   // What was sent and is in Propr's list has arrived. A refusal that is not there was one.
   for (const s of [...t.sends]) {
@@ -104,7 +106,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         // No answer either way, though the entry shows the list is being read, and nothing on it could be its stop:
         // said once, so the owner can look. It is not closed for it: a list read badly must not take a trade off.
         const exit = k.side === "long" ? "sell" : "buy";
-        if (isStop && s.bare && entry && !t.noStopTold && !orders.some((o) => isLive(o) && o.side === exit && num(o.triggerPrice) > 0 && !/take/i.test(o.type))) {
+        if (isStop && s.bare && entry && !t.noStopTold && !orders.some((o) => isLive(o) && !notYet.has(o.intentId) && o.side === exit && num(o.triggerPrice) > 0 && !/take/i.test(o.type))) {
           t.noStopTold = true;
           tell(`${name}: no stop shows on Propr for it. Check the order book.`);
         }
@@ -124,6 +126,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     }
     // Said once: the next pass may well try the same again.
     if (!t.bad) console.error(`[propr-live] ${name}: order refused, ${s.refused}`);
+    // A part of a zone Propr will not take is not sent again: the owner hears of it, what is on keeps its stop.
+    if (t.rungs?.some((r) => r.id === s.orders[0].intentId)) tell(`${name}: Propr refused one of the orders in the zone (${s.refused}). The rest stands.`);
     // A refused stop is not one to wait for when the position has none; with one on the book, the next try keeps its brake.
     if (!isStop || s.bare) delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
@@ -144,7 +148,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // An order that filled while it was being taken back only to be sent again is a trade like any other: kept, with its stop.
   if (t.state === "resting" && pos && KEEP_IF_FILLED.includes(t.how ?? "")) delete t.how;
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
-  if (orders.some((o) => isLive(o) && o.side === (k.side === "long" ? "sell" : "buy") && num(o.triggerPrice) > 0 && /stop/i.test(o.type))) {
+  if (orders.some((o) => isLive(o) && !notYet.has(o.intentId) && o.side === (k.side === "long" ? "sell" : "buy") && num(o.triggerPrice) > 0 && /stop/i.test(o.type))) {
     t.badStop = 0;
     // And should it go missing again, the owner hears of it again.
     delete t.noStopTold;
@@ -527,7 +531,8 @@ async function pass(now: number): Promise<void> {
       const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
-      const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
+      // What still rests of a zone partly on counts the same way.
+      const full = (t.state === "resting" ? onNow + t.ticket.risk : t.rest ? onNow + t.rest : 0) > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
       const resized = t.state === "resting" && !level && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {

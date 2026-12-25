@@ -134,6 +134,7 @@ describe("propr: which calls it takes", () => {
     const mid = on(824, zec({ status: "open" })).ticket!;
     expect(mid.market).toBe(true);
     expect(mid.entry).toBeLessThan(824);
+    expect(mid.entry).toBeGreaterThan(820);
     expect(mid.rungs!.every((r) => r.entry > 824 && r.entry < 830)).toBe(true);
     expect(mid.risk).toBeLessThanOrEqual(100);
     // Beyond it, toward the stop: it waits for price to come back.
@@ -148,6 +149,15 @@ describe("propr: which calls it takes", () => {
     const own = on(812, proprCall(zec({ own: { entry: 820, at: { entry: "2026-12-25T23:50:00Z" } } }))).ticket!;
     expect(own.entry).toBe(820);
     expect(own.rungs!.every((r) => r.entry > 820 && r.entry < 830)).toBe(true);
+    // Outside the zone it is one price of his: a plain order, never sold under it at the price now.
+    for (const entry of [800, 835]) {
+      const plain = on(812, proprCall(zec({ own: { entry, at: { entry: "2026-12-25T23:50:00Z" } } })));
+      expect(plain.ticket?.rungs).toBeUndefined();
+      expect(plain.ticket?.market).toBeUndefined();
+    }
+    // The coach in, with some taken off: not the trade he entered. And a zone far behind price is not rested for.
+    expect(on(812, zec({ status: "open", events: [{ at: new Date(at - 60_000).toISOString(), kind: "tp", pct: 50, price: 800 }] })).why).toBe("he has changed it since");
+    expect(on(700, zec({ status: "open", target: 600 })).why).toBe("price is far from his zone");
     // A long, the other way up. Another coach's zone, and his own older calls, are one order as ever.
     const long = proprJudge(zec({ side: "long", entryZone: [96, 100], entry: 98, stop: 92, target: 115 }), market, 25_000, empty(), at).ticket!;
     expect([long.entry, ...long.rungs!.map((r) => r.entry)]).toEqual([100, 99, 98, 97]);

@@ -145,7 +145,7 @@ export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expir
 /** A waiting call whose entry price is still far away: nothing to send yet. */
 export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
 /** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */
-const touched = (t0: CoachTrade, nowMs: number): boolean => {
+export const touched = (t0: CoachTrade, nowMs: number): boolean => {
   const t = { ...t0, own: undefined };
   return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
 };
@@ -307,7 +307,7 @@ export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone)/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 
@@ -346,7 +346,13 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
   if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
   const zone = m.other ? null : ladderZone(t);
-  if (zone) return laddered(t, plan, zone, m, size, book, scale);
+  // His own entry outside the zone is one price of his: a plain order there, as any call he corrected.
+  const his = ownOf(t).at?.entry && typeof ownOf(t).entry === "number" ? ownOf(t).entry! : null;
+  if (zone && (his == null || (dir * (his - zone.near) <= 0 && dir * (his - zone.far) > 0))) {
+    // The coach is in and has taken some off or moved his stop: what is left is not the trade he entered.
+    if (!waiting && touched(t, nowMs)) return no("he has changed it since");
+    return laddered(t, plan, { near: his ?? zone.near, far: zone.far }, m, size, book, scale);
+  }
   if (!waiting && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price has left the entry");
   // A limit on the far side of price fills at once, before the breakout the coach is waiting for: it waits for price to get there.
   if (waiting && dir * (m.mid - plan.entry) < 0) return no("waits for a breakout");
@@ -386,17 +392,16 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
 /**
  * A zone worked in parts, as the owner set it for the coach who does: a third at its near edge, or at the price now
  * once price is inside it, and the rest in three equal orders resting on toward its far edge. One stop for all, and
- * the whole of it filled loses what one trade may. The owner's own entry is where it starts. Price beyond the
+ * the whole of it filled loses what one trade may. `zone.near` is the owner's own entry where he gave one inside it. Price beyond the
  * zone, between it and the stop, waits for price to come back into it.
  */
 function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; stop: number; target: number | null }, zone: { near: number; far: number }, m: ProprMarket, size: number, book: ProprBook, scale: number): { ticket: ProprTicket | null; why: string | null } {
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
   if (dir * (m.mid - zone.far) < 0) return no("price is past his zone");
-  // His own entry, where he gave one inside the zone or short of it: the first part goes there.
-  const own = ownOf(t);
-  const mine = own.at?.entry && typeof own.entry === "number" && dir * (own.entry - zone.far) > 0 ? own.entry : null;
-  const near = mine ?? zone.near;
+  // Whether he is in or not: an order is not kept resting for a zone price has left far behind.
+  if (Math.abs(zone.near - m.mid) > PROPR_LIMITS.near * m.mid) return no("price is far from his zone");
+  const near = zone.near;
   const inside = dir * (m.mid - near) <= 0;
   const start = inside ? m.mid : near;
   const first = inside ? m.mid * (1 + dir * PROPR_LIMITS.cross) : near;

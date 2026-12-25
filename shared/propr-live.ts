@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { PROPR_FEE, PROPR_LIMITS, expired, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
+import { PROPR_FEE, PROPR_LIMITS, expired, touched, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -333,7 +333,8 @@ export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, s
 export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null): LiveStep[] {
   const out: LiveStep[] = [];
   const mine = orders.filter((o) => o.base === t.ticket.coin && isLive(o));
-  const filled = entry ? num(entry.cumulativeQuantity) : 0;
+  // Any part of it: one beyond the first may fill while the first is being taken back.
+  const filled = (entry ? num(entry.cumulativeQuantity) : 0) + orders.filter((o) => t.rungs?.some((r) => r.id === o.intentId)).reduce((x, o) => x + num(o.cumulativeQuantity), 0);
   // A call that cannot be read is not a coach's exit: an order still waiting is taken back, a position keeps its stop.
   const over = !!c && DONE.includes(c.status);
   const plan = c ? pilotPlan(c) : null;
@@ -341,7 +342,9 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   // The parts of a zone still resting beyond the first, and the stops and targets that come with them: not yet this position's.
   const rungs = mine.filter((o) => t.rungs?.some((r) => r.id === o.intentId));
   const theirs = new Set((t.rungs ?? []).filter((r) => rungs.some((o) => o.intentId === r.id)).flatMap((r) => [r.stop, r.target ?? ""]));
-  const resting = [...(entry && isLive(entry) ? [entry.orderId] : []), ...rungs.map((o) => o.orderId)];
+  // Taken back with the stop and target that came with each.
+  const parts = [...rungs, ...mine.filter((o) => theirs.has(o.intentId))].map((o) => o.orderId);
+  const resting = [...(entry && isLive(entry) ? [entry.orderId] : []), ...parts];
   let drop: string | null = null;
   if (resting.length) {
     if (off) drop = off;
@@ -349,6 +352,8 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     // Once some of a zone is on, the price written for his entry may be his fill: only the side says it is another trade.
     else if (!plan || plan.side !== t.ticket.side || (entry && isLive(entry) && (plan.entry !== t.plan.entry || (filled === 0 && plan.stop !== t.plan.stop && c?.status === "planned")))) drop = "the coach changed it";
     else if (nowMs - t.posted > PROPR_LIMITS.staleWaitMs || (c && expired(c, nowMs))) drop = "not filled in time";
+    // A zone still waiting whole while the coach, in, takes some off or moves his stop: no longer the trade he entered.
+    else if (t.ticket.rungs && filled === 0 && c?.status === "open" && touched(c, nowMs)) drop = "he has changed it since";
   }
 
   if (t.state === "resting" && !(filled > 0) && !pos) {
@@ -375,7 +380,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   const since = t.filledAt ?? nowMs;
   const events = c ? tradeEvents(c).filter((e) => Date.parse(e.at) >= since) : [];
   // Nothing is added to a trade that is being closed: what still rests of it goes first.
-  const pull = !drop && rungs.length ? [{ do: "cancel" as const, orders: rungs.map((o) => o.orderId) }] : [];
+  const pull = !drop && parts.length ? [{ do: "cancel" as const, orders: parts }] : [];
   if (over || t.how || events.some((e) => e.kind === "close")) {
     out.push(...pull, { do: "close", why: t.how ?? "the coach is out", positionId, qty });
     return out;
@@ -386,8 +391,8 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     out.push(...pull, { do: "close", why: "price is past the stop", positionId, qty });
     return out;
   }
-  // Nor once the coach takes profit or moves his stop, or the owner takes some off: the zone has been worked.
-  if (events.some((e) => e.kind === "tp") || t.cuts?.length || (t.mine?.stop == null && Math.abs(stop - t.ticket.stop) > t.ticket.stop * EPS)) out.push(...pull);
+  // Nor once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off: the zone has been worked.
+  if ((c && tradeEvents(c).some((e) => e.kind === "tp")) || t.cuts?.length || Math.abs(stop - t.ticket.stop) > t.ticket.stop * EPS) out.push(...pull);
   // Told by what they do, not by how Propr names them: an order that takes the position off at a trigger price.
   const exits = mine.filter((o) => o !== entry && !theirs.has(o.intentId) && o.side === (long ? "sell" : "buy") && num(o.triggerPrice) > 0);
   // By its name where Propr gives one: a target the price has just reached must not read as a spare stop. Otherwise a target waits past the price, a stop behind it.

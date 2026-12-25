@@ -1004,6 +1004,34 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(Number(fake.positions[0].quantity)).toBe(0);
     expect((await doc()).trades[0]).toMatchObject({ id: "lz", state: "done" });
   });
+  it("keeps a part of a zone that fills while the first order is gone, and takes the rest back when the coach takes profit", async () => {
+    await begin();
+    const zone = (x: object = {}) => fresh({ id: "lz", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
+    await put(zone());
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.entries).toHaveLength(4);
+    // The first is cancelled by hand, a part beyond it fills, and one read of the positions misses it.
+    fake.entries[0].status = "cancelled";
+    fake.fill(fake.entries[1]);
+    const held = fake.positions;
+    fake.positions = [];
+    await m.proprLiveTick(now() + 30_000);
+    expect(fake.on.filter((o) => o.type === "stop_market").length).toBeGreaterThan(0);
+    expect((await doc()).trades[0].state).not.toBe("done");
+    fake.positions = held;
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 50_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "lz", state: "open" });
+    const qty = Number(fake.positions[0].quantity);
+    expect(fake.on.some((o) => o.type === "stop_market" && Number(o.quantity) >= qty - 1e-9 && o.triggerPrice === "92")).toBe(true);
+    // He takes some off: nothing more is added, and the stops and targets of what rested go with it.
+    await put(zone({ status: "open", events: [{ at: iso(now() + 100_000), kind: "tp", pct: 50, price: 105 }] }));
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 120_000 + i * 20_000);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+    expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
+    // The filled part's own target, and the one left by the order cancelled by hand.
+    expect(fake.on.filter((o) => o.type === "take_profit_limit")).toHaveLength(2);
+    expect((await doc()).trades[0].rest).toBe(0);
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";
