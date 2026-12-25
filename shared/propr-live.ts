@@ -99,6 +99,8 @@ export interface LiveTrade {
   gone?: number;
   /** The owner's own stop and target, in this market's prices. They stand over the coach's until taken away. */
   mine?: { stop?: number; target?: number };
+  /** The price it was filled at, as Propr has the position. */
+  fill?: number;
   /** The scale its size was worked out with (1 left out). */
   scale?: number;
   /** Parts the owner took off himself: when, and what share of what was on then. */
@@ -158,6 +160,35 @@ export interface LivePosition {
   pnl: number;
 }
 export const livePositions = (list: PxPosition[]): LivePosition[] => list.map((p) => ({ id: p.positionId, coin: p.base, side: p.positionSide, mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100 }));
+/** The same call on the paper pilot: where it got in and how it ended, in R. */
+export interface PaperTrade {
+  entry: number;
+  state: "waiting" | "open" | "done";
+  r?: number;
+}
+/**
+ * What the fill cost against the coach's own entry, in R of his trade: 0.1 is a tenth of his risk worse, negative
+ * is better than his. Null before it is filled.
+ */
+export function fillCost(t: LiveTrade): number | null {
+  const per = Math.abs(t.plan.entry - t.plan.stop);
+  if (t.fill == null || !(per > 0)) return null;
+  const his = t.plan.entry - (t.gap ?? 0);
+  return ((t.ticket.side === "long" ? 1 : -1) * (t.fill - his)) / per;
+}
+/** Over the trades that were filled: what the fills cost on average, and the closed ones' result here against the paper pilot's. */
+export function fillTally(trades: LiveTrade[], paper: Record<string, PaperTrade>): { n: number; cost: number | null; both: number; live: number; paper: number } {
+  const costs = trades.map(fillCost).filter((x): x is number => x != null);
+  const out = { n: costs.length, cost: costs.length ? costs.reduce((s, x) => s + x, 0) / costs.length : null, both: 0, live: 0, paper: 0 };
+  for (const t of trades) {
+    const p = paper[t.id];
+    if (t.state !== "done" || !t.filledAt || p?.state !== "done" || p.r == null || !(t.ticket.risk > 0)) continue;
+    out.both++;
+    out.live += (t.pnl ?? 0) / t.ticket.risk;
+    out.paper += p.r;
+  }
+  return out;
+}
 /** What is still lost if the stop in force is hit; nothing once it is past the entry. */
 export const stopRisk = (t: LiveTrade): number => Math.max(0, (t.ticket.side === "long" ? 1 : -1) * (t.ticket.entry - t.stop)) * (t.qty || t.ticket.size);
 /** The finished trades' running result, a point a day (UTC). */

@@ -8,7 +8,7 @@ import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
-import { PROPR_RULES, liveCurve, stopRisk, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { PROPR_RULES, fillCost, fillTally, liveCurve, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
@@ -24,7 +24,7 @@ interface ProprData {
   size: number;
   decisions: ProprDecision[];
 }
-type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; at: number | null; positions: LivePosition[]; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]> };
+type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; at: number | null; positions: LivePosition[]; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]>; paper?: Record<string, PaperTrade> };
 type Press = "test" | "testOther" | "start" | "stop";
 type Waiting = NonNullable<ProprLive["waiting"]>[number];
 const SHOWN = 20;
@@ -126,7 +126,7 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
 };
 
 /** One trade, its chart a click away. */
-function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePosition; paper?: PaperTrade; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const [shown, setShown] = useState(false);
   const pnl = t.state === "open" ? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
   const gap = t.gap ?? 0;
@@ -155,6 +155,12 @@ function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; she
   const call = t.id.startsWith("lv:") ? undefined : sheet.ctx.trades.find((x) => x.id === t.id);
   const conf = call ? callConfidence(call) : t.conf;
   const from = (t.filledAt ?? t.at) / 1000;
+  const fillLine = t.fill != null && (
+            <span className="mr-auto tabular-nums" title="Where it was filled, against the coach's entry (in this market's prices) and the paper pilot's" data-testid={`propr-fill-${t.id}`}>
+              Fill {t.fill} · coach {Number((t.plan.entry - gap).toPrecision(6))} · <b className={tone(-(fillCost(t) ?? 0))}>{rText(-(fillCost(t) ?? 0))}</b>
+              {paper ? ` · paper ${Number((paper.entry - gap).toPrecision(6))}${paper.r != null ? ` (${rText(paper.r)})` : ""}` : ""}
+            </span>
+  );
   return (
     <div className="border-b border-border/50">
       <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
@@ -170,9 +176,11 @@ function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; she
         <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
       </button>
+      {shown && t.state === "done" && fillLine && <p className="flex px-1 pt-2 text-xs text-muted-foreground">{fillLine}</p>}
       {shown && t.state !== "done" && (
         <p className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
           {err && <span className="mr-auto text-loss">{err}</span>}
+          {!err && fillLine}
           {!t.quit && t.state === "resting" && (
             <span className="flex items-center gap-1" title="This order's risk, against the usual size. It is sent again at that size, within the limits.">
               Risk
@@ -263,6 +271,7 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
   const mine = new Set(open.map((t) => posOf(t)?.id));
   const others = d.positions.filter((p) => !mine.has(p.id));
   const wins = done.filter((t) => (t.pnl ?? 0) > 0).length;
+  const fills = fillTally(d.trades, d.paper ?? {});
   const curve = liveCurve(d.trades);
   // What the closed trades made by how sure the call was: tracked, to see whether the worked-out ones earn their place.
   const bands = CONF_BANDS.map((b, i) => {
@@ -277,7 +286,7 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
     (list.length > 0 || extra) && (
       <section className="space-y-1">
         <h3 className={title}>{name}</h3>
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={posOf(t)} sheet={sheet} go={go} />)}{extra}</div>
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={posOf(t)} paper={d.paper?.[t.id]} sheet={sheet} go={go} />)}{extra}</div>
       </section>
     );
   return (
@@ -310,6 +319,8 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs tabular-nums text-muted-foreground">
             <span title="Lost if every open stop is hit">At risk <b className="text-foreground">{fmtFees(open.reduce((s, t) => s + stopRisk(t), 0))}</b></span>
             {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{wins}/{done.length}</b></span>}
+            {fills.cost != null && <span title={`What the fills cost against the coaches' own entries, on average over ${fills.n} filled trades. Negative is a better price than his.`} data-testid="propr-fill-cost">Fills <b className="text-foreground">{rText(-fills.cost)}</b></span>}
+            {fills.both > 0 && <span title={`The same ${fills.both} closed trades here and on the paper pilot`} data-testid="propr-vs-paper">Live <b className={tone(fills.live)}>{rText(fills.live)}</b> · paper <b className={tone(fills.paper)}>{rText(fills.paper)}</b></span>}
           </div>
           {curve.length > 1 && <EquityCurve points={curve} />}
           {bands.length > 0 && (

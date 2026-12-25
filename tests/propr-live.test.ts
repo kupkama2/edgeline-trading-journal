@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { dayHolds, liveCurve, liveSteps, mineProblem, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { dayHolds, fillCost, fillTally, liveCurve, liveSteps, mineProblem, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -182,6 +182,16 @@ describe("propr live: the page's figures", () => {
       { day: "2026-01-01", cumulativeR: 2, cumulativePnL: 20 },
       { day: "2026-01-02", cumulativeR: 2.5, cumulativePnL: 25 },
     ]);
+  });
+  it("says what a fill cost against the coach's entry, and holds the closed trades against the paper pilot's", () => {
+    // In at 101 where he said 100, with 5 of risk: a fifth of an R worse. A short the other way round.
+    expect(fillCost(t({ plan: { entry: 100, stop: 95 }, fill: 101 }))).toBeCloseTo(0.2);
+    expect(fillCost(t({ plan: { entry: 100, stop: 105 }, fill: 101, ticket: { coin: "ABC", side: "short", entry: 100, stop: 105, target: null, size: 2, risk: 10 } }))).toBeCloseTo(-0.2);
+    // A future quoted 50 above this market: his 100 is 50 here.
+    expect(fillCost(t({ plan: { entry: 100, stop: 95 }, gap: 50, fill: 50.5 }))).toBeCloseTo(0.1);
+    expect(fillCost(t({ plan: { entry: 100, stop: 95 } }))).toBeNull();
+    const all = [t({ id: "a", plan: { entry: 100, stop: 95 }, fill: 101, pnl: 15, closedAt: 5 }), t({ id: "b", plan: { entry: 100, stop: 95 }, fill: 99.5, pnl: -10, closedAt: 6 }), t({ id: "c", state: "open", plan: { entry: 100, stop: 95 }, fill: 100 })];
+    expect(fillTally(all, { a: { entry: 100, state: "done", r: 2 }, b: { entry: 100, state: "open" } })).toEqual({ n: 3, cost: expect.closeTo(0.0333, 3), both: 1, live: 1.5, paper: 2 });
   });
   it("counts no risk once the stop is past the entry", () => {
     expect(stopRisk(t({ state: "open" }))).toBe(10);

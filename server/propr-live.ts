@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_MS, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
+import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
@@ -162,6 +162,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       }
     }
     if (pos && t.state === "open") t.positionId = pos.positionId;
+    // Where it got in, once Propr says: kept to hold against the coach's entry and the paper pilot's.
+    if (pos && t.state === "open" && t.fill == null && num(pos.entryPrice) > 0) t.fill = num(pos.entryPrice);
   }
   if (!t.sends.length) return;
   await save(doc);
@@ -550,12 +552,26 @@ async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
 const failedAs = (t: LiveTest) => ({ message: `Test failed: ${t.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what} (${s.note})` : s.what)).join(", ")}` });
 
 /** Behind the Call Sheet's door. */
+/** The paper pilot's own trade of each call taken here, to hold the real fills and results against. */
+async function paperOf(trades: LiveTrade[]): Promise<Record<string, PaperTrade>> {
+  const out: Record<string, PaperTrade> = {};
+  if (!trades.length) return out;
+  try {
+    const row = await callSheetStore.get("meta", "pilot");
+    const ids = new Set(trades.map((t) => t.id));
+    for (const p of (row ? (JSON.parse(row.body) as PilotDoc) : null)?.positions ?? []) if (ids.has(p.id) && wasFilled(p)) out[p.id] = { entry: p.entry, state: p.state, ...(p.r == null ? {} : { r: p.r }) };
+  } catch {
+    /* the page does without */
+  }
+  return out;
+}
+
 export function registerProprLiveRoutes(app: Express): void {
   app.get("/api/call-sheet/propr/live", async (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "private, no-cache");
     if (!(await enabled())) return res.json({ enabled: false, key: !!(await proprKey()) });
     const d = (await readLive()) ?? emptyLive(SIZE());
-    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, at: readAt || null, positions: d.positions ?? [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, at: readAt || null, positions: d.positions ?? [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [], paper: await paperOf(d.trades) });
   });
   // The key goes in and never comes out. Propr has to know it, and it has to reach the account that has trades on.
   app.post("/api/call-sheet/propr/key", async (req: Request, res: Response) => {
