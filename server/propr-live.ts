@@ -29,7 +29,7 @@ import { sql } from "./db";
 import { fetchAllMidsNow, readHlCandles } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
-import { ProprNoAnswer, ProprRefused, propr, proprKey, saveProprKey } from "./propr-api";
+import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
 import { sendTelegram } from "./telegram";
 
 const LOCK = 7_205_512;
@@ -286,6 +286,25 @@ async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Prom
   return bars;
 }
 
+/**
+ * The account's orders for one pass: the whole list read once, however many trades ask for their coin's. Every
+ * read of it was the whole list for a market beside crypto and for the book, so each trade's own read came on top.
+ * Read again once the pass has sent or cancelled something, so nobody decides on a list older than that. A read
+ * that failed is asked again by the next trade, so one lost answer does not leave them all unwatched.
+ */
+function ordersOnce(account: string) {
+  let got: { read: Promise<PxOrder[]>; writes: number } | null = null;
+  const all = (): Promise<PxOrder[]> => {
+    if (got && got.writes !== proprWrites()) got = null;
+    const mine = (got ??= { read: propr.orders(account), writes: proprWrites() });
+    mine.read.catch(() => {
+      if (got === mine) got = null;
+    });
+    return mine.read;
+  };
+  return { all, of: async (coin: string) => (await all()).filter((o) => o.base === coin), warm: () => void all().catch(() => undefined) };
+}
+
 interface Waits {
   waits: true;
   off?: number;
@@ -340,6 +359,12 @@ async function pass(now: number): Promise<void> {
   if (idle && now - readAt < 60_000) return;
   const before = JSON.stringify(doc);
   const account = doc.account;
+  // Asked for together, not one after the other: the pass is as long as the slowest of them. Whether the challenge
+  // still runs is looked at first all the same, and the rest is not used when it does not.
+  const later = <T>(p: Promise<T>) => (p.catch(() => undefined), p);
+  const asked = { fills: later(propr.fills(account)), positions: later(propr.positions(account)) };
+  const listed = ordersOnce(account);
+  if (running().length) listed.warm();
   if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
     // One read without it is not the end: nothing is touched, stops stay on the book, until several in a row agree.
     if (++accountGone < ACCOUNT_GONE_PASSES) {
@@ -354,7 +379,7 @@ async function pass(now: number): Promise<void> {
     return;
   }
   accountGone = 0;
-  const [fills, positions] = await Promise.all([propr.fills(account), propr.positions(account)]);
+  const [fills, positions] = await Promise.all([asked.fills, asked.positions]);
   const { day, total } = results(fills, positions, now);
   doc.day = Math.round(day * 100) / 100;
   doc.total = Math.round(total * 100) / 100;
@@ -425,7 +450,7 @@ async function pass(now: number): Promise<void> {
       const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
       const resized = t.state === "resting" && !level && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? away ?? full);
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await listed.of(t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -473,7 +498,7 @@ async function pass(now: number): Promise<void> {
     for (const c of levels?.fresh ?? []) fresh.push({ c, posted: postedAtSec(c)! });
     const waiting: NonNullable<ProprLive["waiting"]> = (doc.waiting = []);
     if (fresh.length) {
-      let seenNow: { positions: Awaited<ReturnType<typeof propr.positions>>; orders: PxOrder[] } | null = null;
+      let seenNow: PxOrder[] | null = null;
       for (const { c: his, posted } of fresh) {
         const over = his.status !== "planned" && his.status !== "open";
         let on = over ? { c: his, market: null } : await placed(doc, his, mid, read, now);
@@ -485,9 +510,9 @@ async function pass(now: number): Promise<void> {
           continue;
         }
         const { c, market, gap } = on as { c: CoachTrade; market: ProprMarket | null; gap?: number };
-        // Read once a pass: what is sent in it is in the record.
-        seenNow ??= { positions: await propr.positions(account), orders: await propr.orders(account) };
-        const book = liveBook(doc, seenNow.positions, seenNow.orders, day);
+        // As read for this pass: what is sent in it is in the record.
+        seenNow ??= await listed.all();
+        const book = liveBook(doc, positions, seenNow, day);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.

@@ -115,6 +115,10 @@ class FakePropr {
   posts = 0;
   /** Take the next order in, then drop the line. */
   loseNext = false;
+  /** Lists begun (their first page), by name: "orders", "positions", "trades". */
+  reads: string[] = [];
+  /** Drop the line on the next read of a list. */
+  loseRead = false;
   refuse: ((o: any) => boolean) | null = null;
   /** Say yes to an order and never list it. */
   swallow: ((o: any) => boolean) | null = null;
@@ -149,7 +153,10 @@ class FakePropr {
     const path = u.pathname.replace(/^\/v1/, "");
     // Pages of two, whatever is asked for: the reader must not trust the page size.
     const short = (x: any) => (this.shortNames && String(x.base).includes(":") ? { ...x, asset: x.base, base: x.base.split(":")[1] } : x);
-    const page = (list: unknown[]) => ({ status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
+    const page = (list: unknown[]) => {
+      if (method === "GET" && !Number(u.searchParams.get("offset"))) this.reads.push(path.split("/").pop()!);
+      return { status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } };
+    };
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
     if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
     if (path.includes("/margin-config/")) {
@@ -253,6 +260,10 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
           fake.loseNext = false;
           throw new TypeError("fetch failed");
         }
+        if (fake.loseRead && (init?.method ?? "GET") === "GET" && /\/(orders|positions|trades)\?/.test(String(url))) {
+          fake.loseRead = false;
+          throw new TypeError("fetch failed");
+        }
       } else out = { status: 200, json: venue(body) };
       return new Response(JSON.stringify(out.json), { status: out.status, headers: { "content-type": "application/json" } });
     };
@@ -352,6 +363,32 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await Promise.all([tick(), tick()]);
     expect(fake.entries).toHaveLength(1);
     expect((await doc()).trades[0].sends).toEqual([]);
+  });
+  it("reads the account's lists once a pass, however many trades run", async () => {
+    await begin();
+    for (const [id, instrument] of [["t1", "ABC"], ["t2", "ETH"], ["t3", "SOL"]]) await put(fresh({ id, instrument }));
+    // A fourth on a coin already taken: kept out for now, and looked at again on every pass.
+    await put(fresh({ id: "t4", instrument: "ABC", entry: 99 }));
+    await tick();
+    await tick();
+    expect(fake.entries).toHaveLength(3);
+    fake.reads = [];
+    await tick();
+    expect(fake.reads.sort()).toEqual(["orders", "positions", "trades"]);
+    // And still each trade's own orders: one filled is seen as on, the others left resting.
+    fake.fill(fake.entries[1]);
+    await tick();
+    expect((await doc()).trades.map((t) => t.state).sort()).toEqual(["open", "resting", "resting"]);
+  });
+  it("asks once more for a list whose answer was lost", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    fake.loseRead = true;
+    await tick();
+    expect(fake.loseRead).toBe(false);
+    expect((await doc()).trades[0].state).toBe("open");
   });
   it("puts back a stop that went missing", async () => {
     await begin();
