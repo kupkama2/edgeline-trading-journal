@@ -115,6 +115,24 @@ describe("over the routes", () => {
     expect(sent).toHaveLength(0);
   });
 
+  it("refuses a partial take-profit or stop on a ladder, new or changed, and sends nothing", async () => {
+    trade.setId = "set:a";
+    try {
+      const all = [
+        await post("tp", { tradeId: 7, price: 53000, pct: 25, confirm: true }),
+        await post("tp", { tradeId: 7, oid: 2, price: 51000, pct: 40, confirm: true }),
+        await post("sl", { tradeId: 7, price: 47000, pct: 25, confirm: true }),
+      ];
+      for (const r of all) {
+        expect(r.status).toBe(400);
+        expect(r.body.message).toMatch(/one stop and one target/);
+      }
+      expect(sent).toHaveLength(0);
+    } finally {
+      delete trade.setId;
+    }
+  });
+
   it("changes a partial in place", async () => {
     const r = await post("tp", { tradeId: 7, oid: 2, price: 51000, pct: 40, confirm: true });
     expect(r.status).toBe(200);
