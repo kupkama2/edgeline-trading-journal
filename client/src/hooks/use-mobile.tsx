@@ -1,7 +1,5 @@
 import * as React from "react"
 
-const MOBILE_BREAKPOINT = 768
-
 /**
  * Is there room to stand the entry form and the open trades side by side?
  *
@@ -26,20 +24,4 @@ export function useSideBySide() {
     return () => mql.removeEventListener("change", onChange);
   }, []);
   return ok;
-}
-
-export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
-    mql.addEventListener("change", onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener("change", onChange)
-  }, [])
-
-  return !!isMobile
 }

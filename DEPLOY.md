@@ -184,9 +184,8 @@ and restarts itself. `journalctl -u edgeline-relay -f` watches it.
 - No FK from `trades.style_id` to `trading_styles`; integrity is enforced in
   application code. Deleting a style sets its trades' `style_id` to `NULL`
   rather than destroying trade history.
-- `drizzle.config.ts` points at a `migrations/` directory that is never
-  generated. Bootstrap is `CREATE TABLE IF NOT EXISTS`, so `npm run db:push` is
-  not part of the deploy path.
+- Tables are made at boot with `CREATE TABLE IF NOT EXISTS`; there is no
+  migration tool, and `shared/schema.ts` does not list every live table.
 - `rationaleTags` and `playbook` are JSON-in-TEXT, inherited from the SQLite
   schema. They could be `jsonb`.
 
