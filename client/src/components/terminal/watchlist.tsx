@@ -21,6 +21,11 @@ const price = (n: number) => (n >= 1000 ? n.toLocaleString("en-US", { maximumFra
 type Resolve = (name: string) => ListMarket | null;
 type Drag = { start: (i: number) => void; over: (i: number) => void; drop: (i: number) => void };
 
+/** A button used with the mouse lets go of the keyboard: Space then steps on instead of pressing it again. */
+export function letGo(): void {
+  if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+}
+
 /** Space and Alt W, whether the list is open or folded. */
 export function useWatchlistKeys(charted: string | null, resolve: Resolve, onOpen: (m: ListMarket) => void): void {
   const w = useWatchlists();
@@ -30,7 +35,8 @@ export function useWatchlistKeys(charted: string | null, resolve: Resolve, onOpe
       if (charted) changeRows((rows) => toggleMarket(rows, charted));
       return !!charted;
     }
-    const found = onScreen(currentList(w).rows, left.order).flatMap((s) => resolve(s) ?? []);
+    // One listed under two names is one stop, or the loop would never get past it.
+    const found = onScreen(currentList(w).rows, left.order).flatMap((s) => resolve(s) ?? []).filter((m, i, all) => all.findIndex((x) => x.charted === m.charted) === i);
     if (!found.length) return false;
     onOpen(found[stepFrom(found.findIndex((m) => m.charted === charted), found.length, e.shiftKey ? -1 : 1)]);
     return true;
@@ -145,25 +151,43 @@ export function FoldedWatchlist({ onUnfold, ...list }: Props & { onUnfold: () =>
   const [peek, setPeek] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const timer = useRef<number>();
-  const later = (ms: number, then: () => void) => {
+  const stay = () => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(then, ms);
+    timer.current = undefined;
   };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const later = (ms: number, then: () => void) => {
+    timer.current ??= window.setTimeout(() => {
+      timer.current = undefined;
+      then();
+    }, ms);
+  };
+  useEffect(() => stay, []);
   // A menu, a name being typed or a file being picked keeps it out.
   const leave = () => later(300, () => (panel.current?.querySelector("[data-state=open], [data-picking], input:focus") ? leave() : setPeek(false)));
   useEffect(() => {
     if (!peek) return;
-    // A press on the chart need not take the caret out of a field here, so it closes the list itself.
-    const press = (e: PointerEvent) => {
+    const inside = (e: Event) => {
       const t = e.target as Element | null;
-      if (!panel.current?.contains(t) && !t?.closest("[data-radix-popper-content-wrapper]")) setPeek(false);
+      return !!t && (!!panel.current?.contains(t) || !!t.closest("[data-radix-popper-content-wrapper]"));
     };
+    // Where the mouse is, not only that it left: a row moved from under it takes its leaving along.
+    const over = (e: MouseEvent) => (inside(e) ? stay() : leave());
+    // A press on the chart need not take the caret out of a field here, so it closes the list itself, the name typed so far taken.
+    const press = (e: PointerEvent) => {
+      if (inside(e)) return;
+      if (panel.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      setPeek(false);
+    };
+    document.addEventListener("mouseover", over, true);
     document.addEventListener("pointerdown", press, true);
-    return () => document.removeEventListener("pointerdown", press, true);
+    return () => {
+      document.removeEventListener("mouseover", over, true);
+      document.removeEventListener("pointerdown", press, true);
+      stay();
+    };
   }, [peek]);
   return (
-    <div ref={panel} className="flex shrink-0" onMouseEnter={() => window.clearTimeout(timer.current)} onMouseLeave={leave}>
+    <div ref={panel} className="flex shrink-0" onMouseLeave={() => (peek ? leave() : stay())}>
       <button
         type="button"
         onClick={onUnfold}
@@ -346,10 +370,7 @@ export const Watchlist = memo(function Watchlist({
   return (
     <aside
       className={`relative w-[220px] shrink-0 bg-card ${className}`}
-      onClick={(e) => {
-        // Clicked with the mouse, a row or heading lets go of the keyboard: Space then steps on instead of clicking it again.
-        if (e.detail && document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
-      }}
+      onClick={(e) => e.detail && letGo()}
       aria-label="Watchlist"
       data-testid="terminal-list"
     >
@@ -472,7 +493,7 @@ export const Watchlist = memo(function Watchlist({
           {head("last", "Last", "text-right")}
           {head("change", "24h", "w-12 text-right")}
         </div>
-        <div ref={rows} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => (left.top = e.currentTarget.scrollTop)} onDragEnd={() => (setFrom(null), setOver(null))}>
+        <div ref={rows} className="min-h-0 flex-1 overflow-y-auto" onScroll={(e) => (left.top = e.currentTarget.scrollTop)} onDragEnd={() => (setFrom(null), setOver(null), letGo())}>
           {shown.map(({ r, i }) => {
             const target = from != null && over === i && from !== i;
             if (!isSection(r)) {

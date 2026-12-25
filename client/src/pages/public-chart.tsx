@@ -10,7 +10,7 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { FloatingBar } from "@/components/floating-bar";
 import { LineStyles } from "@/components/line-styles";
 import { Logo } from "@/components/logo";
-import { FoldedWatchlist, Watchlist, useWatchlistKeys } from "@/components/terminal/watchlist";
+import { FoldedWatchlist, Watchlist, letGo, useWatchlistKeys } from "@/components/terminal/watchlist";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { exportChart, importChart } from "@/lib/chart-backup";
@@ -266,7 +266,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
           }}
           data-testid="chart-import-file"
         />
-        <button type="button" className={`${plain} ${listOpen ? "text-foreground" : ""}`} onClick={() => foldList(!listOpen)} title="Watchlist · Space steps through it" aria-label="Watchlist" aria-pressed={listOpen} data-testid="terminal-list-toggle">
+        <button type="button" className={`${plain} ${listOpen ? "text-foreground" : ""}`} onClick={(e) => (foldList(!listOpen), e.detail && letGo())} title="Watchlist · Space steps through it" aria-label="Watchlist" aria-pressed={listOpen} data-testid="terminal-list-toggle">
           <List className="h-4 w-4" />
         </button>
         {document.fullscreenEnabled && (
