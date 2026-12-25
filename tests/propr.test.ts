@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { PROPR_LIMITS, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -69,6 +69,24 @@ describe("propr: which calls it takes", () => {
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");
     expect(judge(trade({ side: "short", stop: 105, target: 85 }), { ...market, mid: 102 }).why).toBe("waits for a breakout");
+    // It only waits: looked at again, not put aside.
+    expect(proprLater("waits for a breakout")).toBe(true);
+    expect(proprLater("price is past the breakout")).toBe(true);
+    // Seen short of its entry and now through it: taken at the price now, not on a pullback to the entry.
+    const brk = (mid: number, t = trade()) => proprJudge(t, { ...market, mid }, 5000, empty(), NOW, 1, true);
+    expect(brk(100.5).ticket).toMatchObject({ market: true, stop: 95 });
+    expect(brk(100.5).ticket!.entry).toBeCloseTo(100.5 * 1.002, 2);
+    // Run a quarter of the risk past it: it waits for price to come back near, and is not chased.
+    expect(brk(101.5).why).toBe("price is past the breakout");
+    // Never seen short of its entry: a pullback order at the entry, as before.
+    expect(judge(trade(), { ...market, mid: 100.5 }).ticket).toMatchObject({ entry: 100 });
+    expect(judge(trade(), { ...market, mid: 100.5 }).ticket).not.toHaveProperty("market");
+    // A condition at the entry is the breakout itself: once met, in at the price now.
+    const cond = trade({ trigger: "reclaim of 100", triggerPrice: 100, triggerDir: "above" } as never);
+    expect(judge(cond, { ...market, mid: 100.5 }).ticket).toMatchObject({ market: true });
+    // A condition beyond the entry leaves the entry as the pullback he wants after it.
+    const pull = trade({ trigger: "close above 103, then hold 100", triggerPrice: 103, triggerDir: "above" } as never);
+    expect(judge(pull, { ...market, mid: 103.5 }).ticket).not.toHaveProperty("market");
     // The coach is already in: a slightly better price is only a better fill.
     expect(judge(trade({ status: "open" }), { ...market, mid: 98 }).ticket).not.toBeNull();
   });
