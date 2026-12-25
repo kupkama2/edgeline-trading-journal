@@ -201,9 +201,9 @@ export function registerScreenerRoutes(app: Express): void {
         pinned,
         canPin: !pinned,
         reason: pinned
-          ? `Pinned: it can go on the chart now, and every run reads it from the next one on, whatever its volume.`
+          ? `Pinned: it can go on the chart now, and every ${listed.coin.includes(":") ? "All markets update" : "update"} reads it from the next one on, whatever its volume.`
           : under
-            ? `Listed on Hyperliquid, but its 24h volume at the last run was ${fmtUsd(listed.volume)}, under the ${fmtUsd(line)} line. Add it to the chart to compare it anyway; it is read in every run from then on.`
+            ? `Listed on Hyperliquid, but its 24h volume at the last run was ${fmtUsd(listed.volume)}, under the ${fmtUsd(line)} line. Add it to the chart to compare it anyway; it is read in every ${listed.coin.includes(":") ? "All markets update" : "update"} from then on.`
             : `Listed on Hyperliquid with ${fmtUsd(listed.volume)} of 24h volume, but not in the last run — it was listed after the run started, or was delisted. Add it to the chart, or update.`,
       });
     }

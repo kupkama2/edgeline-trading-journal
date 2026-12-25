@@ -212,7 +212,7 @@ export default function ScreenerPage() {
     try {
       const r = await pin.mutateAsync({ coin, pin: true });
       addToChart(r.coin ?? coin);
-      toast({ title: `${r.coin ?? coin} is on the chart`, description: "Pinned: every run reads it from now on, whatever its volume, and it joins the table after the next one." });
+      toast({ title: `${r.coin ?? coin} is on the chart`, description: "Pinned: every update of its market reads it from now on, whatever its volume, and it joins the table after the next one." });
     } catch (err: any) {
       toast({ title: "Not added", description: String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"|"\}$/g, "").slice(0, 160), variant: "destructive" });
     }

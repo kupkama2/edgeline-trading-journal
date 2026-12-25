@@ -320,7 +320,7 @@ export const CHAT_TOOLS = [
   tool({
     name: "screener_coin",
     description:
-      "Everything the screener knows about up to five coins, on every timeframe at once: RS, acceleration, RSI, trend, alpha, efficiency, the score and its votes, divergences, beta and capture, taker flow on spot and perp, open interest and funding on Hyperliquid and Binance, the largest accounts' net position, where they would be liquidated, and the structure stop on each timeframe (the lowest low of the last candles: where a long is wrong). Works for any coin Hyperliquid lists, including ones outside the table; those are read from the venue now. Use it before suggesting a setup in a coin, or to explain why a coin is or is not strong.",
+      "Everything the screener knows about up to five coins, on every timeframe at once: RS, acceleration, RSI, trend, alpha, efficiency, the score and its votes, divergences, beta and capture, taker flow on spot and perp, open interest and funding on Hyperliquid and Binance, the largest accounts' net position, where they would be liquidated, and the structure stop on each timeframe (the lowest low of the last candles: where a long is wrong). Works for any coin Hyperliquid lists, including ones outside the table; those, and any coin when the run is over two hours old, are read from the venue now. Use it before suggesting a setup in a coin, or to explain why a coin is or is not strong.",
     schema: z.object({ coins: z.array(z.string().regex(/^[A-Za-z0-9:_-]{1,24}$/)).min(1).max(5) }),
     input_schema: obj({ coins: { type: "array", minItems: 1, maxItems: 5, items: { type: "string" }, description: "Hyperliquid's names for the coins, e.g. [\"SOL\", \"kPEPE\", \"xyz:XYZ100\"]." } }, ["coins"]),
     run: async (_userId, input) => {
@@ -334,7 +334,7 @@ export const CHAT_TOOLS = [
           const all = (f: (tf: Timeframe) => unknown) => Object.fromEntries(TIMEFRAMES.map((tf) => [tf, f(tf)]));
           out.push({
             ...coinDigest(row),
-            source: s.source === "run" ? `the run at ${s.at}` : `read from the venue at ${s.at}; no Binance flow or largest-accounts read for a coin outside the run`,
+            source: s.source === "run" ? `the run at ${s.at}` : `read from the venue at ${s.at}; no Binance flow or largest-accounts read, which only a run under two hours old has`,
             mark: row.mark,
             volume24h: row.volume24h != null ? Math.round(row.volume24h) : null,
             rsAllTimeframes: all((tf) => r(row.tf[tf]?.rs)),

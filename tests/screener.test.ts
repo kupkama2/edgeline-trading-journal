@@ -810,6 +810,45 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect((await fetch(`${base}/api/screener/scan/no%20such`)).status).toBe(400);
   });
 
+  it("answers for now when the last update was three days ago, and leaves that run's own series alone", async () => {
+    const { latestScreenerRun, storedSeries, measuredSeries } = await import("../server/screener");
+    const { biasBoard } = await import("../server/screener-bias");
+    const run = (await latestScreenerRun())!;
+    const was = { id: run.id, at: run.at, barsTo: run.barsTo };
+    const hour = Math.floor(Date.now() / HOUR) * HOUR;
+    const old = hour - 3 * DAY;
+    // The run and its series as they would be: ending three days ago, that day half done.
+    Object.assign(run, { id: -1, at: new Date(old + 60_000).toISOString(), barsTo: old });
+    const [sol, btc] = [await storedSeries("SOL"), await storedSeries("BTC")];
+    const full = [sol, btc].map((s) => ({ ...s }));
+    for (const s of [sol, btc]) Object.assign(s, measuredSeries(s, old));
+    const count = (c: string) => calls.filter((x) => x === c).length;
+    try {
+      // A visitor asks the venue for nothing, and is not shown the day the update was made as today.
+      const board = async (askVenue: boolean) => (await biasBoard({ askVenue })).markets.find((m) => m.coin === "BTC")!;
+      const before = count("candleSnapshot:BTC:1d");
+      await board(false);
+      expect(count("candleSnapshot:BTC:1d")).toBe(before);
+      const fresh = await board(true);
+      expect(count("candleSnapshot:BTC:1d")).toBe(before + 1);
+      expect(fresh.bias!.levels.price).toBeCloseTo(closes.BTC(Math.floor(Date.now() / DAY), "1d"), 6);
+
+      const btcHours = btc["1h"].length;
+      const scanned = await get("/api/screener/scan/SOL");
+      expect(scanned).toMatchObject({ source: "scanned", barsTo: hour });
+      expect(scanned.row.tf["1D"].rs).toEqual(expect.any(Number));
+      const yard = count("candleSnapshot:BTC:1h");
+      await get("/api/screener/scan/ETH");
+      // BTC read once for the hour, and neither series the old run is drawn from has moved.
+      expect(count("candleSnapshot:BTC:1h")).toBe(yard);
+      expect((await storedSeries("BTC"))["1h"].length).toBe(btcHours);
+      expect((await storedSeries("SOL"))["1h"].at(-1)!.t).toBeLessThan(old);
+    } finally {
+      Object.assign(run, was);
+      [sol, btc].forEach((s, i) => Object.assign(s, full[i]));
+    }
+  });
+
   it("keeps the latest run however old it is, and clears the ones before it with the hourly snapshot", async () => {
     const { latestScreenerRun, takeSnapshot } = await import("../server/screener");
     const { screenerStore } = await import("../server/storage");

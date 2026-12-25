@@ -51,8 +51,10 @@ describe("Hyperliquid's real map", () => {
 
   it("stands each read until the next and merges runs into rectangles", () => {
     const reads = [0, 1, 2].map((i) => ({ at: i * H, cells: [[95, -200] as [number, number]] }));
-    const h = hlLiqHeat(reads, 1);
+    const h = hlLiqHeat(reads, 1, -Infinity, 2.5 * H);
     expect(h.cols.map((c) => c.to)).toEqual([H, 2 * H, null]);
+    // Days later the last read is not the map now: it stops after its hour.
+    expect(hlLiqHeat(reads, 1, -Infinity, 72 * H).cols.map((c) => c.to)).toEqual([H, 2 * H, 3 * H]);
     const r = heatRects(h);
     expect(r).toEqual([{ t0: 0, t1: null, bin: 95, level: 10 }]);
   });

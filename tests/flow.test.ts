@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import express from "express";
 import { createServer, type Server } from "node:http";
 import WebSocket from "ws";
@@ -490,6 +490,26 @@ describe.skipIf(!DB)("a run with the flow, the map and the read", () => {
     expect((await flagTrackRecord(() => Date.now() + 11 * 60_000)).entries).toBe(before);
   });
 
+  it("reads crypto when Update says nothing else, and every market when it does", async () => {
+    const { runScreener, latestScreenerRun } = await import("../server/screener");
+    const run = (await latestScreenerRun())!;
+    const update = async (body?: unknown) => {
+      // Past the five minutes between updates, on the clock the cooldown reads.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 6 * 60_000 });
+      const r = await fetch(`${base}/api/screener/run`, { method: "POST", ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+      expect(r.status).toBe(200);
+      // The run that is on: a second caller is given the same one.
+      return (await runScreener({ force: true })).rows.map((x) => x.coin);
+    };
+    try {
+      expect(await update({ markets: "all" })).toContain("xyz:XYZ100");
+      expect(await update()).not.toContain("xyz:XYZ100");
+      expect((await latestScreenerRun())!.id).toBeGreaterThan(run.id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("scans one stock after a crypto run, against the stock index", async () => {
     const got = await (await fetch(`${base}/api/screener/scan/xyz:NVDA`)).json();
     expect(got).toMatchObject({ coin: "xyz:NVDA", source: "scanned", row: { benchmark: "xyz:XYZ100" } });
@@ -497,6 +517,11 @@ describe.skipIf(!DB)("a run with the flow, the map and the read", () => {
   });
 
   it("reads the run with Claude when asked, and stores the answer for the page", async () => {
+    // However old the run: the read starts no run of its own.
+    const { latestScreenerRun } = await import("../server/screener");
+    const run = (await latestScreenerRun())!;
+    const { id, at } = run;
+    run.at = new Date(Date.now() - 50 * HOUR).toISOString();
     const asked = await fetch(`${base}/api/screener/ai`, { method: "POST" });
     expect(asked.status).toBe(200);
     let got: any = null;
@@ -511,6 +536,9 @@ describe.skipIf(!DB)("a run with the flow, the map and the read", () => {
     expect(digest.coins.find((c: any) => c.coin === "SOL").binance.cvd24h).toBeCloseTo(-0.2, 3);
     expect(digest.coins.find((c: any) => c.coin === "SOL")).toMatchObject({ sector: "Majors", spot: { cvd24h: 0.2 }, strength: { beta: expect.any(Number) }, largestAccounts: { net: -0.43 } });
     expect(digest.anomalies.length).toBeGreaterThan(0);
+    expect(digest.ageMinutes).toBeGreaterThanOrEqual(50 * 60);
+    expect((await latestScreenerRun())!.id).toBe(id);
+    run.at = at;
     expect(claudeAsked.thinking).toEqual({ type: "adaptive" });
     // Asked again at once: refused, the half-hour has not passed.
     expect((await fetch(`${base}/api/screener/ai`, { method: "POST" })).status).toBe(429);

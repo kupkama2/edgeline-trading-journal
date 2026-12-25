@@ -16,7 +16,9 @@ import { hlInfo } from "./hyperliquid";
 import { latestScreenerRun, measuredSeries, storedSeries } from "./screener";
 
 const DAY_MS = 86400_000;
+const HOUR_MS = 3600_000;
 const KEEP_MS = 15 * 60_000;
+const sameDay = (a: number, b: number) => Math.floor(a / DAY_MS) === Math.floor(b / DAY_MS);
 /** Asked for when the run read none of its kind: the venue's most traded index and metal markets. */
 const FALLBACK = { indices: ["xyz:SP500", "xyz:XYZ100"], metals: ["xyz:GOLD", "xyz:SILVER"] };
 
@@ -37,13 +39,18 @@ export interface BiasBoard {
 const asked = new Map<string, { at: number; daily: ScreenerCandle[] }>();
 
 async function dailyOf(coin: string, to: number, askVenue: boolean): Promise<ScreenerCandle[]> {
-  const stored = measuredSeries(await storedSeries(coin), to)["1d"];
-  // Fresh enough to speak for today: its last bar is today's or yesterday's.
-  if (stored.length >= 6 && to - stored[stored.length - 1].t < 2 * DAY_MS) return stored;
+  const stored = measuredSeries(await storedSeries(coin), to);
+  // Only when its hours run up to now. The last daily bar is the day the store was written, as far as that day had
+  // gone: from yesterday's update it is half of yesterday, and would be read as today.
+  const lastHour = stored["1h"][stored["1h"].length - 1];
+  if (stored["1d"].length >= 6 && lastHour && to - (lastHour.t + HOUR_MS) < 2 * HOUR_MS) return stored["1d"];
   const hit = asked.get(coin);
   if (hit && Date.now() - hit.at < KEEP_MS) return hit.daily;
-  // A visitor's look reads what is stored and nothing else.
-  if (!askVenue) return hit?.daily ?? stored;
+  // A visitor's look asks the venue for nothing: what was read today, or no reading.
+  if (!askVenue) {
+    if (hit && sameDay(hit.at, to)) return hit.daily;
+    throw new Error("Not read today");
+  }
   const now = Date.now();
   const raw = await hlInfo({ type: "candleSnapshot", req: { coin, interval: "1d", startTime: now - 120 * DAY_MS, endTime: now } }, 20_000, { lane: "background" });
   const daily = parseScreenerCandles(raw);
@@ -62,6 +69,8 @@ export async function biasBoard(opts: { askVenue?: boolean } = {}): Promise<Bias
   const askVenue = opts.askVenue !== false;
   const run = await latestScreenerRun();
   if (board && Date.now() - board.at < KEEP_MS && board.runId === (run?.id ?? null)) return board.value;
+  // A visitor sees the owner's last full board of the day, whichever run it was read beside.
+  if (!askVenue && board && sameDay(board.at, Date.now())) return board.value;
   const rows = (run?.rows ?? []).filter((r) => !r.error);
   const picks = pickIndexBenchmarks(rows.map((r) => ({ coin: r.coin, volume: r.volume24h })));
   const indices = [picks.main, picks.other].filter((c): c is string => !!c);

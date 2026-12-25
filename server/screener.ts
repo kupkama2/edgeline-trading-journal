@@ -407,7 +407,7 @@ export async function saveScreenerSettings(patch: unknown): Promise<ScreenerSett
 export async function pinCoin(asked: string): Promise<{ coin: string; settings: ScreenerSettings }> {
   const snap = await screenerStore.latestSnapshot();
   const listed = snap?.coins.find((c) => c.coin.toLowerCase() === asked.toLowerCase());
-  if (!listed) throw Object.assign(new Error("Not on Hyperliquid's perp list at the last snapshot."), { status: 404 });
+  if (!listed) throw Object.assign(new Error(asked.includes(":") ? "Stocks and the other markets can be pinned right after an All markets update." : "Not on Hyperliquid's perp list at the last snapshot."), { status: 404 });
   if (NOT_AN_ALT.test(listed.coin)) throw Object.assign(new Error("BTC and the dollar-pegged coins are not alts."), { status: 400 });
   const before = await screenerSettings();
   if (!before.pinned.includes(listed.coin) && before.pinned.length >= PIN_LIMIT) throw Object.assign(new Error(`At most ${PIN_LIMIT} pinned coins; unpin one in the settings.`), { status: 400 });
@@ -523,6 +523,11 @@ function measureRow(
   return base;
 }
 
+/** How old a run may be and still answer for a coin asked about now. */
+const RUN_FRESH_MS = 2 * HOUR_MS;
+/** BTC, ETH and the stock index as the scans of this hour read them: a handful, dropped when the hour turns. */
+let yardsticks: { hour: number; read: Map<string, Series> } = { hour: 0, read: new Map() };
+
 /** One coin on every timeframe, as the scan returns it. */
 export interface CoinScan {
   coin: string;
@@ -539,8 +544,8 @@ export interface CoinScan {
 }
 
 /**
- * Any listed coin on every timeframe at once. A coin the latest run read is
- * its row from that run; any other — under the volume line, listed since —
+ * Any listed coin on every timeframe at once. A coin a run of the last two
+ * hours read is its row from that run; any other — an older run's, under the volume line, listed since —
  * has its candles read now and is measured exactly as the run would have,
  * against the same BTC and ETH, with its flags ranked against the run's
  * universe. The alt basket is the run's own and is not rebuilt for one coin,
@@ -561,7 +566,9 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
     return out;
   };
 
-  const fromRun = run.rows.find((r) => same(r.coin, asked) && !r.error);
+  // The run's own row while it speaks for now. An older run's mark and stop are of another day: the coin is read again.
+  const inRun = run.rows.find((r) => same(r.coin, asked) && !r.error);
+  const fromRun = Date.now() - new Date(run.at).getTime() < RUN_FRESH_MS ? inRun : undefined;
   if (fromRun) {
     const to = run.barsTo;
     const alt = measuredSeries(await storedSeries(fromRun.coin), to);
@@ -575,22 +582,27 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
   const now = Date.now();
   const { series } = await fetchSeries(budget, c.coin, now, await storedSeries(c.coin));
   if (series["1h"].length === 0) throw Object.assign(new Error("Hyperliquid sent no candles for it."), { status: 502 });
-  keepSeries(c.coin, series);
-  await screenerStore.saveSeries(c.coin, series["1h"], series["1d"]);
+  // Stored only for a coin outside the run. The run's charts are drawn from its coins' series to its own hour, and
+  // a series read now has let go of the oldest hours those charts begin with.
+  if (!inRun) {
+    keepSeries(c.coin, series);
+    await screenerStore.saveSeries(c.coin, series["1h"], series["1d"]);
+  }
   // Measured to the last completed hour, whatever the run's age: a run is as old as the last update, and a stop
   // from its hour against the price now would be days apart.
   const to = Math.floor(now / HOUR_MS) * HOUR_MS;
-  /** A yardstick to the same hour: as stored when the run is that fresh, else the hours since read now. */
+  /** A yardstick to the same hour: as stored when the run is that fresh, else read now and kept for the hour's other scans. */
   const yardstick = async (coin: string): Promise<Series> => {
     const stored = await storedSeries(coin);
     const hours = measuredSeries(stored, to)["1h"];
     if (hours.length && hours[hours.length - 1].t + HOUR_MS >= to) return measuredSeries(stored, to);
+    if (yardsticks.hour !== to) yardsticks = { hour: to, read: new Map() };
+    const hit = yardsticks.read.get(coin);
+    if (hit) return hit;
     const { series: read } = await fetchSeries(budget, coin, now, stored);
-    if (read["1h"].length) {
-      keepSeries(coin, read);
-      await screenerStore.saveSeries(coin, read["1h"], read["1d"]);
-    }
-    return measuredSeries(read, to);
+    const upTo = measuredSeries(read, to);
+    if (upTo["1h"].length) yardsticks.read.set(coin, upTo);
+    return upTo;
   };
   const alt = measuredSeries(series, to);
   const btc = await yardstick("BTC");

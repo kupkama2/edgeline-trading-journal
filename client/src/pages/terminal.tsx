@@ -156,7 +156,7 @@ const INDICATORS: readonly (readonly [keyof Indicators, string, string])[] = [
   ["squeeze", "Compression", "The 100, 200 and 300 averages together and flat"],
   ["oi", "Open interest", "In a pane under the chart; its bars say who opened or closed (inferred from the aggressive side). Dotted: funding as a yearly %, coloured once 30%+ either way"],
   ["cvd", "CVD", "In a pane under the chart: cumulative volume delta (Binance only) with liquidations as they happen"],
-  ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read hourly and kept (white heat)"],
+  ["liqmap", "Liquidation map", "Where Hyperliquid's largest accounts would be liquidated, read with each screener update and kept (white heat)"],
   ["liqest", "Liquidation estimate", "Where new positions would be liquidated, from open interest rises spread over 10x, 25x, 50x and 100x leverage (purple heat)"],
   ["acvd", "Agg CVD", "In a pane under the chart: taker buys minus sells in dollars, summed across Binance, Bybit and OKX (Coinalyze)"],
   ["tdelta", "Taker delta", "In a pane under the chart: each bar's taker buys minus sells across Binance, Bybit and OKX (Coinalyze)"],

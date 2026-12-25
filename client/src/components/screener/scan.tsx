@@ -78,7 +78,7 @@ export function ScreenerScanCard({ onOpen }: { onOpen: (coin: string) => void })
           )}
         </form>
       </div>
-      {!coin && <p className="mt-1 text-[12px] text-muted-foreground">Any Hyperliquid perp, on every timeframe at once. A coin outside the table is read from the venue now and ranked against the last run.</p>}
+      {!coin && <p className="mt-1 text-[12px] text-muted-foreground">Any Hyperliquid perp, on every timeframe at once. A coin outside the table, or in a run over two hours old, is read from the venue now and ranked against the last run.</p>}
       {coin && scan.isLoading && <p className="mt-2 text-[12px] text-muted-foreground">Reading {coin.toUpperCase()}…</p>}
       {coin && scan.isError && (
         <p className="mt-2 text-[12px] text-amber-500" data-testid="screener-scan-error">
@@ -198,8 +198,8 @@ function ScanBody({ s, onOpen }: { s: ScreenerScan; onOpen: (coin: string) => vo
         )}
       </div>
       <p className="mt-0.5 text-[11px] text-muted-foreground" data-testid="screener-scan-source">
-        {s.source === "run" ? `From the run at ${fmtPrague(s.at)}` : `Read from the venue at ${fmtPrague(s.at)}, ranked against the run's ${s.universe - 1} coins`} · measured to {fmtPrague(new Date(s.barsTo).toISOString())}
-        {s.source === "scanned" && " · no RS against the alt basket for a coin outside the run"}
+        {s.source === "run" ? `From the run at ${fmtPrague(s.at)}` : `Read from the venue at ${fmtPrague(s.at)}, ranked against ${s.universe - 1} coins of the last run`} · measured to {fmtPrague(new Date(s.barsTo).toISOString())}
+        {s.source === "scanned" && " · no RS against the alt basket"}
       </p>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full max-w-3xl text-[11px] sm:text-[12px]">
