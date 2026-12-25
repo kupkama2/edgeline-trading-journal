@@ -89,6 +89,11 @@ describe("what is wrong with the next trade", () => {
     expect(tiltSignals({ ...cand(10, "ETH"), entryTime: new Date(Y, M - 1, D, 9, 50) }, ts, style())).toEqual([]);
     const s = tiltSignals({ ...cand(10, "eth"), entryTime: new Date(Y, M - 1, D, 10, 10) }, ts, style());
     expect(s).toEqual([{ kind: "reentry", symbol: "ETH", minutesAgo: 10 }]);
+    // Typed as a pair or as a futures contract, it is still that symbol.
+    for (const typed of ["ETHUSDT", "eth/usdt", "ETHUSDT.P", "ETH-PERP"])
+      expect(kinds(tiltSignals({ ...cand(10, typed), entryTime: new Date(Y, M - 1, D, 10, 10) }, ts, style()))).toEqual(["reentry"]);
+    expect(kinds(tiltSignals({ ...cand(10, "MNQU6"), entryTime: new Date(Y, M - 1, D, 10, 10) }, [loss(1, 10, { symbol: "NQ", exitTime: at(10, 0) })], style()))).toEqual(["reentry"]);
+    expect(tiltSignals({ ...cand(10, "ETHFI"), entryTime: new Date(Y, M - 1, D, 10, 10) }, ts, style())).toEqual([]);
     // Long enough after, a different symbol, or a win on it: not a re-entry.
     expect(
       kinds(tiltSignals({ ...cand(10, "ETH"), entryTime: new Date(Y, M - 1, D, 10, DEFAULT_GUARDRAILS.reentryMinutes + 1) }, ts, style())),

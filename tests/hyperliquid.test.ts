@@ -195,3 +195,20 @@ describe("the shared request budget", () => {
     expect(weightOf({ type: "candleSnapshot", req: { coin: "BTC", interval: "1h", startTime: 0, endTime: 720 * 3600e3 } })).toBe(32);
   });
 });
+
+// Last: the server module reads the venue's address once, when first loaded, and the tests above set it.
+describe("a book that did not answer", () => {
+  const p = (name: string, dex?: string, maxLeverage: number | null = 5) => ({ name, dex, maxLeverage, delisted: false }) as any;
+  const stored = [p("BTC", undefined, 40), p("xyz:GOLD", "xyz", 20), p("flx:OIL", "flx"), p("GONE")];
+  it("keeps the markets stored for it, and only those", async () => {
+    const { withUnanswered } = await import("../server/hyperliquid");
+    const fresh = [p("BTC", undefined, 40), p("xyz:GOLD", "xyz", null)];
+    const names = (l: any[]) => l.map((x) => x.name).sort();
+    expect(withUnanswered(fresh, stored, [])).toBe(fresh);
+    expect(names(withUnanswered(fresh, stored, ["flx"]))).toEqual(["BTC", "flx:OIL", "xyz:GOLD"]);
+    const all = withUnanswered(fresh, stored, "all");
+    expect(names(all)).toEqual(["BTC", "flx:OIL", "xyz:GOLD"]);
+    // Its leverage is kept too, where the price feed alone would have none.
+    expect(all.find((x) => x.name === "xyz:GOLD")!.maxLeverage).toBe(20);
+  });
+});

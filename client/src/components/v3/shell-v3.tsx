@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, GripVertical, Menu, Pencil, Pin, PinOff, Search, X } from "lucide-react";
-import { Logo } from "@/components/shell";
+import { Logo } from "@/components/logo";
 import type { SessionResponse } from "@/components/login-gate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMarks, useTrades } from "@/lib/data";

@@ -5,7 +5,7 @@
 import type { GateRecord } from "@shared/gate";
 import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
@@ -108,13 +108,15 @@ export function useHlSymbols(enabled: boolean) {
 
 /** The index futures the coaches quote: charted from the Call Sheet's delayed source. */
 export const SHEET_FUTURES = ["ES", "NQ", "YM"];
+/** False on the shared chart page, which has no server to read that source: there those names are asked of the exchanges like any other. */
+export const sources = { futures: true };
 /**
  * Where a Call Sheet market's bars are read from, and under which name: the index futures from the sheet's own
  * source, what Hyperliquid lists from there, the rest from Binance. Null until Hyperliquid's list is in, so a
  * coin is not asked of Binance by mistake.
  */
 export function sheetFeed(sym: string, hlNames: string[] | undefined, hlPending: boolean): { feed: Feed; symbol: string } | null {
-  if (SHEET_FUTURES.includes(sym)) return { feed: "sheet", symbol: sym };
+  if (sources.futures && SHEET_FUTURES.includes(sym)) return { feed: "sheet", symbol: sym };
   const names = hlNames ?? [];
   // Its own name on the main book, else on a builder book ("xyz:ANT"), the xyz book first; a name ("Anthropic") as its ticker.
   const hl = HL_TRADFI[sym] ?? HL_TRADFI[aliasOf(sym)] ?? resolveHlName(sym, names);
@@ -134,13 +136,20 @@ export function useTerminalCandles(symbol: string | null, interval: string, feed
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
     queryKey: key,
     enabled: !!symbol,
-    refetchInterval: every,
+    // One answer refused (the exchange asks for a pause, a dropped connection) must not take the chart away: asked
+    // again at once, and soon after that. A market that is not there is not asked for again.
+    retry: (n, e) => n < 3 && !/^4(?!08|29)\d\d\b/.test(e.message),
+    retryDelay: (n) => 700 * 2 ** n,
+    refetchInterval: (q) => (q.state.status === "error" && !q.state.data ? Math.min(every, 10_000) : every),
+    structuralSharing: (was, now) => (emptyAfter(was, now) ? was : replaceEqualDeep(was, now)),
     // The bars shown before stay up until the new ones are in (no blank chart between two timeframes). Across two
     // markets only the main chart keeps them ("always": it knows they are held, see useLiveKlines' `held`); a
     // reading made from bars (ATR, daily levels, the 4h structure, Market Read) never gets another market's.
     placeholderData: (prev: unknown, prevQuery: { queryKey: readonly unknown[] } | undefined) => (keep === "always" || marketPart(String(prevQuery?.queryKey?.[0] ?? "")) === market ? (prev as any) : undefined),
   });
 }
+/** An answer without a bar for a market that had them: the feed had nothing to say, the market did not lose its history. */
+export const emptyAfter = (was: unknown, now: unknown): boolean => !(now as any)?.candles?.length && !!(was as any)?.candles?.length;
 /** The market and feed in a candles key, without the timeframe. */
 const marketPart = (key: string): string => key.replace(/&interval=[^&]*/, "");
 
@@ -397,7 +406,8 @@ export function useLiveKlines(symbol: string | null, interval: string, history: 
   // The history folded once, however often the stream ticks; a tick folds only the bars under the last one again.
   const settled = useMemo(() => (foldMs ? foldBars(history, foldMs) : history), [history, foldMs]);
   const candles = useMemo(() => {
-    if (tail.size === 0 || held) return settled;
+    // The stream alone is a candle or two across the whole chart: nothing is drawn until the history is in.
+    if (tail.size === 0 || held || !history.length) return settled;
     const fresh = Array.from(tail.values()).sort((a, b) => a.t - b.t);
     return foldMs ? foldWithLive(history, settled, fresh, foldMs) : withLiveBars(history, fresh);
   }, [history, settled, tail, held, foldMs]);

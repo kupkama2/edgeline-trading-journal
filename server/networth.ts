@@ -41,12 +41,14 @@ export interface NetWorth {
 export async function netWorth(userId: number, now = Date.now()): Promise<NetWorth> {
   const parts: NetWorthPart[] = [];
   const missing: string[] = [];
+  let partial = false;
 
   try {
     const p = await readPortfolio(userId);
     if (p.addresses.length > 0) parts.push({ id: "addresses", label: "Wallets and Hyperliquid", valueUsd: p.totals.value, pnlUsd: p.totals.pnl ?? null, asOf: null });
     // A source that failed outright leaves its wallet out of that figure; one answered from an earlier read does not.
-    const hard = p.errors.filter((e) => !e.stale);
+    const hard = p.errors.filter((e) => !e.stale && !e.partial);
+    partial = p.errors.some((e) => e.partial);
     if (hard.length) missing.push(`Wallets and Hyperliquid: ${hard.length} ${hard.length === 1 ? "source" : "sources"} could not be read`);
   } catch (err: any) {
     missing.push(`Wallets and Hyperliquid: ${String(err?.message ?? err).slice(0, 120)}`);
@@ -79,7 +81,11 @@ export async function netWorth(userId: number, now = Date.now()): Promise<NetWor
 
   const totalUsd = parts.reduce((s, p) => s + p.valueUsd, 0);
   const key = String(userId);
-  if (missing.length === 0 && totalUsd > 0) await followedValues.put("networth", key, new Date(now).toISOString().slice(0, 10), totalUsd);
+  const day = new Date(now).toISOString().slice(0, 10);
+  // A total with tokens missing is kept only when yesterday and today have no better one, so a short refusal is not charted as a loss.
+  const known = partial ? (await followedValues.list("networth", key)).some((h) => h.day >= new Date(now - 86_400_000).toISOString().slice(0, 10)) : false;
+  if (partial) missing.push("Wallets and Hyperliquid: some tokens could not be read");
+  if ((missing.length === 0 || (partial && missing.length === 1 && !known)) && totalUsd > 0) await followedValues.put("networth", key, day, totalUsd);
   return { at: new Date(now).toISOString(), totalUsd, parts: parts.sort((a, b) => b.valueUsd - a.valueUsd), missing, history: (await followedValues.list("networth", key)).map((h) => ({ date: h.day, valueUsd: h.value })) };
 }
 

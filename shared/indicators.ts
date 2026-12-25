@@ -387,3 +387,50 @@ export function sessionVwapLast(bars: (Bar & { v?: number })[], from: VwapFrom =
   const last = bars[n - 1];
   return vol > 0 ? pv / vol : (last.h + last.l + last.c) / 3;
 }
+
+/* ───────────────────────── The common studies ───────────────────────── */
+
+/** Wilder's RSI, as Pine's `ta.rsi`; NaN until there are `len` changes. */
+export function rsi(values: number[], len = 14): number[] {
+  const out = new Array<number>(values.length).fill(NaN);
+  if (values.length <= len) return out;
+  const change = values.slice(1).map((v, i) => v - values[i]);
+  const up = smma(change.map((d) => Math.max(d, 0)), len);
+  const down = smma(change.map((d) => Math.max(-d, 0)), len);
+  for (let i = len - 1; i < change.length; i++) out[i + 1] = down[i] === 0 ? (up[i] === 0 ? 50 : 100) : 100 - 100 / (1 + up[i] / down[i]);
+  return out;
+}
+
+/** MACD, its signal and the gap between them, as Pine's `ta.macd`. */
+export function macd(values: number[], fast = 12, slow = 26, signal = 9): { macd: number[]; signal: number[]; hist: number[] } {
+  const [f, s] = [ema(values, fast), ema(values, slow)];
+  const line = values.map((_, i) => f[i] - s[i]);
+  const from = slow - 1;
+  const sig = new Array<number>(Math.min(from, values.length)).fill(NaN).concat(ema(line.slice(from), signal));
+  return { macd: line, signal: sig, hist: line.map((v, i) => v - sig[i]) };
+}
+
+/** Bollinger bands: the plain average and `k` standard deviations either side, as Pine's `ta.bb`. */
+export function bollinger(values: number[], len = 20, k = 2): { mid: number[]; up: number[]; low: number[] } {
+  const mid = sma(values, len);
+  const dev = mid.map((m, i) => {
+    if (!Number.isFinite(m)) return NaN;
+    let sum = 0;
+    for (let j = i - len + 1; j <= i; j++) sum += (values[j] - m) ** 2;
+    return Math.sqrt(sum / len) * k;
+  });
+  return { mid, up: mid.map((m, i) => m + dev[i]), low: mid.map((m, i) => m - dev[i]) };
+}
+
+/** The slow stochastic: where the close sits in the last `len` bars' range, averaged over 3 (%K), and that again over 3 (%D). */
+export function stochastic(bars: Bar[], len = 14, smooth = 3, d = 3): { k: number[]; d: number[] } {
+  const raw = bars.map((b, i) => {
+    if (i < len - 1) return NaN;
+    let [lo, hi] = [Infinity, -Infinity];
+    for (let j = i - len + 1; j <= i; j++) [lo, hi] = [Math.min(lo, bars[j].l), Math.max(hi, bars[j].h)];
+    return hi === lo ? 50 : ((b.c - lo) / (hi - lo)) * 100;
+  });
+  const over = (xs: number[], from: number, n: number) => new Array<number>(Math.min(from, xs.length)).fill(NaN).concat(sma(xs.slice(from), n));
+  const k = over(raw, len - 1, smooth);
+  return { k, d: over(k, len + smooth - 2, d) };
+}
