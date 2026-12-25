@@ -435,12 +435,13 @@ async function pass(now: number): Promise<void> {
     }
   }
   // What the paper pilot has seen of a waiting call's condition, for the calls this record does not know it of yet.
-  const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && !!triggerOf(c) && !doc.triggered?.[c.id];
+  // The owner's condition that does not read is never met: an order resting for such a call is taken back.
+  const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && (!!c.condBad || (!!triggerOf(c) && !doc.triggered?.[c.id]));
   if (Array.from(calls.values()).some((c) => unsure(c) && now - (saidSec(c) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs)) {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
-    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
+    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !calls.get(p.id)!.condBad && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
   // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
   const onNow = liveBook(doc, positions, [], day).filled ?? 0;

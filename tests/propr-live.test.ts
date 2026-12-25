@@ -803,6 +803,14 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 90_000);
     expect((await doc()).waiting?.find((w) => w.id === "bad")?.cond).toMatch(/does not read/);
     expect(fake.on.filter((o) => o.base === "BTC")).toEqual([]);
+    // An order already resting when the words stop reading is taken back.
+    mids.ETH = "100.2";
+    await put(fresh({ id: "rb", instrument: "ETH", entry: 100, stop: 95 }));
+    await m.proprLiveTick(now() + 110_000);
+    expect(fake.on.filter((o) => o.base === "ETH" && o.type === "limit")).toHaveLength(1);
+    await put(fresh({ id: "rb", instrument: "ETH", entry: 100, stop: 95, own: { cond: { said: "reclaim 2.3 on the hourly", price: 2.3 }, editedAt: iso(now()) } } as never));
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 130_000 + i * 20_000);
+    expect(fake.on.filter((o) => o.base === "ETH")).toEqual([]);
   });
   it("reads a timeframe the feed has no candles of from the ones it is made of", async () => {
     await begin();
