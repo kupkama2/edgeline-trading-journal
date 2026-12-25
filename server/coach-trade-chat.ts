@@ -3,7 +3,7 @@
  * owner's corrections, saved the way the trade's own page saves them.
  */
 import type { CoachTrade } from "@shared/call-sheet-view";
-import { ownLevelsPatch, ownOf, reviewPatchOf, withOwn } from "@shared/call-sheet-trades";
+import { condPatch, ownLevelsPatch, ownOf, reviewPatchOf, withOwn } from "@shared/call-sheet-trades";
 import { callConfidence, confidenceSays } from "@shared/pilot";
 import { reclaimSays, triggerOf } from "@shared/propr";
 import type { ProprLive } from "@shared/propr-live";
@@ -62,7 +62,8 @@ export async function callOf(id: string): Promise<unknown | null> {
   if (!raw) return null;
   const t = withOwn(raw);
   const conf = callConfidence(raw);
-  const rule = triggerOf(raw);
+  // As it is checked: his own condition, when he set one, over the coach's.
+  const rule = triggerOf(t);
   const own = ownOf(raw);
   const { own: _own, ...call } = raw as CoachTrade & { own?: unknown };
   return {
@@ -71,21 +72,27 @@ export async function callOf(id: string): Promise<unknown | null> {
       confidence: conf.score,
       parts: confidenceSays(conf),
       workedOut: Array.isArray(raw.inferred) ? raw.inferred : [],
-      waitsFor: raw.status === "planned" && typeof raw.trigger === "string" ? raw.trigger : null,
+      waitsFor: raw.status === "planned" && typeof t.trigger === "string" ? t.trigger : null,
+      coachSaidItWaitsFor: own.cond && typeof raw.trigger === "string" ? raw.trigger : undefined,
       checkedAs: raw.status === "planned" && rule ? (rule.close ? reclaimSays(rule.close, String(rule.price), rule.dir) : `price ${rule.dir} ${rule.price}`) : null,
     },
-    yours: { entry: own.entry ?? null, stop: own.stop ?? null, target: own.target ?? null, comment: own.comment ?? null, checked: own.checked ?? null },
+    yours: { condition: own.cond?.said ?? null, entry: own.entry ?? null, stop: own.stop ?? null, target: own.target ?? null, comment: own.comment ?? null, checked: own.checked ?? null },
     asThePageShowsIt: { entry: t.entry ?? null, stop: t.stop ?? null, target: t.target ?? null, status: t.status },
     propr: await onPropr(id),
   };
 }
 
-export async function editCall(input: { id: string; entry?: number | null; stop?: number | null; target?: number | null; comment?: string | null; checked?: boolean }): Promise<unknown> {
+export async function editCall(input: { id: string; entry?: number | null; stop?: number | null; target?: number | null; condition?: string | null; comment?: string | null; checked?: boolean }): Promise<unknown> {
   const raw = await read(input.id);
   if (!raw) return { error: `No call with id ${input.id}.` };
   const now = new Date().toISOString();
   let t = raw;
-  const had = ownOf(raw);
+  if (input.condition !== undefined) {
+    const said = condPatch(t, input.condition ?? "", now);
+    if ("error" in said) return said;
+    t = { ...t, ...said };
+  }
+  const had = ownOf(t);
   if (input.entry !== undefined || input.comment !== undefined || input.checked !== undefined) {
     const patch = reviewPatchOf(t, { entry: input.entry === undefined ? (had.entry ?? null) : input.entry, comment: input.comment === undefined ? (had.comment ?? "") : (input.comment ?? ""), checked: input.checked ?? !!had.checked }, now);
     t = { ...t, ...patch };

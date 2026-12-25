@@ -7,7 +7,7 @@ import { IfThenShade, type IfThen, type IfThenMark } from "@/components/chart/if
 import type { AiSetup } from "@/lib/ai-setup";
 import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
-import { insidePane, priceLetGo, putThere, stillWhileHeld } from "@/lib/chart-hold";
+import { insidePane, priceLetGo, stillWhileHeld } from "@/lib/chart-hold";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
@@ -741,8 +741,6 @@ export function Candles({
      the chart mounted. */
   const onLevelRef = useRef(onLevel);
   onLevelRef.current = onLevel;
-  /** Where the owner last let a line go: the scale takes it in however far it is, or it could not be picked up again. */
-  const letGoRef = useRef<number | null>(null);
   /** Which line is under the pointer, while a drag is in flight. */
   const dragRef = useRef<{
     field: LevelField;
@@ -805,7 +803,6 @@ export function Candles({
   // A line held while the market changes is let go unsaved: its price is the other market's.
   useLayoutEffect(() => {
     dragRef.current = null;
-    letGoRef.current = null;
   }, [seriesKey, tradeId]);
   // What he took off this market's chart with the eye on its hover card.
   const hiddenOnChart = useChartHidden(drawingsKey ?? seriesKey);
@@ -1168,11 +1165,13 @@ export function Candles({
         if (box) for (const v of [box.entry, box.stop, box.target]) if (typeof v === "number" && Number.isFinite(v)) prices.push(v);
         if (!info?.priceRange || prices.length === 0) return info;
         /* "Auto" fits the candles in view, as TradingView does: a level counts only when it is within one height
-           of them, so a far stop or target cannot squash the bars into a line while the chart is scrolled. One the
-           owner just dragged there counts wherever it is. */
+           of them, so a far stop or target cannot squash the bars into a line while the chart is scrolled. One with
+           a change waiting counts wherever it is, or it could not be picked up again. */
         const { minValue: lo, maxValue: hi } = info.priceRange;
         const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
-        const near = prices.filter((v) => (v >= lo - reach && v <= hi + reach) || putThere(v, letGoRef.current));
+        // Our own trade is seen whole: its stop and target are in view however far they are.
+        const whole = box?.whole ? [box.stop, box.target].filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
+        const near = prices.filter((v) => v >= lo - reach && v <= hi + reach).concat(whole, levelsRef.current.filter((l) => l.changed).map((l) => l.price));
         if (near.length === 0) return info;
         return {
           ...info,
@@ -3022,7 +3021,7 @@ export function Candles({
              pointermove used to count, so a click could still save a stop
              snapped to wherever the pointer twitched. */
           if (!drag.moved && Math.abs(y - drag.startY) < DRAG_SLOP) return;
-          // At the chart's edge the line stops, in sight: let go there, the scale takes it in and it can be picked up again.
+          // At the chart's edge the line stops, in sight: let go there, the scale takes a running trade's line in and it can be picked up again.
           const price = priceAt(insidePane(y, api.current?.chart.panes()[0]?.getHeight() ?? 0));
           if (price == null) return;
           /* Moved here as well as through the caller: a parent that only
@@ -3043,10 +3042,7 @@ export function Candles({
           // Only where the pointer actually went somewhere. A press and a
           // release on the same pixel is a click, and a click is not an edit.
           const price = priceLetGo(drag);
-          if (price != null) {
-            letGoRef.current = price;
-            onLevelRef.current?.(drag.field, price, true, drag.tradeId);
-          }
+          if (price != null) onLevelRef.current?.(drag.field, price, true, drag.tradeId);
           e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
           armFor(yOf(e));
         }}
@@ -3058,10 +3054,7 @@ export function Candles({
           const drag = dragRef.current;
           dragRef.current = null;
           /* The last preview is settled as it stands, so a box that followed the pointer is not left there with nothing behind it. */
-          if (drag?.moved && drag.price != null) {
-            letGoRef.current = drag.price;
-            onLevelRef.current?.(drag.field, drag.price, true, drag.tradeId);
-          }
+          if (drag?.moved && drag.price != null) onLevelRef.current?.(drag.field, drag.price, true, drag.tradeId);
           e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
           armFor(null);
         }}

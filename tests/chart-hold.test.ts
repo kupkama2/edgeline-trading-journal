@@ -1,7 +1,7 @@
 /** A chart's line while it is held: the scale must not run away under it, and it is let go at the price it showed. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { insidePane, priceLetGo, putThere, stillWhileHeld } from "../client/src/lib/chart-hold";
+import { insidePane, priceLetGo, stillWhileHeld } from "../client/src/lib/chart-hold";
 
 type Range = { lo: number; hi: number };
 const HEIGHT = 474;
@@ -80,14 +80,6 @@ describe("a line let go", () => {
   });
 });
 
-describe("a line put far from the candles", () => {
-  it("is known by its price, as the venue rounds it, and no other line is", () => {
-    expect(putThere(84_618.1, 84_618.14)).toBe(true);
-    expect(putThere(84_700, 84_618.14)).toBe(false);
-    expect(putThere(84_618.1, null)).toBe(false);
-  });
-});
-
 describe("the chart itself", () => {
   const src = readFileSync("client/src/components/trade-chart.tsx", "utf8");
   it("holds the candles' scale still while a line is held", () => {
@@ -107,8 +99,12 @@ describe("the chart itself", () => {
     for (const end of ["onPointerUp={(e) =>", "onPointerCancel={(e) =>"]) expect(src.slice(src.indexOf(end), src.indexOf(end) + 200)).toContain("dragRef.current = null");
   });
 
-  it("takes in a line where it was let go, and forgets it and any held line with the market", () => {
-    expect(src).toContain("putThere(v, letGoRef.current)");
-    expect(src).toMatch(/dragRef\.current = null;\s+letGoRef\.current = null;\s+\}, \[seriesKey, tradeId\]\)/);
+  it("takes in a line with a change waiting, however far it is", () => {
+    expect(src).toContain("levelsRef.current.filter((l) => l.changed)");
+  });
+
+  it("drops a held line when the market changes, on the chart and in the desk", () => {
+    expect(src).toMatch(/dragRef\.current = null;\s+\}, \[seriesKey, tradeId\]\)/);
+    expect(readFileSync("client/src/components/hl-desk.tsx", "utf8")).toContain("useEffect(() => setHeld(null), [coin]);");
   });
 });

@@ -43,6 +43,12 @@ export interface OwnLevels {
   entry?: number;
   /** The reader's own word on the trade. */
   comment?: string;
+  /** What the trade waits for, in the reader's words, and the price read from them. It stands over the coach's. */
+  cond?: OwnCond;
+  /** When the reader set each price: only ones set since Propr trades a call as they set it are put in force there. */
+  at?: { entry?: string; stop?: string; target?: string };
+  /** When the reader last changed a price or the condition: a call put aside before that is looked at again. */
+  editedAt?: string;
   /** When the reader went over how the call was read and stood by it. */
   checked?: string;
   /** The first stop of the trade: the coach's if they gave one, otherwise the first one the reader set. R is measured from it. */
@@ -101,13 +107,30 @@ export function withOwn(t0: CoachTrade): CoachTrade {
   const filled = own.filledAt && t0.status === "planned" ? { ...t0, status: "open", openedAt: own.filledAt, filledBy: "you" } : t0;
   const t1 = stillRunning(filled) ? { ...filled, status: "open", keptOpen: filled.status, r: undefined, closedAt: undefined, exit: undefined } : filled;
   // The entry the reader corrected, the coach's kept beside it.
-  const t = isNum(own.entry) ? { ...t1, coachEntry: "coachEntry" in t1 ? t1.coachEntry : isNum(t1.entry) ? t1.entry : null, entry: own.entry } : t1;
+  const t2 = isNum(own.entry) ? { ...t1, coachEntry: "coachEntry" in t1 ? t1.coachEntry : isNum(t1.entry) ? t1.entry : null, entry: own.entry } : t1;
+  // What a trade waits for matters while it waits.
+  const t = t2.status === "planned" ? withCond(t2) : t2;
   if (!isNum(own.stop) && !isNum(own.target)) return t;
   const coachStop = isNum(t.stop) ? t.stop : null;
   const coachTarget = isNum(t.target) ? t.target : null;
   const stop = isNum(own.stop) ? own.stop : coachStop;
   const initial = isNum(own.stopInitial) ? own.stopInitial : isNum(t.stopInitial) ? t.stopInitial : (coachStop ?? stop);
   return { ...t, coachStop, coachTarget, stop, target: isNum(own.target) ? own.target : coachTarget, ...(isNum(initial) ? { stopInitial: initial } : {}) };
+}
+
+/**
+ * The trade with what it waits for as the reader said it, when they did: their words and price in place of the
+ * coach's, which stay on as `coachTrigger`. The side says which way the price has to go.
+ */
+export function withCond(t: CoachTrade): CoachTrade {
+  const had = ownOf(t).cond;
+  if (!had || t.condBy === "you") return t;
+  // Read again from his words, as they are read now and for the side the trade has now. Not one: it waits (`condBad`)
+  // until he says it again, as going by the coach's, or by none, could be earlier than he meant.
+  const cond = readCondition(had.said, t.side);
+  if ("error" in cond) return { ...t, condBad: true };
+  const inferred = Array.isArray(t.inferred) ? t.inferred.filter((x) => x !== "trigger" && x !== "tf") : t.inferred;
+  return { ...t, coachTrigger: typeof t.trigger === "string" ? t.trigger : null, trigger: cond.said, triggerPrice: cond.price, triggerDir: t.side === "long" ? "above" : "below", tf: undefined, condBy: "you", condRule: cond.tf ? { tf: cond.tf, closes: cond.closes ?? 1 } : null, inferred };
 }
 
 /** The stop R is measured from: the first one the trade had. */
@@ -118,7 +141,9 @@ export const initialStop = (t: CoachTrade): number | null => (isNum(t.stopInitia
  * `t` is the trade as the page reads it. The first stop is remembered and every move is added to the history.
  */
 export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: number | null, now: string): { own: OwnLevels } {
-  const own = { ...ownOf(t) };
+  const own = { ...ownOf(t), editedAt: now };
+  own.at = { ...own.at, [which]: now };
+  if (price == null) delete own.at[which];
   if (which === "target") {
     if (price == null) delete own.target;
     else own.target = price;
@@ -141,10 +166,78 @@ export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: n
 }
 export { coachStopOf };
 /** What to save from the reader's review of a trade: a corrected entry (null takes it back), a comment, the checked mark. */
+/** A condition as the reader set it: the price, and for a candle that has to close beyond it, which one and how many. */
+export interface OwnCond {
+  said: string;
+  price: number;
+  /** When it was set: only candles that close after count. */
+  at?: string;
+  tf?: "15m" | "30m" | "1h" | "2h" | "4h" | "8h" | "12h" | "1d" | "1w";
+  closes?: number;
+}
+const COND_TF: Record<string, OwnCond["tf"]> = { "15m": "15m", "30m": "30m", "1h": "1h", hourly: "1h", "2h": "2h", "4h": "4h", "8h": "8h", "12h": "12h", "1d": "1d", daily: "1d", "1w": "1w", weekly: "1w" };
+const TF_WORD = Object.keys(COND_TF).join("|");
+const COND = new RegExp(`^(?:(2|3|two|three)\\s+)?(?:(${TF_WORD})\\s+)?(?:(close|closes|closed|reclaim|flip|acceptance)\\s+)?(above|over|below|under|of)\\s+(\\d{1,3}(?:,\\d{3})+|\\d+)?(\\.\\d+)?(k)?(?:\\s+on\\s+(?:the\\s+)?(${TF_WORD}))?\\.?$`, "i");
+export const COND_HELP = 'Say it like "4h close above 92,400", "2 15m closes above 0.52" or "above 48k". For anything else, ask in the chat.';
+
+/**
+ * A condition read from one plain line, or why it is not one. Only lines it reads whole are taken: a price read
+ * wrong would put a real order on. `side` says which way the price has to go.
+ */
+export function readCondition(said: string, side: unknown): OwnCond | { error: string } {
+  const words = said.trim().replace(/\s+/g, " ");
+  const m = COND.exec(words);
+  if (!m || (!m[5] && !m[6])) return { error: COND_HELP };
+  const [, count, tfA, kind, way, whole, frac, k, tfB] = m;
+  const price = Number(`${(whole ?? "0").replace(/,/g, "")}${frac ?? ""}`) * (k ? 1000 : 1);
+  if (!(price > 0) || !Number.isFinite(price)) return { error: COND_HELP };
+  if (side !== "long" && side !== "short") return { error: "The trade has no side to wait with." };
+  const of = way.toLowerCase() === "of";
+  // "Reclaim of" is said of a price taken back from below.
+  if (of && (!kind || side !== "long")) return { error: COND_HELP };
+  const up = /above|over/i.test(way);
+  if (!of && up !== (side === "long")) return { error: side === "long" ? "A long waits for a price above." : "A short waits for a price below." };
+  if (tfA && tfB && COND_TF[tfA.toLowerCase()] !== COND_TF[tfB.toLowerCase()]) return { error: "Name one timeframe." };
+  const tf = COND_TF[(tfA ?? tfB ?? "").toLowerCase()];
+  const closes = count ? (/3|three/i.test(count) ? 3 : 2) : 1;
+  // A candle that has to close there needs its timeframe; a count or a timeframe without one is not a touch.
+  if (kind && !tf) return { error: "Name the timeframe of the close, like 4h." };
+  if (!kind && (tf || count)) return { error: COND_HELP };
+  return { said: words, price, ...(kind ? { tf, closes } : {}) };
+}
+
+/**
+ * What to save when the reader says what a trade waits for; empty words take theirs away, back to the coach's.
+ * An error when the line is not one that is read whole, or its price is far from the entry.
+ */
+export function condPatch(t: CoachTrade, said: string, now: string): { own: OwnLevels } | { error: string } {
+  const own = { ...ownOf(t), editedAt: now };
+  if (!said.trim()) {
+    delete own.cond;
+    return { own };
+  }
+  const cond = readCondition(said.slice(0, 300), t.side);
+  if ("error" in cond) return cond;
+  const entry = isNum(own.entry) ? own.entry : isNum(t.coachEntry) ? t.coachEntry : t.entry;
+  // Far from the entry it is a slip of the hand more likely than a plan.
+  if (isNum(entry) && entry > 0 && (cond.price > entry * 1.5 || cond.price < entry / 1.5)) return { error: `${cond.price} is far from the entry.` };
+  own.cond = { ...cond, at: now };
+  return { own };
+}
+
 export function reviewPatchOf(t: CoachTrade, r: { entry: number | null; comment: string; checked: boolean }, now: string): { own: OwnLevels } {
   const own = { ...ownOf(t) };
+  const had = own.entry;
   if (r.entry != null && r.entry > 0) own.entry = r.entry;
   else delete own.entry;
+  if (own.entry !== had) {
+    own.editedAt = now;
+    own.at = { ...own.at, entry: now };
+    if (own.entry == null) delete own.at.entry;
+  } else if (own.entry != null && !own.at?.entry) {
+    own.editedAt = now;
+    own.at = { ...own.at, entry: now };
+  }
   if (r.comment.trim()) own.comment = r.comment.trim().slice(0, 2000);
   else delete own.comment;
   if (!r.checked) delete own.checked;

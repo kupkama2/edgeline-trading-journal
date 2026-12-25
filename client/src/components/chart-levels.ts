@@ -56,6 +56,8 @@ export type Level = {
   tradeId?: number;
   /** Drawn by something else (an open position's own drawing): only its price on the scale, still draggable. */
   hidden?: boolean;
+  /** Dragged here and waiting for its confirm: always in view, however far from the candles. */
+  changed?: boolean;
 };
 
 /**

@@ -159,6 +159,8 @@ export interface ProprLive {
   triggered?: Record<string, number>;
   /** The condition each of those was met as: one the coach changes since is checked anew. */
   metAs?: Record<string, string>;
+  /** Each waiting call's condition as last seen. */
+  condAs?: Record<string, string>;
   /** The day (UTC, as Propr counts them) whose end is told next. */
   reported?: string;
   /** Dollars, as last read. */
@@ -301,7 +303,8 @@ export function mineProblem(t: LiveTrade, mine: { stop?: number; target?: number
 /** The coach's stop as it stands, never farther from the entry than the one the trade was sized to. The owner's own stands over it. */
 export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals: number): number {
   if (t.mine?.stop != null) return hlPrice(t.mine.stop, szDecimals);
-  const his = c && initialStop(c) != null ? stopAt(stopPath({ ...c, own: undefined }), nowSec) : null;
+  // A stop the owner put on the call sheet is for an order not yet sent: a trade's stop is moved on the trade.
+  const his = c && c.stopBy !== "you" && initialStop(c) != null ? stopAt(stopPath({ ...c, own: undefined }), nowSec) : null;
   if (his == null || !(his > 0)) return t.stop;
   const px = hlPrice(his, szDecimals);
   return t.ticket.side === "long" ? Math.max(t.stop, px) : Math.min(t.stop, px);
