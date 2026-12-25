@@ -267,6 +267,20 @@ export function proprCall(t: CoachTrade): CoachTrade {
   return { ...c, inferred: t.inferred, ...(entry != null ? { entry } : {}), ...(stop != null ? { stop, stopInitial: stop, stopBy: "you" } : {}), ...(target != null ? { target, targetBy: "you" } : {}) };
 }
 
+/** From when a new call of a coach who ladders his bids is held: the owner sets how its rungs are sent first. */
+const LADDER_HOLD = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25) / 1000 };
+/**
+ * Whether a call not yet traded is held back from Propr until the owner lets it go: one saved with `hold`, or a new call
+ * of a coach whose zone is bid in rungs. The owner's own word (`own.hold`) stands over both.
+ */
+export function proprHeld(t: CoachTrade): boolean {
+  // Also once the coach is in: it is not taken at the price now behind the owner's back.
+  if (t.status !== "planned" && t.status !== "open") return false;
+  const mine = ownOf(t).hold;
+  if (typeof mine === "boolean") return mine;
+  return t.hold === true || (LADDER_HOLD.source.test(String(t.source ?? "")) && (saidSec(t) ?? 0) >= LADDER_HOLD.from);
+}
+
 /** How far the owner may scale one call's risk, down and up. */
 export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;

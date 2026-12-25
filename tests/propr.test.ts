@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { PROPR_LIMITS, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -102,6 +102,16 @@ describe("propr: which calls it takes", () => {
     expect(proprCall(trade({ status: "open", own: { entry: 99, at } } as never)).entry).toBe(100);
     expect((condPatch(trade(p as never), "", now) as { own: object }).own).toEqual({ editedAt: now });
     expect(reviewPatchOf(trade(), { entry: 101, comment: "", checked: false }, now).own).toEqual({ entry: 101, editedAt: now, at: { entry: now } });
+  });
+  it("holds a new call of the coach who ladders his bids, also one saved with only its day", () => {
+    const loma = (x: object) => trade({ source: "haven-loma", postedAt: undefined, ...x } as never);
+    expect(proprHeld(loma({ date: "2026-12-25" }))).toBe(true);
+    expect(proprHeld(loma({ date: "2026-12-24" }))).toBe(false);
+    expect(proprHeld(loma({ date: "2026-12-26", status: "open" }))).toBe(true);
+    expect(proprHeld(loma({ date: "2026-12-26", status: "win" }))).toBe(false);
+    expect(proprHeld(loma({ date: "2026-12-26", own: { hold: false } }))).toBe(false);
+    expect(proprHeld(trade({ date: "2026-12-26" }))).toBe(false);
+    expect(proprHeld(trade({ hold: true } as never))).toBe(true);
   });
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");
