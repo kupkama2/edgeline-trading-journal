@@ -31,6 +31,10 @@ let positions: { coin: string; szi: string; entryPx: string }[] = [];
 let nextOid = 5000;
 let mid = 100_000;
 const exchanged: any[] = [];
+/** How the next order's answer goes missing after the venue has it: the connection cut, or a gateway's 502. */
+let lose: "cut" | "502" | null = null;
+/** Whether that order rests on the book, or filled at once and is not there. */
+let rests = false;
 
 const asOrder = (w: any, oid: number): Order => ({
   coin: "BTC",
@@ -59,7 +63,7 @@ function startVenue(): Promise<string> {
       };
       if (req.url === "/info") {
         if (b.type === "allMids") return json({ BTC: String(mid) });
-        if (b.type === "meta") return json({ universe: [{ name: "BTC", szDecimals: 5, maxLeverage: 40 }] });
+        if (b.type === "meta") return json({ universe: [{ name: "BTC", szDecimals: 5, maxLeverage: 40 }, { name: "ETH", szDecimals: 4, maxLeverage: 25 }, { name: "SOL", szDecimals: 2, maxLeverage: 20 }] });
         if (b.type === "frontendOpenOrders") return json(book);
         if (b.type === "clearinghouseState") return json({ assetPositions: positions.map((p) => ({ position: { ...p, leverage: { value: 10 }, unrealizedPnl: "0", liquidationPx: null } })) });
         return json([]);
@@ -71,7 +75,12 @@ function startVenue(): Promise<string> {
           const [entry, ...exits] = a.orders;
           const o = asOrder(entry, nextOid++);
           o.children = exits.map((w: any) => asOrder(w, nextOid++));
-          book.push(o);
+          if (!lose || rests) book.push(o);
+          if (lose === "cut") return void req.socket.destroy();
+          if (lose === "502") {
+            res.statusCode = 502;
+            return res.end("<html>Bad gateway</html>");
+          }
           return json({ status: "ok", response: { type: "order", data: { statuses: a.orders.map((_: any, i: number) => (i === 0 ? { resting: { oid: o.oid } } : "waitingForTrigger")) } } });
         }
         if (a.type === "cancel") {
@@ -114,6 +123,8 @@ describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
     book = [];
     positions = [];
     mid = 100_000;
+    lose = null;
+    rests = false;
   });
 
   /** A long resting on the stub book, risking $100, with its waiting trade as the tracker writes it. */
@@ -193,5 +204,29 @@ describe.skipIf(!DB)("Terminal moves on Hyperliquid", () => {
     const ok: any = await hl.moveFor(userId, t.id, { stop: 98_000, target: 105_000 });
     expect([ok.stop, ok.target]).toEqual([98_000, 105_000]);
     expect(exchanged.slice(sent).map((a) => a.orders?.[0]?.t?.trigger?.tpsl)).toEqual(["sl", "tp"]);
+  });
+
+  // Each on its own market: a send without an answer blocks its market for two minutes.
+  it.each([
+    ["the connection is cut", "cut", "ETH"],
+    ["a gateway answers 502", "502", "SOL"],
+  ] as const)("does not send twice when %s after the venue took the order", async (_what, how, coin) => {
+    const plan = { account: ACCOUNT, coin, long: true, entry: 100, stop: 90, target: null, risk: 100 };
+    const sent = exchanged.length;
+    lose = how;
+    const err = await refused(hl.sendPlanFor(userId, plan), 504);
+    expect(err.message).toMatch(/may have filled/);
+    lose = null;
+    await refused(hl.sendPlanFor(userId, plan), 409);
+    expect(exchanged.length).toBe(sent + 1);
+  });
+
+  it("finds the order on the book when only its answer was lost", async () => {
+    lose = "cut";
+    rests = true;
+    const sent = exchanged.length;
+    const out = await hl.sendPlanFor(userId, { account: ACCOUNT, coin: "BTC", long: true, entry: 95_000, stop: 94_000, target: null, risk: 100 });
+    expect(out.oid).toBe(book[0].oid);
+    expect(exchanged.length).toBe(sent + 1);
   });
 });
