@@ -101,7 +101,10 @@ function startFeed(): Promise<number> {
   });
 }
 
-const ago = (h: number) => new Date(Date.now() - h * 3600e3).toISOString();
+// One "now" for the whole file. The feed answers AAA and BBB with a single bar at the entry's minute, and a trade
+// entered a minute later, because the clock ticked over between two tests, would find no bar of its own.
+const now = Date.now();
+const ago = (h: number) => new Date(now - h * 3600e3).toISOString();
 
 async function closedTrade(over: Record<string, unknown>) {
   return store.createTrade({
