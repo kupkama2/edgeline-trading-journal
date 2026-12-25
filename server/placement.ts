@@ -47,15 +47,15 @@ export interface SweepResult {
 let running: Promise<SweepResult> | null = null;
 /** Replay up to `max` of the account's trades that have not been. One run at a time: a second ask shares the first. */
 export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<SweepResult> {
+  const replays: SweepResult["replays"] = [];
   if (running) return running;
   running = (async () => {
     const store = storageFor(userId);
     const due = (await store.listTrades()).filter((t) => wanted(t, now)).sort((a, b) => b.entryTime.localeCompare(a.entryTime));
-    if (!due.length) return { done: 0, pending: 0, replays: [] };
+    if (!due.length) return { done: 0, pending: 0 };
     const cat = await ensureCatalogue().catch(() => []);
     const hlNames = due.some((t) => venueOfAccount(t.account) === "hyperliquid") ? await hyperliquidAssets().catch(() => []) : [];
     let done = 0;
-    const replays: SweepResult["replays"] = [];
     for (const t of due.slice(0, max)) {
       const t0 = Date.parse(t.entryTime);
       const exit = t.exitTime ? Date.parse(t.exitTime) : t0;
@@ -88,10 +88,12 @@ export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<
       replays.push({ id: t.id, replay });
       done++;
     }
-    return { done, pending: Math.max(0, due.length - done), replays };
-  })().finally(() => {
-    running = null;
-  });
+    return { done, pending: Math.max(0, due.length - done) };
+  })()
+    .then((r) => ({ ...r, replays }))
+    .finally(() => {
+      running = null;
+    });
   return running;
 }
 
