@@ -19,6 +19,7 @@
  * Everything here is pure so the client can preview a paste instantly without a
  * round trip, and the server can re-validate the same way on commit.
  */
+import { parseLooseNumber } from "./loose-number";
 
 export type ImportSource =
   | "binance-orders"
@@ -63,10 +64,7 @@ export interface ImportResult {
  */
 export function parseNum(raw: string | undefined | null): number | null {
   if (raw == null) return null;
-  const cleaned = raw.replace(/[^0-9.\-]/g, "");
-  if (cleaned === "" || cleaned === "-" || cleaned === ".") return null;
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
+  return parseLooseNumber(raw.replace(/[^0-9.,\-]/g, "").replace(/[.,]+$/, ""));
 }
 
 /**
@@ -91,6 +89,9 @@ export function toInstant(raw: string | null | undefined): string | null {
 
 export function parseVenueTime(raw: string | undefined | null): string | null {
   if (!raw) return null;
+  // An instant with a zone ("…T19:30:51.000Z", our own export) is exactly that moment, not this browser's wall clock.
+  const zoned = /\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s?(?:Z|[+-]\d{2}:?\d{2})(?!\S)/.exec(raw);
+  if (zoned) return toInstant(zoned[0]);
   const m = /(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(raw);
   if (!m) return null;
   const [, y, mo, d, h, mi, s] = m;
@@ -278,9 +279,14 @@ function legKind(type: string): "stop" | "target" | null {
   return null;
 }
 
+/** A bare "Stop" order that carries its own target or stop is an entry on a stop: a protective leg protects, it is not protected. */
+function isStopEntry(cols: string[]): boolean {
+  return /^stop(\s*(limit|market))?$/i.test((cols[2] ?? "").trim()) && (parseNum(cols[8]) != null || parseNum(cols[9]) != null);
+}
+
 function parseFuturesLeg(cols: string[]): ProtectiveLeg | null {
   const kind = legKind(cols[2] ?? "");
-  if (!kind) return null;
+  if (!kind || isStopEntry(cols)) return null;
   const direction = directionFrom(cols[1] ?? "");
   if (!direction) return null;
   // A profit leg prices off Limit, a stop leg off Stop — take whichever the row
@@ -300,11 +306,12 @@ function parseFuturesRow(cols: string[], raw: string): ImportCandidate | null {
   if (cols.length < 10) return null;
   // A protective leg is not an order to enter anything, and its Limit Price
   // would otherwise be read as an entry — inventing a trade at the take profit.
-  if (legKind(cols[2] ?? "")) return null;
+  const stopEntry = isStopEntry(cols);
+  if (legKind(cols[2] ?? "") && !stopEntry) return null;
   const direction = directionFrom(cols[1] ?? "");
   if (!direction) return null;
 
-  const entryPrice = parseNum(cols[6]);
+  const entryPrice = parseNum(cols[6]) ?? (stopEntry ? parseNum(cols[7]) : null);
   if (entryPrice == null) return null;
 
   const size = parseNum(cols[3]);
@@ -529,7 +536,7 @@ export function candidateKey(c: Pick<ImportCandidate, "direction" | "entryPrice"
 
 export function parseImport(text: string): ImportResult {
   const candidates: ImportCandidate[] = [];
-  const legs: ProtectiveLeg[] = [];
+  const legs: (ProtectiveLeg & { raw: string })[] = [];
   const rejected: { raw: string; reason: string }[] = [];
 
   for (const line of text.split(/\r?\n/)) {
@@ -541,7 +548,7 @@ export function parseImport(text: string): ImportResult {
     // that is already in the table, not a trade of their own.
     const leg = parseFuturesLeg(cols);
     if (leg) {
-      legs.push(leg);
+      legs.push({ ...leg, raw: line });
       continue;
     }
 
@@ -574,7 +581,12 @@ export function parseImport(text: string): ImportResult {
         c.direction !== leg.direction &&
         (leg.kind === "stop" ? c.initialStop == null : c.initialTarget == null),
     );
-    if (!parent) continue;
+    if (!parent) {
+      // The usual leg repeats what its entry's own columns already say. One with no entry here at all is named, not dropped in silence.
+      if (!candidates.some((c) => c.symbol === leg.symbol && c.direction !== leg.direction))
+        rejected.push({ raw: leg.raw, reason: `A ${leg.kind} with no entry order here to protect` });
+      continue;
+    }
     if (leg.kind === "stop") parent.initialStop = leg.price;
     else parent.initialTarget = leg.price;
     parent.warnings = pruneWarnings(parent);
