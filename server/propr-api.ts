@@ -74,6 +74,8 @@ interface MarginConfig {
 }
 interface Phase {
   phaseId?: string;
+  attemptPhaseId?: string;
+  order?: number;
   status?: string;
   startingBalance?: string;
 }
@@ -91,9 +93,14 @@ export interface ProprAccount {
   attemptId?: string;
 }
 const startOf = (x: Attempt): number | null => {
-  const phase = x.currentPhase ?? x.phases?.find((p) => (x.currentPhaseId ? p.phaseId === x.currentPhaseId : p.status === "active"));
-  const n = Number(phase?.startingBalance);
-  return n > 0 ? n : null;
+  // The phase it is in, by either of its ids; an attempt not traded yet may name none and have none active: its first then.
+  const phases = [...(x.phases ?? [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const tried = [x.currentPhase, phases.find((p) => x.currentPhaseId && (p.phaseId === x.currentPhaseId || p.attemptPhaseId === x.currentPhaseId)), phases.find((p) => p.status === "active"), ...phases];
+  for (const p of tried) {
+    const n = Number(p?.startingBalance);
+    if (n > 0) return n;
+  }
+  return null;
 };
 
 const fieldsOf = (x: unknown, at = "", depth = 0): string =>

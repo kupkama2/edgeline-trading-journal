@@ -63,8 +63,9 @@ class FakePropr {
   attach = true;
   size: string | undefined = "5000";
   phasesInList = true;
+  phaseOf: (() => object) | null = null;
   get phase() {
-    return { currentPhaseId: "ph", phases: [{ phaseId: "ph", status: "active", startingBalance: this.size }] };
+    return this.phaseOf?.() ?? { currentPhaseId: "ph", phases: [{ phaseId: "ph", status: "active", startingBalance: this.size }] };
   }
   mark = 101;
   leverage: Record<string, number> = {};
@@ -425,6 +426,14 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 120_000);
     expect(await doc()).toMatchObject({ total: -12.5, positions: [{ id: "hand", coin: "BTC", side: "long", mark: 90, pnl: -12.5 }] });
     expect(fake.on).toEqual([]);
+  });
+  it("reads the size of an attempt that has not traded yet: no phase active, the current one named by its other id", async () => {
+    fake.phaseOf = () => ({ currentPhaseId: "ap1", phases: [{ attemptPhaseId: "ap2", phaseId: "ph2", order: 2, status: "not_started", startingBalance: "0" }, { attemptPhaseId: "ap1", phaseId: "ph1", order: 1, status: "not_started", startingBalance: "25000" }] });
+    expect((await press("test")).status).toBe(200);
+    expect((await doc()).size).toBe(25000);
+    fake.phaseOf = () => ({ currentPhaseId: null, phases: [{ attemptPhaseId: "ap1", phaseId: "ph1", order: 1, status: "not_started", startingBalance: "10000" }] });
+    expect((await press("test")).status).toBe(200);
+    expect((await doc()).size).toBe(10000);
   });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();
