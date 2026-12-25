@@ -133,6 +133,8 @@ describe.skipIf(!DB)("the demo account", () => {
     expect((await storageFor(id).listTrades()).length).toBe(trades.length);
     // Four days on, it is stale: rebuilt, not added to.
     await demoAccount(() => Date.now() + 4 * 24 * HOUR);
+    // The visitor is let in at once; the journal is made anew behind them.
+    await (await import("../server/demo")).demoRefreshing();
     expect(asked).toBeGreaterThan(calls);
     const rebuilt = await storageFor(id).listTrades();
     expect(Math.abs(rebuilt.length - trades.length)).toBeLessThan(10);

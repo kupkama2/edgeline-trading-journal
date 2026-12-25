@@ -44,6 +44,8 @@ declare module "express-session" {
 }
 
 let building: Promise<number> | null = null;
+/** A stale journal being made anew behind the visitors already let in. */
+let refreshing: Promise<void> | null = null;
 /** When the journal was last found fresh, and whose it is. */
 let checked: { id: number; at: number } | null = null;
 const CHECK_MS = 5 * 60_000;
@@ -71,11 +73,42 @@ export function demoAccount(nowFn: () => number = Date.now): Promise<number> {
       checked = { id: user.id, at: now };
       return user.id;
     }
+    /*
+     * A journal that is there but old is shown as it is, and made anew behind the visitor: the door used to hold them
+     * until the venue had answered for every coin, which on a slow day was never.
+     */
+    if (have.length >= 20) {
+      checked = { id: user.id, at: now };
+      refreshing ??= rebuild(user.id, have, now)
+        .catch((err) => console.error(`[demo] rebuild: ${String(err?.message ?? err).slice(0, 200)}`))
+        .finally(() => {
+          refreshing = null;
+        });
+      return user.id;
+    }
+    await rebuild(user.id, have, now);
+    checked = { id: user.id, at: now };
+    return user.id;
+  })().finally(() => {
+    building = null;
+  });
+  return building;
+}
 
+/** The rebuild going on behind the door, if one is: for a test to wait on. */
+export const demoRefreshing = (): Promise<void> => refreshing ?? Promise.resolve();
+
+/** The venue is given this long for a coin's candles before a stand-in walk is used. */
+const CANDLE_WAIT_MS = 8_000;
+const late = <T,>(ms: number) => new Promise<T>((_, no) => setTimeout(() => no(new Error("slow")), ms).unref?.());
+
+async function rebuild(userId: number, have: { id: number }[], now: number): Promise<void> {
+  {
+    const s = storageFor(userId);
     const series = new Map<string, ScreenerCandle[]>();
     for (const [coin, start] of COINS) {
       // The venue's own candles; a coin it will not give is walked from a stand-in price instead.
-      series.set(coin, await candlesFor(coin, start, now).catch(() => syntheticCandles(start, DAYS * 24, now, coin.length * 7919 + start)));
+      series.set(coin, await Promise.race([candlesFor(coin, start, now), late<ScreenerCandle[]>(CANDLE_WAIT_MS)]).catch(() => syntheticCandles(start, DAYS * 24, now, coin.length * 7919 + start)));
     }
     const made = demoTrades(series, { seed: Math.floor(now / STALE_MS) });
     const tags = await s.listMistakeTags();
@@ -88,12 +121,7 @@ export function demoAccount(nowFn: () => number = Date.now): Promise<number> {
       await s.createTrade({ ...row, sizeUnit: "base", pointValue: 1, account: "Demo", pricePair: `hyperliquid:${t.symbol}`, targetSource: "manual", outcomeSource: t.noManagementOutcome ? "auto" : null } as any, tag ? [tag] : []);
     }
     console.log(`[demo] journal rebuilt: ${made.length} trades`);
-    checked = { id: user.id, at: now };
-    return user.id;
-  })().finally(() => {
-    building = null;
-  });
-  return building;
+  }
 }
 
 /** Whether an account is the demo's: it is let in without being on the allowlist. */
