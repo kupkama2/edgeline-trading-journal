@@ -580,6 +580,29 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(d.waiting?.filter((w) => w.cond === "too much is at risk already").length).toBeGreaterThan(0);
     expect(d.decisions.filter((x) => x.why === "too much is at risk already")).toEqual([]);
   });
+  it("scales one order's risk on the owner's word, and takes half of a filled trade off", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    const was = (await doc()).trades[0].ticket;
+    expect((await press("scale", "a", { x: 2 })).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    const now2 = (await doc()).trades[0];
+    expect(now2).toMatchObject({ id: "a", state: "resting", scale: 2 });
+    expect(now2.ticket.risk).toBeCloseTo(was.risk * 2, 0);
+    expect(fake.entries.filter((o) => o.status === "open")).toHaveLength(1);
+    expect((await press("scale", "a", { x: 3 })).status).toBe(400);
+    fake.fill(fake.entries.find((o) => o.status === "open")!);
+    await tick();
+    await tick();
+    expect((await press("scale", "a", { x: 0.5 })).body.message).toMatch(/filled/);
+    const size = Number(fake.positions[0].quantity);
+    expect((await press("cut", "a")).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
+  });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();
     await put(fresh());

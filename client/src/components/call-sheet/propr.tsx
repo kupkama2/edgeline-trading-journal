@@ -173,6 +173,21 @@ function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; she
       {shown && t.state !== "done" && (
         <p className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
           {err && <span className="mr-auto text-loss">{err}</span>}
+          {!t.quit && t.state === "resting" && (
+            <span className="flex items-center gap-1" title="This order's risk, against the usual size. It is sent again at that size, within the limits.">
+              Risk
+              {[0.5, 1, 2].map((x) => (
+                <button key={x} type="button" disabled={busy} aria-pressed={(t.scale ?? 1) === x} onClick={() => send({ do: "scale", x })} className={`rounded border px-1.5 py-0.5 font-medium ${(t.scale ?? 1) === x ? "border-primary bg-secondary text-foreground" : "border-border hover:text-foreground"}`} data-testid={`propr-scale-${x}-${t.id}`}>
+                  {x === 0.5 ? "½" : `${x}×`}
+                </button>
+              ))}
+            </span>
+          )}
+          {!t.quit && t.state === "open" && (
+            <button type="button" disabled={busy} onClick={() => send({ do: "cut", pct: 50 })} className="rounded border border-border px-2.5 py-1 font-medium text-foreground hover:bg-secondary disabled:opacity-50" title="Sells half of what is on, at the market" data-testid={`propr-cut-${t.id}`}>
+              Take half off
+            </button>
+          )}
           {!t.quit && (
             <>
               <label className="flex items-center gap-1.5" title="Your own stop on Propr, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">

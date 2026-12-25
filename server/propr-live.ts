@@ -21,7 +21,7 @@ import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_MS, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_MS, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -251,7 +251,7 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized"];
 /** When the account was last read (ms). */
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
@@ -337,8 +337,9 @@ async function pass(now: number): Promise<void> {
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       const late = t.state === "resting" && !level && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
+      const resized = t.state === "resting" && !level && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? away ?? full);
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, await propr.orders(account, t.ticket.coin), positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? resized ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -385,7 +386,7 @@ async function pass(now: number): Promise<void> {
         // Read once a pass: what is sent in it is in the record.
         seenNow ??= { positions: await propr.positions(account), orders: await propr.orders(account) };
         const book = liveBook(doc, seenNow.positions, seenNow.orders, day);
-        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now);
+        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1);
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Room for it may come: it waits, and is looked at again.
         if (proprLater(why)) {
@@ -396,7 +397,7 @@ async function pass(now: number): Promise<void> {
         if (!ticket || !market) continue;
         const plan = pilotPlan(c)!;
         const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         doc.trades = [t, ...doc.trades];
         await save(doc);
         await deliver(account, t.sends[0]);
@@ -572,14 +573,32 @@ export function registerProprLiveRoutes(app: Express): void {
     }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
-    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit"]), id: z.string().max(200).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish() }).safeParse(req.body);
+    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish() }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
     if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
       const done = await until(() =>
         alone(async () => {
           const doc = (await readLive()) ?? emptyLive(SIZE());
-          if (want.data.do === "edit") {
+          if (want.data.do === "scale") {
+            // The risk of one call, for an order not filled yet or a call still waiting: the order is sent again at that size.
+            const id = want.data.id ?? "";
+            const t = doc.trades.find((x) => x.id === id && x.state !== "done");
+            if (t?.state === "open") return { message: "It is filled. Take part off instead." };
+            if (!t && !doc.waiting?.some((w) => w.id === id)) return { message: "That call is not waiting." };
+            const x = want.data.x ?? 1;
+            const scale = { ...doc.scale };
+            if (x === 1) delete scale[id];
+            else scale[id] = x;
+            doc.scale = scale;
+            await save(doc);
+          } else if (want.data.do === "cut") {
+            // Part of a filled trade off at the market; the next pass does it.
+            const t = doc.trades.find((x) => x.id === want.data.id && x.state === "open");
+            if (!t) return { message: "That trade is not on." };
+            t.cuts = [...(t.cuts ?? []), { at: new Date().toISOString(), pct: want.data.pct ?? 50 }];
+            await save(doc);
+          } else if (want.data.do === "edit") {
             // The owner's stop and target for one trade; null takes his away. The next pass moves the orders.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state !== "done");
             if (!t) return { message: "That trade is not running." };

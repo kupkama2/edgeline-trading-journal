@@ -99,6 +99,10 @@ export interface LiveTrade {
   gone?: number;
   /** The owner's own stop and target, in this market's prices. They stand over the coach's until taken away. */
   mine?: { stop?: number; target?: number };
+  /** The scale its size was worked out with (1 left out). */
+  scale?: number;
+  /** Parts the owner took off himself: when, and what share of what was on then. */
+  cuts?: { at: string; pct: number }[];
   /** When a stop was last sent for the position (ms). */
   stopSent?: number;
   /** The owner asked for it to be closed. */
@@ -133,6 +137,8 @@ export interface ProprLive {
   decisions: ProprDecision[];
   /** Calls not sent yet, as last looked at: price still far off (`off`, a share of it), or their own condition not met (`cond`). */
   waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
+  /** The owner's scale of a call's risk (1 left out): half, double. Kept by call, so it stands when the order is sent again. */
+  scale?: Record<string, number>;
   /** Waiting calls whose own condition price has since been reached: when (ms). */
   triggered?: Record<string, number>;
   /** The day (UTC, as Propr counts them) whose end is told next. */
@@ -326,6 +332,13 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     if (e.kind !== "tp" || !e.pct || !(e.pct > 0) || t.took.includes(e.at)) continue;
     const cut = Math.min(left, (Math.max(t.qty ?? 0, qty) * e.pct) / 100);
     if (cut > 0) out.push({ do: "reduce", at: e.at, positionId, qty: cut });
+    left -= cut;
+  }
+  // And what the owner takes off himself, of what is on now.
+  for (const k of t.cuts ?? []) {
+    if (t.took.includes(k.at)) continue;
+    const cut = (left * k.pct) / 100;
+    if (cut > 0) out.push({ do: "reduce", at: k.at, positionId, qty: cut });
     left -= cut;
   }
   return out;
