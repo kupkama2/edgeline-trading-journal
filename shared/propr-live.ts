@@ -5,7 +5,7 @@
 import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
-import { pilotPlan } from "./pilot";
+import { pilotPlan, type CallConfidence } from "./pilot";
 import { PROPR_LIMITS, expired, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
@@ -77,6 +77,8 @@ export interface LiveTrade {
   at: number;
   /** When the coach posted it (ms). */
   posted: number;
+  /** How much of the call was the coach's own when it was taken. */
+  conf?: CallConfidence;
   /** The coach's own numbers, to notice him changing them. */
   plan: { entry: number; stop: number };
   state: "resting" | "open" | "done";
@@ -95,6 +97,8 @@ export interface LiveTrade {
   bad?: number;
   /** Passes in a row the position was not in Propr's list. */
   gone?: number;
+  /** The owner asked for it to be closed. */
+  quit?: true;
   /** Why it is being closed or cancelled, and in the end why it ended. */
   how?: string;
   /** Dollars, fees taken off, once done. */
@@ -123,8 +127,10 @@ export interface ProprLive {
   halted?: string;
   trades: LiveTrade[];
   decisions: ProprDecision[];
-  /** Calls whose price is still far off, as last looked at. */
-  waiting?: { id: string; instrument: string; side: string; entry: number }[];
+  /** Calls not sent yet, as last looked at: price still far off (`off`, a share of it), or their own condition not met (`cond`). */
+  waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
+  /** Waiting calls whose own condition price has since been reached: when (ms). */
+  triggered?: Record<string, number>;
   /** The day (UTC, as Propr counts them) whose end is told next. */
   reported?: string;
   /** Dollars, as last read. */

@@ -4,12 +4,13 @@ import { downColor, upColor } from "@/lib/chart-theme";
 import { ChevronDown, ChevronUp, ArrowUpRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { fmtR } from "@shared/metrics";
+import { callConfidence, confidenceSays } from "@shared/pilot";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
-import { BiasBadge, CloseControl, CoachTag, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
+import { BiasBadge, CloseControl, CoachTag, ConfMark, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
 
 // The charting library is fetched when a trade is opened, not with the tables.
 import ReviewQueue from "./review-queue";
@@ -167,6 +168,7 @@ function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]
             <th className={th}>Date</th>
             <th className={th}>Symbol</th>
             <th className={th}>Side</th>
+            <th className={th} title="How much of the call is the coach's own">Conf.</th>
             <th className={th}>Result</th>
             <th className={`${th} text-right`}>R</th>
             <th className={th}>What happened</th>
@@ -185,6 +187,7 @@ function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]
                 </button>
               </td>
               <td className={td}>{t.side && t.side !== "unknown" ? <SideWord side={t.side} /> : "–"}</td>
+              <td className={td}><ConfMark c={callConfidence(t)} /></td>
               <td className={td}>
                 <ResBadge status={t.status} short />
               </td>
@@ -201,7 +204,7 @@ function TradeTable({ ctx, list, fresh, go }: { ctx: CallCtx; list: CoachTrade[]
             </tr>
             {u.id === t.id && (
               <tr className="border-b border-border/60">
-                <td colSpan={6} className="p-2">
+                <td colSpan={7} className="p-2">
                   <TradeUnfold ctx={ctx} t={t} go={go} />
                 </td>
               </tr>
@@ -351,6 +354,54 @@ const RESULTS = [
 ] as const;
 
 /** Mark a trade's result by hand: it overrides what the hourly reading wrote. */
+/** The reader's own word on how the call was read: a corrected entry, a comment, and that he checked it. Stop and target are moved on the chart. */
+function ReviewForm({ t }: { t: CoachTrade }) {
+  const input = "rounded-md border border-border bg-background px-2 py-1 text-sm tabular-nums";
+  const own = ownOf(t);
+  const [entry, setEntry] = useState(own.entry != null ? String(own.entry) : "");
+  const [comment, setComment] = useState(own.comment ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = (checked: boolean) => {
+    const n = entry.trim() ? Number(entry) : null;
+    if (n != null && !(n > 0)) return setErr("The entry has to be a price.");
+    setBusy(true);
+    setErr(null);
+    saveCallDoc("trades", t.id, reviewPatchOf(t, { entry: n, comment, checked }, new Date().toISOString()), true)
+      .catch(() => setErr("Couldn't save that. Try again."))
+      .finally(() => setBusy(false));
+  };
+  const changed = entry.trim() !== (own.entry != null ? String(own.entry) : "") || comment.trim() !== (own.comment ?? "");
+  const coach = typeof t.coachEntry === "number" ? t.coachEntry : t.entry;
+  const conf = callConfidence(t);
+  return (
+    <Card className="space-y-3 p-4" data-testid="card-trade-review">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="text-sm font-semibold">Your review</h2>
+        <ConfMark c={conf} />
+        <span className="text-xs text-muted-foreground" data-testid="text-review-parts">
+          {confidenceSays(conf)}
+          {t.status === "planned" && typeof t.trigger === "string" && t.trigger ? ` · Waits for: ${t.trigger}` : ""}
+        </span>
+      </div>
+      <textarea className={`${input} min-h-[4rem] w-full font-sans`} placeholder="Comment" value={comment} onChange={(e) => setComment(e.target.value)} data-testid="input-review-comment" />
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
+          Entry
+          <input className={`${input} w-28`} type="number" step="any" inputMode="decimal" placeholder={typeof coach === "number" ? String(coach) : "not given"} value={entry} onChange={(e) => setEntry(e.target.value)} data-testid="input-review-entry" />
+        </label>
+        <button type="button" disabled={busy || !changed} onClick={() => save(!!own.checked)} className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-review-save">
+          Save
+        </button>
+        <button type="button" disabled={busy} aria-pressed={!!own.checked} onClick={() => save(!own.checked)} title="The call was read right: what was worked out counts as given" className={`rounded-md border px-3 py-1.5 text-xs font-medium ${own.checked ? "border-primary bg-secondary" : "border-border hover:bg-secondary"}`} data-testid="button-review-checked">
+          {own.checked ? "Checked ✓" : "Mark checked"}
+        </button>
+        {err && <span className="text-xs text-loss">{err}</span>}
+      </div>
+    </Card>
+  );
+}
+
 function ResultForm({ t, risk }: { t: CoachTrade; risk: number | null }) {
   const [status, setStatus] = useState<(typeof RESULTS)[number][0] | null>(RESULTS.some(([s]) => s === t.status) ? (t.status as (typeof RESULTS)[number][0]) : null);
   const [r, setR] = useState(typeof t.r === "number" ? String(t.r) : "");
@@ -660,6 +711,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
           <SideWord side={t.side} />
           <ResBadge status={t.status} />
+          <ConfMark c={callConfidence(t)} />
           <CoachTag ctx={ctx} id={t.source} className="text-sm" />
           <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
           <span className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -878,6 +930,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           )}
         </Card>
       )}
+      <ReviewForm t={t} />
       <ResultForm t={t} risk={risk} />
     </div>
   );
