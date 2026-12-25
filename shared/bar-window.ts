@@ -29,3 +29,24 @@ export function barWindow(count: number, scrollLeft: number, viewWidth: number, 
   // Scrolled past the end (the list got shorter under it): the last screens, not nothing.
   return from >= to ? { from: Math.max(0, count - shown - margin), to: count } : { from, to };
 }
+
+/**
+ * The bars to draw, by their place in the strip, in order: the window, the bar that has keyboard focus with the one
+ * before and after it, and the first and the last bar of all.
+ *
+ * A bar that has focus must not be taken away when it scrolls out of view, or focus falls to the page and the ring
+ * and Enter are lost. Its neighbours are there so Tab and Shift+Tab step to the next trade, and the two ends so
+ * Tab into the chart starts at the first trade and Shift+Tab at the last, as when every bar was drawn.
+ */
+export function barsDrawn(count: number, win: BarWindow, focus: number | null): number[] {
+  if (!(count > 0)) return [];
+  const from = Math.max(0, Math.min(win.from, count));
+  const to = Math.max(from, Math.min(win.to, count));
+  const extra = [0, count - 1];
+  if (focus != null && Number.isInteger(focus) && focus >= 0 && focus < count) extra.push(focus - 1, focus, focus + 1);
+  const outside = [...new Set(extra)].filter((i) => i >= 0 && i < count && (i < from || i >= to)).sort((a, b) => a - b);
+  const drawn: number[] = outside.filter((i) => i < from);
+  for (let i = from; i < to; i++) drawn.push(i);
+  for (const i of outside) if (i >= to) drawn.push(i);
+  return drawn;
+}

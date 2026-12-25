@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barWindow } from "../shared/bar-window";
+import { barsDrawn, barWindow } from "../shared/bar-window";
 
 describe("the bars of a long strip that are drawn", () => {
   it("draws every bar of a short strip", () => {
@@ -42,5 +42,55 @@ describe("the bars of a long strip that are drawn", () => {
     expect(w.to).toBe(500);
     expect(w.from).toBeLessThan(500 - 100);
     expect(w.from).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("the bars drawn, by their place in the strip", () => {
+  const win = { from: 400, to: 700 };
+  const range = (from: number, to: number) => Array.from({ length: to - from }, (_, k) => from + k);
+
+  it("is the window at its own offset, with the first and the last bar of all", () => {
+    expect(barsDrawn(9_745, win, null)).toEqual([0, ...range(400, 700), 9_744]);
+    // The unmeasured window starts at the first bar: nothing is drawn twice.
+    expect(barsDrawn(9_745, { from: 0, to: 400 }, null)).toEqual([...range(0, 400), 9_744]);
+    expect(barsDrawn(9_745, { from: 9_500, to: 9_745 }, null)).toEqual([0, ...range(9_500, 9_745)]);
+  });
+
+  it("draws every bar of a short strip once, whichever has focus", () => {
+    for (const focus of [null, 0, 17, 39]) expect(barsDrawn(40, { from: 0, to: 40 }, focus)).toEqual(range(0, 40));
+    expect(barsDrawn(1, { from: 0, to: 1 }, 0)).toEqual([0]);
+    expect(barsDrawn(0, { from: 0, to: 0 }, null)).toEqual([]);
+  });
+
+  it("keeps the focused bar and its neighbours when they are scrolled out of the window", () => {
+    expect(barsDrawn(9_745, win, 120)).toEqual([0, 119, 120, 121, ...range(400, 700), 9_744]);
+    expect(barsDrawn(9_745, win, 5_000)).toEqual([0, ...range(400, 700), 4_999, 5_000, 5_001, 9_744]);
+    // At the window's edges and the strip's ends, each bar still once and in order.
+    expect(barsDrawn(9_745, win, 399)).toEqual([0, 398, 399, ...range(400, 700), 9_744]);
+    expect(barsDrawn(9_745, win, 700)).toEqual([0, ...range(400, 701), 701, 9_744]);
+    expect(barsDrawn(9_745, win, 0)).toEqual([0, 1, ...range(400, 700), 9_744]);
+    expect(barsDrawn(9_745, win, 9_744)).toEqual([0, ...range(400, 700), 9_743, 9_744]);
+  });
+
+  it("is always in order, without repeats, inside the strip, and holds the window and the focused bar", () => {
+    const count = 1_003;
+    for (let left = 0; left <= count * 10; left += 613) {
+      const w = barWindow(count, left, 760, 10);
+      for (const focus of [null, 0, 1, 250, w.from - 1, w.from, w.to - 1, w.to, count - 1, count, -1, 2.5]) {
+        const drawn = barsDrawn(count, w, focus);
+        for (let k = 1; k < drawn.length; k++) expect(drawn[k]).toBeGreaterThan(drawn[k - 1]);
+        expect(drawn[0]).toBe(0);
+        expect(drawn[drawn.length - 1]).toBe(count - 1);
+        for (let i = w.from; i < w.to; i++) expect(drawn).toContain(i);
+        if (focus != null && Number.isInteger(focus) && focus >= 0 && focus < count) expect(drawn).toContain(focus);
+        // The window and at most five more.
+        expect(drawn.length).toBeLessThanOrEqual(w.to - w.from + 5);
+      }
+    }
+  });
+
+  it("ignores a focus left over from a longer list, and a window past the end", () => {
+    expect(barsDrawn(50, { from: 0, to: 50 }, 80)).toEqual(range(0, 50));
+    expect(barsDrawn(50, { from: 20, to: 400 }, null)).toEqual([0, ...range(20, 50)]);
   });
 });

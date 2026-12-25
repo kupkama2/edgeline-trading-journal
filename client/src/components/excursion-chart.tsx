@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { barWindow, type BarWindow } from "@shared/bar-window";
+import { barsDrawn, barWindow, type BarWindow } from "@shared/bar-window";
 import { fmtR } from "@shared/metrics";
 import type { Excursion } from "@shared/excursion";
 
@@ -53,7 +53,12 @@ export function ExcursionChart({
   const [hover, setHover] = useState<number | null>(null);
   // Tracked in state rather than via a :focus-visible CSS variant: an <svg>
   // <g> is an unusual focus target and the variant silently did nothing.
+  // The trade, not its place in the strip: the place moves when the list does, the focus stays with the trade.
   const [focus, setFocus] = useState<number | null>(null);
+  const focusAt = useMemo(() => {
+    const at = focus == null ? -1 : rows.findIndex((r) => r.tradeId === focus);
+    return at < 0 ? null : at;
+  }, [rows, focus]);
   /*
    * Only the bars in view are drawn, and a screen's worth to each side.
    *
@@ -192,8 +197,9 @@ export function ExcursionChart({
             vectorEffect="non-scaling-stroke"
           />
 
-          {rows.slice(win.from, Math.min(win.to, rows.length)).map((r, at) => {
-            const i = win.from + at;
+          {/* The focused bar stays drawn when it scrolls out of view, so focus, its ring and Enter stay with it. */}
+          {barsDrawn(rows.length, win, focusAt).map((i) => {
+            const r = rows[i];
             const cx = i * barW + barW / 2;
             const bw = Math.max(3, barW * 0.6);
             const topY = y(r.mfeR);
@@ -223,10 +229,15 @@ export function ExcursionChart({
                   }
                 }}
                 onFocus={() => {
-                  setFocus(i);
+                  setFocus(r.tradeId);
                   setHover(i); // the tooltip is the label; keyboard needs it too
                 }}
-                onBlur={() => setFocus((f) => (f === i ? null : f))}
+                onBlur={(e) => {
+                  // Tab to the next bar: it takes the focus over. Letting go first would take that bar away, when
+                  // it is one kept only for being next to this one.
+                  if (e.relatedTarget instanceof Node && e.relatedTarget.parentNode === e.currentTarget.parentNode) return;
+                  setFocus((f) => (f === r.tradeId ? null : f));
+                }}
                 tabIndex={onSelect ? 0 : undefined}
                 role={onSelect ? "button" : undefined}
                 aria-label={onSelect ? `Open ${r.symbol} trade` : undefined}
@@ -346,7 +357,7 @@ export function ExcursionChart({
                 )}
                 {/* Keyboard focus needs its own ring — the hover wash is a
                     pointer affordance and never fires from the keyboard. */}
-                {focus === i && (
+                {focusAt === i && (
                   <rect
                     x={i * barW + 1}
                     y={1}
