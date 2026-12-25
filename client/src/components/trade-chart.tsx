@@ -32,7 +32,7 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { Card } from "@/components/ui/card";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import { fetchCandlePage, useTradeCandles } from "@/lib/data";
 import { num } from "@/components/trade-shared";
 import type { TradeWithTags } from "@shared/schema";
@@ -59,11 +59,15 @@ import { barDelta, cvd, FUNDING_CROWDED, fundingOnBars, liqOnBars, oiOnBars, typ
 import { heatRects, heatStep, hlLiqHeat, modelLiqHeat, type Heat } from "@shared/liq-heatmap";
 import { useLineLooks, type LineLooks } from "@/lib/indicator-styles";
 import { styleCandles, type CandleStyle } from "@/lib/candle-style";
+import { keepSlid, olderThan } from "@/lib/older-bars";
 import { BAND, BandFill, barMsOf, bandColor, DrawingShade, faded, HeatShade, lineOpts, PositionShade, SQUEEZE, VolumeProfileShade, ZoneShade, type Seg } from "@/components/chart/shades";
 import { ReplayBar, useReplay } from "@/components/chart/replay";
 import { pill, type Candle } from "@/components/chart/bits";
 import { DayStrip } from "@/components/chart/day-strip";
+import { useStudies } from "@/components/chart/studies";
+import type { StudiesOn } from "@/lib/chart-setup";
 import { Measure } from "@/components/chart/measure";
+import { ZoomBox } from "@/components/chart/zoom-box";
 import { AlertBells, horizontalPrices, lineNear } from "@/components/chart/alert-bells";
 import { Sessions } from "@/components/chart/sessions";
 import { ScaleModes } from "@/components/chart/scale-modes";
@@ -223,7 +227,7 @@ export function TradeChart({
   onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
 }) {
   const [tf, setTf] = useState<Timeframe>("auto");
-  const { data, isLoading, isFetching } = useTradeCandles(
+  const { data, isLoading, isFetching, isPlaceholderData } = useTradeCandles(
     trade.id,
     tf === "auto" ? undefined : tf,
   );
@@ -428,6 +432,7 @@ export function TradeChart({
         <Candles
           tradeId={trade.id}
           interval={data.interval ?? "1h"}
+          held={isPlaceholderData}
           candles={candles}
           levels={replaying ? replay.levels : shownLevels}
           onLevel={replaying ? undefined : onLevel}
@@ -501,6 +506,7 @@ export function Candles({
   exitMs,
   loadPage,
   seriesKey,
+  held = false,
   height = HEIGHT,
   entryActions,
   visibleUntil,
@@ -548,6 +554,7 @@ export function Candles({
   snapRef,
   flow,
   positioning,
+  studies,
   days: daysIn,
   keys,
   link,
@@ -566,6 +573,8 @@ export function Candles({
   loadPage?: (before: number) => Promise<{ candles?: Candle[] }>;
   /** What "a new set of bars" means when there is no trade id: the symbol. */
   seriesKey?: string;
+  /** The bars are still the ones shown before (another market's or timeframe's), kept up until the asked ones are in. */
+  held?: boolean;
   height?: number;
   /**
    * Buttons that ride the entry line — "+TP" and "+SL", the way a charting
@@ -676,6 +685,8 @@ export function Candles({
    * net longs and net shorts. Omitted, none drawn.
    */
   positioning?: { data: PositioningData | null; panes: Record<PosPane, boolean> } | null;
+  /** The common studies that are on: EMAs, Bollinger bands, and RSI, MACD and the stochastic in panes under all others. */
+  studies?: StudiesOn;
   /** Each day's lean the coaches called: a strip just above the dates. */
   days?: DayMark[];
   /** The keys' timeframes and symbol search (typed "15" then Enter; a letter). */
@@ -750,6 +761,8 @@ export function Candles({
   const loadingRef = useRef(false);
   /** Binance had nothing before the earliest bar — stop asking. */
   const exhaustedRef = useRef(false);
+  /** Charts already replaced, not yet taken apart. */
+  const gone = useRef<IChartApi[]>([]);
   const api = useRef<{
     chart: IChartApi;
     series: ISeriesApi<"Candlestick">;
@@ -859,7 +872,18 @@ export function Candles({
     // A fetch still in flight belongs to the old timeframe; it must not hold
     // the loader shut for the new one either.
     loadingRef.current = false;
-  }, [tradeId, seriesKey, interval]);
+    // Bricks have no pages, and the bars paged in before are no part of them.
+  }, [tradeId, seriesKey, interval, held, candleStyle === "renko"]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The window moves on a bar at a time: what leaves its front joins the pages before it.
+  const slidFrom = useRef(candles);
+  useEffect(() => {
+    const was = slidFrom.current;
+    slidFrom.current = candles;
+    const next = keepSlid(olderRef.current, was, candles);
+    if (next === olderRef.current) return;
+    olderRef.current = next;
+    setOlderN(next.length);
+  }, [candles]);
 
   /** Everything drawn: pages scrolled into, then the trade's own window — cut at the replay's clock when there is one. */
   /** A tick on a series' last bar. The chart refuses a time older than what it holds: false then, and the caller draws the series whole. */
@@ -871,14 +895,19 @@ export function Candles({
       return false;
     }
   };
+  // What bars() reads: the latest render's, so a drawing that keeps the function never draws with an old price.
+  const shownNow = useRef({ candles, until: visibleUntil });
+  shownNow.current = { candles, until: visibleUntil };
   // Asked for by every overlay on every tick: put together once for the same pages, candles and replay clock.
   const barsKept = useRef<{ older: Candle[]; candles: Candle[]; until: number | null | undefined; out: Candle[] } | null>(null);
   const bars = () => {
+    const { candles, until } = shownNow.current;
     const kept = barsKept.current;
-    if (kept && kept.older === olderRef.current && kept.candles === candles && kept.until === visibleUntil) return kept.out;
-    const all = olderRef.current.length ? [...olderRef.current, ...candles] : candles;
-    const out = visibleUntil == null ? all : all.filter((k) => k.t <= visibleUntil);
-    barsKept.current = { older: olderRef.current, candles, until: visibleUntil, out };
+    if (kept && kept.older === olderRef.current && kept.candles === candles && kept.until === until) return kept.out;
+    const older = olderThan(olderRef.current, candles);
+    const all = older.length ? [...older, ...candles] : candles;
+    const out = until == null ? all : all.filter((k) => k.t <= until);
+    barsKept.current = { older: olderRef.current, candles, until, out };
     return out;
   };
   /** Which bars these are, the forming one's prices left out: the same from tick to tick, new with a bar, a page or a market. */
@@ -1042,7 +1071,8 @@ export function Candles({
    */
   async function loadOlder() {
     const a = api.current;
-    if (!a || loadingRef.current || exhaustedRef.current) return;
+    // Bars kept up for another market or timeframe are not the ones to page back from.
+    if (!a || held || loadingRef.current || exhaustedRef.current) return;
     const drawn = bars();
     if (drawn.length === 0) return;
     loadingRef.current = true;
@@ -1090,6 +1120,7 @@ export function Candles({
         background: { type: ColorType.Solid, color: colors.bg },
         textColor: colors.text,
         fontSize: 10,
+        panes: { separatorColor: colors.grid, separatorHoverColor: colors.grid },
       },
       // A plain background: the levels are the lines that matter.
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
@@ -1195,7 +1226,10 @@ export function Candles({
     setEpoch((n) => n + 1);
     return () => {
       offGlide();
-      chart.remove();
+      /* Out of the page now, taken apart once everything drawn on it has let go (the last effect below): a chart
+         taken apart first draws once more when a study or a scale is removed from it, and that throws. */
+      chart.chartElement().remove();
+      gone.current.push(chart);
       api.current = null;
     };
   }, [theme]);
@@ -1217,7 +1251,7 @@ export function Candles({
     const rows = volumeRef.current ? bars().filter((k) => k.v != null && Number.isFinite(k.v)) : [];
     const point = (k: Candle) => ({ time: (k.t / 1000) as UTCTimestamp, value: k.v!, color: faded(k.c >= k.o ? a.colors.up : a.colors.down, 0.35) });
     // A tick changes the last bar alone: only that bar is redrawn, the rest stay as they are.
-    const sig = `${rows.length}|${rows[0]?.t}|${rows[rows.length - 1]?.t}`;
+    const sig = `${seriesKey ?? tradeId}|${rows.length}|${rows[0]?.t}|${rows[rows.length - 1]?.t}`;
     if (rows.length && sig === volSig.current && volOf.current === s && tick(() => s.update(point(rows[rows.length - 1])))) return;
     volSig.current = sig;
     volOf.current = s;
@@ -1267,7 +1301,7 @@ export function Candles({
     const keys = ["ma100", "ma200", "ma300", "h4"] as const;
     // A tick moves the last point alone; the lines are set whole only when the bars or the 4h values change.
     const lastP = points[points.length - 1];
-    const sig = `${points.length}|${points[0]?.t}|${lastP?.t}|${barMs}|${h4 ? h4[h4.length - 1] : ""}|${h4 ? h4[0] : ""}`;
+    const sig = `${seriesKey ?? tradeId}|${points.length}|${points[0]?.t}|${lastP?.t}|${barMs}|${h4 ? h4[h4.length - 1] : ""}|${h4 ? h4[0] : ""}`;
     if (lastP && sig === structSig.current && structOf.current === s) {
       if (tick(() => keys.forEach((k, i) => Number.isFinite(lastP[k]) && s.lines[i].update({ time: time(lastP.t), value: lastP[k] })))) return;
     }
@@ -1484,7 +1518,7 @@ export function Candles({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coachDrawKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+  }, [coachDrawKey, epoch, interval, candles.length, candles[0]?.t, olderN, visibleUntil]);
 
   /* The trade's box, behind the candles. Redrawn when it changes or a bar is added. */
   const positionKey = JSON.stringify(position ?? null);
@@ -1502,7 +1536,7 @@ export function Candles({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [positionKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+  }, [positionKey, epoch, interval, candles.length, candles[0]?.t, olderN, visibleUntil]);
 
   /* A coach's "if this, then that": his level, the condition on it and an arrow to where it leads. */
   const ifThenKey = JSON.stringify([ifThen ?? [], ifThenMarks ?? []]);
@@ -1544,7 +1578,7 @@ export function Candles({
         }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [positionsKey, epoch, interval, candles.length, candles[0]?.t, visibleUntil]);
+  }, [positionsKey, epoch, interval, candles.length, candles[0]?.t, olderN, visibleUntil]);
 
   /* The VWAP: one dotted blue line, starting again at each UTC day, week or month. */
   const vwapOn = useRef(vwap);
@@ -1628,7 +1662,7 @@ export function Candles({
     const a = api.current;
     const f = flowRef.current;
     const time = (t: number) => (t / 1000) as UTCTimestamp;
-    const heatKey = `${bars().length}|${bars()[0]?.t}|${bars()[bars().length - 1]?.t}|${interval}|${f?.map}|${f?.est}`;
+    const heatKey = `${seriesKey ?? tradeId}|${bars().length}|${bars()[0]?.t}|${bars()[bars().length - 1]?.t}|${interval}|${f?.map}|${f?.est}`;
     if (a && heatShades.current && (heatDrawn.current.key !== heatKey || heatDrawn.current.data !== f?.data)) {
       heatDrawn.current = { key: heatKey, data: f?.data };
       const drawnBars = bars();
@@ -1672,7 +1706,7 @@ export function Candles({
     const barMs = barMsOf(interval);
     // The live tape changes the last bar several times a second: the same bars are not worked out and set again,
     // only the forming bar's CVD moves; open interest and liquidations are redrawn when they themselves change.
-    const shape = `${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
+    const shape = `${seriesKey ?? tradeId}|${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
     const was = flowDrawn.current;
     const sameSeries = was.series === s;
     if (s.oiLine && s.oiDelta && !(sameSeries && was.shape === shape && was.data === f.data)) {
@@ -1827,7 +1861,7 @@ export function Candles({
     const drawn = bars();
     const barMs = barMsOf(interval);
     // Coinalyze's numbers change once a minute: the live tape's ticks redraw nothing here.
-    const shape = `${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
+    const shape = `${seriesKey ?? tradeId}|${drawn.length}|${drawn[0]?.t}|${drawn[drawn.length - 1]?.t}|${barMs}`;
     const was = posDrawn.current;
     if (was.series === s && was.shape === shape && was.data === p.data) return;
     posDrawn.current = { series: s, shape, data: p.data };
@@ -1982,6 +2016,9 @@ export function Candles({
   useEffect(() => {
     drawPos();
   }, [positioning, slowBars, visibleUntil, epoch, interval]);
+  const panesOn = [oiOn, cvdOn, posOn.acvd, posOn.tdelta, posOn.lsr, posOn.netpos].join();
+  // After the flow and positioning panes, and made again when one of those comes or goes: always the last ones.
+  const studyLines = useStudies(api, studies, bars, [slowBars, olderN, visibleUntil, interval], epoch, panesOn);
 
   /*
    * Hover a line for what it is: the nearest indicator line or level within a
@@ -2022,6 +2059,7 @@ export function Candles({
       if (fs?.oiDelta) named.push({ s: fs.oiDelta, name: "OI change", bar: true, flow: true });
       if (fs?.liqL) named.push({ s: fs.liqL, name: "Longs liquidated", bar: true, flow: true });
       if (fs?.liqS) named.push({ s: fs.liqS, name: "Shorts liquidated", bar: true, flow: true });
+      for (const x of studyLines.current) named.push(x);
       const pz = posSeries.current;
       if (pz?.cvd) named.push({ s: pz.cvd, name: "Agg CVD", flow: true });
       if (pz?.delta) named.push({ s: pz.delta, name: "Taker delta", bar: true, flow: true });
@@ -2158,11 +2196,10 @@ export function Candles({
     a.contextLines = [];
     a.contextWant = [];
     axisShown.current = new WeakMap();
-    const shade: { lo: number; hi: number; color: string }[] = [];
     for (const l of context ?? []) {
       const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
       const edges = l.priceHigh != null ? [l.price, l.priceHigh] : [l.price];
-      edges.forEach((price, i) => {
+      edges.forEach((price) => {
         // An earlier call's level asks for its place on the scale after every level of the call being read.
         a.contextWant!.push({ price, want: !l.box && (labelAllRef.current || l.fade >= 0.45), rank: (l.earlier ? 3 : 2) - l.fade });
         a.contextLines.push(
@@ -2441,8 +2478,10 @@ export function Candles({
     // bar appended every minute must not yank the view back to the default.
     // The server's window slides forward a bar at a time: bars that overlap the ones drawn before are the same
     // window, and only a market, a timeframe or a stretch of time not seen before fits the view again.
-    const shape = `${seriesKey ?? tradeId}:${interval}`;
-    const slid = !!was && was.step === step && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
+    // Bars held over from before are not yet this market's; bricks are cut afresh as their size moves.
+    const bricks = candleStyle === "renko";
+    const shape = `${seriesKey ?? tradeId}:${interval}${held ? ":held" : ""}${bricks ? ":renko" : ""}`;
+    const slid = !!was && (bricks || was.step === step) && candles[0].t >= was.first && candles[0].t <= was.last && lastK.t >= was.last;
     if (shape !== a.shape || !slid) {
       a.shape = shape;
       // Another market or timeframe: the price scale goes back to automatic, or the new bars could sit off screen.
@@ -2722,7 +2761,12 @@ export function Candles({
   useEffect(() => {
     api.current?.series.priceScale().setAutoScale(true);
     setFreeScale(null);
-  }, [seriesKey, tradeId, interval, epoch]);
+  }, [seriesKey, tradeId, interval, held, epoch]);
+  // A pane that comes or goes changes the price pane's height, once the chart has laid itself out again.
+  useEffect(() => {
+    const t = setTimeout(readFree, 60);
+    return () => clearTimeout(t);
+  }, [studies, panesOn]);
 
   function grabAt(y: number): { field: LevelField; index: number; tradeId?: number } | null {
     const a = api.current;
@@ -2831,6 +2875,19 @@ export function Candles({
     line?.applyOptions({ price: drag!.price!, lineVisible: true, axisLabelVisible: true, lineWidth: 2, lineStyle: LineStyle.Dashed, title: drag!.field === "initialStop" ? "SL" : drag!.field === "initialTarget" ? "TP" : "entry" });
   }
 
+  // Last of all the effects: what was drawn on a replaced chart has let go of it by now.
+  useEffect(() => {
+    for (const c of gone.current.splice(0)) c.remove();
+  }, [epoch]);
+  useEffect(
+    () => () => {
+      setTimeout(() => {
+        for (const c of gone.current.splice(0)) c.remove();
+      }, 0);
+    },
+    [],
+  );
+
   const body = (
     <div className="relative min-w-0 flex-1">
       {days && days.length > 0 && <DayStrip api={api as any} host={hostRef} candles={drawnBars} days={days} epoch={epoch} onHide={() => hiddenOnChart.hide({ id: DAYS_ID, label: "Daily bias" })} />}
@@ -2901,6 +2958,7 @@ export function Candles({
         </div>
       )}
       <Measure api={api as any} host={hostRef} candles={drawnBars} magnet={() => magnetOn(drawingsRef.current)} />
+      <ZoomBox api={api as any} host={hostRef} epoch={epoch} />
       <ChartKeys host={hostRef} dm={drawings} opts={keys} />
       {alerts && <AlertBells api={api as any} host={hostRef} prices={(context ?? []).filter((l) => l.src === "alert").map((l) => l.price)} />}
       <Sessions api={api as any} host={hostRef} candles={drawnBars} interval={interval} symbol={seriesKey} epoch={epoch} />
@@ -3273,7 +3331,7 @@ export function Candles({
   if (!drawingsKey || !drawingsBar) return body;
   return (
     <div className="relative flex">
-      <DrawingBar dm={drawings} onSetUp={onSetUp} rulesCoin={rulesCoin} />
+      <DrawingBar dm={drawings} onSetUp={onSetUp} rulesCoin={rulesCoin} height={height} />
       {body}
     </div>
   );

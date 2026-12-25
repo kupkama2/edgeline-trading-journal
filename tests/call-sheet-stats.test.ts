@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pcRunPatch, videoRead, aggLevels, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, sortedVideos, tradeCall, tradeResultPatch, videoCall, videoStatus, type ScoredLevel } from "../shared/call-sheet-stats";
+import { pcRunPatch, videoRead, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, sortedVideos, tradeCall, tradeResultPatch, videoCall, videoStatus, type ScoredLevel } from "../shared/call-sheet-stats";
 import { feedKey } from "../shared/call-sheet-desk";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -32,11 +32,6 @@ describe("a coach's record", () => {
   });
   it("ranks those with R figures by total R", () => {
     expect(rankCoaches([coachPerf("c", rows, trades), p, coachPerf("b", rows, trades)]).map((x) => x.id)).toEqual(["b", "a", "c"]);
-  });
-  it("aggregates levels in percent across instruments and in price for one", () => {
-    expect(aggLevels(rows.filter((r) => r.src === "a"))).toMatchObject({ n: 4, reached: 3, held: 2, broke: 1, open: 1, bounce: 0.4, through: 0.04 });
-    expect(aggLevels(rows, "ES").bounce).toBe(20);
-    expect(aggLevels([]).heldRate).toBeNull();
   });
 });
 

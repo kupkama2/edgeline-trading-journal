@@ -386,7 +386,7 @@ describe("dust", () => {
     const mine = p.positions.filter((x: any) => x.address === EVM2 && x.chain === "Base");
     expect(mine.map((x: any) => [x.asset, x.amount, x.value]).sort()).toEqual([["ETH", 0.5, 1500], ["USDC", 2500, 2500]]);
     const said = p.errors.filter((e: any) => e.address === EVM2);
-    expect(said).toEqual([{ address: EVM2, where: "Base", stale: true, message: expect.stringMatching(/HTTP 403; showing ETH and the main stablecoins read from the chain itself, other tokens are missing/) }]);
+    expect(said).toEqual([{ address: EVM2, where: "Base", partial: true, message: expect.stringMatching(/HTTP 403; showing ETH and the main stablecoins read from the chain itself, other tokens are missing/) }]);
     for (const a of p.addresses.filter((a: any) => a.address === EVM2)) await send("DELETE", `/api/portfolio/addresses/${a.id}`);
   });
 

@@ -15,7 +15,7 @@ import type { MistakeTag, TradeWithTags } from "./schema";
 
 /**
  * The canonical list, in Tom Dante's original order — minus the four timing
- * demons, which the execution grades now own (see DEMON_RETIRED_TO_GRADE),
+ * demons, which the execution grades now own (shared/grades.ts),
  * plus one of our own at the end.
  *
  * "Roundtripped" is deliberately NOT a re-run of the retired "Exited Too Late".
@@ -37,40 +37,6 @@ export const DEMON_TAXONOMY: string[] = [
 /** Earlier free-form tag names that map onto a canonical demon. */
 export const DEMON_LEGACY_ALIASES: Record<string, string> = {
   "Poor Risk/Reward Trade": "Poor Risk/Reward",
-};
-
-/**
- * The one demon that was a verdict on the entry rather than on the
- * management: "this trade should not have been taken". As a tag it was
- * picked on close, counted in streaks, and left in every statistic — the
- * opposite of what the claim asks for. It is now the tilt flag on the trade
- * (shared/tilt.ts), which takes the trade out of the plan book. Storage
- * copies every tick onto the flag and removes the tag on boot.
- */
-export const DEMON_RETIRED_TO_TILT = "Trade Not In Plan";
-
-/**
- * Four demons that the grade axes say better, and where each one moves to.
- *
- * "Exited Too Soon" and an exit graded early were the same claim recorded in
- * two places, which is worse than recording it in neither: the demon counts
- * toward streaks and discipline while the grade drives the take-profit
- * arithmetic, so ticking one, both, or the wrong one produced three different
- * pictures of the same trade. The grade wins because it is the one with a
- * price attached.
- *
- * Storage retires them on boot, but only after copying each tick onto the
- * matching axis — nothing recorded is thrown away, it just moves to the column
- * that can price it. See the migration in server/storage.ts.
- */
-export const DEMON_RETIRED_TO_GRADE: Record<
-  string,
-  { column: "entry_grade" | "exit_grade"; grade: string }
-> = {
-  "Entered Too Soon": { column: "entry_grade", grade: "early" },
-  "Entered Too Late": { column: "entry_grade", grade: "late" },
-  "Exited Too Soon": { column: "exit_grade", grade: "early" },
-  "Exited Too Late": { column: "exit_grade", grade: "late" },
 };
 
 /** Soft nudge: same demon three trades running. Also the guardrail trigger. */

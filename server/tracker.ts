@@ -687,13 +687,23 @@ async function trackBinance(s: DatabaseStorage, acct: AccountSettings): Promise<
 
 /* ------------------------------ Hyperliquid ------------------------------ */
 
+const isHlStop = (o: HlOpenOrder) => o.isTrigger && o.triggerPx != null && o.orderType.toLowerCase().includes("stop");
+const isWhole = (o: HlOpenOrder, size: number) => o.isPositionTpsl || !(o.sz > 0) || o.sz >= size * (1 - 1e-6);
+
+/** What of a position its resting stops close: all of it, by one order or by several that add up, a part, or nothing. */
+export function stopCover(orders: HlOpenOrder[], coin: string, long: boolean, size: number): "whole" | "part" | "none" {
+  const stops = orders.filter((o) => o.coin === coin && o.side === (long ? "A" : "B") && isHlStop(o));
+  if (!stops.length) return "none";
+  return stops.some((o) => isWhole(o, size)) || stops.reduce((sum, o) => sum + o.sz, 0) >= size * (1 - 1e-6) ? "whole" : "part";
+}
+
 function bracketsOnHl(orders: HlOpenOrder[], coin: string, long: boolean, size?: number): Brackets {
   const closeSide = long ? "A" : "B";
   const mine = orders.filter((o) => o.coin === coin && o.side === closeSide);
   const type = (o: HlOpenOrder) => o.orderType.toLowerCase();
   // The stop on the whole position, newest first; a partial stop (a share kept tight while the rest trails) is not the trade's stop.
-  const whole = (o: HlOpenOrder) => size == null || o.isPositionTpsl || !(o.sz > 0) || o.sz >= size * (1 - 1e-6);
-  const stops = mine.filter((o) => o.isTrigger && o.triggerPx != null && type(o).includes("stop")).sort((a, b) => Number(whole(b)) - Number(whole(a)) || b.timestamp - a.timestamp);
+  const whole = (o: HlOpenOrder) => size == null || isWhole(o, size);
+  const stops = mine.filter(isHlStop).sort((a, b) => Number(whole(b)) - Number(whole(a)) || b.timestamp - a.timestamp);
   const stop = stops[0] ?? null;
   const targets = mine
     .filter((o) => (o.isTrigger && o.triggerPx != null && type(o).includes("take profit")) || (!o.isTrigger && o.reduceOnly && o.limitPx != null))
@@ -879,7 +889,7 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
   // No position is left without a stop: one bare past a short grace gets the journal's stop, and the owner is told.
   const legs = pairLegs(held, fills);
   // A pair's legs are marked as one trade in the journal, and stay marked after their opening fills are out of reach.
-  const bareOf = (p: HlPosition) => bracketsOnHl(orders, p.coin, p.szi > 0, Math.abs(p.szi)).stopId == null;
+  const bareOf = (p: HlPosition) => stopCover(orders, p.coin, p.szi > 0, Math.abs(p.szi)) !== "whole";
   const groups = pairGroups(held.map((p) => ({ coin: p.coin, szi: p.szi, bare: bareOf(p), cross: p.cross })), fills);
   const trackedFor = (p: HlPosition) => tracked.find((x) => x.ref.symbol === p.coin && x.ref.positionSide === (p.szi > 0 ? "LONG" : "SHORT"))?.t ?? null;
   for (const p of held) {
@@ -905,11 +915,13 @@ async function trackHyperliquid(s: DatabaseStorage, acct: AccountSettings): Prom
         const long = p.szi > 0;
         const t = tracked.find((x) => x.ref.symbol === p.coin && x.ref.positionSide === (long ? "LONG" : "SHORT"))?.t ?? null;
         const inSet = !!(t as any)?.setId;
+        const cover = stopCover(orders, p.coin, long, Math.abs(p.szi));
         return {
           coin: p.coin,
           long,
           size: Math.abs(p.szi),
-          hasStop: bracketsOnHl(orders, p.coin, long, Math.abs(p.szi)).stopId != null,
+          hasStop: cover === "whole",
+          partStop: cover === "part",
           stop: t ? currentStop(t) : null,
           tradeId: t?.id ?? null,
           paired: legs.has(p.coin) || hedged(p),

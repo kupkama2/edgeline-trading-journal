@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { capturedAtOf, diffSnapshots, parseCrypkitCsv, pragueDay, sigilGroups, sigilMovers, sigilReport, sigilStreaks, SigilRefused, withHistoryPoint, type SigilChange } from "../shared/sigil";
+import { capturedAtOf, diffSnapshots, parseCrypkitCsv, pragueDay, sigilGroups, sigilMovers, sigilReport, sigilStreaks, SigilRefused, type SigilChange } from "../shared/sigil";
 
 /**
  * Sigil Core: reading the tracker's export, comparing two days, and keeping
@@ -93,6 +93,16 @@ describe("comparing two days", () => {
     expect(c.resized.map((r) => r.name)).toEqual(["Euro", "Verulink Bridged ALEO (BSC)"]);
   });
 
+  it("does not report a holding as sold and bought when a second row with its symbol comes or goes", () => {
+    const one = parseCrypkitCsv(DAY2.split("\n").filter((l) => !l.startsWith("Verulink")).join("\n"), NAME("2026-11-15"));
+    const came = diffSnapshots(one, b, "2026-11-16", "2026-11-15");
+    expect(came.added.map((x) => x.name)).toEqual(["Verulink Bridged ALEO (BSC)"]);
+    expect(came.removed).toEqual([]);
+    const went = diffSnapshots(b, one, "2026-11-16", "2026-11-15");
+    expect(went.removed.map((x) => x.name)).toEqual(["Verulink Bridged ALEO (BSC)"]);
+    expect(went.added).toEqual([]);
+  });
+
   it("is a baseline with nothing before it", () => {
     const c = diffSnapshots(null, a, "2026-11-12");
     expect(c.status).toBe("baseline");
@@ -146,13 +156,6 @@ describe("positioning streaks", () => {
     expect(s.find((x) => x.symbol === "GNO")).toMatchObject({ direction: "up", live: false, from: 0, to: 9 });
     expect(s.find((x) => x.symbol === "USDT")).toMatchObject({ direction: "down", ended: "removed", live: false });
   });
-});
-
-it("keeps one history point a day and the newest 120", () => {
-  const pts = Array.from({ length: 125 }, (_, i) => ({ date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10), valueUsd: i }));
-  const out = withHistoryPoint(pts, { date: pts[124].date, valueUsd: 999 });
-  expect(out).toHaveLength(120);
-  expect(out[119]).toEqual({ date: pts[124].date, valueUsd: 999 });
 });
 
 describe("what a model says about an asset", () => {

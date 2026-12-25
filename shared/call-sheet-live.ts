@@ -5,8 +5,10 @@
  */
 import type { CandleDoc } from "./call-sheet";
 
-/** Names priced from Hyperliquid's builder book of stocks, metals and currencies (shared/call-sheet.ts HL_TRADFI). */
-const TRADFI_STOCKS = new Set(["NVDA", "AAPL", "MRNA", "TSLA", "GOOGL", "INTC", "SNDK", "ASML", "SPCX"]);
+/** Stocks and funds priced from a perp venue (Hyperliquid's builder book, shared/call-sheet.ts HL_TRADFI, or Binance). */
+const TRADFI_STOCKS = new Set(["NVDA", "AAPL", "MRNA", "TSLA", "GOOGL", "INTC", "SNDK", "ASML", "SPCX",
+  // Listed on Binance as perps beside the coins, so their price source does not give them away.
+  "ANT", "MSTR", "COIN", "HOOD", "CRCL", "PLTR", "AMZN", "META", "MSFT", "AMD", "MU", "TSM", "ORCL", "BABA", "BYD", "ASTS", "RKLB", "CRWV", "SMH", "SOXL", "QQQ", "SPY", "EWY", "REMX"]);
 
 /** What kind of market a symbol is, for a small tag beside it. */
 export type Market = "index" | "stock" | "fx" | "commodity" | "crypto";

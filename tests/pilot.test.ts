@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, pilotPlan, pilotStats, pilotTakes, stepPilot, withPosition, type PilotBar, type PilotDoc } from "../shared/pilot";
+import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -10,6 +10,8 @@ const bar = (min: number, o: number, h: number, l: number, c: number): PilotBar 
 const trade = (x: Partial<CoachTrade> = {}): CoachTrade => ({ id: "t1", source: "coach-a", instrument: "ABC", status: "planned", side: "long", entry: 100, stop: 95, target: 115, postedAt: iso(0), ...x });
 const NOW = T0 + 6 * 3600_000;
 const FROM = s(-60);
+/** A trade read the minute it was posted, moved through the bars since. */
+const follow = (t: CoachTrade, bars: PilotBar[], from: number, now: number, src?: string, rates?: PilotFunding[]): PilotPos | null => stepPilot(newPosition(t, s(0), s(0), src), t, bars, from, now, src, rates);
 
 describe("pilot: what it takes", () => {
   it("risks the full amount on the coach's own numbers, half when something was inferred", () => {
@@ -28,119 +30,188 @@ describe("pilot: what it takes", () => {
     expect(pilotTakes(trade({ status: "open" }), FROM, NOW)).toBe(true);
     expect(pilotTakes(trade({ status: "win" }), FROM, NOW)).toBe(false);
   });
+  it("fills nothing on prices from before it had read the trade", () => {
+    const p = stepPilot(null, trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 116, 100, 115)], FROM, NOW)!;
+    expect(p).toMatchObject({ state: "waiting", seenAt: s(0), checkedTo: Math.floor(NOW / 1000) });
+  });
   it("ignores what the reader moved on his own chart", () => {
     expect(pilotPlan(trade({ own: { stop: 99 } }))?.stop).toBe(95);
   });
 });
 
 describe("pilot: one trade through the bars", () => {
-  it("waits, fills at the entry, and is stopped for -1R", () => {
+  it("waits, fills at the entry, and is stopped for a little more than -1R once it has paid", () => {
     const bars = [bar(5, 104, 105, 102, 103), bar(10, 103, 103, 99, 100), bar(15, 100, 101, 94, 96)];
-    const p = stepPilot(null, trade(), bars, FROM, NOW)!;
-    expect(p.state).toBe("done");
-    expect(p.how).toBe("stop");
-    expect(p.filledAt).toBe(s(10));
-    expect(p.qty).toBe(20);
-    expect(p.r).toBe(-1);
-    expect(p.realised).toBe(-100);
+    const p = follow(trade(), bars, FROM, NOW)!;
+    expect(p).toMatchObject({ state: "done", how: "stop", filledAt: s(10), qty: 20, realised: -100 });
+    // In: 2,000 at the maker's 0.015%. Out: 1,900 at the taker's 0.045%, and 0.03% slippage.
+    expect(p.fees).toBeCloseTo(0.3 + 0.855, 1);
+    expect(p.slip).toBeCloseTo(0.57, 2);
+    expect(p.r).toBe(-1.02);
   });
-  it("fills at the market when price is already through the limit, and skips a trade already past its stop", () => {
-    const late = stepPilot(null, trade(), [bar(5, 98, 99, 97, 98), bar(10, 98, 99, 94, 95)], FROM, NOW)!;
-    expect(late.entry).toBe(98);
-    expect(late.qty).toBeCloseTo(PILOT_RISK / 3);
-    expect(late.r).toBe(-1);
-    const gone = stepPilot(null, trade(), [bar(5, 90, 91, 89, 90)], FROM, NOW)!;
-    expect(gone.how).toBe("missed");
-    expect(gone.realised).toBe(0);
+  it("does not buy a breakout early: an entry above the market waits for price to get there", () => {
+    const t = trade({ entry: 100, stop: 95 });
+    expect(follow(t, [bar(5, 98, 99, 97, 98)], FROM, NOW)).toMatchObject({ state: "waiting", via: "stop" });
+    const p = follow(t, [bar(5, 98, 99, 97, 98), bar(10, 98, 101, 98, 100.5)], FROM, NOW)!;
+    expect(p).toMatchObject({ state: "open", entry: 100, filledAt: s(10) });
+    // Gapped over: filled where it opened, not at a price that never traded.
+    expect(follow(t, [bar(5, 98, 99, 97, 98), bar(10, 102, 103, 101, 102)], FROM, NOW)!.entry).toBe(102);
   });
-
-  it("takes the target for +3R", () => {
-    const p = stepPilot(null, trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 116, 100, 115)], FROM, NOW)!;
-    expect(p.how).toBe("target");
-    expect(p.r).toBe(3);
+  it("waits for the coach's trigger, then rests at his entry", () => {
+    const t = trade({ entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above" });
+    const before = [bar(5, 101, 102, 99, 101)];
+    expect(follow(t, before, FROM, NOW)).toMatchObject({ state: "waiting", via: "trigger" });
+    expect(follow(t, [...before, bar(10, 101, 105, 101, 104)], FROM, NOW)).toMatchObject({ state: "waiting", via: "limit" });
+    expect(follow(t, [...before, bar(10, 101, 105, 101, 104), bar(15, 104, 104, 99, 100)], FROM, NOW)).toMatchObject({ state: "open", entry: 100, filledAt: s(15) });
+  });
+  it("follows the coach when he moves an order that has not filled", () => {
+    const w = follow(trade(), [bar(5, 110, 111, 109, 110)], FROM, NOW)!;
+    const p = stepPilot(w, trade({ entry: 108, stop: 106 }), [bar(10, 110, 110, 107, 108)], FROM, NOW)!;
+    expect(p).toMatchObject({ state: "open", entry: 108, stop0: 106, qty: 50 });
+  });
+  it("skips a trade already past its stop or its target", () => {
+    const t = trade({ status: "open", openedAt: iso(1) });
+    expect(follow(t, [bar(5, 90, 91, 89, 90)], FROM, NOW)).toMatchObject({ how: "missed", realised: 0 });
+    expect(follow(t, [bar(5, 116, 117, 115.5, 116)], FROM, NOW)).toMatchObject({ how: "missed", realised: 0 });
+  });
+  it("takes the target for +3R before costs", () => {
+    const p = follow(trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 116, 100, 115)], FROM, NOW)!;
+    expect(p).toMatchObject({ how: "target", realised: 300 });
+    expect(p.slip ?? 0).toBe(0);
+    expect(p.r).toBe(2.99);
   });
   it("takes the stop when one bar reaches both", () => {
-    const p = stepPilot(null, trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 120, 90, 110)], FROM, NOW)!;
+    const p = follow(trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 120, 90, 110)], FROM, NOW)!;
     expect(p.how).toBe("stop");
   });
-  it("does not exit in the bar it filled in", () => {
-    const p = stepPilot(null, trade(), [bar(5, 101, 120, 90, 100)], FROM, NOW)!;
-    expect(p.state).toBe("open");
+  it("is stopped in the bar it filled in when price went through both, and takes no target there it cannot be sure of", () => {
+    expect(follow(trade(), [bar(5, 101, 102, 94, 100)], FROM, NOW)).toMatchObject({ how: "stop", filledAt: s(5), closedAt: s(5) });
+    // The high may have come before the fill.
+    expect(follow(trade(), [bar(5, 101, 120, 99, 100)], FROM, NOW)!.state).toBe("open");
+    // A breakout's low may have come before it filled.
+    expect(follow(trade(), [bar(5, 98, 101, 94, 100)], FROM, NOW)!.state).toBe("open");
   });
   it("is out at the open when price gaps through the stop", () => {
-    const p = stepPilot(null, trade(), [bar(5, 101, 101, 99, 100), bar(10, 92, 93, 91, 92)], FROM, NOW)!;
-    expect(p.exit).toBe(92);
-    expect(p.r).toBe(-1.6);
+    const p = follow(trade(), [bar(5, 101, 101, 99, 100), bar(10, 92, 93, 91, 92)], FROM, NOW)!;
+    expect(p).toMatchObject({ exit: 92, realised: -160 });
   });
   it("follows the coach's stop to entry", () => {
-    const t = trade({ status: "open", openedAt: iso(5), events: [{ at: iso(12), kind: "stop", price: 100 }] });
+    const t = trade({ postedAt: iso(0), status: "open", openedAt: iso(7), events: [{ at: iso(12), kind: "stop", price: 100 }] });
     const bars = [bar(5, 101, 101, 99, 100), bar(10, 100, 108, 100.5, 107), bar(15, 107, 108, 99.5, 100)];
-    const p = stepPilot(null, t, bars, FROM, NOW)!;
-    expect(p.how).toBe("stop");
-    expect(p.exit).toBe(100);
-    expect(p.r).toBe(0);
+    expect(follow(t, bars, FROM, NOW)).toMatchObject({ how: "stop", exit: 100, realised: 0 });
   });
-  it("takes profit where he did, then the rest at the target", () => {
-    const t = trade({ status: "open", openedAt: iso(5), events: [{ at: iso(10), kind: "tp", price: 105, pct: 50 }] });
+  it("takes profit at the price after his post, not the one he says he got", () => {
+    const t = trade({ status: "open", openedAt: iso(7), events: [{ at: iso(10), kind: "tp", price: 105, pct: 50 }] });
     const bars = [bar(5, 101, 101, 99, 100), bar(10, 104, 106, 103, 105), bar(15, 105, 116, 105, 115)];
-    const p = stepPilot(null, t, bars, FROM, NOW)!;
-    // Half at +1R, half at +3R.
-    expect(p.r).toBe(2);
+    const p = follow(t, bars, FROM, NOW)!;
+    // Half at 104, half at the 115 target.
+    expect(p.realised).toBe(190);
     expect(p.took).toEqual([iso(10)]);
   });
-  it("buys at the market when he is in and price never came back, at the same risk", () => {
-    const t = trade({ status: "open", openedAt: iso(5) });
-    const p = stepPilot(null, t, [bar(5, 102, 103, 101, 102), bar(10, 102, 103, 101.5, 102.5)], FROM, NOW)!;
-    expect(p.state).toBe("open");
-    expect(p.chased).toBe(true);
-    expect(p.entry).toBe(102);
+  it("buys at the market when he is in, at the same risk", () => {
+    const p = follow(trade({ status: "open", openedAt: iso(5) }), [bar(5, 102, 103, 101, 102)], FROM, NOW)!;
+    expect(p).toMatchObject({ state: "open", chased: true, entry: 102 });
     expect(p.qty * (102 - 95)).toBeCloseTo(100);
   });
-  it("closes with the coach when he calls it", () => {
-    const open = stepPilot(null, trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 104, 100.5, 103)], FROM, NOW)!;
-    const p = stepPilot(open, trade({ status: "closed", exit: 104, closedAt: iso(20) }), [bar(15, 103, 105, 102, 104)], FROM, NOW)!;
-    expect(p.how).toBe("coach");
-    expect(p.r).toBe(0.8);
+  it("closes with the coach at the first price after he does, and waits for that price", () => {
+    const open = follow(trade(), [bar(5, 101, 101, 99, 100), bar(10, 100, 104, 100.5, 103)], FROM, NOW)!;
+    const closed = trade({ status: "closed", exit: 104, openedAt: iso(5), closedAt: iso(20) });
+    expect(stepPilot(open, closed, [bar(15, 103, 105, 102, 104)], FROM, NOW)!.state).toBe("open");
+    expect(stepPilot(open, closed, [bar(15, 103, 105, 102, 104), bar(20, 103.5, 105, 102, 104)], FROM, NOW)).toMatchObject({ how: "coach", exit: 103.5 });
   });
-  it("drops a limit he cancelled, and one nobody filled in a week", () => {
-    const w = stepPilot(null, trade(), [bar(5, 104, 105, 102, 103)], FROM, NOW)!;
+  it("counts a trade he opened and closed between two passes", () => {
+    const w = follow(trade({ entry: 90, stop: 85 }), [bar(5, 104, 105, 102, 103)], FROM, NOW)!;
+    const t = trade({ entry: 104, stop: 100, target: null, status: "loss", openedAt: iso(9), closedAt: iso(25) });
+    expect(stepPilot(w, t, [bar(10, 104, 105, 103, 104), bar(15, 104, 104, 102, 103), bar(20, 103, 103, 102, 102), bar(25, 102, 103, 101, 102)], FROM, NOW)).toMatchObject({ how: "coach", entry: 104, exit: 102 });
+  });
+  it("drops a limit he cancelled, one nobody filled in a week, and one past his own expiry", () => {
+    const w = follow(trade(), [bar(5, 104, 105, 102, 103)], FROM, NOW)!;
     expect(w.state).toBe("waiting");
     expect(stepPilot(w, trade({ status: "closed", closedAt: iso(30) }), [], FROM, NOW)!.how).toBe("cancelled");
     expect(stepPilot(w, trade(), [], FROM, NOW + 8 * 86_400_000)!.how).toBe("expired");
+    // Price reaches the entry only after he had let it go.
+    expect(stepPilot(w, trade({ expiresAt: iso(10) }), [bar(10, 103, 104, 99, 100)], FROM, NOW)!.how).toBe("expired");
   });
   it("reads each bar once", () => {
     const bars = [bar(5, 101, 101, 99, 100), bar(10, 100, 104, 100.5, 103)];
-    const a = stepPilot(null, trade(), bars, FROM, NOW)!;
+    const a = follow(trade(), bars, FROM, NOW)!;
     expect(stepPilot(a, trade(), bars, FROM, NOW)).toEqual(a);
   });
   it("handles a short", () => {
     const t = trade({ side: "short", entry: 100, stop: 104, target: 92 });
-    const p = stepPilot(null, t, [bar(5, 99, 100.5, 98, 99), bar(10, 99, 99, 91, 92)], FROM, NOW)!;
-    expect(p.how).toBe("target");
-    expect(p.r).toBe(2);
+    expect(follow(t, [bar(5, 99, 100.5, 98, 99), bar(10, 99, 99, 91, 92)], FROM, NOW)).toMatchObject({ how: "target", realised: 200 });
+  });
+  it("pays funding while it is held, once, and earns it on the other side", () => {
+    const bars = [bar(5, 101, 101, 99, 100), bar(60, 100, 101, 99, 100), bar(65, 100, 101, 99, 100)];
+    const rates = [{ t: s(0), rate: 0.01 }, { t: s(60), rate: 0.001 }];
+    const long = follow(trade(), bars, FROM, NOW, "hyperliquid", rates)!;
+    expect(long.funding).toBeCloseTo(20 * 100 * 0.001);
+    expect(stepPilot(long, trade(), bars, FROM, NOW, "hyperliquid", rates)!.funding).toBe(long.funding);
+    const short = follow(trade({ side: "short", entry: 100, stop: 105, target: 80 }), [bar(5, 99, 100, 99, 100), ...bars.slice(1)], FROM, NOW, "hyperliquid", rates)!;
+    expect(short.funding).toBeLessThan(0);
+  });
+  it("carries no more than twenty times the account, and counts R on what it risked", () => {
+    const p = follow(trade({ entry: 100, stop: 99.99 }), [bar(5, 101, 101, 99.995, 100)], FROM, NOW)!;
+    expect(p.qty * p.entry).toBeCloseTo(200_000);
+    expect(p.risk).toBeCloseTo(20);
   });
 });
 
 describe("pilot: the account", () => {
-  it("counts each tier apart and leaves unfilled limits out", () => {
+  const at = (id: string, x: Partial<CoachTrade>, bars: PilotBar[], src?: string) => follow(trade({ id, ...x }), bars, FROM, NOW, src)!;
+  const fill = bar(5, 101, 101, 99, 100);
+  const win = at("a", {}, [fill, bar(10, 100, 116, 100, 115)]);
+  const loss = at("b", { inferred: ["stop"], source: "coach-b", instrument: "NQ" }, [fill, bar(10, 100, 100, 94, 95)]);
+  const never = at("c", { status: "planned", expiresAt: iso(10) }, [bar(10, 104, 105, 103, 104)]);
+  const open = at("d", { source: "coach-b" }, [fill]);
+  const all = [win, loss, never, open];
+
+  it("is the sum of what was in the market, after costs", () => {
+    const st = tally(all, { ABC: 105 });
+    expect(st).toMatchObject({ n: 2, wins: 1, open: 1, waiting: 0 });
+    expect(st.pnl).toBeCloseTo(netOf(win) + netOf(loss), 1);
+    expect(st.pnl).toBeLessThan(250);
+    expect(st.drawdown).toBeCloseTo(-netOf(loss), 1);
+    // 20 at +5, less what it cost and will cost to get out.
+    expect(st.openPnl).toBeGreaterThan(97);
+    expect(st.openPnl).toBeLessThan(100);
+    expect(st.atRisk).toBeGreaterThan(100);
+  });
+  it("keeps crypto and tradfi apart, and a coach can be left out", () => {
+    expect(all.map(bookOf)).toEqual(["crypto", "tradfi", "crypto", "crypto"]);
+    expect(at("e", { instrument: "ELF" }, [fill], "yahoo").market).toBe("stock");
+    expect(at("f", { instrument: "MSTR" }, [fill], "binance-perp").market).toBe("stock");
+    expect(all.filter((p) => inView(p, { book: "tradfi" }))).toEqual([loss]);
+    expect(all.filter((p) => inView(p, { off: ["coach-b"] }))).toEqual([win, never]);
+    expect(all.filter((p) => inView(p, {}))).toHaveLength(4);
+    expect(wayOf(loss)).toBe("inferred");
+  });
+  it("never forgets a trade that was in the market", () => {
     let doc: PilotDoc = { start: PILOT_START, from: FROM, positions: [] };
-    const win = stepPilot(null, trade({ id: "a" }), [bar(5, 101, 101, 99, 100), bar(10, 100, 116, 100, 115)], FROM, NOW)!;
-    const loss = stepPilot(null, trade({ id: "b", inferred: ["stop"] }), [bar(5, 101, 101, 99, 100), bar(10, 100, 100, 94, 95)], FROM, NOW)!;
-    const waiting = stepPilot(null, trade({ id: "c" }), [], FROM, NOW)!;
-    const never = stepPilot(waiting, trade({ id: "c" }), [], FROM, NOW + 8 * 86_400_000)!;
-    for (const p of [win, loss, never]) doc = withPosition(doc, p);
-    const st = pilotStats(doc);
-    expect(st.tiers[1]).toMatchObject({ n: 1, wins: 1, r: 3, pnl: 300 });
-    expect(st.tiers[2]).toMatchObject({ n: 1, wins: 0, r: -1, pnl: -50 });
-    expect(st.equity).toBe(10_250);
+    const many = (p: PilotPos, n: number) => Array.from({ length: n }, (_, i) => ({ ...p, id: `${p.id}${i}`, closedAt: i }));
+    for (const p of [...many(win, 700), ...many(never, 700)]) doc = withPosition(doc, p);
+    expect(doc.positions.filter(wasFilled)).toHaveLength(700);
+    expect(doc.positions.length).toBeLessThan(1100);
   });
 });
 
-import { pilotWhy as why } from "../shared/pilot";
-describe("pilotWhy", () => {
-  const base = { id: "t1", source: "a", instrument: "ABC", side: "long", tier: 1, risk: 100, entry: 10, stop0: 9, stop: 9, target: 12, qty: 100, state: "open", seenAt: 1, checkedTo: 1, left: 1, realised: 0, took: [] } as any;
-  it("says nothing for a trade taken as given", () => expect(why(base)).toBeNull());
-  it("names what was worked out", () => expect(why({ ...base, tier: 2 }, { id: "t1", source: "a", instrument: "ABC", side: "long", entry: 10, stop: 9, inferred: ["stop"] } as any)).toMatch(/no stop in numbers.*half risk/));
-  it("gives the rule a level was traded by", () => expect(why({ ...base, tier: 2, id: "lv:confirm:a:ABC:2026-01-05:10", strategy: "confirm" })).toMatch(/level 10 from above, long.*candle turned/));
-  it("adds a market entry", () => expect(why({ ...base, chased: true })).toMatch(/^The coach said he was in/));
+describe("why a trade is on", () => {
+  const says = (p: PilotPos, t: CoachTrade | null, calls: any[] = []) => Object.fromEntries(pilotReasons(p, t, calls).map((x) => [x.what, x.text]));
+  it("tells the coach's numbers from the ones worked out, with his setup and where it was posted", () => {
+    const t = trade({ inferred: ["stop", "target"], setup: "Range low", tf: "4h", trigger: "4h close above", note: "Stop under the box", link: "https://discord.com/channels/1/2/3" });
+    const p = follow(t, [], FROM, NOW)!;
+    expect(says(p, t)).toMatchObject({ Setup: "Range low · 4h", Trigger: "4h close above", "Coach gave": "entry", "Worked out": "stop and target", "How it was read": "Stop under the box", Pilot: "Resting at the entry, half risk" });
+    expect(pilotReasons(p, t)[0].link).toBe("https://discord.com/channels/1/2/3");
+  });
+  it("makes no link of anything but a plain https address, and says nothing it does not know", () => {
+    const t = trade({ link: "javascript:alert(1)" });
+    const lines = pilotReasons(follow(t, [], FROM, NOW)!, t);
+    expect(lines.some((x) => x.link)).toBe(false);
+    expect(lines.map((x) => x.what)).toEqual(["Coach gave", "Pilot"]);
+  });
+  it("names the level a trade of its own was built from", () => {
+    const p = { ...follow(trade(), [], FROM, NOW)!, id: "lv:confirm:coach-a:NQ:2026-03-02:100", strategy: "confirm" as const, tier: 2 as const };
+    const calls = [{ id: "x", date: "2026-03-02", source: "coach-a", link: "https://example.com/post", items: [{ instrument: "NQ", bias: "bullish", levels: [{ price: 100, label: "White box" }] }] }];
+    expect(says(p, null, calls)).toMatchObject({ Level: "White box", "Coach's read": "bullish", "Coach gave": "The level only" });
+  });
 });

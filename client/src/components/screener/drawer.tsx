@@ -1,6 +1,7 @@
 import { said as saidOf } from "@/lib/format";
 import { CANDLE_DOWN, CANDLE_UP, LEVEL, downColor, downRgba, upColor, upRgba } from "@/lib/chart-theme";
 import { benchmarkLabel } from "@shared/sectors";
+import { maskAmount } from "@shared/redact";
 import { parseLooseNumber } from "@shared/loose-number";
 import { useEffect, useRef, useState } from "react";
 import { CandlestickSeries, ColorType, createChart, CrosshairMode, HistogramSeries, LineSeries, LineStyle, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
@@ -13,7 +14,7 @@ import { MOMENTUM_PARTS, OI_READ, SIGNAL_NAMES, SignalDots } from "@/components/
 import { cvdFor } from "@shared/flow";
 import { sectorOf } from "@shared/sectors";
 import { TIMEFRAMES, type Timeframe } from "@shared/screener";
-import { useTheme } from "@/components/shell";
+import { useTheme } from "@/lib/theme";
 import { ACCEL_ARROW, fmtPct, fmtPx, fmtUsd, fmtX, hostOf, sizeFor, useScreenerCoin, useScreenerNews, type ScreenerCoin, type ScreenerNews, useScreenerCoinSummary, useScreenerSettings } from "@/lib/screener";
 
 function palette(host: HTMLElement) {
@@ -452,6 +453,8 @@ export function CoinDrawer({
   const row = d?.row ?? null;
   const m = row?.tf[tf];
   const plan = d?.plan;
+  // With the amounts hidden, the size goes too: size times the stop distance is the risk.
+  const hiddenAmount = maskAmount();
   const sized = plan ? sizeFor(risk, d?.mark ?? null, plan.structureStop) : { size: null, notional: null };
   return (
     <Sheet open={!!coin} onOpenChange={(o) => !o && onClose()}>
@@ -506,7 +509,7 @@ export function CoinDrawer({
               <h3 className="text-sm font-semibold">Outs, before the in</h3>
               <label className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
                 risk $
-                <Input value={riskText} onChange={(e) => setRiskText(e.target.value)} inputMode="decimal" className="h-7 w-20 text-xs" data-testid="screener-risk" />
+                <Input value={hiddenAmount ?? riskText} readOnly={hiddenAmount != null} onChange={(e) => setRiskText(e.target.value)} inputMode="decimal" className="h-7 w-20 text-xs" data-testid="screener-risk" />
               </label>
             </div>
             <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
@@ -526,11 +529,11 @@ export function CoinDrawer({
                 </dd>
               </div>
               <div>
-                <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">Size for ${risk}</dt>
+                <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">Size for ${hiddenAmount ?? risk}</dt>
                 <dd className="font-mono" data-testid="screener-size">
-                  {sized.size != null ? `${sized.size.toFixed(sized.size >= 100 ? 0 : sized.size >= 1 ? 2 : 4)} ${coin}` : "—"}
+                  {sized.size != null ? hiddenAmount ?? `${sized.size.toFixed(sized.size >= 100 ? 0 : sized.size >= 1 ? 2 : 4)} ${coin}` : "—"}
                 </dd>
-                <dd className="text-[11px] text-muted-foreground">{sized.notional != null ? `≈ ${fmtUsd(sized.notional)} notional` : plan.structureStop == null ? "not enough candles" : "stop above the mark"}</dd>
+                <dd className="text-[11px] text-muted-foreground">{sized.notional != null ? hiddenAmount ?? `≈ ${fmtUsd(sized.notional)} notional` : plan.structureStop == null ? "not enough candles" : "stop above the mark"}</dd>
               </div>
               <div>
                 <dt className="text-[11px] uppercase tracking-wider text-muted-foreground">RS invalidation</dt>

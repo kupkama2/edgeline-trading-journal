@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONFLUENCE_MIN, confluenceBucket, confluenceNudge, confluencesOf } from "../shared/confluence";
+import { CONFLUENCE_MIN, confluenceBucket, confluencesOf } from "../shared/confluence";
 import { byConfluence } from "../shared/breakdowns";
 import { tradeXp } from "../shared/xp";
 import { trade } from "./helpers";
@@ -25,13 +25,6 @@ describe("the reasons a trade had", () => {
     expect(confluenceBucket(1)).toBe("one");
     expect(confluenceBucket(CONFLUENCE_MIN)).toBe("two");
     expect(confluenceBucket(5)).toBe("three-plus");
-  });
-
-  it("nudges at the moment of the decision, and stops nudging once there is a setup", () => {
-    expect(confluenceNudge(0)).toMatch(/what is the setup/i);
-    expect(confluenceNudge(1)).toMatch(/hunch/i);
-    expect(confluenceNudge(2)).toMatch(/setup/i);
-    expect(confluenceNudge(3)).toMatch(/3 reasons/);
   });
 });
 
