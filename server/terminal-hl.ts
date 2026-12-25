@@ -475,6 +475,24 @@ export async function closeFor(userId: number, tradeId: number, pct: number, rea
 }
 
 /**
+ * The person cancels a waiting order. One that already filled is refused and left for the tracker's pass, which
+ * opens the trade with its notes; marked cancelled, the position would come back as a new trade without them.
+ * A paused order, and one the venue pulled unfilled, is only marked.
+ */
+export async function cancelFor(userId: number, tradeId: number): Promise<void> {
+  const filled = await lockedFor(userId, async () => {
+    const x = await waitingFor(userId, tradeId);
+    const oid = oidOf(x.t);
+    const pulled = await pull(x);
+    if (!pulled && oid != null && !(x.t as any).pausedAt && (await orderStateFor(userId, x.a.acct.name, coinOf(x.t), oid)) !== "gone") return true;
+    await x.s.updateTrade(x.t.id, { status: "cancelled", pausedAt: null } as any);
+    return false;
+  });
+  await readBackFor(userId);
+  if (filled) throw httpError(409, "Not cancelled: the order has already filled, you are in the trade.");
+}
+
+/**
  * A rule pulls a waiting order (server/terminal-rules.ts). "cancelled" when it was taken off the book (or was
  * paused, so only marked); "gone" when it was no longer resting: filled, or pulled at the venue, which the
  * tracker's pass then writes. A gone order's trade is left as the tracker finds it, never marked cancelled.
@@ -737,12 +755,7 @@ export function registerTerminalHlRoutes(app: Express): void {
     "/api/terminal/hl/cancel",
     wrap(async (req, res) => {
       const { tradeId } = tradeBody.parse(req.body);
-      await locked(req, async () => {
-        const x = await waiting(req, tradeId);
-        await pull(x);
-        await x.s.updateTrade(x.t.id, { status: "cancelled", pausedAt: null } as any);
-      });
-      await readBack(req);
+      await cancelFor(req.userId!, tradeId);
       res.json({ ok: true });
     }),
   );
