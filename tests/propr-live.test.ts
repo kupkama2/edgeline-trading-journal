@@ -372,7 +372,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 9; i++) await tick();
     expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
   });
-  it("closes a position whose stop Propr takes without a word and never lists", async () => {
+  it("keeps a position whose stop Propr takes without a word and never lists, and says so once", async () => {
     await begin();
     fake.attach = false;
     await put(fresh());
@@ -380,8 +380,25 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake.fill(fake.entries[0]);
     fake.swallow = (o) => o.type === "stop_market";
     for (let i = 0; i < 20; i++) await tick();
-    expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
-    expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "its stop was refused" });
+    // Not closed for it: a list read badly must not take a trade off.
+    expect(fake.positions.some((p) => Number(p.quantity) > 0)).toBe(true);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", noStopTold: true });
+  });
+  it("does not close a trade that has its stop when the order list comes back empty", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    const held = fake.orders;
+    fake.orders = [];
+    for (let i = 0; i < 16; i++) await tick();
+    expect(fake.positions.some((p) => Number(p.quantity) > 0)).toBe(true);
+    fake.orders = [...held, ...fake.orders];
+    for (let i = 0; i < 3; i++) await tick();
+    expect((await doc()).trades[0].state).toBe("open");
+    expect(fake.positions.some((p) => Number(p.quantity) > 0)).toBe(true);
   });
   it("keeps the trade and its stop through one read that misses the position", async () => {
     await begin();
@@ -595,6 +612,22 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 70_000);
     expect((await doc()).triggered).toHaveProperty("rc");
     expect((await doc()).trades[0]).toMatchObject({ id: "rc", state: "resting" });
+  });
+  it("reads a timeframe the feed has no candles of from the ones it is made of", async () => {
+    await begin();
+    const H4 = 14_400_000;
+    const H12 = 3 * H4;
+    const edge = Math.floor(now() / H12) * H12;
+    await put(fresh({ id: "tw", entry: 100, stop: 95, trigger: "12h close above 104", triggerPrice: 104, triggerDir: "above" } as never));
+    mids.ABC = "105";
+    // The last twelve hours closed at 103. The four-hour candle after it is above, finished or not: it is not a twelve-hour close.
+    bars.ABC = [{ t: edge - 2 * H4, c: 106 }, { t: edge - H4, c: 103 }, { t: edge, c: 105 }];
+    await tick();
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "tw", cond: "12h close above 104" });
+    expect((await doc()).triggered ?? {}).not.toHaveProperty("tw");
+    bars.ABC = [{ t: edge - 2 * H4, c: 103 }, { t: edge - H4, c: 104.5 }, { t: edge, c: 105 }];
+    await m.proprLiveTick(now() + 70_000);
+    expect((await doc()).triggered).toHaveProperty("tw");
   });
   it("takes back an order that went out before its condition was met", async () => {
     await begin();

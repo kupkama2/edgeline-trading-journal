@@ -17,6 +17,9 @@ describe("propr: which calls it takes", () => {
   it("sizes a call to 0.4 percent, and half that when something was inferred", () => {
     expect(judge().ticket).toEqual({ coin: "ABC", side: "long", entry: 100, stop: 95, target: 115, size: 3.88, risk: 19.98 });
     expect(judge(trade({ inferred: ["stop"] })).ticket?.risk).toBe(9.99);
+    // A condition the scan worked out counts the same as a price it worked out.
+    expect(judge(trade({ inferred: ["trigger"] })).ticket?.risk).toBe(9.99);
+    expect(judge(trade({ inferred: ["tf"] })).ticket?.risk).toBe(9.99);
   });
   it("refuses what is late, gone, or not crypto", () => {
     expect(judge(trade({ postedAt: ago(8 * 24 * 60) })).why).toBe("seen too late");
@@ -208,6 +211,17 @@ describe("propr: what a reclaim takes, by the coach's own rule", () => {
     expect(reclaimOf(c({ source: "haven-loma", trigger: "close above 840" }))).toEqual({ tf: "4h", closes: 1 });
     expect(reclaimOf(c({ source: "haven-loma", trigger: "daily close above 840" }))).toEqual({ tf: "1d", closes: 1 });
     expect(reclaimOf(c({ source: "tz-igor", trigger: "look below and fail, reclaim 104" }))).toEqual({ tf: "15m", closes: 2 });
+    // Naming the quarter or the half hour does not make his acceptance one candle.
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "acceptance above 104", tf: "15m" }))).toEqual({ tf: "15m", closes: 2 });
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "acceptance above 104", tf: "30m" }))).toEqual({ tf: "15m", closes: 2 });
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "H1 close above 104" }))).toEqual({ tf: "1h", closes: 1 });
+    // A trendline he drew is not his trend: the price he gave is the level.
+    expect(reclaimOf(c({ source: "haven-pierre", trigger: "D1 close above the D1 downtrend x S/R flip box (~1,610)" }))).toEqual({ tf: "1d", closes: 1, ema: "4h" });
+    // A timeframe is the one he named, never his usual one in its place.
+    expect(reclaimOf(c({ source: "x-someone", trigger: "8h close above 104" }))).toEqual({ tf: "8h", closes: 1 });
+    expect(reclaimOf(c({ source: "x-someone", trigger: "close above 104", tf: "12h" }))).toEqual({ tf: "12h", closes: 1 });
+    expect(reclaimOf(c({ source: "x-someone", trigger: "2h close above 104" }))).toEqual({ tf: "2h", closes: 1 });
+    expect(reclaimOf(c({ source: "x-someone", trigger: "30 min close above 104" }))).toEqual({ tf: "30m", closes: 1 });
   });
   it("needs the closes, and the lower timeframe's 200 EMA where his rule asks for it", () => {
     const flat = (n: number, v: number) => Array.from({ length: n }, () => v);

@@ -145,9 +145,27 @@ const touched = (t0: CoachTrade, nowMs: number): boolean => {
   return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
 };
 
-export type CloseTf = "15m" | "1h" | "4h" | "1d";
-export const CLOSE_MS: Record<CloseTf, number> = { "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
-const LOWER: Record<CloseTf, CloseTf> = { "1d": "4h", "4h": "1h", "1h": "15m", "15m": "15m" };
+export type CloseTf = "15m" | "30m" | "1h" | "2h" | "4h" | "8h" | "12h" | "1d";
+export const CLOSE_MS: Record<CloseTf, number> = { "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000 };
+/** The candles a timeframe is put together from, where the feed has none of its own: a close of it is the close of the last of them. */
+export const CLOSE_FROM: Partial<Record<CloseTf, CloseTf>> = { "30m": "15m", "2h": "1h", "8h": "4h", "12h": "4h" };
+const LOWER: Record<CloseTf, CloseTf> = { "1d": "4h", "12h": "4h", "8h": "2h", "4h": "1h", "2h": "1h", "1h": "15m", "30m": "15m", "15m": "15m" };
+/** The timeframe a condition names, or null: the one he means is never swapped for another without a word. */
+export function namedTf(said: string): CloseTf | null {
+  const tfs: [RegExp, CloseTf][] = [
+    [/\b(w1|1w|weekly|d1|1d|daily)\b/i, "1d"],
+    [/\b(h12|12h|12[- ]hour)\b/i, "12h"],
+    [/\b(h8|8h|8[- ]hour)\b/i, "8h"],
+    [/\b(h4|4h|4[- ]hour)\b/i, "4h"],
+    [/\b(h2|2h|2[- ]hour)\b/i, "2h"],
+    [/\b(h1|1h|hourly|1[- ]hour)\b/i, "1h"],
+    [/\b(m30|30m|30[- ]min(ute)?s?)\b/i, "30m"],
+    [/\b(m15|15m|15[- ]min(ute)?s?)\b/i, "15m"],
+  ];
+  return tfs.find(([re]) => re.test(said))?.[1] ?? null;
+}
+/** His trend, the moving band, and not a trendline he drew: "downtrend" and "uptrend" are lines on his chart. */
+const saysTrend = (said: string) => /\btrend\b/i.test(said);
 /** What counts as a reclaim: so many finished candles of `tf` beyond the price, and for some the lower timeframe's 200 EMA flipped too. */
 export interface Reclaim {
   tf: CloseTf;
@@ -167,15 +185,16 @@ export interface Reclaim {
 export function reclaimOf(t: CoachTrade): Reclaim | null {
   const said = `${typeof t.trigger === "string" ? t.trigger : ""} ${typeof t.tf === "string" ? t.tf : ""}`;
   if (!/reclaim|flip|clos(e|es|ing)|accept/i.test(said)) return null;
-  const named: CloseTf | null = /\b(w1|1w|weekly|d1|1d|daily)\b/i.test(said) ? "1d" : /\b(h4|4h|4[- ]hour)\b/i.test(said) ? "4h" : /\b(h1|1h|hourly)\b/i.test(said) ? "1h" : /\b(m15|15m)\b/i.test(said) ? "15m" : null;
+  const named = namedTf(said);
   const coach = String(t.source ?? "");
-  if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"], ...(/trend/i.test(said) ? { band: true as const } : {}) };
+  if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"], ...(saysTrend(said) ? { band: true as const } : {}) };
   // The same 13/25/32 trend, taken on its own: a close beyond it on the timeframe he names, the hourly one otherwise.
-  if (/krillin/.test(coach) && /trend/i.test(said)) return { tf: named ?? "1h", closes: 1, band: true };
+  if (/krillin/.test(coach) && saysTrend(said)) return { tf: named ?? "1h", closes: 1, band: true };
   // A level is judged on its own timeframe; with none named, the four-hour close these two trade from.
   if (/cred|loma/.test(coach)) return { tf: named ?? "4h", closes: 1 };
   if (/daniel/.test(coach)) return { tf: named ?? "15m", closes: 2 };
-  if (/igor/.test(coach)) return { tf: named ?? "15m", closes: named ? 1 : 2 };
+  // Acceptance is 15 to 30 minutes beyond the level: two 15-minute closes, whether he names neither, the one or the other.
+  if (/igor/.test(coach)) return !named || named === "15m" || named === "30m" ? { tf: "15m", closes: 2 } : { tf: named, closes: 1 };
   return { tf: named ?? "1h", closes: 1 };
 }
 /** The EMA of a run of closes, oldest first; null with too few to mean anything. */
@@ -270,7 +289,8 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
-  const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target");
+  // Half when a price was worked out, or the condition it waits for was: the scan lists what it inferred.
+  const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
   // The owner's own word on this call's size, within what the limits below still allow.
   const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
   const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
