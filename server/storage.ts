@@ -374,6 +374,9 @@ export const accounts = {
   },
 };
 
+/** Up to this many trades, what hangs under them is asked for by their ids; past it, by the question that found them. */
+const IDS_AS_LIST = 500;
+
 export interface IStorage {
   seed(): Promise<void>;
 
@@ -436,9 +439,6 @@ export interface IStorage {
   addTradeImage(tradeId: number, kind: string, data: string): Promise<TradeImage | undefined>;
   deleteTradeImage(id: number): Promise<void>;
 }
-
-/** Up to this many trades, what hangs under them is asked for by their ids; past it, by the question that found them. */
-const IDS_AS_LIST = 500;
 
 /**
  * Everything one account can see and do.
