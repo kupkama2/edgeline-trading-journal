@@ -167,6 +167,60 @@ describe.skipIf(!DB)("the journal answered as not changed", () => {
     await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).ask({ "cache-control": "no-cache" })));
   });
 
+  it("reads the journal again once a day, however alike the versions look", async () => {
+    await mine.createTrade(trade());
+    const tab = new Tab(mine);
+    await tab.ask();
+    const whole = vi.spyOn(mine.constructor.prototype as Storage, "listTradesMarked");
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 23 * 3_600_000);
+    try {
+      expect(await tab.ask()).toBe(304);
+      expect(whole).toHaveBeenCalledTimes(0);
+      clock.mockReturnValue(now + 25 * 3_600_000);
+      expect(await tab.ask()).toBe(304);
+      expect(whole).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+      whole.mockRestore();
+    }
+  });
+
+  it("never misses a write among many made while tabs keep asking", async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < 6; i++) ids.push((await mine.createTrade(trade({ symbol: `T${i}` }))).id);
+    const read = async (tag: string) => {
+      const res = await new Promise<IncomingMessage>((ok, no) => get(url, { headers: { "x-user": String(mine.userId), "if-none-match": tag } }, ok).on("error", no));
+      let body = "";
+      for await (const part of res.setEncoding("utf8")) body += part;
+      return { status: res.statusCode!, tag: String(res.headers.etag), body };
+    };
+    // The number each trade was last known to be written with, before a tab asks: its list may be newer, never older.
+    const written = new Map<number, number>();
+    let writing = true;
+    const writer = async (n: number) => {
+      for (let i = 1; i <= 60; i++) {
+        const id = ids[(i + n) % 3 + n * 3];
+        await pg`UPDATE trades SET exit_price = ${i} WHERE id = ${id}`;
+        written.set(id, i);
+      }
+    };
+    const tab = async () => {
+      let [tag, body] = ["", "[]"];
+      for (let more = 1; more >= 0; more -= writing ? 0 : 1) {
+        const floor = new Map(written);
+        const r = await read(tag);
+        if (r.status === 200) [tag, body] = [r.tag, r.body];
+        const list = new Map((JSON.parse(body) as any[]).map((t) => [t.id, t.exitPrice]));
+        floor.forEach((i, id) => expect(list.get(id)).toBeGreaterThanOrEqual(i));
+      }
+    };
+    const tabs = Promise.all(Array.from({ length: 6 }, tab));
+    await Promise.all([writer(0), writer(1)]);
+    writing = false;
+    await tabs;
+  }, 30_000);
+
   it("tells an empty journal from one that was emptied", async () => {
     const { accounts, storageFor } = await import("../server/storage");
     const s = storageFor((await accounts.create({ googleSub: `te-${Date.now()}`, email: `te-${Date.now()}@x.test` })).id);

@@ -212,7 +212,9 @@ function readNoteLater(req: any, t: TradeWithTags): boolean {
 }
 
 /** The tag each account's list last went out with, and the state of the database it was made from. No list is kept. */
-const listTags = new Map<number, { mark: string; tag: string }>();
+const listTags = new Map<number, { mark: string; tag: string; at: number }>();
+/** A mark is not believed for longer: the row versions it is made of come round again after four billion writes. */
+const MARK_MS = 24 * 3_600_000;
 
 export function registerTradeRoutes(app: Express): void {
   app.get("/api/trades", async (req, res) => {
@@ -223,14 +225,14 @@ export function registerTradeRoutes(app: Express): void {
     const s = store(req);
     // "Not changed" is answered from the rows' own version numbers: the journal used to be read and written out whole to find that out.
     const known = req.headers["if-none-match"] ? listTags.get(s.userId) : undefined;
-    if (known && known.mark === (await s.tradesMark())) {
+    if (known && Date.now() - known.at < MARK_MS && known.mark === (await s.tradesMark())) {
       res.setHeader("ETag", known.tag);
       if (req.fresh) return res.status(304).end();
       res.removeHeader("ETag");
     }
     const { mark, list } = await s.listTradesMarked();
     res.json(list);
-    listTags.set(s.userId, { mark, tag: String(res.getHeader("ETag")) });
+    listTags.set(s.userId, { mark, tag: String(res.getHeader("ETag")), at: Date.now() });
   });
 
   // How past trades were entered, asked of the venues for the ones that do not say (server/entry-backfill.ts).
