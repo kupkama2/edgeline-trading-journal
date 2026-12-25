@@ -583,6 +583,139 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on.filter((o) => o.base === "BTC")).toEqual([]);
     expect((await doc()).decisions.find((d) => d.id === "w")).toMatchObject({ ticket: null, why: "price has left the entry" });
   });
+  it("waits for a breakout to get to its entry, then takes it at the price now, not on a pullback", async () => {
+    await begin();
+    mids.ABC = "98";
+    await put(fresh({ id: "bo", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    await tick();
+    // Nothing sent, and not put aside: it waits.
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "bo", cond: "waits for a breakout" });
+    expect((await doc()).decisions.find((d) => d.id === "bo")).toBeUndefined();
+    // Through the entry: in at the market, with its stop.
+    mids.ABC = "100.4";
+    fake.mark = 100.4;
+    await tick();
+    expect(fake.entries[0]).toMatchObject({ type: "limit", status: "filled" });
+    expect(Number(fake.entries[0].price)).toBeGreaterThan(100.4);
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "bo", state: "open", ticket: { market: true, stop: 95 } });
+    expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
+  });
+  it("takes back a breakout order that did not fill and looks again at the price now", async () => {
+    await begin();
+    mids.ABC = "98";
+    await put(fresh({ id: "bo", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    // Through the entry, but the order rests: price moved on before it got there.
+    mids.ABC = "100.4";
+    fake.mark = 101;
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "bo", state: "resting", ticket: { market: true } });
+    const first = fake.entries[0].price;
+    // Run past it: the order is pulled, and it waits for price to come back near.
+    mids.ABC = "103";
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 90_000 + i * 20_000);
+    expect(fake.on.filter((o) => o.type === "limit")).toEqual([]);
+    expect((await doc()).trades).toEqual([]);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "bo", cond: "price is past the breakout" });
+    expect(first).toBeDefined();
+  });
+  it("forgets a breakout when the coach changes the call or adds a condition", async () => {
+    await begin();
+    mids.ABC = "99";
+    await put(fresh({ id: "ed", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    expect((await doc()).broke?.ed).toEqual({ side: "long", entry: 100 });
+    // He moves the entry under the price: a pullback order there, not a buy at the price now.
+    await put(fresh({ id: "ed", entry: 97, stop: 92, target: 115 }));
+    mids.ABC = "98";
+    fake.mark = 98;
+    await tick();
+    expect(fake.entries.at(-1)).toMatchObject({ type: "limit", price: "97", status: "open" });
+    expect((await doc()).broke?.ed).toBeUndefined();
+    expect((await doc()).trades[0].ticket).not.toHaveProperty("market");
+    // A condition added later, beyond the entry: the entry is the pullback after it, a resting order.
+    mids.BTC = "99";
+    await put(fresh({ id: "cd", instrument: "BTC", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    expect((await doc()).broke?.cd).toBeDefined();
+    await put(fresh({ id: "cd", instrument: "BTC", entry: 100, stop: 95, target: 115, trigger: "above 104", triggerPrice: 104, triggerDir: "above" }));
+    mids.BTC = "104.5";
+    await tick();
+    mids.BTC = "100.5";
+    await tick();
+    expect((await doc()).broke?.cd).toBeUndefined();
+    const cd = (await doc()).trades.find((t) => t.id === "cd")!;
+    expect(cd.ticket).toMatchObject({ entry: 100 });
+    expect(cd.ticket).not.toHaveProperty("market");
+  });
+  it("checks a condition anew when the coach changes it after it was met", async () => {
+    await begin();
+    mids.ABC = "97";
+    const call = (x: object) => fresh({ id: "ch", entry: 100, stop: 95, target: 115, triggerDir: "above", ...x } as never);
+    await put(call({ trigger: "above 98", triggerPrice: 98 }));
+    await tick();
+    mids.ABC = "98.5";
+    await tick();
+    expect((await doc()).triggered?.ch).toBeDefined();
+    // Now he wants price above 102 first: 100.1 is not it, and nothing is bought.
+    await put(call({ trigger: "above 102", triggerPrice: 102 }));
+    // The paper pilot still holds its old word that the condition was met: not taken for the changed one.
+    await store.set("meta", "pilot", JSON.stringify({ positions: [{ id: "ch", state: "waiting", via: "limit" }] }), iso(now()));
+    mids.ABC = "100.1";
+    fake.mark = 100.1;
+    for (let i = 0; i < 4; i++) await tick();
+    expect((await doc()).triggered?.ch).toBeUndefined();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.find((w) => w.id === "ch")?.cond).toBe("above 102");
+  });
+  it("ends a breakout whose orders keep going unfilled", async () => {
+    await begin();
+    mids.ABC = "98";
+    await put(fresh({ id: "bo", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    mids.ABC = "100.4";
+    fake.mark = 101;
+    for (let i = 0; i < 40; i++) await m.proprLiveTick(now() + i * 45_000);
+    const d = await doc();
+    expect(d.decisions.find((x) => x.id === "bo")).toMatchObject({ ticket: null, why: "the breakout did not fill" });
+    expect(d.unfilled?.bo).toBe(5);
+    expect(fake.on).toEqual([]);
+  });
+  it("leaves an ordinary resting order alone after a minute, and keeps a breakout that filled while it was pulled", async () => {
+    await begin();
+    await put(fresh({ id: "w", instrument: "BTC", entry: 100, stop: 95 }));
+    await tick();
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 90_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "w", state: "resting" });
+    expect(fake.on.filter((o) => o.base === "BTC" && o.type === "limit")).toHaveLength(1);
+    // A breakout order that rests, then fills just as it is taken back: the position stays, with its stop.
+    mids.ABC = "98";
+    await put(fresh({ id: "bo", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    mids.ABC = "100.4";
+    fake.mark = 101;
+    await tick();
+    const order = fake.on.find((o) => o.base === "ABC" && o.type === "limit")!;
+    fake.fill(order);
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 90_000 + i * 20_000);
+    expect((await doc()).trades.find((t) => t.id === "bo")).toMatchObject({ state: "open" });
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "stop_market")).toHaveLength(1);
+  });
+  it("rests at the entry for the pullback once a condition beyond it is met", async () => {
+    await begin();
+    mids.ABC = "99";
+    await put(fresh({ id: "pb", entry: 100, stop: 95, target: 115, trigger: "above 104", triggerPrice: 104, triggerDir: "above" }));
+    await tick();
+    expect(fake.entries).toEqual([]);
+    mids.ABC = "104.5";
+    fake.mark = 104.5;
+    await tick();
+    expect(fake.entries.at(-1)).toMatchObject({ type: "limit", price: "100", status: "open" });
+    expect((await doc()).trades[0].ticket).not.toHaveProperty("market");
+  });
   it("waits for a call's own condition, remembers it once met, and only then for the entry", async () => {
     await begin();
     await put(fresh({ id: "tr", entry: 100, stop: 95, triggerPrice: 115, triggerDir: "above" } as never));

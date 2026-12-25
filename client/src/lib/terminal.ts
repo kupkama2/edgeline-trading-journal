@@ -4,7 +4,7 @@
  */
 import type { GateRecord } from "@shared/gate";
 import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { replaceEqualDeep, useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
@@ -132,31 +132,90 @@ export const candlesKey = (symbol: string | null, interval: string, feed: Feed) 
  * stream in between, and the delayed futures source moves only every quarter hour.
  */
 export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 60_000, keep: "always" | "market" = "market") {
-  const key = candlesKey(symbol, interval, feed);
-  const market = marketPart(key[0]);
+  const query = candlesQuery(symbol, interval, feed);
+  const market = marketPart(query.queryKey[0]);
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
-    queryKey: key,
+    // Let go when the last part of the page showing it goes: a market walked past is not read to the end.
+    ...query,
     enabled: !!symbol,
-    // One answer refused (the exchange asks for a pause, a dropped connection) must not take the chart away: asked
-    // again at once, and soon after that. A market that is not there is not asked for again.
-    retry: (n, e) => n < 3 && !/^4(?!08|29)\d\d\b/.test(e.message),
-    retryDelay: (n) => 700 * 2 ** n,
+    ...drawn,
     refetchInterval: (q) => (q.state.status === "error" && !q.state.data ? Math.min(every, 10_000) : every),
-    structuralSharing: (was, now) => (emptyAfter(was, now) ? was : replaceEqualDeep(was, now)),
     // The bars shown before stay up until the new ones are in (no blank chart between two timeframes). Across two
     // markets only the main chart keeps them ("always": it knows they are held, see useLiveKlines' `held`); a
     // reading made from bars (ATR, daily levels, the 4h structure, Market Read) never gets another market's.
     placeholderData: (prev: unknown, prevQuery: { queryKey: readonly unknown[] } | undefined) => (keep === "always" || marketPart(String(prevQuery?.queryKey?.[0] ?? "")) === market ? (prev as any) : undefined),
   });
 }
+/** How bars a chart draws are read, whoever asks for them. */
+const drawn = {
+  // One answer refused (the exchange asks for a pause, a dropped connection) must not take the chart away: asked
+  // again at once, and soon after that. A market that is not there is not asked for again.
+  retry: (n: number, e: Error) => n < 3 && !/^4(?!08|29)\d\d\b/.test(e.message),
+  retryDelay: (n: number) => 700 * 2 ** n,
+  structuralSharing: (was: unknown, now: unknown) => (emptyAfter(was, now) ? was : replaceEqualDeep(was, now)),
+};
 /** An answer without a bar for a market that had them: the feed had nothing to say, the market did not lose its history. */
 export const emptyAfter = (was: unknown, now: unknown): boolean => !(now as any)?.candles?.length && !!(was as any)?.candles?.length;
-/** The market and feed in a candles key, without the timeframe. */
-const marketPart = (key: string): string => key.replace(/&interval=[^&]*/, "");
 
-export async function fetchTerminalPage(symbol: string, interval: string, before: number, feed: Feed = "binance"): Promise<{ candles: Candle[] }> {
-  const res = await apiRequest("GET", `/api/terminal/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}&before=${before}${feedQ(feed)}`);
-  return res.json();
+/*
+ * The charts on screen, by the key their bars are cached under. The venue answers only so much a minute, so each read says
+ * what it is for and the server takes them in that order: the chart on screen, what is read beside it (the market's other
+ * timeframes, its history), and last the markets nobody has opened.
+ */
+const onScreen = new Map<string, number>();
+/** The markets drawn as a line over a chart (Compare), the same way: on screen, but not the chart itself. */
+const compared = new Map<string, number>();
+type ReadFor = "chart" | "beside" | "ahead";
+const readFor = (url: string): ReadFor => {
+  if (onScreen.has(url)) return "chart";
+  const market = marketPart(url);
+  return [...Array.from(onScreen.keys()), ...Array.from(compared.keys())].some((k) => marketPart(k) === market) ? "beside" : "ahead";
+};
+/** The reads not answered yet, and what each was asked for. */
+const asking = new Map<string, ReadFor>();
+async function readCandles(url: string, signal?: AbortSignal) {
+  const why = readFor(url);
+  asking.set(url, why);
+  try {
+    const res = await apiRequest("GET", url, undefined, { signal, headers: { "X-Read-For": why } });
+    asking.delete(url);
+    return await res.json();
+  } finally {
+    asking.delete(url);
+  }
+}
+/** A chart's bars as a query, for whoever reads them ahead of a chart. */
+export const candlesQuery = (symbol: string | null, interval: string, feed: Feed) => {
+  const queryKey = candlesKey(symbol, interval, feed);
+  return { queryKey, queryFn: ({ signal }: { signal?: AbortSignal }) => readCandles(queryKey[0], signal) };
+};
+export function useOnScreen(symbol: string | null, interval: string, feed: Feed, as: "chart" | "beside" = "chart"): void {
+  // A layout effect, so it is known before any part of the page sends its read (those go out in effects).
+  useLayoutEffect(() => (symbol ? putOnScreen(symbol, interval, feed, as) : undefined), [symbol, interval, feed, as]);
+}
+/** A chart, or a line `beside` one, is on screen until the function returned is called. */
+export function putOnScreen(symbol: string, interval: string, feed: Feed, as: "chart" | "beside" = "chart"): () => void {
+  const url = candlesKey(symbol, interval, feed)[0];
+  const shown = as === "chart" ? onScreen : compared;
+  shown.set(url, (shown.get(url) ?? 0) + 1);
+  // This market's reads already on their way for less: asked again for what they are now, which moves the server's one read of each up.
+  if (feed === "hyperliquid")
+    asking.forEach((why, at) => {
+      if (marketPart(at) !== marketPart(url) || at.includes("&before=") || why === "chart" || why === readFor(at)) return;
+      // `staleTime`: also when older bars are held, or the refresh let go here would be lost.
+      void queryClient.cancelQueries({ queryKey: [at], exact: true }).then(() => queryClient.prefetchQuery({ ...drawn, queryKey: [at], queryFn: ({ signal }) => readCandles(at, signal), staleTime: 0 }));
+    });
+  return () => {
+    const n = (shown.get(url) ?? 1) - 1;
+    if (n > 0) shown.set(url, n);
+    else shown.delete(url);
+  };
+}
+/** The market and feed in a candles key, without the timeframe or the page. */
+const marketPart = (key: string): string => key.replace(/&(interval|before)=[^&]*/g, "");
+
+export async function fetchTerminalPage(symbol: string, interval: string, before: number, feed: Feed = "binance", signal?: AbortSignal): Promise<{ candles: Candle[] }> {
+  return readCandles(`/api/terminal/candles?symbol=${encodeURIComponent(symbol)}&interval=${interval}&before=${before}${feedQ(feed)}`, signal);
 }
 
 const refreshBook = () => queryClient.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/api/terminal/book") });
@@ -333,6 +392,7 @@ export function barsMissing(history: Candle[], live: Map<number, Candle>, barMs:
  * `foldMs`: the bars are wanted folded into a longer timeframe (lib/timeframes.ts); `interval` is the feed's.
  */
 export function useLiveKlines(symbol: string | null, interval: string, history: Candle[], feed: Feed = "binance", held = false, foldMs: number | null = null): { candles: Candle[]; live: boolean } {
+  useOnScreen(symbol, interval, feed);
   const [tail, setTail] = useState<Map<number, Candle>>(new Map());
   const [live, setLive] = useState(false);
   const every = useRef(200);

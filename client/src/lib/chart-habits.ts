@@ -6,7 +6,7 @@
 import { useEffect } from "react";
 import { queryClient } from "@/lib/queryClient";
 import { scopedKey } from "@/lib/scoped-storage";
-import { candlesKey, type Feed } from "@/lib/terminal";
+import { candlesQuery, type Feed } from "@/lib/terminal";
 
 const KEY = "edgeline.terminal.chart-habits.v1";
 const HALF_LIFE_MS = 7 * 86_400_000;
@@ -84,7 +84,7 @@ export function useChartHabits(symbol: string | null, interval: string, feed: Fe
         if (off || document.hidden) return;
         if (h.symbol === symbol && h.interval === interval && h.feed === feed) continue;
         // Fresh enough already: not asked for again.
-        await queryClient.prefetchQuery({ queryKey: candlesKey(h.symbol, h.interval, h.feed), staleTime: WARM_EVERY_MS - 5_000 }).catch(() => undefined);
+        await queryClient.prefetchQuery({ ...candlesQuery(h.symbol, h.interval, h.feed), staleTime: WARM_EVERY_MS - 5_000 }).catch(() => undefined);
         await new Promise((r) => setTimeout(r, 250));
       }
     };
