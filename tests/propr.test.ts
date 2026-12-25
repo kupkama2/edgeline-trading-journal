@@ -71,22 +71,29 @@ describe("propr: which calls it takes", () => {
     expect(conditionPrice("reclaim 2.3 on the 1 hour, over the 200 ema")).toBe(2.3);
     expect(conditionPrice("above 48k")).toBe(48000);
     expect(conditionPrice("two 15m closes over .52")).toBe(0.52);
+    expect(conditionPrice("2 closes above 100 on h4.")).toBe(100);
+    expect(conditionPrice("above the 21/55 ema, 95")).toBe(95);
     expect(conditionPrice("when the 4h closes green")).toBeNull();
+    // More than one number, or one that is not plainly a price: not read, as a wrong price would put an order on.
+    for (const said of ["after the 2nd 4h close above 92,400", "after 3pm a close above 92,400", "on 26 Dec above 100", "reclaim of the 50% level at 3,200", "above the 0.618 fib at 95", "above 92 400", "above 1,5", "above 1e5", "above 1.05m", "loses 95 then reclaims 100"]) expect(conditionPrice(said), said).toBeNull();
     const now = "2026-03-02T09:00:00Z";
     expect(condPatch(trade(), "wait for the daily", now)).toHaveProperty("error");
     expect(condPatch(trade(), "close below 90 on the 4h", now)).toHaveProperty("error");
+    // Far from the entry is a misreading.
+    expect(condPatch(trade(), "4h close above 2", now)).toHaveProperty("error");
     const p = condPatch(trade(), " 4h close above 103 ", now) as { own: object };
     expect(p.own).toEqual({ cond: { said: "4h close above 103", price: 103 }, editedAt: now });
     const mine = proprCall(trade({ ...p, inferred: ["trigger", "tf", "stop"] } as never));
     expect(mine).toMatchObject({ trigger: "4h close above 103", triggerPrice: 103, triggerDir: "above", condBy: "you", inferred: ["stop"] });
     expect(triggerOf(mine)).toMatchObject({ price: 103, dir: "above", close: { tf: "4h", closes: 1 } });
-    // His entry and stop stand over what was read, and count as given: full size.
-    const set = proprCall(trade({ own: { entry: 99, stop: 96 }, inferred: ["entry", "stop"] } as never));
-    expect(set).toMatchObject({ entry: 99, stop: 96, stopInitial: 96, inferred: [] });
+    // His entry and stop stand over what was read; the size stays as the call was read.
+    const set = proprCall(trade({ own: { entry: 99, stop: 96, target: 90, editedAt: now }, inferred: ["entry", "stop"] } as never));
+    expect(set).toMatchObject({ entry: 99, stop: 96, stopInitial: 96, target: 115, inferred: ["entry", "stop"] });
     expect(judge(set, { ...market, mid: 99.5 }).ticket).toMatchObject({ entry: 99, stop: 96 });
-    // Empty words go back to the coach's; a call the coach is in is his.
+    // Set before this began (no time on it), or on a call the coach is in: the coach's stands.
+    expect(proprCall(trade({ own: { entry: 99 } } as never)).entry).toBe(100);
+    expect(proprCall(trade({ status: "open", own: { entry: 99, editedAt: now } } as never)).entry).toBe(100);
     expect((condPatch(trade(p as never), "", now) as { own: object }).own).toEqual({ editedAt: now });
-    expect(proprCall(trade({ status: "open", own: { entry: 99 } } as never)).entry).toBe(100);
   });
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");

@@ -846,7 +846,7 @@ export const CHAT_TOOLS = [
     name: "edit_coach_trade",
     description:
       "Save the owner's correction of how a coach's call was read: his own entry, stop or target over the worked-out one, what the trade waits for as he says it, his comment on it, and the mark that he has checked the reading. " +
-      "A waiting call is traded on Propr as he set it: his entry, stop, target and condition stand over the coach's until the coach is in. " +
+      "A waiting call is traded on Propr as he set it: his entry, stop, target and condition stand over the coach's for an order not yet filled, until the coach is in; the size stays as the call was read. " +
       "Only what is given changes; null takes his own value away, back to the coach's. It changes the call's record and its confidence on the Call Sheet, not an order already on Propr " +
       "(those he moves in the trade on the Propr page). Use it only when he says what to change; read the call with coach_trade first, and say in one line what you saved.",
     schema: z.object({

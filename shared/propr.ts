@@ -244,18 +244,23 @@ export const triggerHit = (t: CoachTrade, mid: number): boolean => {
 };
 
 /**
- * A waiting call as it is traded here: the owner's own entry, stop, target and condition, where they set one, in
- * place of what was read from the coach. What they set is given, not worked out. A call the coach is in is his.
+ * A waiting call as it is traded here: the owner's own entry, stop, target and condition, where they set one since
+ * this began (`editedAt`), in place of what was read from the coach. The size stays as the call was read: a price
+ * the owner gives does not make it a full-size trade. A call the coach is in is his.
  */
 export function proprCall(t: CoachTrade): CoachTrade {
   if (t.status !== "planned") return t;
   const own = ownOf(t);
-  const set = (["entry", "stop", "target"] as const).filter((k) => typeof own[k] === "number" && own[k]! > 0);
+  if (!own.editedAt) return t;
   const c = withCond(t);
-  if (!set.length && c === t) return t;
-  const given = new Set<string>(set);
-  const inferred = Array.isArray(c.inferred) ? c.inferred.filter((x) => !given.has(x)) : c.inferred;
-  return { ...c, ...Object.fromEntries(set.map((k) => [k, own[k]])), ...(set.includes("stop") ? { stopInitial: own.stop } : {}), inferred };
+  const up = t.side === "long";
+  const entry = typeof own.entry === "number" && own.entry > 0 ? own.entry : null;
+  const stop = typeof own.stop === "number" && own.stop > 0 ? own.stop : null;
+  const from = entry ?? (typeof c.entry === "number" ? c.entry : null);
+  // A target on the wrong side of the entry is not one: the coach's stays.
+  const target = typeof own.target === "number" && own.target > 0 && from != null && (up ? own.target > from : own.target < from) ? own.target : null;
+  if (entry == null && stop == null && target == null && c === t) return t;
+  return { ...c, ...(entry != null ? { entry } : {}), ...(stop != null ? { stop, stopInitial: stop } : {}), ...(target != null ? { target } : {}) };
 }
 
 /** How far the owner may scale one call's risk, down and up. */

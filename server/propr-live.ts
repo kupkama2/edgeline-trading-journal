@@ -296,7 +296,7 @@ const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
 const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill", "the coach changed it"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
-const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill"];
+const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill", "the coach changed it"];
 /** How many times an order is sent before it is no longer waited for (a pass every 20 s). */
 const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
@@ -365,10 +365,13 @@ async function pass(now: number): Promise<void> {
     return;
   }
   const calls = new Map<string, CoachTrade>();
+  /** The same calls as the coach has them: a filled trade is followed by his, not by a later edit on the call sheet. */
+  const coachs = new Map<string, CoachTrade>();
   for (const r of await callSheetStore.list("trades")) {
     const c = coachTrade(r.body, r.id);
     // Traded as the owner set it, where he corrected a price or said what it waits for.
     if (c) calls.set(r.id, proprCall(c));
+    if (c) coachs.set(r.id, c);
   }
   const out = day <= -LIVE_LIMITS.dayOut * doc.size || total <= -LIVE_LIMITS.totalOut * doc.size;
   if (out && doc.on) {
@@ -396,6 +399,7 @@ async function pass(now: number): Promise<void> {
     }
   }
   for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.condAs![id];
+  for (const id of calls.size ? Object.keys(doc.metAs ?? {}) : []) if (!calls.has(id) || (doc.metAs![id] === ANEW && calls.get(id)!.status !== "planned")) delete doc.metAs![id];
   // The owner changed a price or the condition of a call that was put aside: looked at again.
   doc.decisions = doc.decisions.filter((d) => {
     const c = d.ticket ? null : calls.get(d.id);
@@ -433,7 +437,7 @@ async function pass(now: number): Promise<void> {
     const level = t.id.startsWith("lv:");
     // A level whose prices could not be read is left as it stands, its stop on the book.
     if (level && !levels && !t.how) continue;
-    const call = level ? levels?.running.get(t.id) : calls.get(t.id);
+    const call = level ? levels?.running.get(t.id) : (t.state === "resting" ? calls : coachs).get(t.id);
     try {
       const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin);
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
@@ -528,6 +532,12 @@ async function pass(now: number): Promise<void> {
         const plan = pilotPlan(c)!;
         const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, now, c.id, part));
         const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
+        const set = ownOf(his);
+        if (set.editedAt && his.status === "planned") {
+          const mine = { ...(typeof set.stop === "number" ? { stop: ticket.stop } : {}), ...(typeof set.target === "number" && ticket.target != null ? { target: ticket.target } : {}) };
+          if (Object.keys(mine).length) t.mine = mine;
+        }
         doc.trades = [t, ...doc.trades];
         await save(doc);
         await deliver(account, t.sends[0]);

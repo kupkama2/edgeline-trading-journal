@@ -9,7 +9,7 @@ import { reclaimSays, triggerOf } from "@shared/propr";
 import { askChat } from "@/lib/chat-ask";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, condPatch, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeLead, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, condPatch, withCond, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeLead, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, ConfMark, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
@@ -366,6 +366,9 @@ function ReviewForm({ t }: { t: CoachTrade }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const condChanged = cond.trim() !== (own.cond?.said ?? "");
+  // How the words would be checked, before they are saved.
+  const draft = condChanged && cond.trim() ? condPatch(t, cond, "") : null;
+  const draftRule = draft && "own" in draft ? triggerOf(withCond({ ...t, condBy: undefined, own: draft.own })) : null;
   const save = (checked: boolean) => {
     const n = entry.trim() ? Number(entry) : null;
     if (n != null && !(n > 0)) return setErr("The entry has to be a price.");
@@ -420,6 +423,11 @@ function ReviewForm({ t }: { t: CoachTrade }) {
               title="In your own words: a price, and a timeframe if it has to close there. Empty goes back to the coach's."
               data-testid="input-review-cond"
             />
+            {draft && (
+              <span className={"error" in draft ? "text-loss" : ""} data-testid="text-review-cond-read">
+                {"error" in draft ? draft.error : draftRule ? (draftRule.close ? reclaimSays(draftRule.close, String(draftRule.price), draftRule.dir) : `${draftRule.dir} ${draftRule.price}`) : ""}
+              </span>
+            )}
           </label>
         )}
         <button type="button" disabled={busy || !changed} onClick={() => save(!!own.checked)} className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-review-save">
@@ -629,7 +637,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
   const levels = useMemo(() => {
     const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean; bare?: boolean }[] = [];
     // A price the scan worked out, not one the coach gave, is dashed and says so.
-    if (num(t.entry)) out.push({ price: t.entry, title: got ? "coach" : isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
+    if (num(t.entry)) out.push({ price: t.entry, title: got ? "coach entry" : isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
     // A layered entry: every rung, filled ones solid, resting ones dotted. The entry line is their filled average.
     tradeLadders(t).forEach((r) => {
       if (num(t.entry) && Math.abs(r.price - t.entry) <= Math.abs(t.entry) * 1e-6) return;
@@ -729,23 +737,6 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
   const tvLevels = (found?.item.levels ?? []).map((l) => ({ ...l, src: t.source, lvStale: false, lvDate: found?.call.date ?? "" }));
   // With the Terminal, its chart: one chart everywhere. The sheet's own stays for an account without it, or a market no feed has.
   const terminal = useQuery<{ terminal?: boolean }>({ queryKey: ["/api/session"] }).data?.terminal === true;
-  const sheetChart = k ? (
-    <CallChart
-      symbol={k}
-      candles={candles}
-      levels={levels}
-      marks={marks}
-      height={560}
-      from={Math.floor(t0 / 1000)}
-      testId="chart-coach-trade"
-      edit={edit}
-      pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
-      position={position}
-      drawings={drawings}
-      extra={<CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />}
-    />
-  ) : null;
-
   const lead = tradeLead(t);
   // What can be done with the trade: beside its name on its own page, on the chart's bar under a row that names it.
   const actions = (
@@ -786,6 +777,28 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
             {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
     </>
   );
+
+  const sheetChart = k ? (
+    <CallChart
+      symbol={k}
+      candles={candles}
+      levels={levels}
+      marks={marks}
+      height={560}
+      from={Math.floor(t0 / 1000)}
+      testId="chart-coach-trade"
+      edit={edit}
+      pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
+      position={position}
+      drawings={drawings}
+      extra={
+        <>
+          <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />
+          {bare && actions}
+        </>
+      }
+    />
+  ) : null;
 
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>

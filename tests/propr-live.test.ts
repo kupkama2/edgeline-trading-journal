@@ -696,7 +696,15 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).decisions.find((d) => d.id === "ns")).toMatchObject({ ticket: null });
     await put(fresh({ id: "ns", instrument: "BTC", entry: 100, stop: undefined, target: 115, own: { stop: 96, editedAt: iso(now() + 60_000) } } as never));
     for (let i = 0; i < 2; i++) await m.proprLiveTick(now() + 61_000 + i * 20_000);
-    expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ ticket: { stop: 96 } });
+    expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ ticket: { stop: 96 }, mine: { stop: 96 } });
+    // Filled, and he then drags the stop on the call sheet: the position's stop stays where the trade has it.
+    const order = fake.on.find((o) => o.base === "BTC" && o.type === "limit")!;
+    fake.fill(order);
+    await m.proprLiveTick(now() + 120_000);
+    await put(fresh({ id: "ns", instrument: "BTC", entry: 100, stop: undefined, target: 115, own: { stop: 99.5, editedAt: iso(now() + 130_000) } } as never));
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 140_000 + i * 20_000);
+    expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ state: "open", stop: 96 });
+    expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["96"]);
   });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();

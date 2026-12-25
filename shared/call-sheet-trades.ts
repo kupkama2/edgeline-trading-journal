@@ -106,7 +106,8 @@ export function withOwn(t0: CoachTrade): CoachTrade {
   const t1 = stillRunning(filled) ? { ...filled, status: "open", keptOpen: filled.status, r: undefined, closedAt: undefined, exit: undefined } : filled;
   // The entry the reader corrected, the coach's kept beside it.
   const t2 = isNum(own.entry) ? { ...t1, coachEntry: "coachEntry" in t1 ? t1.coachEntry : isNum(t1.entry) ? t1.entry : null, entry: own.entry } : t1;
-  const t = withCond(t2);
+  // What a trade waits for matters while it waits.
+  const t = t2.status === "planned" ? withCond(t2) : t2;
   if (!isNum(own.stop) && !isNum(own.target)) return t;
   const coachStop = isNum(t.stop) ? t.stop : null;
   const coachTarget = isNum(t.target) ? t.target : null;
@@ -159,16 +160,20 @@ export { coachStopOf };
 /** What to save from the reader's review of a trade: a corrected entry (null takes it back), a comment, the checked mark. */
 /**
  * The price in a condition said in words ("4h close above 92,400", "reclaim 2.3 on the hourly", "above 48k"): the
- * first number that is not part of a timeframe or an average's length. Null when there is none.
+ * one number that is not part of a timeframe, an average's length or a count of candles. Null when there is none,
+ * more than one, or one that cannot be read for sure: a wrong price would put a real order on.
  */
 export function conditionPrice(said: string): number | null {
   const bare = said
     .replace(/\b(\d+\s?-?\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)|[hmdw]\d+)\b/gi, " ")
-    .replace(/\b\d+\s?(ema|sma|ma|dma|wma)\b|\b(ema|sma|ma)\s?\d+\b/gi, " ")
+    .replace(/\b\d+(\s?\/\s?\d+)*\s?(ema|sma|ma|dma|wma)s?\b|\b(ema|sma|ma)\s?\d+\b/gi, " ")
     .replace(/\b(\d+)\s+(closes?|candles?|bars?)\b/gi, " ");
-  const m = /(\d[\d,]*(?:\.\d+)?|\.\d+)\s?(k\b)?/i.exec(bare);
-  if (!m) return null;
-  const n = Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1);
+  const found = bare.match(/[\d.,]*\d[\w.,%/]*/g) ?? [];
+  if (found.length !== 1) return null;
+  // Whole thousands by comma, a decimal point, and "k": anything else (1,5 · 1e5 · 50% · 2nd · 3pm · 21/55) is not read.
+  const m = /^(\d{1,3}(?:,\d{3})+|\d+)?(\.\d+)?(k)?[.,]?$/i.exec(found[0]);
+  if (!m || (!m[1] && !m[2])) return null;
+  const n = Number(`${(m[1] ?? "0").replace(/,/g, "")}${m[2] ?? ""}`) * (m[3] ? 1000 : 1);
   return n > 0 && Number.isFinite(n) ? n : null;
 }
 
@@ -184,7 +189,9 @@ export function condPatch(t: CoachTrade, said: string, now: string): { own: OwnL
     return { own };
   }
   const price = conditionPrice(words);
-  if (price == null) return { error: "Name the price it waits for, like \"4h close above 92,400\"." };
+  if (price == null) return { error: "Name one price it waits for, like \"4h close above 92,400\"." };
+  // Far from the entry it is a misreading more likely than a plan.
+  if (isNum(t.entry) && t.entry > 0 && (price > t.entry * 1.5 || price < t.entry / 1.5)) return { error: `${price} is far from the entry. Say the price it waits for.` };
   // The side says which way: a long waits for a price above, a short for one below.
   const up = /\b(above|over|reclaims?|breaks?|breakout|flips?)\b/i.test(words);
   const down = /\b(below|under|beneath|loses?|lost|breakdown)\b/i.test(words);
