@@ -17,7 +17,6 @@ import {
   EyeOff,
   HelpCircle,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 import {
   useAllTrades,
@@ -28,7 +27,7 @@ import {
 } from "@/lib/data";
 import { filterByScope, scopeActive, useStyleFilter } from "@/lib/style-filter";
 import type { TradeWithTags } from "@shared/schema";
-import { computeMetrics, fmtMoney, fmtR } from "@shared/metrics";
+import { fmtMoney, fmtR } from "@shared/metrics";
 import { scorecard } from "@shared/scorecard";
 import { groupByDay, dayLabel } from "@shared/verdict";
 import { owedOutcome } from "@shared/aftermath";
@@ -298,7 +297,6 @@ export default function JournalV2() {
   const sideBySide = useSideBySide();
   const [, navigate] = useLocation();
   const openTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}/edit`);
-  const viewTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}`);
 
   const [importing, setImporting] = useState(false);
   const [loggingMissed, setLoggingMissed] = useState(false);

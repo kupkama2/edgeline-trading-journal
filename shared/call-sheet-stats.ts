@@ -36,41 +36,6 @@ const TOUCHED = ["held", "broke", "stalled", "testing"];
 const mean = (a: number[]): number | null => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 
-export interface LevelAgg {
-  n: number;
-  reached: number;
-  held: number;
-  broke: number;
-  open: number;
-  /** Of the levels decided either way, the share that held; null when none is decided. */
-  heldRate: number | null;
-  /** Medians, as a percentage of price across instruments, in price for one. */
-  over: number | null;
-  overMax: number | null;
-  bounce: number | null;
-  through: number | null;
-}
-/** Levels counted: across instruments in percent, for one instrument (`inst` given) in price. */
-export function aggLevels(rows: ScoredLevel[], inst?: string | null): LevelAgg {
-  const reached = rows.filter((r) => TOUCHED.includes(r.o.status ?? ""));
-  const held = reached.filter((r) => r.o.status === "held");
-  const broke = reached.filter((r) => r.o.status === "broke");
-  const decided = held.length + broke.length;
-  const val = (r: ScoredLevel, f: "overshoot" | "bounce") => (inst ? r.o[f] : r.o[f === "overshoot" ? "overshootPct" : "bouncePct"]) ?? 0;
-  return {
-    n: rows.length,
-    reached: reached.length,
-    held: held.length,
-    broke: broke.length,
-    open: rows.filter((r) => r.o.status === "waiting").length,
-    heldRate: decided ? held.length / decided : null,
-    over: median(held.map((r) => val(r, "overshoot"))),
-    overMax: held.length ? Math.max(...held.map((r) => val(r, "overshoot"))) : null,
-    bounce: median(held.map((r) => val(r, "bounce"))),
-    through: median(broke.map((r) => val(r, "overshoot"))),
-  };
-}
-
 export interface CoachPerf {
   id: string;
   tr: CoachTrade[];

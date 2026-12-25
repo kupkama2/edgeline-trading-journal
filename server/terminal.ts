@@ -37,7 +37,6 @@ import { fetchCandlesAt, relayFuturesCandles, seriesKey } from "./candles";
 import { liveBars } from "./bar-store";
 import {
   addToPosition,
-  algoOrderById,
   algoOrderLookup,
   isAlgoType,
   cancelBracket,

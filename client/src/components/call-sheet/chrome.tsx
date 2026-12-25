@@ -1,12 +1,12 @@
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import { INST_NAME, callDates, coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, hasT1, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
+import { INST_NAME, callDates, coachIds, coachName, coachShort, hasT1, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { newsByThing, type CoachNews } from "@shared/call-sheet-coach";
 import { FEED_KIND, feedContext, feedKey, feedMs, isTradeLine, knownSymbols, nearLevels, newTradeIds, newsItems, isDismissed, resolveSearch, runningTrades, shortLabel, todayLog, type Feed, type FeedItem } from "@shared/call-sheet-desk";
 import { MARKET_WORD, marketOf } from "@shared/call-sheet-live";
 import { readCall } from "@shared/call-sheet-read";
-import { HORIZONS, HORIZON_WORD, livePnl, postedAtSec, postedMark, rAt, tradeHorizon, tradeLead, tradeStart, tradeTime } from "@shared/call-sheet-trades";
+import { HORIZONS, livePnl, postedMark, rAt, tradeHorizon, tradeLead, tradeStart } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { coachRoleIds, saveCallDoc, setCoachHidden, setCoachRole, setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { TradeUnfold } from "./traders";
@@ -15,7 +15,7 @@ import { useUnfold } from "./unfold";
 const CoachCalls = lazy(() => import("./coaches").then((m) => ({ default: m.CoachCalls })));
 import CallChart, { type ChartMark } from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
-import { BiasBadge, CARD, CHIP, CallLink, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LevelLadder, LiveLine, MINI, NewBadge, NoteFold, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { CARD, CHIP, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LiveLine, MINI, NewBadge, NoteFold, ResultR, SideBadge, StatusBadge, fmtDay, fmtWhen } from "./bits";
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
 export type Go = (tab: TabId, arg?: string | null) => void;

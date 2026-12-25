@@ -2162,11 +2162,10 @@ export function Candles({
     a.contextLines = [];
     a.contextWant = [];
     axisShown.current = new WeakMap();
-    const shade: { lo: number; hi: number; color: string }[] = [];
     for (const l of context ?? []) {
       const style = l.dotted ? LineStyle.Dotted : l.dashed ? LineStyle.Dashed : LineStyle.Solid;
       const edges = l.priceHigh != null ? [l.price, l.priceHigh] : [l.price];
-      edges.forEach((price, i) => {
+      edges.forEach((price) => {
         // An earlier call's level asks for its place on the scale after every level of the call being read.
         a.contextWant!.push({ price, want: !l.box && (labelAllRef.current || l.fade >= 0.45), rank: (l.earlier ? 3 : 2) - l.fade });
         a.contextLines.push(

@@ -89,7 +89,7 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
 
   if (!p && !pending) return null;
   return (
-    <Card className="space-y-4 border-card-border bg-card p-4" data-testid="card-placement" id="jump-placement">
+    <Card className="space-y-4 border-card-border bg-card p-4" data-testid="card-placement">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold">Placement</h2>
         <span className="text-xs text-muted-foreground" title="Each closed trade played again on the candles: the plan left alone, tighter and wider stops, and where the entry sat against the day before.">

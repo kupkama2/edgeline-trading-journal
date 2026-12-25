@@ -118,19 +118,6 @@ export function normalizeCloseRead(
   return { exitReason, entryGrade, stopGrade, exitGrade, demonIds, highlights, noManagementOutcome, verdict };
 }
 
-export function closeReadEmpty(r: CloseRead): boolean {
-  return (
-    r.exitReason == null &&
-    r.entryGrade == null &&
-    r.stopGrade == null &&
-    r.exitGrade == null &&
-    r.demonIds.length === 0 &&
-    r.highlights.length === 0 &&
-    r.noManagementOutcome == null &&
-    r.verdict == null
-  );
-}
-
 const NMO_LABELS: Record<string, string> = {
   target_first: "target first, left alone",
   stop_first: "stop first, left alone",

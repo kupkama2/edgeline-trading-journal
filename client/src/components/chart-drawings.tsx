@@ -285,22 +285,6 @@ const solid = (c: string, a: number) => {
   const m = /^rgba\(([^)]*),\s*[\d.]+\)$/.exec(c.replace(/\s+/g, ""));
   return m ? `rgba(${m[1]},${a})` : alphaTimes(c, a);
 };
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function fibFaded(base: any, d: any, chart: { chart: IChartApi; series: ISeriesApi<"Candlestick"> }, bars?: () => { c: number }[]): any {
-  const last = bars?.().at(-1)?.c;
-  const h = chart.chart.panes()[0]?.getHeight() ?? 0;
-  const yNow = last != null ? chart.series.priceToCoordinate(last) : null;
-  if (yNow == null || !h) return base;
-  const levels = (base.levels ?? []).map((l: Lvl) => {
-    const y = chart.series.priceToCoordinate(fibPrice(d, l.coeff));
-    if (y == null) return l;
-    const f = Math.abs(y - yNow) / h;
-    const k = Math.round(Math.max(0, Math.min(1, 1 - (f - 0.15) / 0.35)) * 10) / 10;
-    if (k >= 1) return l;
-    return k <= 0 ? { ...l, visible: false } : { ...l, color: alphaTimes(l.color, k) };
-  });
-  return { ...base, levels };
-}
 
 /**
  * Attach the drawing layer to a chart while `symbol` is set. Returns the

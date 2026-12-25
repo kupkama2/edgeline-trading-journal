@@ -56,7 +56,6 @@ import {
   useDeleteFill,
   useDeleteTrade,
   useMarks,
-  useMistakeTags,
   useAllTrades,
   useUpdateTrade,
 } from "@/lib/data";
@@ -135,21 +134,6 @@ export interface Editable {
  * number to it is indistinguishable from the edit never having worked.
  */
 export type EditOutcome = { save: false } | { save: true; value: number | null };
-
-/**
- * What a scalp's excursion was worth, in R, for the line under the figure.
- * Money on its own says nothing without the risk beside it.
- */
-function excursionHint(
-  dollars: number | null,
-  risk: number | null,
-  direction: string,
-): string {
-  if (dollars == null) return `${direction} · not recorded`;
-  if (risk == null || risk <= 0) return direction;
-  const r = dollars / risk;
-  return `${direction} · ${fmtR(r)}`;
-}
 
 /** "2 hours", "3 days" — how long a trade's aftermath window runs. */
 
@@ -752,15 +736,10 @@ export function TradeBody({
    */
   onDismiss?: () => void;
 }) {
-  const { data: tags = [] } = useMistakeTags();
   const { toast } = useToast();
   const deleteFill = useDeleteFill();
   const deleteTrade = useDeleteTrade();
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const tagNames = useMemo(
-    () => Object.fromEntries(tags.map((t) => [t.id, t.name])),
-    [tags],
-  );
 
   const m = computeMetrics(trade);
   /*

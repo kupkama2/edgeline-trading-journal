@@ -647,7 +647,6 @@ async function run(nowFn: () => number, ai = false): Promise<ScreenerRun> {
     const alts = ctxs.filter((c) => !c.delisted && !NOT_AN_ALT.test(c.coin) && ((c.dayNtlVlm ?? 0) >= lineFor(c.coin) || pinned.has(c.coin)));
     status.progress = { done: 0, total: alts.length + 1 };
     status.phase = "Hyperliquid candles";
-    const previous = await screenerStore.previousSnapshot(at);
 
     let fullReads = 0;
     const read = async (coin: string): Promise<Series> => {
