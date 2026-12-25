@@ -9,6 +9,7 @@
     "start": "cross-env NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
     "test": "vitest run",
+    "test:db": "tsx script/test-db.ts",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {
@@ -94,7 +95,7 @@
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.20.5",
-    "typescript": "5.6.3",
+    "typescript": "7.1.2",
     "vite": "^7.3.0",
     "vitest": "^4.1.10"
   },

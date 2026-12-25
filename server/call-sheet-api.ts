@@ -21,9 +21,10 @@ import { bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
-import { callSheetGen, callSheetStore } from "./storage";
+import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from "./storage";
 import { notifyAll } from "./events";
-import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite } from "@shared/call-sheet";
+import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
+import { cutDoc, type CandleDelta } from "@shared/candle-delta";
 import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
@@ -281,6 +282,41 @@ async function candlesJson(): Promise<{ gen: number; json: string }> {
   return built;
 }
 
+/** Past this many bars (a fifth of the whole) the full answer, compressed once for every page, is the better one. */
+const DELTA_BARS = 30_000;
+let deltaBuilt: { key: string; json: Promise<string | null> } | null = null;
+/**
+ * What changed in the candles after the number a page holds; null when it is not known or too much. One is kept: the
+ * open pages all hold the same number. A write that lands meanwhile may be in it already, and is sent again next time.
+ */
+function candlesDelta(since: number, gen: number): Promise<string | null> {
+  const key = `${since}-${gen}`;
+  if (deltaBuilt?.key === key) return deltaBuilt.json;
+  const build = async (): Promise<string | null> => {
+    const ids = candlesChangedAfter(since);
+    if (!ids) return null;
+    const out: CandleDelta = { gen, changed: {}, removed: [] };
+    let bars = 0;
+    for (const id of ids) {
+      const d = await callSheetStore.get("candles", id);
+      if (!d) {
+        out.removed.push(id);
+        continue;
+      }
+      // Asked after the read, so it covers whatever was read.
+      const cut = cutDoc(parse(d.body) as unknown as CandleDoc, candleFrom(id, since) ?? 0);
+      bars += cut.doc.t?.length ?? 0;
+      if (bars > DELTA_BARS) return null;
+      out.changed[id] = cut;
+    }
+    return JSON.stringify(out).slice(1, -1);
+  };
+  const made = { key, json: build() };
+  deltaBuilt = made;
+  made.json.catch(() => deltaBuilt === made && (deltaBuilt = null));
+  return made.json;
+}
+
 /** The page's door: the owner's, behind the wall. */
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
@@ -331,7 +367,7 @@ export function registerCallSheetRoutes(app: Express): void {
     res.json(symbols.length ? await livePrices(symbols).catch(() => ({ at: Date.now(), last: {} })) : { at: Date.now(), last: {} });
   });
 
-  /** The quarter-hour candles of every symbol; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
+  /** The quarter-hour candles of every symbol, or with `?since=` what changed in them after that number; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
   app.get("/api/call-sheet/candles", async (req: Request, res: Response) => {
     const symbol = req.query.symbol == null ? null : String(req.query.symbol).toUpperCase();
     const tf = String(req.query.tf ?? "15m");
@@ -342,6 +378,12 @@ export function registerCallSheetRoutes(app: Express): void {
     }
     const tagOf = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
     res.setHeader("Cache-Control", "private, no-cache");
+    const since = /^\d{1,15}$/.test(String(req.query.since ?? "")) ? Number(req.query.since) : null;
+    if (since != null) {
+      const gen = callSheetGen.candles;
+      const delta = await candlesDelta(since, gen);
+      if (delta) return void (await sendBuilt(req, res, "candles-delta", `W/"cd-${since}-${gen}-${lastPriceRun?.at ?? 0}"`, `{${delta},"prices":${JSON.stringify(lastPriceRun)}}`));
+    }
     if (req.headers["if-none-match"] === tagOf(callSheetGen.candles)) return res.status(304).end();
     const built = await candlesJson();
     await sendBuilt(req, res, "candles", tagOf(built.gen), `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`);

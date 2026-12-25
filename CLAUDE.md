@@ -8,6 +8,9 @@
   (deploys, logs, environment variables) and Neon (the database) have
   connectors; when one that would help is missing, say so and ask the owner
   to connect it rather than working around it.
+- Run the tests with `npm run test:db` (add file names to run a few). It starts
+  its own empty Postgres; plain `npm test` without a `DATABASE_URL` skips every
+  test that needs one, and those then fail first on GitHub.
 
 ## Design: less is more
 
