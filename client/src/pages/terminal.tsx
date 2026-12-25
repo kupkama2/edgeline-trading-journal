@@ -17,13 +17,14 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useChartHabits } from "@/lib/chart-habits";
 import { marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
-import { isPinned, readPins, savePins, togglePinIn } from "@/lib/chart-pins";
+import { isPinned, moveInList, nextInList, readPins, savePins, togglePinIn } from "@/lib/chart-pins";
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Layers, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
+import { Activity, AlertTriangle, AlignLeft, AreaChart, ArrowLeftRight, ArrowUpDown, BarChart3, Bell, BellOff, ChevronDown, ChevronsRightLeft, Crosshair, DollarSign, Droplets, ExternalLink, Flame, Layers, List, Loader2, Maximize2, Minimize2, MoveVertical, Newspaper, Pin, PinOff, Rows3, Ruler, Scale, Sigma, Spline, Star, Users, Waves, X, type LucideIcon } from "lucide-react";
 import { LoadBar } from "@/components/load-bar";
+import { Watchlist, type ListMarket } from "@/components/terminal/watchlist";
 import { useLocation, useRoute } from "wouter";
 import { CoachPanel, LevelCard, useMaValues } from "@/components/coach-chart";
 import { linkNames, readLine as readSaid } from "@shared/plan-links";
@@ -458,12 +459,55 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
     setPins(next);
     savePins(next);
   };
+  // The same markets as a list beside the chart: folded away or open, remembered.
+  const [listOpen, setListOpen] = useState(() => {
+    try {
+      return localStorage.getItem(scopedKey("edgeline.terminal.list")) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const foldList = (open: boolean) => {
+    setListOpen(open);
+    try {
+      localStorage.setItem(scopedKey("edgeline.terminal.list"), open ? "1" : "0");
+    } catch {
+      /* Storage blocked: holds for this visit. */
+    }
+  };
+  // Where a listed market is charted from, as opening it would decide.
+  const listMarket = useCallback(
+    (p: string): ListMarket | null => {
+      if (p.includes(":")) return { charted: resolveHlName(p, hlNames) ?? p, feed: "hyperliquid" };
+      if (!chartOnly && rules.some((r) => r.symbol === `${p}USDT`)) return { charted: `${p}USDT`, feed: "binance" };
+      const hl = resolveHlName(p, hlNames);
+      return hl ? { charted: hl, feed: "hyperliquid" } : FUTURES.includes(p) ? { charted: p, feed: "sheet" } : null;
+    },
+    [hlNames, rules, chartOnly],
+  );
   const stripTickers = useMemo(() => {
-    const own = pins.map((p) => ({ instrument: p, at: null as string | null, pinned: true }));
+    const own = listOpen ? [] : pins.map((p) => ({ instrument: p, at: null as string | null, pinned: true }));
     const rest = coach.tickers.filter((t) => !isPinned(pins, t.instrument)).map((t) => ({ ...t, pinned: false }));
     return [...own, ...rest];
-  }, [pins, coach.tickers]);
+  }, [pins, coach.tickers, listOpen]);
   const openStrip = (p: string) => (p.includes(":") ? setSymbol(p) : openMarket(p));
+  // Space walks the list, Shift+Space walks it back: round and round, whether the list is open or folded.
+  const stepList = useRef<(step: 1 | -1) => void>(() => {});
+  stepList.current = (step) => {
+    const to = nextInList(pins, charted ?? symbol, step);
+    if (to) openStrip(to);
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== " " || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(t.tagName)) && t !== document.body) return;
+      e.preventDefault();
+      stepList.current(e.shiftKey ? -1 : 1);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const switchTo = (r: SwitchRow) => {
     setSwitching(false);
     if (r.feed) setSymbol(r.symbol);
@@ -1146,7 +1190,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
               <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
             {(charted ?? symbol) && (
-              <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={isPinned(pins, charted ?? symbol)} className={`-ml-2 transition-colors hover:text-foreground ${isPinned(pins, charted ?? symbol) ? "text-foreground" : "text-muted-foreground"}`} title={isPinned(pins, charted ?? symbol) ? "Unpin from the strip" : "Pin to the strip above the chart"} data-testid="button-pin-market">
+              <button type="button" onClick={() => pinNow(charted ?? symbol)} aria-pressed={isPinned(pins, charted ?? symbol)} className={`-ml-2 transition-colors hover:text-foreground ${isPinned(pins, charted ?? symbol) ? "text-foreground" : "text-muted-foreground"}`} title={isPinned(pins, charted ?? symbol) ? "Take off the list" : "Add to the list"} data-testid="button-pin-market">
                 {isPinned(pins, charted ?? symbol) ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
               </button>
             )}
@@ -1469,6 +1513,11 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </span>
               )}
               {!narrow && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
+              {!phone && (
+                <button type="button" onClick={() => foldList(!listOpen)} className={`order-last flex shrink-0 items-center rounded p-1 transition-colors hover:text-foreground ${listOpen ? "text-foreground" : "text-muted-foreground"}`} title="Watchlist · Space steps through it" aria-pressed={listOpen} data-testid="terminal-list-toggle">
+                  <List className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setFull((f) => !f)}
@@ -1491,7 +1540,8 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 </p>
               )}
             </div>
-            <div className={panesShown ? `grid min-w-0 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0"} data-testid="terminal-charts">
+            <div className="flex min-w-0 gap-px bg-border/40">
+            <div className={panesShown ? `grid min-w-0 flex-1 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0 flex-1"} data-testid="terminal-charts">
             <div ref={chartBox} className="relative min-w-0 overflow-hidden bg-card p-1.5">
               {/* Candles on their way: a new market, a new timeframe, or the first load. */}
               <LoadBar loading={candlesQ.isFetching && (candlesQ.isLoading || candlesQ.isPlaceholderData)} className="absolute inset-x-0 top-0 z-20" />
@@ -1605,6 +1655,23 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                 />
               </div>
             ))}
+            </div>
+            {listOpen && !phone && (
+              <Watchlist
+                list={pins}
+                current={charted ?? symbol}
+                resolve={listMarket}
+                onOpen={openStrip}
+                onRemove={pinNow}
+                onMove={(from, to) => {
+                  const next = moveInList(pins, from, to);
+                  setPins(next);
+                  savePins(next);
+                }}
+                onAdd={isPinned(pins, charted ?? symbol) ? undefined : () => pinNow(charted ?? symbol)}
+                onFold={() => foldList(false)}
+              />
+            )}
             </div>
           </div>
 
