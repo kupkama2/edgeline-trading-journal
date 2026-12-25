@@ -5,7 +5,7 @@
  *                 (in a loss, a win, or at all), THEN cancel orders and/or place orders he armed with it. One
  *                 cancels the other, "pull it if price gets there first", "short when the long fails" are all this.
  *   fib           the server's copy of a Fib drawing; when set to, its moving end follows each new high (low)
- *                 until price retraces to the level he chose
+ *                 while its start stays, until price goes past that start
  *   fib_alert     a band of a Fib's levels (the golden pocket, 0.618 to 0.66): told once, the first time price
  *                 comes into it, wherever the Fib has moved to by then
  *   pegged_order  a resting order whose entry follows a level (a Fib's level, the VWAP), re-priced on the venue
@@ -36,17 +36,17 @@ export interface FibParams {
   drawingId: string | null;
   /** Whether the moving end follows new highs (lows). */
   follow: boolean;
-  /** The level whose touch turns a following Fib: the retrace. */
+  /** The level that counts as the retrace; a watched setup's touch. */
   until: number;
 }
 export interface FibState {
   a: Pt;
   b: Pt;
-  /** Following: it turns at `until` and goes on the other way; false only when it never followed or was set not to. */
+  /** Following: false when it never followed, was set not to, or price went past its start. */
   following: boolean;
   /** The start of the last closed one-minute bar already read: bars up to it are never read again. */
   through: number;
-  /** When price touched `until`, and where. */
+  /** When price first touched `until` since the last new high (low), and where. */
   retraced?: Pt | null;
 }
 export interface FibAlertParams {
@@ -138,14 +138,14 @@ export interface Bar {
   h: number;
   l: number;
 }
-export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number; price: number } | { kind: "turned"; a: Pt; b: Pt } | { kind: "alert"; id: number; at: number; price: number };
+export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number; price: number; b: Pt } | { kind: "broken"; at: number } | { kind: "alert"; id: number; at: number; price: number };
 
 /**
- * One pass of a Fib over the bars since the last: its moving end follows, its alerts fire, and at the retrace a
- * following Fib turns: the high it followed becomes its start and its other end follows the lows from there (the
- * lowest low since that top, not the latest), until price comes back up to the level and it turns again. `bars` are one-minute bars in time order; the last may still be forming, and a bar at `now`
- * (the mid) may close the list. Bars at or before `through` were read in an earlier pass and are skipped: a
- * bar read again after the Fib had moved would be measured against levels it never saw.
+ * One pass of a Fib over the bars since the last: its moving end follows and its alerts fire. Its start stays where
+ * he drew it. A retrace changes neither end: the next new high moves the far end on. Price past the start breaks
+ * the leg, and the Fib is held as it stood. `bars` are one-minute bars in time order; the last may still be forming,
+ * and a bar at `now` (the mid) may close the list. Bars at or before `through` were read in an earlier pass and are
+ * skipped: a bar read again after the Fib had moved would be measured against levels it never saw.
  *
  * Within one bar the high is taken first, then the low (on an upward Fib): a bar that made a new high and came
  * back to the level counts as both. Taken the other way round it would still count as touched (the level only
@@ -159,21 +159,20 @@ export function stepFib(
   now: number,
   barMs = 60_000,
 ): { state: FibState; events: FibEvent[] } {
-  let a = s.a;
+  const a = s.a;
   let b = s.b;
   let following = s.following && p.follow;
   let through = s.through;
   let retraced = s.retraced ?? null;
   const events: FibEvent[] = [];
   const waiting = alerts.slice();
-  let up = fibUp(s);
+  const up = fibUp(s);
   for (const bar of bars) {
     if (!(bar.h >= bar.l) || bar.t <= s.through) continue;
-    if (following) {
-      if (up ? bar.h > b.p : bar.l < b.p) {
-        b = { t: bar.t, p: up ? bar.h : bar.l };
-        events.push({ kind: "moved", b });
-      }
+    if (following && (up ? bar.h > b.p : bar.l < b.p)) {
+      b = { t: bar.t, p: up ? bar.h : bar.l };
+      retraced = null;
+      events.push({ kind: "moved", b });
     }
     const f = { a, b };
     for (let i = waiting.length - 1; i >= 0; i--) {
@@ -185,19 +184,14 @@ export function stepFib(
         waiting.splice(i, 1);
       }
     }
-    if (following) {
-      const level = fibAt(f, p.until);
-      if (touches(up, bar, level)) {
-        retraced = { t: bar.t, p: level };
-        events.push({ kind: "retraced", at: bar.t, price: level });
-        // Turned: the extreme it followed is the new start; the other end follows the other way from this bar.
-        a = b;
-        b = { t: bar.t, p: up ? bar.l : bar.h };
-        up = !up;
-        events.push({ kind: "turned", a, b });
-        // The old leg's alerts end with it: their levels are gone.
-        waiting.length = 0;
-      }
+    const level = fibAt(f, p.until);
+    if (p.follow && !retraced && touches(up, bar, level)) {
+      retraced = { t: bar.t, p: level };
+      events.push({ kind: "retraced", at: bar.t, price: level, b });
+    }
+    if (following && (up ? bar.l < a.p : bar.h > a.p)) {
+      following = false;
+      events.push({ kind: "broken", at: bar.t });
     }
     if (bar.t + barMs <= now) through = Math.max(through, bar.t);
   }
@@ -397,7 +391,7 @@ export function ruleLine(r: Pick<RuleRow, "kind" | "coin" | "params" | "state" |
   if (r.kind === "fib") {
     const s = r.state as FibState;
     const up = fibUp(s);
-    const what = s.following && (r.params as FibParams).follow ? "following" : s.retraced ? `retraced ${coeffName((r.params as FibParams).until)}` : "held";
+    const what = s.following && (r.params as FibParams).follow ? "following" : (r.params as FibParams).follow ? "broken" : "held";
     return `${m} fib ${up ? "↑" : "↓"} ${px(s.a.p)}–${px(s.b.p)} · ${what}`;
   }
   if (r.kind === "fib_alert") {

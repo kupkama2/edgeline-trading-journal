@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { useRules, usePatchFib, useStopRule, type RuleView } from "@/lib/terminal-rules";
-import { coeffName } from "@shared/terminal-rules";
+import { fibUp } from "@shared/terminal-rules";
 import { fmtAmount } from "@shared/metrics";
 import { useToast } from "@/hooks/use-toast";
 
@@ -82,7 +82,7 @@ function RulePage({ r, onClose }: { r: RuleView; onClose: () => void }) {
             onChange={(e) => patch.mutate({ id: r.id, follow: e.target.checked })}
             data-testid="rule-fib-follow"
           />
-          follow until {coeffName(r.params?.until ?? 0.382)}
+          follow the {fibUp(r.state) ? "high" : "low"}
         </label>
       )}
       {r.kind === "fib_alert" && r.params?.text && row("note", r.params.text)}
