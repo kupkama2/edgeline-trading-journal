@@ -10,7 +10,7 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { FloatingBar } from "@/components/floating-bar";
 import { LineStyles } from "@/components/line-styles";
 import { Logo } from "@/components/logo";
-import { Watchlist, useWatchlistKeys } from "@/components/terminal/watchlist";
+import { FoldedWatchlist, Watchlist, useWatchlistKeys } from "@/components/terminal/watchlist";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { exportChart, importChart } from "@/lib/chart-backup";
@@ -312,6 +312,7 @@ export function PublicChart({ binanceSymbols }: { binanceSymbols: () => Promise<
         )}
       </div>
       {listOpen && <Watchlist charted={charted} resolve={listMarket} ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed} onFold={() => foldList(false)} className={narrow ? "!absolute inset-y-0 right-0 z-30 border-l border-border shadow-xl" : "border-l border-border"} />}
+      {!listOpen && !narrow && <FoldedWatchlist charted={charted} resolve={listMarket} ready={!hl.isPending && !pairs.isPending} onBinance={onBinance} markets={all} onOpen={openListed} onUnfold={() => foldList(true)} />}
       </div>
     </div>
   );
