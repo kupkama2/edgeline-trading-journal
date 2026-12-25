@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import { createServer, type Server } from "node:http";
 import { CHART_KEY } from "../server/chart-state";
-import { syncedKey } from "../client/src/lib/chart-sync";
+import { liveKey, syncedKey } from "../client/src/lib/chart-sync";
 import { orderGroups } from "../client/src/components/coach-picker";
 
 /** Everything on the charts, the same on every device: which keys, and that each account's are its own. */
@@ -18,6 +18,13 @@ describe("which settings travel", () => {
     expect(syncedKey("draft.trade.4")).toBe(false);
     expect(CHART_KEY.test("terminal.indicators.v1")).toBe(true);
     expect(CHART_KEY.test("riskBudget")).toBe(false);
+  });
+});
+
+describe("which changes redraw the terminal", () => {
+  it("not a chart opened or a drawing made on another device, but the setup it reads when it opens", () => {
+    for (const k of ["terminal.recent.v1", "terminal.chart-habits.v1", "terminal.favourites.v1", "drawings.v1.BTC"]) expect(syncedKey(k) && liveKey(k)).toBe(true);
+    for (const k of ["terminal.indicators.v1", "terminal.pins.v1", "terminal.timeframes.v1", "terminal.layout.v1", "terminal.coaches-off.v1"]) expect(liveKey(k)).toBe(false);
   });
 });
 
