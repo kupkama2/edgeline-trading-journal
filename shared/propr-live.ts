@@ -8,6 +8,8 @@ import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan } from "./pilot";
 import { PROPR_LIMITS, expired, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
 
+/** What ends or passes a one-step challenge, of the account's size. */
+export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
 export const LIVE_LIMITS = {
   /** Of the account's size. Everything at risk going wrong at once may not lose more than this in a day: Propr's end is 3%. */
   dayWorst: 0.025,
@@ -128,6 +130,33 @@ export interface ProprLive {
   /** Dollars, as last read. */
   day?: number;
   total?: number;
+  /** What is on the account, whoever opened it. */
+  positions?: LivePosition[];
+}
+export interface LivePosition {
+  id: string;
+  coin: string;
+  side: string;
+  mark: number;
+  /** Dollars, before the fee out. */
+  pnl: number;
+}
+export const livePositions = (list: PxPosition[]): LivePosition[] => list.map((p) => ({ id: p.positionId, coin: p.base, side: p.positionSide, mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100 }));
+/** What is still lost if the stop in force is hit; nothing once it is past the entry. */
+export const stopRisk = (t: LiveTrade): number => Math.max(0, (t.ticket.side === "long" ? 1 : -1) * (t.ticket.entry - t.stop)) * (t.qty || t.ticket.size);
+/** The finished trades' running result, a point a day (UTC). */
+export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: number; cumulativePnL: number }[] {
+  const out: { day: string; cumulativeR: number; cumulativePnL: number }[] = [];
+  let r = 0;
+  let pnl = 0;
+  for (const t of trades.filter((x) => x.state === "done" && x.filledAt && x.closedAt).sort((a, b) => a.closedAt! - b.closedAt!)) {
+    r += t.ticket.risk > 0 ? (t.pnl ?? 0) / t.ticket.risk : 0;
+    pnl += t.pnl ?? 0;
+    const day = new Date(t.closedAt!).toISOString().slice(0, 10);
+    if (out.at(-1)?.day === day) out.pop();
+    out.push({ day, cumulativeR: Math.round(r * 100) / 100, cumulativePnL: Math.round(pnl * 100) / 100 });
+  }
+  return out;
 }
 export const emptyLive = (size: number): ProprLive => ({ on: false, account: null, size, from: 0, trades: [], decisions: [] });
 

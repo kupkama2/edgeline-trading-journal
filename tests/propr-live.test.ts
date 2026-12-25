@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { dayHolds, liveSteps, results, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { dayHolds, liveCurve, liveSteps, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -63,8 +63,9 @@ class FakePropr {
   attach = true;
   size: string | undefined = "5000";
   phasesInList = true;
+  phaseOf: (() => object) | null = null;
   get phase() {
-    return { currentPhaseId: "ph", phases: [{ phaseId: "ph", status: "active", startingBalance: this.size }] };
+    return this.phaseOf?.() ?? { currentPhaseId: "ph", phases: [{ phaseId: "ph", status: "active", startingBalance: this.size }] };
   }
   mark = 101;
   leverage: Record<string, number> = {};
@@ -138,6 +139,21 @@ const venue = (body: any) => {
   if (body.type === "perpDexs") return [null, { name: "xyz" }];
   return { universe: Object.keys(coins).map((name) => ({ name, szDecimals: 3, maxLeverage: 10 })) };
 };
+
+describe("propr live: the page's figures", () => {
+  const t = (x: Partial<LiveTrade>) => ({ state: "done", filledAt: 1, qty: 2, stop: 95, ticket: { coin: "ABC", side: "long", entry: 100, stop: 95, target: null, size: 2, risk: 10 }, ...x }) as LiveTrade;
+  it("adds the closed trades up a point a day, and leaves the others out", () => {
+    const day = (n: number) => Date.UTC(2026, 0, n);
+    expect(liveCurve([t({ closedAt: day(2), pnl: -5 }), t({ closedAt: day(1), pnl: 20 }), t({ closedAt: day(2) + 1, pnl: 10 }), t({ filledAt: undefined, closedAt: day(3) }), t({ state: "open" })])).toEqual([
+      { day: "2026-01-01", cumulativeR: 2, cumulativePnL: 20 },
+      { day: "2026-01-02", cumulativeR: 2.5, cumulativePnL: 25 },
+    ]);
+  });
+  it("counts no risk once the stop is past the entry", () => {
+    expect(stopRisk(t({ state: "open" }))).toBe(10);
+    expect(stopRisk(t({ state: "open", stop: 101 }))).toBe(0);
+  });
+});
 
 describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for Propr", () => {
   let fake: FakePropr;
@@ -402,6 +418,22 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect((await doc()).trades[0]).toMatchObject({ id: "far", state: "resting" });
     expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
+  });
+  it("shows what is on the account while switched off, its own trades or not", async () => {
+    await begin();
+    await press("stop");
+    fake.positions = [{ positionId: "hand", base: "BTC", positionSide: "long", quantity: "0.01", entryPrice: "100", markPrice: "90", unrealizedPnl: "-12.5", marginUsed: "1" } as never];
+    await m.proprLiveTick(now() + 120_000);
+    expect(await doc()).toMatchObject({ total: -12.5, positions: [{ id: "hand", coin: "BTC", side: "long", mark: 90, pnl: -12.5 }] });
+    expect(fake.on).toEqual([]);
+  });
+  it("reads the size of an attempt that has not traded yet: no phase active, the current one named by its other id", async () => {
+    fake.phaseOf = () => ({ currentPhaseId: "ap1", phases: [{ attemptPhaseId: "ap2", phaseId: "ph2", order: 2, status: "not_started", startingBalance: "0" }, { attemptPhaseId: "ap1", phaseId: "ph1", order: 1, status: "not_started", startingBalance: "25000" }] });
+    expect((await press("test")).status).toBe(200);
+    expect((await doc()).size).toBe(25000);
+    fake.phaseOf = () => ({ currentPhaseId: null, phases: [{ attemptPhaseId: "ap1", phaseId: "ph1", order: 1, status: "not_started", startingBalance: "10000" }] });
+    expect((await press("test")).status).toBe(200);
+    expect((await doc()).size).toBe(10000);
   });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();
