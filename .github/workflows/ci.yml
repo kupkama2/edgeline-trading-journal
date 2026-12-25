@@ -49,26 +49,17 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # Four machines, a quarter of the test files each. One going red does not hide what the others found.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
 
     # A real Postgres, because the account-isolation tests are the only proof
     # that one person's journal cannot read another's, and a suite that skips
     # them when no database is present would go quietly green the day someone
     # adds an unscoped query.
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: edgeline_test
-        ports:
-          - 5432:5432
-        # Asked every two seconds: the job waits for the first yes, and at ten it waited eight for nothing.
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 20
-
+    # It is the one GitHub's machine already has: starting it takes a second or two, downloading an image ten.
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/edgeline_test
 
@@ -90,7 +81,19 @@ jobs:
         if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --include=dev
 
+      # Nothing here outlives the job, so it need not wait for the disk.
+      - name: Postgres
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -v ON_ERROR_STOP=1 \
+            -c "alter user postgres password 'postgres'" \
+            -c "alter system set fsync = off" \
+            -c "alter system set synchronous_commit = off" \
+            -c "alter system set full_page_writes = off" \
+            -c "select pg_reload_conf()" \
+            -c "create database edgeline_test"
+
       # The shared modules are the app's arithmetic — R, point values, parsing,
       # drawdown. These tests encode every regression found so far.
       - name: Test
-        run: npm test
+        run: npm test -- --shard=${{ matrix.shard }}/4

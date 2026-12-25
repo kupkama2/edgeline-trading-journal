@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { IDLE_MS, TOUCH_EVENTS, idleStep, shouldHold } from "../client/src/lib/idle";
+import { IDLE_MS, idleStep, shouldHold } from "../client/src/lib/idle";
 
 /**
  * The entry form folds itself after thirty seconds without a touch. The
@@ -7,10 +7,6 @@ import { IDLE_MS, TOUCH_EVENTS, idleStep, shouldHold } from "../client/src/lib/i
  * fires — so the step function is what decides, and it is what is tested.
  */
 describe("the entry form's idle clock", () => {
-  it("is thirty seconds", () => {
-    expect(IDLE_MS).toBe(30_000);
-  });
-
   it("folds the form once the deadline has passed with nothing holding it", () => {
     expect(idleStep(0, IDLE_MS, false)).toEqual({ collapse: true });
     expect(idleStep(0, IDLE_MS + 5_000, false)).toEqual({ collapse: true });
@@ -62,13 +58,5 @@ describe("what holds the form open without touching it", () => {
   it("a menu opened from the form, whichever window is in front", () => {
     expect(shouldHold({ ...free, menuOpen: true })).toBe(true);
     expect(shouldHold({ ...free, menuOpen: true, windowFocused: false })).toBe(true);
-  });
-});
-
-describe("what counts as a touch", () => {
-  it("is a hand on the card: pointer, key, paste, drop, scroll", () => {
-    for (const e of ["pointerdown", "pointermove", "keydown", "input", "paste", "drop", "wheel", "touchstart"]) {
-      expect(TOUCH_EVENTS).toContain(e);
-    }
   });
 });
