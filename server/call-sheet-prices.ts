@@ -141,8 +141,8 @@ export function refreshCallSheetPrices(now = Date.now(), turn = new Turn()): Pro
     running.turn.join(turn);
     return running.run;
   }
-  // However busy the charts are, a run is over before the next is due: what is left halfway there waits behind them no longer.
-  const hurry = setTimeout(() => turn.join(new Turn()), EVERY_MS() / 2);
+  // However busy the charts are, a run is over before the next is due: what is left halfway there waits behind them no longer, but never ahead of them.
+  const hurry = setTimeout(() => turn.join(new Turn("chart")), EVERY_MS() / 2);
   const run = (async () => {
     const kept = (await callSheetStore.ids("candles")).map((d) => d.id);
     const today = new Date(now).toISOString().slice(0, 10);
