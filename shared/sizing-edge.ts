@@ -367,10 +367,13 @@ function confoundsFor(rows: Sized[], buckets: SizeBucket[]): Confounds {
     Math.min(earlyRisk, lateRisk) > 0 &&
     Math.abs(lateRisk - earlyRisk) / Math.min(earlyRisk, lateRisk) >= 0.25;
 
+  // Each trade's symbol by its id, looked up once: finding the trade in the list for every id was the list squared.
+  const symbolOf = new Map<number, string>();
+  for (const x of rows) if (!symbolOf.has(x.id)) symbolOf.set(x.id, x.symbol);
   const dominant = buckets.map((b) => {
     const syms = new Map<string, number>();
     for (const id of b.tradeIds) {
-      const sym = rows.find((x) => x.id === id)?.symbol;
+      const sym = symbolOf.get(id);
       if (sym) syms.set(sym, (syms.get(sym) ?? 0) + 1);
     }
     let top = { symbol: "", n: 0 };
