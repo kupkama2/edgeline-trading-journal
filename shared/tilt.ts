@@ -24,11 +24,11 @@
 import type { TradeWithTags, TradingStyle } from "./schema";
 import { computeMetrics } from "./metrics";
 import { normalizeSymbol } from "./symbols";
+import { inSessionWindow, windowLabel } from "./session";
+import { DEFAULT_GUARDRAILS, type GuardRails } from "./guardrails";
 
 /** What a pair ends in: "BTCUSDT" typed is the saved "BTC". */
 const QUOTES = new Set(["USDT", "USDC", "FDUSD", "BUSD", "USD", "PERP"]);
-import { inSessionWindow, windowLabel } from "./session";
-import { DEFAULT_GUARDRAILS, type GuardRails } from "./guardrails";
 
 /** The bar has five segments. */
 export const TILT_SEGMENTS = 5;
