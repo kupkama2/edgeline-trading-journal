@@ -530,16 +530,25 @@ Neon's console shows the running total under the project's usage. A
 service that is awake all day (the cron pinger) runs the hourly screener
 on time but also keeps every timer reading.
 
-## Propr, test mode
+## Propr
 
-Every new coach call is judged as if a Propr challenge account were trading
-it, and the orders it would be are written down (`meta/propr` in the Call
-Sheet, listed under the pilot). **No order is sent**: there is no code that
-can. Crypto calls only.
+Every new coach call in crypto is judged as if a Propr challenge account were
+trading it, and what it would do is listed under the pilot. With a key on the
+server, three buttons there do it for real:
+
+- **Test** buys the smallest BTC order on the account, checks that its stop
+  and target are attached, moves the stop, and closes it. Costs about $0.15.
+- **Start** (once the test passed on that account) sends new calls as orders.
+- **Stop** cancels what is waiting. Open positions keep their stops and are
+  followed to their end.
+
+It switches itself off, closing everything, at 2.6% lost in a day or 5.5% in
+all (Propr's own ends are 3% and 6%). What it does is told on Telegram.
 
 | Variable | Default | |
 |---|---|---|
-| `PROPR_TEST` | on | `off` stops it. |
+| `PROPR_API_KEY` | none | From Settings in the Propr app. Set it in Render only. |
 | `PROPR_SIZE` | 5000 | The account's size in dollars. |
-| `PROPR_API_KEY` | none | Optional. The pilot then also says whether Propr answers to it. |
+| `PROPR_LIVE` | on | `off` stops everything that sends, open positions included: their stops stay at Propr, nobody follows them. |
+| `PROPR_TEST` | on | `off` stops the paper decisions. |
 | `PROPR_BASE` | `https://api.propr.xyz/v1` | `https://api.beta.propr.xyz/v1` for Propr's test system. |

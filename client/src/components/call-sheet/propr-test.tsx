@@ -1,8 +1,14 @@
-/** What the pilot would have sent to a Propr account: one line a call, the size at risk or what kept it out. Test mode: nothing is sent. */
-import { useQuery } from "@tanstack/react-query";
+/**
+ * The pilot on a Propr account. Without a key on the server: what it would have sent, one line a call. With one:
+ * Test, Start and Stop, the running trades, and what kept the other calls out.
+ */
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtMoney } from "@shared/metrics";
 import type { ProprDecision } from "@shared/propr";
-import { SideWord, fmtCallTime } from "./record-bits";
+import type { LiveTest, LiveTrade } from "@shared/propr-live";
+import { apiRequest } from "@/lib/queryClient";
+import { SideWord, fmtCallTime, tone } from "./record-bits";
 
 interface ProprData {
   on: boolean;
@@ -10,24 +16,93 @@ interface ProprData {
   size: number;
   decisions: ProprDecision[];
 }
+type LiveData = { enabled: false } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; day: number | null; total: number | null; trades: LiveTrade[]; decisions: ProprDecision[] };
 const SHOWN = 20;
+const LIVE = ["/api/call-sheet/propr/live"];
+
+const Row = ({ id, instrument, side, at, cls = "", children }: { id: string; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
+  <div className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-row-${id}`}>
+    <span className="w-16 shrink-0 truncate font-medium">{instrument}</span>
+    <span className="w-12 shrink-0"><SideWord side={side} /></span>
+    <span className="shrink-0 text-[11px] text-muted-foreground">{fmtCallTime(at)}</span>
+    <span className={`ml-auto truncate text-right ${cls}`}>{children}</span>
+  </div>
+);
+const Skipped = ({ list }: { list: ProprDecision[] }) => (
+  <>
+    {list.slice(0, SHOWN).map((x) => (
+      <Row key={x.id} id={x.id} instrument={x.instrument} side={x.side} at={x.at} cls={x.ticket ? "" : "text-muted-foreground"}>{x.ticket ? fmtMoney(x.ticket.risk) : x.why}</Row>
+    ))}
+  </>
+);
+const title = "text-[11px] font-semibold uppercase tracking-wider text-muted-foreground";
+
+function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const press = async (what: "test" | "start" | "stop") => {
+    setBusy(what);
+    setErr(null);
+    try {
+      await apiRequest("POST", "/api/call-sheet/propr/live", { do: what });
+    } catch (e) {
+      const raw = String((e as Error)?.message ?? e).replace(/^\d+: /, "");
+      setErr(raw.match(/"message":"([^"]+)"/)?.[1] ?? raw);
+    }
+    await qc.invalidateQueries({ queryKey: LIVE });
+    setBusy(null);
+  };
+  const running = d.trades.some((t) => t.state !== "done");
+  const button = (what: "test" | "start" | "stop", name: string, main: boolean) => (
+    <button type="button" disabled={!!busy} onClick={() => press(what)} className={`rounded border px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${main ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-secondary"}`} data-testid={`propr-${what}`}>
+      {busy === what ? `${name}…` : name}
+    </button>
+  );
+  const ready = d.test?.state === "passed";
+  const failed = d.test?.state === "failed" ? d.test.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what}: ${s.note}` : s.what)).join(", ") : null;
+  return (
+    <section className="space-y-1" data-testid="propr-live">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{fmtMoney(d.size)} · {d.on ? "on" : "off"}</span></h3>
+        {d.on && d.day != null && <span className="text-xs tabular-nums">Today <b className={tone(d.day)}>{fmtMoney(d.day)}</b></span>}
+        {d.total != null && <span className="text-xs tabular-nums">All <b className={tone(d.total)}>{fmtMoney(d.total)}</b></span>}
+        <span className="ml-auto flex gap-2">
+          {d.on ? button("stop", "Stop", false) : (
+            <>
+              {!running && button("test", "Test", !ready)}
+              {ready && button("start", "Start", true)}
+            </>
+          )}
+        </span>
+      </div>
+      {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? failed}</p>}
+      {d.trades.slice(0, SHOWN).map((t) => (
+        <Row key={t.id} id={t.id} instrument={t.instrument} side={t.ticket.side} at={t.at / 1000} cls={t.state !== "done" || !t.filledAt ? "text-muted-foreground" : tone(t.pnl)}>
+          {t.state === "resting" ? "waiting" : t.state === "open" ? "open" : t.filledAt ? fmtMoney(t.pnl ?? 0) : t.how}
+        </Row>
+      ))}
+      {d.decisions.length > 0 && (
+        <details>
+          <summary className={`${title} cursor-pointer`}>Skipped <span className="font-normal">{d.decisions.length}</span></summary>
+          <Skipped list={d.decisions} />
+        </details>
+      )}
+    </section>
+  );
+}
 
 export default function ProprTest() {
-  const { data: d } = useQuery<ProprData>({ queryKey: ["/api/call-sheet/propr"], refetchInterval: 60_000 });
+  const live = useQuery<LiveData>({ queryKey: LIVE, refetchInterval: 30_000 }).data;
+  const { data: d } = useQuery<ProprData>({ queryKey: ["/api/call-sheet/propr"], refetchInterval: 60_000, enabled: live?.enabled === false });
+  if (live?.enabled) return <Live d={live} />;
   if (!d?.on) return null;
   return (
     <section className="space-y-1" data-testid="propr-test">
-      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-        Propr <span className="font-normal normal-case tracking-normal">{fmtMoney(d.size)} · test, nothing sent{d.link ? ` · ${d.link.text}` : ""}</span>
+      <h3 className={title}>
+        Propr <span className="font-normal normal-case tracking-normal">{fmtMoney(d.size)} · test, nothing sent</span>
       </h3>
-      {d.decisions.slice(0, SHOWN).map((x) => (
-        <div key={x.id} className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-row-${x.id}`}>
-          <span className="w-16 shrink-0 font-medium">{x.instrument}</span>
-          <SideWord side={x.side} />
-          <span className="text-[11px] text-muted-foreground">{fmtCallTime(x.at)}</span>
-          <span className={`ml-auto ${x.ticket ? "" : "text-muted-foreground"}`}>{x.ticket ? fmtMoney(x.ticket.risk) : x.why}</span>
-        </div>
-      ))}
+      <Skipped list={d.decisions} />
     </section>
   );
 }
