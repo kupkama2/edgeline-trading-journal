@@ -202,4 +202,69 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       await new Promise((r) => server.close(r));
     }
   }, 60_000);
+
+  it("sends the sheet again only when something on it changed", async () => {
+    const { initSchema, callSheetGen, callSheetStore } = await import("../server/storage");
+    const { refreshCallSheetPrices } = await import("../server/call-sheet-prices");
+    const { applyCallWrites, registerCallSheetRoutes } = await import("../server/call-sheet-api");
+    await initSchema();
+    await callSheetStore.clear();
+    const app = (await import("express")).default();
+    app.use((req: any, _res, next) => {
+      req.account = { isOwner: true };
+      next();
+    });
+    registerCallSheetRoutes(app);
+    const server = app.listen(0);
+    const read = (path = "", tag = "") => fetch(`http://127.0.0.1:${(server.address() as any).port}/api/call-sheet${path}`, { headers: { "If-None-Match": tag } });
+    try {
+      // Nothing here has a price to read, so the price run asks no venue.
+      await applyCallWrites([{ op: "set", collection: "videos", id: "v1", data: { title: "One" } }]);
+      const tag = (await read()).headers.get("etag")!;
+      const status = async () => (await read("", tag)).status;
+      expect(await status()).toBe(304);
+      const at = "2026-03-10T12:00:00.000Z";
+      await refreshCallSheetPrices(Date.parse(at));
+      expect((await (await read("/candles")).json()).prices).toMatchObject({ at });
+      expect(await status()).toBe(304);
+      // A document the page is not given.
+      await applyCallWrites([{ op: "set", collection: "meta", id: "pinegen", data: { big: "working document" } }], undefined, true);
+      expect(await status()).toBe(304);
+      // Another server's numbering, as after a restart.
+      callSheetGen.docs += 1_000_000;
+      expect(await status()).toBe(304);
+      // What stands beside the documents counts too.
+      process.env.CALL_SHEET_TOKEN = "a-long-personal-token-for-the-test";
+      expect(await status()).toBe(200);
+      delete process.env.CALL_SHEET_TOKEN;
+      await applyCallWrites([{ op: "set", collection: "videos", id: "v1", data: { title: "Two" } }]);
+      const now = await read("", tag);
+      expect(now.status).toBe(200);
+      expect((await now.json()).videos).toEqual([{ id: "v1", title: "Two" }]);
+      // Every kind of document the page is given, come, changed by one letter and gone: never answered as the same.
+      let last = now.headers.get("etag")!;
+      const moved = async (what: string, write: any) => {
+        await applyCallWrites([write]);
+        const r = await read("", last);
+        expect(r.status, what).toBe(200);
+        last = r.headers.get("etag")!;
+        expect((await read("", last)).status, `after ${what}`).toBe(304);
+        return r.json();
+      };
+      const empty = (await (await read()).json()) as Record<string, any>;
+      for (const collection of ["calls", "days", "trades", "videos", "meta"]) {
+        const id = "2026-03-10__one";
+        const text = async (data: object) => JSON.stringify((await moved(`${collection} written`, { op: "set", collection, id, data }))[collection]);
+        expect(await text({ note: "a" })).toContain('"note":"a"');
+        expect(await text({ note: "b" })).toContain('"note":"b"');
+        expect((await moved(`${collection} deleted`, { op: "delete", collection, id }))[collection]).toEqual(empty[collection]);
+      }
+      // Of the copy's own document the page is given only when it last ran.
+      expect((await moved("the copy ran", { op: "set", collection: "meta", id: "artifactSync", data: { lastRunAt: at } })).copy.lastRunAt).toBe(at);
+    } finally {
+      delete process.env.CALL_SHEET_TOKEN;
+      await callSheetStore.clear();
+      await new Promise((r) => server.close(r));
+    }
+  }, 60_000);
 });
