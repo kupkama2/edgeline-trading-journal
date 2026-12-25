@@ -530,3 +530,17 @@ What keeps the figure down, and what to watch if it climbs:
 Neon's console shows the running total under the project's usage. A
 service that is awake all day (the cron pinger) runs the hourly screener
 on time but also keeps every timer reading.
+
+## Propr, test mode
+
+Every new coach call is judged as if a Propr challenge account were trading
+it, and the orders it would be are written down (`meta/propr` in the Call
+Sheet, listed under the pilot). **No order is sent**: there is no code that
+can. Crypto calls only.
+
+| Variable | Default | |
+|---|---|---|
+| `PROPR_TEST` | on | `off` stops it. |
+| `PROPR_SIZE` | 5000 | The account's size in dollars. |
+| `PROPR_API_KEY` | none | Optional. The pilot then also says whether Propr answers to it. |
+| `PROPR_BASE` | `https://api.propr.xyz/v1` | `https://api.beta.propr.xyz/v1` for Propr's test system. |

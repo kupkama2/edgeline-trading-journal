@@ -7,6 +7,7 @@ import { PILOT_RISK, PILOT_RISK_INFERRED, pilotWhy, wasFilled, type PilotDoc, ty
 import { coachColor } from "@/lib/call-sheet";
 import { SideWord, fmtCallTime, rText, tone } from "./record-bits";
 import type { SectionProps } from "./traders";
+import ProprTest from "./propr-test";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
 
@@ -117,6 +118,7 @@ export default function PilotSection({ sheet, go }: SectionProps) {
       {group("Open", open)}
       {group("Waiting", waiting)}
       {group("Done", done)}
+      <ProprTest />
       {!doc.positions.length && <p className="text-sm text-muted-foreground">Nothing taken yet: it takes each trade a coach posts from here on.</p>}
     </div>
   );

@@ -1078,6 +1078,8 @@ export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_M
     await import("./call-sheet-prices").then((m) => m.callSheetPricesTick()).catch((err) => console.error(`[call-sheet] ${String(err?.message ?? err)}`));
     // The paper pilot: every coach trade followed on a paper account. Not waited for.
     void import("./pilot").then((m) => m.pilotTick()).catch((err) => console.error(`[pilot] ${String(err?.message ?? err)}`));
+    // The same calls as Propr orders, in test mode: written down, never sent.
+    void import("./propr").then((m) => m.proprTick()).catch((err) => console.error(`[propr] ${String(err?.message ?? err)}`));
     // The coaches' posts: the Discord bot and YouTube feeds polled, and anything waiting read into calls.
     // Not waited for: a batch of model reads must not hold up the screener's run. It keeps its own guard against running twice.
     void import("./call-sheet-intake").then((m) => m.intakeTick()).catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));

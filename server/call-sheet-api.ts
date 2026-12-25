@@ -16,6 +16,7 @@
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
+import { registerProprRoutes } from "./propr";
 import express, { type Express, type Request, type Response } from "express";
 import { bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
@@ -207,7 +208,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "propr"];
 let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
 let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
 let sheetBuildingGen = 0;
@@ -321,6 +322,7 @@ function candlesDelta(since: number, gen: number): Promise<string | null> {
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
   registerPilotRoutes(app);
+  registerProprRoutes(app);
 
   /** Everything the page draws, but the candles (their own request: they are most of the weight) and the indicator's working document. */
   app.get("/api/call-sheet", async (req: Request, res: Response) => {
