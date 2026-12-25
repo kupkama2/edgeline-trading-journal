@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, isUntracked, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { closeDefault, closePatch, livePnl, tradeLead, winNeeds } from "@shared/call-sheet-trades";
+import { closeDefault, closePatch, livePnl, winNeeds } from "@shared/call-sheet-trades";
 import { TRADE_STATUS_WORD } from "@shared/call-sheet-stats";
 import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
 
@@ -142,50 +142,5 @@ export function HideControl({ ctx, t }: { ctx: CallCtx; t: CoachTrade }) {
       </button>
       {error && <span className="text-[11px] text-loss">Couldn't save that.</span>}
     </>
-  );
-}
-
-/** One trade as a line: result, what and when, the coach's note, and the way to its page. */
-export function TradeLine({ ctx, t, isNew, onOpen, showCoach, compact }: { ctx: CallCtx; t: CoachTrade; isNew?: boolean; onOpen: (id: string) => void; showCoach?: boolean; /** One line: no note, no controls; the trade opens on a click. */ compact?: boolean }) {
-  const note = typeof t.note === "string" ? t.note : "";
-  if (compact)
-    return (
-      <button type="button" onClick={() => onOpen(t.id)} className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded px-1 py-1 text-left hover:bg-secondary/60" data-testid={`row-coach-trade-${t.id}`} title="Open the trade and its chart">
-        {isNew && <NewTag />}
-        <ResBadge status={t.status} />
-        <span className="text-sm font-semibold">{t.instrument || "Trade"}</span>
-        <SideWord side={t.side} />
-        {typeof t.r === "number" && t.status !== "open" && <b className={`text-sm tabular-nums ${tone(t.r)}`}>{rText(t.r)}</b>}
-        <span className="text-[11px] text-muted-foreground">{fmtCallDate(t.date)}</span>
-        <span className="ml-auto text-[11px] text-muted-foreground">Trade and chart →</span>
-      </button>
-    );
-  return (
-    <div className="flex flex-col gap-1 border-t border-border py-2 first:border-t-0" data-testid={`row-coach-trade-${t.id}`}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        {isNew && <NewTag />}
-        <ResBadge status={t.status} />
-        {showCoach && <CoachTag ctx={ctx} id={t.source} className="text-xs" />}
-        <span className="text-sm font-semibold">{t.instrument || "Trade"}</span>
-        <SideWord side={t.side} />
-        {typeof t.r === "number" && t.status !== "open" && <b className={`text-sm tabular-nums ${tone(t.r)}`}>{rText(t.r)}</b>}
-        <span className="text-[11px] text-muted-foreground">{fmtCallDate(t.date)}</span>
-      </div>
-      <p className="text-[13px] font-medium leading-snug" data-testid={`text-trade-lead-${t.id}`}>{tradeLead(t).text}</p>
-      {note && (
-        <details className="text-xs leading-relaxed text-muted-foreground">
-          <summary className="cursor-pointer">{note.length > 120 ? `${note.slice(0, 120)}…` : note}</summary>
-          {note.length > 120 && <p className="mt-1 whitespace-pre-wrap">{note}</p>}
-        </details>
-      )}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <LiveLine ctx={ctx} t={t} />
-        <CloseControl t={t} />
-        <button type="button" className={mini} onClick={() => onOpen(t.id)} data-testid={`button-trade-open-${t.id}`}>
-          Trade and chart →
-        </button>
-        {(t.status === "open" || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
-      </div>
-    </div>
   );
 }

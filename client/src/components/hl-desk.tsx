@@ -526,7 +526,7 @@ export const HlDesk = forwardRef<
       }
     }
     setSending(false);
-    const okIds = todo.filter((v, i) => results[i]?.ok).map((v) => v.id);
+    const okIds = todo.filter((_v, i) => results[i]?.ok).map((v) => v.id);
     setSent((was) => ({ sig: planSig, ids: Array.from(new Set([...(was.sig === planSig ? was.ids : []), ...okIds])) }));
     const entryAt = todo[0]?.p.entry ?? n(entry) ?? 0;
     const row: SendLog = { at: new Date().toISOString(), coin, long, entry: entryAt, results };
@@ -1143,8 +1143,10 @@ function Manage({
 function TakeProfits({ t, coin, busy, onAct }: { t: TradeWithTags; coin: string; busy: boolean; onAct: (v: Record<string, unknown>, what: string) => void }) {
   const raw = useHlExits(t.account ?? null, coin, true).data;
   const exits = raw ? ofOpened(t, raw) : undefined;
-  const partials = exits?.partials ?? [];
-  const stopParts = exits?.stops ?? [];
+  // A ladder keeps one stop and one target for the whole position: the server takes no partial on it.
+  const ladder = !!t.setId;
+  const partials = ladder ? [] : (exits?.partials ?? []);
+  const stopParts = ladder ? [] : (exits?.stops ?? []);
   const [sure, setSure] = useState<string | null>(null);
   const [slRows, setSlRows] = useState<Record<number, { price: string; pct: string }>>({});
   const [addSl, setAddSl] = useState({ price: "", pct: "50" });
@@ -1209,21 +1211,23 @@ function TakeProfits({ t, coin, busy, onAct }: { t: TradeWithTags; coin: string;
           </div>
         );
       })}
-      <div className="grid grid-cols-[6px_56px_minmax(0,1fr)_64px_auto] items-center gap-2 text-muted-foreground">
-        <span />
-        <span>+ tp</span>
-        <input value={add.price} onChange={(e) => setAdd({ ...add, price: e.target.value })} placeholder="price" inputMode="decimal" className={`${field} text-foreground`} data-testid="hl-tp-add-price" />
-        <label className="relative">
-          <input value={add.pct} onChange={(e) => setAdd({ ...add, pct: e.target.value })} inputMode="decimal" className={`${field} pr-5 text-foreground`} data-testid="hl-tp-add-pct" />
-          <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px]">%</span>
-        </label>
-        {ap != null && apc != null && apc > 0 && apc < 100
-          ? twice("tp-add", `Add ${apc}% at ${ap}`, () => {
-              onAct({ act: "tp", tradeId: t.id, price: ap, pct: apc }, "Take-profit added");
-              setAdd({ price: "", pct: add.pct });
-            })
-          : <span />}
-      </div>
+      {!ladder && (
+        <div className="grid grid-cols-[6px_56px_minmax(0,1fr)_64px_auto] items-center gap-2 text-muted-foreground">
+          <span />
+          <span>+ tp</span>
+          <input value={add.price} onChange={(e) => setAdd({ ...add, price: e.target.value })} placeholder="price" inputMode="decimal" className={`${field} text-foreground`} data-testid="hl-tp-add-price" />
+          <label className="relative">
+            <input value={add.pct} onChange={(e) => setAdd({ ...add, pct: e.target.value })} inputMode="decimal" className={`${field} pr-5 text-foreground`} data-testid="hl-tp-add-pct" />
+            <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px]">%</span>
+          </label>
+          {ap != null && apc != null && apc > 0 && apc < 100
+            ? twice("tp-add", `Add ${apc}% at ${ap}`, () => {
+                onAct({ act: "tp", tradeId: t.id, price: ap, pct: apc }, "Take-profit added");
+                setAdd({ price: "", pct: add.pct });
+              })
+            : <span />}
+        </div>
+      )}
       {/* Partial stops: a share secured at its own price while the rest stays on the main stop and trails. */}
       {stopParts.map((p, i) => {
         const r = slRows[p.oid];
@@ -1248,21 +1252,23 @@ function TakeProfits({ t, coin, busy, onAct }: { t: TradeWithTags; coin: string;
           </div>
         );
       })}
-      <div className="grid grid-cols-[6px_56px_minmax(0,1fr)_64px_auto] items-center gap-2 text-muted-foreground">
-        <span />
-        <span>+ sl</span>
-        <input value={addSl.price} onChange={(e) => setAddSl({ ...addSl, price: e.target.value })} placeholder="price" inputMode="decimal" className={`${field} text-foreground`} data-testid="hl-sl-add-price" />
-        <label className="relative">
-          <input value={addSl.pct} onChange={(e) => setAddSl({ ...addSl, pct: e.target.value })} inputMode="decimal" className={`${field} pr-5 text-foreground`} data-testid="hl-sl-add-pct" />
-          <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px]">%</span>
-        </label>
-        {sp != null && spc != null && spc > 0 && spc < 100
-          ? twice("sl-add", `Stop ${spc}% at ${sp}`, () => {
-              onAct({ act: "sl", tradeId: t.id, price: sp, pct: spc }, "Stop added");
-              setAddSl({ price: "", pct: addSl.pct });
-            })
-          : <span />}
-      </div>
+      {!ladder && (
+        <div className="grid grid-cols-[6px_56px_minmax(0,1fr)_64px_auto] items-center gap-2 text-muted-foreground">
+          <span />
+          <span>+ sl</span>
+          <input value={addSl.price} onChange={(e) => setAddSl({ ...addSl, price: e.target.value })} placeholder="price" inputMode="decimal" className={`${field} text-foreground`} data-testid="hl-sl-add-price" />
+          <label className="relative">
+            <input value={addSl.pct} onChange={(e) => setAddSl({ ...addSl, pct: e.target.value })} inputMode="decimal" className={`${field} pr-5 text-foreground`} data-testid="hl-sl-add-pct" />
+            <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px]">%</span>
+          </label>
+          {sp != null && spc != null && spc > 0 && spc < 100
+            ? twice("sl-add", `Stop ${spc}% at ${sp}`, () => {
+                onAct({ act: "sl", tradeId: t.id, price: sp, pct: spc }, "Stop added");
+                setAddSl({ price: "", pct: addSl.pct });
+              })
+            : <span />}
+        </div>
+      )}
       <div className="grid grid-cols-[6px_56px_minmax(0,1fr)_auto] items-center gap-2 pt-1 text-muted-foreground">
         <span />
         <span>close</span>
@@ -1425,11 +1431,14 @@ function ManageAt({ t, price, last, x, y, busy, onClose, onAct }: { t: TradeWith
           </button>
         ))}
       </div>
+      {/* A ladder keeps one stop and one target: only the whole position's can be set. */}
       {profitSide !== false &&
+        (!t.setId || pct >= 100) &&
         (pct >= 100
           ? btn("tp", `Target at ${px}`, { act: "move", tradeId: t.id, kind: "target", price }, "Target moved")
           : btn("tp", `Take ${pct}% at ${px}`, { act: "tp", tradeId: t.id, price, pct }, "Take-profit added"))}
       {profitSide !== true &&
+        (!t.setId || pct >= 100) &&
         (pct >= 100
           ? btn("sl", `Stop at ${px}`, { act: "move", tradeId: t.id, kind: "stop", price }, "Stop moved")
           : btn("sl", `Stop ${pct}% at ${px}`, { act: "sl", tradeId: t.id, price, pct }, "Stop added"))}

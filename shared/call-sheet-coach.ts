@@ -252,20 +252,6 @@ export interface CoachNews {
   newestAt: string;
   keys: string[];
 }
-/** New feed lines grouped by coach: one row per coach, newest coach first. */
-export function newsByCoach(items: FeedItem[]): CoachNews[] {
-  const by = new Map<string, CoachNews>();
-  items.forEach((i) => {
-    const s = i.source ?? "";
-    const g = by.get(s) ?? { source: s, items: [], instruments: [], newestAt: i.at, keys: [] };
-    g.items.push(i);
-    g.keys.push(feedKey(i));
-    if (i.instrument && !g.instruments.includes(i.instrument)) g.instruments.push(i.instrument);
-    if (feedMs(i.at) > feedMs(g.newestAt)) g.newestAt = i.at;
-    by.set(s, g);
-  });
-  return Array.from(by.values()).sort((a, b) => feedMs(b.newestAt) - feedMs(a.newestAt));
-}
 /** New feed lines as things to read one at a time: one row per coach and market, newest first. */
 export function newsByThing(items: FeedItem[]): CoachNews[] {
   const by = new Map<string, CoachNews>();

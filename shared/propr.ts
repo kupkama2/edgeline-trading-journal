@@ -1,0 +1,231 @@
+/**
+ * The pilot's crypto trades as Propr orders: whether a coach's trade may be taken on a prop account, how large, and
+ * the exact orders Propr's API would be sent.
+ *
+ * Test mode (server/propr.ts) only writes each decision down; server/propr-live.ts sends them, once switched on.
+ *
+ * The limits are tighter than the account's own (a one-step challenge ends at 3% lost in a day or 6% in all), since
+ * a breach is final and counts open losses.
+ */
+import { HL_TRADFI } from "./call-sheet";
+import { initialStop, isInferred, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
+import type { CoachTrade } from "./call-sheet-view";
+import { hlWire, sizeHlPlan } from "./hl-orders";
+import { pilotPlan, type PilotPos } from "./pilot";
+import { OTHER } from "./propr-other";
+
+export const PROPR_LIMITS = {
+  /** Of the account's size, on one trade. Half when something in the call was inferred. */
+  risk: 0.004,
+  /** On everything resting or running at once, to the stops in force. */
+  openRisk: 0.015,
+  /** Lost since midnight UTC, when Propr's day starts: nothing new until the next. */
+  dayLoss: 0.02,
+  /** Of the account's size, held as margin by everything at once. */
+  margin: 0.5,
+  /** A call the coach is already in is his trade as it began for this long; after it, only if he has not touched it since. */
+  staleOpenMs: 15 * 60_000,
+  /** Any call, by its age. */
+  staleWaitMs: 7 * 24 * 3600_000,
+  /** A waiting call's order goes out when price is this near, and comes back when it is `leave` away: a far one would hold risk the next call needs. */
+  near: 0.02,
+  leave: 0.05,
+  /** How far price may have gone from the entry towards the target, in R, when the coach is already in. */
+  drift: 0.25,
+} as const;
+
+/** Propr's fee on each fill, resting or not. In and out it is 0.15% of the position, which a near stop feels. */
+export const PROPR_FEE = 0.00075;
+
+/** What Propr's API answers for leverage where it was not asked: 5 on BTC and ETH, 2 on every other coin. */
+export const proprLeverage = (coin: string): number => (coin === "BTC" || coin === "ETH" ? 5 : 2);
+
+export interface ProprMarket {
+  /** Hyperliquid's name, case as the venue writes it. */
+  coin: string;
+  szDecimals: number;
+  mid: number;
+  /** What the account is set to on this coin, when it was asked. */
+  leverage?: number;
+  /** A market beside crypto: traded small, at the fee its own test paid. */
+  other?: { fee: number };
+}
+export interface ProprTicket {
+  coin: string;
+  side: "long" | "short";
+  entry: number;
+  stop: number;
+  target: number | null;
+  size: number;
+  /** Dollars lost at the stop, fees in and out included. */
+  risk: number;
+}
+/** One call, decided once. `why` says what kept it out. */
+export interface ProprDecision {
+  id: string;
+  at: string;
+  source: string;
+  instrument: string;
+  side: string;
+  ticket: ProprTicket | null;
+  why: string | null;
+}
+export interface ProprDoc {
+  size: number;
+  /** Seconds: calls posted before this are not looked at. */
+  from: number;
+  decisions: ProprDecision[];
+}
+/** Decisions kept of each sort, so refusals never push out a trade still running. */
+const KEEP = 300;
+export const withDecision = (doc: ProprDoc, d: ProprDecision): ProprDoc => {
+  const left = { taken: KEEP, refused: KEEP };
+  return { ...doc, decisions: [d, ...doc.decisions.filter((x) => x.id !== d.id)].filter((x) => left[x.ticket ? "taken" : "refused"]-- > 0) };
+};
+/** Calls older than this are not looked at: any is too late by then, and its decision may no longer be kept. */
+export const PROPR_LOOK_MS = 48 * 3600_000;
+
+export interface ProprBook {
+  /** Dollars at risk now, resting orders included. */
+  openRisk: number;
+  /** Dollars held as margin. */
+  margin: number;
+  /** Dollars made (or lost, negative) by trades closed since midnight UTC. */
+  day: number;
+  /** The side each coin is taken on. */
+  sides: Map<string, "long" | "short">;
+}
+
+/**
+ * Where the test account stands: the trades it took, followed through the pilot's own paper positions of the same
+ * calls. A call the pilot has no position for yet counts in full, for as long as a call is looked at at all.
+ */
+export function proprBook(doc: ProprDoc, positions: PilotPos[], nowMs: number): ProprBook {
+  const byId = new Map(positions.map((p) => [p.id, p]));
+  const midnight = Math.floor(nowMs / 86_400_000) * 86_400;
+  const book: ProprBook = { openRisk: 0, margin: 0, day: 0, sides: new Map() };
+  for (const { id, at, ticket: t } of doc.decisions) {
+    if (!t) continue;
+    const p = byId.get(id);
+    if (!p && nowMs - Date.parse(at) > PROPR_LOOK_MS) continue;
+    if (p?.state === "done") {
+      if ((p.closedAt ?? 0) >= midnight) book.day += (p.r ?? 0) * t.risk;
+      continue;
+    }
+    const per = p ? Math.abs(p.entry - p.stop0) : 0;
+    // A stop moved to the entry or past it leaves nothing at risk.
+    const still = p && per > 0 ? Math.max(0, ((p.side === "long" ? 1 : -1) * (p.entry - p.stop)) / per) * p.left : 1;
+    book.openRisk += t.risk * still;
+    book.margin += ((t.size * t.entry) / proprLeverage(t.coin)) * (p?.left ?? 1);
+    book.sides.set(t.coin, t.side);
+  }
+  return book;
+}
+
+/** When a call was made (seconds): its minute, or the start of its day when that is all it has. */
+export function saidSec(t: CoachTrade): number | null {
+  const day = typeof t.date === "string" ? Date.parse(`${t.date}T00:00:00Z`) : NaN;
+  return postedAtSec(t) ?? (Number.isFinite(day) ? day / 1000 : null);
+}
+/** Past the time the call was good for, where it has one. */
+export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expiresAt === "string" && Date.parse(t.expiresAt) < nowMs;
+/** A waiting call whose entry price is still far away: nothing to send yet. */
+export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
+/** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */
+const touched = (t0: CoachTrade, nowMs: number): boolean => {
+  const t = { ...t0, own: undefined };
+  return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
+};
+
+const no = (why: string) => ({ ticket: null, why });
+
+/** A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. */
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number): { ticket: ProprTicket | null; why: string | null } {
+  const plan = pilotPlan(t);
+  if (!plan) return no("no usable entry and stop");
+  if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
+  if (!(m.mid > 0)) return no("no live price");
+  if (Array.isArray(t.inferred) && t.inferred.includes("setup")) return no("not a call he made");
+  const posted = saidSec(t);
+  if (posted == null) return no("no time on the call");
+  const waiting = t.status === "planned";
+  const age = nowMs - posted * 1000;
+  if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
+  if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
+
+  const long = plan.side === "long";
+  const dir = long ? 1 : -1;
+  const per = Math.abs(plan.entry - plan.stop);
+  if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
+  if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
+  if (!waiting && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price has left the entry");
+  // A limit on the far side of price fills at once, before the breakout the coach is waiting for.
+  if (waiting && dir * (m.mid - plan.entry) < 0) return no("waits for a breakout");
+
+  const fee = m.other?.fee ?? PROPR_FEE;
+  if (m.other) {
+    if (Math.abs(plan.entry - m.mid) > OTHER.far * m.mid) return no("its price is not this market's");
+    if (2 * fee * plan.entry > per) return no("the stop is nearer than the fees");
+    // Each of these markets is held on its own margin, and is closed when that is gone.
+    if (per / plan.entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
+  }
+
+  const other = book.sides.get(m.coin);
+  if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
+  if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
+
+  const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target");
+  const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1);
+  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: plan.entry, stop: plan.stop, target: plan.target, risk: (risk * per) / (per + plan.entry * 2 * fee) });
+  if (z.problems.length) return no(z.problems[0]);
+  const loss = z.loss + z.notional * 2 * fee;
+  if (book.openRisk + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
+  if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100 }, why: null };
+}
+
+/* -------------------------------- the orders ------------------------------- */
+
+export interface ProprOrder {
+  accountId: string;
+  /** The API places one order per intent, so the same one sent again after a dropped line is not a second order. */
+  intentId: string;
+  exchange: "hyperliquid";
+  productType: "perp";
+  type: "limit" | "stop_market" | "take_profit_limit";
+  side: "buy" | "sell";
+  positionSide: "long" | "short";
+  timeInForce: "GTC";
+  asset: string;
+  base: string;
+  quote: "USDC";
+  quantity: string;
+  price?: string;
+  triggerPrice?: string;
+  reduceOnly: boolean;
+}
+
+const B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/**
+ * A ULID that is always the same for the same call and part: worked out again after a restart it names the same
+ * order. `ms` is when the call was decided; `hash` is the rest, 16 bytes or more.
+ */
+export function ulidOf(ms: number, hash: Uint8Array): string {
+  let out = "";
+  for (let i = 0, t = Math.floor(ms); i < 10; i++, t = Math.floor(t / 32)) out = B32[t % 32] + out;
+  for (let i = 0; i < 16; i++) out += B32[hash[i] & 31];
+  return out;
+}
+
+/** The entry with its stop and target in one group, so the position is never on without its stop. `id` names each part. */
+export function proprOrders(accountId: string, k: ProprTicket, id: (part: "group" | "entry" | "stop" | "target") => string): { orderGroupId: string; orders: ProprOrder[] } {
+  const long = k.side === "long";
+  const common = { accountId, exchange: "hyperliquid", productType: "perp", positionSide: k.side, timeInForce: "GTC", asset: k.coin, base: k.coin, quote: "USDC", quantity: hlWire(k.size) } as const;
+  const out = long ? "sell" : "buy";
+  const orders: ProprOrder[] = [
+    { ...common, intentId: id("entry"), type: "limit", side: long ? "buy" : "sell", price: hlWire(k.entry), reduceOnly: false },
+    { ...common, intentId: id("stop"), type: "stop_market", side: out, triggerPrice: hlWire(k.stop), reduceOnly: true },
+  ];
+  if (k.target != null) orders.push({ ...common, intentId: id("target"), type: "take_profit_limit", side: out, price: hlWire(k.target), triggerPrice: hlWire(k.target), reduceOnly: true });
+  return { orderGroupId: id("group"), orders };
+}

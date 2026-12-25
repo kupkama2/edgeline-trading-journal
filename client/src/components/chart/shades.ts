@@ -194,6 +194,8 @@ export interface Seg {
   inside?: boolean;
   /** Half the width: a level from an earlier call, behind the ones being read. */
   thin?: boolean;
+  /** Times the usual width. */
+  wide?: number;
 }
 /** A coach's trade entry: a small arrow at the bar it was opened in, with whose it is. */
 interface Mark {
@@ -250,7 +252,7 @@ export class ZoneShade {
               const width = Math.max(1, Math.round(vr));
               for (const g of this.segs) {
                 if (g.inside) continue;
-                context.lineWidth = g.thin ? width / 2 : width;
+                context.lineWidth = (g.thin ? width / 2 : width) * (g.wide ?? 1);
                 const yc = s.priceToCoordinate(g.price);
                 if (yc == null) continue;
                 const y = Math.round(yc * vr) + 0.5;
@@ -403,8 +405,10 @@ export class DrawingShade {
                   }
                   at = lo + (sec - t[lo]) / Math.max(1, t[lo + 1] - t[lo]);
                 }
-                const x = ts.logicalToCoordinate(at as never);
-                return x == null ? null : x * hr;
+                // The chart answers for whole bars only: the bar's place, then the part of a bar past it.
+                const bar = Math.floor(at);
+                const x = ts.logicalToCoordinate(bar as never);
+                return x == null ? null : (x + (at - bar) * ts.options().barSpacing) * hr;
               };
               const yOf = (price: number): number | null => {
                 const y = s.priceToCoordinate(price);

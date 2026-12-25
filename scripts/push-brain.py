@@ -63,6 +63,10 @@ for top in (os.path.join(root, "kb"), os.path.join(root, "coaches"), os.path.joi
                 p = os.path.join(d, n)
                 files.append((doc_id(os.path.relpath(p, parent)), p))
 
+# Files missing from the brain are deleted from Edgeline, so a folder that is not the brain must not get that far.
+if not os.path.exists(ctx) or not os.path.isdir(os.path.join(root, "kb")):
+    sys.exit(f"{root} is not the trading brain: LLM_CONTEXT.md or the kb folder is missing. Nothing was sent.")
+
 docs = {}
 for i, p in files:
     head, title, summary, text = parse(p)
@@ -94,7 +98,8 @@ def call(method, path, body=None):
 
 try:
     had = {d["id"] for d in call("GET", "/api/call-sheet/pull?collection=brain&ids=1").get("docs", [])}
-except Exception:
+except Exception as e:
+    print(f"Could not read what Edgeline has ({e}): files gone from the brain stay there this time.")
     had = set()
 writes = [{"op": "set", "collection": "brain", "id": i, "data": d} for i, d in docs.items()]
 writes += [{"op": "delete", "collection": "brain", "id": i} for i in had - set(docs)]

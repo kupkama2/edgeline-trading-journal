@@ -4,7 +4,7 @@
  * and a coach's record alike.
  */
 import type { CandleDoc } from "./call-sheet";
-import { fmtCallDist, fmtCallPrice, lastPrice, type CallDoc, type CoachTrade } from "./call-sheet-view";
+import { fmtCallPrice, lastPrice, type CallDoc, type CoachTrade } from "./call-sheet-view";
 
 const isNum = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
 export const tradeDir = (t: Pick<CoachTrade, "side">): 1 | -1 | 0 => (t.side === "long" ? 1 : t.side === "short" ? -1 : 0);
@@ -26,14 +26,6 @@ export function postedMark(t: CoachTrade): { time: number; color: string; text: 
   if (at != null) return { time: at, color: "#b2b5be", text: "posted" };
   const day = typeof t.date === "string" ? Date.parse(`${t.date}T12:00:00Z`) : NaN;
   return Number.isFinite(day) ? { time: Math.floor(day / 1000), color: "#b2b5be", text: "posted?" } : null;
-}
-export function fmtDuration(ms: number): string {
-  if (!(ms > 0)) return "–";
-  const m = Math.round(ms / 6e4);
-  const d = Math.floor(m / 1440);
-  const h = Math.floor((m % 1440) / 60);
-  const mm = m % 60;
-  return d ? `${d}d ${h}h` : h ? `${h}h ${mm}m` : `${mm}m`;
 }
 
 /* ----------------------- the reader's own stop and target ------------------ */
@@ -73,7 +65,6 @@ export interface TradePartial {
 export const ownOf = (t: CoachTrade): OwnLevels => (t.own && typeof t.own === "object" ? (t.own as OwnLevels) : {});
 /** The coach's own numbers, whatever the reader set on top: kept on the trade by `withOwn` as `coachStop`/`coachTarget`. */
 const coachStopOf = (t: CoachTrade): number | null => (isNum(t.coachStop) ? t.coachStop : "coachStop" in t ? null : isNum(t.stop) ? t.stop : null);
-const coachTargetOf = (t: CoachTrade): number | null => (isNum(t.coachTarget) ? t.coachTarget : "coachTarget" in t ? null : isNum(t.target) ? t.target : null);
 
 const DONE = ["win", "loss", "be", "closed"];
 /**
@@ -140,7 +131,7 @@ export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: n
   own.stopInitial = isNum(own.stopInitial) ? own.stopInitial : (coachStop ?? price);
   return { own };
 }
-export { coachStopOf, coachTargetOf };
+export { coachStopOf };
 
 /* --------------------------- the coach's management ----------------------- */
 
@@ -296,30 +287,6 @@ export function tradeExcursion(t: CoachTrade, candles: Record<string, CandleDoc>
     if (tgtHit == null && isNum(t.target) && (dir > 0 ? cd.h[i] >= t.target : cd.l[i] <= t.target)) tgtHit = cd.t[i];
   }
   return n ? { adv, fav, advAt, favAt, stopHit, tgtHit, tf: cd.tf } : null;
-}
-
-export interface SignalState {
-  cls: "" | "warn" | "up" | "dn" | "at";
-  txt: string;
-}
-/** Where price is against a trade's entry, stop and target, in words. Shown beside the trade's chart. */
-export function signalState(t: CoachTrade, candles: Record<string, CandleDoc>): SignalState {
-  const k = t.instrument;
-  const px = lastPrice(candles, k);
-  const dir = tradeDir(t);
-  if (!isNum(t.entry)) return { cls: "", txt: "No entry price posted" };
-  if (px == null) return { cls: "", txt: `No live price for ${k} yet` };
-  if (!dir) return { cls: "", txt: "Side not stated" };
-  const d = (px - t.entry) * dir;
-  const risk = isNum(t.stop) ? Math.abs(t.entry - t.stop) : null;
-  const R = risk ? d / risk : null;
-  const pct = (Math.abs(px - t.entry) / t.entry) * 100;
-  const far = R != null ? `${Math.abs(R).toFixed(2)}R` : `${pct.toFixed(2)}%`;
-  if (t.status === "planned") return { cls: "warn", txt: `Limit order · price ${fmtCallPrice(px, k)} is ${fmtCallDist(Math.abs(px - t.entry), k)} (${pct.toFixed(2)}%) from the entry` };
-  if (isNum(t.stop) && (dir > 0 ? px <= t.stop : px >= t.stop)) return { cls: "dn", txt: `Price ${fmtCallPrice(px, k)} is beyond the stop` };
-  if (isNum(t.target) && (dir > 0 ? px >= t.target : px <= t.target)) return { cls: "up", txt: `Price ${fmtCallPrice(px, k)} is beyond the target` };
-  if (R != null ? Math.abs(R) < 0.15 : pct < 0.1) return { cls: "at", txt: `Price ${fmtCallPrice(px, k)} is at the entry` };
-  return d > 0 ? { cls: "up", txt: `Price ${fmtCallPrice(px, k)} · ${far} past the entry, in the trade's favour` } : { cls: "dn", txt: `Price ${fmtCallPrice(px, k)} · ${far} on the stop side of the entry` };
 }
 
 /* ------------------------------ reviewing open trades ---------------------- */

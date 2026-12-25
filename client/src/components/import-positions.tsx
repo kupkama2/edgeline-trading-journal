@@ -10,6 +10,8 @@ import { useImportPositions, useTrades } from "@/lib/data";
 import { useStyleFilter } from "@/lib/style-filter";
 import { store } from "@/lib/scoped-storage";
 import { oneRTarget } from "@shared/default-target";
+import { parseLooseNumber } from "@shared/loose-number";
+import { pointValueFor } from "@shared/symbols";
 import type { PositionRow } from "@shared/positions-read";
 import { maskIfQuote } from "@shared/redact";
 import { fmtAmount } from "@shared/metrics";
@@ -42,15 +44,15 @@ const fmt = (n: number | null | undefined, dp?: number) =>
       : n.toLocaleString(undefined, { maximumFractionDigits: dp, minimumFractionDigits: dp });
 
 const level = (s: string): number | null => {
-  const n = Number(s.replace(/,/g, "").trim());
-  return s.trim() === "" || !Number.isFinite(n) || n <= 0 ? null : n;
+  const n = parseLooseNumber(s);
+  return n != null && n > 0 ? n : null;
 };
 
 /** Dollars lost at the stop. A quote size is the notional, so it scales by the move. */
-function riskDollars(r: { size: number; sizeUnit: string; entryPrice: number }, stop: number | null) {
+function riskDollars(r: { symbol: string; size: number; sizeUnit: string; entryPrice: number }, stop: number | null) {
   if (stop == null) return null;
   const move = Math.abs(r.entryPrice - stop);
-  return r.sizeUnit === "quote" ? (r.size * move) / r.entryPrice : r.size * move;
+  return r.sizeUnit === "quote" ? (r.size * move) / r.entryPrice : r.size * move * pointValueFor(r.symbol);
 }
 
 export function PositionsReview({

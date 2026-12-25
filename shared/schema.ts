@@ -22,8 +22,8 @@ import { DEFAULT_PREFS } from "./prefs-default";
  */
 export { exitReasonEnum, missingRisk, needsRisk, noManagementOutcomeEnum, parseExtraTargets, parsePlaybook, playbookSchema, type TradePlaybook } from "./trade-helpers";
 export { DEFAULT_PREFS };
-import { DEFAULT_GUARDRAILS, guardRailsPatchSchema, guardRailsSchema, readGuardRails } from "./guardrails";
-import { DEFAULT_GATE, gateSettingsPatchSchema, gateSettingsSchema, readGate } from "./gate";
+import { guardRailsPatchSchema, guardRailsSchema, readGuardRails } from "./guardrails";
+import { gateSettingsPatchSchema, gateSettingsSchema, readGate } from "./gate";
 
 /* =============================== users ============================== */
 
@@ -799,7 +799,6 @@ export const hyperliquidSymbols = pgTable(
   },
   (t) => ({ pk: primaryKey({ columns: [t.name, t.dex] }) }),
 );
-export type HyperliquidSymbolRow = typeof hyperliquidSymbols.$inferSelect;
 
 /* ========================== account settings ======================== */
 
@@ -1086,13 +1085,6 @@ export const tradeMistakes = pgTable("trade_mistakes", {
   mistakeTagId: integer("mistake_tag_id").notNull(),
 });
 
-export const insertTradeMistakeSchema = createInsertSchema(tradeMistakes).omit({
-  id: true,
-});
-
-export type InsertTradeMistake = z.infer<typeof insertTradeMistakeSchema>;
-export type TradeMistake = typeof tradeMistakes.$inferSelect;
-
 /* ======================== weekly combat plans ======================= */
 
 export const weeklyReviews = pgTable("weekly_reviews", {
@@ -1249,8 +1241,6 @@ export const analyzeRationaleSchema = z.object({
   text: z.string().min(1),
 });
 
-export type AnalyzeRationaleRequest = z.infer<typeof analyzeRationaleSchema>;
-
 /** "What happened", in the trader's words, with the numbers it is about. */
 export const readCloseSchema = z.object({
   text: z.string().min(1).max(2000),
@@ -1264,14 +1254,6 @@ export const readCloseSchema = z.object({
     highlights: z.array(z.string()).optional(),
   }),
 });
-
-export type ReadCloseRequest = z.infer<typeof readCloseSchema>;
-
-export interface AnalyzeRationaleResult {
-  tags: string[];
-}
-
-export type ParseScreenshotRequest = z.infer<typeof parseScreenshotSchema>;
 
 /** A day talked through: the words, and which of the day's trades they may be about. */
 export const debriefRequestSchema = z.object({

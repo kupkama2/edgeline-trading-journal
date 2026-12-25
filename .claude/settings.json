@@ -1,4 +1,5 @@
 {
+  "env": { "PYTHONUTF8": "1" },
   "permissions": {
     "allow": ["mcp__Neon__run_sql"]
   }

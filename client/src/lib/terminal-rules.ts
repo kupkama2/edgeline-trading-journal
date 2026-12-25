@@ -22,7 +22,7 @@ export interface RuleView {
 
 const RULES = ["/api/terminal/rules"];
 /** Read every 20 s: a Fib that follows moves on the server, and the chart follows it. */
-export const useRules = () => useQuery<{ telegram: boolean; rules: RuleView[] }>({ queryKey: RULES, refetchInterval: 20_000 });
+export const useRules = (enabled = true) => useQuery<{ telegram: boolean; rules: RuleView[] }>({ queryKey: RULES, enabled, refetchInterval: 20_000 });
 const changed = () => {
   void queryClient.invalidateQueries({ queryKey: RULES });
   void queryClient.invalidateQueries({ queryKey: ["/api/trades"] });

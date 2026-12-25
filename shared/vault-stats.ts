@@ -62,11 +62,13 @@ export function vaultPeriods(accountValue: Sample[], pnl: Sample[]): Omit<Period
  * month. A fall and rebound inside a week is invisible on the weekly points,
  * so wherever the finer periods reach, they replace the weekly ones.
  */
-export function spliceFiner<P extends { from: number; t: number }>(coarse: P[], fine: P[]): P[] {
+export function spliceFiner<P extends { from: number; t: number; r: number }>(coarse: P[], fine: P[]): P[] {
   if (fine.length < 2) return coarse;
   const start = fine[0].from;
   const before = coarse.filter((p) => p.t <= start);
-  // A coarse period that straddles the start of the fine record is cut where the fine record begins.
+  // A coarse period that straddles the start of the fine record is cut where the fine record begins, keeping its share of the return by time.
+  const over = coarse.find((p) => p.from < start && p.t > start);
+  if (over) before.push({ ...over, t: start, r: (1 + over.r) ** ((start - over.from) / (over.t - over.from)) - 1 });
   return [...before, ...fine];
 }
 

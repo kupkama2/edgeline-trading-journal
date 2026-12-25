@@ -99,6 +99,12 @@ describe("sizing a plan", () => {
     expect(sizePlan({ ...long, riskDollars: null, qty: 0.001 }, BTC).problems[0]).toMatch(/notional/);
   });
 
+  it("refuses targets whose shares are each under the smallest size", () => {
+    const three = { ...long, riskDollars: null, qty: 0.002, targets: [82000, 83000, 84000] };
+    expect(sizePlan(three, { ...BTC, minNotional: 0 }).problems[0]).toMatch(/over 3 targets/);
+    expect(sizePlan({ ...three, qty: 0.003 }, { ...BTC, minNotional: 0 }).problems).toEqual([]);
+  });
+
   it("knows which side of the entry a stop and a target belong on", () => {
     expect(planProblems({ ...long, stop: 81000 })[0]).toMatch(/stop has to be below/);
     expect(planProblems({ ...long, targets: [79500] })[0]).toMatch(/targets have to be above/);

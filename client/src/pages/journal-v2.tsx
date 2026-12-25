@@ -17,7 +17,6 @@ import {
   EyeOff,
   HelpCircle,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 import {
   useAllTrades,
@@ -28,7 +27,7 @@ import {
 } from "@/lib/data";
 import { filterByScope, scopeActive, useStyleFilter } from "@/lib/style-filter";
 import type { TradeWithTags } from "@shared/schema";
-import { computeMetrics, fmtMoney, fmtR } from "@shared/metrics";
+import { fmtMoney, fmtR } from "@shared/metrics";
 import { scorecard } from "@shared/scorecard";
 import { groupByDay, dayLabel } from "@shared/verdict";
 import { owedOutcome } from "@shared/aftermath";
@@ -298,7 +297,6 @@ export default function JournalV2() {
   const sideBySide = useSideBySide();
   const [, navigate] = useLocation();
   const openTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}/edit`);
-  const viewTrade = (t: TradeWithTags) => navigate(`/trade/${t.id}`);
 
   const [importing, setImporting] = useState(false);
   const [loggingMissed, setLoggingMissed] = useState(false);
@@ -477,6 +475,7 @@ export default function JournalV2() {
         onEdit={() => {
           setOpenId(t.id);
           setEditingId(t.id);
+          setPastedCard(null);
         }}
         onResolve={() => setResolving(t)}
         onAdd={() => setFilling({ trade: t, kind: "add" })}
@@ -514,8 +513,8 @@ export default function JournalV2() {
         ) : (
           <TradeBody
             trade={t}
-            onEdit={() => setEditingId(t.id)}
-            onCloseTrade={() => setEditingId(t.id)}
+            onEdit={() => (setPastedCard(null), setEditingId(t.id))}
+            onCloseTrade={() => (setPastedCard(null), setEditingId(t.id))}
             onResolve={() => setResolving(t)}
             onFill={(kind) => setFilling({ trade: t, kind })}
             onDeleted={() => setOpenId(null)}
@@ -786,6 +785,7 @@ export default function JournalV2() {
                             onEdit={() => {
                               setOpenId(t.id);
                               setEditingId(t.id);
+                              setPastedCard(null);
                             }}
                           />
                           {panel(t)}

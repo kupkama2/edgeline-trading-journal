@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   dailyProgress,
-  dueSentence,
   isMiss,
   isReviewed,
-  reviewDue,
   reviewProgress,
   tradesInWeek,
   tradesOnDay,
@@ -17,16 +15,13 @@ import { trade } from "./helpers";
 import { tradeXp } from "../shared/xp";
 
 /**
- * The Sunday pass: which trades a week's review is about, how far through it
- * you are, and when it starts asking. It asks from Sunday and does not stop
- * asking — a nag that clears itself on Monday is for people who were going
- * to do it anyway.
+ * The Sunday pass: which trades a week's review is about, and how far through
+ * it you are.
  */
 // September 2026: the 14th is a Monday, the 20th the Sunday that ends it.
 const MON = new Date(2026, 8, 14, 9);
 const WED = new Date(2026, 8, 16, 9);
 const SUN = new Date(2026, 8, 20, 18);
-const NEXT_TUE = new Date(2026, 8, 22, 9);
 
 const closedOn = (id: number, day: number, over = {}) =>
   trade({
@@ -76,44 +71,6 @@ describe("how far through the week you are", () => {
     const all = ts.map((t) => ({ ...t, reviewedAt: "2026-09-20T18:00:00Z" }));
     expect(reviewProgress(all, WED).done).toBe(true);
     expect(reviewProgress([], WED)).toMatchObject({ done: true, reviewed: 0 });
-  });
-});
-
-describe("when it starts asking", () => {
-  const thisWeek = [closedOn(1, 14), closedOn(2, 16)];
-
-  it("says nothing about a week still being traded", () => {
-    expect(reviewDue(thisWeek, WED)).toBeNull();
-  });
-
-  it("asks on the Sunday that ends the week", () => {
-    const due = reviewDue(thisWeek, SUN)!;
-    expect(due.weeksAgo).toBe(0);
-    expect(due.progress.left).toHaveLength(2);
-    expect(dueSentence(due)).toBe("2 trades from this week go unreviewed.");
-  });
-
-  it("keeps asking after the week is over, and says how old it is", () => {
-    const due = reviewDue(thisWeek, NEXT_TUE)!;
-    expect(due.weeksAgo).toBe(1);
-    expect(dueSentence(due)).toBe("2 trades from last week went unreviewed.");
-  });
-
-  it("stops asking once the week is done", () => {
-    const all = thisWeek.map((t) => ({ ...t, reviewedAt: "2026-09-20T18:00:00Z" }));
-    expect(reviewDue(all, SUN)).toBeNull();
-    expect(reviewDue(all, NEXT_TUE)).toBeNull();
-  });
-
-  it("offers the newest week still owed rather than the oldest", () => {
-    const older = [closedOn(9, 7), ...thisWeek];
-    const due = reviewDue(older, NEXT_TUE)!;
-    expect(due.weeksAgo).toBe(1);
-    expect(dueSentence(due)).toMatch(/last week/);
-  });
-
-  it("says nothing about a week with nothing in it", () => {
-    expect(reviewDue([], SUN)).toBeNull();
   });
 });
 
@@ -186,25 +143,17 @@ describe("setups that were passed on", () => {
     expect(p.trades.map((t) => t.id)).toEqual([1, 2]);
     expect(p.left.map((t) => t.id)).toEqual([2]);
     expect(p.done).toBe(false);
-    expect(reviewDue(ts, NEXT_TUE)?.progress.left.map((t) => t.id)).toEqual([2]);
   });
 
-  it("is done when the misses are, and the nag counts them as trades", () => {
+  it("is done when the misses are", () => {
     const seen = new Date(2026, 8, 20, 12).toISOString();
     const ts = [closedOn(1, 15, { reviewedAt: seen }), missOn(2, 16, { reviewedAt: seen })];
     expect(reviewProgress(ts, WED).done).toBe(true);
-    expect(reviewDue(ts, NEXT_TUE)).toBeNull();
-
-    // And when they are not: one sentence covering both, because what is owed
-    // is a pass over the week's decisions and passing was one of them.
-    const owed = reviewDue([closedOn(1, 15), missOn(2, 16)], NEXT_TUE)!;
-    expect(dueSentence(owed)).toBe("2 trades from last week went unreviewed.");
   });
 
   it("brings a week that is nothing but misses to the review", () => {
     // A week where you took nothing at all is the week most worth reading.
-    const owed = reviewDue([missOn(1, 15), missOn(2, 17)], NEXT_TUE);
-    expect(owed?.progress.trades.map((t) => t.id)).toEqual([1, 2]);
+    expect(reviewProgress([missOn(1, 15), missOn(2, 17)], WED).trades.map((t) => t.id)).toEqual([1, 2]);
   });
 
   it("names a miss as one", () => {
@@ -282,9 +231,6 @@ describe("the day and the week are one flag", () => {
     // And the week only still wants the one that was never gone over.
     const week = reviewProgress(ts, WED);
     expect(week.left.map((t) => t.id)).toEqual([2]);
-    expect(dueSentence(reviewDue(ts, NEXT_TUE)!)).toBe(
-      "1 trade from last week went unreviewed.",
-    );
   });
 
   it("finishes the week outright when every day was done on the day", () => {
@@ -295,8 +241,6 @@ describe("the day and the week are one flag", () => {
       missOn(3, 18, { reviewedAt: stamp(18) }),
     ];
     expect(reviewProgress(ts, WED).done).toBe(true);
-    // Nothing owed, and nothing to nag about: the Sunday is already spent.
-    expect(reviewDue(ts, NEXT_TUE)).toBeNull();
   });
 
   it("works the other way round too", () => {

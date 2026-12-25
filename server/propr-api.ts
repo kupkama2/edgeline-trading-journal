@@ -1,0 +1,157 @@
+/** Propr's trading API, as far as the pilot uses it. The key is the one saved on the pilot page, or the environment's; it is never logged. */
+import type { LiveOrder, PxFill, PxOrder, PxPosition } from "@shared/propr-live";
+import { sql } from "./db";
+import { metered } from "./meter";
+import { open, seal } from "./secrets";
+
+/** Propr answered no: the request did nothing. */
+export class ProprRefused extends Error {}
+/** No clear answer: it may have been carried out. */
+export class ProprNoAnswer extends Error {}
+
+const BASE = () => (process.env.PROPR_BASE || "https://api.propr.xyz/v1").replace(/\/+$/, "");
+let saved: string | null | undefined;
+/** The key in use, "" for none. The saved one is read from the database once. */
+export async function proprKey(): Promise<string> {
+  if (saved === undefined) {
+    const [row] = await sql<{ sealed: string }[]>`SELECT sealed FROM server_secrets WHERE name = 'propr'`;
+    saved = open(row?.sealed);
+  }
+  return saved || process.env.PROPR_API_KEY?.trim() || "";
+}
+export async function saveProprKey(key: string): Promise<void> {
+  const at = new Date().toISOString();
+  await sql`INSERT INTO server_secrets (name, sealed, updated_at) VALUES ('propr', ${seal(key)}, ${at})
+    ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = EXCLUDED.updated_at`;
+  saved = key;
+}
+
+async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, key?: string): Promise<T> {
+  key ??= await proprKey();
+  let res: Response;
+  let text: string;
+  try {
+    res = metered("propr", await fetch(`${BASE()}${path}`, {
+      method,
+      headers: { "X-API-Key": key, accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(12_000),
+    }));
+    text = await res.text();
+  } catch (err) {
+    throw new ProprNoAnswer(`Propr did not answer (${String((err as Error)?.name ?? "error")})`);
+  }
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* said below */
+  }
+  // Too many requests, a server's own fault, or an answer that cannot be read say nothing about the order behind them.
+  if (res.status === 429 || res.status >= 500 || (res.ok && json == null)) throw new ProprNoAnswer(`Propr answered HTTP ${res.status}`);
+  if (!res.ok) throw new ProprRefused(`${json?.code ? `${json.code} ` : ""}${String(json?.message ?? `HTTP ${res.status}`)}`.slice(0, 200));
+  return json as T;
+}
+
+/** Every row of a list, page by page until one brings nothing new (the page size is the server's to cap). */
+async function all<T>(path: string, params: Record<string, string>, idOf: (x: T) => string): Promise<T[]> {
+  const got = new Map<string, T>();
+  for (let page = 0; page < 40; page++) {
+    const q = new URLSearchParams({ ...params, limit: "100", offset: String(got.size) });
+    const { data } = await call<{ data?: T[] }>("GET", `${path}?${q}`);
+    if (!Array.isArray(data)) throw new ProprNoAnswer("Propr sent a list that cannot be read");
+    const before = got.size;
+    for (const x of data) got.set(idOf(x), x);
+    if (got.size === before) return Array.from(got.values());
+  }
+  throw new ProprNoAnswer("Propr's list does not end");
+}
+
+interface MarginConfig {
+  configId?: string;
+  marginMode?: string;
+  leverage?: string | number;
+}
+interface Phase {
+  phaseId?: string;
+  status?: string;
+  startingBalance?: string;
+}
+interface Attempt {
+  attemptId?: string;
+  accountId?: string;
+  status?: string;
+  currentPhaseId?: string | null;
+  currentPhase?: Phase;
+  phases?: Phase[];
+}
+export interface ProprAccount {
+  id: string;
+  size: number | null;
+  attemptId?: string;
+}
+const startOf = (x: Attempt): number | null => {
+  const phase = x.currentPhase ?? x.phases?.find((p) => (x.currentPhaseId ? p.phaseId === x.currentPhaseId : p.status === "active"));
+  const n = Number(phase?.startingBalance);
+  return n > 0 ? n : null;
+};
+
+/** Rows under the market's whole name: Propr may give "xyz:GOLD" as the asset and the short name as the base. */
+const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => rows.map((x) => (x.asset?.includes(":") ? { ...x, base: x.asset } : x));
+
+const at = (account: string) => `/accounts/${encodeURIComponent(account)}`;
+export const propr = {
+  /** The accounts of the running challenges, each with the balance it started on (null when Propr does not say). */
+  async accounts(key?: string): Promise<ProprAccount[]> {
+    const { data } = await call<{ data?: Attempt[] }>("GET", "/challenge-attempts?status=active", undefined, key);
+    if (!Array.isArray(data)) throw new ProprNoAnswer("Propr sent a list that cannot be read");
+    const out = new Map<string, ProprAccount>();
+    for (const x of data) if (x.accountId && (x.status ?? "active") === "active") out.set(x.accountId, { id: x.accountId, size: startOf(x), attemptId: x.attemptId });
+    return Array.from(out.values());
+  },
+  /** The same balance from the attempt's own page, for when the list leaves its phases out. */
+  async size(a: ProprAccount): Promise<number | null> {
+    if (a.size != null || !a.attemptId) return a.size;
+    const r = await call<Attempt & { data?: Attempt }>("GET", `/challenge-attempts/${encodeURIComponent(a.attemptId)}`);
+    return startOf(r.data ?? r);
+  },
+  /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. */
+  async orders(account: string, coin?: string): Promise<PxOrder[]> {
+    const plain = coin && !coin.includes(":");
+    const rows = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId));
+    return coin && !plain ? rows.filter((o) => o.base === coin) : rows;
+  },
+  positions: async (account: string) => named(await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),
+  fills: (account: string) => all<PxFill>(`${at(account)}/trades`, {}, (t) => t.tradeId),
+  /** The leverage on a coin, raised to `want` when it is under it and Propr lets it be; null when Propr does not list the coin. */
+  async leverage(account: string, coin: string, want: number): Promise<number | null> {
+    try {
+      const got = await call<MarginConfig & { data?: MarginConfig }>("GET", `${at(account)}/margin-config/${encodeURIComponent(coin)}`);
+      const r = got.data ?? got;
+      const is = Math.max(1, Number(r.leverage) || 1);
+      if (is >= want || !r.configId) return is;
+      try {
+        await call("PUT", `${at(account)}/margin-config/${encodeURIComponent(r.configId)}`, { exchange: "hyperliquid", asset: coin, marginMode: r.marginMode ?? "cross", leverage: want });
+        return want;
+      } catch (err) {
+        // Not allowed, or no clear answer: the lower one is the safe one to count with.
+        if (err instanceof ProprRefused || err instanceof ProprNoAnswer) return is;
+        throw err;
+      }
+    } catch (err) {
+      if (err instanceof ProprRefused) return null;
+      throw err;
+    }
+  },
+  send: (account: string, orders: LiveOrder[], orderGroupId?: string) => call<{ data?: PxOrder[] }>("POST", `${at(account)}/orders`, orderGroupId ? { orderGroupId, orders } : { orders }),
+  /** False when there was nothing left to cancel. */
+  async cancel(account: string, orderId: string): Promise<boolean> {
+    try {
+      await call("POST", `${at(account)}/orders/${encodeURIComponent(orderId)}/cancel`, {});
+      return true;
+    } catch (err) {
+      if (err instanceof ProprRefused) return false;
+      throw err;
+    }
+  },
+};

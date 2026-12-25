@@ -44,7 +44,6 @@ const SPOT_HOSTS = (process.env.BINANCE_BASE
   ? [process.env.BINANCE_BASE]
   : ["https://api.binance.com", "https://data-api.binance.vision"]
 ).map((h) => h.replace(/\/+$/, ""));
-const SPOT = SPOT_HOSTS[0];
 /**
  * USD-M futures — the perpetuals. A different host and a different price for
  * the same name: basis and funding separate them, and a liquidation cascade
@@ -56,10 +55,8 @@ const FUTURES_HOSTS = (process.env.BINANCE_FUTURES_BASE
   ? [process.env.BINANCE_FUTURES_BASE]
   : ["https://fapi.binance.com", "https://fapi1.binance.com", "https://fapi2.binance.com"]
 ).map((h) => h.replace(/\/+$/, ""));
-const FUTURES = FUTURES_HOSTS[0];
 
 const hostsFor = (m: Market) => (m === "futures" ? FUTURES_HOSTS : SPOT_HOSTS);
-const hostFor = (m: Market) => hostsFor(m)[0];
 
 /**
  * The last thing the feed said when it refused.

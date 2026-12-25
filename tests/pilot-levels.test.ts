@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { confirmation, inSession, runLevel, type PilotLevel } from "../shared/pilot-levels";
-import { pilotStats, type PilotBar, type PilotDoc } from "../shared/pilot";
+import { confirmation, inSession, runLevel, sameOrder, type PilotLevel } from "../shared/pilot-levels";
+import { type PilotBar } from "../shared/pilot";
 
 // A made-up coach and prices; 15:00 UTC on a March Monday is inside New York's regular hours.
 const T0 = Date.parse("2026-03-02T15:00:00Z") / 1000;
@@ -36,7 +36,8 @@ describe("confirm: the pullback after the candle", () => {
   const turn = [bar(0, 106, 107, 104, 105), bar(1, 105, 105.5, 99.5, 100.5), bar(2, 100.5, 104, 99, 103.5)];
   it("waits for the next candle, enters at half the confirming one, stops under the turn", () => {
     const p = runLevel("confirm", level(), [...turn, bar(3, 103.5, 104, 101, 103)], T0, NOW)!;
-    expect(p).toMatchObject({ state: "open", side: "long", entry: 101.5, stop0: 98.75, strategy: "confirm", tier: 2, risk: 50 });
+    expect(p).toMatchObject({ state: "open", side: "long", entry: 101.5, stop0: 98.75, strategy: "confirm", tier: 2 });
+    expect(p.risk).toBeCloseTo(50);
     expect(p.qty * (101.5 - 98.75)).toBeCloseTo(50);
   });
   it("is missed when the next candle does not come back", () => {
@@ -84,15 +85,27 @@ describe("limit: a resting order at the box", () => {
   });
 });
 
-describe("the account", () => {
-  it("counts each way apart from the coach's own trades", () => {
+describe("one order, not several", () => {
+  const turn = [bar(0, 106, 107, 104, 105), bar(1, 105, 105.5, 99.5, 100.5), bar(2, 100.5, 104, 99, 103.5), bar(3, 103.5, 104, 101, 103)];
+  it("takes two levels that turn on the same candle once", () => {
+    const a = runLevel("confirm", level(), turn, T0, NOW)!;
+    const b = runLevel("confirm", level({ price: 100.25 }), turn, T0, NOW)!;
+    expect(b.entry).toBe(a.entry);
+    expect(sameOrder(b, [a])).toBe(true);
+    expect(sameOrder(a, [a])).toBe(false);
+  });
+  it("lets a level posted again the next day be worked once the last order ended unfilled", () => {
+    const box = level({ price: 98, priceHigh: 100, box: true });
+    const quiet = [bar(0, 106, 107, 105, 106), bar(1, 106, 107, 105, 106)];
+    const first = runLevel("limit", box, quiet, T0, NOW)!;
+    const next = { ...first, id: "next", seenAt: T0 + 300 };
+    expect(sameOrder(next, [first])).toBe(true);
+    expect(sameOrder(next, [{ ...first, state: "done", how: "expired", closedAt: T0 + 600 }])).toBe(false);
+    expect(sameOrder(next, [{ ...first, state: "done", how: "stop", filledAt: T0, closedAt: T0 + 600 }])).toBe(true);
+  });
+  it("does not trade a level price opened past the stop of", () => {
     const box = level({ price: 98, priceHigh: 100, box: true });
     const before = Array.from({ length: 6 }, (_, k) => bar(k - 6, 106, 107, 105, 106));
-    const lost = runLevel("limit", box, [...before, bar(0, 106, 106, 103, 104), bar(1, 104, 104, 99.5, 100.5), bar(2, 100.5, 101, 94, 94.5)], T0, NOW)!;
-    const doc: PilotDoc = { start: 10_000, from: T0, positions: [lost] };
-    const st = pilotStats(doc);
-    expect(st.levels.limit).toMatchObject({ n: 1, wins: 0, pnl: -50 });
-    expect(st.tiers[2].n).toBe(0);
-    expect(st.equity).toBe(9950);
+    expect(runLevel("limit", box, [...before, bar(0, 106, 106, 103, 104), bar(1, 90, 97, 89, 96)], T0, NOW)).toMatchObject({ how: "missed", realised: 0 });
   });
 });

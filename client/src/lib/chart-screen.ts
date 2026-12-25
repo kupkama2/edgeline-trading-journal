@@ -43,10 +43,10 @@ export function useHasChartScreen(): boolean {
   );
 }
 
-/** A canvas as a JPEG at most `max` pixels wide, base64 without its data-URL prefix. */
+/** A canvas as a JPEG at most `max` pixels wide and 2000 high (the API's limit once a request holds many pictures), base64 without its data-URL prefix. */
 export function canvasJpeg(c: HTMLCanvasElement, max = 1400): string | null {
   try {
-    const k = Math.min(1, max / Math.max(1, c.width));
+    const k = Math.min(1, max / Math.max(1, c.width), 2000 / Math.max(1, c.height));
     const out = document.createElement("canvas");
     out.width = Math.round(c.width * k);
     out.height = Math.round(c.height * k);

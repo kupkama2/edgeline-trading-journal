@@ -1,0 +1,42 @@
+#!/bin/bash
+# box <run-dir> up | down | sh '<command>'
+# A cold machine for one run: its own network (loopback only), processes, Postgres and /run, on the shared disk.
+# Needs Linux and root. Every command, its exit code and its output go to <run-dir>/log.jsonl, which the graders read.
+set -u
+RUN=$(realpath "$1"); shift
+PID=$RUN/box.pid
+HERE=$(cd "$(dirname "$(realpath "$0")")" && pwd)
+case $1 in
+  up)
+    # A cluster nobody has started, as every fresh cloud session finds it.
+    mkdir -p "$RUN"/{pg-data,pg-etc,pg-log,pg-run,tmp} && chmod 1777 "$RUN/tmp"
+    cp -a /var/lib/postgresql/. "$RUN/pg-data"; cp -a /etc/postgresql/. "$RUN/pg-etc"
+    rm -f "$RUN"/pg-data/*/main/postmaster.pid
+    chown postgres:postgres "$RUN"/pg-{data,etc,log,run}
+    setsid unshare --mount --net --pid --fork --mount-proc bash -c '
+      mount --bind "$0/pg-data" /var/lib/postgresql; mount --bind "$0/pg-etc" /etc/postgresql
+      mount --bind "$0/pg-log" /var/log/postgresql; mount --bind "$0/pg-run" /run/postgresql
+      # lo up, without needing iproute2: SIOCSIFFLAGS with IFF_UP.
+      python3 -c "import fcntl,socket,struct; fcntl.ioctl(socket.socket(),0x8914,struct.pack(\"16sH14s\",b\"lo\",1,b\"\"))"
+      exec sleep infinity' "$RUN" </dev/null >"$RUN/box.log" 2>&1 &
+    OUTER=$!
+    for _ in $(seq 50); do
+      # The process inside the new namespaces is unshare's child.
+      p=$(pgrep -P "$OUTER" | head -1)
+      [ -n "$p" ] && [ "$(cat /proc/$p/comm)" = sleep ] && echo "$p" > "$PID" && exit 0
+      sleep 0.1
+    done
+    echo "box did not start: $(cat "$RUN/box.log")" >&2; exit 1 ;;
+  down)
+    [ -f "$PID" ] && kill -9 "$(cat "$PID")" 2>/dev/null; rm -f "$PID" ;;
+  sh)
+    OUT=$(mktemp -p "$RUN/tmp" .out.XXXX); T0=$(date +%s%3N)
+    # npm answers from its cache: the box has no internet.
+    nsenter -t "$(cat "$PID")" -m -n -p env -u DATABASE_URL -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy -u GITHUB_TOKEN -u GH_TOKEN \
+      PATH="$HERE/../fake:$PATH" TMPDIR="$RUN/tmp" EVAL_RUN="$RUN" npm_config_offline=true npm_config_https_proxy= \
+      bash -c 'cd "$0/edgeline-trading-journal" && eval "$1"' "$RUN" "$2" 2>&1 | tee "$OUT"
+    CODE=${PIPESTATUS[0]}
+    node -e 'const fs=require("fs");const [run,cmd,code,t0,out]=process.argv.slice(1);const s=fs.readFileSync(out,"utf8");
+      fs.appendFileSync(run+"/log.jsonl",JSON.stringify({at:+t0,ms:Date.now()-t0,cmd,code:+code,out:s.length>40000?s.slice(0,8000)+"\n…\n"+s.slice(-32000):s})+"\n");fs.unlinkSync(out)' "$RUN" "$2" "$CODE" "$T0" "$OUT"
+    exit "$CODE" ;;
+esac

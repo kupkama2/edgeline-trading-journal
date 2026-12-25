@@ -8,9 +8,10 @@
  */
 import type { Express, Request, Response } from "express";
 import { callSheetStore } from "./storage";
-import { keptCandles } from "./call-sheet-prices";
-import { PILOT_START, pilotStats, pilotTakes, stepPilot, withPosition, type PilotBar, type PilotDoc } from "@shared/pilot";
-import { LEVEL_HOLD_S, LEVEL_LIFE_S, levelPosId, runLevel, type PilotLevel } from "@shared/pilot-levels";
+import { hyperliquidCoin, keptCandles, refreshSymbol } from "./call-sheet-prices";
+import { fetchHlFunding } from "./hyperliquid";
+import { PILOT_START, PILOT_VERSION, finish, newPosition, pilotTakes, stepPilot, wasFilled, withPosition, type PilotBar, type PilotDoc, type PilotFunding } from "@shared/pilot";
+import { LEVEL_HOLD_S, LEVEL_LIFE_S, levelPosId, runLevel, sameOrder, type PilotLevel } from "@shared/pilot-levels";
 import { levelSort } from "@shared/call-sheet-desk";
 import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
 import type { CandleDoc } from "@shared/call-sheet";
@@ -26,16 +27,47 @@ const parse = <T>(raw: string | undefined | null): T | null => {
     return null;
   }
 };
-const barsOf = (d: CandleDoc | null): PilotBar[] => {
+/** Yahoo's prices are a quarter hour late, so its newest bars are still filling after their time is up. */
+const LATE_S: Record<string, number> = { yahoo: 15 * 60 };
+/**
+ * The bars that are over. The one still forming is left for the next pass: each bar is read once, and read half
+ * way it would hide every price the rest of it reached.
+ */
+export const barsOf = (d: CandleDoc | null): PilotBar[] => {
   if (!d?.t?.length) return [];
   const out: PilotBar[] = [];
+  const upTo = (d.fetchedAt ?? 0) - (LATE_S[d.src ?? ""] ?? 0);
   for (let i = 0; i < d.t.length; i++) {
     const c = d.c[i];
-    if (!Number.isFinite(c)) continue;
+    if (!Number.isFinite(c) || d.t[i] + d.tf > upTo) continue;
     out.push({ t: d.t[i], o: d.o?.[i] ?? c, h: d.h?.[i] ?? c, l: d.l?.[i] ?? c, c });
   }
   return out;
 };
+
+interface Prices {
+  bars: PilotBar[];
+  src?: string;
+  /** Null when the venue has funding and it could not be read: the market waits for the next pass. */
+  funding: PilotFunding[] | null;
+}
+/** Funding is settled on the hour and read once for it, per market. */
+const fundingKept = new Map<string, { hour: number; from: number; rates: PilotFunding[] }>();
+async function fundingOf(instrument: string, from: number, now: number): Promise<PilotFunding[] | null> {
+  const coin = await hyperliquidCoin(instrument, now);
+  if (!coin) return [];
+  // A few minutes past the hour, when the settlement is on the venue's books.
+  const hour = Math.floor((now - 3 * 60_000) / 3600_000);
+  const have = fundingKept.get(instrument);
+  if (have && have.hour === hour && have.from <= from) return have.rates;
+  try {
+    const rates = (await fetchHlFunding(coin, from * 1000, now)).map((e) => ({ t: Math.floor(e.time / 1000), rate: e.rate }));
+    fundingKept.set(instrument, { hour, from, rates });
+    return rates;
+  } catch {
+    return null;
+  }
+}
 
 export async function readPilot(): Promise<PilotDoc | null> {
   const d = parse<PilotDoc>((await callSheetStore.get("meta", "pilot"))?.body);
@@ -44,9 +76,9 @@ export async function readPilot(): Promise<PilotDoc | null> {
 
 /**
  * The levels the pilot trades on its own: from the coaches and markets named in `meta/pilotPrefs`
- * ({ levelSources: [...], instruments: [...] }), posted within the last two days. Who that is stays in the data.
+ * ({ levelSources: [...], instruments: [...] }), posted since `from`. Who that is stays in the data.
  */
-async function pilotLevels(now: number): Promise<PilotLevel[]> {
+export async function pilotLevels(from: number): Promise<PilotLevel[]> {
   const prefs = parse<{ levelSources?: string[]; instruments?: string[] }>((await callSheetStore.get("meta", "pilotPrefs"))?.body ?? null);
   const sources = new Set(prefs?.levelSources ?? []);
   if (!sources.size) return [];
@@ -59,7 +91,7 @@ async function pilotLevels(now: number): Promise<PilotLevel[]> {
     for (const it of call.items ?? []) {
       if (!markets.has(it.instrument)) continue;
       const at = Math.floor(Date.parse(it.at ?? call.at ?? `${call.date}T12:00:00Z`) / 1000);
-      if (!Number.isFinite(at) || now / 1000 - at > LEVEL_LIFE_S + LEVEL_HOLD_S) continue;
+      if (!Number.isFinite(at) || at < from) continue;
       for (const l of it.levels ?? []) {
         if (typeof l.price !== "number" || !(l.price > 0)) continue;
         const level: PilotLevel = { source: call.source, instrument: it.instrument, price: l.price, priceHigh: typeof l.priceHigh === "number" ? l.priceHigh : null, date: call.date, at, box: levelSort(l) === "box" };
@@ -70,62 +102,102 @@ async function pilotLevels(now: number): Promise<PilotLevel[]> {
       }
     }
   }
-  return out;
+  return out.sort((a, b) => a.at - b.at);
 }
 
 let running = false;
 let lastRun = 0;
 export let lastPilotRun: { at: string; moved: number; failed: string[] } | null = null;
 
+/** The channels are read about hourly, and the old record kept no time of when: its trades are taken as read an hour after the post. */
+const READ_LATE_S = 3600;
+/**
+ * A record made by older rules, begun again: the same coach trades and the levels, from when each could be known.
+ * The old record is kept as `meta/pilotOld`.
+ */
+async function begunAgain(old: PilotDoc, trades: CoachTrade[], now: number): Promise<PilotDoc> {
+  await callSheetStore.set("meta", "pilotOld", JSON.stringify(old), new Date(now).toISOString());
+  const byId = new Map(trades.map((t) => [t.id, t]));
+  let doc: PilotDoc = { v: PILOT_VERSION, start: PILOT_START, from: old.from, positions: [] };
+  for (const p of old.positions) {
+    const t = p.strategy ? null : byId.get(p.id);
+    const seen = Math.max(p.seenAt, old.from);
+    const next = t ? newPosition(t, seen, seen + READ_LATE_S) : null;
+    if (next) doc = withPosition(doc, next);
+  }
+  return doc;
+}
+
 /** One pass over every coach trade. Returns how many positions changed. */
 export async function runPilot(now = Date.now()): Promise<{ moved: number; failed: string[] }> {
-  let doc: PilotDoc = (await readPilot()) ?? { start: PILOT_START, from: Math.floor(now / 1000), positions: [] };
-  const first = !doc.updatedAt;
+  let doc: PilotDoc = (await readPilot()) ?? { v: PILOT_VERSION, start: PILOT_START, from: Math.floor(now / 1000), positions: [] };
   const trades = (await callSheetStore.list("trades")).map((d) => ({ ...(parse<CoachTrade>(d.body) ?? ({} as CoachTrade)), id: d.id }));
+  const again = (doc.v ?? 1) < PILOT_VERSION;
+  if (again) doc = await begunAgain(doc, trades, now);
+  const first = !doc.updatedAt;
   const have = new Map(doc.positions.map((p) => [p.id, p]));
-  const bars = new Map<string, PilotBar[]>();
+  // Funding is needed from where the oldest running position of a market was last read.
+  const since = new Map<string, number>();
+  for (const p of doc.positions) if (p.state !== "done") since.set(p.instrument, Math.min(since.get(p.instrument) ?? Infinity, p.checkedTo));
+  const market = new Map<string, Prices>();
   const failed: string[] = [];
+  const prices = async (instrument: string, funded: boolean): Promise<Prices> => {
+    const known = market.get(instrument);
+    if (known) return known;
+    if (again) await refreshSymbol(instrument, "5m", now, doc.from * 1000).catch(() => null);
+    const r = await keptCandles(instrument, "5m", now).catch(() => ({ doc: null, error: "unreadable" }));
+    if (!r.doc) failed.push(instrument);
+    const got: Prices = { bars: barsOf(r.doc), src: r.doc?.src, funding: funded && r.doc?.src?.startsWith("hyperliquid") ? await fundingOf(instrument, since.get(instrument) ?? Math.floor(now / 1000) - 3 * 86_400, now) : [] };
+    if (!got.funding) failed.push(instrument);
+    market.set(instrument, got);
+    return got;
+  };
   let moved = 0;
   for (const t of trades) {
     const pos = have.get(t.id) ?? null;
     if (pos ? pos.state === "done" : !pilotTakes(t, doc.from, now)) continue;
-    if (!bars.has(t.instrument)) {
-      const r = await keptCandles(t.instrument, "5m", now).catch(() => ({ doc: null, error: "unreadable" }));
-      if (!r.doc) failed.push(t.instrument);
-      bars.set(t.instrument, barsOf(r.doc));
-    }
-    const next = stepPilot(pos, t, bars.get(t.instrument) ?? [], doc.from, now);
+    const m = await prices(t.instrument, true);
+    if (!m.funding) continue;
+    const next = stepPilot(pos, t, m.bars, doc.from, now, m.src, m.funding);
     if (!next) continue;
     // Saved when something a reader would see changed; the bars read so far ride along with it.
-    const same = pos && pos.state === next.state && pos.stop === next.stop && pos.left === next.left && pos.target === next.target;
+    const same = pos && pos.state === next.state && pos.stop === next.stop && pos.left === next.left && pos.target === next.target && pos.want === next.want && pos.via === next.via && pos.funding === next.funding;
     if (!same) moved++;
     doc = withPosition(doc, next);
   }
-  // The levels of the coaches chosen for it, each traded both ways.
-  for (const l of await pilotLevels(now)) {
-    if (!bars.has(l.instrument)) {
-      const r = await keptCandles(l.instrument, "5m", now).catch(() => ({ doc: null, error: "unreadable" }));
-      if (!r.doc) failed.push(l.instrument);
-      bars.set(l.instrument, barsOf(r.doc));
-    }
+  // The levels of the coaches chosen for it, each traded both ways: those still worked, and those with a trade on.
+  const recent = Math.floor(now / 1000) - LEVEL_LIFE_S - LEVEL_HOLD_S;
+  const levels = await pilotLevels(again ? doc.from : recent - 4 * 86_400);
+  const worked = new Set<string>();
+  const read: Record<string, number> = {};
+  for (const l of levels) {
     for (const s of ["confirm", "limit"] as const) {
-      const pos = have.get(levelPosId(s, l)) ?? null;
-      if (pos?.state === "done") continue;
-      const since = pos?.seenAt ?? Math.max(l.at, doc.from);
-      const next = runLevel(s, l, bars.get(l.instrument) ?? [], since, now);
-      if (!next) continue;
+      const id = levelPosId(s, l);
+      const pos = have.get(id) ?? null;
+      worked.add(id);
+      read[id] = doc.levels?.[id] ?? pos?.seenAt ?? (again ? Math.max(l.at + READ_LATE_S, doc.from) : Math.max(l.at, Math.floor(now / 1000)));
+      if (pos ? pos.state === "done" : !again && l.at < recent) continue;
+      const m = await prices(l.instrument, false);
+      const next = runLevel(s, l, m.bars, read[id], now);
+      if (!next || (!pos && sameOrder(next, doc.positions))) continue;
       const same = pos && pos.state === next.state && pos.stop === next.stop;
       if (!same) moved++;
       doc = withPosition(doc, next);
     }
   }
-  // A position whose coach trade was deleted has nothing left to follow.
+  const learned = Object.keys(read).some((id) => doc.levels?.[id] == null);
+  doc.levels = read;
+  // A position whose coach trade or level was deleted has nothing left to follow: out at the last price, or never in.
   for (const p of doc.positions) {
-    if (p.strategy || p.state === "done" || trades.some((t) => t.id === p.id)) continue;
-    doc = withPosition(doc, { ...p, state: "done", how: "cancelled", left: 0, closedAt: Math.floor(now / 1000), r: p.risk > 0 ? Math.round((p.realised / p.risk) * 100) / 100 : 0 });
+    if (p.state === "done" || (p.strategy ? worked.has(p.id) : trades.some((t) => t.id === p.id))) continue;
+    const gone = { ...p };
+    const last = wasFilled(p) ? (await prices(p.instrument, false)).bars.at(-1) : null;
+    if (wasFilled(p) && !last) continue;
+    finish(gone, last ? "coach" : p.strategy ? "expired" : "cancelled", last?.c ?? null, Math.floor(now / 1000));
+    doc = withPosition(doc, gone);
     moved++;
   }
-  if (moved || first) {
+  if (moved || first || learned) {
     doc.updatedAt = new Date(now).toISOString();
     await callSheetStore.set("meta", "pilot", JSON.stringify(doc), doc.updatedAt);
   }
@@ -159,6 +231,6 @@ export function registerPilotRoutes(app: Express): void {
       const c = r?.doc?.c;
       if (c?.length) marks[inst] = c[c.length - 1];
     }
-    res.json({ enabled: pilotEnabled(), run: lastPilotRun, doc, stats: doc ? pilotStats(doc) : null, marks });
+    res.json({ enabled: pilotEnabled(), run: lastPilotRun, doc, marks });
   });
 }

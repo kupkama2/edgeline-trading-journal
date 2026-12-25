@@ -31,6 +31,9 @@ export const ALT_TOOLS: Record<string, string> = {
   KeyT: "trend-line",
   KeyF: "fib-retracement",
   KeyR: "rectangle",
+  KeyJ: "horizontal-ray",
+  KeyV: "vertical-line",
+  KeyC: "cross-line",
 };
 
 /** Letters that are already keys of their own: the chart's tools (F, L, S, R) and the app's (G, N). */
@@ -106,7 +109,9 @@ export function shortcutList(symbolSearch: boolean): [string, string][] {
     ["Alt H", "Horizontal line"],
     ["Alt T", "Trend line"],
     ["Alt F", "Fib retracement"],
-    ["Alt R", "Box"],
+    ["Alt R", "Rectangle"],
+    ["Alt J · V · C", "Horizontal ray · Vertical line · Cross line"],
+    ["Alt W", "On or off the watchlist"],
     ["F · L · S", "Fib · Long · Short"],
     ["R", "Reset view"],
     ["Del", "Delete selected"],

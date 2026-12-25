@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, GripVertical, Menu, Pencil, Pin, PinOff, Search, X } from "lucide-react";
-import { Logo } from "@/components/shell";
+import { Logo } from "@/components/logo";
 import type { SessionResponse } from "@/components/login-gate";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMarks, useTrades } from "@/lib/data";
@@ -156,7 +156,6 @@ export function ShellV3({ session, strip, foot, docked = false, children }: { se
   const main = useMemo(() => mainPlaces(session, prefs), [session, prefs]);
   const topHrefs = main.map((p) => p.href);
   const setTop = (top: string[]) => save({ ...prefs, top });
-  const flatOrder = groups.flatMap((g) => g.places.map((p) => p.href));
   /** A sidebar place moved within its group, by a step or onto another place's spot. */
   const moveSide = (href: string, to: (i: number, n: number) => number) => {
     const g = groups.find((x) => x.places.some((p) => p.href === href));

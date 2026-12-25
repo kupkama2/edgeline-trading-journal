@@ -14,21 +14,21 @@ import { useEffect, useMemo, useState, Suspense, lazy, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowDownRight, ArrowUpRight, Ban, CheckCircle2, Clock3, Loader2, Minus, Pencil, Plus, Trash2 } from "lucide-react";
-import { useAccountSettings, useMistakeTags, useUpdateTrade, useAddTradeImage, archiveDataUrl, parseScreenshot, fileToDownscaledDataUrl,
+import {
+  useMistakeTags,
+  useUpdateTrade,
   useAddFill,
   useTradeImages,
 } from "@/lib/data";
-import { suggestFees } from "@shared/fees";
-import { knownHighlights, parseHighlights, serializeHighlights } from "@shared/highlights";
+import { knownHighlights, serializeHighlights } from "@shared/highlights";
 import { AccountPicker, StylePicker } from "@/components/trade-pickers";
 import { normalizeSetupTags } from "@shared/setups";
 import { splitSourceFromTags } from "@shared/sources";
 import { conflictWarning, directionWarning, readDirection } from "@shared/direction";
 import { useDeleteFill, useStyles, useTrades } from "@/lib/data";
-import { collapseFills, positionLedger } from "@shared/fills";
+import { collapseFills } from "@shared/fills";
 import { TradeImageGallery } from "@/components/trade-images";
 /*
  * The charting engine is a third of a megabyte and draws for crypto trades
@@ -38,16 +38,16 @@ import { TradeImageGallery } from "@/components/trade-images";
 const TradeChart = lazy(() =>
   import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })),
 );
-import { missingRisk, parseExtraTargets, parsePlaybook } from "@shared/trade-helpers";
+import { missingRisk } from "@shared/trade-helpers";
 import type { TradeWithTags } from "@shared/schema";
 import { type CloseCard, type CloseFill, closeFromCard, readHeadline, saysAnythingAboutClose } from "@shared/close-card";
 import { LevelLabel, LevelLadder, type LevelKind } from "@/components/levels";
 import { ClipboardList, Image as ImageIcon, Layers, LineChart, NotebookPen } from "lucide-react";
 import { AverageCloseSolver } from "@/components/average-close";
 import { useCloseCardPaste } from "@/lib/close-paste";
-import { computeMetrics, fmtFees, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
-import { DateTime24, Dropzone, EXIT_REASONS, FormSection, LABEL_ROW, Segmented, RationaleTags, TimeField, localNow, num, parseTags, toIso, toLocalInput, NoteField } from "@/components/trade-shared";
-import { EMPTY_GRADES, GradePicker, type GradeState } from "@/components/grade-picker";
+import { computeMetrics, fmtMoney, fmtR } from "@shared/metrics";
+import { DateTime24, FormSection, LABEL_ROW, Segmented, num, toIso, NoteField } from "@/components/trade-shared";
+import { EMPTY_GRADES, type GradeState } from "@/components/grade-picker";
 import {
   TradeOutcomeFields,
   outcomeStage,
@@ -532,15 +532,6 @@ export function TradeEditor({
       toast({ title: "A live trade needs a stop and a target", variant: "destructive" });
       return;
     }
-    // Same promotion as the entry card: a source name typed into the tag
-    // field moves to the source column rather than becoming a fake setup.
-    const promoted = splitSourceFromTags(
-      normalizeSetupTags(f.rationaleTags.split(",")),
-      knownSources,
-      source.trim() || null,
-    );
-    const rTags = promoted.tags;
-
     /*
      * The row this form describes, built the same way for what was loaded
      * and for what is on screen now, so that comparing the two leaves only

@@ -31,6 +31,17 @@ function afterGOf(e: KeyboardEvent): boolean {
   return after;
 }
 
+/* Per chart: whether a key is its own. */
+const taking = new WeakMap<HTMLElement, () => { mine: boolean; ours: boolean; search: boolean }>();
+/**
+ * Whether the chart in `el` takes a key: a letter where the pointer is over it or clicked last (or the page is a
+ * chart's, with its own symbol search), Ctrl+Z also after a click on the bars around it.
+ */
+export function takesKey(el: HTMLElement | null, what: "letter" | "undo"): boolean {
+  const s = el ? taking.get(el)?.() : undefined;
+  return !!s && (s.mine || (s.ours && (what === "undo" || s.search)));
+}
+
 const typing = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
@@ -64,13 +75,15 @@ export function ChartKeys({ host, dm, opts }: { host: MutableRefObject<HTMLDivEl
       setFlash(text);
       setTimeout(() => setFlash((f) => (f === text ? null : f)), 1200);
     };
+    // Several charts: the one under the pointer or last clicked; else the first.
+    const isOurs = () => charts.length === 1 || current === me || ((current == null || !charts.includes(current)) && charts[0] === me);
+    const at = host.current;
+    if (at) taking.set(at, () => ({ mine, ours: isOurs(), search: !!live.current.opts?.onLetter }));
     const key = (e: KeyboardEvent) => {
       if (typing(e.target) || !host.current) return;
       const afterG = afterGOf(e);
       if (e.repeat && e.key !== "Backspace") return;
-      // Several charts: the one under the pointer or last clicked; else the first.
-      const ours = charts.length === 1 || current === me || ((current == null || !charts.includes(current)) && charts[0] === me);
-      if (!ours) return;
+      if (!isOurs()) return;
       const s = live.current;
       if (s.help && e.key === "Escape") {
         setHelp(false);
@@ -129,6 +142,7 @@ export function ChartKeys({ host, dm, opts }: { host: MutableRefObject<HTMLDivEl
     window.addEventListener("keydown", key, true);
     return () => {
       clearTimeout(quiet);
+      if (at) taking.delete(at);
       charts.splice(charts.indexOf(me), 1);
       if (current === me) current = null;
       el?.removeEventListener("pointerenter", enter);
@@ -155,7 +169,7 @@ export function ChartKeys({ host, dm, opts }: { host: MutableRefObject<HTMLDivEl
         <div className="absolute left-1/2 top-3 z-[7] -translate-x-1/2 rounded border border-border bg-card/95 px-3 py-2 text-[12px] shadow-sm" onClick={() => setHelp(false)} data-testid="chart-keys-help">
           {shortcutList(!!opts?.onLetter).map(([k, what]) => (
             <div key={k} className="flex gap-3 leading-5">
-              <span className="w-20 shrink-0 font-mono text-muted-foreground">{k}</span>
+              <span className="w-24 shrink-0 font-mono text-muted-foreground">{k}</span>
               <span>{what}</span>
             </div>
           ))}

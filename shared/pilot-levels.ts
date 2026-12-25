@@ -10,7 +10,8 @@
  * Read from scratch from the bars each time, so the same bars always give the same trade. Nothing here places an
  * order: a paper account.
  */
-import { PILOT_RISK_INFERRED, type PilotBar, type PilotPos } from "./pilot";
+import { marketOf } from "./call-sheet-live";
+import { PILOT_RISK_INFERRED, charge, finish, sizeAt, type PilotBar, type PilotPos } from "./pilot";
 
 export type LevelStrategy = "confirm" | "limit";
 export interface PilotLevel {
@@ -53,7 +54,6 @@ const rangeBefore = (bars: PilotBar[], sec: number, fallback: number): number =>
   if (before.length < 5) return fallback;
   return before.reduce((a, b) => a + (b.h - b.l), 0) / before.length;
 };
-const r2 = (x: number): number => Math.round(x * 100) / 100;
 
 interface Plan {
   side: "long" | "short";
@@ -130,26 +130,27 @@ export function runLevel(s: LevelStrategy, l: PilotLevel, bars: PilotBar[], sinc
   const plan = planOf(s, l, bars, since);
   if (!plan || plan === "none") return null;
   const long = plan.side === "long";
-  const dir = long ? 1 : -1;
   const per = Math.abs(plan.entry - plan.stop);
   if (!(per > 0)) return null;
   const last = bars.length ? bars[bars.length - 1].t : since;
-  const pos: PilotPos = { id: levelPosId(s, l), source: l.source, instrument: l.instrument, side: plan.side, tier: 2, risk: PILOT_RISK_INFERRED, entry: plan.entry, stop0: plan.stop, stop: plan.stop, target: null, qty: PILOT_RISK_INFERRED / per, state: "waiting", seenAt: since, checkedTo: last, left: 1, realised: 0, took: [], strategy: s };
+  const pos: PilotPos = { id: levelPosId(s, l), source: l.source, instrument: l.instrument, market: marketOf(l.instrument), side: plan.side, tier: 2, risk: PILOT_RISK_INFERRED, entry: plan.entry, want: plan.entry, stop0: plan.stop, stop: plan.stop, target: null, qty: PILOT_RISK_INFERRED / per, state: "waiting", seenAt: since, checkedTo: last, left: 1, realised: 0, took: [], strategy: s };
   let filled = -1;
   for (let i = plan.fromIdx; i <= plan.toIdx && i < bars.length; i++) {
     const b = bars[i];
     if (long ? b.l <= plan.entry : b.h >= plan.entry) {
       // A bar that opens through the order fills at its open: the better price is the real one.
       const at = long ? Math.min(plan.entry, b.o) : Math.max(plan.entry, b.o);
-      pos.entry = at;
-      pos.qty = PILOT_RISK_INFERRED / Math.abs(at - plan.stop);
       filled = i;
+      // Opened past its own stop: there was never a trade there.
+      if (long ? at <= plan.stop : at >= plan.stop) return { ...pos, state: "done", left: 0, closedAt: b.t, how: "missed", r: 0 };
+      sizeAt(pos, at);
+      charge(pos, at, pos.qty, at === plan.entry);
       break;
     }
   }
   const out = (price: number, t: number, how: PilotPos["how"]): PilotPos => {
-    const pnl = dir * (price - pos.entry) * pos.qty;
-    return { ...pos, state: "done", left: 0, realised: r2(pnl), exit: price, closedAt: t, how, r: r2(pnl / pos.risk) };
+    finish(pos, how!, price, t);
+    return pos;
   };
   if (filled < 0) {
     const over = plan.toIdx < bars.length - 1 || nowMs / 1000 >= since + LEVEL_LIFE_S + 600;
@@ -160,6 +161,8 @@ export function runLevel(s: LevelStrategy, l: PilotLevel, bars: PilotBar[], sinc
   const risk = Math.abs(pos.entry - plan.stop);
   const back = s === "limit" ? 2 : 3;
   let reached = false;
+  // Price came to the order before it came to the stop behind it: a bar that did both stopped the trade.
+  if (long ? bars[filled].l <= pos.stop : bars[filled].h >= pos.stop) return out(pos.stop, bars[filled].t, "stop");
   for (let i = filled + 1; i < bars.length; i++) {
     const b = bars[i];
     if (long ? b.o <= pos.stop : b.o >= pos.stop) return out(b.o, b.t, "stop");
@@ -175,4 +178,24 @@ export function runLevel(s: LevelStrategy, l: PilotLevel, bars: PilotBar[], sinc
     }
   }
   return pos;
+}
+
+/**
+ * Whether a level's trade is one the log already holds under another level: two levels a few points apart turn on
+ * the same candle, two boxes share an edge, and a level is posted again the next day. One order, not several.
+ */
+export function sameOrder(p: PilotPos, log: PilotPos[]): boolean {
+  const gone = (x: PilotPos) => x.state === "done" && x.filledAt == null;
+  return log.some(
+    (x) =>
+      x.id !== p.id &&
+      x.strategy === p.strategy &&
+      x.source === p.source &&
+      x.instrument === p.instrument &&
+      x.side === p.side &&
+      x.want === p.want &&
+      // Given together, or the other had filled and was still on when this one was put out. An order that is
+      // still resting holds the place; one that ended unfilled leaves it to the newer post.
+      (x.seenAt === p.seenAt || (!gone(x) && x.seenAt < (p.closedAt ?? Infinity) && (x.closedAt ?? Infinity) > p.seenAt)),
+  );
 }

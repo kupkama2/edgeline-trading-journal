@@ -246,13 +246,10 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
     // The last days' calls, so each post is read next to what its coach said before.
     const cut = new Date(now - 8 * 86_400_000).toISOString().slice(0, 10);
     const calls = (await callSheetStore.list("calls")).map((d) => parse(d.body) as unknown as CallDoc).filter((c) => c && typeof c.date === "string" && c.date >= cut);
-    const writes: CallWrite[] = [];
     for (const { id, post } of waiting) {
       spent.n++;
-      writes.push(...(await readOne(id, post, { channels, sources, rules, tiers, trades, videos, schedule, calls }, now)));
+      await readOne(id, post, { channels, sources, rules, tiers, trades, videos, schedule, calls }, now);
     }
-    // One write for the whole batch, so the page is told once, not once a post.
-    if (writes.length) await applyCallWrites(writes, new Date(now).toISOString());
     return waiting.length;
   })().finally(() => {
     parsing = null;
@@ -287,15 +284,15 @@ async function historyFor(post: StoredPost, coach: string, ctx: ReadCtx, nowMs: 
   return h.text(prices).slice(0, 6000);
 }
 
-/** Read one post and say what it writes. A call merging into a day already holding writes from this batch is merged in place. */
-async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number): Promise<CallWrite[]> {
+/** Read one post and write what it says, before the post is marked as read: a restart in between reads it again rather than losing it. */
+async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number): Promise<void> {
   const now = new Date(nowMs).toISOString();
   const save = (patch: Partial<StoredPost>) => callSheetStore.set("posts", id, JSON.stringify({ ...post, ...patch }), now);
   const hint = coachForPost(post, ctx.channels, ctx.sources);
   // A channel nobody mapped, and no coach named: not worth a model's read. It waits as unassigned until the channel is mapped.
   if (!hint && !ctx.channels[post.channelId] && Object.keys(ctx.channels).length) {
     await save({ status: "unassigned", parsedAt: now, model: "none", coach: null });
-    return [];
+    return;
   }
   try {
     const open = hint ? openTradesOf(ctx.trades, hint) : [];
@@ -316,7 +313,7 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
     }
     if (parsed.kind === "noise") {
       await save({ status: "noise", parsedAt: now, model, coach: hint, result: { kind: "noise", confidence: parsed.confidence, writes: 0 } });
-      return [];
+      return;
     }
     const named = parsed.coach ? coachForPost({ channelId: "", author: parsed.coach, text: "" }, { "": { coaches: ctx.channels[post.channelId]?.coaches } }, ctx.sources) : null;
     if (parsed.kind === "video-summary" && parsed.summary) return await fileSummary(id, post, parsed, hint ?? named, ctx, now, model, save);
@@ -326,7 +323,7 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
     const coach = slot?.coach ?? hint ?? named;
     if (!coach) {
       await save({ status: "unassigned", parsedAt: now, model, coach: null, result: { kind: parsed.kind, confidence: parsed.confidence, writes: 0 } });
-      return [];
+      return;
     }
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
@@ -334,7 +331,7 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
       .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
       .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
     // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
-    if (writes.length) await applyCallWrites(writes.filter((w) => w.collection === "calls"), now);
+    if (writes.length) await applyCallWrites(writes, now);
     writes.filter((w) => w.collection === "trades").forEach((w) => {
       const i = ctx.trades.findIndex((t) => t.id === w.id);
       const doc = { ...(i >= 0 && w.op === "update" ? ctx.trades[i] : {}), ...(w.data ?? {}), id: w.id };
@@ -342,13 +339,11 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
       else ctx.trades.push(doc);
     });
     await save({ status: "parsed", parsedAt: now, model, coach, result: { kind: parsed.kind, confidence: parsed.confidence, writes: writes.length } });
-    return writes.filter((w) => w.collection !== "calls");
   } catch (err: any) {
     const tries = (post.tries ?? 0) + 1;
     const permanent = err instanceof Permanent;
     // Tried again in 10, then 40 minutes; a permanent failure, or the third, stays failed.
     await save({ status: "failed", parsedAt: now, coach: hint, tries, permanent, nextTryAt: new Date(nowMs + 10 * 60_000 * 4 ** (tries - 1)).toISOString(), error: String(err?.message ?? err).slice(0, 300) });
-    return [];
   }
 }
 
@@ -359,7 +354,7 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
  * the summary, a title naming the same show winning. With no video yet, one
  * is made from the summary. Levels in it still go into the coach's call.
  */
-async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, named: string | null, ctx: ReadCtx, now: string, model: string, save: (p: Partial<StoredPost>) => Promise<unknown>): Promise<CallWrite[]> {
+async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, named: string | null, ctx: ReadCtx, now: string, model: string, save: (p: Partial<StoredPost>) => Promise<unknown>): Promise<void> {
   const sum = parsed.summary!;
   const ytOf = (u?: string) => (u ? /(?:v=|youtu\.be\/|live\/)([A-Za-z0-9_-]{11})/.exec(u)?.[1] : undefined);
   const linked = [sum.videoUrl, ...post.links].map(ytOf).find(Boolean);
@@ -391,10 +386,10 @@ async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, nam
     const calls = writesFor({ ...parsed, trades: [], video: undefined }, post, coach, existing ? (parse(existing.body) as ExistingCall) : null).filter((w) => w.collection === "calls");
     if (calls.length) await applyCallWrites(calls, now);
   }
+  await applyCallWrites(writes, now);
   if (!video) ctx.videos.push({ id: vid, ...(writes[0].data ?? {}) });
   else Object.assign(video, fields);
   await save({ status: coach ? "parsed" : "unassigned", parsedAt: now, model, coach: coach ?? null, result: { kind: "video-summary", confidence: parsed.confidence, writes: writes.length + (coach ? parsed.items.length : 0) } });
-  return writes;
 }
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -530,11 +525,14 @@ export async function pollYoutube(): Promise<{ channels: number; posts: number }
   const rules = (await meta<{ rules?: VideoRule[] }>("videoRules"))?.rules ?? [];
   const tiers = (await meta<{ tiers?: Record<string, string> }>("coachPrefs"))?.tiers ?? {};
   let posts = 0;
-  const writes: CallWrite[] = [];
   for (const id of Array.from(new Set(ids))) {
     const res = await fetch(`https://www.youtube.com/feeds/videos.xml?channel_id=${id}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
-    if (!res?.ok) continue;
-    for (const e of parseYoutubeFeed(await res.text()).slice(0, 15)) {
+    // A body cut off halfway is a channel to read next time, not the end of the round.
+    const xml = res?.ok ? await res.text().catch(() => null) : null;
+    if (xml == null) continue;
+    const writes: CallWrite[] = [];
+    const read: (() => Promise<unknown>)[] = [];
+    for (const e of parseYoutubeFeed(xml).slice(0, 15)) {
       const p: IntakePost = { source: "youtube", channelId: id, messageId: e.videoId, author: e.author, postedAt: e.published || new Date().toISOString(), text: e.title, links: [e.url], imageUrls: [], channelName: e.author };
       const { id: postId, stored } = await ingestPost(p);
       if (!stored) continue;
@@ -548,10 +546,12 @@ export async function pollYoutube(): Promise<{ channels: number; posts: number }
       }
       const w = writesFor({ kind: "video", confidence: 1, items: [], trades: [], video: { title: e.title, url: e.url } }, p, coach, null).map((x) => withVideoTier(x, rules, tiers));
       writes.push(...w);
-      await callSheetStore.set("posts", postId, JSON.stringify({ ...p, status: "parsed", receivedAt: now, ...stamp, result: { kind: "video", confidence: 1, writes: w.length } }), now);
+      read.push(() => callSheetStore.set("posts", postId, JSON.stringify({ ...p, status: "parsed", receivedAt: now, ...stamp, result: { kind: "video", confidence: 1, writes: w.length } }), now));
     }
+    // The videos first, then the posts marked as read: a restart in between files them again.
+    if (writes.length) await applyCallWrites(writes);
+    for (const mark of read) await mark();
   }
-  if (writes.length) await applyCallWrites(writes);
   return { channels: ids.length, posts };
 }
 

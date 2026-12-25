@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coachRail, coachView, newsByCoach, newsByThing, nextCoach, unseenMarks } from "../shared/call-sheet-coach";
+import { coachRail, coachView, newsByThing, nextCoach, unseenMarks } from "../shared/call-sheet-coach";
 import type { CallCtx, CallDoc, CoachTrade } from "../shared/call-sheet-view";
 
 const base = (calls: CallDoc[], trades: CoachTrade[] = [], extra: Partial<CallCtx> = {}): CallCtx => ({
@@ -194,22 +194,6 @@ describe("the coach rail", () => {
   });
 });
 
-describe("what is new, by coach", () => {
-  it("is one group per coach, newest coach first, with the symbols named", () => {
-    const g = newsByCoach([
-      { at: "2026-03-10T09:00:00Z", kind: "call", source: "c-one", instrument: "ES" },
-      { at: "2026-03-10T10:00:00Z", kind: "call", source: "c-two", instrument: "BTC" },
-      { at: "2026-03-10T11:00:00Z", kind: "level", source: "c-one", instrument: "NQ" },
-      { at: "2026-03-10T08:00:00Z", kind: "trade_open", source: "c-one", instrument: "NQ", tradeId: "t9" },
-    ]);
-    expect(g.map((x) => [x.source, x.items.length, x.instruments.join(" ")])).toEqual([
-      ["c-one", 3, "ES NQ"],
-      ["c-two", 1, "BTC"],
-    ]);
-    expect(unseenMarks(g[0].items)).toEqual({ instruments: new Set(["ES", "NQ"]), trades: new Set(["t9"]) });
-  });
-});
-
 import { laterTargets, tradeLadders } from "../shared/call-sheet-trades";
 describe("a layered entry", () => {
   const t: CoachTrade = { id: "x", source: "c-one", instrument: "AAA", status: "open", entry: 100, ladders: [100, 95, 90], filled: [100], target: 120, targets: [120, 130] };
@@ -239,5 +223,16 @@ describe("what is new, one thing at a time", () => {
       ["c-two", "BTC", 1],
       ["c-one", "ES", 1],
     ]);
+  });
+});
+
+describe("what is new in a group of lines", () => {
+  it("marks each instrument once, and the trades named", () => {
+    const items = [
+      { at: "2026-03-10T09:00:00Z", kind: "call", source: "c-one", instrument: "ES" },
+      { at: "2026-03-10T11:00:00Z", kind: "level", source: "c-one", instrument: "NQ" },
+      { at: "2026-03-10T08:00:00Z", kind: "trade_open", source: "c-one", instrument: "NQ", tradeId: "t9" },
+    ];
+    expect(unseenMarks(items)).toEqual({ instruments: new Set(["ES", "NQ"]), trades: new Set(["t9"]) });
   });
 });

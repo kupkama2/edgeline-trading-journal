@@ -1,38 +1,16 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
 import { rm, readFile, readdir, writeFile } from "node:fs/promises";
-import zlib, { brotliCompressSync } from "node:zlib";
+import zlib from "node:zlib";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { compressible } from "../server/precompressed";
 
+const brotli = promisify(zlib.brotliCompress);
+
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
-const allowlist = [
-  "@google/generative-ai",
-  "axios",
-  "cors",
-  "date-fns",
-  "drizzle-orm",
-  "drizzle-zod",
-  "express",
-  "express-rate-limit",
-  "express-session",
-  "fflate",
-  "jsonwebtoken",
-  "memorystore",
-  "multer",
-  "nanoid",
-  "nodemailer",
-  "openai",
-  "passport",
-  "passport-local",
-  "stripe",
-  "uuid",
-  "ws",
-  "xlsx",
-  "zod",
-  "zod-validation-error",
-];
+const allowlist = ["drizzle-orm", "drizzle-zod", "express", "express-session", "fflate", "ws", "zod"];
 
 async function buildAll() {
   await rm("dist", { recursive: true, force: true });
@@ -48,16 +26,17 @@ async function buildAll() {
   const assets = "dist/public/assets";
   let plain = 0;
   let packed = 0;
-  for (const name of await readdir(assets).catch(() => [] as string[])) {
-    if (!compressible(name)) continue;
+  // All at once: Node compresses them on several cores.
+  const names = (await readdir(assets).catch(() => [] as string[])).filter(compressible);
+  await Promise.all(names.map(async (name) => {
     const body = await readFile(`${assets}/${name}`);
     // Not worth a second file, or a second header, under a kilobyte.
-    if (body.length < 1024) continue;
-    const br = brotliCompressSync(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: zlib.constants.BROTLI_MAX_QUALITY, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } });
+    if (body.length < 1024) return;
+    const br = await brotli(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: zlib.constants.BROTLI_MAX_QUALITY, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: body.length } });
     await writeFile(`${assets}/${name}.br`, br);
     plain += body.length;
     packed += br.length;
-  }
+  }));
   console.log(`brotli copies: ${(plain / 1024).toFixed(0)} kB -> ${(packed / 1024).toFixed(0)} kB`);
 
   /*

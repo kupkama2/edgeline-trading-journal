@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_CLOSE_READ, closeReadEmpty, closeReadSummary, normalizeCloseRead } from "../shared/close-read";
+import { EMPTY_CLOSE_READ, closeReadSummary, normalizeCloseRead } from "../shared/close-read";
 
 /**
  * The model reads the note; this decides what may be written from it.
@@ -92,7 +92,7 @@ describe("reading a close note", () => {
     expect(normalizeCloseRead(null, demons)).toEqual(EMPTY_CLOSE_READ);
     expect(normalizeCloseRead("stop", demons)).toEqual(EMPTY_CLOSE_READ);
     expect(normalizeCloseRead({ demons: "Moved Stop Early" }, demons)).toEqual(EMPTY_CLOSE_READ);
-    expect(closeReadEmpty(normalizeCloseRead({}, demons))).toBe(true);
+    expect(normalizeCloseRead({}, demons)).toEqual(EMPTY_CLOSE_READ);
   });
 });
 

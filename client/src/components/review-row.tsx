@@ -27,7 +27,7 @@ import { isMiss, isReviewed } from "@shared/review";
 import { StyleChip } from "@/components/style-switcher";
 import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { useToast } from "@/hooks/use-toast";
-import type { TradeWithTags, UpdateTrade } from "@shared/schema";
+import type { TradeWithTags } from "@shared/schema";
 import { rewardToRisk } from "@shared/missed";
 
 const TradeChart = lazy(() =>
@@ -111,10 +111,12 @@ export function ReviewRow({
     });
   }, [t.wellTraded, t.tradedPoorly, t.tilt, t.reviewedAt]);
 
+  /** Null when it did not save. */
   const write = (patch: Record<string, unknown>) => {
     setSaving((n) => n + 1);
     return update
       .mutateAsync({ id: t.id, trade: patch as any })
+      .then((saved: any) => ({ reading: saved?.noteReading === true }))
       .catch((err: any) => {
         // What was shown ahead of the save did not happen: back to what the trade says.
         setAhead({});
@@ -123,6 +125,7 @@ export function ReviewRow({
           description: String(err?.message ?? err).slice(0, 160),
           variant: "destructive",
         });
+        return null;
       })
       .finally(() => setSaving((n) => n - 1));
   };
@@ -162,7 +165,7 @@ export function ReviewRow({
     setReading(true);
     try {
       // The note as saved is what gets read, so an unsaved edit is saved first.
-      if (note.trim() !== (t.notes ?? "").trim()) await write({ notes: note.trim() || null });
+      if (note.trim() !== (t.notes ?? "").trim() && !(await write({ notes: note.trim() || null }))) return;
       const r = await readTradeNote(t.id);
       if (!r) {
         toast({ title: "Couldn't read that", description: "The note is saved either way." });
@@ -203,9 +206,9 @@ export function ReviewRow({
     const reviewedAt = done ? null : new Date().toISOString();
     setAhead((a) => ({ ...a, reviewedAt }));
     // The note goes along only when it was typed here: an untouched box is not a reason to write over the trade's note.
-    await write({ ...unsavedNote(), reviewedAt });
-    // The server reads a closed trade's changed note on its own; say so.
-    if (changed && t.status === "closed") setRead("reading the note — the grades follow in a moment");
+    const saved = await write({ ...unsavedNote(), reviewedAt });
+    // The server reads a closed trade's changed note on its own, and says when it is.
+    if (changed && saved?.reading) setRead("reading the note — the grades follow in a moment");
   }
 
   const when = new Date(t.exitTime ?? t.entryTime).toLocaleDateString(undefined, {

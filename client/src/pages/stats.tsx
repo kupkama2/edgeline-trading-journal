@@ -29,22 +29,13 @@ import { CURRENT, ChapterSwitch, useChapters } from "@/lib/chapters";
 import { PlacementCard } from "@/components/placement-card";
 import { ReviewGate, useReviewPressure } from "@/components/review-debt";
 import { useStyleScopedTrades } from "@/lib/style-filter";
-import { useMistakeTags, useTrades } from "@/lib/data";
+import { useMistakeTags } from "@/lib/data";
 import { StatsAnswerCard } from "@/components/stats-answer";
 import { closedTrades } from "@shared/breakdowns";
 import Analysis from "@/pages/analysis";
 // The Habits half is the only place the charting library is used, and it is most of this page's weight: fetched when that half is first asked for, not with the Edge half everyone lands on.
 const loadDashboard = () => import("@/pages/dashboard");
 const Dashboard = lazy(loadDashboard);
-import { scrollToAnchor, takeJumpSection } from "@/lib/jump";
-
-/**
- * The anchor waiting to be scrolled to, read during the very first render so
- * the half is already correct by the time anything mounts. Module scope rather
- * than state: it must survive the render that consumed it without causing a
- * second one, and it is cleared the moment it is used.
- */
-let pendingAnchor: string | null = null;
 
 const HALVES = [
   { id: "edge", label: "Edge", icon: BarChart3 },
@@ -59,25 +50,8 @@ export default function Stats() {
   // /analysis silently shows whichever half was last looked at.
   const [onDashboard] = useRoute("/dashboard");
   const [onAnalysis] = useRoute("/analysis");
-  // A figure clicked on the homepage names both the half and the card, since
-  // neither is recoverable from the URL. Consumed once, on arrival.
-  const [half, setHalf] = useState<Half>(() => {
-    const jump = takeJumpSection();
-    if (jump) {
-      pendingAnchor = jump.anchor;
-      return jump.half;
-    }
-    return onDashboard ? "habits" : "edge";
-  });
+  const [half, setHalf] = useState<Half>(onDashboard ? "habits" : "edge");
   useEffect(() => {
-    if (pendingAnchor) {
-      // The card to scroll to may be in the half still being fetched.
-      const anchor = pendingAnchor;
-      if (half === "habits") void loadDashboard().then(() => scrollToAnchor(anchor), () => {});
-      else scrollToAnchor(anchor);
-      pendingAnchor = null;
-      return;
-    }
     if (onDashboard) setHalf("habits");
     else if (onAnalysis) setHalf("edge");
   }, [onDashboard, onAnalysis]);

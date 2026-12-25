@@ -34,6 +34,10 @@ const book: Order[] = [];
 let nextOid = 1000;
 let mid = 100_000;
 let refuseModify = false;
+/** Answers for the next entries sent, before they reach the book: null takes it as usual. */
+const nextEntries: (null | (() => string))[] = [];
+/** Run once when the bars are asked for: what he does while a pass is reading. */
+let duringBars: (() => Promise<unknown>) | null = null;
 /** Minute → that bar's high and low; any other minute is flat at the mid. */
 const tape = new Map<number, { h: number; l: number }>();
 const exchanged: any[] = [];
@@ -60,7 +64,7 @@ function startVenue(): Promise<string> {
   const venue: Server = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
-    req.on("end", () => {
+    req.on("end", async () => {
       const b = JSON.parse(body || "{}");
       const json = (x: unknown) => {
         res.setHeader("content-type", "application/json");
@@ -72,6 +76,9 @@ function startVenue(): Promise<string> {
         if (b.type === "frontendOpenOrders") return json(book);
         if (b.type === "userFills" || b.type === "userFillsByTime") return json(fills);
         if (b.type === "candleSnapshot") {
+          const act = duringBars;
+          duringBars = null;
+          await act?.();
           const out: any[] = [];
           for (let t = Math.ceil(b.req.startTime / M) * M; t <= b.req.endTime; t += M) {
             const k = tape.get(t) ?? { h: mid, l: mid };
@@ -85,6 +92,8 @@ function startVenue(): Promise<string> {
         const a = b.action;
         exchanged.push(a);
         if (a.type === "order") {
+          const refuse = nextEntries.shift();
+          if (refuse) return json({ status: "ok", response: { type: "order", data: { statuses: [{ error: refuse() }] } } });
           const [entry, ...exits] = a.orders;
           const o = asOrder(entry, nextOid++);
           o.children = exits.map((w: any) => asOrder(w, nextOid++));
@@ -331,6 +340,26 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     expect(book.some((o) => o.oid === shortOrder.oid)).toBe(true);
     expect((await rules.listRules(userId)).find((x) => x.id === made[0].id)).toMatchObject({ status: "done", note: "its condition can no longer happen" });
     book.splice(book.indexOf(shortOrder), 1);
+  });
+
+  it("says which order of a failed plan was pulled, and which was no longer there to pull", async () => {
+    nextEntries.push(null, () => "Insufficient margin.");
+    await expect(rules.createWhen(userId, pair())).rejects.toThrow(/Insufficient margin.* 1 order already placed was pulled again\.$/);
+    // The first fills before the second is refused: it is not on the book to pull, and that is said.
+    nextEntries.push(null, () => (book.pop(), "Insufficient margin."));
+    await expect(rules.createWhen(userId, pair())).rejects.toThrow(/Look at the venue: long 98,000 was no longer resting: it may have filled\.$/);
+  });
+
+  it("keeps the ends he set while a pass was reading the bars", async () => {
+    const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", drawingId: "d-moved", a: { t: start - 60 * M, p: 90_000 }, b: { t: start - M, p: 100_000 }, follow: true, until: 0.786, alerts: [], confirm: true });
+    tape.set(start + 40 * M, { h: 105_000, l: 101_000 });
+    duringBars = () => rules.patchFib(userId, fib.id, { a: { t: start - 50 * M, p: 95_000 }, follow: false });
+    await rules.checkRules(start + 42 * M);
+    expect(duringBars).toBeNull();
+    const kept = (await rules.listRules(userId)).find((x) => x.id === fib.id)!;
+    expect((kept.state as any).a.p).toBe(95_000);
+    expect((kept.state as any).b.p).toBe(100_000);
+    await rules.stopRule(userId, fib.id);
   });
 
   it("refuses a plan that cannot be armed before a single order goes out", async () => {

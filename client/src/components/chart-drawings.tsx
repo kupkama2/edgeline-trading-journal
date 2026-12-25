@@ -20,12 +20,18 @@ import type { DrawingKind, DrawingManager } from "lightweight-charts-drawing";
 type DrawingLib = typeof import("lightweight-charts-drawing");
 import { positionOf } from "@shared/setup-facts";
 import { POS_BLUE, POS_GREY, swapOldPositionColours } from "@/lib/position-colours";
-import { Anchor, ArrowDownRight, ArrowRightFromLine, ArrowUpRight, ChartBarBig, DollarSign, Equal, Eye, EyeOff, Magnet, Minus, MousePointer2, MoveUpRight, Rows3, SeparatorVertical, Square, Star, Trash2, TrendingUp, Type } from "lucide-react";
+import { ChevronRight, Copy, DollarSign, Ellipsis, Lock, LockOpen, Trash2 } from "lucide-react";
 import { scopedKey } from "@/lib/scoped-storage";
 import { DRAWINGS_EVENT } from "@/lib/chat-drawings";
 import { CHART_STATE_EVENT } from "@/lib/chart-sync";
-import { setToolHost, useFavourites } from "@/lib/favorites";
-import { deleteTemplate, saveTemplate, useTemplates, type Template } from "@/lib/drawing-templates";
+import { addToolHost, useFavourites } from "@/lib/favorites";
+import { defaultStyleOf, deleteTemplate, saveTemplate, setDefaultStyle, useDefaultStyles, useTemplates, type Template } from "@/lib/drawing-templates";
+import { EMOJI, groupOf, ICONS_GROUP, moveTool, noteTool, setDrawMode, setToolBar, stretchOf, toolOf, topOf, useDrawMode, useLastTools, useToolBar } from "@/lib/draw-tools";
+import { chartMode, setChartMode, useChartMode, useZoomed, zoomOut } from "@/lib/chart-mode";
+import { ICONS } from "@/components/chart/tool-icons";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { applyTemplate, dashOf, hasStroke, isLine, LABEL_KINDS, leveled, setDash, setSwatch, setWidth, swatches, switches, TEXT_KINDS, widthOf, widthsOf, type Style } from "@/lib/drawing-style";
+import { GroupMenu, LevelsMenu, LineMenu, MoreMenu, SwatchMenu, TemplateMenu, TextMenu, ToolsMenu } from "@/components/chart/drawing-panel";
 import { FIB_BANDS, liveAlertsOf, liveFibs, sameBand, untilOf, useCreateRule, usePatchFib, useRules, useStopRule, type RuleView } from "@/lib/terminal-rules";
 import { useToast } from "@/hooks/use-toast";
 import { ZoneShade, type Seg } from "@/components/chart/shades";
@@ -48,7 +54,7 @@ export const FIB_MAIN = [0.382, 0.618, 0.66, 0.7275, 0.757, 0.786];
 const ORANGE = "255,152,0";
 const BLUE = "76,141,255";
 
-type Lvl = { coeff: number; color: string; visible: boolean; width?: number };
+type Lvl = { coeff: number; color: string; visible: boolean; width?: number; style?: "solid" | "dashed" | "dotted" };
 export function fibLevels(rgb: string): Lvl[] {
   const c = (a: number) => `rgba(${rgb},${a})`;
   // A shading step: its colour fills the band under it; its own line is too thin to see.
@@ -78,9 +84,13 @@ export function fibLevels(rgb: string): Lvl[] {
   return out.sort((a, b) => a.coeff - b.coeff);
 }
 
+const DASHES: Record<string, number[]> = { solid: [], dashed: [5, 4], dotted: [1.5, 3] };
+
 /** Lines and text drawn by hand: a light grey that reads on the dark chart (and the light one), as the box. */
 const LINE_GREY = "#9598A1";
 const TEXT_GREY = "#B2B5BE";
+
+const GREY_LINES = new Set<string>(["ray", "arrow", "vertical-line", "extended-line", "info-line", "trend-angle", "horizontal-ray", "cross-line"]);
 
 const isBear = (d: { points: { price: number }[] }) => d.points.length >= 2 && d.points[1].price < d.points[0].price;
 
@@ -109,10 +119,24 @@ const fastFormat = {
   },
 };
 
+/**
+ * The labels the library words worse than they need to be; undefined leaves its own. A drawn trade says how far the
+ * target and the stop are and what it pays for its risk: the library adds an amount and a quantity worked out from an
+ * account of 1000 it made up (on BTC the quantity read 0). A measured move loses its count of ticks (369047 on BTC),
+ * and a regression's fit its sixteen decimals.
+ */
+export function plainLabel(l: { id: string; text?: string; distance?: number; percent?: number; ratio?: number; digits?: number; r?: number }): string | undefined {
+  if (l.id === "position-middle") return l.ratio == null ? undefined : `${Number(l.ratio.toFixed(2))}R`;
+  if (l.id === "position-target" || l.id === "position-stop") return l.distance == null || l.percent == null ? undefined : `${fastNumber(l.distance, l.digits ?? 2, true)} (${l.percent.toFixed(2)}%)`;
+  if (l.id === "price-range") return l.text?.replace(/%\),? [\u2212\d,.-]+$/, "%)");
+  if (l.id === "pearson") return l.r?.toFixed(2);
+  return undefined;
+}
+
 function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDefaults }: DrawingLib) {
   if (defaultsSet) return;
   defaultsSet = true;
-  setDefaultStyleOverride((kind) => {
+  ownStyle = (kind) => {
     if (kind === "fixed-range-volume-profile") {
       // His "Grey VP" drawing template on TradingView: total volume in faint grey, the value area (65%) a step
       // stronger, an orange POC and blue VAH / VAL, 500 rows, the histogram 10% of the box wide from the left.
@@ -157,7 +181,7 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
       const grey = "#787B86";
       return { ...factoryStyleFor(kind), color: "rgba(120, 123, 134, 0)", width: 1, backgroundColor: grey, fillBackground: true, transparency: 85, rectMiddleLine: { visible: true, color: grey, width: 1, style: "dotted" } };
     }
-    if (kind === "ray" || kind === "arrow" || kind === "vertical-line") {
+    if (GREY_LINES.has(kind)) {
       // A light grey line, as the box: the library's blue is the app's colour for buttons and links.
       return { ...factoryStyleFor(kind), color: LINE_GREY, textColor: LINE_GREY, width: kind === "vertical-line" ? 1 : 2 };
     }
@@ -177,7 +201,11 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
       // Plain light text on the chart, no box.
       return { ...factoryStyleFor(kind), color: TEXT_GREY, textColor: TEXT_GREY, fontSize: 13, fillBackground: false, drawBorder: false };
     }
-    if (kind !== "fib-retracement") return undefined;
+    if (kind !== "fib-retracement") {
+      // The tools behind the three dots: the library's blue, the app's colour for buttons and links, is grey here too.
+      if (kind === "trend-line" || kind === "horizontal-line") return undefined;
+      return JSON.parse(JSON.stringify(factoryStyleFor(kind)).replace(/#2962ff/gi, LINE_GREY));
+    }
     // factoryStyleFor, not defaultStyleFor: the latter reads this override and would recurse.
     const base = factoryStyleFor("fib-retracement");
     return {
@@ -191,42 +219,32 @@ function setDefaults({ setDefaultStyleOverride, factoryStyleFor, volumeProfileDe
       horzLabelsAlign: "right",
       levels: fibLevels(ORANGE),
     };
-  });
+  };
+  setDefaultStyleOverride((kind) => (defaultStyleOf(kind) as any) ?? ownStyle(kind as DrawingKind));
 }
-
-/** Labels only on his six levels; the shading steps stay unlabelled. */
-const formatLabel = (l: { id: string; coeff?: number }) =>
-  l.id === "fib-level" && l.coeff != null && !FIB_MAIN.some((m) => Math.abs(m - l.coeff!) < 1e-6) ? "" : undefined;
+/** A tool's style as Edgeline draws it, whatever was chosen for new drawings; undefined where the library's own is used. */
+let ownStyle: (kind: DrawingKind) => any = () => undefined;
 
 /** A market, whatever feed draws it: BTCUSDT, BTC and a venue's own prefix are one market, so its drawings are on every chart of it. */
 export const drawingsMarket = (symbol: string) => symbol.toUpperCase().replace(/^.*:/, "").replace(/(USDT|USDC)$/, "") || symbol.toUpperCase();
 const rawKey = (symbol: string) => scopedKey(`edgeline.drawings.v1.${symbol}`);
 const storeKey = (symbol: string) => rawKey(drawingsMarket(symbol));
 
-export const TOOLS: { kind: DrawingKind; label: string; Icon: typeof Minus }[] = [
-  { kind: "trend-line", label: "Trend line", Icon: TrendingUp },
-  { kind: "ray", label: "Ray", Icon: ArrowRightFromLine },
-  { kind: "horizontal-line", label: "Horizontal line", Icon: Minus },
-  { kind: "vertical-line", label: "Vertical line", Icon: SeparatorVertical },
-  { kind: "parallel-channel", label: "Parallel channel", Icon: Equal },
-  { kind: "fib-retracement", label: "Fib retracement", Icon: Rows3 },
-  { kind: "rectangle", label: "Box", Icon: Square },
-  { kind: "long-position", label: "Long position", Icon: ArrowUpRight },
-  { kind: "short-position", label: "Short position", Icon: ArrowDownRight },
-  { kind: "fixed-range-volume-profile", label: "Fixed range volume profile", Icon: ChartBarBig },
-  { kind: "anchored-vwap", label: "Anchored VWAP", Icon: Anchor },
-  { kind: "arrow", label: "Arrow", Icon: MoveUpRight },
-  { kind: "text", label: "Text", Icon: Type },
-];
-
 /* What the selected drawing's panel needs from the layer: a drawing's real style, and a way to set it. */
-type Extras = { chart: IChartApi; undo: () => boolean; redo: () => boolean; styleOf: (id: string) => any; setStyle: (id: string, style: any) => void; defaultStyle: (kind: string) => any };
+type Extras = { chart: IChartApi; undo: () => boolean; redo: () => boolean; styleOf: (id: string) => any; setStyle: (id: string, style: any) => void; /** Edgeline's own style for a tool, and the library's. */ ownStyle: (kind: string) => any; factoryStyle: (kind: string) => any; clone: (id: string) => void };
 const extras = new WeakMap<object, Extras>();
 export const drawingExtras = (dm: DrawingManager | null): Extras | null => (dm ? extras.get(dm) ?? null : null);
 
 /* The magnet button's state per chart, for what snaps beside the drawings (the measure). On until turned off, as the layer starts. */
 const magnets = new WeakMap<object, boolean>();
 export const magnetOn = (dm: DrawingManager | null): boolean => (dm ? magnets.get(dm) ?? true : false);
+
+/** Shift is the drawings' own now: a tool is in hand, or the pointer is on a picked drawing. */
+export const drawingBusy = (dm: DrawingManager | null): boolean => {
+  if (!dm) return false;
+  const on = dm.hoveredId();
+  return dm.tool() != null || (on != null && dm.selection().includes(on));
+};
 
 /** A fib's level price: 1 where it was drawn from, 0 where it was drawn to, as on TradingView. */
 const fibPrice = (d: { points: { price: number }[] }, coeff: number) => d.points[1].price + (d.points[0].price - d.points[1].price) * coeff;
@@ -285,22 +303,6 @@ const solid = (c: string, a: number) => {
   const m = /^rgba\(([^)]*),\s*[\d.]+\)$/.exec(c.replace(/\s+/g, ""));
   return m ? `rgba(${m[1]},${a})` : alphaTimes(c, a);
 };
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function fibFaded(base: any, d: any, chart: { chart: IChartApi; series: ISeriesApi<"Candlestick"> }, bars?: () => { c: number }[]): any {
-  const last = bars?.().at(-1)?.c;
-  const h = chart.chart.panes()[0]?.getHeight() ?? 0;
-  const yNow = last != null ? chart.series.priceToCoordinate(last) : null;
-  if (yNow == null || !h) return base;
-  const levels = (base.levels ?? []).map((l: Lvl) => {
-    const y = chart.series.priceToCoordinate(fibPrice(d, l.coeff));
-    if (y == null) return l;
-    const f = Math.abs(y - yNow) / h;
-    const k = Math.round(Math.max(0, Math.min(1, 1 - (f - 0.15) / 0.35)) * 10) / 10;
-    if (k >= 1) return l;
-    return k <= 0 ? { ...l, visible: false } : { ...l, color: alphaTimes(l.color, k) };
-  });
-  return { ...base, levels };
-}
 
 /**
  * Attach the drawing layer to a chart while `symbol` is set. Returns the
@@ -330,7 +332,20 @@ export function useChartDrawings(
       const m = new lib.DrawingManager(chart.chart, chart.series, {
         magnet: "weak",
         keyboard: false,
-        formatLabel: formatLabel as any,
+        // Press, drag, release draws a line in one go, as on TradingView; two clicks still do. A point let go past the edge lands on it.
+        dragToPlace: true,
+        clampToPane: true,
+        // A fingertip is wider than a mouse's point.
+        touchHitTolerance: 16,
+        // A shading step of a fib is a level to the library, but not one to name: its line is too thin to see.
+        formatLabel: ((l: { id: string; text: string; coeff?: number; drawingId?: string; kind?: string; r?: number; distance?: number; percent?: number; ratio?: number; digits?: number }) => {
+          const said = plainLabel(l);
+          if (said != null) return said;
+          if (l.id !== "fib-level" || l.kind !== "fib-retracement" || l.coeff == null || FIB_MAIN.includes(l.coeff)) return undefined;
+          const d = m.get(l.drawingId ?? "");
+          const lv = (d ? baseOf(d).levels : null)?.find((x: Lvl) => Math.abs(x.coeff - l.coeff!) < 1e-6 && isLine(x));
+          return d && !lv ? "" : undefined;
+        }) as any,
         ...(barsRef.current
           ? { bars: () => libBars(barsRef.current?.() ?? []) }
           : {}),
@@ -343,14 +358,22 @@ export function useChartDrawings(
       const canon = new Map<string, any>();
       let quiet = false;
       const baseOf = (d: any) => canon.get(d.id) ?? d.style;
+      const market = drawingsMarket(symbol);
+      let telling: ReturnType<typeof setTimeout> | null = null;
       const save = () => {
         try {
-          if (!m.drawings().length) return localStorage.removeItem(storeKey(symbol));
-          const list = JSON.parse(m.exportJSON()).map((d: any) => (canon.has(d.id) ? { ...d, style: canon.get(d.id) } : d));
-          localStorage.setItem(storeKey(symbol), JSON.stringify(list));
+          if (!m.drawings().length) localStorage.removeItem(storeKey(symbol));
+          else localStorage.setItem(storeKey(symbol), snap());
         } catch {
           /* Storage full or blocked: the drawings stay on screen for this visit. */
         }
+        // Another chart of the same market on the page takes them in, once a drag rests.
+        if (telling) clearTimeout(telling);
+        telling = setTimeout(tell, 60);
+      };
+      const tell = () => {
+        telling = null;
+        window.dispatchEvent(new CustomEvent(DRAWINGS_EVENT, { detail: { market } }));
       };
       /* While a fib is lit its 0 and 1 run across the whole chart, so the range's top and bottom can be lined up
          with the candles it was drawn from. */
@@ -389,9 +412,8 @@ export function useChartDrawings(
           out.forEach((f, i) => {
             const k = base.edgelineFade !== false ? nearness(f.price, chart, last) : 1;
             if (k <= 0) return;
-            const main = FIB_MAIN.some((c) => Math.abs(c - f.coeff) < 1e-6);
             at.set(f.coeff, { ...f, color: lines[i].color, k });
-            segs.push({ price: f.price, color: solid(lines[i].color, 0.9 * k), from: (f.from / 1000) as any, touch: f.touch != null ? ((f.touch / 1000) as any) : null, dash: [], ...(main ? { label: String(f.coeff), rank: k } : {}) });
+            segs.push({ price: f.price, color: solid(lines[i].color, 0.9 * k), from: (f.from / 1000) as any, touch: f.touch != null ? ((f.touch / 1000) as any) : null, dash: DASHES[lines[i].style ?? "solid"], wide: lines[i].width, label: String(f.coeff), rank: k });
           });
           // His two pockets, shaded between their lines.
           for (const [a, b] of [[0.618, 0.66], [0.7275, 0.786]]) {
@@ -460,7 +482,8 @@ export function useChartDrawings(
         /* A broken entry is dropped rather than blocking the chart. */
       }
       /* Ctrl+Z: the drawings as they were before each change. A drag sends many changes; one pause of half a
-         second between them makes a new step, so an undo takes back the whole drag. */
+         second between them makes a new step, so an undo takes back the whole drag. One drawn or removed is a step
+         of its own however soon it follows; many removed at once are one. */
       const snap = () => {
         try {
           return JSON.stringify(JSON.parse(m.exportJSON()).map((d: any) => (canon.has(d.id) ? { ...d, style: canon.get(d.id) } : d)));
@@ -473,12 +496,21 @@ export function useChartDrawings(
       const future: string[] = [];
       let last = snap();
       let lastAt = 0;
+      // The chart is built anew for another theme or market: back on this one, its steps are still there to take back.
+      const kept = steps.get(storeKey(symbol));
+      if (kept?.last === last) {
+        history.push(...kept.history);
+        future.push(...kept.future);
+      }
+      let count = m.drawings().length;
       const off = m.on("change", () => {
         if (quiet) return;
         const now = Date.now();
         const cur = snap();
         if (cur !== last) {
-          if (now - lastAt > 500) history.push(last);
+          const n = m.drawings().length;
+          if (now - lastAt > (n === count ? 500 : 30)) history.push(last);
+          count = n;
           future.length = 0;
           if (history.length > 100) history.shift();
           last = cur;
@@ -489,6 +521,7 @@ export function useChartDrawings(
       });
       const restore = (to: string) => {
         quiet = true;
+        const picked = m.selection().slice();
         try {
           m.clear();
           canon.clear();
@@ -496,9 +529,14 @@ export function useChartDrawings(
         } finally {
           quiet = false;
         }
-        last = to;
+        // As the layer writes it, not as it came: else its own save would look like another chart's.
+        last = snap();
         lastAt = 0;
+        count = m.drawings().length;
         save();
+        // What was picked stays picked, where it is still there: its panel does not close on an undo.
+        const still = picked.filter((id) => m.get(id));
+        if (still.length) m.select(still);
         dress();
       };
       const redo = () => {
@@ -512,38 +550,14 @@ export function useChartDrawings(
         const prev = history.pop();
         if (prev == null) return false;
         future.push(last);
-        quiet = true;
-        try {
-          m.clear();
-          canon.clear();
-          m.importJSON(swapOldPositionColours(prev));
-        } finally {
-          quiet = false;
-        }
-        last = prev;
-        lastAt = 0;
-        save();
-        dress();
+        restore(prev);
         return true;
       };
       const offSel = m.on("selection", dress);
-      /* A text placed, or double-clicked: he types its words. Asked after the click is done, so the library's own
-         gesture ends first; a new text left empty is taken away again. */
-      const offText = m.on("textEdit", (d: any) => {
-        const fresh = !d.text;
-        setTimeout(() => {
-          const now = m.drawings().find((x: any) => x.id === d.id) as any;
-          if (!now) return;
-          const t = window.prompt("Text", now.text ?? "");
-          if (t == null || !t.trim()) {
-            if (fresh && !now.text) m.remove(now.id);
-            return;
-          }
-          if (t !== now.text) m.update({ ...now, text: t });
-        }, 0);
-      });
+      /* A text placed, or double-clicked: the panel's text field opens. Asked after the click is done, so the
+         library's own gesture ends first; a new text left empty is taken away again. */
+      const offText = m.on("textEdit", (d: any) => setTimeout(() => askText(m, d.id, !d.text), 0));
       /* Drawings added from elsewhere (the chat, or another device): taken in as one step that Ctrl+Z takes back. */
-      const market = drawingsMarket(symbol);
       const takeIn = (e: Event) => {
         const d = (e as CustomEvent).detail ?? {};
         if (d.market !== market && !(Array.isArray(d.keys) && d.keys.includes(`drawings.v1.${market}`))) return;
@@ -559,6 +573,11 @@ export function useChartDrawings(
         future.length = 0;
         restore(stored);
       };
+      /* Drawn in another tab or window of this browser: taken in, or the next line drawn here would be saved over it. */
+      const otherTab = (e: StorageEvent) => {
+        if (e.key === storeKey(symbol)) takeIn(new CustomEvent(DRAWINGS_EVENT, { detail: { market } }));
+      };
+      window.addEventListener("storage", otherTab);
       window.addEventListener(DRAWINGS_EVENT, takeIn);
       window.addEventListener(CHART_STATE_EVENT, takeIn);
       // Hover, pan, zoom and new prices all change how a fib is dressed.
@@ -583,14 +602,34 @@ export function useChartDrawings(
         setStyle: (id, style) => {
           const d = m.drawings().find((x: any) => x.id === id) as any;
           if (!d) return;
-          canon.set(id, style);
+          // Only a fib is dressed over its real style. Any other tool's style is what the library holds: a copy kept
+          // here would go stale when its stop or target is dragged, and be saved in its place.
+          if (d.kind === "fib-retracement") canon.set(id, style);
           m.update({ ...d, style });
           dress();
         },
-        defaultStyle: (kind) => lib.defaultStyleFor(kind as DrawingKind) as any,
+        ownStyle: (kind) => ownStyle(kind as DrawingKind) ?? lib.factoryStyleFor(kind as DrawingKind),
+        factoryStyle: (kind) => lib.factoryStyleFor(kind as DrawingKind),
+        clone: (id) => {
+          const d = m.get(id) as any;
+          if (!d) return;
+          // A little below the one it was copied from, so both can be seen.
+          const down = (p: number) => {
+            const y = chart.series.priceToCoordinate(p);
+            return (y != null ? chart.series.coordinateToPrice((y + 24) as any) : null) ?? p;
+          };
+          const { id: _id, locked: _l, ...rest } = d;
+          m.select([m.add({ ...structuredClone(rest), style: structuredClone(baseOf(d)), points: d.points.map((p: any) => ({ ...p, price: Number(down(p.price)) })) })]);
+        },
       });
       setDm(m);
       cleanup = () => {
+        steps.set(storeKey(symbol), { last, history, future });
+        if (telling) {
+          clearTimeout(telling);
+          tell();
+        }
+        window.removeEventListener("storage", otherTab);
         off();
         offAdd();
         offUpd();
@@ -632,16 +671,43 @@ export function useChartDrawings(
   return dm;
 }
 
-/** The tool column beside the chart. */
+/* Each market's undo steps while no chart of it is up. */
+const steps = new Map<string, { last: string; history: string[]; future: string[] }>();
+
+/* The drawing whose words are being typed: the layer asks, the selected drawing's panel opens its field. */
+let asking: { dm: object; id: string; fresh: boolean } | null = null;
+const askers = new Set<() => void>();
+function askText(dm: DrawingManager, id: string, fresh: boolean) {
+  asking = { dm, id, fresh };
+  dm.select([id]);
+  askers.forEach((l) => l());
+}
+
+/** Tools with as many points as are clicked: a double-click, or Enter, ends them. */
+const OPEN_ENDED = new Set<string>(["path", "polyline", "ghost-feed"]);
+/** The selected drawings, but for the locked ones. */
+const removePicked = (m: DrawingManager) => m.selection().slice().forEach((id) => !(m.get(id) as any)?.locked && m.remove(id));
+
 /** A drawn long or short handed to the order ticket ("set it up"). */
 export type DrawnPosition = { side: "long" | "short"; entry: number; stop: number; target: number };
 
-export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void; /** A Hyperliquid market: its Fibs can follow the high and alert, on the server. */ rulesCoin?: string }) {
+/** The tool column beside the chart, in TradingView's order: a group's button is the tool last used from it, the arrow beside it opens the rest. Drag a button to move it; the three dots hold everything, on the bar or not. */
+export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingManager | null; /** The chart's: with more buttons than fit beside it, they scroll. */ height?: number; onSetUp?: (p: DrawnPosition) => void; /** A Hyperliquid market: its Fibs can follow the high and alert, on the server. */ rulesCoin?: string }) {
   const [tool, setTool] = useState<DrawingKind | null>(null);
-  const [magnet, setMagnet] = useState(true);
+  const { magnet, stay } = useDrawMode();
+  const setMagnet = (next: "off" | "weak" | "strong") => setDrawMode({ magnet: next, stay });
+  const setStay = (next: boolean) => setDrawMode({ magnet, stay: next });
+  const [arrow, setArrow] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [selected, setSelected] = useState(0);
-  const fav = useFavourites();
+  /** How many drawings there are, and whether every one is locked. */
+  const [all, setAll] = useState({ n: 0, locked: false });
+  const mode = useChartMode();
+  const zoomed = useZoomed();
+  const bar = useToolBar();
+  const last = useLastTools();
+  // The button being dragged along the bar, and the one it is over.
+  const [drag, setDrag] = useState<{ id: string; over: string } | null>(null);
   const dmRef = useRef(dm);
   dmRef.current = dm;
 
@@ -649,15 +715,45 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
     if (!dm) return;
     setTool(dm.tool());
     setHidden(!dm.drawingsVisible());
-    setToolHost(dm as any);
+    const host = addToolHost({ tool: () => dm.tool(), setTool: (k, o?: { glyph?: string }) => dm.setTool(k, o), on: (_ev, f) => dm.on("tool", f), undo: () => void drawingExtras(dm)?.undo(), redo: () => void drawingExtras(dm)?.redo() });
+    const count = () => {
+      const list = dm.drawings() as readonly { locked?: boolean }[];
+      const next = { n: list.length, locked: list.length > 0 && list.every((d) => d.locked) };
+      setAll((was) => (was.n === next.n && was.locked === next.locked ? was : next));
+    };
+    count();
+    const el = drawingExtras(dm)?.chart.chartElement();
+    el?.addEventListener("pointerenter", host.use);
     const offs = [
-      () => setToolHost(null),
-      dm.on("tool", (k) => setTool(k)),
-      dm.on("selection", (ids) => setSelected(ids.length)),
+      () => {
+        el?.removeEventListener("pointerenter", host.use);
+        host.off();
+      },
+      dm.on("tool", (k) => {
+        setTool(k);
+        if (!k) return;
+        setChartMode(null);
+        noteTool(k);
+      }),
+      dm.on("selection", (ids) => {
+        setSelected(ids.length);
+        // The eraser: what a click finds goes.
+        if (ids.length && chartMode() === "eraser") setTimeout(() => removePicked(dm), 0);
+      }),
       dm.on("visibility", (v) => setHidden(!v)),
+      dm.on("change", count),
     ];
     return () => offs.forEach((f) => f());
   }, [dm]);
+  useEffect(() => dm?.setStayInDrawingMode(stay), [dm, stay]);
+  useEffect(() => {
+    const line = { visible: !arrow, labelVisible: !arrow };
+    drawingExtras(dm)?.chart.applyOptions({ crosshair: { vertLine: line, horzLine: line } });
+  }, [dm, arrow]);
+  const setMode = (next: "measure" | "zoom" | "eraser" | null) => {
+    dm?.setTool(null);
+    setChartMode(mode === next ? null : next);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -665,12 +761,18 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
       if (!m) return;
       const el = e.target as HTMLElement | null;
       if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      // An Escape that closed a menu has done its work: the drawing stays picked.
+      if (e.key === "Escape" && e.defaultPrevented) return;
       if (e.key === "Escape") {
-        if (m.tool()) m.setTool(null);
+        if (chartMode() === "eraser") setChartMode(null);
+        else if (m.tool()) m.setTool(null);
         else m.select([]);
+      } else if (e.key === "Enter" && OPEN_ENDED.has(m.tool() ?? "")) {
+        // Ends a path as a double-click does (which is what the library listens for).
+        drawingExtras(m)?.chart.chartElement().dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       } else if ((e.key === "Delete" || e.key === "Backspace") && m.selection().length) {
         e.preventDefault();
-        for (const id of m.selection()) m.remove(id);
+        removePicked(m);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -682,13 +784,14 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
   const magnetRef = useRef(magnet);
   magnetRef.current = magnet;
   useEffect(() => {
-    if (dm) magnets.set(dm, magnet);
+    if (!dm) return;
+    magnets.set(dm, magnet !== "off");
+    dm.setMagnet(magnet);
   }, [dm, magnet]);
   // A tap of Ctrl alone, the pointer over this chart: the magnet turns on or off for good.
   const flipRef = useRef(() => {});
   flipRef.current = () => {
-    dm?.setMagnet(magnet ? "off" : "weak");
-    setMagnet(!magnet);
+    setMagnet(magnet === "off" ? "weak" : "off");
   };
   useEffect(() => {
     let held = false;
@@ -709,7 +812,7 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
     const up = (e: KeyboardEvent | FocusEvent) => {
       if (!held || (e instanceof KeyboardEvent && e.key !== "Control" && e.key !== "Meta")) return;
       held = false;
-      dmRef.current?.setMagnet(magnetRef.current ? "weak" : "off");
+      dmRef.current?.setMagnet(magnetRef.current);
       const chart = drawingExtras(dmRef.current)?.chart;
       chart?.applyOptions({ crosshair: { mode: CrosshairMode.Normal } });
       const tapped = e instanceof KeyboardEvent && tapAt && Date.now() - tapAt < 350;
@@ -731,73 +834,244 @@ export function DrawingBar({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | nu
   }, []);
 
   const btn = (on: boolean) =>
-    `flex h-7 w-7 items-center justify-center rounded transition-colors ${on ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-secondary hover:text-foreground"} disabled:opacity-40`;
+    `flex h-8 w-9 shrink-0 items-center justify-center rounded transition-colors ${on ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-secondary hover:text-foreground"} disabled:opacity-40`;
+  const row = (on: boolean) => `flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[12px] ${on ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`;
+  const glyph = "h-6 w-6";
+  const pick = (kind: string) => dm?.setTool(tool === kind ? null : (kind as DrawingKind));
+  /** On the bar by itself or as its group's button. */
+  const onBar = (kind: string) => bar.includes(kind) || bar.some((id) => groupOf(id)?.sections.some((x) => x.tools.some((t) => t.kind === kind)) || (id === ICONS_GROUP && kind === "font-icon"));
 
-  return (
-    <div className="flex w-8 flex-col items-center gap-0.5 py-1" data-testid="drawing-bar">
-      <DrawingSettings dm={dm} onSetUp={onSetUp} rulesCoin={rulesCoin} />
-      {rulesCoin && <FibRuleSync dm={dm} coin={rulesCoin} />}
-      <button type="button" title="Cursor" className={btn(tool == null)} onClick={() => dm?.setTool(null)} data-testid="draw-cursor">
-        <MousePointer2 className="h-4 w-4" />
-      </button>
-      {TOOLS.map(({ kind, label, Icon }) => (
-        <div key={kind} className="group relative">
-          <button type="button" title={label} className={btn(tool === kind)} onClick={() => dm?.setTool(tool === kind ? null : kind)} data-testid={`draw-${kind}`}>
-            <Icon className="h-4 w-4" />
+  /** A small menu beside a button. */
+  const menu = (id: string, body: React.ReactNode, wide = "w-44") => (
+    <PickOnce
+      className={`${wide} p-1`}
+      trigger={
+        <button type="button" className="absolute right-0 top-0 flex h-8 w-2.5 items-center justify-center rounded-r text-muted-foreground opacity-0 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-60" aria-label="More" data-testid={`draw-open-${id.slice(2)}`}>
+          <ChevronRight className="h-2.5 w-2.5" />
+        </button>
+      }
+    >
+      {body}
+    </PickOnce>
+  );
+
+  const button = (id: string) => {
+    const group = groupOf(id);
+    const single = toolOf(id);
+    if (single)
+      return (
+        <button type="button" title={single.label} className={btn(tool === single.kind)} onClick={() => pick(single.kind)} data-testid={`draw-${single.kind}`}>
+          <single.Icon className={glyph} />
+        </button>
+      );
+    if (group) {
+      const top = topOf(group, last);
+      return (
+        <>
+          <button type="button" title={top.label} className={btn(tool === top.kind)} onClick={() => pick(top.kind)} data-testid={`draw-${top.kind}`}>
+            <top.Icon className={glyph} />
           </button>
-          {/* A star on hover, as on TradingView: a starred tool is on the floating bar over the chart. */}
+          <GroupMenu group={group} tool={tool} onPick={(kind) => dm?.setTool(kind as DrawingKind)} />
+        </>
+      );
+    }
+    switch (id) {
+      case ICONS_GROUP:
+        return (
+          <PickOnce
+            className="grid w-auto grid-cols-6 gap-0.5 p-1.5"
+            trigger={
+              <button type="button" title="Icons" className={btn(tool === "font-icon")} data-testid="draw-icons">
+                {ICONS["font-icon"]({ className: glyph })}
+              </button>
+            }
+          >
+            {EMOJI.map((e) => (
+              <button key={e} type="button" onClick={() => dm?.setTool("font-icon", { glyph: e })} className="h-8 w-8 rounded text-[18px] hover:bg-secondary" aria-label={e}>
+                {e}
+              </button>
+            ))}
+          </PickOnce>
+        );
+      case "a:cursor": {
+        const Icon = mode === "eraser" ? ICONS.eraser : arrow ? ICONS.pointer : ICONS.cross;
+        const to = (a: boolean) => {
+          dm?.setTool(null);
+          setChartMode(null);
+          setArrow(a);
+        };
+        return (
+          <>
+            <button type="button" title={mode === "eraser" ? "Eraser" : arrow ? "Arrow" : "Cross"} className={btn(tool === null && (mode === null || mode === "eraser"))} onClick={() => { dm?.setTool(null); if (mode !== "eraser") setChartMode(null); }} data-testid="draw-cursor">
+              <Icon className={glyph} />
+            </button>
+            {menu(id, (
+              <>
+                <button type="button" className={row(!arrow && mode !== "eraser")} onClick={() => to(false)}><ICONS.cross className="h-5 w-5" />Cross</button>
+                <button type="button" className={row(arrow && mode !== "eraser")} onClick={() => to(true)}><ICONS.pointer className="h-5 w-5" />Arrow</button>
+                <button type="button" className={row(mode === "eraser")} onClick={() => setMode("eraser")} data-testid="draw-eraser"><ICONS.eraser className="h-5 w-5" />Eraser</button>
+              </>
+            ), "w-32")}
+          </>
+        );
+      }
+      case "a:measure":
+        return (
+          <button type="button" title="Measure (Shift and drag)" className={btn(mode === "measure")} onClick={() => setMode("measure")} data-testid="draw-measure">
+            <ICONS.measure className={glyph} />
+          </button>
+        );
+      case "a:zoom":
+        return (
+          <>
+            <button type="button" title="Zoom in" className={btn(mode === "zoom")} onClick={() => setMode("zoom")} data-testid="draw-zoom">
+              <ICONS.zoom className={glyph} />
+            </button>
+            {zoomed && (
+              <button type="button" title="Zoom out" className={btn(false)} onClick={zoomOut} data-testid="draw-zoom-out">
+                {ICONS["zoom-out"]({ className: glyph })}
+              </button>
+            )}
+          </>
+        );
+      case "a:magnet": {
+        const Icon = magnet === "strong" ? ICONS["magnet-strong"] : ICONS.magnet;
+        return (
+          <>
+            <button type="button" title="Magnet: snap to the candles. Hold Ctrl (Cmd on a Mac) to snap, tap it to turn this on or off" className={btn(magnet !== "off")} aria-pressed={magnet !== "off"} onClick={() => flipRef.current()} data-testid="draw-magnet">
+              <Icon className={glyph} />
+            </button>
+            {menu(id, (
+              <>
+                <button type="button" className={row(magnet === "weak")} onClick={() => setMagnet("weak")}><ICONS.magnet className="h-5 w-5" />Weak magnet</button>
+                <button type="button" className={row(magnet === "strong")} onClick={() => setMagnet("strong")} data-testid="draw-magnet-strong">{ICONS["magnet-strong"]({ className: "h-5 w-5" })}Strong magnet</button>
+              </>
+            ))}
+          </>
+        );
+      }
+      case "a:stay":
+        return (
+          <button type="button" title="Keep drawing" className={btn(stay)} aria-pressed={stay} onClick={() => setStay(!stay)} data-testid="draw-stay">
+            <ICONS.stay className={glyph} />
+          </button>
+        );
+      case "a:lock":
+        return (
           <button
             type="button"
-            onClick={() => fav.toggle(`tool:${kind}`)}
-            title={fav.has(`tool:${kind}`) ? "Remove from the floating bar" : "Add to the floating bar"}
-            className={`absolute -right-1 -top-1 rounded-full bg-card p-px ${fav.has(`tool:${kind}`) ? "text-foreground" : "hidden text-muted-foreground group-hover:block"}`}
-            data-testid={`fav-tool-${kind}`}
+            title={all.locked ? "Unlock all drawings" : "Lock all drawings"}
+            className={btn(all.locked)}
+            aria-pressed={all.locked}
+            disabled={!all.n}
+            onClick={() => dm?.drawings().slice().forEach((d) => dm.update({ ...d, locked: !all.locked }))}
+            data-testid="draw-lock-all"
           >
-            <Star className="h-2.5 w-2.5" fill={fav.has(`tool:${kind}`) ? "currentColor" : "none"} />
+            {all.locked ? <ICONS.lock className={glyph} /> : <ICONS.unlock className={glyph} />}
           </button>
-        </div>
-      ))}
-      <div className="my-1 h-px w-5 bg-border" />
-      <button
-        type="button"
-        title={magnet ? "Magnet on" : "Magnet off"}
-        className={btn(magnet)}
-        onClick={() => {
-          dm?.setMagnet(magnet ? "off" : "weak");
-          setMagnet(!magnet);
-        }}
-        data-testid="draw-magnet"
-      >
-        <Magnet className="h-4 w-4" />
-      </button>
-      <button type="button" title={hidden ? "Show drawings" : "Hide drawings"} className={btn(hidden)} onClick={() => dm?.setDrawingsVisible(hidden)} data-testid="draw-hide">
-        {hidden ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-      </button>
-      <button
-        type="button"
-        title="Delete selected"
-        disabled={selected === 0}
-        className={btn(false)}
-        onClick={() => dm?.selection().forEach((id) => dm.remove(id))}
-        data-testid="draw-delete"
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
+        );
+      case "a:hide":
+        return (
+          <button type="button" title={hidden ? "Show drawings" : "Hide drawings"} className={btn(hidden)} onClick={() => dm?.setDrawingsVisible(hidden)} data-testid="draw-hide">
+            {ICONS[hidden ? "eye-off" : "eye"]({ className: glyph })}
+          </button>
+        );
+      case "a:remove":
+        return selected ? (
+          <button type="button" title="Delete selected" className={btn(false)} onClick={() => dm && removePicked(dm)} data-testid="draw-delete">
+            <ICONS.trash className={glyph} />
+          </button>
+        ) : (
+          <PickOnce
+            align="end"
+            className="w-44 p-1"
+            trigger={
+              <button type="button" title="Remove drawings" disabled={!all.n} className={btn(false)} data-testid="draw-delete">
+                <ICONS.trash className={glyph} />
+              </button>
+            }
+          >
+            <button type="button" className={row(false)} onClick={() => dm?.clear()} data-testid="draw-remove-all">
+              Remove {all.n} drawing{all.n === 1 ? "" : "s"}
+            </button>
+          </PickOnce>
+        );
+      default:
+        return null;
+    }
+  };
+  const lost = tool != null && !onBar(tool);
+
+  return (
+    <div className="flex w-10 shrink-0 flex-col items-center gap-0.5 py-1" style={{ maxHeight: height }} data-testid="drawing-bar">
+      <DrawingSettings dm={dm} onSetUp={onSetUp} rulesCoin={rulesCoin} />
+      {rulesCoin && <FibRuleSync dm={dm} coin={rulesCoin} />}
+      <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden [scrollbar-width:none]">
+        {bar.map((id, i) => (
+          <div key={id} className="shrink-0">
+            {i > 0 && stretchOf(id) !== stretchOf(bar[i - 1]) && <div className="mx-auto my-1 h-px w-5 bg-border" />}
+            <div
+              className={`group relative rounded ${drag?.id === id ? "opacity-40" : drag?.over === id ? "bg-secondary" : ""}`}
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", id);
+                setDrag({ id, over: id });
+              }}
+              onDragOver={(e) => {
+                if (!drag) return;
+                e.preventDefault();
+                if (drag.over !== id) setDrag({ ...drag, over: id });
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (drag) setToolBar(moveTool(bar, drag.id, id));
+                setDrag(null);
+              }}
+              onDragEnd={() => setDrag(null)}
+              data-testid={`bar-${id.replace(":", "-")}`}
+            >
+              {button(id)}
+            </div>
+          </div>
+        ))}
+      </div>
+      {/* A tool in hand that has no button on the bar is shown here, lit. */}
+      <ToolsMenu tool={tool} onPick={(kind) => dm?.setTool(kind as DrawingKind)}>
+        <button type="button" title="All tools" className={btn(lost)} data-testid="draw-tools">
+          {lost ? toolOf(tool!)?.Icon({ className: glyph }) ?? <Ellipsis className="h-4 w-4" /> : <Ellipsis className="h-4 w-4" />}
+        </button>
+      </ToolsMenu>
     </div>
   );
 }
 
-const KIND_NAME: Record<string, string> = { "fib-retracement": "Fib", "trend-line": "Trend line", "horizontal-line": "Horizontal line", rectangle: "Box", "long-position": "Long", "short-position": "Short", "fixed-range-volume-profile": "Volume profile", "anchored-vwap": "Anchored VWAP", ray: "Ray", "vertical-line": "Vertical line", "parallel-channel": "Parallel channel", arrow: "Arrow", text: "Text" };
+/** A bar button's menu, done once something in it is clicked: left open, it would lie over the chart while the tool is used. */
+function PickOnce({ trigger, align = "start", className, children }: { trigger: React.ReactElement; align?: "start" | "end"; className: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent side="right" align={align} className={className} onClick={() => setOpen(false)} onCloseAutoFocus={(e) => e.preventDefault()}>
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Short names for the panel, where a tool's own is long. */
+const SHORT: Record<string, string> = { "fib-retracement": "Fib", "long-position": "Long", "short-position": "Short", "fixed-range-volume-profile": "Volume profile", "anchored-volume-profile": "Volume profile", "font-icon": "Icon" };
 
 /**
- * The selected drawing's panel, as TradingView's: its template (his Bull and Bear fibs, "auto" by the way it was
- * drawn, and any saved), save the drawing's style as a template, and for a fib whether its far levels fade.
+ * The selected drawing's panel, as TradingView's: its colours, line, words and levels, its templates (his Bull and
+ * Bear fibs, "auto" by the way it was drawn, the classic levels, and any saved), and copy, lock and delete.
  */
 function DrawingSettings({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | null; onSetUp?: (p: DrawnPosition) => void; rulesCoin?: string }) {
   const [id, setId] = useState<string | null>(null);
   const rules = useFibActions(dm, rulesCoin);
   const [, bump] = useState(0);
   const templates = useTemplates();
+  const defaults = useDefaultStyles();
   useEffect(() => {
     if (!dm) return;
     const offs = [dm.on("selection", (ids) => setId(ids.length === 1 ? ids[0] : null)), dm.on("change", () => bump((x) => x + 1))];
@@ -805,33 +1079,55 @@ function DrawingSettings({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | null
   }, [dm]);
   const ex = drawingExtras(dm);
   const d = id && dm ? (dm.drawings().find((x) => x.id === id) as any) : null;
-  if (!d || !ex) return null;
-  const base = ex.styleOf(d.id) ?? d.style;
+  /* A text just placed opens its field; left empty, it goes again. */
+  const [typing, setTyping] = useState<{ id: string; fresh: boolean } | null>(null);
+  useEffect(() => {
+    const on = () => {
+      if (!asking || asking.dm !== dm) return;
+      setTyping({ id: asking.id, fresh: asking.fresh });
+      asking = null;
+    };
+    askers.add(on);
+    return () => void askers.delete(on);
+  }, [dm]);
+  // Left by a click elsewhere: the panel is gone before its field closes.
+  const typingRef = useRef(typing);
+  typingRef.current = typing;
+  const doneTyping = () => {
+    const was = typingRef.current;
+    typingRef.current = null;
+    setTyping(null);
+    if (was?.fresh && dm && !((dm.get(was.id) as any)?.text ?? "").trim()) dm.remove(was.id);
+  };
+  useEffect(() => {
+    if (typing && typing.id !== id) doneTyping();
+  }, [id]);
+  if (!d || !ex || !dm) return null;
+  const base: Style = ex.styleOf(d.id) ?? d.style;
   const kind: string = d.kind;
   const fib = kind === "fib-retracement";
-  const keep = { edgelineFade: base.edgelineFade };
-  const builtIns: Template[] = fib
+  const builtIns: (Template & { label: string })[] = fib
     ? [
-        { name: "Bull fib", style: { ...base, levels: fibLevels(ORANGE) } },
-        { name: "Bear fib", style: { ...base, levels: fibLevels(BLUE) } },
+        { name: "Bull fib", label: "Bull fib", style: { ...ex.ownStyle(kind), levels: fibLevels(ORANGE) } },
+        { name: "Bear fib", label: "Bear fib", style: { ...ex.ownStyle(kind), levels: fibLevels(BLUE) } },
+        { name: "Classic", label: "Classic levels", style: ex.factoryStyle(kind) },
       ]
-    : [{ name: "Default", style: ex.defaultStyle(kind) }];
+    : [{ name: "Default", label: "Default", style: ex.ownStyle(kind) }];
   const own = templates[kind] ?? [];
   const current: string = base.edgelineTemplate ?? (fib ? "auto" : "");
   const apply = (name: string) => {
-    if (name === "auto") {
-      const { edgelineTemplate: _t, ...rest } = base;
-      return ex.setStyle(d.id, { ...rest, levels: fibLevels(isBear(d) ? BLUE : ORANGE) });
-    }
+    if (name === "auto") return ex.setStyle(d.id, { ...applyTemplate(base, ex.ownStyle(kind)), levels: fibLevels(isBear(d) ? BLUE : ORANGE) });
     const t = [...builtIns, ...own].find((x) => x.name === name);
-    if (t) ex.setStyle(d.id, { ...t.style, ...keep, edgelineTemplate: name });
+    if (t) ex.setStyle(d.id, { ...applyTemplate(base, structuredClone(t.style)), edgelineTemplate: name });
   };
-  const isOwn = own.some((t) => t.name === current);
-  const pos = positionOf({ kind, points: (d.points ?? []).map((p: any) => ({ time: Number(p.time), price: Number(p.price) })), style: base });
-  const field = "h-6 rounded border border-border bg-background px-1 text-[11px]";
+  /** A change by hand: the drawing is no template's any more, and a fib is not recoloured by its direction. */
+  const edit = (next: Style) => ex.setStyle(d.id, { ...next, edgelineTemplate: fib ? "custom" : undefined });
+  const pos = positionOf({ kind, points: (d.points ?? []).map((p: any) => ({ time: Number(p.time), price: Number(p.price) })), style: base as any });
+  const icon = "flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground";
+  const words = TEXT_KINDS.has(kind);
   return (
-    <div className="absolute left-10 top-5 z-30 flex items-center gap-1.5 rounded-md border border-border bg-popover/95 px-2 py-1 text-[11px] shadow-md backdrop-blur" onPointerDown={(e) => e.stopPropagation()} data-testid="drawing-settings">
-      <span className="font-medium">{KIND_NAME[kind] ?? kind}</span>
+    <div className="absolute left-12 top-5 z-30 flex max-w-[calc(100%-6rem)] flex-wrap items-center gap-0.5 rounded-md border border-border bg-popover/95 px-1.5 py-1 text-[11px] shadow-md backdrop-blur" onPointerDown={(e) => e.stopPropagation()} data-testid="drawing-settings">
+      <span className="px-1 font-medium">{SHORT[kind] ?? toolOf(kind)?.label ?? kind}</span>
       {pos && onSetUp && (
         <button
           type="button"
@@ -844,46 +1140,54 @@ function DrawingSettings({ dm, onSetUp, rulesCoin }: { dm: DrawingManager | null
           <DollarSign className="h-3.5 w-3.5" />
         </button>
       )}
-      <select value={current} onChange={(e) => apply(e.target.value)} className={field} aria-label="Template" data-testid="drawing-template">
-        {fib && <option value="auto">Auto (by direction)</option>}
-        {!fib && current === "" && <option value="">Template…</option>}
-        {builtIns.map((t) => (
-          <option key={t.name} value={t.name}>
-            {t.name}
-          </option>
-        ))}
-        {own.map((t) => (
-          <option key={`own-${t.name}`} value={t.name}>
-            {t.name}
-          </option>
-        ))}
-      </select>
-      <button
-        type="button"
-        className="text-sky-400 hover:underline"
-        onClick={() => {
-          const name = window.prompt("Save this style as a template named:", "")?.trim();
-          if (!name) return;
-          const { edgelineTemplate: _t, edgelineFade: _f, ...style } = base;
-          saveTemplate(kind, name, style);
+      {swatches(kind, base).map((w) => (
+        <SwatchMenu key={w.id} swatch={w} onChange={(hex, a) => edit(setSwatch(kind, base, w.id, hex, a))} />
+      ))}
+      {hasStroke(kind) && <LineMenu width={widthOf(kind, base)} dash={dashOf(kind, base)} widths={widthsOf(kind)} onWidth={(w) => edit(setWidth(kind, base, w))} onDash={(x) => edit(setDash(kind, base, x))} />}
+      {(words || LABEL_KINDS.has(kind)) && (
+        <TextMenu
+          open={typing?.id === d.id}
+          onOpen={(o) => (o ? setTyping({ id: d.id, fresh: false }) : doneTyping())}
+          text={(words ? d.text : base.text) ?? ""}
+          size={base.fontSize ?? 14}
+          bold={!!base.bold}
+          onText={(t) => (words ? dm.update({ ...d, text: t }) : ex.setStyle(d.id, { ...base, text: t }))}
+          onSize={(n) => edit({ ...base, fontSize: n })}
+          onBold={(b) => edit({ ...base, bold: b })}
+        />
+      )}
+      {leveled(kind, base) && <LevelsMenu style={base} onChange={edit} />}
+      <TemplateMenu
+        current={current}
+        builtIn={[...(fib ? [{ key: "auto", label: "Auto (by direction)" }] : []), ...builtIns.map((t) => ({ key: t.name, label: t.label }))]}
+        own={own.map((t) => t.name)}
+        isDefault={!!defaults[kind]}
+        onApply={apply}
+        onSave={(name) => {
+          saveTemplate(kind, name, base);
           ex.setStyle(d.id, { ...base, edgelineTemplate: name });
         }}
-        data-testid="drawing-template-save"
-      >
-        Save as…
+        onDelete={(name) => deleteTemplate(kind, name)}
+        onDefault={(on) => setDefaultStyle(kind, on ? base : null)}
+      />
+      <MoreMenu
+        items={[
+          ...switches(kind).map(([key, label]) => ({ key, label, on: !!base[key], set: (on: boolean) => ex.setStyle(d.id, { ...base, [key]: on }) })),
+          ...(fib ? [{ key: "fade", label: "Fade far levels", title: "Levels far from price fade away; the whole fib shows while it is selected or under the mouse", on: base.edgelineFade !== false, set: (on: boolean) => ex.setStyle(d.id, { ...base, edgelineFade: on }) }] : []),
+        ]}
+        front={() => dm.bringToFront(d.id)}
+        back={() => dm.sendToBack(d.id)}
+      />
+      <button type="button" className={icon} onClick={() => ex.clone(d.id)} title="Copy" aria-label="Copy the drawing" data-testid="drawing-clone">
+        <Copy className="h-3.5 w-3.5" />
       </button>
-      {isOwn && (
-        <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => deleteTemplate(kind, current)} title={`Delete the template ${current}`} data-testid="drawing-template-delete">
-          <Trash2 className="h-3 w-3" />
-        </button>
-      )}
+      <button type="button" className={`${icon} ${d.locked ? "text-foreground" : ""}`} onClick={() => dm.update({ ...d, locked: !d.locked })} aria-pressed={!!d.locked} title={d.locked ? "Unlock" : "Lock"} aria-label="Lock the drawing" data-testid="drawing-lock">
+        {d.locked ? <Lock className="h-3.5 w-3.5" /> : <LockOpen className="h-3.5 w-3.5" />}
+      </button>
+      <button type="button" className={`${icon} disabled:opacity-30`} disabled={!!d.locked} onClick={() => dm.remove(d.id)} title="Delete" aria-label="Delete the drawing" data-testid="drawing-remove">
+        <Trash2 className="h-3.5 w-3.5" />
+      </button>
       {fib && rules && <FibRuleControls acts={rules} id={d.id} bear={isBear(d)} />}
-      {fib && (
-        <label className="flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground" title="Levels far from price fade away; the whole fib shows while it is selected or under the mouse">
-          <input type="checkbox" checked={base.edgelineFade !== false} onChange={(e) => ex.setStyle(d.id, { ...base, edgelineFade: e.target.checked })} data-testid="drawing-fib-fade" />
-          fade far levels
-        </label>
-      )}
     </div>
   );
 }
@@ -900,7 +1204,8 @@ export type FibActions = NonNullable<ReturnType<typeof useFibActions>>;
  * levels. The first of either makes the server's copy of the drawing; null off such a market.
  */
 export function useFibActions(dm: DrawingManager | null, coin: string | undefined) {
-  const q = useRules();
+  // Only a Hyperliquid market has rules: no other chart asks the server for them.
+  const q = useRules(!!coin);
   const create = useCreateRule();
   const patch = usePatchFib();
   const stop = useStopRule();
