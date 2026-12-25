@@ -525,7 +525,7 @@ export class PositionShade {
                 const y = typeof price === "number" ? s.priceToCoordinate(price) : null;
                 return y == null ? null : y * vr;
               };
-              const first = t.findIndex((x) => x >= pos.from - this.step);
+              const first = pos.ahead ? n - 1 : t.findIndex((x) => x >= pos.from - this.step);
               if (first < 0) return;
               let last = n - 1;
               if (pos.to != null) while (last > 0 && t[last] > pos.to) last--;
@@ -534,8 +534,10 @@ export class PositionShade {
               const ey = Y(pos.entry);
               if (xf == null || xl == null || ey == null) return;
               // From the left edge of the opening bar to the right edge of the last, so a trade over in one bar still shows.
-              const left = Math.max(0, xf - sp / 2);
-              const right = Math.min(W, xl + sp / 2);
+              const left = pos.ahead ? xl + sp * 1.5 : Math.max(0, xf - sp / 2);
+              // A running trade reaches on past the last candle, as a position tool does: never a sliver. One still waiting sits there whole.
+              const wide = pos.ahead ? left + POSITION_AHEAD_BARS * sp : pos.to == null ? Math.max(left + POSITION_MIN_BARS * sp, xl + sp / 2 + POSITION_AHEAD_BARS * sp) : xl + sp / 2;
+              const right = Math.min(W, wide);
               if (right <= left) return;
               const box = (py: number | null, rgb: string, x0: number, x1: number, fill: number, edge: number, dash: boolean) => {
                 if (py == null) return;
@@ -565,7 +567,7 @@ export class PositionShade {
                 const xg = X(bi);
                 if (xg != null) box(Y(pos.best.price), "178,181,190", left, Math.min(W, Math.max(right, xg + sp / 2)), 0.05, 0.35, true);
               }
-              box(Y(pos.target), "178,181,190", left, right, 0.14, 0.4, false);
+              box(Y(pos.target), "178,181,190", left, right, pos.ahead ? 0.08 : 0.14, 0.4, !!pos.ahead);
               const steps = pos.stops && pos.stops.length > 1 ? pos.stops : null;
               if (steps) {
                 // A moved stop: each stop from its time to the next move, so the zone steps where it was moved.
@@ -576,7 +578,7 @@ export class PositionShade {
                   const lastStep = i === steps.length - 1;
                   box(Y(st.price), "41,98,255", Math.max(left, xs), Math.min(right, xe), lastStep ? 0.2 : 0.1, 0.5, !lastStep);
                 });
-              } else box(Y(pos.stop), "41,98,255", left, right, 0.2, 0.5, false);
+              } else box(Y(pos.stop), "41,98,255", left, right, pos.ahead ? 0.12 : 0.2, 0.5, !!pos.ahead);
               // The entry, across the box.
               c.setLineDash([]);
               c.strokeStyle = "rgba(178,181,190,0.9)";
@@ -587,6 +589,13 @@ export class PositionShade {
               // The coach's management, tagged at its time and price.
               c.font = `${Math.round(10 * vr)}px sans-serif`;
               c.textBaseline = "middle";
+              // What the target is worth, in the corner of its zone: the prices themselves are on the lines.
+              const risk = typeof pos.stop === "number" ? Math.abs(pos.entry - pos.stop) : 0;
+              const ty = Y(pos.target);
+              if (risk > 0 && typeof pos.target === "number" && ty != null && right - left > 60 * hr && Math.abs(ty - ey) > 22 * vr) {
+                c.fillStyle = "rgba(178,181,190,0.9)";
+                c.fillText(`${(Math.abs(pos.target - pos.entry) / risk).toFixed(1)}R`, left + 6 * hr, ty + (ty < ey ? 10 : -10) * vr);
+              }
               for (const g of pos.tags ?? []) {
                 const gx = xAt(g.at);
                 const gy = Y(g.price);
@@ -609,6 +618,10 @@ export class PositionShade {
     ];
   }
 }
+
+/** How wide a running trade's box is at least, and how far it reaches past the last candle, in bars. */
+const POSITION_MIN_BARS = 30;
+export const POSITION_AHEAD_BARS = 16;
 
 const BAR_MS: Record<string, number> = { "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "6h": 21_600_000, "12h": 43_200_000, "1d": 86_400_000, "1w": 604_800_000 };
 export const barMsOf = (interval: string) => BAR_MS[interval] ?? tfMs(interval) ?? 3_600_000;
