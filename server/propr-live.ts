@@ -65,6 +65,8 @@ const idOf = (account: string, ms: number, id: string, part: string) => ulidOf(m
 async function deliver(account: string, s: LiveSend): Promise<void> {
   // Already sent, it is the loop's to send again: a woken pass waits for it like any other, so a burst sends nothing twice.
   if (!counts && s.sent) return;
+  // Sent first by a woken pass, it is not one of the loop's four: the loop sends it as often, and waits as long, as one it sent first.
+  if (!counts) s.woken = true;
   s.sent++;
   try {
     await propr.send(account, s.orders, s.orderGroupId);
@@ -99,7 +101,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (!arrived && !s.refused) {
       // Sent several times and still not in the list (an order done at once may never be listed): no longer waited for,
       // so the trade is looked at again. Its stop has its own brake, a part taken off is not taken twice.
-      if (s.sent >= STALE_SENDS && s.orders[0].intentId !== first) {
+      // The loop's to decide, on its own sends: woken a moment after the fourth, it is still waited for until the loop's next pass.
+      if (counts && s.sent - (s.woken ? 1 : 0) >= STALE_SENDS && s.orders[0].intentId !== first) {
         t.sends = t.sends.filter((x) => x !== s);
         // A stop that never showed is not the one in force: the record goes back to the one before.
         if (isStop && s.was != null) t.stop = s.was;
@@ -592,7 +595,11 @@ export async function proprLiveTick(now = Date.now(), woken = false): Promise<bo
   }
 }
 let failing = 0;
+/** One of the loop's passes came due while a woken one was running: it is made when that one ends. One, however many came due. */
+let owed = false;
 function run(woken: boolean, by: "write" | "press" = "write", tries = 0): void {
+  // Nothing was read, so nothing is said of whether Propr can be: the count of failed passes stands.
+  if (!woken && busy) return void (owed ||= !counts);
   let again = 0;
   proprLiveTick(Date.now(), woken)
     .then(
@@ -608,6 +615,11 @@ function run(woken: boolean, by: "write" | "press" = "write", tries = 0): void {
       },
     )
     .finally(() => {
+      // What only the loop's passes do (send again, act on a refusal, count what is missing) is not put off twenty seconds.
+      if (owed) {
+        owed = false;
+        run(false);
+      }
       if (!wanted) return;
       const who = wanted;
       wanted = null;

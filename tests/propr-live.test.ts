@@ -115,6 +115,19 @@ class FakePropr {
   posts = 0;
   /** How often the account list was asked for: once a pass. */
   passes = 0;
+  /** When each of those was (ms). */
+  passAt: number[] = [];
+  /** Every request, of any kind. */
+  asks = 0;
+  /** The account is not in the list. */
+  noAccount = false;
+  /** Nothing is answered. */
+  down = false;
+  /** Requests wait for this before they are answered; `held` counts the ones that did. */
+  hold: Promise<void> | null = null;
+  held = 0;
+  /** What was sent to Telegram. */
+  told: string[] = [];
   /** Take the next order in, then drop the line. */
   loseNext = false;
   refuse: ((o: any) => boolean) | null = null;
@@ -148,11 +161,16 @@ class FakePropr {
   }
   handle(url: string, method: string, body: any): { status: number; json: unknown } {
     const u = new URL(url);
-    if (u.pathname.endsWith("/challenge-attempts")) this.passes++;
+    this.asks++;
+    if (u.pathname.endsWith("/challenge-attempts")) {
+      this.passes++;
+      this.passAt.push(Date.now());
+    }
     const path = u.pathname.replace(/^\/v1/, "");
     // Pages of two, whatever is asked for: the reader must not trust the page size.
     const short = (x: any) => (this.shortNames && String(x.base).includes(":") ? { ...x, asset: x.base, base: x.base.split(":")[1] } : x);
     const page = (list: unknown[]) => ({ status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
+    if (path === "/challenge-attempts" && this.noAccount) return { status: 200, json: { data: [] } };
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
     if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
     if (path.includes("/margin-config/")) {
@@ -250,8 +268,14 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const answer = async (url: unknown, init?: any) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
+      if (String(url).includes("api.telegram.org")) fake.told.push(String(body.text));
       if (String(url).includes("propr.xyz")) {
+        if (fake.hold) {
+          fake.held++;
+          await fake.hold;
+        }
         out = fake.keys.includes(init?.headers?.["X-API-Key"]) ? fake.handle(String(url), init?.method ?? "GET", body) : { status: 401, json: { message: "unknown key" } };
+        if (fake.down) throw new TypeError("fetch failed");
         if (fake.loseNext && init?.method === "POST") {
           fake.loseNext = false;
           throw new TypeError("fetch failed");
@@ -279,7 +303,10 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     press = (what, id, more) => to("live")({ do: what, id, ...more });
     saveKey = (key) => to("key")({ key });
   });
-  afterEach(() => {
+  /** The connections of the server a test ran: each test has its own, and Postgres takes only so many. */
+  const hangUp = async () => void (await (await import("../server/db")).sql.end({ timeout: 1 }));
+  afterEach(async () => {
+    await hangUp();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.doUnmock("undici");
@@ -560,6 +587,216 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await held;
     for (let i = 0; i < 300 && !fake.entries.length; i++) await new Promise((r) => setTimeout(r, 10));
     expect(fake.entries).toHaveLength(1);
+  });
+  /** Wait for it, a few seconds at most. */
+  const seen = async (what: () => boolean, ms = 3000) => {
+    for (const end = Date.now() + ms; Date.now() < end && !what(); ) await new Promise((r) => setTimeout(r, 5));
+    return what();
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /** Propr answers nothing until the returned function is called. */
+  const holdPropr = () => {
+    let free = () => {};
+    fake.hold = new Promise<void>((r) => (free = r));
+    return () => {
+      fake.hold = null;
+      free();
+    };
+  };
+  /** A position whose stop Propr takes and never lists. */
+  const noStopListed = async () => {
+    await begin();
+    fake.attach = false;
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    fake.swallow = (o) => o.type === "stop_market";
+  };
+  const woken = () => m.proprLiveTick(now() + 2000, true);
+  /** The loop at a pace a test can wait for, stopped when the test ends. */
+  let loops: ReturnType<typeof setInterval>[] = [];
+  const loopEvery = (ms: number) => {
+    const made = vi.spyOn(globalThis, "setInterval");
+    m.startProprLive(ms);
+    loops.push(made.mock.results[made.mock.results.length - 1].value);
+    made.mockRestore();
+  };
+  afterEach(() => {
+    loops.forEach((l) => clearInterval(l));
+    loops = [];
+  });
+
+  it("gives up on an order sent four times at the loop's next pass, not at a woken pass before it", async () => {
+    await noStopListed();
+    for (let i = 0; i < 8 && (await doc()).trades[0].sends[0]?.sent !== 4; i++) await tick();
+    const [sent] = (await doc()).trades[0].sends;
+    expect(sent).toMatchObject({ sent: 4, orders: [{ type: "stop_market" }] });
+    // Woken a moment after the loop's fourth send: still waited for, and the owner is not told there is no stop.
+    for (let i = 0; i < 3; i++) await woken();
+    expect((await doc()).trades[0].sends).toEqual([sent]);
+    expect((await doc()).trades[0].noStopTold).toBeUndefined();
+    await tick();
+    expect((await doc()).trades[0].noStopTold).toBe(true);
+  });
+  it("counts four sends by the loop when a woken pass sent the order first: the wait is no shorter for it", async () => {
+    await noStopListed();
+    for (let i = 0; i < 4 && (await doc()).trades[0].sends[0]?.orders[0].type !== "stop_market"; i++) await woken();
+    const id = (await doc()).trades[0].sends[0].orders[0].intentId;
+    expect((await doc()).trades[0].sends[0]).toMatchObject({ sent: 1, orders: [{ type: "stop_market" }] });
+    // The loop's four passes send it four times, as when the loop sent it first; its fifth gives it up.
+    const posts = fake.posts;
+    for (let i = 0; i < 4; i++) await tick();
+    expect(fake.posts).toBe(posts + 4);
+    expect((await doc()).trades[0].sends.map((s) => s.orders[0].intentId)).toEqual([id]);
+    expect((await doc()).trades[0].noStopTold).toBeUndefined();
+    await tick();
+    expect((await doc()).trades[0].noStopTold).toBe(true);
+    expect((await doc()).trades[0].sends.map((s) => s.orders[0].intentId)).not.toContain(id);
+  });
+  it("makes the loop's pass right after a woken one it fell into, once", async () => {
+    await begin();
+    // An entry Propr takes and never lists: only the loop's own passes send it again.
+    fake.swallow = (o) => !o.reduceOnly;
+    await put(fresh());
+    await tick();
+    expect(fake.posts).toBe(1);
+    loopEvery(700);
+    const began = Date.now();
+    const free = holdPropr();
+    m.wakeProprLive(0, "press");
+    expect(await seen(() => fake.held > 0)).toBe(true);
+    // The loop's passes at 700 and 1400 ms fall into the woken one, which is still reading.
+    await wait(1600 - (Date.now() - began));
+    expect(fake.posts).toBe(1);
+    free();
+    // One pass of the loop's follows at once, well before its next at 2100 ms, and one only.
+    expect(await seen(() => fake.posts === 2, 300)).toBe(true);
+    expect(Date.now() - began).toBeLessThan(2000);
+    await wait(2000 - (Date.now() - began));
+    expect(fake.posts).toBe(2);
+    expect((await doc()).trades[0].sends[0].sent).toBe(2);
+  });
+  it("a loop pass that fell into a woken one does not start the count of failed passes over", async () => {
+    await begin();
+    // The same server with Telegram on, so that what it says can be read.
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "t");
+    vi.stubEnv("TELEGRAM_CHAT_ID", "1");
+    await hangUp();
+    vi.resetModules();
+    m = await import("../server/propr-live");
+    fake.down = true;
+    const from = fake.passes;
+    loopEvery(40);
+    expect(await seen(() => fake.passes - from >= 8)).toBe(true);
+    const free = holdPropr();
+    m.wakeProprLive(0, "press");
+    expect(await seen(() => fake.held > 0)).toBe(true);
+    await wait(100);
+    free();
+    // Fifteen failed passes of the loop's in all, the woken one beside them: not fifteen more after the one that was skipped.
+    expect(await seen(() => fake.told.some((t) => /cannot be read/.test(t)), 5000)).toBe(true);
+    expect(fake.passes - from).toBeLessThanOrEqual(20);
+  }, 15_000);
+  it("counts only the loop's own passes toward the account being gone", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    expect((await doc()).trades[0].state).toBe("resting");
+    // Not in Propr's list, and looked at many times within moments: nothing is switched off.
+    fake.noAccount = true;
+    for (let i = 0; i < 8; i++) await woken();
+    expect(await doc()).toMatchObject({ on: true, trades: [{ state: "resting" }] });
+    // Four of the loop's own leave it too; the fifth takes the challenge as ended, as before.
+    for (let i = 0; i < 4; i++) await tick();
+    expect(await doc()).toMatchObject({ on: true, trades: [{ state: "resting" }] });
+    for (let i = 0; i < 8; i++) await woken();
+    expect((await doc()).on).toBe(true);
+    await tick();
+    expect(await doc()).toMatchObject({ on: false, halted: "the challenge is no longer active", trades: [{ state: "done" }] });
+  });
+  it("a Test wakes no pass; Stop does", async () => {
+    m.startProprLive(3_600_000);
+    expect((await press("test")).status).toBe(200);
+    const asks = fake.asks;
+    await wait(500);
+    expect(fake.asks).toBe(asks);
+    expect((await press("stop")).status).toBe(200);
+    expect(await seen(() => fake.asks > asks)).toBe(true);
+  });
+  it("a pass woken by a write waits two seconds after the pass before; one the owner pressed for does not", async () => {
+    await begin();
+    m.startProprLive(3_600_000);
+    const { applyCallWrites } = await import("../server/call-sheet-api");
+    const edit = (i: number) => applyCallWrites([{ op: "set", collection: "trades", id: "far", data: fresh({ id: "far", entry: 50, stop: 45, note: `edit ${i}` }) }]);
+    const from = fake.passes;
+    await edit(1);
+    expect(await seen(() => fake.passes === from + 1)).toBe(true);
+    await edit(2);
+    expect(await seen(() => fake.passes === from + 2)).toBe(true);
+    // From when one pass asked to when the next did: the pass itself and two seconds after its end.
+    expect(fake.passAt[from + 1] - fake.passAt[from]).toBeGreaterThanOrEqual(2000);
+    expect((await press("scale", "far", { x: 0.5 })).status).toBe(200);
+    expect(await seen(() => fake.passes === from + 3, 1000)).toBe(true);
+    expect(fake.passAt[from + 2] - fake.passAt[from + 1]).toBeLessThan(1000);
+  }, 15_000);
+  it("makes ten passes a minute for what the owner presses, and leaves the rest to the loop", async () => {
+    await begin();
+    await put(fresh({ id: "far", entry: 50, stop: 45 }));
+    await tick();
+    m.startProprLive(3_600_000);
+    const from = fake.passes;
+    for (let i = 0; i < 13; i++) {
+      expect((await press("scale", "far", { x: i % 2 ? 1 : 0.5 })).status).toBe(200);
+      const had = fake.passes;
+      await seen(() => fake.passes > had, 300);
+      expect(fake.passes - from).toBe(Math.min(i + 1, 10));
+    }
+  }, 15_000);
+  it("asks five times more while the other server holds the lock, then leaves it to the loop", async () => {
+    await begin();
+    m.startProprLive(3_600_000);
+    const { sql } = await import("../server/db");
+    let free = () => {};
+    const held = sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(7205512)`;
+      await new Promise<void>((r) => (free = r));
+    });
+    await wait(100);
+    // Each try for the lock is a transaction of its own.
+    const tries = vi.spyOn(sql, "begin");
+    try {
+      m.wakeProprLive(0, "press");
+      // The first, and five more a second apart.
+      expect(await seen(() => tries.mock.calls.length === 6, 8000)).toBe(true);
+      await wait(2500);
+      expect(tries.mock.calls.length).toBe(6);
+    } finally {
+      tries.mockRestore();
+      free();
+      await held;
+    }
+    // Nothing was put off for when the lock is free: the next pass is the loop's.
+    const passes = fake.passes;
+    await wait(1500);
+    expect(fake.passes).toBe(passes);
+  }, 20_000);
+  it("asked for during a pass, one more follows it", async () => {
+    await begin();
+    m.startProprLive(3_600_000);
+    m.setWakeGap(0);
+    const { applyCallWrites } = await import("../server/call-sheet-api");
+    const from = fake.passes;
+    const free = holdPropr();
+    m.wakeProprLive(0, "press");
+    expect(await seen(() => fake.held > 0)).toBe(true);
+    // Written while that pass is still reading: its wake comes due during the pass.
+    await applyCallWrites([{ op: "set", collection: "trades", id: "far", data: fresh({ id: "far", entry: 50, stop: 45 }) }]);
+    await wait(400);
+    expect(fake.passes).toBe(from);
+    free();
+    expect(await seen(() => fake.passes === from + 2)).toBe(true);
+    await wait(500);
+    expect(fake.passes).toBe(from + 2);
   });
   it("drops a refused order and says why", async () => {
     await begin();

@@ -60,6 +60,8 @@ export interface LiveSend {
   orderGroupId?: string;
   orders: LiveOrder[];
   sent: number;
+  /** The first of those was by a pass that was woken, between two of the loop's. */
+  woken?: boolean;
   /** Propr said no. Believed only once the order is not in its list. */
   refused?: string;
   /** For a stop: the one in force before it, put back in the record when this one is refused. */
