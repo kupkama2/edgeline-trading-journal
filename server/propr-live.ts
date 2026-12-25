@@ -17,11 +17,11 @@ import { createHash } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { HL_TRADFI } from "@shared/call-sheet";
-import { postedAtSec } from "@shared/call-sheet-trades";
+import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprCall, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -294,7 +294,7 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill", "the coach changed it"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
 const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill"];
 /** How many times an order is sent before it is no longer waited for (a pass every 20 s). */
@@ -367,7 +367,8 @@ async function pass(now: number): Promise<void> {
   const calls = new Map<string, CoachTrade>();
   for (const r of await callSheetStore.list("trades")) {
     const c = coachTrade(r.body, r.id);
-    if (c) calls.set(r.id, c);
+    // Traded as the owner set it, where he corrected a price or said what it waits for.
+    if (c) calls.set(r.id, proprCall(c));
   }
   const out = day <= -LIVE_LIMITS.dayOut * doc.size || total <= -LIVE_LIMITS.totalOut * doc.size;
   if (out && doc.on) {
@@ -382,6 +383,24 @@ async function pass(now: number): Promise<void> {
   const levels = await levelCalls(doc, !off && otherOn(doc), now, read).catch((err) => {
     console.error(`[propr-live] levels: ${said(err)}`);
     return null;
+  });
+  // Every waiting call's condition as it was first seen: one that changes is checked anew, whoever saw the old one met.
+  for (const c of calls.values()) {
+    if (c.status !== "planned") continue;
+    const as = JSON.stringify(triggerOf(c)) ?? "null";
+    const was = doc.condAs?.[c.id];
+    (doc.condAs ??= {})[c.id] = as;
+    if (was != null && was !== as) {
+      delete doc.triggered?.[c.id];
+      (doc.metAs ??= {})[c.id] = ANEW;
+    }
+  }
+  for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.condAs![id];
+  // The owner changed a price or the condition of a call that was put aside: looked at again.
+  doc.decisions = doc.decisions.filter((d) => {
+    const c = d.ticket ? null : calls.get(d.id);
+    const at = c?.status === "planned" ? Date.parse(String(ownOf(c).editedAt ?? "")) : NaN;
+    return !(at > Date.parse(d.at));
   });
   // A condition that was met is met as it stood: changed by the coach since, it is checked anew, here on prices
   // and candles only, as the paper pilot does not look again when a condition changes.
@@ -404,7 +423,7 @@ async function pass(now: number): Promise<void> {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
-    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
+    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
   // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
   const onNow = liveBook(doc, positions, [], day).filled ?? 0;

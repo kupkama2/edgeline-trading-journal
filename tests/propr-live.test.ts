@@ -671,6 +671,33 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.entries).toEqual([]);
     expect((await doc()).waiting?.find((w) => w.id === "ch")?.cond).toBe("above 102");
   });
+  it("trades a waiting call as the owner set it: his condition first, his entry, and looks again after his edit", async () => {
+    await begin();
+    // No condition from the coach, and the paper pilot already counts it as waiting at its entry.
+    await store.set("meta", "pilot", JSON.stringify({ positions: [{ id: "ow", state: "waiting", via: "limit" }] }), iso(now()));
+    const base = { id: "ow", entry: 100, stop: 95, target: 115 };
+    await put(fresh({ ...base, own: { cond: { said: "above 103", price: 103 }, editedAt: iso(now()) } } as never));
+    await tick();
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.find((w) => w.id === "ow")?.cond).toBe("above 103");
+    // Met: his entry is the pullback after it.
+    mids.ABC = "103.5";
+    fake.mark = 103.5;
+    await tick();
+    expect(fake.entries.at(-1)).toMatchObject({ type: "limit", price: "100", status: "open" });
+    // He moves the entry: the order is taken back and goes out again at his price.
+    await put(fresh({ ...base, own: { cond: { said: "above 103", price: 103 }, entry: 101, editedAt: iso(now()) } } as never));
+    for (let i = 0; i < 4; i++) await tick();
+    expect(fake.on.filter((o) => o.type === "limit").map((o) => o.price)).toEqual(["101"]);
+    // A call put aside (no stop) is looked at again once he gives it one.
+    await put(fresh({ id: "ns", instrument: "BTC", entry: 100, stop: undefined, target: 115 } as never));
+    await tick();
+    expect((await doc()).decisions.find((d) => d.id === "ns")).toMatchObject({ ticket: null });
+    await put(fresh({ id: "ns", instrument: "BTC", entry: 100, stop: undefined, target: 115, own: { stop: 96, editedAt: iso(now() + 60_000) } } as never));
+    for (let i = 0; i < 2; i++) await m.proprLiveTick(now() + 61_000 + i * 20_000);
+    expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ ticket: { stop: 96 } });
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";

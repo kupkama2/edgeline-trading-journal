@@ -43,6 +43,10 @@ export interface OwnLevels {
   entry?: number;
   /** The reader's own word on the trade. */
   comment?: string;
+  /** What the trade waits for, in the reader's words, and the price read from them. It stands over the coach's. */
+  cond?: { said: string; price: number };
+  /** When the reader last changed a price or the condition: a call put aside before that is looked at again. */
+  editedAt?: string;
   /** When the reader went over how the call was read and stood by it. */
   checked?: string;
   /** The first stop of the trade: the coach's if they gave one, otherwise the first one the reader set. R is measured from it. */
@@ -101,13 +105,25 @@ export function withOwn(t0: CoachTrade): CoachTrade {
   const filled = own.filledAt && t0.status === "planned" ? { ...t0, status: "open", openedAt: own.filledAt, filledBy: "you" } : t0;
   const t1 = stillRunning(filled) ? { ...filled, status: "open", keptOpen: filled.status, r: undefined, closedAt: undefined, exit: undefined } : filled;
   // The entry the reader corrected, the coach's kept beside it.
-  const t = isNum(own.entry) ? { ...t1, coachEntry: "coachEntry" in t1 ? t1.coachEntry : isNum(t1.entry) ? t1.entry : null, entry: own.entry } : t1;
+  const t2 = isNum(own.entry) ? { ...t1, coachEntry: "coachEntry" in t1 ? t1.coachEntry : isNum(t1.entry) ? t1.entry : null, entry: own.entry } : t1;
+  const t = withCond(t2);
   if (!isNum(own.stop) && !isNum(own.target)) return t;
   const coachStop = isNum(t.stop) ? t.stop : null;
   const coachTarget = isNum(t.target) ? t.target : null;
   const stop = isNum(own.stop) ? own.stop : coachStop;
   const initial = isNum(own.stopInitial) ? own.stopInitial : isNum(t.stopInitial) ? t.stopInitial : (coachStop ?? stop);
   return { ...t, coachStop, coachTarget, stop, target: isNum(own.target) ? own.target : coachTarget, ...(isNum(initial) ? { stopInitial: initial } : {}) };
+}
+
+/**
+ * The trade with what it waits for as the reader said it, when they did: their words and price in place of the
+ * coach's, which stay on as `coachTrigger`. The side says which way the price has to go.
+ */
+export function withCond(t: CoachTrade): CoachTrade {
+  const cond = ownOf(t).cond;
+  if (!cond || !isNum(cond.price) || (t.side !== "long" && t.side !== "short") || t.condBy === "you") return t;
+  const inferred = Array.isArray(t.inferred) ? t.inferred.filter((x) => x !== "trigger" && x !== "tf") : t.inferred;
+  return { ...t, coachTrigger: typeof t.trigger === "string" ? t.trigger : null, trigger: cond.said, triggerPrice: cond.price, triggerDir: t.side === "long" ? "above" : "below", tf: undefined, condBy: "you", inferred };
 }
 
 /** The stop R is measured from: the first one the trade had. */
@@ -118,7 +134,7 @@ export const initialStop = (t: CoachTrade): number | null => (isNum(t.stopInitia
  * `t` is the trade as the page reads it. The first stop is remembered and every move is added to the history.
  */
 export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: number | null, now: string): { own: OwnLevels } {
-  const own = { ...ownOf(t) };
+  const own = { ...ownOf(t), editedAt: now };
   if (which === "target") {
     if (price == null) delete own.target;
     else own.target = price;
@@ -141,10 +157,49 @@ export function ownLevelsPatch(t: CoachTrade, which: "stop" | "target", price: n
 }
 export { coachStopOf };
 /** What to save from the reader's review of a trade: a corrected entry (null takes it back), a comment, the checked mark. */
+/**
+ * The price in a condition said in words ("4h close above 92,400", "reclaim 2.3 on the hourly", "above 48k"): the
+ * first number that is not part of a timeframe or an average's length. Null when there is none.
+ */
+export function conditionPrice(said: string): number | null {
+  const bare = said
+    .replace(/\b(\d+\s?-?\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)|[hmdw]\d+)\b/gi, " ")
+    .replace(/\b\d+\s?(ema|sma|ma|dma|wma)\b|\b(ema|sma|ma)\s?\d+\b/gi, " ")
+    .replace(/\b(\d+)\s+(closes?|candles?|bars?)\b/gi, " ");
+  const m = /(\d[\d,]*(?:\.\d+)?|\.\d+)\s?(k\b)?/i.exec(bare);
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1);
+  return n > 0 && Number.isFinite(n) ? n : null;
+}
+
+/**
+ * What to save when the reader says in words what a trade waits for; empty words take theirs away, back to the
+ * coach's. An error when no price can be read from them.
+ */
+export function condPatch(t: CoachTrade, said: string, now: string): { own: OwnLevels } | { error: string } {
+  const own = { ...ownOf(t), editedAt: now };
+  const words = said.trim().slice(0, 300);
+  if (!words) {
+    delete own.cond;
+    return { own };
+  }
+  const price = conditionPrice(words);
+  if (price == null) return { error: "Name the price it waits for, like \"4h close above 92,400\"." };
+  // The side says which way: a long waits for a price above, a short for one below.
+  const up = /\b(above|over|reclaims?|breaks?|breakout|flips?)\b/i.test(words);
+  const down = /\b(below|under|beneath|loses?|lost|breakdown)\b/i.test(words);
+  if (t.side === "long" && down && !up) return { error: "A long waits for a price above. Say it that way, or change the side." };
+  if (t.side === "short" && up && !down && !/\b(reclaims?|flips?)\b/i.test(words)) return { error: "A short waits for a price below. Say it that way, or change the side." };
+  own.cond = { said: words, price };
+  return { own };
+}
+
 export function reviewPatchOf(t: CoachTrade, r: { entry: number | null; comment: string; checked: boolean }, now: string): { own: OwnLevels } {
   const own = { ...ownOf(t) };
+  const had = own.entry;
   if (r.entry != null && r.entry > 0) own.entry = r.entry;
   else delete own.entry;
+  if (own.entry !== had) own.editedAt = now;
   if (r.comment.trim()) own.comment = r.comment.trim().slice(0, 2000);
   else delete own.comment;
   if (!r.checked) delete own.checked;

@@ -1163,7 +1163,9 @@ export function Candles({
            of them, so a far stop or target cannot squash the bars into a line while the chart is scrolled. */
         const { minValue: lo, maxValue: hi } = info.priceRange;
         const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
-        const near = prices.filter((v) => v >= lo - reach && v <= hi + reach);
+        // Our own trade is seen whole: its stop and target are in view however far they are.
+        const whole = box?.whole ? [box.stop, box.target].filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
+        const near = prices.filter((v) => v >= lo - reach && v <= hi + reach).concat(whole);
         if (near.length === 0) return info;
         return {
           ...info,

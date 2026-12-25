@@ -159,6 +159,8 @@ export interface ProprLive {
   triggered?: Record<string, number>;
   /** The condition each of those was met as: one the coach changes since is checked anew. */
   metAs?: Record<string, string>;
+  /** Each waiting call's condition as last seen. */
+  condAs?: Record<string, string>;
   /** The day (UTC, as Propr counts them) whose end is told next. */
   reported?: string;
   /** Dollars, as last read. */

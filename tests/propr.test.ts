@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
-import { reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { condPatch, conditionPrice, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
+import { PROPR_LIMITS, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -60,11 +60,33 @@ describe("propr: which calls it takes", () => {
   it("lays the owner's corrected entry over the coach's, and keeps his comment and checked mark", () => {
     const t = trade({ own: { stop: 94 } });
     const p = reviewPatchOf(t, { entry: 101, comment: " late fill ", checked: true }, "2026-03-01T00:00:00Z");
-    expect(p.own).toEqual({ stop: 94, entry: 101, comment: "late fill", checked: "2026-03-01T00:00:00Z" });
+    expect(p.own).toEqual({ stop: 94, entry: 101, comment: "late fill", checked: "2026-03-01T00:00:00Z", editedAt: "2026-03-01T00:00:00Z" });
     const laid = withOwn({ ...t, ...p });
     expect(laid).toMatchObject({ entry: 101, coachEntry: 100, stop: 94 });
     expect(withOwn(laid)).toMatchObject({ entry: 101, coachEntry: 100 });
-    expect(reviewPatchOf(laid, { entry: null, comment: "", checked: false }, "x").own).toEqual({ stop: 94 });
+    expect(reviewPatchOf(laid, { entry: null, comment: "", checked: false }, "x").own).toEqual({ stop: 94, editedAt: "x" });
+  });
+  it("reads the owner's condition from his words and trades a waiting call as he set it", () => {
+    expect(conditionPrice("4h close above 92,400")).toBe(92400);
+    expect(conditionPrice("reclaim 2.3 on the 1 hour, over the 200 ema")).toBe(2.3);
+    expect(conditionPrice("above 48k")).toBe(48000);
+    expect(conditionPrice("two 15m closes over .52")).toBe(0.52);
+    expect(conditionPrice("when the 4h closes green")).toBeNull();
+    const now = "2026-03-02T09:00:00Z";
+    expect(condPatch(trade(), "wait for the daily", now)).toHaveProperty("error");
+    expect(condPatch(trade(), "close below 90 on the 4h", now)).toHaveProperty("error");
+    const p = condPatch(trade(), " 4h close above 103 ", now) as { own: object };
+    expect(p.own).toEqual({ cond: { said: "4h close above 103", price: 103 }, editedAt: now });
+    const mine = proprCall(trade({ ...p, inferred: ["trigger", "tf", "stop"] } as never));
+    expect(mine).toMatchObject({ trigger: "4h close above 103", triggerPrice: 103, triggerDir: "above", condBy: "you", inferred: ["stop"] });
+    expect(triggerOf(mine)).toMatchObject({ price: 103, dir: "above", close: { tf: "4h", closes: 1 } });
+    // His entry and stop stand over what was read, and count as given: full size.
+    const set = proprCall(trade({ own: { entry: 99, stop: 96 }, inferred: ["entry", "stop"] } as never));
+    expect(set).toMatchObject({ entry: 99, stop: 96, stopInitial: 96, inferred: [] });
+    expect(judge(set, { ...market, mid: 99.5 }).ticket).toMatchObject({ entry: 99, stop: 96 });
+    // Empty words go back to the coach's; a call the coach is in is his.
+    expect((condPatch(trade(p as never), "", now) as { own: object }).own).toEqual({ editedAt: now });
+    expect(proprCall(trade({ status: "open", own: { entry: 99 } } as never)).entry).toBe(100);
   });
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");

@@ -9,7 +9,7 @@ import { reclaimSays, triggerOf } from "@shared/propr";
 import { askChat } from "@/lib/chat-ask";
 import { saveCallDoc, coachColor, type CallSheet } from "@/lib/call-sheet";
 import { coachIds, coachName, coachShort, fmtCallDist, fmtCallPrice, isHidden, outcomeText, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
+import { HORIZONS, HORIZON_WORD, blendedR, closeDefault, fillPatch, horizonPatch, initialStop, livePnl, postedMark, notePartials, condPatch, ownLevelsPatch, ownOf, reviewPatchOf, partialsOf, partialsPatch, isInferred, laterTargets, rAt, runningPatch, stopPath, tradeEvents, tradeExcursion, tradeLead, tradeHorizon, tradeLadders, tradeStart, tradeTime, type TradePartial } from "@shared/call-sheet-trades";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
 import { TRADE_STATUS_WORD, coachPerf, coachVerdict, newTradeIds, rankCoaches, scoredLevels, tradeCall, tradeResultPatch, type CallFeed, type CoachPerf, type ScoredLevel } from "@shared/call-sheet-stats";
 import { BiasBadge, CloseControl, CoachTag, ConfMark, HideControl, LiveLine, NewTag, ResBadge, SideWord, fmtCallDate, fmtCallTime, miniButton, rText, safeLink, tone } from "./record-bits";
@@ -362,18 +362,24 @@ function ReviewForm({ t }: { t: CoachTrade }) {
   const own = ownOf(t);
   const [entry, setEntry] = useState(own.entry != null ? String(own.entry) : "");
   const [comment, setComment] = useState(own.comment ?? "");
+  const [cond, setCond] = useState(own.cond?.said ?? "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const condChanged = cond.trim() !== (own.cond?.said ?? "");
   const save = (checked: boolean) => {
     const n = entry.trim() ? Number(entry) : null;
     if (n != null && !(n > 0)) return setErr("The entry has to be a price.");
+    const now = new Date().toISOString();
+    // What it waits for, in his words: the price is read from them, the timeframe and the kind of close with it.
+    const said = condChanged ? condPatch(t, cond, now) : null;
+    if (said && "error" in said) return setErr(said.error);
     setBusy(true);
     setErr(null);
-    saveCallDoc("trades", t.id, reviewPatchOf(t, { entry: n, comment, checked }, new Date().toISOString()), true)
+    saveCallDoc("trades", t.id, reviewPatchOf(said ? { ...t, own: said.own } : t, { entry: n, comment, checked }, now), true)
       .catch(() => setErr("Couldn't save that. Try again."))
       .finally(() => setBusy(false));
   };
-  const changed = entry.trim() !== (own.entry != null ? String(own.entry) : "") || comment.trim() !== (own.comment ?? "");
+  const changed = condChanged || entry.trim() !== (own.entry != null ? String(own.entry) : "") || comment.trim() !== (own.comment ?? "");
   const coach = typeof t.coachEntry === "number" ? t.coachEntry : t.entry;
   const conf = callConfidence(t);
   const rule = triggerOf(t);
@@ -403,6 +409,19 @@ function ReviewForm({ t }: { t: CoachTrade }) {
           Entry
           <input className={`${input} w-28`} type="number" step="any" inputMode="decimal" placeholder={typeof coach === "number" ? String(coach) : "not given"} value={entry} onChange={(e) => setEntry(e.target.value)} data-testid="input-review-entry" />
         </label>
+        {t.status === "planned" && (
+          <label className="flex min-w-[16rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
+            Waits for
+            <input
+              className={`${input} w-full font-sans`}
+              placeholder={typeof t.coachTrigger === "string" && t.coachTrigger ? t.coachTrigger : typeof t.trigger === "string" && t.trigger && !own.cond ? t.trigger : "4h close above 92,400"}
+              value={cond}
+              onChange={(e) => setCond(e.target.value)}
+              title="In your own words: a price, and a timeframe if it has to close there. Empty goes back to the coach's."
+              data-testid="input-review-cond"
+            />
+          </label>
+        )}
         <button type="button" disabled={busy || !changed} onClick={() => save(!!own.checked)} className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-50" data-testid="button-review-save">
           Save
         </button>
@@ -610,7 +629,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
   const levels = useMemo(() => {
     const out: { price: number; title: string; color: string; dashed?: boolean; dotted?: boolean; keep?: boolean; bare?: boolean }[] = [];
     // A price the scan worked out, not one the coach gave, is dashed and says so.
-    if (num(t.entry)) out.push({ price: t.entry, title: isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
+    if (num(t.entry)) out.push({ price: t.entry, title: got ? "coach" : isInferred(t, "entry") ? "entry (inferred)" : "entry", color: coachColor(ctx, t.source), keep: true, dashed: isInferred(t, "entry"), bare: boxed });
     // A layered entry: every rung, filled ones solid, resting ones dotted. The entry line is their filled average.
     tradeLadders(t).forEach((r) => {
       if (num(t.entry) && Math.abs(r.price - t.entry) <= Math.abs(t.entry) * 1e-6) return;
@@ -645,7 +664,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
     }
     return out;
     // The prices and the coach are all the lines depend on.
-  }, [boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, t.inferred, t.triggerPrice, t.triggerDir, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
+  }, [!!got, boxed, t.ladders, t.filled, t.targets, t.entry, t.entryHigh, t.stopHigh, t.targetHigh, t.entryImplied, t.note, t.inferred, t.triggerPrice, t.triggerDir, s0, stopMoved, t.source, ctx.sources, open, t.status, t.stop, t.target, t.exit]);
   // The stop over the trade's life and what the coach did along the way, each at its time and price.
   const path = useMemo(() => stopPath(t), [t]);
   const tags = useMemo(() => {
@@ -669,7 +688,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
   const position = useMemo(() => {
     if (!num(t.entry) || !dir) return null;
     // Our own trade of it: from our fill, at our price, to the stop and target on our book.
-    if (got) return { from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: num(got.target) ? got.target : num(t.target) ? t.target : null };
+    if (got) return { whole: true, from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: num(got.target) ? got.target : num(t.target) ? t.target : null };
     // Still waiting: the box it would be, ahead of price.
     if (t.status === "planned") return num(t.stop) || num(t.target) ? { from: Math.floor(t0 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
@@ -727,32 +746,10 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
     />
   ) : null;
 
-  return (
-    <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
-      <nav className={bare ? "hidden" : "flex flex-wrap items-center gap-1.5"}>
-        <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
-          ← {coachName(ctx, t.source)}'s record
-        </button>
-        {k && (
-          <button type="button" className={miniButton} onClick={() => go("symbols", k)}>
-            Open {k} (all calls)
-          </button>
-        )}
-      </nav>
-      <Card className={bare ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-4"}>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {/* Under a row that names the trade, only what can be done with it. */}
-          {!bare && (
-            <>
-              <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
-              <SideWord side={t.side} />
-              <ResBadge status={t.status} />
-              <ConfMark c={callConfidence(t)} />
-              <CoachTag ctx={ctx} id={t.source} className="text-sm" />
-              <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
-            </>
-          )}
-          <span className="ml-auto flex flex-wrap items-center gap-1.5">
+  const lead = tradeLead(t);
+  // What can be done with the trade: beside its name on its own page, on the chart's bar under a row that names it.
+  const actions = (
+    <>
             <span className="flex overflow-hidden rounded-md border border-border text-[11px]" role="group" aria-label="Kind of position" title={own.horizon ? "Set by you. Click it again to let the coach's words decide." : "Read from the coach's words. Click to set it yourself."}>
               {HORIZONS.map((h) => (
                 <button key={h} type="button" aria-pressed={tradeHorizon(t) === h} onClick={() => saveCallDoc("trades", t.id, horizonPatch(t, own.horizon === h ? null : h), true).catch(() => setSaveErr("Couldn't save that. Try again."))} className={`px-2 py-1 ${tradeHorizon(t) === h ? "bg-secondary font-semibold text-foreground" : "text-muted-foreground hover:text-foreground"}`} data-testid={`button-horizon-${h}`}>
@@ -787,8 +784,45 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
             )}
             <CloseControl t={t} />
             {(open || t.status === "planned") && <HideControl ctx={ctx} t={t} />}
-          </span>
-        </div>
+    </>
+  );
+
+  return (
+    <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
+      <nav className={bare ? "hidden" : "flex flex-wrap items-center gap-1.5"}>
+        <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
+          ← {coachName(ctx, t.source)}'s record
+        </button>
+        {k && (
+          <button type="button" className={miniButton} onClick={() => go("symbols", k)}>
+            Open {k} (all calls)
+          </button>
+        )}
+      </nav>
+      <Card className={bare ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-4"}>
+        {!bare && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
+            <SideWord side={t.side} />
+            <ResBadge status={t.status} />
+            <ConfMark c={callConfidence(t)} />
+            <CoachTag ctx={ctx} id={t.source} className="text-sm" />
+            <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
+            <span className="ml-auto flex flex-wrap items-center gap-1.5">{actions}</span>
+          </div>
+        )}
+        {/* Under a row that names the trade: what the coach said, in his words, then the chart with what can be done on its bar. */}
+        {bare && (lead.given || lead.invalidation || note) && (
+          <div className="flex flex-col gap-0.5 border-l-2 pl-3" style={{ borderColor: coachColor(ctx, t.source) }} data-testid="text-trade-context">
+            {lead.given && <p className="text-sm font-medium leading-snug">{lead.text}</p>}
+            {lead.invalidation && <p className="text-xs text-muted-foreground">Off if {lead.invalidation}</p>}
+            {note && (
+              <div className="text-xs text-muted-foreground">
+                <NoteFold text={note} max={220} />
+              </div>
+            )}
+          </div>
+        )}
         {/* Read top down: the conclusion first; the prices are on the chart, the coach's context after it. */}
         {!bare && <TradeLeadCard t={t} />}
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
@@ -838,7 +872,12 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
                 pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
                 position={position}
                 drawings={drawings}
-                extra={<CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />}
+                extra={
+                  <>
+                    <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />
+                    {bare && actions}
+                  </>
+                }
                 fallback={sheetChart}
               />
             ) : (
@@ -846,7 +885,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
             )}
           </Suspense>
         )}
-        {note && (
+        {note && !bare && (
           <div className="border-l-2 border-border pl-3" data-testid="text-trade-note">
             <span className={`${LABEL_SM} mr-1`}>Context</span>
             <NoteFold text={note} max={160} />

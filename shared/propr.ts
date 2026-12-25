@@ -8,7 +8,7 @@
  * a breach is final and counts open losses.
  */
 import { HL_TRADFI } from "./call-sheet";
-import { initialStop, isInferred, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
+import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { hlWire, sizeHlPlan } from "./hl-orders";
 import { pilotPlan, type PilotPos } from "./pilot";
@@ -242,6 +242,21 @@ export const triggerHit = (t: CoachTrade, mid: number): boolean => {
   const g = triggerOf(t);
   return !g || (g.dir === "above" ? mid >= g.price : mid <= g.price);
 };
+
+/**
+ * A waiting call as it is traded here: the owner's own entry, stop, target and condition, where they set one, in
+ * place of what was read from the coach. What they set is given, not worked out. A call the coach is in is his.
+ */
+export function proprCall(t: CoachTrade): CoachTrade {
+  if (t.status !== "planned") return t;
+  const own = ownOf(t);
+  const set = (["entry", "stop", "target"] as const).filter((k) => typeof own[k] === "number" && own[k]! > 0);
+  const c = withCond(t);
+  if (!set.length && c === t) return t;
+  const given = new Set<string>(set);
+  const inferred = Array.isArray(c.inferred) ? c.inferred.filter((x) => !given.has(x)) : c.inferred;
+  return { ...c, ...Object.fromEntries(set.map((k) => [k, own[k]])), ...(set.includes("stop") ? { stopInitial: own.stop } : {}), inferred };
+}
 
 /** How far the owner may scale one call's risk, down and up. */
 export const SCALE_MIN = 0.25;
