@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import type { ProprDecision } from "@shared/propr";
-import type { LiveTest, LiveTrade } from "@shared/propr-live";
+import type { LiveTest, LiveTrade, ProprLive } from "@shared/propr-live";
 import { apiRequest } from "@/lib/queryClient";
 import { SideWord, fmtCallTime, tone } from "./record-bits";
 
@@ -16,7 +16,7 @@ interface ProprData {
   size: number;
   decisions: ProprDecision[];
 }
-type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; trades: LiveTrade[]; decisions: ProprDecision[] };
+type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]> };
 type Press = "test" | "testOther" | "start" | "stop";
 const SHOWN = 20;
 const LIVE = ["/api/call-sheet/propr/live"];
@@ -118,6 +118,18 @@ function Live({ d }: { d: Extract<LiveData, { enabled: true }> }) {
           {t.state === "resting" ? "waiting" : t.state === "open" ? "open" : t.filledAt ? fmtMoney(t.pnl ?? 0) : t.how}
         </Row>
       ))}
+      {d.waiting.length > 0 && (
+        <details>
+          <summary className={`${title} cursor-pointer`}>Waiting for price <span className="font-normal">{d.waiting.length}</span></summary>
+          {d.waiting.map((w) => (
+            <div key={w.id} className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-wait-${w.id}`}>
+              <span className="w-16 shrink-0 truncate font-medium">{w.instrument}</span>
+              <span className="w-12 shrink-0"><SideWord side={w.side} /></span>
+              <span className="ml-auto text-muted-foreground">{w.entry}</span>
+            </div>
+          ))}
+        </details>
+      )}
       {d.decisions.length > 0 && (
         <details>
           <summary className={`${title} cursor-pointer`}>Skipped <span className="font-normal">{d.decisions.length}</span></summary>

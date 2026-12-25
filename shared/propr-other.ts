@@ -11,7 +11,7 @@ import { LEVEL_LIFE_S, confirmation, runLevel, type LevelStrategy, type PilotLev
 export const OTHER = {
   /** The least Propr allows on any of them is 4. */
   leverage: 4,
-  /** Of the account's size, on one trade: a fifth of a crypto one. Half when something in the call was inferred. */
+  /** Of the account's size, on one trade: an eighth of a crypto one. Half when something in the call was inferred. */
   risk: 0.0005,
   /** How far from the live price an entry may be before it is taken for another market of the same name. */
   far: 0.15,

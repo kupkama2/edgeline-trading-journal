@@ -130,9 +130,10 @@ class FakePropr {
   }
 }
 
+const mids: Record<string, string> = {};
 /** Hyperliquid, its own book and the one with stocks, metals and indices. */
 const venue = (body: any) => {
-  const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": "7000" } : { ABC: "101", BTC: "101" };
+  const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": "7000" } : { ...mids };
   if (body.type === "allMids") return coins;
   if (body.type === "perpDexs") return [null, { name: "xyz" }];
   return { universe: Object.keys(coins).map((name) => ({ name, szDecimals: 3, maxLeverage: 10 })) };
@@ -154,6 +155,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     vi.stubEnv("PROPR_API_KEY", "pk_test");
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
     fake = new FakePropr();
+    Object.assign(mids, { ABC: "101", BTC: "101" });
     const answer = async (url: unknown, init?: any) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
@@ -246,8 +248,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect((await doc()).size).toBe(25000);
     const { risk } = (await doc()).trades[0].ticket;
-    expect(risk).toBeGreaterThan(62);
-    expect(risk).toBeLessThanOrEqual(62.5);
+    expect(risk).toBeGreaterThan(99);
+    expect(risk).toBeLessThanOrEqual(100);
     await press("stop");
     for (let i = 0; i < 3; i++) await tick();
     fake.size = undefined;
@@ -321,7 +323,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await put(gold("g1"));
     await tick();
     expect(fake.entries).toEqual([]);
-    expect((await doc()).decisions[0]).toMatchObject({ id: "g1", why: "not a market it trades" });
+    expect((await doc()).decisions).toEqual([]);
+    await put(fresh({ id: "g1", status: "closed" }));
     fake.shortNames = true;
     expect((await press("testOther")).status).toBe(200);
     expect(fake.on).toEqual([]);
@@ -378,6 +381,27 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick((at + 301) * 1000);
     expect(fake.entries.map((o) => o.price)).toEqual(["6990"]);
     expect((await doc()).trades[0]).toMatchObject({ id: expect.stringMatching(/^lv:limit:/), state: "resting" });
+  });
+  it("takes what the coaches already have on or waiting, when price is near, and gives it back when price leaves", async () => {
+    await begin();
+    const days = (n: number) => iso(now() - n * 86_400_000);
+    await put(fresh({ id: "far", postedAt: days(3), entry: 90, stop: 85 }));
+    await put(fresh({ id: "old", postedAt: days(8) }));
+    await put(fresh({ id: "on", instrument: "BTC", postedAt: days(2), status: "open" }));
+    await tick();
+    expect((await doc()).trades.map((t) => t.id)).toEqual(["on"]);
+    expect((await doc()).waiting).toEqual([{ id: "far", instrument: "ABC", side: "long", entry: 90 }]);
+    mids.ABC = "91";
+    await tick();
+    expect((await doc()).trades.map((t) => t.id)).toEqual(["far", "on"]);
+    mids.ABC = "96";
+    for (let i = 0; i < 3; i++) await tick();
+    expect((await doc()).trades.map((t) => t.id)).toEqual(["on"]);
+    expect((await doc()).waiting).toHaveLength(1);
+    mids.ABC = "91";
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ id: "far", state: "resting" });
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
   });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();
