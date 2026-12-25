@@ -150,6 +150,29 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     delete t.noStopTold;
   }
   if (pos) t.qty = Math.max(t.qty ?? 0, num(pos.quantity));
+  // A zone worked in parts: the rest goes out once the first order is seen on Propr, and not while that one is being
+  // taken back. Each part carries its own stop and target, so none of it is ever on without one.
+  if (k.rungs?.length && !t.rungs && entry && (isLive(entry) || entry.status === "filled") && !off && !t.how && !t.sends.length && (t.state === "resting" || pos)) {
+    t.rungs = [];
+    k.rungs.forEach((r, i) => {
+      const part = (p: string) => idOf(account, t.at, t.id, `${p}${i + 2}`);
+      const { orderGroupId, orders: group } = proprOrders(account, { ...k, entry: r.entry, size: r.size }, part);
+      t.rungs!.push({ id: part("entry"), stop: part("stop"), ...(k.target != null ? { target: part("target") } : {}) });
+      queue(t, { orderGroupId, orders: group });
+    });
+  }
+  if (t.rungs) {
+    const at = (id: string) => orders.find((o) => o.intentId === id);
+    // What still rests of it, to the stop in force: counted with what is on. One on its way counts whole.
+    t.rest = Math.round(t.rungs.reduce((x, r, i) => {
+      const o = at(r.id);
+      const left = o ? (isLive(o) ? num(o.quantity) - num(o.cumulativeQuantity) : 0) : t.sends.some((s) => s.orders[0].intentId === r.id) ? k.rungs![i].size : 0;
+      return x + left * (Math.abs(k.rungs![i].entry - t.stop) + k.rungs![i].entry * 2 * PROPR_FEE);
+    }, 0) * 100) / 100;
+    const added = t.rungs.filter((r) => num(at(r.id)?.cumulativeQuantity) > 0).length;
+    if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.rungs.length + 1} parts in`);
+    t.added = Math.max(t.added ?? 0, added);
+  }
   const { szDecimals } = await hlMarket(k.coin);
   // An order still on its way is waited for before another is thought of.
   if (!t.sends.length) {
@@ -500,7 +523,8 @@ async function pass(now: number): Promise<void> {
       const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin);
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
-      const late = t.state === "resting" && !level && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
+      // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
+      const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
       const full = t.state === "resting" && onNow + t.ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
