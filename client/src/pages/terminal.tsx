@@ -1596,6 +1596,7 @@ function Desk({ account, env, hedge, free, quote }: { account: string; env: "liv
                     seriesKey={charted ?? symbol}
                     interval={interval}
                     candles={chartCandles}
+                    held={candlesQ.isPlaceholderData}
                     levels={hlSymbol ? hlLines : levels}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
                     onManage={hlSymbol ? (price, x, y, boxId) => void hlDesk.current?.manageAt(price, x, y, boxId) : null}

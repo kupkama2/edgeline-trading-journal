@@ -164,6 +164,7 @@ export function ChartPane({
             seriesKey={`${charted}|${pane.tf}`}
             interval={pane.tf}
             candles={candles}
+            held={q.isPlaceholderData}
             levels={NO_LEVELS}
             loadPage={(before) => fetchTerminalPage(charted!, baseTf, before, feed).then((r) => (fold ? { ...r, candles: foldBars(r.candles, fold) } : r))}
             height={height}

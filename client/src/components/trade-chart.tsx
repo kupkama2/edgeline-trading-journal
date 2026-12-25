@@ -223,7 +223,7 @@ export function TradeChart({
   onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
 }) {
   const [tf, setTf] = useState<Timeframe>("auto");
-  const { data, isLoading, isFetching } = useTradeCandles(
+  const { data, isLoading, isFetching, isPlaceholderData } = useTradeCandles(
     trade.id,
     tf === "auto" ? undefined : tf,
   );
@@ -429,6 +429,7 @@ export function TradeChart({
           tradeId={trade.id}
           interval={data.interval ?? "1h"}
           candles={candles}
+          held={isPlaceholderData}
           levels={replaying ? replay.levels : shownLevels}
           onLevel={replaying ? undefined : onLevel}
           planBox={replaying ? null : box}
@@ -508,6 +509,7 @@ export function Candles({
   fills,
   drawingsKey,
   drawingsBar = true,
+  held,
   endAt,
   context: contextIn,
   sourceName,
@@ -648,6 +650,8 @@ export function Candles({
   endAt?: number | null;
   /** With drawingsKey: false shows the drawings without the tool column beside the chart. */
   drawingsBar?: boolean;
+  /** The bars are still the ones shown before (another market's or timeframe's): no history is read onto them. Asked of every caller: forgotten, one market is drawn under another's name. */
+  held: boolean;
   /** The session VWAP (UTC day), dotted blue as on his TradingView; below the daily chart only. */
   vwap?: boolean;
   /** Where the VWAP starts again: each UTC day (the default), each week from Monday, or each month. */
@@ -748,6 +752,8 @@ export function Candles({
   // How many older bars were paged in: the overlays count bars as the chart does, so they need to know.
   const [olderN, setOlderN] = useState(0);
   const loadingRef = useRef(false);
+  /** History was asked for while other bars stood in (`held`): read once the chart's own are in. */
+  const wantedRef = useRef(false);
   /** Binance had nothing before the earliest bar — stop asking. */
   const exhaustedRef = useRef(false);
   const api = useRef<{
@@ -1031,6 +1037,33 @@ export function Candles({
     );
   };
 
+  /** A page of history put before the bars. Called through its ref: the render that asked may hold another market's bars by now. */
+  const putOlder = (older: Candle[]) => {
+    const a = api.current;
+    if (!a) return;
+    if (older.length === 0) {
+      exhaustedRef.current = true;
+      return;
+    }
+    olderRef.current = [...older, ...olderRef.current];
+    setOlderN(olderRef.current.length);
+    const ts = a.chart.timeScale();
+    const was = ts.getVisibleLogicalRange();
+    a.series.setData(styleCandles(bars(), candleStyle));
+    drawBand();
+    drawSqueeze();
+    drawOver();
+    drawVolume();
+    drawStructure();
+    drawVwap();
+    drawFlow();
+    if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
+  };
+  const putOlderRef = useRef(putOlder);
+  putOlderRef.current = putOlder;
+  const barsRef = useRef(bars);
+  barsRef.current = bars;
+
   /**
    * Scrolled off the left edge — go and get the bars that were never asked for.
    *
@@ -1040,13 +1073,14 @@ export function Candles({
    * and the visible range is shifted by exactly the number of bars prepended
    * so the candles under the cursor stay under the cursor.
    */
-  async function loadOlder() {
-    const a = api.current;
-    if (!a || loadingRef.current || exhaustedRef.current) return;
+  async function loadOlder(retry = true) {
+    if (held) wantedRef.current = true;
+    if (!api.current || held || loadingRef.current || exhaustedRef.current) return;
     const drawn = bars();
     if (drawn.length === 0) return;
     loadingRef.current = true;
     const generation = generationRef.current;
+    let moved = false;
     try {
       const page = loadPage
         ? await loadPage(drawn[0].t - 1)
@@ -1054,30 +1088,17 @@ export function Candles({
       // The timeframe (or the trade) changed while this was in flight:
       // prepending it would draw the old bars over the new series.
       if (generation !== generationRef.current) return;
-      const older = (page.candles ?? []).filter((k) => k.t < drawn[0].t);
-      if (older.length === 0) {
-        exhaustedRef.current = true;
-        return;
-      }
-      olderRef.current = [...older, ...olderRef.current];
-      setOlderN(olderRef.current.length);
-      const ts = a.chart.timeScale();
-      const was = ts.getVisibleLogicalRange();
-      a.series.setData(styleCandles(bars(), candleStyle));
-      drawBand();
-      drawSqueeze();
-      drawOver();
-      drawVolume();
-      drawStructure();
-      drawVwap();
-      drawFlow();
-      if (was) ts.setVisibleLogicalRange({ from: was.from + older.length, to: was.to + older.length });
+      // The bars were replaced meanwhile and start elsewhere: this page would leave a gap or an overlap.
+      moved = barsRef.current()[0]?.t !== drawn[0].t;
+      if (!moved) putOlderRef.current((page.candles ?? []).filter((k) => k.t < drawn[0].t));
     } catch {
       // A failed page is a page you can ask for again by scrolling; there is
       // nothing to say and nothing to undo.
     } finally {
       if (generation === generationRef.current) loadingRef.current = false;
     }
+    // Asked again once, from where the bars start now; after that, by scrolling.
+    if (moved && retry) void loadOlderRef.current(false);
   }
 
   useEffect(() => {
@@ -2487,9 +2508,16 @@ export function Candles({
       if (range && range.from < 12) void loadOlderRef.current();
     };
     ts.subscribeVisibleLogicalRangeChange(onRange);
+    // The new bars were fitted just before this listened, and that move can go unheard.
+    if (!held) onRange(ts.getVisibleLogicalRange());
     return () => ts.unsubscribeVisibleLogicalRangeChange(onRange);
     // Listened to once for a chart: the loader reads the bars as they stand through its ref.
   }, [epoch, tradeId, seriesKey, interval]);
+  useEffect(() => {
+    if (held || !wantedRef.current) return;
+    wantedRef.current = false;
+    void loadOlderRef.current();
+  }, [held]);
 
   /** How close the pointer has to be to a line to mean it. */
   const GRAB_PX = 7;

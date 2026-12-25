@@ -46,7 +46,7 @@ function useSheetBars(sym: string, tf: Tf) {
   const charted = none ? sym : asked;
   const q = none ? q2 : q1;
   const { candles } = useLiveKlines(charted, tf, q.data?.candles ?? [], feed, q.isPlaceholderData);
-  return { charted, feed, candles, loading: q.isLoading || !charted };
+  return { charted, feed, candles, held: q.isPlaceholderData, loading: q.isLoading || !charted };
 }
 
 /**
@@ -225,7 +225,7 @@ export default function CoachChart({
 }) {
   const sym = instrument.toUpperCase();
   const [tf, setTf] = useState<Tf>("15m");
-  const { charted, feed, candles, loading } = useSheetBars(sym, tf);
+  const { charted, feed, candles, held, loading } = useSheetBars(sym, tf);
   const last = candles.length ? candles[candles.length - 1].c : null;
   const levels = useCoachLevels(charted, last, feed, coach);
   const [picked, setPicked] = useState<ContextLevel | null>(null);
@@ -347,7 +347,7 @@ export default function CoachChart({
           </p>
         ) : (
           <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
-            <Candles keys={{ timeframes: TFS, onTimeframe: (f) => setTf(f as Tf) }} seriesKey={charted ?? sym} interval={tf} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={onChart} ifThen={ifThen} ifThenMarks={read?.marks} onContextHover={onHoverLine ? (l) => { const i = l ? reads.findIndex((r) => r.prices.some((p) => linkNames({ text: "", ifPrice: p, cond: "above", word: "", targets: [] }, l.price, l.priceHigh))) : -1; onHoverLine(i < 0 ? null : i); } : undefined} contextMarks={levels.marks} days={levels.days} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} keptBoxes={waiting} keptFull positions={past} sourceName={(src) => levels.all.find((c) => c.id === src)?.name ?? src} />
+            <Candles keys={{ timeframes: TFS, onTimeframe: (f) => setTf(f as Tf) }} seriesKey={charted ?? sym} interval={tf} candles={candles} held={held} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={onChart} ifThen={ifThen} ifThenMarks={read?.marks} onContextHover={onHoverLine ? (l) => { const i = l ? reads.findIndex((r) => r.prices.some((p) => linkNames({ text: "", ifPrice: p, cond: "above", word: "", targets: [] }, l.price, l.priceHigh))) : -1; onHoverLine(i < 0 ? null : i); } : undefined} contextMarks={levels.marks} days={levels.days} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} keptBoxes={waiting} keptFull positions={past} sourceName={(src) => levels.all.find((c) => c.id === src)?.name ?? src} />
           </Suspense>
         )}
       </div>
@@ -401,7 +401,7 @@ export function TradeTerminalChart({
   const sym = symbol.toUpperCase();
   const fromMs = from != null ? from * 1000 : null;
   const [tf, setTf] = useState<Tf>(() => tfFor(fromMs));
-  const { charted, feed, candles, loading } = useSheetBars(sym, tf);
+  const { charted, feed, candles, held, loading } = useSheetBars(sym, tf);
   const setup = useChartSetup(charted, tf, feed);
   // A line being dragged: the box follows it before it is saved.
   const [drag, setDrag] = useState<{ id: string; price: number } | null>(null);
@@ -491,6 +491,7 @@ export function TradeTerminalChart({
               seriesKey={`trade:${charted ?? sym}`}
               interval={tf}
               candles={candles}
+              held={held}
               levels={lines}
               onLevel={
                 edit
