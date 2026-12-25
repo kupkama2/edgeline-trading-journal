@@ -145,22 +145,25 @@ const touched = (t0: CoachTrade, nowMs: number): boolean => {
   return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
 };
 
-export type CloseTf = "15m" | "30m" | "1h" | "2h" | "4h" | "8h" | "12h" | "1d";
-export const CLOSE_MS: Record<CloseTf, number> = { "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000 };
+export type CloseTf = "15m" | "30m" | "1h" | "2h" | "4h" | "8h" | "12h" | "1d" | "1w";
+export const CLOSE_MS: Record<CloseTf, number> = { "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000, "1w": 604_800_000 };
 /** The candles a timeframe is put together from, where the feed has none of its own: a close of it is the close of the last of them. */
-export const CLOSE_FROM: Partial<Record<CloseTf, CloseTf>> = { "30m": "15m", "2h": "1h", "8h": "4h", "12h": "4h" };
-const LOWER: Record<CloseTf, CloseTf> = { "1d": "4h", "12h": "4h", "8h": "2h", "4h": "1h", "2h": "1h", "1h": "15m", "30m": "15m", "15m": "15m" };
+export const CLOSE_FROM: Partial<Record<CloseTf, CloseTf>> = { "30m": "15m", "2h": "1h", "8h": "4h", "12h": "4h", "1w": "1d" };
+/** Whether a candle that ends at `endMs` (UTC) closes the timeframe too. A week ends as Monday begins; the rest count from midnight. */
+export const closesTf = (endMs: number, tf: CloseTf): boolean => (tf === "1w" ? (endMs - 4 * 86_400_000) % CLOSE_MS["1w"] === 0 : endMs % CLOSE_MS[tf] === 0);
+const LOWER: Record<CloseTf, CloseTf> = { "1w": "1d", "1d": "4h", "12h": "4h", "8h": "2h", "4h": "1h", "2h": "1h", "1h": "15m", "30m": "15m", "15m": "15m" };
 /** The timeframe a condition names, or null: the one he means is never swapped for another without a word. */
 export function namedTf(said: string): CloseTf | null {
   const tfs: [RegExp, CloseTf][] = [
-    [/\b(w1|1w|weekly|d1|1d|daily)\b/i, "1d"],
-    [/\b(h12|12h|12[- ]hour)\b/i, "12h"],
-    [/\b(h8|8h|8[- ]hour)\b/i, "8h"],
-    [/\b(h4|4h|4[- ]hour)\b/i, "4h"],
-    [/\b(h2|2h|2[- ]hour)\b/i, "2h"],
-    [/\b(h1|1h|hourly|1[- ]hour)\b/i, "1h"],
-    [/\b(m30|30m|30[- ]min(ute)?s?)\b/i, "30m"],
-    [/\b(m15|15m|15[- ]min(ute)?s?)\b/i, "15m"],
+    [/\b(w1|1w|weekly)\b/i, "1w"],
+    [/\b(d1|1d|daily)\b/i, "1d"],
+    [/\b(h12|12 ?h|12[- ]?(hr|hour)s?)\b/i, "12h"],
+    [/\b(h8|8 ?h|8[- ]?(hr|hour)s?)\b/i, "8h"],
+    [/\b(h4|4 ?h|4[- ]?(hr|hour)s?)\b/i, "4h"],
+    [/\b(h2|2 ?h|2[- ]?(hr|hour)s?)\b/i, "2h"],
+    [/\b(h1|1 ?h|hourly|1[- ]?(hr|hour))\b/i, "1h"],
+    [/\b(m30|30 ?m|30[- ]?min(ute)?s?)\b/i, "30m"],
+    [/\b(m15|15 ?m|15[- ]?min(ute)?s?)\b/i, "15m"],
   ];
   return tfs.find(([re]) => re.test(said))?.[1] ?? null;
 }
