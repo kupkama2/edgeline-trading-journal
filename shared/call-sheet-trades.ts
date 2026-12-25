@@ -165,9 +165,9 @@ export { coachStopOf };
  */
 export function conditionPrice(said: string): number | null {
   const bare = said
-    .replace(/\b(\d+\s?-?\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)|[hmdw]\d+)\b/gi, " ")
-    .replace(/\b\d+(\s?\/\s?\d+)*\s?(ema|sma|ma|dma|wma)s?\b|\b(ema|sma|ma)\s?\d+\b/gi, " ")
-    .replace(/\b(\d+)\s+(closes?|candles?|bars?)\b/gi, " ");
+    .replace(/(?<![\d.,])\b(\d+\s?-?\s?(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|week|weeks)|[hmdw]\d+)\b/gi, " ")
+    .replace(/(?<![\d.,])\b\d+(\s?\/\s?\d+)*\s?(ema|sma|ma|dma|wma)s?\b|\b(ema|sma|ma)\s?\d+\b/gi, " ")
+    .replace(/(?<![\d.,])\b(\d+)\s+(closes?|candles?|bars?)\b/gi, " ");
   const found = bare.match(/[\d.,]*\d[\w.,%/]*/g) ?? [];
   if (found.length !== 1) return null;
   // Whole thousands by comma, a decimal point, and "k": anything else (1,5 · 1e5 · 50% · 2nd · 3pm · 21/55) is not read.
