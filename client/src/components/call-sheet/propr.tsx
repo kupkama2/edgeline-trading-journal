@@ -132,12 +132,26 @@ function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; she
   const gap = t.gap ?? 0;
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const quit = async () => {
+  const [err, setErr] = useState<string | null>(null);
+  const stopNow = t.mine?.stop ?? t.stop;
+  const targetNow = t.mine?.target ?? t.ticket.target;
+  const [stop, setStop] = useState(String(stopNow));
+  const [target, setTarget] = useState(targetNow == null ? "" : String(targetNow));
+  const send = async (body: object) => {
     setBusy(true);
-    await apiRequest("POST", "/api/call-sheet/propr/live", { do: "close", id: t.id }).catch(() => undefined);
+    setErr(null);
+    await apiRequest("POST", "/api/call-sheet/propr/live", { ...body, id: t.id }).catch((e) => setErr(plain(e)));
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
   };
+  const quit = () => send({ do: "close" });
+  /** Only what was changed is sent; an emptied field takes the owner's own away. */
+  const edit = () => {
+    const one = (text: string, was: number | null | undefined, own: number | undefined) => (text.trim() === "" ? (own == null ? undefined : null) : Number(text) === was ? undefined : Number(text));
+    const body = { stop: one(stop, stopNow, t.mine?.stop), target: one(target, targetNow, t.mine?.target) };
+    if (body.stop !== undefined || body.target !== undefined) void send({ do: "edit", ...body });
+  };
+  const field = "w-24 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground";
   const call = t.id.startsWith("lv:") ? undefined : sheet.ctx.trades.find((x) => x.id === t.id);
   const conf = call ? callConfidence(call) : t.conf;
   const from = (t.filledAt ?? t.at) / 1000;
@@ -154,7 +168,19 @@ function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; she
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
       </button>
       {shown && t.state !== "done" && (
-        <p className="flex items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
+        <p className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
+          {err && <span className="mr-auto text-loss">{err}</span>}
+          {!t.quit && (
+            <>
+              <label className="flex items-center gap-1.5" title="Your own stop on Propr, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">
+                Stop <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.stop != null ? "border-sky-500/60" : ""}`} data-testid={`propr-stop-${t.id}`} />
+              </label>
+              <label className="flex items-center gap-1.5" title="Your own target on Propr, in this market's prices">
+                Target <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
+              </label>
+              <button type="button" disabled={busy} onClick={edit} className="rounded border border-primary bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50" data-testid={`propr-edit-${t.id}`}>Set</button>
+            </>
+          )}
           {t.quit ? "Closing…" : (
             <button type="button" disabled={busy} onClick={quit} className="rounded border border-border px-2.5 py-1 font-medium text-foreground hover:bg-secondary disabled:opacity-50" title={t.state === "open" ? "Close the position at the market" : "Cancel the order. The call is not taken again."} data-testid={`propr-close-${t.id}`}>
               {t.state === "open" ? "Close trade" : "Cancel order"}

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { dayHolds, liveCurve, liveSteps, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { dayHolds, liveCurve, liveSteps, mineProblem, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -33,6 +33,26 @@ describe("propr live: what a trade needs", () => {
     expect(steps(live({ stop: 100 }), moved, filled, [filled, stopAt(95), stopAt(100)], pos())).toEqual([{ do: "cancel", orders: ["s95"] }]);
     const wider = call({ status: "open", events: [{ at: iso(NOW + 1000), kind: "stop", price: 90 }] as never });
     expect(wantedStop(live(), wider, NOW / 1000 + 60, 2)).toBe(95);
+  });
+  it("puts the owner's stop and target over the coach's, never a stop farther than the trade was sized to", () => {
+    const tp = (px: number) => order({ orderId: `t${px}`, intentId: `t${px}`, type: "take_profit_limit", side: "sell", triggerPrice: String(px) });
+    const t = live({ mine: { stop: 98, target: 110 } });
+    const moved = call({ status: "open", events: [{ at: iso(NOW + 1000), kind: "stop", price: 100 }] as never });
+    expect(steps(t, moved, filled, [filled, stopAt(95), tp(115)], pos())).toEqual([
+      { do: "stop", price: 98, positionId: "p1", qty: 2, bare: false },
+      { do: "target", price: 110, positionId: "p1", qty: 2 },
+    ]);
+    expect(steps({ ...t, stop: 98 }, moved, filled, [filled, stopAt(98), tp(115), tp(110)], pos())).toEqual([{ do: "cancel", orders: ["t115"] }]);
+    expect(steps({ ...t, stop: 98 }, moved, filled, [filled, stopAt(98), tp(110)], pos())).toEqual([]);
+    // Without one of his own the target is left as it was sent.
+    expect(steps(live(), call(), filled, [filled, stopAt(95), tp(115)], pos())).toEqual([]);
+    expect(mineProblem(live(), { stop: 94 }, 102)).toMatch(/nearer/);
+    expect(mineProblem(live(), { stop: 103 }, 102)).toMatch(/past the price/);
+    expect(mineProblem(live(), { target: 101 }, 102)).toMatch(/target/);
+    expect(mineProblem(live(), { stop: 99, target: 108 }, 102)).toBeNull();
+    const short = live({ ticket: { coin: "ABC", side: "short", entry: 100, stop: 105, target: 85, size: 2, risk: 10.3 }, stop: 105 });
+    expect(mineProblem(short, { stop: 106 }, 98)).toMatch(/nearer/);
+    expect(mineProblem(short, { stop: 101, target: 90 }, 98)).toBeNull();
   });
   it("takes part off when the coach does, once, and all of it when he is out or price is past the stop", () => {
     const at = iso(NOW + 1000);
@@ -160,7 +180,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   let m: typeof import("../server/propr-live");
   let store: (typeof import("../server/storage"))["callSheetStore"];
   let saveKey: (key: string) => Promise<{ status: number; body: any }>;
-  let press: (what: string, id?: string) => Promise<{ status: number; body: any }>;
+  let press: (what: string, id?: string, more?: object) => Promise<{ status: number; body: any }>;
   const put = (t: CoachTrade) => store.set("trades", t.id, JSON.stringify(t), iso(Date.now()));
   const now = () => Date.now();
   const fresh = (x: Partial<CoachTrade> = {}) => call({ postedAt: iso(now() + 1500), ...x });
@@ -201,7 +221,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await posts[path]({ body }, res);
       return out;
     };
-    press = (what, id) => to("live")({ do: what, id });
+    press = (what, id, more) => to("live")({ do: what, id, ...more });
     saveKey = (key) => to("key")({ key });
   });
   afterEach(() => {
@@ -495,6 +515,21 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 2; i++) await m.proprLiveTick(now() + 20_000);
     expect(fake.entries.filter((o) => o.status === "open")).toEqual([]);
     expect((await doc()).trades).toHaveLength(2);
+  });
+  it("moves the real stop and target to the owner's, and refuses a stop that raises the risk", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    expect((await press("edit", "a", { stop: 94 })).body.message).toMatch(/nearer/);
+    expect((await press("edit", "a", { stop: 98, target: 108 })).status).toBe(200);
+    for (let i = 0; i < 4; i++) await tick();
+    expect(fake.on.map((o) => [o.type, o.triggerPrice]).sort()).toEqual([["stop_market", "98"], ["take_profit_limit", "108"]]);
+    expect((await doc()).trades[0]).toMatchObject({ stop: 98, mine: { stop: 98, target: 108 } });
+    await press("edit", "a", { stop: null, target: null });
+    expect((await doc()).trades[0].mine).toBeUndefined();
   });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();

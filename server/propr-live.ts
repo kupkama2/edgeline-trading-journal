@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, num, outOrder, results, stopOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
+import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
@@ -137,6 +137,12 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if (s.bare && !t.bad) tell(`${name} had no stop on the book: placing ${hlWire(s.price)}`);
         t.stop = s.price;
         queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
+      } else if (s.do === "target") {
+        if ((t.bad ?? 0) >= 3) {
+          // Refused three times: his target is let go, the one on the book stays.
+          delete t.mine?.target;
+          tell(`${name}: Propr refused your target, the old one stays`);
+        } else queue(t, { orders: [targetOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
       } else if (s.do === "reduce") {
         t.took.push(s.at);
         const qty = hlSize(s.qty, szDecimals);
@@ -523,14 +529,30 @@ export function registerProprLiveRoutes(app: Express): void {
     }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
-    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close"]), id: z.string().max(200).optional() }).safeParse(req.body);
+    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit"]), id: z.string().max(200).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish() }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
     if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
       const done = await until(() =>
         alone(async () => {
           const doc = (await readLive()) ?? emptyLive(SIZE());
-          if (want.data.do === "close") {
+          if (want.data.do === "edit") {
+            // The owner's stop and target for one trade; null takes his away. The next pass moves the orders.
+            const t = doc.trades.find((x) => x.id === want.data.id && x.state !== "done");
+            if (!t) return { message: "That trade is not running." };
+            const mine = { ...t.mine };
+            for (const k of ["stop", "target"] as const) {
+              const v = want.data[k];
+              if (v === null) delete mine[k];
+              else if (v !== undefined) mine[k] = v;
+            }
+            const mark = doc.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)?.mark ?? null;
+            const problem = mineProblem(t, mine, t.state === "open" ? mark : null);
+            if (problem) return { message: problem };
+            if (Object.keys(mine).length) t.mine = mine;
+            else delete t.mine;
+            await save(doc);
+          } else if (want.data.do === "close") {
             // Marked here; the next pass cancels what waits or closes what is on, and the call is not taken again.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state !== "done");
             if (!t) return { message: "That trade is not running." };

@@ -97,6 +97,8 @@ export interface LiveTrade {
   bad?: number;
   /** Passes in a row the position was not in Propr's list. */
   gone?: number;
+  /** The owner's own stop and target, in this market's prices. They stand over the coach's until taken away. */
+  mine?: { stop?: number; target?: number };
   /** The owner asked for it to be closed. */
   quit?: true;
   /** Why it is being closed or cancelled, and in the end why it ended. */
@@ -215,11 +217,29 @@ export type LiveStep =
   | { do: "close"; why: string; positionId: string; qty: number }
   | { do: "reduce"; at: string; positionId: string; qty: number }
   | { do: "stop"; price: number; positionId: string; qty: number; bare: boolean }
+  | { do: "target"; price: number; positionId: string; qty: number }
   | { do: "opened"; positionId: string | null }
   | { do: "ended"; how: string };
 
-/** The coach's stop as it stands, never farther from the entry than the one the trade was sized to. */
+/**
+ * Whether the owner may put his own stop or target there: null, or why not. A stop is never farther than the one the
+ * trade was sized to, so the risk it was allowed with is never raised. `mark` is the price now, when known.
+ */
+export function mineProblem(t: LiveTrade, mine: { stop?: number; target?: number }, mark: number | null): string | null {
+  const dir = t.ticket.side === "long" ? 1 : -1;
+  const { stop, target } = mine;
+  const bad = (x: number | undefined) => x != null && !(Number.isFinite(x) && x > 0);
+  if (bad(stop) || bad(target)) return "That is not a price.";
+  if (stop != null && dir * (stop - t.ticket.stop) < 0) return "The stop can be moved nearer, not farther than the one the trade was sized to.";
+  if (stop != null && mark != null && mark > 0 && dir * (mark - stop) <= 0) return "That stop is past the price now. Use Close trade.";
+  if (target != null && dir * (target - (mark != null && mark > 0 && t.state === "open" ? mark : t.ticket.entry)) <= 0) return "The target has to be past the price.";
+  if (stop != null && target != null && dir * (target - stop) <= 0) return "The target has to be past the stop.";
+  return null;
+}
+
+/** The coach's stop as it stands, never farther from the entry than the one the trade was sized to. The owner's own stands over it. */
 export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, szDecimals: number): number {
+  if (t.mine?.stop != null) return hlPrice(t.mine.stop, szDecimals);
   const his = c && initialStop(c) != null ? stopAt(stopPath({ ...c, own: undefined }), nowSec) : null;
   if (his == null || !(his > 0)) return t.stop;
   const px = hlPrice(his, szDecimals);
@@ -282,6 +302,14 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   const good = stops.find((o) => Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
   if (!good) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
   else if (stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });
+  // The owner's target: put on, and the old one cleared only once it is.
+  if (t.mine?.target != null) {
+    const want = hlPrice(t.mine.target, szDecimals);
+    const tps = mine.filter((o) => o.type === "take_profit_limit" && o.positionSide === t.ticket.side);
+    const there = tps.find((o) => Math.abs(num(o.triggerPrice) - want) <= want * EPS && num(o.quantity) >= qty * (1 - EPS));
+    if (!there) out.push({ do: "target", price: want, positionId, qty });
+    else if (tps.length > 1) out.push({ do: "cancel", orders: tps.filter((o) => o !== there).map((o) => o.orderId) });
+  }
   let left = qty;
   for (const e of events) {
     if (e.kind !== "tp" || !e.pct || !(e.pct > 0) || t.took.includes(e.at)) continue;
@@ -295,5 +323,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
 const base = (accountId: string, coin: string, side: "long" | "short") => ({ accountId, exchange: "hyperliquid", productType: "perp", positionSide: side, asset: coin, base: coin, quote: "USDC", side: side === "long" ? "sell" : "buy", reduceOnly: true }) as const;
 /** An order that takes some or all of a position off now. */
 export const outOrder = (accountId: string, coin: string, side: "long" | "short", positionId: string, qty: number, all: boolean, intentId: string): LiveOrder => ({ ...base(accountId, coin, side), intentId, positionId, type: "market", timeInForce: "IOC", quantity: hlWire(qty), closePosition: all });
+/** A target for a position that is on. */
+export const targetOrder = (accountId: string, coin: string, side: "long" | "short", positionId: string, qty: number, price: number, intentId: string): LiveOrder => ({ ...base(accountId, coin, side), intentId, positionId, type: "take_profit_limit", timeInForce: "GTC", quantity: hlWire(qty), price: hlWire(price), triggerPrice: hlWire(price) });
 /** A stop for a position that is on. */
 export const stopOrder = (accountId: string, coin: string, side: "long" | "short", positionId: string, qty: number, price: number, intentId: string): LiveOrder => ({ ...base(accountId, coin, side), intentId, positionId, type: "stop_market", timeInForce: "GTC", quantity: hlWire(qty), triggerPrice: hlWire(price) });
