@@ -307,7 +307,8 @@ const BREAK_TRIES = 5;
 const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
   const b = doc.broke?.[c.id];
   const plan = b && pilotPlan(c);
-  return !!plan && plan.side === b.side && plan.entry === b.entry;
+  // A condition he has added since makes the entry the pullback after it.
+  return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c);
 };
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
@@ -424,25 +425,19 @@ async function pass(now: number): Promise<void> {
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit).map((t) => t.id));
   if (back.size) {
-    for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill" && doc.broke?.[t.id]) doc.broke[t.id].tries = (doc.broke[t.id].tries ?? 0) + 1;
+    for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
     doc.decisions = doc.decisions.filter((d) => !back.has(d.id));
   }
-  // Put aside as a breakout before those were traded: looked at again, and known to have been short of its entry.
-  const aside = doc.decisions.filter((d) => !d.ticket && d.why === "waits for a breakout" && !d.id.startsWith("lv:"));
-  if (aside.length) {
-    for (const d of aside) {
-      const c = calls.get(d.id);
-      const plan = c && pilotPlan(c);
-      if (c && plan && !triggerOf(c)) (doc.broke ??= {})[d.id] = { side: plan.side, entry: plan.entry };
-    }
-    doc.decisions = doc.decisions.filter((d) => !aside.includes(d));
-  }
+  // Put aside as a breakout before those were traded: looked at again. How it stood then is not known, so it is
+  // not taken as one that was seen short of its entry.
+  if (doc.decisions.some((d) => !d.ticket && d.why === "waits for a breakout" && !d.id.startsWith("lv:") && calls.has(d.id))) doc.decisions = doc.decisions.filter((d) => d.ticket || d.why !== "waits for a breakout" || d.id.startsWith("lv:") || !calls.has(d.id));
   // A call that is over, or no longer the one that was seen: its breakout is forgotten.
   for (const id of calls.size ? Object.keys(doc.broke ?? {}) : []) {
     const c = calls.get(id);
     if (!c || c.status !== "planned" || !brokeFor(doc, c)) delete doc.broke![id];
   }
+  for (const id of calls.size ? Object.keys(doc.unfilled ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.unfilled![id];
   // Conditions marked as met on the paper pilot's word before closes were checked here (25 Dec 2026, 18:35 UTC): a
   // call that waits for a candle to close and has not been sent is checked again, on candles.
   for (const [id, at] of Object.entries(doc.triggered ?? {})) {
@@ -485,7 +480,7 @@ async function pass(now: number): Promise<void> {
         const level = his.id.startsWith("lv:");
         if (why === "waits for a breakout" && !level && !triggerOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
         // Tried enough: the market does not let it in near the price.
-        if (ticket?.market && c.status === "planned" && (doc.broke?.[his.id]?.tries ?? 0) >= BREAK_TRIES) [ticket, why] = [null, "the breakout did not fill"];
+        if (ticket?.market && c.status === "planned" && (doc.unfilled?.[his.id] ?? 0) >= BREAK_TRIES) [ticket, why] = [null, "the breakout did not fill"];
         // Room for it may come: it waits, and is looked at again.
         if (proprLater(why) && !(level && /breakout/.test(why!))) {
           waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: String(c.side ?? ""), entry: pilotPlan(his)?.entry ?? 0, cond: why! });

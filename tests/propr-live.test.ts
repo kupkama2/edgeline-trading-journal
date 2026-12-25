@@ -622,7 +622,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).waiting?.[0]).toMatchObject({ id: "bo", cond: "price is past the breakout" });
     expect(first).toBeDefined();
   });
-  it("forgets a breakout when the coach changes the call, and never takes a level as one", async () => {
+  it("forgets a breakout when the coach changes the call or adds a condition", async () => {
     await begin();
     mids.ABC = "99";
     await put(fresh({ id: "ed", entry: 100, stop: 95, target: 115 }));
@@ -636,6 +636,33 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.entries.at(-1)).toMatchObject({ type: "limit", price: "97", status: "open" });
     expect((await doc()).broke?.ed).toBeUndefined();
     expect((await doc()).trades[0].ticket).not.toHaveProperty("market");
+    // A condition added later, beyond the entry: the entry is the pullback after it, a resting order.
+    mids.BTC = "99";
+    await put(fresh({ id: "cd", instrument: "BTC", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    expect((await doc()).broke?.cd).toBeDefined();
+    await put(fresh({ id: "cd", instrument: "BTC", entry: 100, stop: 95, target: 115, trigger: "above 104", triggerPrice: 104, triggerDir: "above" }));
+    mids.BTC = "104.5";
+    await tick();
+    mids.BTC = "100.5";
+    await tick();
+    expect((await doc()).broke?.cd).toBeUndefined();
+    const cd = (await doc()).trades.find((t) => t.id === "cd")!;
+    expect(cd.ticket).toMatchObject({ entry: 100 });
+    expect(cd.ticket).not.toHaveProperty("market");
+  });
+  it("ends a breakout whose orders keep going unfilled", async () => {
+    await begin();
+    mids.ABC = "98";
+    await put(fresh({ id: "bo", entry: 100, stop: 95, target: 115 }));
+    await tick();
+    mids.ABC = "100.4";
+    fake.mark = 101;
+    for (let i = 0; i < 40; i++) await m.proprLiveTick(now() + i * 45_000);
+    const d = await doc();
+    expect(d.decisions.find((x) => x.id === "bo")).toMatchObject({ ticket: null, why: "the breakout did not fill" });
+    expect(d.unfilled?.bo).toBe(5);
+    expect(fake.on).toEqual([]);
   });
   it("leaves an ordinary resting order alone after a minute, and keeps a breakout that filled while it was pulled", async () => {
     await begin();
