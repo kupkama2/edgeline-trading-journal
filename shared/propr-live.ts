@@ -99,6 +99,8 @@ export interface LiveTrade {
   gone?: number;
   /** The owner's own stop and target, in this market's prices. They stand over the coach's until taken away. */
   mine?: { stop?: number; target?: number };
+  /** When a stop was last sent for the position (ms). */
+  stopSent?: number;
   /** The owner asked for it to be closed. */
   quit?: true;
   /** Why it is being closed or cancelled, and in the end why it ended. */
@@ -176,6 +178,8 @@ const LIVE_ORDER = ["pending", "open", "partially_filled"];
 export const isLive = (o: Pick<PxOrder, "status">): boolean => LIVE_ORDER.includes(o.status);
 const DONE = ["win", "loss", "be", "closed"];
 const EPS = 1e-9;
+/** How long a stop that was sent is waited for before another is. Price past the stop closes the position meanwhile. */
+export const STOP_EVERY_MS = 3 * 60_000;
 
 /** Today's result (from midnight UTC, open trades included, as Propr counts it) and the result in all. */
 export function results(fills: PxFill[], positions: PxPosition[], nowMs: number): { day: number; total: number } {
@@ -298,14 +302,19 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     out.push({ do: "close", why: "price is past the stop", positionId, qty });
     return out;
   }
-  const stops = mine.filter((o) => o.type === "stop_market" && o.positionSide === t.ticket.side);
+  // Told by what they do, not by how Propr names them: an order that takes the position off at a trigger price.
+  const exits = mine.filter((o) => o !== entry && o.side === (long ? "sell" : "buy") && num(o.triggerPrice) > 0);
+  // A target waits past the price, a stop behind it.
+  const isTarget = (o: PxOrder) => (mark > 0 ? (long ? num(o.triggerPrice) > mark : num(o.triggerPrice) < mark) : /take/i.test(o.type));
+  const stops = exits.filter((o) => !isTarget(o));
   const good = stops.find((o) => Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
-  if (!good) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
-  else if (stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });
+  // One at a time: a stop sent a moment ago is given time to show before another is thought of.
+  if (!good && nowMs - (t.stopSent ?? 0) > STOP_EVERY_MS) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
+  else if (good && stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });
   // The owner's target: put on, and the old one cleared only once it is.
   if (t.mine?.target != null) {
     const want = hlPrice(t.mine.target, szDecimals);
-    const tps = mine.filter((o) => o.type === "take_profit_limit" && o.positionSide === t.ticket.side);
+    const tps = exits.filter(isTarget);
     const there = tps.find((o) => Math.abs(num(o.triggerPrice) - want) <= want * EPS && num(o.quantity) >= qty * (1 - EPS));
     if (!there) out.push({ do: "target", price: want, positionId, qty });
     else if (tps.length > 1) out.push({ do: "cancel", orders: tps.filter((o) => o !== there).map((o) => o.orderId) });

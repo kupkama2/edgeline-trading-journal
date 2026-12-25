@@ -100,7 +100,9 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       continue;
     }
     // Said once: the next pass may well try the same again.
-    if (!t.bad) tell(`${name}: order refused, ${s.refused}`);
+    if (!t.bad) console.error(`[propr-live] ${name}: order refused, ${s.refused}`);
+    // A refused stop is not one to wait for.
+    delete t.stopSent;
     t.bad = (t.bad ?? 0) + 1;
     if (s.orders[0].intentId === first) {
       Object.assign(t, { state: "done", how: `refused: ${s.refused}`, closedAt: now, pnl: 0 });
@@ -127,15 +129,17 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         for (const o of s.orders) await propr.cancel(account, o);
       } else if (s.do === "opened") {
         Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined });
-        tell(`${name} is on, stop ${hlWire(t.stop)}`);
+        tell(`${name} filled at ${hlWire(k.entry)}, stop ${hlWire(t.stop)}`);
       } else if (s.do === "stop") {
         if (s.bare && (t.bad ?? 0) >= 3) {
           t.how = "its stop was refused";
           queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, s.qty, true, id())] });
           break;
         }
-        if (s.bare && !t.bad) tell(`${name} had no stop on the book: placing ${hlWire(s.price)}`);
+        // What Propr lists for the coin, when none of it reads as this trade's stop.
+        console.error(`[propr-live] ${name}: no stop found at ${hlWire(s.price)} among ${JSON.stringify(orders.filter((o) => isLive(o)).slice(0, 6).map((o) => [o.type, o.side, o.positionSide, o.status, o.quantity, o.triggerPrice]))}`);
         t.stop = s.price;
+        t.stopSent = now;
         queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())] });
       } else if (s.do === "target") {
         if ((t.bad ?? 0) >= 3) {
@@ -153,7 +157,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       } else {
         const fills = t.filledAt ? (await propr.fills(account)).filter((f) => f.positionId === t.positionId) : [];
         Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl: Math.round(fills.reduce((x, f) => x + num(f.realizedPnl) - num(f.fee), 0) * 100) / 100 });
-        tell(t.filledAt ? `${name} closed, ${usd(t.pnl ?? 0)} (${s.how})` : `${name} not filled (${s.how})`);
+        // Only what happened to a trade that was on: stopped, target, or closed and why.
+        if (t.filledAt) tell(s.how === "stop or target" ? `${name} ${(t.pnl ?? 0) < 0 ? "stopped" : "target hit"}, ${usd(t.pnl ?? 0)}` : `${name} closed, ${usd(t.pnl ?? 0)} (${s.how})`);
       }
     }
     if (pos && t.state === "open") t.positionId = pos.positionId;
@@ -356,7 +361,6 @@ async function pass(now: number): Promise<void> {
         doc.trades = [t, ...doc.trades];
         await save(doc);
         await deliver(account, t.sends[0]);
-        tell(`${ticket.coin} ${ticket.side} sent: entry ${hlWire(ticket.entry)}, stop ${hlWire(ticket.stop)}, ${usd(ticket.risk)} at risk`);
       }
     }
   }

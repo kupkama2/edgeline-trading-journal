@@ -54,6 +54,17 @@ describe("propr live: what a trade needs", () => {
     expect(mineProblem(short, { stop: 106 }, 98)).toMatch(/nearer/);
     expect(mineProblem(short, { stop: 101, target: 90 }, 98)).toBeNull();
   });
+  it("knows its stop however Propr names it, waits for one just sent, and clears the copies", () => {
+    // Listed under another type and with no position side: still an order that sells at 95.
+    const odd = stopAt(95, { type: "stop", positionSide: "" });
+    expect(steps(live(), call(), filled, [filled, odd], pos())).toEqual([]);
+    expect(steps(live({ stopSent: NOW + 30_000 }), call(), filled, [filled], pos())).toEqual([]);
+    // Waiting for a moved stop to show, the old one is left on the book.
+    const moved = call({ status: "open", events: [{ at: iso(NOW + 1000), kind: "stop", price: 100 }] as never });
+    expect(steps(live({ stopSent: NOW + 30_000 }), moved, filled, [filled, stopAt(95), stopAt(96)], pos())).toEqual([]);
+    const copies = [stopAt(95), stopAt(95, { orderId: "c1" }), stopAt(95, { orderId: "c2" })];
+    expect(steps(live(), call(), filled, [filled, ...copies], pos())).toEqual([{ do: "cancel", orders: ["c1", "c2"] }]);
+  });
   it("takes part off when the coach does, once, and all of it when he is out or price is past the stop", () => {
     const at = iso(NOW + 1000);
     const tp = call({ status: "open", events: [{ at, kind: "tp", pct: 50 }] as never });
