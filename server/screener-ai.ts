@@ -43,6 +43,9 @@ let lastStartedAt = 0;
 
 export const aiStatus = () => ({ running: !!running, nextAllowedAt: lastStartedAt ? new Date(lastStartedAt + AI_COOLDOWN_MS).toISOString() : null, enabled: !!process.env.ANTHROPIC_API_KEY, model: AI_MODEL });
 
+/** Minutes since the run: it can be days old, since runs come only when the owner asks. */
+const ageOf = (run: ScreenerRun) => Math.round((Date.now() - new Date(run.at).getTime()) / 60_000);
+
 const r2 = (x: number | null | undefined, d = 3) => (x == null || !Number.isFinite(x) ? null : Number(x.toFixed(d)));
 
 /** One coin, compactly: the numbers the read works from. */
@@ -100,7 +103,7 @@ export function digestOf(run: ScreenerRun, events: { title: string; at: string; 
   }
   return {
     at: run.at,
-    ageMinutes: Math.round((Date.now() - new Date(run.at).getTime()) / 60_000),
+    ageMinutes: ageOf(run),
     barsTo: new Date(run.barsTo).toISOString(),
     universe: run.universe,
     breadth: r2(run.breadth, 2),
@@ -117,6 +120,8 @@ export function digestOf(run: ScreenerRun, events: { title: string; at: string; 
 }
 
 const SYSTEM = `You are a crypto derivatives analyst reading a relative-strength screener for a discretionary trader on Hyperliquid perpetuals.
+
+ageMinutes is how old every number is: past two hours, say so first in the regime and call nothing current.
 
 You get, per coin: relative strength against its benchmark (rs, as a fraction: 0.05 = +5%; the benchmark is named per coin: BTC for crypto, metals and currencies, the stock index for stocks and indices, so never call a stock strong or weak "against BTC") and its acceleration per timeframe, RSI, trend (2 = above its 20 and 50 averages, 0 = below both), alpha (the move with the coin's BTC beta taken out), efficiency (net move over the path travelled: 1 a straight line, 0 chop), an agreement score of six independent votes from −6 to +6 (momentum, alpha, resilience on BTC's red hours, open interest against price, funding crowding, taker flow), divergences, a 1–99 relative-strength rating against the universe now and a week ago, beta, up and down capture (the coin's summed return on BTC's up hours and down hours over BTC's own: a strong coin has up above down), its share of the venue's volume now and a week ago, its sector and the sectors ranked, taker flow on Binance's spot book (spot buying is the stronger kind), what Hyperliquid's largest accounts hold in it net (+1 all long, −1 all short) now and a day ago, open interest on Hyperliquid and Binance, Hyperliquid's read of OI against price, funding on both venues (annualised fractions) and its percentile, Binance taker flow as CVD (net taker buying as a share of volume), Binance long/short ratios for all accounts and for top traders' positions, the basis between the venues, and where Hyperliquid's largest accounts would be liquidated (fraction from the mark and USD). Also the breadth of the alt tape, BTC's own move, the anomalies the screener flagged, and the US macro releases and large earnings due in the next 36 hours (UTC times).
 
@@ -295,7 +300,7 @@ Against: what contradicts it or makes it fragile.
 Watch: the one or two things that would confirm it.
 Wrong if: the condition that would end the idea.
 
-Rules: use only the numbers given, and quote the ones you lean on. Each line at most 30 words. rs, alpha, cvd and oi values are fractions (0.165 is 16.5%); say them as percent. A null or missing value was not measured: do not treat it as zero and do not mention it. Funding far above its usual range with open interest rising means the move is leverage-driven and fragile. If the readings disagree, say Wait and say what they disagree on. This describes the data; it is not advice.`;
+Rules: use only the numbers given, and quote the ones you lean on. ageMinutes is how old they are: past 120, the verdict is Wait and says the scan is old. Each line at most 30 words. rs, alpha, cvd and oi values are fractions (0.165 is 16.5%); say them as percent. A null or missing value was not measured: do not treat it as zero and do not mention it. Funding far above its usual range with open interest rising means the move is leverage-driven and fragile. If the readings disagree, say Wait and say what they disagree on. This describes the data; it is not advice.`;
 
 const coinReads = new Map<string, { at: string; text: string }>();
 
@@ -316,7 +321,7 @@ export async function summarizeCoin(run: ScreenerRun, row: ScreenerRow): Promise
     model: COIN_AI_MODEL,
     max_tokens: 600,
     system: COIN_SYSTEM,
-    messages: [{ role: "user", content: JSON.stringify({ runAt: run.at, mark: row.mark, volume24hUsd: Math.round(row.volume24h ?? 0), ...coinDigest(row), anomalies }) }],
+    messages: [{ role: "user", content: JSON.stringify({ runAt: run.at, ageMinutes: ageOf(run), mark: row.mark, volume24hUsd: Math.round(row.volume24h ?? 0), ...coinDigest(row), anomalies }) }],
   });
   const text = res.content
     .filter((b) => b.type === "text")

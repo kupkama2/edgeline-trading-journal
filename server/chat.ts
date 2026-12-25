@@ -973,11 +973,9 @@ export async function candlesFor(coin: string, tf: CandleTf): Promise<ScreenerCa
     }
   }
   if (!(TIMEFRAMES as readonly string[]).includes(tf)) throw new Error(`No ${tf} candles for ${coin}.`);
-  const { scanCoin, storedSeries, measuredSeries } = await import("./screener");
+  const { scanWithSeries } = await import("./screener");
   const { TF_SPEC } = await import("@shared/screener");
-  // The scan stores the series for a market outside the run, and gives the venue's own spelling of the name.
-  const scan = await scanCoin(coin);
-  const series = measuredSeries(await storedSeries(scan.coin), Date.now());
+  const { series } = await scanWithSeries(coin);
   return blockCandles(series[TF_SPEC[tf as Timeframe].base], tf as Timeframe);
 }
 

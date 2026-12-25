@@ -39,21 +39,21 @@ export interface BiasBoard {
 const asked = new Map<string, { at: number; daily: ScreenerCandle[] }>();
 
 async function dailyOf(coin: string, to: number, askVenue: boolean): Promise<ScreenerCandle[]> {
-  const stored = measuredSeries(await storedSeries(coin), to);
-  // Only when its hours run up to now. The last daily bar is the day the store was written, as far as that day had
-  // gone: from yesterday's update it is half of yesterday, and would be read as today.
-  const lastHour = stored["1h"][stored["1h"].length - 1];
-  if (stored["1d"].length >= 6 && lastHour && to - (lastHour.t + HOUR_MS) < 2 * HOUR_MS) return stored["1d"];
+  const raw = await storedSeries(coin);
+  const days = measuredSeries(raw, to)["1d"];
+  // Only what this hour's update read, and only once it holds a bar of today: the last bar is read as today's, and
+  // from an older store it is another day as far as that day had gone.
+  if (days.length >= 6 && (raw["1h"].at(-1)?.t ?? 0) >= Math.floor(to / HOUR_MS) * HOUR_MS && sameDay(days[days.length - 1].t, to)) return days;
   const hit = asked.get(coin);
-  if (hit && Date.now() - hit.at < KEEP_MS) return hit.daily;
+  if (hit && Date.now() - hit.at < KEEP_MS && sameDay(hit.at, to)) return hit.daily;
   // A visitor's look asks the venue for nothing: what was read today, or no reading.
   if (!askVenue) {
     if (hit && sameDay(hit.at, to)) return hit.daily;
     throw new Error("Not read today");
   }
   const now = Date.now();
-  const raw = await hlInfo({ type: "candleSnapshot", req: { coin, interval: "1d", startTime: now - 120 * DAY_MS, endTime: now } }, 20_000, { lane: "background" });
-  const daily = parseScreenerCandles(raw);
+  const read = await hlInfo({ type: "candleSnapshot", req: { coin, interval: "1d", startTime: now - 120 * DAY_MS, endTime: now } }, 20_000, { lane: "background" });
+  const daily = parseScreenerCandles(read);
   asked.set(coin, { at: now, daily });
   return daily;
 }
@@ -68,7 +68,7 @@ let board: { at: number; runId: number | null; value: BiasBoard } | null = null;
 export async function biasBoard(opts: { askVenue?: boolean } = {}): Promise<BiasBoard> {
   const askVenue = opts.askVenue !== false;
   const run = await latestScreenerRun();
-  if (board && Date.now() - board.at < KEEP_MS && board.runId === (run?.id ?? null)) return board.value;
+  if (board && Date.now() - board.at < KEEP_MS && sameDay(board.at, Date.now()) && board.runId === (run?.id ?? null)) return board.value;
   // A visitor sees the owner's last full board of the day, whichever run it was read beside.
   if (!askVenue && board && sameDay(board.at, Date.now())) return board.value;
   const rows = (run?.rows ?? []).filter((r) => !r.error);

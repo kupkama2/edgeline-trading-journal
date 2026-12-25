@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import express from "express";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -384,6 +384,8 @@ let fail = new Set<string>();
 let oi: Record<string, number> = { SOL: 1000, ETH: 5000, DOGE: 200, TINY: 10 };
 let infoCalls = 0;
 const calls: string[] = [];
+/** Coins whose next candle read alone is refused. */
+const failOnce = new Set<string>();
 
 const closes = {
   BTC: (i: number, iv: string) => (iv === "1h" ? 60_000 + i * 5 : 40_000 + i * 50),
@@ -439,7 +441,7 @@ function startVenue(): Promise<string> {
         }
         if (q.type === "candleSnapshot") {
           const { coin, interval, startTime, endTime } = q.req;
-          if (fail.has(coin)) return json({ error: "boom" }, 500);
+          if (failOnce.delete(coin) || fail.has(coin)) return json({ error: "boom" }, 500);
           return json(candles(coin, interval, Number(startTime), Number(endTime)));
         }
         return json([]);
@@ -744,8 +746,9 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect(calls.filter((c) => c === "candleSnapshot:SOL:1h").length).toBe(2);
     // Run one: the universe, BTC twice, SOL and ETH twice, DOGE once (its hourly read failed).
     // Run two: the universe, BTC, SOL and ETH once each (the hours since the last bar), DOGE twice.
-    // The bias board asked the venue for the daily candles of the two indices and two metals the runs did not read.
-    expect(infoCalls).toBe(8 + 6 + 1 + 4);
+    // The bias board asked the venue for the daily candles of the two indices and two metals the runs did not read,
+    // and in the first hour of a UTC day for BTC's and ETH's too: no hour of today has closed yet.
+    expect(infoCalls).toBe(8 + 6 + 1 + (new Date().getUTCHours() === 0 ? 6 : 4));
   });
 
   it("starts a run from the Update route and nowhere else on the server", () => {
@@ -810,40 +813,58 @@ describe.skipIf(!DB)("the screener's run", () => {
     expect((await fetch(`${base}/api/screener/scan/no%20such`)).status).toBe(400);
   });
 
-  it("answers for now when the last update was three days ago, and leaves that run's own series alone", async () => {
-    const { latestScreenerRun, storedSeries, measuredSeries } = await import("../server/screener");
+  it("never takes an old update for now: the daily bias, a coin's scan, the chat's candles", async () => {
+    const { latestScreenerRun, storedSeries } = await import("../server/screener");
     const { biasBoard } = await import("../server/screener-bias");
+    const { candlesFor } = await import("../server/chat");
     const run = (await latestScreenerRun())!;
     const was = { id: run.id, at: run.at, barsTo: run.barsTo };
-    const hour = Math.floor(Date.now() / HOUR) * HOUR;
-    const old = hour - 3 * DAY;
-    // The run and its series as they would be: ending three days ago, that day half done.
-    Object.assign(run, { id: -1, at: new Date(old + 60_000).toISOString(), barsTo: old });
     const [sol, btc] = [await storedSeries("SOL"), await storedSeries("BTC")];
     const full = [sol, btc].map((s) => ({ ...s }));
-    for (const s of [sol, btc]) Object.assign(s, measuredSeries(s, old));
     const count = (c: string) => calls.filter((x) => x === c).length;
+    const midnight = (Math.floor(Date.now() / DAY) + 1) * DAY;
+    /** The last update made at `at`, the clock now at `now`. */
+    const updated = (at: number, now: number) => {
+      vi.setSystemTime(now);
+      Object.assign(run, { id: run.id - 1, at: new Date(at).toISOString(), barsTo: Math.floor(at / HOUR) * HOUR });
+      for (const [s, coin] of [[sol, "SOL"], [btc, "BTC"]] as const) Object.assign(s, { "1h": parseScreenerCandles(candles(coin, "1h", at - 30 * DAY, at)), "1d": parseScreenerCandles(candles(coin, "1d", at - 640 * DAY, at)) });
+    };
+    const board = async (askVenue: boolean) => (await biasBoard({ askVenue })).markets.find((m) => m.coin === "BTC")!;
+    vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      // A visitor asks the venue for nothing, and is not shown the day the update was made as today.
-      const board = async (askVenue: boolean) => (await biasBoard({ askVenue })).markets.find((m) => m.coin === "BTC")!;
-      const before = count("candleSnapshot:BTC:1d");
-      await board(false);
-      expect(count("candleSnapshot:BTC:1d")).toBe(before);
-      const fresh = await board(true);
-      expect(count("candleSnapshot:BTC:1d")).toBe(before + 1);
-      expect(fresh.bias!.levels.price).toBeCloseTo(closes.BTC(Math.floor(Date.now() / DAY), "1d"), 6);
-
-      const btcHours = btc["1h"].length;
-      const scanned = await get("/api/screener/scan/SOL");
-      expect(scanned).toMatchObject({ source: "scanned", barsTo: hour });
-      expect(scanned.row.tf["1D"].rs).toEqual(expect.any(Number));
+      // Updated two hours before now, on the other side of midnight; then at noon the day before.
+      for (const [at, now] of [[midnight - 30 * 60_000, midnight + 90 * 60_000], [midnight + 12 * HOUR, midnight + DAY + 10.2 * HOUR]]) {
+        updated(at, now);
+        const before = count("candleSnapshot:BTC:1d");
+        // A visitor asks the venue for nothing, and is not shown the day of the update as today.
+        expect(await board(false)).toMatchObject({ bias: null, error: "Not read today" });
+        expect(count("candleSnapshot:BTC:1d")).toBe(before);
+        const fresh = await board(true);
+        expect(count("candleSnapshot:BTC:1d")).toBe(before + 1);
+        expect(fresh.bias!.levels.price).toBeCloseTo(closes.BTC(Math.floor(now / DAY), "1d"), 6);
+        // Then the visitor sees what the owner's look read.
+        expect(await board(false)).toEqual(fresh);
+      }
+      const now = midnight + DAY + 10.2 * HOUR;
+      // The chat's own read refused once: its fallback is as fresh.
+      failOnce.add("SOL");
+      expect((await candlesFor("SOL", "1h")).at(-1)!.t).toBe(midnight + DAY + 9 * HOUR);
+      expect(failOnce.size).toBe(0);
+      const hours = [sol["1h"].length, btc["1h"].length];
+      expect(await get("/api/screener/scan/SOL")).toMatchObject({ source: "scanned", barsTo: midnight + DAY + 10 * HOUR });
+      // BTC read once for the hour's scans, and the series the old run is drawn from have not moved.
       const yard = count("candleSnapshot:BTC:1h");
       await get("/api/screener/scan/ETH");
-      // BTC read once for the hour, and neither series the old run is drawn from has moved.
       expect(count("candleSnapshot:BTC:1h")).toBe(yard);
-      expect((await storedSeries("BTC"))["1h"].length).toBe(btcHours);
-      expect((await storedSeries("SOL"))["1h"].at(-1)!.t).toBeLessThan(old);
+      expect([sol["1h"].length, btc["1h"].length]).toEqual(hours);
+      expect((await storedSeries("SOL"))["1h"].at(-1)!.t).toBe(midnight + 12 * HOUR);
+      // An update five minutes into the last hour: BTC's bar for it was barely begun, so it is read again.
+      vi.setSystemTime(now + HOUR);
+      updated(midnight + DAY + 10 * HOUR + 5 * 60_000, now + HOUR);
+      await get("/api/screener/scan/TINY");
+      expect(count("candleSnapshot:BTC:1h")).toBe(yard + 1);
     } finally {
+      vi.useRealTimers();
       Object.assign(run, was);
       [sol, btc].forEach((s, i) => Object.assign(s, full[i]));
     }

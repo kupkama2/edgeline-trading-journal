@@ -551,7 +551,10 @@ export interface CoinScan {
  * universe. The alt basket is the run's own and is not rebuilt for one coin,
  * so RS against the basket is left out for a scanned coin.
  */
-export async function scanCoin(asked: string): Promise<CoinScan> {
+export const scanCoin = async (asked: string): Promise<CoinScan> => (await scanWithSeries(asked)).scan;
+
+/** The scan, and the series it was measured on. */
+export async function scanWithSeries(asked: string): Promise<{ scan: CoinScan; series: Series }> {
   const run = await latestScreenerRun();
   if (!run) throw Object.assign(new Error("No run yet; update the screener first."), { status: 409 });
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -572,7 +575,7 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
   if (fromRun) {
     const to = run.barsTo;
     const alt = measuredSeries(await storedSeries(fromRun.coin), to);
-    return { coin: fromRun.coin, source: "run", at: run.at, barsTo: to, row: fromRun, stops: stopsFor(alt, fromRun), universe: run.rows.length };
+    return { scan: { coin: fromRun.coin, source: "run", at: run.at, barsTo: to, row: fromRun, stops: stopsFor(alt, fromRun), universe: run.rows.length }, series: alt };
   }
 
   const budget = new Budget(WEIGHT_PER_MIN);
@@ -594,14 +597,17 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
   /** A yardstick to the same hour: as stored when the run is that fresh, else read now and kept for the hour's other scans. */
   const yardstick = async (coin: string): Promise<Series> => {
     const stored = await storedSeries(coin);
-    const hours = measuredSeries(stored, to)["1h"];
-    if (hours.length && hours[hours.length - 1].t + HOUR_MS >= to) return measuredSeries(stored, to);
+    // Only a store that holds the hour now forming: its last bar is always one half done, and in an older store that
+    // is an hour since finished at another price.
+    if ((stored["1h"].at(-1)?.t ?? 0) >= to) return measuredSeries(stored, to);
     if (yardsticks.hour !== to) yardsticks = { hour: to, read: new Map() };
-    const hit = yardsticks.read.get(coin);
+    // This hour's, held on to: the clock can turn while the read is out.
+    const kept = yardsticks.read;
+    const hit = kept.get(coin);
     if (hit) return hit;
     const { series: read } = await fetchSeries(budget, coin, now, stored);
     const upTo = measuredSeries(read, to);
-    if (upTo["1h"].length) yardsticks.read.set(coin, upTo);
+    if (upTo["1h"].length) kept.set(coin, upTo);
     return upTo;
   };
   const alt = measuredSeries(series, to);
@@ -624,7 +630,7 @@ export async function scanCoin(asked: string): Promise<CoinScan> {
   // Ranked against the run's universe: "moving fast" and "weakest" are places in it, not properties of the coin.
   const others = run.rows.filter((r) => r.coin !== c.coin);
   const row = flagRows([...others, measured], settings)[others.length];
-  return { coin: c.coin, source: "scanned", at: new Date(now).toISOString(), barsTo: to, row, stops: stopsFor(alt, row), universe: others.length + 1 };
+  return { scan: { coin: c.coin, source: "scanned", at: new Date(now).toISOString(), barsTo: to, row, stops: stopsFor(alt, row), universe: others.length + 1 }, series: alt };
 }
 
 export async function unpinCoin(coin: string): Promise<ScreenerSettings> {
