@@ -63,7 +63,8 @@ const idOf = (account: string, ms: number, id: string, part: string) => ulidOf(m
 
 /** Send what is waiting to go, saved beforehand. A refusal is kept for the next pass to check against the list. */
 async function deliver(account: string, s: LiveSend): Promise<void> {
-  s.sent++;
+  // Sent again by a pass that was woken, it is the same try: the count of tries stays the loop's own.
+  if (counts || !s.sent) s.sent++;
   try {
     await propr.send(account, s.orders, s.orderGroupId);
   } catch (err) {
@@ -140,7 +141,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
 
   const pos = positions.find((p) => p.base === k.coin && p.positionSide === k.side) ?? null;
-  t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + 1;
+  t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + (counts ? 1 : 0);
   // An order that filled while it was being taken back only to be sent again is a trade like any other: kept, with its stop.
   if (t.state === "resting" && pos && KEEP_IF_FILLED.includes(t.how ?? "")) delete t.how;
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
@@ -342,7 +343,8 @@ async function pass(now: number): Promise<void> {
   const account = doc.account;
   if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
     // One read without it is not the end: nothing is touched, stops stay on the book, until several in a row agree.
-    if (++accountGone < ACCOUNT_GONE_PASSES) {
+    if (counts) accountGone++;
+    if (accountGone < ACCOUNT_GONE_PASSES) {
       console.error(`[propr-live] the account was not in Propr's list (${accountGone} of ${ACCOUNT_GONE_PASSES})`);
       return;
     }
@@ -522,27 +524,60 @@ async function pass(now: number): Promise<void> {
 }
 
 let busy = false;
-export async function proprLiveTick(now = Date.now()): Promise<void> {
+/**
+ * Whether this pass counts toward "so many passes in a row" (a position missing, the account missing, an order sent
+ * and not listed). Those are the loop's own passes, twenty seconds apart. A pass that was woken in between looks and
+ * acts like any other and counts nothing, so what waits for several passes still waits as long by the clock.
+ */
+let counts = true;
+/** A pass was asked for while one was running: one more goes right after it. */
+let wanted = false;
+export async function proprLiveTick(now = Date.now(), woken = false): Promise<void> {
   if (busy) return;
   busy = true;
   try {
+    counts = !woken;
     if (await enabled()) await alone(() => pass(now));
   } finally {
+    counts = true;
     busy = false;
   }
 }
 let failing = 0;
-export function startProprLive(everyMs = 20_000): void {
-  setInterval(() => {
-    proprLiveTick().then(
+function run(woken: boolean): void {
+  proprLiveTick(Date.now(), woken)
+    .then(
       () => (failing = 0),
       (err) => {
         console.error(`[propr-live] ${said(err)}`);
         // Five minutes blind with something running is worth a message; every pass is not.
-        if (++failing === 15) tell("cannot be read for five minutes. Stops already on the book stay there.");
+        if (!woken && ++failing === 15) tell("cannot be read for five minutes. Stops already on the book stay there.");
       },
-    );
-  }, everyMs).unref();
+    )
+    .finally(() => {
+      if (!wanted) return;
+      wanted = false;
+      wakeProprLive();
+    });
+}
+let looping = false;
+let soon: ReturnType<typeof setTimeout> | null = null;
+/**
+ * A pass now, not at the next of the twenty seconds: the owner pressed something, or a coach's trade was written.
+ * Several at once make one pass; asked for during a pass, one more follows it. Nothing before the loop is started.
+ */
+export function wakeProprLive(inMs = 250): void {
+  if (!looping || soon) return;
+  soon = setTimeout(() => {
+    soon = null;
+    if (busy) wanted = true;
+    else run(true);
+  }, inMs);
+  soon.unref();
+}
+export function startProprLive(everyMs = 20_000): void {
+  looping = true;
+  setInterval(() => run(false), everyMs).unref();
 }
 
 /* ---------------------------------- the test --------------------------------- */
@@ -769,6 +804,8 @@ export function registerProprLiveRoutes(app: Express): void {
       );
       if (!done) return res.status(409).json({ message: "Busy. Try again." });
       if ("message" in done && done.message) return res.status(409).json(done);
+      // What was pressed is carried out now, not at the next pass.
+      if (!want.data.do.startsWith("test")) wakeProprLive(0);
       res.json({ ok: true });
     } catch (err) {
       res.status(502).json({ message: said(err) });
