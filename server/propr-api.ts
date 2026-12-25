@@ -96,6 +96,11 @@ const startOf = (x: Attempt): number | null => {
   return n > 0 ? n : null;
 };
 
+const fieldsOf = (x: unknown, at = "", depth = 0): string =>
+  x && typeof x === "object" && depth < 4
+    ? Object.entries(Array.isArray(x) ? { "0": x[0] } : x).map(([k, v]) => fieldsOf(v, at ? `${at}.${k}` : k, depth + 1)).join(" ").slice(0, 1500)
+    : at;
+
 /** Rows under the market's whole name: Propr may give "xyz:GOLD" as the asset and the short name as the base. */
 const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => rows.map((x) => (x.asset?.includes(":") ? { ...x, base: x.asset } : x));
 
@@ -113,7 +118,11 @@ export const propr = {
   async size(a: ProprAccount): Promise<number | null> {
     if (a.size != null || !a.attemptId) return a.size;
     const r = await call<Attempt & { data?: Attempt }>("GET", `/challenge-attempts/${encodeURIComponent(a.attemptId)}`);
-    return startOf(r.data ?? r);
+    const got = r.data ?? r;
+    const n = startOf(got);
+    // What it does say, by name alone, to read it right next time.
+    if (n == null) console.error(`[propr] no starting balance in: ${fieldsOf(got)}`);
+    return n;
   },
   /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. */
   async orders(account: string, coin?: string): Promise<PxOrder[]> {
