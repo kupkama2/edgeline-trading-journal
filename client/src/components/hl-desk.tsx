@@ -21,6 +21,8 @@ import { ownitMovesEntry, ownitMovesExits, reloadOwnitTab, sendOwnitEntry, sendO
 import { HL_RISK_KEY, OWNIT_RISK_KEY, VENUE_TICK_KEY } from "@/lib/venues";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
+import { SEND_LOG_KEEP } from "@/lib/chart-sync";
+import { useTakenIn } from "@/lib/kept";
 import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
@@ -151,6 +153,7 @@ export const HlDesk = forwardRef<
   const [hovered, setHovered] = useState<number | null>(null);
   const shown = mine.find((t) => t.id === hovered) ?? live;
   const [hidden, setHidden] = useState<Set<number>>(readHidden);
+  useTakenIn(HIDDEN_KEY, () => setHidden(readHidden()));
   const [offCoins, setOffCoins] = useState<Set<string>>(readOff);
   const tradesOff = offCoins.has(coin);
   const toggleOff = () =>
@@ -374,6 +377,12 @@ export const HlDesk = forwardRef<
   const [sending, setSending] = useState(false);
   const [log, setLog] = useState<SendLog[]>(readLog);
   const [sends, setSends] = useState<OwnitSend[]>(readSends);
+  // Sent from another device: listed here too, the ticket left as it is.
+  useTakenIn(LOG_KEY, () => {
+    setLog(readLog());
+    setSends(readSends()); // an Ownit send is read out of the log until its own record arrives
+  });
+  useTakenIn(SENDS_KEY, () => setSends(readSends()));
   const saveSends = (next: OwnitSend[]) => {
     writeSends(next);
     setSends(next);
@@ -530,7 +539,7 @@ export const HlDesk = forwardRef<
     setSent((was) => ({ sig: planSig, ids: Array.from(new Set([...(was.sig === planSig ? was.ids : []), ...okIds])) }));
     const entryAt = todo[0]?.p.entry ?? n(entry) ?? 0;
     const row: SendLog = { at: new Date().toISOString(), coin, long, entry: entryAt, results };
-    const next = [row, ...readLog()].slice(0, 50);
+    const next = [row, ...readLog()].slice(0, SEND_LOG_KEEP);
     localStorage.setItem(scopedKey(LOG_KEY), JSON.stringify(next));
     setLog(next);
     const ow = todo.find((v, i) => v.id === "ownit" && results[i]?.ok);

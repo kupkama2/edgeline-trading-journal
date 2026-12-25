@@ -17,12 +17,36 @@ const SYNCED = /^(drawings\.v1\.[A-Za-z0-9._:-]{1,40}|terminal\.[a-z0-9.-]{1,80}
 const LOCAL_ONLY = /^terminal\.(market-read\.place|floating-bar)/;
 export const syncedKey = (k: string): boolean => SYNCED.test(k) && !LOCAL_ONLY.test(k);
 
-/** Settings read each time they are wanted (the charts looked at last and most), or followed by whoever shows them. */
-const TAKEN_IN = /^terminal\.(chart-habits|recent|seen-levels|watchlists|favourites|line-styles|drawing-templates|drawing-defaults|draw-mode|toolbar|last-tools|ai-setup)\./;
+/**
+ * Settings read each time they are wanted (the charts looked at last and most), or followed by whoever shows them
+ * (useTakenIn, kept): a key belongs here only when every reader does one or the other.
+ */
+const TAKEN_IN = /^terminal\.(chart-habits|recent|seen-levels|watchlists|favourites|line-styles|drawing-templates|drawing-defaults|draw-mode|toolbar|last-tools|ai-setup|send-log|ownit-sends|hl-hidden-trades|scan-added|list|market-read\.open)(\.|$)/;
 /** Whether a key taken in from another device is a setting the Terminal reads when it mounts. */
 export const remountsTerminal = (k: string): boolean => k.startsWith("terminal.") && !TAKEN_IN.test(k);
 
 export const CHART_STATE_EVENT = "edgeline:chart-state";
+
+/** What was sent, newest first: each device writes its own rows, so two copies are put together, not one over the other. */
+const SEND_LOG = "terminal.send-log.v1";
+export const SEND_LOG_KEEP = 50;
+/**
+ * Two copies of the send log as one: every row of both, newest first. The same rows give the same text on every
+ * device, so once all have them there is nothing left to send. A row is never edited: the same text is the same send.
+ */
+export function mergeSendLogs(a: string, b: string): string {
+  const rows = new Map<string, string>();
+  for (const raw of [a, b]) {
+    try {
+      const v = JSON.parse(raw || "[]");
+      if (Array.isArray(v)) for (const r of v) if (r && typeof r.at === "string") rows.set(JSON.stringify(r), r.at);
+    } catch {
+      /* unreadable: the other copy stands */
+    }
+  }
+  const newest = Array.from(rows).sort(([x, xAt], [y, yAt]) => (xAt !== yAt ? (xAt < yAt ? 1 : -1) : x < y ? 1 : -1));
+  return `[${newest.slice(0, SEND_LOG_KEEP).map(([r]) => r).join(",")}]`;
+}
 
 let account: number | null = null;
 let readOnly = false;
@@ -97,12 +121,20 @@ async function flush() {
 function apply(items: { key: string; body: string; updatedAt: string }[]): string[] {
   const meta = readMeta();
   const changed: string[] = [];
-  for (const it of items) {
-    if (!syncedKey(it.key) || pending.has(it.key) || inflight.has(it.key)) continue;
-    if (meta[it.key] && meta[it.key] >= it.updatedAt) continue;
-    const local = prefix() + it.key;
+  for (const got of items) {
+    const local = prefix() + got.key;
+    const isLog = got.key === SEND_LOG;
+    // The log is put together even with a row of this device's own on its way out: skipped, the other's would be written over.
+    if (!syncedKey(got.key) || (!isLog && (pending.has(got.key) || inflight.has(got.key)))) continue;
+    if (meta[got.key] && meta[got.key] >= got.updatedAt) continue;
+    let it = got;
     try {
       const have = localStorage.getItem(local);
+      if (isLog && have) {
+        it = { ...got, body: mergeSendLogs(have, got.body) };
+        // Rows the server's copy lacks (two devices sent within the same moment): sent up again, all of them.
+        if (it.body !== got.body) note(local);
+      }
       if (it.body) {
         if (have !== it.body) origSet?.call(localStorage, local, it.body);
       } else if (have != null) origRemove?.call(localStorage, local);

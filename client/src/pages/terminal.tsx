@@ -15,7 +15,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
  * one line saying so, and the API behind it answers 404.
  */
 import { useChartHabits } from "@/lib/chart-habits";
-import { marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
+import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
@@ -35,6 +35,7 @@ import { canvasJpeg, setChartScreen, type ChartScreen } from "@/lib/chart-screen
 import { FloatingBar } from "@/components/floating-bar";
 import { CoachPicker } from "@/components/coach-picker";
 import { CHART_STATE_EVENT, remountsTerminal } from "@/lib/chart-sync";
+import { useTakenIn } from "@/lib/kept";
 import { LineStyles } from "@/components/line-styles";
 import { CANDLE_STYLES, candleStyleOf, renko, type CandleStyle } from "@/lib/candle-style";
 import { useMediaQuery } from "@/hooks/use-media-query";
@@ -213,6 +214,16 @@ export default function TerminalPage() {
 const NO_RULES: SymbolRules[] = [];
 const NO_NAMES: string[] = [];
 const NO_TRADES: TradeWithTags[] = [];
+
+/** The list of markets beside the chart, open unless folded away. */
+const LIST_KEY = "edgeline.terminal.list";
+const readListOpen = (): boolean => {
+  try {
+    return localStorage.getItem(scopedKey(LIST_KEY)) !== "0";
+  } catch {
+    return true;
+  }
+};
 
 /** A function that stays the same from render to render and runs the latest version of itself. */
 function useSteady<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
@@ -489,17 +500,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const onList = listed(watch.rows, charted ?? symbol);
   const pinNow = (sym: string) => changeRows((rows) => toggleMarket(rows, sym));
   // The same markets as a list beside the chart: folded away or open, remembered.
-  const [listOpen, setListOpen] = useState(() => {
-    try {
-      return localStorage.getItem(scopedKey("edgeline.terminal.list")) !== "0";
-    } catch {
-      return true;
-    }
-  });
+  const [listOpen, setListOpen] = useState(readListOpen);
+  useTakenIn(LIST_KEY, () => setListOpen(readListOpen()));
   const foldList = (open: boolean) => {
     setListOpen(open);
     try {
-      localStorage.setItem(scopedKey("edgeline.terminal.list"), open ? "1" : "0");
+      localStorage.setItem(scopedKey(LIST_KEY), open ? "1" : "0");
     } catch {
       /* Storage blocked: holds for this visit. */
     }
@@ -534,6 +540,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   // The scan reads the markets looked at last and the ones added to it; the Call Sheet's fill it out. Read afresh on opening.
   const [scanAt, setScanAt] = useState(0);
   const [scanAdded, setScanAdded] = useState(readScanAdded);
+  useTakenIn(SCAN_KEY, () => setScanAdded(readScanAdded()));
   const scanMarkets = useMemo(
     () =>
       ((recent) =>
