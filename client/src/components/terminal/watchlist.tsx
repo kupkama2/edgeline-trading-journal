@@ -3,7 +3,7 @@
  * opens one; Space steps to the next and Shift+Space to the one before, round and round. Dragged into the order they
  * are looked at; right-click takes one off.
  */
-import { useState } from "react";
+import { memo, useState } from "react";
 import { ChevronRight, Plus } from "lucide-react";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { useTerminalCandles, type Feed } from "@/lib/terminal";
@@ -49,7 +49,7 @@ function Row({ pin, market, on, onOpen, onRemove, drag }: { pin: string; market:
   );
 }
 
-export function Watchlist({
+export const Watchlist = memo(function Watchlist({
   list,
   current,
   resolve,
@@ -109,4 +109,4 @@ export function Watchlist({
       </div>
     </aside>
   );
-}
+});

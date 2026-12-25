@@ -12,7 +12,7 @@
  * The table is dragged anywhere over the chart and sized from its corner;
  * where it sits and how big it is are kept in this browser.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, ChevronUp, Pin } from "lucide-react";
 import { fetchTerminalPage, notificationsAllowed, useTerminalCandles, type Candle, type Feed } from "@/lib/terminal";
@@ -162,7 +162,7 @@ const OPEN_KEY = () => scopedKey("edgeline.terminal.market-read.open.v1");
 /** The chart each horizon opens: its lower timeframe. */
 const HORIZON_IV = ["15m", "1h", "4h"] as const;
 
-export function MarketRead({
+export const MarketRead = memo(function MarketRead({
   symbol,
   feed,
   interval,
@@ -624,7 +624,7 @@ export function MarketRead({
       </div>
     </div>
   );
-}
+});
 
 /** One market in the scan: its four readings and the three horizons, read every five minutes. */
 /** One timeframe's reading in a line, for the strip under the scan. */
