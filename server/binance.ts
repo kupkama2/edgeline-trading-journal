@@ -145,31 +145,47 @@ export function forgetRefusals(): void {
   perpTickers = null;
 }
 
-/** Try each host in turn; the last failure is what gets reported. */
+/**
+ * Try each host in turn. What gets reported is the first failure that says something: the spare futures hosts
+ * answer some reads with an empty body and a geo-block says nothing about the question, and either would hide
+ * what another host said. With nothing better, the first failure stands. When the one reported is a connection
+ * that dropped, that host is asked once more at the end; an answer, a ban or a timeout is not repeated.
+ */
 async function getAny(hosts: string[], path: string): Promise<any> {
-  let failure: unknown;
+  let failed: { host: string; err: any; vague: boolean } | null = null;
+  const note = (host: string, err: any) => {
+    const vague = /HTTP 451\b|unreadable reply/.test(String(err?.message ?? err));
+    if (!failed || (failed.vague && !vague)) failed = { host, err, vague };
+  };
+  const ask = async (host: string) => {
+    const out = await get(host, path);
+    status.lastOkAt = new Date().toISOString();
+    status.lastError = null;
+    refusals.delete(host + bookOf(path));
+    return out;
+  };
   for (const host of hosts) {
     const key = host + bookOf(path);
     const held = refusals.get(key);
     if (held && Date.now() - held.at < REFUSAL_TTL_MS) {
-      failure = new Error(held.error);
+      note(host, new Error(held.error));
       continue;
     }
     try {
-      const out = await get(host, path);
-      status.lastOkAt = new Date().toISOString();
-      status.lastError = null;
-      refusals.delete(key);
-      return out;
+      return await ask(host);
     } catch (err: any) {
-      failure = err;
+      note(host, err);
       const msg = String(err?.message ?? err);
       if (/HTTP 451\b/.test(msg)) {
         refusals.set(key, { at: Date.now(), error: `${msg} (remembered; not asked again for a few hours)` });
       }
     }
   }
-  throw failure ?? new Error("no hosts configured");
+  const told = failed as { host: string; err: any } | null;
+  if (!told) throw new Error("no hosts configured");
+  // A TypeError is what undici throws when no answer came at all, a connect timeout included.
+  if (told.err instanceof TypeError && (told.err as any).cause?.code !== "UND_ERR_CONNECT_TIMEOUT") return ask(told.host);
+  throw told.err;
 }
 const klinePath = (m: Market) => (m === "futures" ? "/fapi/v1/klines" : "/api/v3/klines");
 
@@ -200,13 +216,15 @@ async function get(base: string, path: string, timeoutMs = 12_000): Promise<any>
       // diagnosis and a shrug. A 429 or 418 is remembered until the end the
       // venue names, so the next request waits instead of making it longer.
       let said = "";
-      if (res.status === 429 || res.status === 418) {
+      // A 400 says what was wrong with the question ("Invalid symbol."), which the status alone does not.
+      if (res.status === 400 || res.status === 429 || res.status === 418) {
         try {
           const j: any = await res.json();
           said = j?.msg ? ` — ${String(j.msg)}` : "";
         } catch {
           /* no body worth reading */
         }
+        // Only a 429 or a 418 is held against the host.
         noteRateLimit(host, res.status, said, Number(res.headers.get("retry-after")) || null);
       }
       throw new Error(`${host} → HTTP ${res.status} on ${path.split("?")[0]}${said}`);
@@ -247,7 +265,8 @@ export async function fetchCatalogue(): Promise<BinanceSymbol[]> {
   status.lastTriedAt = new Date().toISOString();
   const [futures, spot] = await Promise.allSettled([
     getAny(FUTURES_HOSTS, "/fapi/v1/exchangeInfo"),
-    getAny(SPOT_HOSTS, "/api/v3/exchangeInfo"),
+    // Without the permission lists, most of a 17 MB answer nothing here reads; parsing it whole once a day nearly filled the host's memory.
+    getAny(SPOT_HOSTS, "/api/v3/exchangeInfo?showPermissionSets=false"),
   ]);
 
   const out: BinanceSymbol[] = [];
