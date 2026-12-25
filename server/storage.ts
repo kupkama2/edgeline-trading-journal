@@ -41,10 +41,11 @@ import type {
 import { DEMON_TAXONOMY, DEMON_LEGACY_ALIASES } from "@shared/demons";
 import { targetFields } from "@shared/default-target";
 import { noteFields } from "@shared/notes";
+import { BREAKEVEN_AT, REPLAY_VERSION, STOP_WIDTHS } from "@shared/placement";
 import { collapseToInstrument } from "@shared/binance";
 import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or, like } from "drizzle-orm";
 import { notify } from "./events";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import type { AnyPgColumn, AnyPgTable } from "drizzle-orm/pg-core";
 import { sql, db } from "./db";
 import { SCHEMA_VERSION, SCHEMA_SQL } from "./schema-sql";
 import { forgetAccountSettings, forgetTerminalUsers, newRelayToken } from "./account-store";
@@ -437,6 +438,9 @@ export interface IStorage {
   deleteTradeImage(id: number): Promise<void>;
 }
 
+/** The database itself, or a transaction on it. */
+type Reader = Pick<typeof db, "select" | "execute">;
+
 /**
  * Everything one account can see and do.
  *
@@ -641,6 +645,51 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
+   * The journal and its change mark, both read from one snapshot: the list is then exactly what the mark stands for,
+   * whatever is written meanwhile.
+   */
+  async listTradesMarked(): Promise<{ mark: string; list: TradeWithTags[] }> {
+    return db.transaction(
+      async (tx) => {
+        const [mark, list] = await Promise.all([this.tradesMark(tx), this.tradesWhere(and(this.owns(trades), eq(trades.paper, false)), tx)]);
+        return { mark, list };
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    );
+  }
+
+  /**
+   * Changes whenever anything `listTrades` is made of does, whoever wrote it: which rows there are, and the
+   * transaction that last wrote each (xmin), over the trades and the three tables that hang under them. A row written
+   * again always carries a new one. The database's start time is in it because a restored backup may use the same
+   * transaction numbers again. A table read by `tradesWhere` belongs here too.
+   */
+  async tradesMark(on: Reader = db): Promise<string> {
+    const under = (t: AnyPgTable) =>
+      sqlx`coalesce((SELECT string_agg(x.id || ':' || x.xmin, ',' ORDER BY x.id) FROM ${t} x JOIN ${trades} t ON t.id = x.trade_id WHERE t.user_id = ${this.userId} AND NOT t.paper), '')`;
+    const rows = await on.execute<{ mark: string }>(sqlx`SELECT md5(concat_ws('|', pg_postmaster_start_time(),
+      coalesce((SELECT string_agg(t.id || ':' || t.xmin, ',' ORDER BY t.id) FROM ${trades} t WHERE t.user_id = ${this.userId} AND NOT t.paper), ''),
+      ${under(tradeMistakes)}, ${under(tradeImages)}, ${under(tradeFills)})) AS mark`);
+    return rows[0].mark;
+  }
+
+  /**
+   * The closed trades that may still have to be played again on the candles (server/placement.ts has the last word):
+   * all but the ones whose replay is there in full, and the ones no venue had bars for when asked after `since`.
+   */
+  async listTradesToReplay(since: string): Promise<TradeWithTags[]> {
+    const list = (n: number) => `\\[[^][,]+(,[^][,]+){${n - 1}}\\]`;
+    const whole = `^\\{"v":${REPLAY_VERSION},[^][{}]*"w":${list(STOP_WIDTHS.length)},"be":${list(BREAKEVEN_AT.length)}[^][{}]*\\}$`;
+    const none = `{"v":${REPLAY_VERSION},"none":"`;
+    const asked = sqlx`substr(${trades.replay}, ${none.length + 1}::int, ${since.length}::int)`;
+    // Below '3': a year that starts with a 2, so what is not a date is not taken for a late one.
+    const settled = sqlx`(${trades.replay} ~ ${whole} OR (starts_with(${trades.replay}, ${none}) AND ${asked} > ${since} AND ${asked} < '3'))`;
+    return this.tradesWhere(
+      and(this.owns(trades), eq(trades.paper, false), eq(trades.status, "closed"), isNotNull(trades.exitPrice), isNotNull(trades.initialStop), or(isNull(trades.replay), sqlx`NOT ${settled}`)),
+    );
+  }
+
+  /**
    * What each logged trade was worth a point, and nothing else about it: the
    * four columns the "last time this contract was logged" lookup reads
    * (shared/symbols.ts). Saving a trade used to fetch the whole journal for
@@ -673,21 +722,21 @@ export class DatabaseStorage implements IStorage {
    * seconds to a minute, and reading everything each time was most of what
    * the database sent out in a day.
    */
-  private async tradesWhere(where: ReturnType<typeof and>): Promise<TradeWithTags[]> {
-    const rows = await db.select().from(trades).where(where).orderBy(desc(trades.entryTime));
+  private async tradesWhere(where: ReturnType<typeof and>, on: Reader = db): Promise<TradeWithTags[]> {
+    const rows = await on.select().from(trades).where(where).orderBy(desc(trades.entryTime));
     if (rows.length === 0) return [];
     const ids = rows.map((t) => t.id);
 
     // The tags, the image counts and the fills at once: three round trips for the price of one.
     const [links, counts, allFills] = await Promise.all([
-      db.select().from(tradeMistakes).where(inArray(tradeMistakes.tradeId, ids)),
+      on.select().from(tradeMistakes).where(inArray(tradeMistakes.tradeId, ids)),
       // Counts only — the payloads stay in trade_images until a detail view asks.
-      db
+      on
         .select({ tradeId: tradeImages.tradeId, n: sqlx<number>`count(*)::int` })
         .from(tradeImages)
         .where(inArray(tradeImages.tradeId, ids))
         .groupBy(tradeImages.tradeId),
-      db.select().from(tradeFills).where(inArray(tradeFills.tradeId, ids)).orderBy(tradeFills.time),
+      on.select().from(tradeFills).where(inArray(tradeFills.tradeId, ids)).orderBy(tradeFills.time),
     ]);
     const countFor = new Map(counts.map((c) => [c.tradeId, c.n]));
     // Grouped once. Filtering the whole tag and fill lists per trade was
