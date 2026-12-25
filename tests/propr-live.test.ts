@@ -706,6 +706,25 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ state: "open", stop: 96 });
     expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["96"]);
   });
+  it("holds a call back until the owner lets it go, and takes back an order resting for it", async () => {
+    await begin();
+    // Saved with a hold, and a new call of the coach who ladders his bids: neither goes out, waiting or with the coach in.
+    await put(fresh({ id: "h1", entry: 100, stop: 95, hold: true } as never));
+    await put(fresh({ id: "h2", instrument: "BTC", source: "haven-loma", entry: 100, stop: 95, status: "open" }));
+    await tick();
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.map((w) => w.cond)).toEqual(["held for your plan", "held for your plan"]);
+    expect((await doc()).decisions).toEqual([]);
+    // He lets one go: it is sent as any call.
+    await put(fresh({ id: "h1", entry: 100, stop: 95, hold: true, own: { hold: false } } as never));
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
+    // And holds it again: the order is taken back.
+    await put(fresh({ id: "h1", entry: 100, stop: 95, own: { hold: true } } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.on.filter((o) => o.base === "ABC")).toEqual([]);
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";

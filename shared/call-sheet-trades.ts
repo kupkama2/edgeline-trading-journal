@@ -47,6 +47,8 @@ export interface OwnLevels {
   cond?: OwnCond;
   /** When the reader set each price: only ones set since Propr trades a call as they set it are put in force there. */
   at?: { entry?: string; stop?: string; target?: string };
+  /** Held back from Propr (true) or let go (false) by the reader, over what the call itself says. */
+  hold?: boolean;
   /** When the reader last changed a price or the condition: a call put aside before that is looked at again. */
   editedAt?: string;
   /** When the reader went over how the call was read and stood by it. */
