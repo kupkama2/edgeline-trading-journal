@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findMarkets } from "../client/src/lib/market-search";
 import { binanceQuotes, hlQuotes } from "../client/src/lib/quotes";
-import { addMarket, fromTradingView, listed, marketsOf, moveRow, parseList, pinOf, readLists, resolveMarket, stepFrom, toggleMarket, toTradingView, writeList, type Row } from "../client/src/lib/watchlists";
+import { addMarket, fromTradingView, listed, marketsOf, moveRow, onScreen, parseList, pinOf, readLists, resolveMarket, stepFrom, toggleMarket, toTradingView, writeList, type Row } from "../client/src/lib/watchlists";
 
 const HL = ["BTC", "ETH", "HYPE", "PUMP", "SPX", "kPEPE", "xyz:NVDA", "xyz:GOLD", "xyz:SP500", "xyz:XYZ100", "xyz:CL", "xyz:EUR"];
 const binance = (s: string) => ["BTCUSDT", "WETUSDT", "SPXUSDT", "1000PEPEUSDT"].includes(s);
@@ -105,4 +105,14 @@ describe("the list's prices", () => {
 it("finds a market by what is typed, the exact name first", () => {
   const all = ["ETHFI", "BTC", "xyz:ETH", "METHUSDT", "ETHUSDT"].map((name) => ({ name, venue: "" }));
   expect(findMarkets("eth", all).map((m) => m.name)).toEqual(["xyz:ETH", "ETHUSDT", "ETHFI", "METHUSDT"]);
+});
+
+describe("the order Space steps through", () => {
+  const rows: Row[] = [{ s: "SOL" }, { s: "BTC" }, { h: "Later", shut: true }, { s: "XRP" }, { h: "Now" }, { s: "ETH" }];
+  it("leaves out what a folded heading hides", () => expect(onScreen(rows, null)).toEqual(["SOL", "BTC", "ETH"]));
+  it("is the sorted one on screen", () => expect(onScreen(rows, ["BTC", "ETH", "SOL"])).toEqual(["BTC", "ETH", "SOL"]));
+  it("is the list's own once the sorted one names other markets", () => {
+    expect(onScreen(rows, ["BTC", "ETH"])).toEqual(["SOL", "BTC", "ETH"]);
+    expect(onScreen(rows, ["BTC", "ETH", "XRP"])).toEqual(["SOL", "BTC", "ETH"]);
+  });
 });

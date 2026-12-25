@@ -79,18 +79,16 @@ app.use((req, res, next) => {
   await initSchema();
 
   /*
-   * The screener's cron hook, ahead of the /api guard on purpose: a Render
-   * Cron Job or any pinger calls it with the token, no login. Without a
-   * token set the hook does not exist.
+   * The hook a pinger calls to keep a sleeping service awake, ahead of the
+   * /api guard on purpose: the token, no login. It starts no screener run;
+   * only the owner's Update does. Without a token set it does not exist.
    */
   const cronToken = process.env.SCREENER_CRON_TOKEN;
   if (cronToken) {
     app.post("/api/screener/cron", async (req: Request, res: Response) => {
       if (!bearerMatches(req, cronToken)) return res.status(401).json({ message: "No" });
-      const { scheduledRun, screenerStatus } = await import("./screener");
-      // A call from outside wakes the service and runs whatever is due: the hourly run, with the AI read at its slots.
-      scheduledRun().catch(() => {});
-      res.json({ started: true, status: screenerStatus() });
+      const { screenerStatus } = await import("./screener");
+      res.json({ started: false, status: screenerStatus() });
     });
   }
 
@@ -114,9 +112,9 @@ app.use((req, res, next) => {
    * The clocks start apart, not together. A sleeping service is woken by a
    * request, and all three used to do their first round of work in the same
    * few seconds as that request's page load: the watch at once, the charts
-   * at five seconds, the screener's catch-up run at fifteen. The watch now
+   * at five seconds, the screener's clock at fifteen. The watch now
    * waits a few seconds, the charts wait to be asked (see chart-warm.ts),
-   * and the screener's catch-up waits two minutes.
+   * and the screener's clock waits two minutes.
    */
   // One socket to Hyperliquid for every reader of its prices (server/hl-socket.ts). `HL_SOCKET=0` leaves every reader on HTTP.
   if (process.env.HL_SOCKET !== "0") (await import("./hl-socket")).startHlSocket();
@@ -131,7 +129,7 @@ app.use((req, res, next) => {
   // The charts of what is on, and of what just closed, read for whoever is at the page.
   const { startChartWarm } = await import("./chart-warm");
   startChartWarm();
-  // The relative-strength screener's clock: a run every hour, the AI read at 08:00 and 13:30 Prague, and a catch-up after a sleep.
+  // The minute's clock: the open-interest snapshot, the coaches' posts, the pilot and the rest. It starts no screener run.
   const { startScreenerClock } = await import("./screener");
   startScreenerClock();
   // A line every ten minutes: what was fetched from outside, by kind, and the memory held (server/meter.ts).

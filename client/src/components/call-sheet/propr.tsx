@@ -114,7 +114,7 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
           {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
         </span>
       </button>
-      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} />}
+      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />}
     </div>
   );
 }
@@ -214,7 +214,7 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
           )}
         </p>
       )}
-      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} />}
+      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
       {shown && !call && (
         <div className="space-y-2 pb-3">
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>

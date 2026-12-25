@@ -30,10 +30,12 @@ export async function apiRequest(
   method: string,
   url: string,
   data?: unknown | undefined,
+  more: { signal?: AbortSignal; headers?: Record<string, string> } = {},
 ): Promise<Response> {
   const res = await send(`${API_BASE}${url}`, {
     method,
-    headers: data ? { "Content-Type": "application/json" } : {},
+    signal: more.signal,
+    headers: { ...(data ? { "Content-Type": "application/json" } : {}), ...more.headers },
     body: data ? JSON.stringify(data) : undefined,
     // Carries the session cookie when API_BASE points at a different origin.
     credentials: "include",

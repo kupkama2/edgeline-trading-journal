@@ -29,7 +29,6 @@ export interface CallSheetData {
   trades: CoachTrade[];
   videos: CallVideo[];
   meta: Record<string, any>;
-  prices: PriceRun | null;
   /** Whether the task's door is open: a token is set on the server. */
   tokenSet: boolean;
   /** The copy from the old page: whether Refresh can start it, and when it last ran and copied. */
@@ -72,7 +71,13 @@ export const invalidateCallSheet = (withPrices = true, gen?: number) => {
   // A burst of writes is one word: a trade and its first prices can arrive as a price word, so the
   // documents are read again whenever the server is past what the page holds, whatever the word.
   if (typeof gen === "number" ? gen <= knownGen : withPrices) return;
-  void queryClient.invalidateQueries({ queryKey: SHEET, exact: true });
+  // A first read still on its way is left to finish, and may have begun before this change.
+  const again = queryClient.getQueryData(SHEET) !== undefined;
+  void queryClient.invalidateQueries({ queryKey: SHEET, exact: true }).then(() => {
+    // An unchanged sheet comes back from the browser's own copy, with the number it had then: what the server was
+    // at is known all the same once that read is in, or every later word would read it again.
+    if (again && queryClient.getQueryState(SHEET)?.isInvalidated === false) knowGen(gen);
+  });
 };
 
 /* Coaches hidden on this device only: a way to quiet the page for a moment, not a choice the tasks should follow. */
@@ -116,7 +121,8 @@ const subscribeHidden = (f: () => void) => {
 };
 
 export interface CallSheet {
-  prices: PriceRun | null;
+  /** The last price run, said with the candles; undefined until they are read. */
+  prices: PriceRun | null | undefined;
   loading: boolean;
   error: string | null;
   data: CallSheetData | null;
@@ -184,8 +190,7 @@ export function useCallSheet(): CallSheet {
     };
   }, [sheet.data, trades, liveCandles, hidden, minute]);
   return {
-    /** The last price run: from the candles, which a run refreshes, else from the sheet. */
-    prices: candles.data?.prices ?? sheet.data?.prices ?? null,
+    prices: candles.data?.prices,
     loading: sheet.isLoading,
     error: sheet.error ? String((sheet.error as Error).message ?? sheet.error) : null,
     data: sheet.data ?? null,

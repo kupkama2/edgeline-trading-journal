@@ -8,7 +8,7 @@
  * a breach is final and counts open losses.
  */
 import { HL_TRADFI } from "./call-sheet";
-import { initialStop, isInferred, postedAtSec, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
+import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { hlWire, sizeHlPlan } from "./hl-orders";
 import { pilotPlan, type PilotPos } from "./pilot";
@@ -145,9 +145,30 @@ const touched = (t0: CoachTrade, nowMs: number): boolean => {
   return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
 };
 
-export type CloseTf = "15m" | "1h" | "4h" | "1d";
-export const CLOSE_MS: Record<CloseTf, number> = { "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
-const LOWER: Record<CloseTf, CloseTf> = { "1d": "4h", "4h": "1h", "1h": "15m", "15m": "15m" };
+export type CloseTf = "15m" | "30m" | "1h" | "2h" | "4h" | "8h" | "12h" | "1d" | "1w";
+export const CLOSE_MS: Record<CloseTf, number> = { "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000, "8h": 28_800_000, "12h": 43_200_000, "1d": 86_400_000, "1w": 604_800_000 };
+/** The candles a timeframe is put together from, where the feed has none of its own: a close of it is the close of the last of them. */
+export const CLOSE_FROM: Partial<Record<CloseTf, CloseTf>> = { "30m": "15m", "2h": "1h", "8h": "4h", "12h": "4h", "1w": "1d" };
+/** Whether a candle that ends at `endMs` (UTC) closes the timeframe too. A week ends as Monday begins; the rest count from midnight. */
+export const closesTf = (endMs: number, tf: CloseTf): boolean => (tf === "1w" ? (endMs - 4 * 86_400_000) % CLOSE_MS["1w"] === 0 : endMs % CLOSE_MS[tf] === 0);
+const LOWER: Record<CloseTf, CloseTf> = { "1w": "1d", "1d": "4h", "12h": "4h", "8h": "2h", "4h": "1h", "2h": "1h", "1h": "15m", "30m": "15m", "15m": "15m" };
+/** The timeframe a condition names, or null: the one he means is never swapped for another without a word. */
+export function namedTf(said: string): CloseTf | null {
+  const tfs: [RegExp, CloseTf][] = [
+    [/\b(w1|1w|weekly)\b/i, "1w"],
+    [/\b(d1|1d|daily)\b/i, "1d"],
+    [/\b(h12|12h|12[- ]?(hr|hour)s?)\b/i, "12h"],
+    [/\b(h8|8h|8[- ]?(hr|hour)s?)\b/i, "8h"],
+    [/\b(h4|4h|4[- ]?(hr|hour)s?)\b/i, "4h"],
+    [/\b(h2|2h|2[- ]?(hr|hour)s?)\b/i, "2h"],
+    [/\b(h1|1h|hourly|1[- ]?(hr|hour))\b/i, "1h"],
+    [/\b(m30|30m|30[- ]?min(ute)?s?)\b/i, "30m"],
+    [/\b(m15|15m|15[- ]?min(ute)?s?)\b/i, "15m"],
+  ];
+  return tfs.find(([re]) => re.test(said))?.[1] ?? null;
+}
+/** His trend, the moving band, and not a trendline he drew: "downtrend" and "uptrend" are lines on his chart. */
+const saysTrend = (said: string) => /\btrend\b/i.test(said);
 /** What counts as a reclaim: so many finished candles of `tf` beyond the price, and for some the lower timeframe's 200 EMA flipped too. */
 export interface Reclaim {
   tf: CloseTf;
@@ -161,15 +182,24 @@ export interface Reclaim {
  * - Trend flips: a close beyond the band AND the next timeframe down's 200 EMA flipped (H4 uses H1, D1 uses H4).
  * - "A reclaim with closes": two of them.
  * - Acceptance of 15 to 30 minutes beyond the level: two 15-minute closes when he names no timeframe.
+ * - A trend reclaim without the second condition: a close beyond the band alone.
+ * - Levels judged on their own timeframe: the four-hour close when none is named.
  */
 export function reclaimOf(t: CoachTrade): Reclaim | null {
+  // The owner's own condition is checked as he set it, not by a coach's habits.
+  if (t.condBy === "you") return (t.condRule as Reclaim | null | undefined) ?? null;
   const said = `${typeof t.trigger === "string" ? t.trigger : ""} ${typeof t.tf === "string" ? t.tf : ""}`;
   if (!/reclaim|flip|clos(e|es|ing)|accept/i.test(said)) return null;
-  const named: CloseTf | null = /\b(w1|1w|weekly|d1|1d|daily)\b/i.test(said) ? "1d" : /\b(h4|4h|4[- ]hour)\b/i.test(said) ? "4h" : /\b(h1|1h|hourly)\b/i.test(said) ? "1h" : /\b(m15|15m)\b/i.test(said) ? "15m" : null;
+  const named = namedTf(said);
   const coach = String(t.source ?? "");
-  if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"], ...(/trend/i.test(said) ? { band: true as const } : {}) };
+  if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"], ...(saysTrend(said) ? { band: true as const } : {}) };
+  // The same 13/25/32 trend, taken on its own: a close beyond it on the timeframe he names, the hourly one otherwise.
+  if (/krillin/.test(coach) && saysTrend(said)) return { tf: named ?? "1h", closes: 1, band: true };
+  // A level is judged on its own timeframe; with none named, the four-hour close these two trade from.
+  if (/cred|loma/.test(coach)) return { tf: named ?? "4h", closes: 1 };
   if (/daniel/.test(coach)) return { tf: named ?? "15m", closes: 2 };
-  if (/igor/.test(coach)) return { tf: named ?? "15m", closes: named ? 1 : 2 };
+  // Acceptance is 15 to 30 minutes beyond the level: two 15-minute closes, whether he names neither, the one or the other.
+  if (/igor/.test(coach)) return !named || named === "15m" || named === "30m" ? { tf: "15m", closes: 2 } : { tf: named, closes: 1 };
   return { tf: named ?? "1h", closes: 1 };
 }
 /** The EMA of a run of closes, oldest first; null with too few to mean anything. */
@@ -215,17 +245,54 @@ export const triggerHit = (t: CoachTrade, mid: number): boolean => {
   return !g || (g.dir === "above" ? mid >= g.price : mid <= g.price);
 };
 
+/**
+ * A waiting call as it is traded here: the owner's own entry, stop, target and condition, where they set one since
+ * this began (a time on each), in place of what was read from the coach. `stopBy` and `targetBy` say which are
+ * his. The size stays as the call was read: what the owner gives does not make it a full-size trade. A call the
+ * coach is in is his.
+ */
+export function proprCall(t: CoachTrade): CoachTrade {
+  if (t.status !== "planned") return t;
+  const own = ownOf(t);
+  const at = own.at ?? {};
+  const c = withCond(t);
+  const up = t.side === "long";
+  const price = (k: "entry" | "stop" | "target") => (at[k] && typeof own[k] === "number" && own[k]! > 0 ? own[k]! : null);
+  const entry = price("entry");
+  const stop = price("stop");
+  const from = entry ?? (typeof c.entry === "number" ? c.entry : null);
+  // A target on the wrong side of the entry is not one: the coach's stays.
+  const target = price("target") != null && from != null && (up ? price("target")! > from : price("target")! < from) ? price("target") : null;
+  if (entry == null && stop == null && target == null && c === t) return t;
+  return { ...c, inferred: t.inferred, ...(entry != null ? { entry } : {}), ...(stop != null ? { stop, stopInitial: stop, stopBy: "you" } : {}), ...(target != null ? { target, targetBy: "you" } : {}) };
+}
+
 /** How far the owner may scale one call's risk, down and up. */
 export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the )/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 
-/** A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. */
-export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1): { ticket: ProprTicket | null; why: string | null } {
+/**
+ * Whether a waiting call is entered as price goes through its entry, not on a pullback to it, as the paper pilot
+ * does: one that was seen with price still short of its entry (`broke`), or one whose own condition sits at or
+ * short of the entry, so that the condition being met is the breakout.
+ */
+export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: number }, broke: boolean): boolean {
+  // A level is a limit only.
+  if (t.status !== "planned" || t.id.startsWith("lv:")) return false;
+  const g = triggerOf(t);
+  return broke || (!!g && (plan.side === "long" ? plan.entry >= g.price : plan.entry <= g.price));
+}
+
+/**
+ * A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. `broke`: the
+ * call was seen waiting for price to break its entry.
+ */
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no("no usable entry and stop");
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
@@ -244,12 +311,15 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
   if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
   if (!waiting && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price has left the entry");
-  // A limit on the far side of price fills at once, before the breakout the coach is waiting for.
+  // A limit on the far side of price fills at once, before the breakout the coach is waiting for: it waits for price to get there.
   if (waiting && dir * (m.mid - plan.entry) < 0) return no("waits for a breakout");
+  // Through its entry: a breakout is taken now, at the price now. Run on too far, it waits for price to come back near.
+  const now = !waiting || breaksIn(t, plan, broke);
+  if (waiting && now && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price is past the breakout");
 
-  // The coach is in: taken now, at the price now, as the paper pilot does. Never at his entry on a later retest.
+  // The coach is in, or it broke: taken now, at the price now, as the paper pilot does. Never at his entry on a later retest.
   if (!waiting && (dir * (m.mid - plan.stop)) / per < PROPR_LIMITS.nearStop) return no("price is too near the stop");
-  const entry = waiting ? plan.entry : m.mid * (1 + dir * PROPR_LIMITS.cross);
+  const entry = now ? m.mid * (1 + dir * PROPR_LIMITS.cross) : plan.entry;
   const away = Math.abs(entry - plan.stop);
 
   const fee = m.other?.fee ?? PROPR_FEE;
@@ -264,7 +334,8 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
-  const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target");
+  // Half when a price was worked out, or the condition it waits for was: the scan lists what it inferred.
+  const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
   // The owner's own word on this call's size, within what the limits below still allow.
   const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
   const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
@@ -272,7 +343,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const loss = z.loss + z.notional * 2 * fee;
   if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(waiting ? {} : { market: true as const }) }, why: null };
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(now ? { market: true as const } : {}) }, why: null };
 }
 
 /* -------------------------------- the orders ------------------------------- */
