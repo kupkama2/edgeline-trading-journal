@@ -797,6 +797,12 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await put(fresh({ id: "oc", entry: 100, stop: 95, own: own(open - 60_000) } as never));
     await m.proprLiveTick(now() + 70_000);
     expect((await doc()).triggered).toHaveProperty("oc");
+    // Words that do not read as a rule: it waits, and nothing is sent on the coach's word or on none.
+    mids.BTC = "100.2";
+    await put(fresh({ id: "bad", instrument: "BTC", entry: 100, stop: 95, own: { cond: { said: "reclaim 2.3 on the hourly", price: 2.3 }, editedAt: iso(now()) } } as never));
+    await m.proprLiveTick(now() + 90_000);
+    expect((await doc()).waiting?.find((w) => w.id === "bad")?.cond).toMatch(/does not read/);
+    expect(fake.on.filter((o) => o.base === "BTC")).toEqual([]);
   });
   it("reads a timeframe the feed has no candles of from the ones it is made of", async () => {
     await begin();

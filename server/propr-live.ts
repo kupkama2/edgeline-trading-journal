@@ -232,13 +232,15 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   const account = doc.account!;
   /** Not yet: its own condition is unmet (and remembered once met), or price is far from the entry. `x` is the call in this market's prices. */
   const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
+    if (x.status === "planned" && x.condBad) return { waits: true, cond: "your condition does not read: say it again" };
     const g = x.status === "planned" ? triggerOf(x) : null;
     if (g && !doc.triggered?.[c.id]) {
       // A reclaim is a finished candle beyond the price, or beyond his trend where it is now; anything else, the price getting there.
       const bars = g.close ? await closesOf(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, now) : [];
       // His own rule counts from when he set it: a candle that had closed before is not the one he waits for.
-      const setAt = x.condBy === "you" ? Date.parse(String(ownOf(c).cond?.at ?? "")) : NaN;
-      const fresh = !g.close || !(setAt > 0) || closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes;
+      const mine = x.condBy === "you";
+      const setAt = mine ? Date.parse(String(ownOf(c).cond?.at ?? ownOf(c).editedAt ?? "")) : NaN;
+      const fresh = !g.close || !mine || (setAt > 0 && closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes);
       const met = g.close ? fresh && reclaimMet(g.close, g.price, g.dir, bars, g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
       // Where the level stands now: his trend as of the last candle, or the price he gave when it cannot be worked out.
       const at = hlWire(Number(((g.close?.band ? trendBand(bars, g.dir) : null) ?? g.price).toPrecision(5)));
@@ -400,7 +402,8 @@ async function pass(now: number): Promise<void> {
   // Every waiting call's condition as it was first seen: one that changes is checked anew, whoever saw the old one met.
   for (const c of calls.values()) {
     if (c.status !== "planned") continue;
-    const as = JSON.stringify(triggerOf(c)) ?? "null";
+    // His own rule with when he set it: said again, even the same, it is met anew.
+    const as = (JSON.stringify(triggerOf(c)) ?? "null") + (c.condBy === "you" ? ` ${ownOf(c).cond?.at ?? ""}` : c.condBad ? " unread" : "");
     const was = doc.condAs?.[c.id];
     (doc.condAs ??= {})[c.id] = as;
     if (was != null && was !== as) {

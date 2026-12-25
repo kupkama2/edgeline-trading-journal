@@ -125,9 +125,10 @@ export function withOwn(t0: CoachTrade): CoachTrade {
 export function withCond(t: CoachTrade): CoachTrade {
   const had = ownOf(t).cond;
   if (!had || t.condBy === "you") return t;
-  // Read again from his words, as they are read now and for the side the trade has now: not one, the coach's stands.
+  // Read again from his words, as they are read now and for the side the trade has now. Not one: it waits (`condBad`)
+  // until he says it again, as going by the coach's, or by none, could be earlier than he meant.
   const cond = readCondition(had.said, t.side);
-  if ("error" in cond) return t;
+  if ("error" in cond) return { ...t, condBad: true };
   const inferred = Array.isArray(t.inferred) ? t.inferred.filter((x) => x !== "trigger" && x !== "tf") : t.inferred;
   return { ...t, coachTrigger: typeof t.trigger === "string" ? t.trigger : null, trigger: cond.said, triggerPrice: cond.price, triggerDir: t.side === "long" ? "above" : "below", tf: undefined, condBy: "you", condRule: cond.tf ? { tf: cond.tf, closes: cond.closes ?? 1 } : null, inferred };
 }
@@ -233,7 +234,10 @@ export function reviewPatchOf(t: CoachTrade, r: { entry: number | null; comment:
     own.editedAt = now;
     own.at = { ...own.at, entry: now };
     if (own.entry == null) delete own.at.entry;
-  } else if (own.entry != null && !own.at?.entry) own.at = { ...own.at, entry: now };
+  } else if (own.entry != null && !own.at?.entry) {
+    own.editedAt = now;
+    own.at = { ...own.at, entry: now };
+  }
   if (r.comment.trim()) own.comment = r.comment.trim().slice(0, 2000);
   else delete own.comment;
   if (!r.checked) delete own.checked;
