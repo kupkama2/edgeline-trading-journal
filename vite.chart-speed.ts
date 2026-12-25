@@ -69,13 +69,18 @@ const ENGINE: Swap[] = [
     `format(t){const i=t<0?"−":"";return t=Math.abs(t),i+this.Ts(t)}`,
     `format(t){const c=this.__fc??(this.__fc=new Map);let r=c.get(t);if(void 0===r){r=(t<0?"−":"")+this.Ts(Math.abs(t));c.size>2e3&&c.clear();c.set(t,r)}return r}`,
   ],
-  // Every new price has the chart measure itself again, and a pane "resized" to the size it already has asked for a
-  // second full drawing a frame later. Now only a real change of size does. What that second one put right (scales
-  // and labels read before they were worked out again) is brought up to date before the measuring instead.
-  [`Ed(t,i){t.$o(i),this.Lc()}`, `Ed(t,i){const s=t.$t()===i;t.$o(i),s||this.Lc()}`],
+  // Every new price has the chart measure itself again: whatever is drawn on it (levels, trades, drawings) asks for that.
+  // A pane "resized" to the size it already has then asked for a second full drawing a frame later. After such an ask
+  // only a real change of size does now; after anything else (an option, a series, a pane) the second one still comes.
+  // What it put right (scales and labels read before they were worked out again) is brought up to date before the
+  // measuring instead.
+  [`ka(){this.kd(X.ys())}`, `ka(){this.__all=!0,this.kd(X.ys())}__ka(){this.kd(X.ys())}`],
+  [`requestUpdate:()=>this.yt.Qt().ka()})`, `requestUpdate:()=>this.yt.Qt().__ka()})`],
+  [`requestUpdate:()=>this.ae.Qt().ka(),`, `requestUpdate:()=>this.ae.Qt().__ka(),`],
+  [`Ed(t,i){t.$o(i),this.Lc()}`, `Ed(t,i){const s=t.$t()===i&&!this.__all;t.$o(i),s||this.Lc()}`],
   [
     `H_(t){this.k_=t,this.ia.H_(this.k_),this.dd.forEach((i=>i.H_(t))),this.Lc()}`,
-    `H_(t){const s=this.k_===t;this.k_=t,this.ia.H_(this.k_),this.dd.forEach((i=>i.H_(t))),s||this.Lc()}__fresh(){this.dd.forEach((t=>t.__fresh())),this.Ra()}`,
+    `H_(t){const s=this.k_===t&&!this.__all;this.__all=!1,this.k_=t,this.ia.H_(this.k_),this.dd.forEach((i=>i.H_(t))),s||this.Lc()}__fresh(){this.dd.forEach((t=>t.__fresh())),this.Ra()}`,
   ],
   [`U_(),this.sn.mr()}Dt(){`, `U_()}Dt(){`],
   [`ou(){this.G_(this.B_)`, `ou(){this.__fresh(),this.sn.mr()}__fresh(){this.G_(this.B_)`],

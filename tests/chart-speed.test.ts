@@ -30,7 +30,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const model = (Model: any) => {
   const pane = { h: 500, $t() { return this.h; }, $o(h: number) { this.h = h; }, H_: vi.fn(), ou: vi.fn() };
   const m = Object.create(Model.prototype);
-  Object.assign(m, { k_: 800, dd: [pane], ia: { H_: vi.fn() }, Ra: vi.fn() });
+  Object.assign(m, { k_: 800, dd: [pane], ia: { H_: vi.fn() }, Ra: vi.fn(), kd: vi.fn() });
   return { m, pane };
 };
 
@@ -48,6 +48,25 @@ describe("one drawing per price", () => {
     m.H_(800);
     expect(pane.ou).not.toHaveBeenCalled();
     expect(m.k_).toBe(800);
+  });
+
+  it("an option, a series or a pane changed still draws twice, though nothing changed size", () => {
+    const { m, pane } = model(now.Model);
+    m.ka();
+    m.Ed(pane, 500);
+    m.H_(800);
+    expect(pane.ou).toHaveBeenCalledTimes(2);
+    // Once: the price after it is an ordinary one again.
+    m.__ka();
+    m.Ed(pane, 500);
+    m.H_(800);
+    expect(pane.ou).toHaveBeenCalledTimes(2);
+    expect(m.kd).toHaveBeenCalledTimes(2);
+    // Both in one frame: the change still counts.
+    m.ka();
+    m.__ka();
+    m.H_(800);
+    expect(pane.ou).toHaveBeenCalledTimes(3);
   });
 
   it("every scale and view is brought up to date before the chart measures itself", () => {
