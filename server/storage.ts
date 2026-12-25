@@ -452,6 +452,9 @@ export interface IStorage {
  * child id therefore resolves the parent first and behaves as if the row does
  * not exist when it belongs to someone else.
  */
+/** Up to this many trades, what hangs under them is asked for by their ids; past it, by the question that found them. */
+const IDS_AS_LIST = 500;
+
 export class DatabaseStorage implements IStorage {
   /** Readable from outside: a cache kept per person is keyed on it (server/terminal.ts). */
   constructor(readonly userId: number) {}
@@ -676,7 +679,9 @@ export class DatabaseStorage implements IStorage {
   private async tradesWhere(where: ReturnType<typeof and>): Promise<TradeWithTags[]> {
     const rows = await db.select().from(trades).where(where).orderBy(desc(trades.entryTime));
     if (rows.length === 0) return [];
-    const ids = rows.map((t) => t.id);
+    // Past a few hundred trades, "the trades this read was for" is said as that question again, not as every id: ten
+    // thousand ids were three statements of ten thousand parameters each, slow to write out, and none can pass 65,535.
+    const ids = rows.length > IDS_AS_LIST ? db.select({ id: trades.id }).from(trades).where(where) : rows.map((t) => t.id);
 
     // The tags, the image counts and the fills at once: three round trips for the price of one.
     const [links, counts, allFills] = await Promise.all([
