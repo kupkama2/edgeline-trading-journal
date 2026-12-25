@@ -310,7 +310,8 @@ const coinReads = new Map<string, { at: string; text: string }>();
  * with the reason when it cannot be written.
  */
 export async function summarizeCoin(run: ScreenerRun, row: ScreenerRow): Promise<{ at: string; text: string; model: string; cached: boolean }> {
-  const key = `${run.id}:${row.coin}`;
+  // Written again once the run has gone old: the words of a fresh one no longer hold.
+  const key = `${run.id}:${row.coin}:${ageOf(run) > 120 ? "old" : "fresh"}`;
   const hit = coinReads.get(key);
   if (hit) return { ...hit, model: COIN_AI_MODEL, cached: true };
   const apiKey = process.env.ANTHROPIC_API_KEY;
