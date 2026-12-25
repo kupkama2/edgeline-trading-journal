@@ -197,7 +197,7 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
 
 /** Where the account stands for the next call: its own trades, and anything else found on it. */
 export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], day: number): ProprBook {
-  const book: ProprBook = { openRisk: 0, margin: 0, day, sides: new Map() };
+  const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map() };
   for (const p of positions) book.sides.set(p.base, p.positionSide === "short" ? "short" : "long");
   for (const o of orders) if (isLive(o)) book.sides.set(o.base, o.positionSide === "short" ? "short" : "long");
   for (const t of doc.trades) {
@@ -207,7 +207,9 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     const left = t.state === "open" && pos ? num(pos.quantity) : k.size;
     const dir = k.side === "long" ? 1 : -1;
     const fees = Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
-    book.openRisk += Math.max(0, dir * (k.entry - t.stop)) * left + fees * (left / k.size);
+    const risk = Math.max(0, dir * (k.entry - t.stop)) * left + fees * (left / k.size);
+    book.openRisk += risk;
+    if (t.state === "open") book.filled! += risk;
     book.margin += (left * k.entry) / (t.leverage || proprLeverage(k.coin));
     book.sides.set(k.coin, k.side);
   }
