@@ -29,6 +29,7 @@ import { cutDoc, type CandleDelta } from "@shared/candle-delta";
 import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
+import { coachPine, isCoachId } from "./coach-pine";
 
 const isCollection = (x: string): x is CallCollection => (CALL_COLLECTIONS as readonly string[]).includes(x);
 export const parse = (raw: string): Record<string, unknown> => {
@@ -47,6 +48,23 @@ async function sendPine(res: Response): Promise<void> {
   } catch (err) {
     if (err instanceof PineError) return void res.status(503).json({ message: err.message });
     res.status(500).json({ message: String((err as Error)?.message ?? err).slice(0, 300) });
+  }
+}
+
+/** `?only=<coach id>`: that coach's levels alone, as a small script of their own. `check=1` and `raw=1` as for the full one. */
+async function sendCoachPine(req: Request, res: Response): Promise<void> {
+  res.setHeader("Cache-Control", "private, no-store");
+  try {
+    const coach = req.query.only;
+    const b = isCoachId(coach) ? coachPine(coach, (await callSheetStore.list("calls")).map((d) => parse(d.body))) : null;
+    if (!b) return void res.status(404).json({ message: "No such coach, or no call of theirs with levels in the last 10 days." });
+    const { code, ...rest } = b;
+    if (req.query.check) return void res.json(rest);
+    if (!req.query.raw) return void res.json(b);
+    res.setHeader("X-Levels-Hash", b.hash);
+    res.type("text/plain").send(code);
+  } catch (err) {
+    fail(res, err);
   }
 }
 
@@ -150,6 +168,7 @@ export function registerCallSheetPush(app: Express): void {
 
   /** The built "Levels" indicator, for the hourly task: the same file the page's button copies. */
   app.get("/api/call-sheet/indicator", tokenOnly, async (req: Request, res: Response) => {
+    if (req.query.only != null) return sendCoachPine(req, res);
     // `?check=1`: only what the hourly push compares, without the 60 KB of code.
     if (req.query.check) {
       res.setHeader("Cache-Control", "private, no-store");
