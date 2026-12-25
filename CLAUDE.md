@@ -8,6 +8,9 @@
   (deploys, logs, environment variables) and Neon (the database) have
   connectors; when one that would help is missing, say so and ask the owner
   to connect it rather than working around it.
+- Run the tests with `npm run test:db` (add file names to run a few). It starts
+  its own empty Postgres; plain `npm test` without a `DATABASE_URL` skips every
+  test that needs one, and those then fail first on GitHub.
 
 ## Design: less is more
 
@@ -38,3 +41,12 @@ The owner's standing rules for every screen:
   label. A box the coach drew on his chart (`chartBox` with two prices) is
   filled magenta, as on the owner's TradingView. A price that was inferred,
   not given by the coach, is dashed.
+
+## Waiting
+
+- Do not sit in a `sleep` loop for GitHub checks. After a push, subscribe to the
+  pull request's activity, or run one wait in the background, and carry on with
+  the next thing. One wait per commit, never two.
+- A wait ends at the first failed check, not when every check is done.
+- Independent checks (types, tests, build) go in one command side by side. When
+  several agents share the machine, only one measures speed at a time.
