@@ -211,13 +211,26 @@ function readNoteLater(req: any, t: TradeWithTags): boolean {
   return true;
 }
 
+/** The tag each account's list last went out with, and the state of the database it was made from. No list is kept. */
+const listTags = new Map<number, { mark: string; tag: string }>();
+
 export function registerTradeRoutes(app: Express): void {
   app.get("/api/trades", async (req, res) => {
     // The journal being read is the cue for its charts: warmed for the people who are here (server/chart-warm.ts).
     if (req.userId != null) chartsWanted(req.userId);
     // Revalidated, never reused blind: the framework tags the reply, and a journal that has not changed since a tab last asked is answered with a 304 and no body.
     res.setHeader("Cache-Control", "private, no-cache");
-    res.json(await store(req).listTrades());
+    const s = store(req);
+    // "Not changed" is answered from the rows' own version numbers: the journal used to be read and written out whole to find that out.
+    const known = req.headers["if-none-match"] ? listTags.get(s.userId) : undefined;
+    if (known && known.mark === (await s.tradesMark())) {
+      res.setHeader("ETag", known.tag);
+      if (req.fresh) return res.status(304).end();
+      res.removeHeader("ETag");
+    }
+    const { mark, list } = await s.listTradesMarked();
+    res.json(list);
+    listTags.set(s.userId, { mark, tag: String(res.getHeader("ETag")) });
   });
 
   // How past trades were entered, asked of the venues for the ones that do not say (server/entry-backfill.ts).
