@@ -1,0 +1,11 @@
+--- a/server/terminal-rules.ts
++++ b/server/terminal-rules.ts
+@@ -189,7 +189,7 @@
+   try {
+     // In the order they were armed: when two rules end in one pass, the earlier one acts first, so the reason each
+     // ends with does not depend on the order Postgres happens to hand rows back in.
+-    const rules = (await db.select().from(terminalRules).where(eq(terminalRules.status, "live")).orderBy(asc(terminalRules.id))).map(asRule);
++    const rules = (await db.select().from(terminalRules).where(eq(terminalRules.status, "live")).orderBy(desc(terminalRules.id))).map(asRule);
+     if (!rules.length) {
+       sleep();
+       return;
