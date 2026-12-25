@@ -525,15 +525,29 @@ function TradeSheet({ onClose, children }: { onClose: () => void; children: Reac
 }
 
 /** One trade unfolded under the row it was clicked on: the same detail as its own page, in place. */
-export function TradeUnfold({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"] }) {
+/** Our own trade of a coach's call, in the chart's prices: where and when it got in, and its stop and target as they stand. */
+export interface OurTrade {
+  /** ms. */
+  from: number;
+  entry: number;
+  stop?: number | null;
+  target?: number | null;
+}
+/**
+ * A coach's trade opened in place. With `ours`, under a row that already names it: the chart first, with our own
+ * trade as the box, and nothing the row has said.
+ */
+export function TradeUnfold({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: OurTrade | true }) {
   return (
     <div className="col-span-full my-1.5 rounded-md border border-border/60 bg-background p-3 sm:p-4" data-testid={`trade-unfold-${t.id}`}>
-      <TradeDetail ctx={ctx} t={t} go={go} />
+      <TradeDetail ctx={ctx} t={t} go={go} ours={ours} />
     </div>
   );
 }
 
-function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"] }) {
+function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: OurTrade | true }) {
+  const bare = !!ours;
+  const got = ours && ours !== true ? ours : null;
   const k = t.instrument || "";
   const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
   const P = (n: unknown) => (num(n) ? fmtCallPrice(n, k) : "not given");
@@ -657,6 +671,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
     if (!num(t.entry) || !dir) return null;
     // Still waiting: the box it would be, ahead of price.
     if (t.status === "planned") return num(t.stop) || num(t.target) ? { from: Math.floor(t0 / 1000), entry: t.entry, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
+    // Our own trade of it: from our fill, at our price, to the stop and target on our book.
+    if (got) return { from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: num(got.target) ? got.target : num(t.target) ? t.target : null };
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
     return {
       from: Math.floor(t0 / 1000),
@@ -668,7 +684,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
       stops: path.length > 1 ? path : undefined,
       tags: tags.length ? tags : undefined,
     };
-  }, [t.entry, t.stop, t.target, t.status, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt, path, tags]);
+  }, [t.entry, t.stop, t.target, t.status, dir, t0, t1, open, ex?.stopHit, ex?.tgtHit, ex?.fav, ex?.favAt, path, tags, got?.from, got?.entry, got?.stop, got?.target]);
   const stopInferred = isInferred(t, "stop") && !num(own.stop);
   const targetInferred = isInferred(t, "target") && !num(own.target);
   const edit = useMemo(
@@ -714,7 +730,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
 
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
-      <nav className="flex flex-wrap items-center gap-1.5">
+      <nav className={bare ? "hidden" : "flex flex-wrap items-center gap-1.5"}>
         <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
           ← {coachName(ctx, t.source)}'s record
         </button>
@@ -724,8 +740,8 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           </button>
         )}
       </nav>
-      <Card className="space-y-3 p-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <Card className={bare ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-4"}>
+        <div className={bare ? "hidden" : "flex flex-wrap items-center gap-x-3 gap-y-1"}>
           <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
           <SideWord side={t.side} />
           <ResBadge status={t.status} />
@@ -770,9 +786,9 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
           </span>
         </div>
         {/* Read top down: the conclusion first; the prices are on the chart, the coach's context after it. */}
-        <TradeLeadCard t={t} />
+        {!bare && <TradeLeadCard t={t} />}
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
-        <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">
+        <div className={bare ? "hidden" : "flex flex-wrap items-start gap-x-8 gap-y-2"} data-testid="trade-strip">
           <Stat
             big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
             cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
@@ -811,7 +827,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
                 symbol={k}
                 levels={levels}
                 marks={marks}
-                height={560}
+                height={bare ? 460 : 560}
                 from={Math.floor(t0 / 1000)}
                 testId="chart-coach-trade"
                 edit={edit}
@@ -949,7 +965,7 @@ function TradeDetail({ ctx, t, go }: { ctx: CallCtx; t: CoachTrade; go: SectionP
         </Card>
       )}
       <ReviewForm key={JSON.stringify(ownOf(t))} t={t} />
-      <ResultForm t={t} risk={risk} />
+      {!bare && <ResultForm t={t} risk={risk} />}
     </div>
   );
 }
