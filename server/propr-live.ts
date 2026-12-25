@@ -101,6 +101,13 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         t.sends = t.sends.filter((x) => x !== s);
         // A stop that never showed is not the one in force: the record goes back to the one before.
         if (isStop && s.was != null) t.stop = s.was;
+        // No answer either way, and nothing on the book that could be its stop: counted as a refusal, so a position
+        // that cannot be given a stop is closed in the end, and the next try does not wait.
+        const exit = k.side === "long" ? "sell" : "buy";
+        if (isStop && s.bare && !orders.some((o) => isLive(o) && o.side === exit && num(o.triggerPrice) > 0 && !/take/i.test(o.type))) {
+          t.badStop = (t.badStop ?? 0) + 1;
+          delete t.stopSent;
+        }
       }
       continue;
     }

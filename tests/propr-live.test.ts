@@ -116,6 +116,8 @@ class FakePropr {
   /** Take the next order in, then drop the line. */
   loseNext = false;
   refuse: ((o: any) => boolean) | null = null;
+  /** Say yes to an order and never list it. */
+  swallow: ((o: any) => boolean) | null = null;
   attach = true;
   size: string | undefined = "5000";
   phasesInList = true;
@@ -172,6 +174,7 @@ class FakePropr {
     for (const o of body.orders) {
       if (this.refuse?.(o)) return { status: 400, json: { code: 1, message: "bad quantity" } };
       if (this.orders.some((x) => x.intentId === o.intentId)) continue;
+      if (this.swallow?.(o)) continue;
       if (!this.attach && o.type === "stop_market" && body.orders.length > 1) continue;
       const row = { ...order(), triggerPrice: null, ...o, orderId: `O${++this.n}`, status: "open", cumulativeQuantity: "0" };
       this.orders.push(row);
@@ -368,6 +371,47 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake.refuse = (o) => o.type === "stop_market";
     for (let i = 0; i < 9; i++) await tick();
     expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+  });
+  it("closes a position whose stop Propr takes without a word and never lists", async () => {
+    await begin();
+    fake.attach = false;
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    fake.swallow = (o) => o.type === "stop_market";
+    for (let i = 0; i < 20; i++) await tick();
+    expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+    expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "its stop was refused" });
+  });
+  it("keeps the trade and its stop through one read that misses the position", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    const held = fake.positions;
+    fake.positions = [];
+    await tick();
+    fake.positions = held;
+    await tick();
+    expect((await doc()).trades[0].state).toBe("open");
+    expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
+  });
+  it("keeps the old stop in the record when Propr refuses the new one, and does not close the trade for it", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    fake.refuse = (o) => o.type === "stop_market";
+    await put(fresh({ status: "open", events: [{ at: iso(now() + 5000), kind: "stop", price: 100 }] as never, stopNow: 100 } as never));
+    for (let i = 0; i < 12; i++) await m.proprLiveTick(now() + 10_000);
+    const t = (await doc()).trades[0];
+    expect(t).toMatchObject({ state: "open", stop: 95 });
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["95"]);
+    expect(fake.positions.some((p) => Number(p.quantity) > 0)).toBe(true);
   });
   it("drops a refused order and says why", async () => {
     await begin();
