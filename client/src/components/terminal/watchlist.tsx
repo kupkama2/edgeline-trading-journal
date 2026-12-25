@@ -126,7 +126,7 @@ function NameField({ value, onDone, className }: { value: string; onDone: (name:
 
 type SortBy = { by: "name" | "last" | "change"; down: boolean } | null;
 
-export function Watchlist({
+export const Watchlist = memo(function Watchlist({
   charted,
   resolve,
   ready,
@@ -457,4 +457,4 @@ export function Watchlist({
       </div>
     </aside>
   );
-}
+});

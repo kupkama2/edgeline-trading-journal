@@ -17,7 +17,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useChartHabits } from "@/lib/chart-habits";
 import { marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
-import { changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
+import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
 import { said } from "@/lib/format";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
@@ -209,6 +209,18 @@ export default function TerminalPage() {
   return <TerminalScreen key={gen} view={view} />;
 }
 
+/** One empty list each, not a new one per render: without a Binance key `rules` is never filled, and all that hangs on it was worked out again on every tick. */
+const NO_RULES: SymbolRules[] = [];
+const NO_NAMES: string[] = [];
+const NO_TRADES: TradeWithTags[] = [];
+
+/** A function that stays the same from render to render and runs the latest version of itself. */
+function useSteady<A extends unknown[], R>(fn: (...a: A) => R): (...a: A) => R {
+  const now = useRef(fn);
+  now.current = fn;
+  return useCallback((...a: A) => now.current(...a), []);
+}
+
 function TerminalScreen({ view }: { view: View }) {
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const allowed = session.data?.terminal === true;
@@ -338,7 +350,7 @@ function HedgeModeBar({ account }: { account: string }) {
 
 function Desk({ view, account, env, hedge, free, quote }: { view: View; account: string; env: "live" | "testnet"; hedge: boolean; free: number | null; quote: string }) {
   const { toast } = useToast();
-  const { data: rules = [] } = useTerminalSymbols(account);
+  const { data: rules = NO_RULES } = useTerminalSymbols(account);
   /** No trading account: the chart alone, on Hyperliquid's markets. */
   const chartOnly = !account;
   // Drawn again: back on the chart that was up.
@@ -429,7 +441,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   useEffect(() => setPicked(null), [symbol]);
   const rule = useMemo(() => rules.find((r) => r.symbol === symbol) ?? null, [rules, symbol]);
   // Not a Binance perpetual but one of Hyperliquid's markets, by the venue's own name whatever case was typed: charted, not traded from here.
-  const { data: hlNames = [], isPending: hlPending } = useHlSymbols(true);
+  const { data: hlNames = NO_NAMES, isPending: hlPending } = useHlSymbols(true);
   // "ANT", "Anthropic" or "xyz:ANT" all open xyz:ANT: a name stands for its ticker, a bare ticker finds its book.
   const hlSymbol = useMemo(() => (rule ? null : resolveHlName(symbol, hlNames)), [rule, hlNames, symbol]);
   // Neither: a market the Call Sheet reads from its delayed source, the index futures the coaches quote (ES, NQ).
@@ -748,7 +760,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account]);
 
-  const { data: trades = [] } = useTerminalTrades();
+  const { data: trades = NO_TRADES } = useTerminalTrades();
   const mine = useMemo(
     () =>
       trades
@@ -1128,6 +1140,32 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     setConfirm(true);
   };
 
+  // Hundreds of names to look up: put together when the lists change, not on every tick of the price.
+  const symbolOptions = useMemo(
+    () => (
+      <datalist id="terminal-symbols">
+        {rules.slice(0, 400).map((r) => (
+          <option key={r.symbol} value={r.symbol} />
+        ))}
+        {FUTURES.map((n) => (
+          <option key={`fut-${n}`} value={n} label="Futures, 15 min late" />
+        ))}
+        {hlNames.map((n) => (
+          <option key={`hl-${n}`} value={n.toUpperCase()} label="Hyperliquid" />
+        ))}
+        {Object.entries(SYMBOL_ALIASES).map(([name, t]) => {
+          const hl = resolveHlName(t, hlNames);
+          return hl ? <option key={`alias-${name}`} value={name} label={hl} /> : null;
+        })}
+      </datalist>
+    ),
+    [rules, hlNames],
+  );
+  // The same functions from one tick to the next, always doing what the latest drawing of the page would.
+  const listOpenRow = useSteady((m: ListMarket) => setSymbol(m.charted));
+  const listFold = useSteady(() => foldList(false));
+  const newsClose = useSteady(() => setPicked(null));
+
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
       {switching && <QuickSwitch current={charted ?? symbol} open={switchOpen} all={switchAll} onPick={switchTo} onClose={() => setSwitching(false)} />}
@@ -1206,21 +1244,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 {onList ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
               </button>
             )}
-            <datalist id="terminal-symbols">
-              {rules.slice(0, 400).map((r) => (
-                <option key={r.symbol} value={r.symbol} />
-              ))}
-              {FUTURES.map((n) => (
-                <option key={`fut-${n}`} value={n} label="Futures, 15 min late" />
-              ))}
-              {hlNames.map((n) => (
-                <option key={`hl-${n}`} value={n.toUpperCase()} label="Hyperliquid" />
-              ))}
-              {Object.entries(SYMBOL_ALIASES).map(([name, t]) => {
-                const hl = resolveHlName(t, hlNames);
-                return hl ? <option key={`alias-${name}`} value={name} label={hl} /> : null;
-              })}
-            </datalist>
+            {symbolOptions}
             {last != null && (
               <span className={`flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums ${tk?.changePct != null ? (up ? UP : DOWN) : ""}`} data-testid="text-terminal-last">
                 {num(last)}
@@ -1673,7 +1697,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             ))}
             </div>
             {listOpen && !phone && (
-              <Watchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={(m) => setSymbol(m.charted)} onFold={() => foldList(false)} />
+              <Watchlist charted={charted} resolve={listMarket} ready={!hlPending && hlNames.length > 0} onBinance={onBinance} markets={listable} onOpen={listOpenRow} onFold={listFold} />
             )}
             </div>
           </div>
@@ -1695,7 +1719,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           )}
           {coach.said.length > 0 && (
             <BottomDock id="terminal-news" label="News" icon={<Newspaper className="h-4 w-4" />} open={newsOpen} onOpen={setNewsOpen} at={!hlSymbol ? "left-3" : tradesOpen ? "left-[464px]" : "left-[132px]"} atPhone={hlSymbol ? "max-sm:left-[132px]" : ""}>
-              <CoachPanel coach={coach} picked={picked} onClose={() => setPicked(null)} solo={solo} onSolo={setSolo} floating onHoverText={setSaidText} />
+              <CoachPanel coach={coach} picked={picked} onClose={newsClose} solo={solo} onSolo={setSolo} floating onHoverText={setSaidText} />
             </BottomDock>
           )}
           {/* In full screen too: the chart fills the screen, the positions and orders are a scroll below it. */}
