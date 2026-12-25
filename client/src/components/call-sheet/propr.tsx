@@ -163,6 +163,9 @@ function TradeRow({ t, pos, sheet, go }: { t: LiveTrade; pos?: LivePosition; she
         <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
         <ConfMark c={conf} className="w-14 max-sm:hidden" />
+        <span className="w-16 text-right text-muted-foreground" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
+          {fmtFees(t.state === "open" ? stopRisk(t) : t.ticket.risk)}
+        </span>
         <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
         <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>

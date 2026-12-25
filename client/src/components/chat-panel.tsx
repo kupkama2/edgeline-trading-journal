@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CHAT_ASK, takeChatAsk } from "@/lib/chat-ask";
 import { readChartScreen, useHasChartScreen } from "@/lib/chart-screen";
 import { ArrowUp, Check, ChevronDown, DollarSign, ImagePlus, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -260,6 +261,18 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
   const [withChart, setWithChart] = useState(() => read(CHART_KEY) !== "0");
   const [effort, setEffort] = useState<ChatEffort>(() => (["low", "medium", "high"].includes(read(EFFORT_KEY) ?? "") ? (read(EFFORT_KEY) as ChatEffort) : "medium"));
   const [draft, setDraft] = useState("");
+  // A question from the page (a trade's "Ask"): written here, in a new conversation, for him to send or change.
+  useEffect(() => {
+    const take = () => {
+      const text = takeChatAsk();
+      if (text == null) return;
+      setThreadId(null);
+      setDraft(text);
+    };
+    take();
+    window.addEventListener(CHAT_ASK, take);
+    return () => window.removeEventListener(CHAT_ASK, take);
+  }, []);
   // Pictures to send with the next message: pasted, dropped or picked.
   const [pics, setPics] = useState<Pic[]>([]);
   const picker = useRef<HTMLInputElement>(null);
@@ -341,6 +354,8 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
           setLive((l) => (l ? { ...l, tools: [...l.tools, { name: e.name, done: false, ok: true }], charts: chart ? [...l.charts, chart] : l.charts } : l));
         } else if (e.t === "tool_done") {
           // Alerts the chat set or removed: their dotted lines on the chart follow at once.
+          // A call the chat corrected: the Call Sheet reads it again.
+          if (e.name === "edit_coach_trade") void queryClient.invalidateQueries({ queryKey: ["/api/call-sheet"] });
           if (e.name === "set_alerts" || e.name === "remove_alerts") void queryClient.invalidateQueries({ queryKey: ["/api/terminal/alerts"] });
           if (e.name === "draw_on_chart") {
             const input = toDraw.shift();

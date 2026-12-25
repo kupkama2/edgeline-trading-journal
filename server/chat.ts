@@ -826,6 +826,54 @@ export const CHAT_TOOLS = [
     },
   }),
   tool({
+    name: "coach_trade",
+    description:
+      "One of the coaches' calls on the Call Sheet as Edgeline read it, by its id, or the latest ones on a market to find the id. " +
+      "It gives every field of the call (side, entry, stop, targets, the condition it waits for, the coach's words in note and headline, the link to his message), " +
+      "which parts the coach gave and which were worked out when it was read (inferred), the confidence rating, how its condition is checked, what the coach did since (events), " +
+      "the owner's own review of it (his comment, corrected prices, checked mark) and where it stands on the Propr account (order, position, waiting or why it was left out). " +
+      "Call it first whenever a message names a coach's call or its id, or asks why a call was read, sized, skipped or is waiting the way it is.",
+    schema: z.object({ id: z.string().max(200).optional(), market: z.string().max(24).optional() }),
+    input_schema: obj({ id: { type: "string", description: "The call's id, e.g. 2026-12-22-coach-btc-p1." }, market: { type: "string", description: "Without an id: the market, to list its latest calls." } }, []),
+    run: async (userId, input) => {
+      if (!(await isOwnerUser(userId))) return { error: "The coaches' calls are the owner's." };
+      const { callOf, callsOn } = await import("./coach-trade-chat");
+      if (!input.id) return input.market ? { calls: await callsOn(input.market) } : { error: "Give the call's id, or a market to list its calls." };
+      return (await callOf(input.id)) ?? { error: `No call with id ${input.id}.` };
+    },
+  }),
+  tool({
+    name: "edit_coach_trade",
+    description:
+      "Save the owner's correction of how a coach's call was read: his own entry, stop or target over the worked-out one, his comment on it, and the mark that he has checked the reading. " +
+      "Only what is given changes; null takes his own value away, back to the coach's. It changes the call's record and its confidence on the Call Sheet, not an order already on Propr " +
+      "(those he moves in the trade on the Propr page). Use it only when he says what to change; read the call with coach_trade first, and say in one line what you saved.",
+    schema: z.object({
+      id: z.string().min(1).max(200),
+      entry: z.number().positive().nullable().optional(),
+      stop: z.number().positive().nullable().optional(),
+      target: z.number().positive().nullable().optional(),
+      comment: z.string().max(2000).nullable().optional(),
+      checked: z.boolean().optional(),
+    }),
+    input_schema: obj(
+      {
+        id: { type: "string", description: "The call's id." },
+        entry: { type: ["number", "null"], description: "His entry price; null for the coach's." },
+        stop: { type: ["number", "null"], description: "His stop; null for the coach's." },
+        target: { type: ["number", "null"], description: "His target; null for the coach's." },
+        comment: { type: ["string", "null"], description: "His word on the trade; null removes it." },
+        checked: { type: "boolean", description: "True when he says the reading is right as it stands." },
+      },
+      ["id"],
+    ),
+    run: async (userId, input) => {
+      if (!(await isOwnerUser(userId))) return { error: "The coaches' calls are the owner's." };
+      const { editCall } = await import("./coach-trade-chat");
+      return editCall(input);
+    },
+  }),
+  tool({
     name: "trading_brain_search",
     description:
       "The trader's own trading brain: what his coaches teach, from their lessons, playbooks and topic pages. Search it before judging a setup, to hold it to his coaches' rules (entries, stops, which levels they trade, what they avoid), and for any question on how a coach trades. Answers with the brain's rules on which source to trust and the files that match, each with its summary; read the ones you need with trading_brain_read. Name which coach says what, and where they disagree.",
@@ -991,6 +1039,10 @@ Suggesting a setup:
 - Give it as: the coin and direction, why now (the readings), the trigger that would get you in, the invalidation (the structure stop on the timeframe, or the level that breaks the idea) with its distance in percent, and what would make you stand aside. Check upcoming_events for a release inside the trade's horizon.
 - Look at the trader's open positions first: do not propose doubling an exposure they already carry without saying so.
 - If nothing lines up, say so. No setup is a valid answer.
+
+A coach's call:
+- When a message names a call from the Call Sheet (its id, or "this trade" with an id in the message), read it with coach_trade before answering. Say plainly which parts the coach gave and which were worked out, and from what (his words in the note, his chart, a rule). Where a part was worked out, hold it to the coach's rule card (coach_rules) and his playbook (trading_brain_search) and say whether it fits how he trades.
+- When he corrects the reading (a price, the condition, a comment) or says it is right, save it with edit_coach_trade and say in one line what changed. Do not change a call he did not ask to change.
 
 The chart in front of them:
 - A message may come with what the trader is looking at on the Terminal: the market, the timeframe, the price, the Market Read, the coaches' levels and running trades on it, what the trader drew and the order ticket (entry, stop, target), and a picture of the chart. Treat it as what they mean by "this", "here" or "my setup".
