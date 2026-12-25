@@ -7,6 +7,7 @@ import { IfThenShade, type IfThen, type IfThenMark } from "@/components/chart/if
 import type { AiSetup } from "@/lib/ai-setup";
 import { positionOf } from "@shared/setup-facts";
 import { attachGlide, GLIDE_SCALE } from "@/lib/chart-glide";
+import { insidePane, priceLetGo, stillWhileHeld } from "@/lib/chart-hold";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CANDLE_DOWN, CANDLE_UP, downColor, upColor } from "@/lib/chart-theme";
 import { useToast } from "@/hooks/use-toast";
@@ -1153,7 +1154,7 @@ export function Candles({
        * quietly answers "how far away was it" with "off the top" — which is
        * the version of the trade where you left nothing on the table.
        */
-      autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
+      autoscaleInfoProvider: stillWhileHeld<AutoscaleInfo>((base) => {
         const info = base();
         const prices = levelsRef.current.map((l) => l.price);
         const box = positionRef.current;
@@ -1172,7 +1173,7 @@ export function Candles({
             maxValue: Math.max(hi, ...near),
           },
         };
-      },
+      }, () => dragRef.current != null),
     });
     const offGlide = attachGlide(chart, host, series);
 
@@ -3013,7 +3014,8 @@ export function Candles({
              pointermove used to count, so a click could still save a stop
              snapped to wherever the pointer twitched. */
           if (!drag.moved && Math.abs(y - drag.startY) < DRAG_SLOP) return;
-          const price = priceAt(y);
+          // At the chart's edge the line stops, in sight: let go there, the scale takes it in and it can be picked up again.
+          const price = priceAt(insidePane(y, api.current?.chart.panes()[0]?.getHeight() ?? 0));
           if (price == null) return;
           /* Moved here as well as through the caller: a parent that only
              writes on release would otherwise leave the line pinned where it
@@ -3030,13 +3032,12 @@ export function Candles({
           dragRef.current = null;
           if (e.currentTarget.hasPointerCapture(e.pointerId))
             e.currentTarget.releasePointerCapture(e.pointerId);
-          const y = yOf(e);
-          const price = y == null ? null : priceAt(y);
           // Only where the pointer actually went somewhere. A press and a
           // release on the same pixel is a click, and a click is not an edit.
-          if (price != null && drag.moved) onLevelRef.current?.(drag.field, price, true, drag.tradeId);
+          const price = priceLetGo(drag);
+          if (price != null) onLevelRef.current?.(drag.field, price, true, drag.tradeId);
           e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
-          armFor(y);
+          armFor(yOf(e));
         }}
         /* A cancelled gesture — the browser took the pointer, or the window
            lost focus mid-drag. Whatever the last preview said stands; there is
