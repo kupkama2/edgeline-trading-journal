@@ -145,10 +145,57 @@ const touched = (t0: CoachTrade, nowMs: number): boolean => {
   return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
 };
 
-/** The price a waiting call's own condition names ("above 92"), where it points the trade's way. */
-export function triggerOf(t: CoachTrade): { price: number; dir: "above" | "below" } | null {
+export type CloseTf = "15m" | "1h" | "4h" | "1d";
+export const CLOSE_MS: Record<CloseTf, number> = { "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
+const LOWER: Record<CloseTf, CloseTf> = { "1d": "4h", "4h": "1h", "1h": "15m", "15m": "15m" };
+/** What counts as a reclaim: so many finished candles of `tf` beyond the price, and for some the lower timeframe's 200 EMA flipped too. */
+export interface Reclaim {
+  tf: CloseTf;
+  closes: number;
+  ema?: CloseTf;
+}
+/**
+ * How each coach defines a reclaim, from his rule card. One whose card says nothing of it: a close on the timeframe he names.
+ * - Trend flips: a close beyond the band AND the next timeframe down's 200 EMA flipped (H4 uses H1, D1 uses H4).
+ * - "A reclaim with closes": two of them.
+ * - Acceptance of 15 to 30 minutes beyond the level: two 15-minute closes when he names no timeframe.
+ */
+export function reclaimOf(t: CoachTrade): Reclaim | null {
+  const said = `${typeof t.trigger === "string" ? t.trigger : ""} ${typeof t.tf === "string" ? t.tf : ""}`;
+  if (!/reclaim|flip|clos(e|es|ing)|accept/i.test(said)) return null;
+  const named: CloseTf | null = /\b(w1|1w|weekly|d1|1d|daily)\b/i.test(said) ? "1d" : /\b(h4|4h|4[- ]hour)\b/i.test(said) ? "4h" : /\b(h1|1h|hourly)\b/i.test(said) ? "1h" : /\b(m15|15m)\b/i.test(said) ? "15m" : null;
+  const coach = String(t.source ?? "");
+  if (/pierre/.test(coach)) return { tf: named ?? "4h", closes: 1, ema: LOWER[named ?? "4h"] };
+  if (/daniel/.test(coach)) return { tf: named ?? "15m", closes: 2 };
+  if (/igor/.test(coach)) return { tf: named ?? "15m", closes: named ? 1 : 2 };
+  return { tf: named ?? "1h", closes: 1 };
+}
+/** The 200 EMA of a run of closes, oldest first; null with too few to mean anything. */
+export function ema200(closes: number[]): number | null {
+  if (closes.length < 200) return null;
+  const k = 2 / 201;
+  let e = closes.slice(0, 200).reduce((s, x) => s + x, 0) / 200;
+  for (const c of closes.slice(200)) e = c * k + e * (1 - k);
+  return e;
+}
+/** Whether the reclaim has printed. `bars` and `lower` are finished candles' closes, oldest first. */
+export function reclaimMet(r: Reclaim, price: number, dir: "above" | "below", bars: number[], lower: number[]): boolean {
+  const past = (c: number, level: number) => (dir === "above" ? c > level : c < level);
+  const last = bars.slice(-r.closes);
+  if (last.length < r.closes || !last.every((c) => past(c, price))) return false;
+  if (!r.ema) return true;
+  const e = ema200(lower);
+  return e != null && past(lower[lower.length - 1], e);
+}
+/** In words, for the page: "4h close above 92, 1h above its 200 EMA". */
+export const reclaimSays = (r: Reclaim, price: string, dir: "above" | "below"): string => `${r.closes > 1 ? `${r.closes} ${r.tf} closes` : `${r.tf} close`} ${dir} ${price}${r.ema ? `, ${r.ema} ${dir} its 200 EMA` : ""}`;
+
+/** The price a waiting call's own condition names ("above 92"), where it points the trade's way, and what a reclaim of it takes. */
+export function triggerOf(t: CoachTrade): { price: number; dir: "above" | "below"; close?: Reclaim } | null {
   const dir = t.side === "long" ? "above" : t.side === "short" ? "below" : null;
-  return dir && typeof t.triggerPrice === "number" && t.triggerPrice > 0 && t.triggerDir === dir ? { price: t.triggerPrice, dir } : null;
+  if (!dir || typeof t.triggerPrice !== "number" || !(t.triggerPrice > 0) || t.triggerDir !== dir) return null;
+  const close = reclaimOf(t);
+  return { price: t.triggerPrice, dir, ...(close ? { close } : {}) };
 }
 export const triggerHit = (t: CoachTrade, mid: number): boolean => {
   const g = triggerOf(t);

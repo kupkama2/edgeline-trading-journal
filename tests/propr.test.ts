@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { PROPR_LIMITS, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -188,5 +188,32 @@ describe.skipIf(!process.env.DATABASE_URL)("propr: the clock", () => {
     expect(sent.decisions).toHaveLength(3);
     // Propr was only ever read from.
     expect(asked.filter((a) => a.url.includes("propr.xyz")).map((a) => a.method)).toEqual(["GET"]);
+  });
+});
+
+describe("propr: what a reclaim takes, by the coach's own rule", () => {
+  const c = (x: object) => ({ id: "t", source: "coach-a", instrument: "ABC", status: "planned", side: "long", entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above", ...x }) as never;
+  it("is a touch unless he says reclaim, flip or close", () => {
+    expect(triggerOf(c({ trigger: "break of 104" }))).toEqual({ price: 104, dir: "above" });
+    expect(triggerOf(c({ trigger: "H4 close above 104" }))?.close).toEqual({ tf: "4h", closes: 1 });
+    expect(triggerOf(c({ trigger: "reclaim of the level" }))?.close).toEqual({ tf: "1h", closes: 1 });
+  });
+  it("reads each coach's own definition", () => {
+    expect(reclaimOf(c({ source: "haven-pierre", trigger: "must reclaim/flip H4 trend support", tf: "H4" }))).toEqual({ tf: "4h", closes: 1, ema: "1h" });
+    expect(reclaimOf(c({ source: "haven-pierre", trigger: "D1 trend reclaim" }))).toEqual({ tf: "1d", closes: 1, ema: "4h" });
+    expect(reclaimOf(c({ source: "x-daniel", trigger: "reclaim of the POC" }))).toEqual({ tf: "15m", closes: 2 });
+    expect(reclaimOf(c({ source: "tz-igor", trigger: "look below and fail, reclaim 104" }))).toEqual({ tf: "15m", closes: 2 });
+  });
+  it("needs the closes, and the lower timeframe's 200 EMA where his rule asks for it", () => {
+    const flat = (n: number, v: number) => Array.from({ length: n }, () => v);
+    expect(reclaimMet({ tf: "4h", closes: 1 }, 104, "above", [103, 104.5], [])).toBe(true);
+    expect(reclaimMet({ tf: "4h", closes: 1 }, 104, "above", [105, 103.9], [])).toBe(false);
+    expect(reclaimMet({ tf: "15m", closes: 2 }, 104, "above", [103, 105], [])).toBe(false);
+    expect(reclaimMet({ tf: "15m", closes: 2 }, 104, "above", [104.2, 105], [])).toBe(true);
+    expect(reclaimMet({ tf: "4h", closes: 1, ema: "1h" }, 104, "above", [105], [...flat(250, 110), 105])).toBe(false);
+    expect(reclaimMet({ tf: "4h", closes: 1, ema: "1h" }, 104, "above", [105], [...flat(250, 100), 105])).toBe(true);
+    expect(reclaimMet({ tf: "4h", closes: 1, ema: "1h" }, 104, "above", [105], flat(50, 100))).toBe(false);
+    expect(reclaimMet({ tf: "4h", closes: 1 }, 104, "below", [103], [])).toBe(true);
+    expect(reclaimSays({ tf: "4h", closes: 1, ema: "1h" }, "92", "above")).toBe("4h close above 92, 1h above its 200 EMA");
   });
 });

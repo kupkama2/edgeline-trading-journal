@@ -21,12 +21,12 @@ import { postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { CLOSE_MS, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
-import { fetchAllMidsNow } from "./hyperliquid";
+import { fetchAllMidsNow, readHlCandles } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, saveProprKey } from "./propr-api";
@@ -192,10 +192,13 @@ async function marketOf(account: string, coin: string, mid: (coin: string) => Pr
 async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Promise<number>, read: OtherReader, now: number): Promise<{ c: CoachTrade; market: ProprMarket | null; gap?: number } | Waits> {
   const account = doc.account!;
   /** Not yet: its own condition is unmet (and remembered once met), or price is far from the entry. `x` is the call in this market's prices. */
-  const waits = (x: CoachTrade, px: number): Waits | null => {
+  const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
     const g = x.status === "planned" ? triggerOf(x) : null;
     if (g && !doc.triggered?.[c.id]) {
-      if (!(px > 0) || !triggerHit(x, px)) return { waits: true, cond: `${g.dir} ${hlWire(Number(g.price.toPrecision(6)))}` };
+      const at = hlWire(Number(g.price.toPrecision(6)));
+      // A reclaim is a finished candle beyond the price; anything else, the price getting there.
+      const met = g.close ? reclaimMet(g.close, g.price, g.dir, await closesOf(coin, g.close.tf, g.close.closes, now), g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
+      if (!met) return { waits: true, cond: g.close ? reclaimSays(g.close, at, g.dir) : `${g.dir} ${at}` };
       (doc.triggered ??= {})[c.id] = now;
     }
     return waitsFar(x, px) ? { waits: true, off: typeof x.entry === "number" && px > 0 ? Math.abs(x.entry - px) / px : undefined } : null;
@@ -203,7 +206,7 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   let other = otherMarket(c.instrument);
   if (!other) {
     // The price first: most calls wait, and asking Propr about each on every pass would be a hundred requests a minute.
-    const far = waits(c, await mid(c.instrument));
+    const far = await waits(c, await mid(c.instrument), c.instrument);
     if (far) return far;
     const market = HL_TRADFI[c.instrument] ? null : await marketOf(account, c.instrument, mid);
     // Not a coin: a stock no list here names. Its price says whether it is the same one.
@@ -216,9 +219,26 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   if (c.id.startsWith("lv:")) return { c, market: await marketOf(account, other.coin, read.mid, fee) };
   const gap = await read.gap(other);
   if (gap == null) return { waits: true };
-  const far = waits(shiftCall(c, gap), await read.mid(other.coin));
+  const far = await waits(shiftCall(c, gap), await read.mid(other.coin), other.coin);
   if (far) return far;
   return { c: shiftCall(c, gap), market: await marketOf(account, other.coin, read.mid, fee), ...(gap ? { gap } : {}) };
+}
+
+const closes = new Map<string, { at: number; bars: number[] }>();
+/** The closes of a market's finished candles, oldest first, read at most once a minute. Empty when they cannot be read: nothing is met by them. */
+async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
+  const key = `${coin} ${tf} ${n}`;
+  const had = closes.get(key);
+  if (had && now >= had.at && now - had.at < 60_000) return had.bars;
+  let bars: number[] = [];
+  try {
+    const { coin: name } = await hlMarket(coin);
+    bars = (await readHlCandles(name, tf, now - (n + 2) * CLOSE_MS[tf], now)).candles.filter((b) => b.t + CLOSE_MS[tf] <= now).map((b) => b.c);
+  } catch (err) {
+    console.error(`[propr-live] ${coin} ${tf} candles: ${said(err)}`);
+  }
+  closes.set(key, { at: now, bars });
+  return bars;
 }
 
 interface Waits {
@@ -297,7 +317,8 @@ async function pass(now: number): Promise<void> {
   if (Array.from(calls.values()).some((c) => unsure(c) && now - (saidSec(c) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs)) {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
-    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
+    // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
+    for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
   // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
   const onNow = liveBook(doc, positions, [], day).filled ?? 0;
