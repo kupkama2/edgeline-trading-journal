@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { PROPR_FEE, PROPR_LIMITS, proprJudge, proprLeverage, proprOrders, saidSec, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, liveSteps, num, outOrder, results, stopOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
+import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, num, outOrder, results, stopOrder, type LiveSend, type LiveTest, type LiveTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { pilotPlan } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
@@ -194,6 +194,8 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
 }
 
 const AWAY = "price went away";
+/** When the account was last read (ms). */
+let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
 async function pass(now: number): Promise<void> {
   const kept = await readLive();
@@ -211,10 +213,13 @@ async function pass(now: number): Promise<void> {
     await save(doc);
   }
   const running = () => doc.trades.filter((t) => t.state !== "done");
-  if (!doc.account || (!doc.on && !running().length)) return;
+  if (!doc.account) return;
+  // Off with nothing of its own on, the account is only looked at, once a minute, for the page.
+  const idle = !doc.on && !running().length;
+  if (idle && now - readAt < 60_000) return;
   const before = JSON.stringify(doc);
   const account = doc.account;
-  if (!(await propr.accounts()).some((a) => a.id === account)) {
+  if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
     if (doc.on) tell("the challenge is no longer active. Switched off.");
     doc.on = false;
     doc.halted = "the challenge is no longer active";
@@ -222,16 +227,21 @@ async function pass(now: number): Promise<void> {
     await save(doc);
     return;
   }
-  const rows = await callSheetStore.list("trades");
-  const calls = new Map<string, CoachTrade>();
-  for (const r of rows) {
-    const c = coachTrade(r.body, r.id);
-    if (c) calls.set(r.id, c);
-  }
   const [fills, positions] = await Promise.all([propr.fills(account), propr.positions(account)]);
   const { day, total } = results(fills, positions, now);
   doc.day = Math.round(day * 100) / 100;
   doc.total = Math.round(total * 100) / 100;
+  doc.positions = livePositions(positions);
+  readAt = now;
+  if (idle) {
+    if (JSON.stringify(doc) !== before) await save(doc);
+    return;
+  }
+  const calls = new Map<string, CoachTrade>();
+  for (const r of await callSheetStore.list("trades")) {
+    const c = coachTrade(r.body, r.id);
+    if (c) calls.set(r.id, c);
+  }
   const out = day <= -LIVE_LIMITS.dayOut * doc.size || total <= -LIVE_LIMITS.totalOut * doc.size;
   if (out && doc.on) {
     doc.on = false;
@@ -462,7 +472,7 @@ export function registerProprLiveRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     if (!(await enabled())) return res.json({ enabled: false, key: !!(await proprKey()) });
     const d = (await readLive()) ?? emptyLive(SIZE());
-    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
+    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, at: readAt || null, positions: d.positions ?? [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [] });
   });
   // The key goes in and never comes out. Propr has to know it, and it has to reach the account that has trades on.
   app.post("/api/call-sheet/propr/key", async (req: Request, res: Response) => {
