@@ -207,7 +207,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld"];
 let sheetBuilt: { gen: number; json: string; copy: Record<string, unknown> } | null = null;
 let sheetBuilding: Promise<{ gen: number; json: string; copy: Record<string, unknown> }> | null = null;
 let sheetBuildingGen = 0;
