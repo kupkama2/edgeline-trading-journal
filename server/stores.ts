@@ -412,7 +412,7 @@ export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date
 const OFF_SHEET = new Set(["meta/proprLive"]);
 const bumpGen = (collection: string, id?: string) => {
   // The server's own saved bars are not the Call Sheet's: no page holds them.
-  if (collection === "bars" || OFF_SHEET.has(`${collection}/${id}`)) return;
+  if (collection.startsWith("playbook") || collection === "bars" || OFF_SHEET.has(`${collection}/${id}`)) return;
   if (collection === "candles") callSheetGen.candles++;
   // The posts waiting to be read are not on the page: storing one leaves what the page holds current.
   else if (collection === "posts") callSheetGen.posts++;
@@ -476,6 +476,19 @@ export const candlesChangedAfter = (since: number): string[] | null =>
 export const candleFrom = (id: string, since: number): number | null => changedSince(candleChanges.get(id) ?? [], since);
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
+  // Advisory data stays outside the page generation and all trading collections.
+  async saveReviewOnce(key: string, body: string) {
+    await sql`INSERT INTO call_sheet_docs (collection,id,body,updated_at)
+      VALUES ('playbookReviews',${key},${body},${new Date().toISOString()})
+      ON CONFLICT (collection,id) DO NOTHING`;
+  },
+  async reserveReview(day: string, limit: number) {
+    const rows = await sql`INSERT INTO call_sheet_docs (collection,id,body,updated_at)
+      VALUES ('playbookUsage',${day},'{}',${new Date().toISOString()})
+      ON CONFLICT (collection,id) DO UPDATE SET version = call_sheet_docs.version + 1
+      WHERE call_sheet_docs.version < ${limit} RETURNING version`;
+    return rows.length > 0;
+  },
   /** `fresh` asks the database itself, not what this server kept: for a document another server may have written since. */
   async get(collection: string, id: string, fresh = false): Promise<{ body: string; version: number; updatedAt: string } | null> {
     const kept = !fresh && KEPT(collection) ? keptDocs.get(`${collection}/${id}`) : undefined;

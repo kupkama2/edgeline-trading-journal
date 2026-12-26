@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { useEffect, useRef, useState } from "react";
 import { ColorType, createChart, CrosshairMode, LineSeries, LineStyle, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { fmtPct } from "@/lib/screener";
@@ -91,6 +92,8 @@ export function SpaghettiChart({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<Map<string, ISeriesApi<"Line">>>(new Map());
   const baseRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const focus = useLayout().version === "v5";
+  const [labelsVisible, setLabelsVisible] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const palette_ = colors ?? order;
   const colorOf = (coin: string) => HUES[Math.max(0, palette_.indexOf(coin)) % HUES.length];
@@ -168,10 +171,12 @@ export function SpaghettiChart({
     const host = hostRef.current;
     if (!host || typeof ResizeObserver === "undefined") return;
     let was = host.clientWidth >= NAME_TAGS_FROM;
+    setLabelsVisible(was);
     const ro = new ResizeObserver(() => {
       const roomy = host.clientWidth >= NAME_TAGS_FROM;
       if (roomy === was) return;
       was = roomy;
+      setLabelsVisible(roomy);
       for (const [coin, s] of Array.from(seriesRef.current)) s.applyOptions({ lastValueVisible: roomy, title: roomy ? coin : "" });
     });
     ro.observe(host);
@@ -230,7 +235,7 @@ export function SpaghettiChart({
           >
             <span className="inline-block h-0.5 w-3" style={{ background: colorOf(coin) }} />
             <span className="font-semibold">{coin}</span>
-            <span className="font-mono text-muted-foreground">{fmtPct(last(coin))}</span>
+            {(!focus || !labelsVisible) && <span className="font-mono text-muted-foreground">{fmtPct(last(coin))}</span>}
           </button>
         ))}
         {loading && <span className="text-muted-foreground">loading…</span>}

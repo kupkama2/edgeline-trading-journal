@@ -1,3 +1,5 @@
+import { useLayout } from "@/lib/layout";
+import { TradeRange } from "@/components/trade-range";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -87,6 +89,7 @@ export default function PilotSection({ sheet, go }: SectionProps) {
   const q = useQuery<PilotData>({ queryKey: ["/api/call-sheet/pilot"], refetchInterval: 60_000 });
   const d = q.data;
   // The row opened: its trade on the chart, as the Terminal draws one.
+  const focus = useLayout().version === "v5";
   const [shown, setShown] = useState<string | null>(null);
   const [saveErr, setSaveErr] = useState(false);
   const view = ((sheet.data?.meta as { pilotView?: PilotView } | undefined)?.pilotView ?? {}) as PilotView;
@@ -122,13 +125,16 @@ export default function PilotSection({ sheet, go }: SectionProps) {
     const call = ctx.trades.find((x) => x.id === p.id);
     return (
       <div key={p.id} className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
+      <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className={`flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50 ${focus && p.state !== "done" ? "max-sm:flex-wrap" : ""}`} data-testid={`pilot-row-${p.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(ctx, p.source) }} />
         <span className="w-28 truncate text-muted-foreground">{coachName(ctx, p.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={p.instrument} size={14} />{p.instrument}</b>
         <span className="w-12"><SideWord side={p.side} /></span>
         <span className="w-16 text-[11px] text-muted-foreground max-sm:hidden" title={way[2]}>{way[1]}</span>
         <ConfMark c={p.strategy ? LEVEL_CONFIDENCE : (call && callConfidence(call))} className="w-14 max-sm:hidden" />
+        {focus && p.state !== "done" && <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
+          <TradeRange entry={p.state === "open" ? p.entry : null} order={p.state === "open" ? null : p.entry} stop={p.stop} target={p.target} mark={d.marks[p.instrument]} short={p.side === "short"} />
+        </span>}
         <b className={`w-16 text-right ${tone(r)}`}>{r != null ? rText(r) : "–"}</b>
         <span className="w-20 text-right text-[11px] text-muted-foreground max-sm:hidden">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
@@ -176,17 +182,21 @@ export default function PilotSection({ sheet, go }: SectionProps) {
     );
   return (
     <div className="space-y-5" data-testid="pilot">
-      <div className="space-y-3">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Market">
+      <div className="space-y-4 rounded-xl border border-card-border bg-card p-3 sm:p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-semibold">Paper performance</h3>
+          <p className="text-xs text-muted-foreground">Since {fmtCallTime(doc.from)}{d.run?.failed.length ? ` · no prices: ${d.run.failed.join(", ")}` : ""}</p>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2" role="group" aria-label="Market">
           {figures.books.map(({ id, name, s }) => (
-            <button key={name} type="button" aria-pressed={(view.book ?? null) === id} onClick={() => look({ ...view, book: id })} className={`flex min-w-[8.5rem] flex-col rounded-md border px-3 py-2 text-left tabular-nums ${(view.book ?? null) === id ? "border-primary bg-secondary/60" : "border-border hover:bg-secondary/40"}`} data-testid={`pilot-book-${id ?? "all"}`}>
+            <button key={name} type="button" aria-pressed={(view.book ?? null) === id} onClick={() => look({ ...view, book: id })} className={`flex min-w-0 flex-col rounded-lg border px-2 py-2 sm:px-3 text-left tabular-nums ${(view.book ?? null) === id ? "border-primary bg-secondary/60" : "border-border hover:bg-secondary/40"}`} data-testid={`pilot-book-${id ?? "all"}`}>
               <span className={label}>{name}</span>
-              <b className={`text-xl ${tone(s.pnl)}`}>{fmtMoney(s.pnl)}</b>
+              <b className={`break-words text-sm sm:text-xl ${tone(s.pnl)}`}>{fmtMoney(s.pnl)}</b>
               <span className="text-[11px] text-muted-foreground"><span className={tone(s.r)}>{rText(s.r)}</span> · {s.wins}/{s.n}</span>
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Coaches counted">
+        <div className="flex flex-wrap gap-1.5 empty:hidden" role="group" aria-label="Coaches counted">
           {figures.coaches.map(({ id, s }) => {
             const on = !off.includes(id);
             return (
@@ -199,7 +209,7 @@ export default function PilotSection({ sheet, go }: SectionProps) {
           })}
         </div>
         {saveErr && <p className="text-xs text-loss">Couldn't save that. Try again.</p>}
-        <div className="flex flex-wrap gap-x-6 gap-y-2">
+        <div className="flex flex-wrap justify-between gap-x-6 gap-y-3 border-t border-border pt-3">
           <Figure what="Open" title={`${total.open} open trades at the latest price, after costs`} cls={tone(total.openPnl)}>{fmtMoney(total.openPnl)}</Figure>
           <Figure what="At risk" title="Lost if every open stop is hit">{fmtFees(total.atRisk)}</Figure>
           <Figure what="Per trade" title="Average result of a finished trade" cls={tone(total.n ? total.r / total.n : 0)}>{total.n ? rText(total.r / total.n) : "–"}</Figure>
@@ -207,8 +217,10 @@ export default function PilotSection({ sheet, go }: SectionProps) {
           <Figure what="Costs" title="Venue fees, estimated slippage and funding: already taken off every figure here">{fmtFees(total.costs)}</Figure>
         </div>
         {total.curve.length > 1 && <EquityCurve points={total.curve} />}
-        <div className="space-y-1">{figures.ways.map((w) => <Way key={w.name} {...w} />)}</div>
-        <p className="text-[11px] text-muted-foreground">Paper · since {fmtCallTime(doc.from)}{d.run?.failed.length ? ` · no prices: ${d.run.failed.join(", ")}` : ""}</p>
+        <details>
+          <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">Entry methods</summary>
+          <div className="mt-2 space-y-1">{figures.ways.map((w) => <Way key={w.name} {...w} />)}</div>
+        </details>
       </div>
       {group("Open", open)}
       {group("Waiting", waiting)}

@@ -5,7 +5,7 @@
 import type { GateRecord } from "@shared/gate";
 import { aliasOf, resolveHlName } from "@shared/symbol-aliases";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { replaceEqualDeep, useMutation, useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useMutation, useMutationState, useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { foldBars, foldWithLive, withLiveBars } from "./timeframes";
@@ -255,8 +255,20 @@ export function useSendPlan() {
   });
 }
 
+const MANAGE = ["terminal-manage"];
+/** The trades something is still being sent for, from whichever panel: it outlives the panel, so a market switched and back cannot send it twice. */
+export const useTradesSending = (): Set<number> =>
+  new Set(useMutationState({
+    filters: { mutationKey: MANAGE, status: "pending" },
+    select: (m) => {
+      const v = m.state.variables as number | { tradeId: number };
+      return typeof v === "object" ? v.tradeId : v;
+    },
+  }));
+
 export function useMoveBracket() {
   return useMutation({
+    mutationKey: MANAGE,
     mutationFn: async (v: { tradeId: number; kind: "stop" | "target"; price: number }) =>
       (await apiRequest("POST", `/api/terminal/trades/${v.tradeId}/${v.kind}`, { price: v.price })).json() as Promise<{
         trade: TradeWithTags;
@@ -268,6 +280,7 @@ export function useMoveBracket() {
 
 export function useCancelTerminalTrade() {
   return useMutation({
+    mutationKey: MANAGE,
     mutationFn: async (tradeId: number) =>
       (await apiRequest("POST", `/api/terminal/trades/${tradeId}/cancel`, {})).json() as Promise<{ trade: TradeWithTags }>,
     onSuccess: afterWrite,
@@ -276,6 +289,7 @@ export function useCancelTerminalTrade() {
 
 export function useCloseTerminalTrade() {
   return useMutation({
+    mutationKey: MANAGE,
     mutationFn: async (tradeId: number) =>
       (await apiRequest("POST", `/api/terminal/trades/${tradeId}/close`, {})).json() as Promise<{ trade: TradeWithTags }>,
     onSuccess: afterWrite,
@@ -305,6 +319,7 @@ export function useEnableHedgeMode() {
 
 export function useReduce() {
   return useMutation({
+    mutationKey: MANAGE,
     mutationFn: async (v: { tradeId: number; qty?: number; fraction?: number }) =>
       (await apiRequest("POST", `/api/terminal/trades/${v.tradeId}/reduce`, { qty: v.qty, fraction: v.fraction })).json() as Promise<{
         trade: TradeWithTags;
@@ -316,6 +331,7 @@ export function useReduce() {
 
 export function useAddSize() {
   return useMutation({
+    mutationKey: MANAGE,
     mutationFn: async (v: { tradeId: number; qty: number; price?: number | null }) =>
       (await apiRequest("POST", `/api/terminal/trades/${v.tradeId}/add`, { qty: v.qty, price: v.price ?? null })).json() as Promise<{
         trade: TradeWithTags;
@@ -327,6 +343,7 @@ export function useAddSize() {
 
 export function useMoveEntry() {
   return useMutation({
+    mutationKey: MANAGE,
     mutationFn: async (v: { tradeId: number; price: number }) =>
       (await apiRequest("POST", `/api/terminal/trades/${v.tradeId}/entry`, { price: v.price })).json() as Promise<{
         trade: TradeWithTags;
@@ -557,6 +574,7 @@ export function usePlanAlerts(
 
 export function useTakeAt() {
   return useMutation({
+    mutationKey: MANAGE,
     mutationFn: async (v: { tradeId: number; qty: number; price: number }) =>
       (await apiRequest("POST", `/api/terminal/trades/${v.tradeId}/take`, { qty: v.qty, price: v.price })).json() as Promise<{ trade: TradeWithTags; order: VenueOrder }>,
     onSuccess: afterWrite,

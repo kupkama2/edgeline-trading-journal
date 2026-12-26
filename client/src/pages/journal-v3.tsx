@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useLayout } from "@/lib/layout";
 import { Link, useLocation } from "wouter";
 import { ClipboardPaste, EyeOff, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,18 +56,21 @@ export default function JournalV3() {
   const feeAccounts = useMemo(() => new Set(accountSettings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase())), [accountSettings]);
   const { data: marks } = useMarks((trades ?? []).some((t) => t.status === "open" && !t.contract?.trim()));
   const { data: tags = [] } = useMistakeTags();
+  const focus = useLayout().version === "v5";
   const { activeStyleId, scope } = useStyleFilter();
-  const [, navigate] = useLocation();
+  const [path, navigate] = useLocation();
+  const [logging, setLogging] = useState(path === "/journal/log");
+  const [tools, setTools] = useState(false);
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [importing, setImporting] = useState(false);
   const [loggingMissed, setLoggingMissed] = useState(false);
   const [resolving, setResolving] = useState<TradeWithTags | null>(null);
   const [filling, setFilling] = useState<{ trade: TradeWithTags; kind: "add" | "partial" } | null>(null);
-  const [show, setShow] = useState<Show>("all");
+  const [show, setShow] = useState<Show>(focus && path === "/journal/review" ? "unreviewed" : "all");
   const [allDays, setAllDays] = useState(false);
 
-  const scoped = useMemo(() => filterByScope(trades ?? [], scope), [trades, scope]);
+  const scoped = useMemo(() => filterByScope(focus ? (trades ?? []).filter((t) => !t.paper) : trades ?? [], scope), [trades, scope, focus]);
   // The guard reads the whole day, tilt included, whichever book the page is showing.
   const { data: everyTrade } = useAllTrades();
   const dayTrades = useMemo(() => filterByScope(everyTrade ?? [], { ...scope, book: "both" }), [everyTrade, scope]);
@@ -98,6 +102,25 @@ export default function JournalV3() {
   /* One row is always selected: the pane under the list is that trade. */
   const order = useMemo(() => [...openLines.map((x) => x.id), ...shownDays.flatMap((g) => (dayLines.get(g.key) ?? []).map((x) => x.id))], [openLines, shownDays, dayLines]);
   const [picked, setPicked] = useState<number | null>(null);
+  const previous = useRef(path);
+  const [entryKey, setEntryKey] = useState(0);
+  useEffect(() => {
+    const from = previous.current;
+    previous.current = path;
+    if (!focus) return;
+    if (path === "/journal/review") {
+      setLogging(false);
+      setShow("unreviewed");
+    } else if (from === "/trade/new" && /^\/trade\/\d+$/.test(path)) {
+      setLogging(false);
+      setEntryKey((n) => n + 1);
+      setShow("all");
+      setPicked(Number(path.split("/").pop()));
+    } else if (from.startsWith("/journal") && path.startsWith("/journal") && from !== path) {
+      setLogging(path === "/journal/log");
+      setShow("all");
+    }
+  }, [path, focus]);
   const selected = picked != null && order.includes(picked) ? picked : (order[0] ?? null);
   const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
   const unreviewedIds = useMemo(() => new Set(unreviewed.map((t) => t.id)), [unreviewed]);
@@ -143,49 +166,66 @@ export default function JournalV3() {
     </button>
   );
 
+  const extraTools = (
+    <>
+      <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setLoggingMissed(true)} data-testid="button-open-missed">
+        <EyeOff className="mr-1 h-3 w-3" />
+        Didn't take
+      </Button>
+      <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setImporting(true)} data-testid="button-open-import">
+        <ClipboardPaste className="mr-1 h-3 w-3" />
+        Import
+      </Button>
+    </>
+  );
   return (
     <div className="space-y-4" data-testid="page-journal-v3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-3">
           <h1 className="text-xl font-bold tracking-tight">Journal</h1>
-          <span className="hidden font-mono text-[11px] text-muted-foreground md:inline">J K move · Enter opens · ] next to review · N full form</span>
+          {!focus && <span className="hidden font-mono text-[11px] text-muted-foreground md:inline">J K move · Enter opens · ] next to review · N full form</span>}
         </div>
         <div className="flex items-center gap-1">
           <Button variant="ghost" size="sm" className={`h-8 px-2 text-xs ${filtered ? "text-primary" : "text-muted-foreground"}`} onClick={() => setFiltersOpen((x) => !x)} aria-expanded={filtersOpen} data-testid="button-toggle-filters">
             <SlidersHorizontal className="mr-1 h-3 w-3" />
             {filtered ? "Filtered" : "Filter"}
           </Button>
-          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setLoggingMissed(true)} data-testid="button-open-missed">
-            <EyeOff className="mr-1 h-3 w-3" />
-            Didn't take
-          </Button>
-          <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setImporting(true)} data-testid="button-open-import">
-            <ClipboardPaste className="mr-1 h-3 w-3" />
-            Import
-          </Button>
+          {focus ? (
+            <>
+              <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" aria-expanded={tools} onClick={() => setTools(!tools)}>More</Button>
+              <Button size="sm" className="h-8 text-xs" aria-expanded={logging} onClick={() => setLogging(!logging)}>{logging ? "Hide form" : "+ Log trade"}</Button>
+            </>
+          ) : extraTools}
         </div>
       </div>
 
+      {focus && tools && <div className="flex justify-end gap-2">{extraTools}</div>}
       {filtersOpen && <StyleSwitcher />}
       {review.shut && <ReviewGate pressure={review} what="Your record" />}
-      <ReviewDebtBanner pressure={review} />
+      {(!focus || (review.mode === "enforce" && review.debt.level === "overdue")) && <ReviewDebtBanner pressure={review} />}
       {guardLoud && <DailyGuardCard trades={dayTrades} tags={tags} styleId={activeStyleId} />}
       <TrackedGateBanner trades={scoped} />
-      <AttentionRow closed={closed} scoped={scoped} feeAccounts={feeAccounts} onOpen={editTrade} />
+      {(!focus || tools) && <AttentionRow closed={closed} scoped={scoped} feeAccounts={feeAccounts} onOpen={editTrade} />}
 
-      <QuickEntryBar onLogged={setPicked} />
+      <div hidden={focus && !logging}>
+        <QuickEntryBar key={entryKey} onLogged={(id) => {
+          if (focus) { setShow("all"); setLogging(false); }
+          setPicked(id);
+        }} />
+      </div>
 
+      <div className={focus && selectedTrade ? "journal-workspace" : "contents"}>
       {/* ------------------------------- the list ------------------------------ */}
       <div className="space-y-3" data-testid="journal-list">
         <div className="flex flex-wrap items-center gap-1.5">
-          {chip("all", "All")}
-          {chip("open", `Open ${open.length}`)}
-          {chip("unreviewed", `Not reviewed ${unreviewed.length}`)}
+          {chip("all", focus ? "All trades" : "All")}
+          {(!focus || open.length > 0 || pending.length > 0 || show === "open") && chip("open", `Open ${open.length}`)}
+          {chip("unreviewed", `${focus ? "Needs review" : "Not reviewed"} ${unreviewed.length}`)}
           <span className="ml-auto font-mono text-xs text-muted-foreground" data-testid="text-open-count">
-            {open.length} open
+            {!focus && `${open.length} open`}
             {exposure.trades > 0 && (
               <>
-                {" · "}
+                {!focus && " · "}
                 {/* Amber, not the loss colour: what the stops would cost, not money lost. */}
                 <span className="font-semibold text-amber-500">{fmtR(-exposure.r)}</span> at risk
               </>
@@ -201,7 +241,7 @@ export default function JournalV3() {
           <>
             {show !== "unreviewed" && (
               <div className="space-y-1.5">
-                {shownOpen.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>}
+                {shownOpen.length === 0 && (!focus || show === "open" || !closed.length) && <p className="px-3 py-2 text-xs text-muted-foreground">Nothing open.</p>}
                 {openLines.map((x) => {
                   if (x.kind === "pair")
                     return (
@@ -241,7 +281,7 @@ export default function JournalV3() {
               </div>
             )}
 
-            {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-gain">Every closed trade has been gone over.</p>}
+            {show === "unreviewed" && unreviewed.length === 0 && <p className="px-3 py-2 text-sm text-gain">All trades reviewed.</p>}
             {shownDays.map((g, i) => (
               <div key={g.key} data-testid={`day-${g.key}`} data-tour={i === 0 ? "journal-day" : undefined}>
                 <div className="flex items-baseline gap-2 border-b border-border/50 px-3 pb-1">
@@ -250,13 +290,13 @@ export default function JournalV3() {
                     {g.trades.length}
                     {g.tilt > 0 ? ` · ${g.tilt} tilt` : ""}
                   </span>
-                  <span className="ml-auto flex items-baseline gap-2 font-mono text-xs tabular-nums">
+                  {(!focus || g.trades.length > 1) && <span className="ml-auto flex items-baseline gap-2 font-mono text-xs tabular-nums">
                     {g.r != null && <span className={g.r >= 0 ? "text-gain/80" : "text-loss/80"}>{fmtR(g.r)}</span>}
                     <span className={`font-semibold ${g.pnl >= 0 ? "text-gain" : "text-loss"}`}>{fmtMoney(g.pnl)}</span>
                     <span className={`text-[11px] uppercase tracking-wider ${reviewedDays.has(g.key) ? "text-gain/80" : "text-amber-500"}`} data-testid={`day-state-${g.key}`}>
                       {reviewedDays.has(g.key) ? "reviewed" : "to review"}
                     </span>
-                  </span>
+                  </span>}
                 </div>
                 <div className="mt-1 space-y-0.5">
                   {(dayLines.get(g.key) ?? []).map((x) =>
@@ -289,7 +329,7 @@ export default function JournalV3() {
             <h2 className="text-base font-bold">
               {selectedTrade.symbol} <span className="font-normal text-muted-foreground">{selectedTrade.direction}</span>{" "}
               <span className="text-[11px] font-normal text-muted-foreground">
-                the selected row · {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}
+                {selectedTrade.status === "closed" ? (isReviewed(selectedTrade) ? "reviewed" : "not reviewed yet") : "open"}
               </span>
             </h2>
             <span className="flex items-center gap-3 text-xs">
@@ -308,19 +348,20 @@ export default function JournalV3() {
               </Link>
             </span>
           </div>
-          {selectedTrade.pairId && <PairSection trade={selectedTrade} />}
+          {!focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}
           {selectedTrade.status === "closed" ? (
             /* The review itself: the same row the day's review page uses, chart up, so nothing is written twice or differently. */
-            <ReviewRow key={selectedTrade.id} trade={selectedTrade} chartOpen />
+            <ReviewRow embedded={focus} key={selectedTrade.id} trade={selectedTrade} chartOpen />
           ) : (
             <Suspense fallback={<p className="py-10 text-center text-xs text-muted-foreground">Loading the chart…</p>}>
               <TradeChart key={selectedTrade.id} trade={selectedTrade} />
             </Suspense>
           )}
+          {focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}
           {closed.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
               <span className="text-xs text-muted-foreground" data-testid="pane-progress">
-                {unreviewed.length === 0 ? "Every closed trade has been gone over." : `${closed.length - unreviewed.length} of ${closed.length} closed trades gone over · ${unreviewed.length} to go`}
+                {unreviewed.length === 0 ? "All trades reviewed." : `${closed.length - unreviewed.length} of ${closed.length} reviewed`}
               </span>
               {next != null && (
                 <Button size="sm" variant="outline" className="h-8" onClick={goNext} data-testid="pane-next">
@@ -331,6 +372,8 @@ export default function JournalV3() {
           )}
         </Card>
       )}
+
+      </div>
 
       <ImportTradesDialog open={importing} seedRows={null} seedPositions={null} onClose={() => setImporting(false)} />
       <ResolveTradeDialog trade={resolving} onClose={() => setResolving(null)} />
