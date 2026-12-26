@@ -16,6 +16,8 @@ import {
   type ChannelMap,
   type IntakePost,
 } from "../shared/call-sheet-intake";
+import { entryRange } from "../shared/call-sheet-trades";
+import { closeStop, ladderZone, proprHeld } from "../shared/propr";
 
 const DB = !!process.env.DATABASE_URL;
 
@@ -146,6 +148,40 @@ describe("what a read post writes", () => {
     expect(w).toEqual([{ op: "update", collection: "trades", id: "t-open-1", data: { status: "win", r: 2, closedAt: "2026-03-10T14:00:00.000Z", note: "TP hit", lastPostId: "discord__m5" } }]);
     // No open trade on that side: a trade of its own.
     expect(writesFor(close, post({ messageId: "m5" }), "zz-alba", null, [{ id: "t-open-1", instrument: "BTC", side: "short" }])[0]).toMatchObject({ op: "set", id: "2026-03-10-zz-alba-m5-1" });
+  });
+  // Made-up prices, in the shape the posts come in.
+  const zone = (x: object = {}) => parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [{ instrument: "ZEC", side: "short", status: "planned", entry: 615, entryHigh: 630, stop: 646, target: 535, invalidation: "H4 close above 646", ...x }] });
+  const doc = (x: object = {}, open: Parameters<typeof writesFor>[4] = [], coach = "zz-alba") => writesFor(zone(x), post({ messageId: "m7", postedAt: "2026-12-27T14:00:00.000Z" }), coach, null, open)[0];
+  it("keeps the range a coach gave to enter in, with its middle as the one price", () => {
+    expect(doc().data).toMatchObject({ entry: 622.5, entryZone: [615, 630], stop: 646, target: 535, invalidation: "H4 close above 646" });
+    expect(doc({ entry: 630, entryHigh: 615 }).data).toMatchObject({ entry: 622.5, entryZone: [615, 630] });
+    expect(doc({ entry: 0.1, entryHigh: 0.2 }).data).toMatchObject({ entry: 0.15 });
+    expect(doc().data).not.toHaveProperty("entryHigh");
+    expect(entryRange(doc().data as never)).toEqual({ lo: 615, hi: 630 });
+  });
+  it("leaves one price as one price, and does not take a cut-short number for a range", () => {
+    for (const x of [{ entryHigh: undefined }, { entryHigh: 615 }, { entryHigh: 63 }, { entryHigh: 0 }]) {
+      expect(doc(x).data).toMatchObject({ entry: 615 });
+      expect(doc(x).data).not.toHaveProperty("entryZone");
+    }
+  });
+  it("does not move the entry of a trade he is in, or is out of, when the range is told again", () => {
+    const t = { id: "t-1", instrument: "ZEC", side: "short" as const };
+    for (const w of [doc({ status: "open", stop: 640 }, [{ ...t, entered: true }]), doc({ status: "win", stop: 640 }, [t])]) {
+      expect(w).toMatchObject({ op: "update", id: "t-1", data: { stop: 640 } });
+      expect(w.data).not.toHaveProperty("entry");
+      expect(w.data).not.toHaveProperty("entryZone");
+    }
+    // The waiting call he now takes gets it, and a fill he states is the entry.
+    expect(doc({ status: "open" }, [t]).data).toMatchObject({ status: "open", entry: 622.5, entryZone: [615, 630] });
+    expect(doc({ status: "open", entry: 618, entryHigh: undefined }, [{ ...t, entered: true }]).data).toMatchObject({ entry: 618 });
+  });
+  it("is what Propr works in parts, out on the candle's close, for the coach who trades so", () => {
+    const t = { ...doc({}, [], "haven-loma").data, id: "x" } as never;
+    expect(ladderZone(t)).toEqual({ near: 615, far: 630 });
+    expect(closeStop(t)).toMatchObject({ tf: "4h", price: 646, dir: "above" });
+    expect(proprHeld(t)).toBe(false);
+    expect(proprHeld({ ...doc({ entryHigh: undefined }, [], "haven-loma").data, id: "x" } as never)).toBe(true);
   });
   it("is nothing for a post with nothing in it", () => {
     expect(writesFor(parsedPostSchema.parse({ kind: "noise", confidence: 1 }), post(), "zz-alba", null)).toEqual([]);

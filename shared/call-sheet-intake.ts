@@ -246,7 +246,7 @@ export const parsedPostSchema = z.object({
     .max(12)
     .default([]),
   trades: z
-    .array(z.object({ instrument: z.string().min(1).max(16), side: z.enum(["long", "short"]), status: z.enum(["planned", "open", "win", "loss", "be", "closed"]).default("open"), entry: num.optional(), stop: num.optional(), target: num.optional(), r: num.optional(), headline: z.string().max(200).optional(), note: z.string().max(600).default("") }))
+    .array(z.object({ instrument: z.string().min(1).max(16), side: z.enum(["long", "short"]), status: z.enum(["planned", "open", "win", "loss", "be", "closed"]).default("open"), entry: num.optional(), entryHigh: num.optional(), stop: num.optional(), invalidation: z.string().max(600).optional(), target: num.optional(), r: num.optional(), headline: z.string().max(200).optional(), note: z.string().max(600).default("") }))
     .max(8)
     .default([]),
   video: z.object({ title: z.string().max(300), url: z.string().max(2_000).optional() }).optional(),
@@ -268,9 +268,20 @@ export interface OpenTrade {
   id: string;
   instrument: string;
   side: "long" | "short";
+  /** He is in it and its entry is known. */
+  entered?: boolean;
 }
 const CLOSED = new Set(["win", "loss", "be", "closed"]);
 const levelKey = (l: { kind?: string; price?: unknown; priceHigh?: unknown }) => `${l.kind ?? "pivot"}|${Number(l.price)}|${l.priceHigh == null ? "" : Number(l.priceHigh)}`;
+
+/** The two prices of an entry range, low first; null for one price, or two that cannot be a range (one of them cut short or misread). */
+function entryZoneOf(a?: number, b?: number): [number, number] | null {
+  if (a == null || b == null || !(a > 0) || !(b > 0) || a === b) return null;
+  const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
+  return hi <= lo * 2 ? [lo, hi] : null;
+}
+/** The one price such a call is measured from. */
+const middleOf = ([lo, hi]: [number, number]): number => Number(((lo + hi) / 2).toPrecision(10));
 
 /**
  * The writes a parsed post becomes. A call merges into the coach's call for
@@ -310,11 +321,15 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
   const used = new Set<string>();
   parsed.trades.forEach((t, i) => {
     const instrument = t.instrument.toUpperCase();
-    const nums = { ...(t.entry != null ? { entry: t.entry } : {}), ...(t.stop != null ? { stop: t.stop } : {}), ...(t.target != null ? { target: t.target } : {}), ...(t.r != null ? { r: t.r } : {}) };
+    const range = entryZoneOf(t.entry, t.entryHigh);
+    const nums = { ...(range ? { entry: middleOf(range), entryZone: range } : t.entry != null ? { entry: t.entry } : {}), ...(t.stop != null ? { stop: t.stop } : {}), ...(t.invalidation ? { invalidation: t.invalidation } : {}), ...(t.target != null ? { target: t.target } : {}), ...(t.r != null ? { r: t.r } : {}) };
     const match = openTrades.find((o) => o.instrument === instrument && o.side === t.side && !used.has(o.id));
     if (match && (CLOSED.has(t.status) || t.status === "open")) {
       used.add(match.id);
-      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...nums, ...(CLOSED.has(t.status) ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: postDocId(post) } });
+      // The range told again of a trade he is in, or is out of, is where he meant to enter: the entry on record stays.
+      const { entry, entryZone, ...later } = nums as { entry?: number; entryZone?: [number, number] };
+      const said = range && (match.entered || CLOSED.has(t.status)) ? later : nums;
+      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...said, ...(CLOSED.has(t.status) ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: postDocId(post) } });
       return;
     }
     out.push({
