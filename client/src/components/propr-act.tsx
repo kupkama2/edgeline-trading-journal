@@ -7,8 +7,12 @@ import { apiRequest } from "@/lib/queryClient";
 export const PROPR_LIVE = ["/api/call-sheet/propr/live"];
 export const PROPR_DESK = ["/api/call-sheet/propr/desk"];
 
-/** The server's own words out of a failed request. */
-export const plain = (e: unknown): string => {
+/** When something was last pressed (ms): the page asks sooner for a while after (livePollMs). */
+export const lastPress = { at: 0 };
+
+/** The server's own words out of a failed request. A press that got no answer may have been carried out all the same. */
+export const plain = (e: unknown, read = false): string => {
+  if (e instanceof TypeError) return read ? "No answer." : "No answer. It may have gone through.";
   const raw = String((e as Error)?.message ?? e).replace(/^\d+: /, "");
   return raw.match(/"message":"((?:[^"\\]|\\.)+)"/)?.[1].replace(/\\"/g, '"') ?? raw;
 };
@@ -42,6 +46,7 @@ export function useProprSend(card?: string) {
     const press = now.current.press?.of === of ? now.current.press : { of, nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}` };
     put({ busy: true, done: null, error: null, press });
     let ok = false;
+    lastPress.at = Date.now();
     try {
       if (check?.live) {
         await apiRequest("POST", "/api/call-sheet/propr/live", { ...check.live, nonce: press.nonce });
@@ -81,7 +86,7 @@ export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; qui
   if (quiet && q.isError && nothingDone(q.error)) return null;
   return (
     <div className="space-y-1 rounded-md border border-border/60 p-2 text-[12px]" data-testid="propr-act">
-      <p className="font-mono">{q.data ? q.data.line : q.isError ? plain(q.error) : "…"}</p>
+      <p className="font-mono">{q.data ? q.data.line : q.isError ? plain(q.error, true) : "…"}</p>
       {q.data && (
         <div className="flex items-center gap-2 pt-1">
           <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data).then((ok) => void (ok || q.refetch()))} className={actButton} title="Goes to your Propr account when you press" data-testid="propr-act-press">

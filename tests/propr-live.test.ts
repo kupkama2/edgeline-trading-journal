@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { dayHolds, fillCost, fillTally, liveCurve, liveSteps, mineProblem, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, results, scaleWanted, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -275,6 +275,49 @@ describe("propr live: the page's figures", () => {
     expect(stopRisk(t({ state: "open" }))).toBe(10);
     expect(stopRisk(t({ state: "open", stop: 101 }))).toBe(0);
   });
+  it("counts the risk of what is on now, not of the most the trade held", () => {
+    // Half taken off: half the risk. Without the account's word, as before.
+    expect(stopRisk(t({ state: "open" }), 1)).toBe(5);
+    expect(stopRisk(t({ state: "open" }), undefined)).toBe(10);
+  });
+  it("knows what the owner pressed that has not happened yet, and asks sooner only then and only for a while", () => {
+    const o = (x: Partial<LiveTrade>) => t({ id: "a", state: "open", took: [], sends: [], ...x });
+    const d = (x: Partial<LiveTrade>, more: object = {}) => ({ on: true, trades: [o(x)], scale: {}, ...more });
+    expect(livePending(d({}))).toBe(false);
+    // A close asked for, a half asked off, an order on its way, his own stop not on the book yet.
+    expect(livePending(d({ quit: true }))).toBe(true);
+    expect(livePending(d({ cuts: [{ at: "x", pct: 50 }] }))).toBe(true);
+    expect(cutWaits(o({ cuts: [{ at: "x", pct: 50 }] }))).toBe(true);
+    expect(livePending(d({ cuts: [{ at: "x", pct: 50 }], took: ["x"] }))).toBe(false);
+    expect(cutWaits(o({ cuts: [{ at: "x", pct: 50 }], took: ["x"] }))).toBe(false);
+    // Taken, its order still on its way: not done yet. A close is not a part.
+    const going = (closePosition: boolean) => o({ cuts: [{ at: "x", pct: 50 }], took: ["x"], sends: [{ orders: [{ type: "market", closePosition }], sent: 1 }] as never });
+    expect([cutWaits(going(false)), cutWaits(going(true))]).toEqual([true, false]);
+    // A press whose answer was lost is in the record once it shows there: the next press is another half.
+    const lost = o({ cuts: [{ at: "x", pct: 50, key: "k1" }], took: ["x"] });
+    expect([cutSeen(lost, "k1"), cutSeen(lost, "k2"), cutSeen(lost, null)]).toEqual([true, false, false]);
+    // His stop as he typed it, the one in force rounded to the market's steps: nothing left to wait for.
+    expect(livePending(d({ mine: { stop: 97.123456 }, stop: 97.12 }))).toBe(false);
+    expect(livePending(d({ sends: [{ orders: [], sent: 1 }] as never }))).toBe(true);
+    expect(livePending(d({ mine: { stop: 97 } }))).toBe(true);
+    expect(livePending(d({ mine: { stop: 97 }, stop: 97 }))).toBe(false);
+    // Another size asked for a resting order: pressed at once, pending until the order is sent again at it.
+    expect(scaleWanted(o({ state: "resting" }), { a: 2 })).toBe(2);
+    expect(scaleWanted(o({ state: "resting", scale: 2 }), {})).toBe(1);
+    expect(scaleWanted(o({ state: "resting", scale: 2 }), undefined)).toBe(2);
+    expect(livePending(d({ state: "resting" }, { scale: { a: 2 } }))).toBe(true);
+    expect(livePending(d({ state: "resting", scale: 2 }, { scale: { a: 2 } }))).toBe(false);
+    // Stopped: orders still resting are being taken back.
+    expect(livePending(d({ state: "resting" }, { on: false }))).toBe(true);
+    // Finished trades never wait for anything.
+    expect(livePending(d({ state: "done", quit: true }))).toBe(false);
+    const now = 1_000_000;
+    expect(livePollMs(d({ quit: true }), now - 5_000, now)).toBe(LIVE_SOON_MS);
+    expect(livePollMs(d({}), now - 5_000, now)).toBe(LIVE_POLL_MS);
+    expect(livePollMs(d({ quit: true }), now - LIVE_SOON_FOR_MS - 1, now)).toBe(LIVE_POLL_MS);
+    expect(livePollMs(d({ quit: true }), 0, now)).toBe(LIVE_POLL_MS);
+    expect(livePollMs(null, now, now)).toBe(LIVE_POLL_MS);
+  });
 });
 
 describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for Propr", () => {
@@ -283,6 +326,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   let store: (typeof import("../server/storage"))["callSheetStore"];
   let saveKey: (key: string) => Promise<{ status: number; body: any }>;
   let press: (what: string, id?: string, more?: object) => Promise<{ status: number; body: any }>;
+  /** What the page is given. */
+  let page: () => Promise<any>;
   const put = (t: CoachTrade) => store.set("trades", t.id, JSON.stringify(t), iso(Date.now()));
   const now = () => Date.now();
   const fresh = (x: Partial<CoachTrade> = {}) => call({ postedAt: iso(now() + 1500), ...x });
@@ -334,7 +379,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     m.setTestWait(1);
     m.setBegan(0);
     const posts: Record<string, (req: unknown, res: unknown) => Promise<void>> = {};
-    m.registerProprLiveRoutes({ get() {}, post: (p: string, h: (typeof posts)[string]) => (posts[p.split("/").pop()!] = h) } as never);
+    m.registerProprLiveRoutes({ get: (p: string, h: (typeof posts)[string]) => (posts[`get ${p.split("/").pop()!}`] = h), post: (p: string, h: (typeof posts)[string]) => (posts[p.split("/").pop()!] = h) } as never);
+    page = async () => (await to("get live")(undefined)).body;
     const to = (path: string) => async (body: unknown) => {
       const out = { status: 200, body: null as any };
       const res = { status: (s: number) => ((out.status = s), res), json: (b: unknown) => ((out.body = b), res), setHeader() {} };
@@ -2078,6 +2124,63 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await press("cut", "a")).body.message).toMatch(/already/);
     for (let i = 0; i < 3; i++) await tick();
     expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
+  });
+  /** Half a minute and more has gone by since a part of the first trade went out. */
+  const later = async () => {
+    const d = await doc();
+    d.trades[0].tookAt = Date.now() - 31_000;
+    await store.set("meta", "proprLive", JSON.stringify(d), iso(Date.now()));
+  };
+  it("does not take the owner's half off on what was on before the coach's part went", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries.find((o) => o.status === "open")!);
+    await tick();
+    await tick();
+    const size = Number(fake.positions[0].quantity);
+    await put(fresh({ id: "a", status: "open", events: [{ at: iso(now() + 100_000), kind: "tp", price: 104, pct: 50, note: "" }] } as Partial<CoachTrade>));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
+    expect((await press("cut", "a")).status).toBe(409);
+    await later();
+    expect((await press("cut", "a")).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 4, 2);
+  });
+  it("takes one half off when the press is sent again after a lost answer, and tells the page what was pressed", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    // The size he asked for is the page's at once, before the order has been sent again at it.
+    expect((await press("scale", "a", { x: 2 })).status).toBe(200);
+    expect((await page()).scale).toEqual({ a: 2 });
+    expect((await page()).trades[0].scale).toBeUndefined();
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.entries.find((o) => o.status === "open")!);
+    await tick();
+    await tick();
+    const size = Number(fake.positions[0].quantity);
+    expect((await page()).positions[0].qty).toBeCloseTo(size, 6);
+    const key = "press-0001-aaaa";
+    expect((await press("cut", "a", { key })).status).toBe(200);
+    // Its answer was lost and he presses again, before the sender got to it and after: the same half both times.
+    expect((await press("cut", "a", { key })).status).toBe(200);
+    expect((await doc()).trades[0].cuts).toHaveLength(1);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
+    expect((await press("cut", "a", { key })).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
+    expect((await doc()).trades[0].cuts).toHaveLength(1);
+    // What is on now is what the page counts the risk of.
+    expect((await page()).positions[0].qty).toBeCloseTo(size / 2, 2);
+    // A press of its own is another half, once Propr has had half a minute to list what is left.
+    expect((await press("cut", "a", { key: "press-0002-bbbb" })).status).toBe(409);
+    await later();
+    expect((await press("cut", "a", { key: "press-0002-bbbb" })).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 4, 2);
   });
   it("raises the leverage before an order, and counts with the old one when it may not", async () => {
     await begin();

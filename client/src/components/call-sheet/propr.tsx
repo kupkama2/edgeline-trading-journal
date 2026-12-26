@@ -2,16 +2,16 @@
  * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
  * account stands against its limits, its trades with the chart of each, Test, Start and Stop.
  */
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
-import { PROPR_RULES, fillCost, fillTally, liveCurve, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePollMs, scaleWanted, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
-import { PROPR_DESK, PROPR_LIVE, ProprAct, plain, useProprSend } from "@/components/propr-act";
+import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
 import { parseLooseNumber } from "@shared/loose-number";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -28,7 +28,7 @@ interface ProprData {
   size: number;
   decisions: ProprDecision[];
 }
-type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; at: number | null; positions: LivePosition[]; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]>; paper?: Record<string, PaperTrade> };
+type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; at: number | null; positions: LivePosition[]; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]>; scale?: Record<string, number>; paper?: Record<string, PaperTrade> };
 type Press = "test" | "testOther" | "start" | "stop";
 type Waiting = NonNullable<ProprLive["waiting"]>[number];
 const SHOWN = 20;
@@ -219,7 +219,7 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
 };
 
 /** One trade, its chart a click away. */
-function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePosition; paper?: PaperTrade; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const [shown, setShown] = useState(false);
   const pnl = t.state === "open" ? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
   const gap = t.gap ?? 0;
@@ -233,7 +233,38 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
   const send = async (body: object) => {
     setBusy(true);
     setErr(null);
+    lastPress.at = Date.now();
     await apiRequest("POST", "/api/call-sheet/propr/live", { ...body, id: t.id }).catch((e) => setErr(plain(e)));
+    await qc.invalidateQueries({ queryKey: LIVE });
+    setBusy(false);
+  };
+  /** One name for a half taken off, kept until the server has answered or the record shows it: pressed again before that, it is the same half. */
+  const cutKey = useRef<string | null>(null);
+  const cutLost = useRef(false);
+  useEffect(() => {
+    if (!cutSeen(t, cutKey.current)) return;
+    cutKey.current = null;
+    cutLost.current = false;
+    setErr(null);
+  }, [t]);
+  const cut = async () => {
+    const key = (cutKey.current ??= crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    setBusy(true);
+    setErr(null);
+    lastPress.at = Date.now();
+    try {
+      await apiRequest("POST", "/api/call-sheet/propr/live", { do: "cut", pct: 50, key, id: t.id });
+      cutKey.current = null;
+      cutLost.current = false;
+    } catch (e) {
+      // The page saw the half in the record while its answer was still out: nothing is left to say, and the next press is another.
+      if (cutKey.current) {
+        // A plain no ends it, unless an earlier try got no answer. Silence, or a server's own fault, does not: the half may be in the record.
+        if (!/^4\d\d: /.test(String((e as Error)?.message))) cutLost.current = true;
+        else if (!cutLost.current) cutKey.current = null;
+        setErr(plain(e));
+      }
+    }
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
   };
@@ -263,7 +294,7 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
         <ConfMark c={conf} className="w-14 max-sm:hidden" />
         <span className="w-16 text-right text-muted-foreground" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
-          {fmtFees(t.state === "open" ? stopRisk(t) : t.ticket.risk)}
+          {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
         </span>
         <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
         <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
@@ -274,18 +305,19 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
         <p className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
           {err && <span className="mr-auto text-loss">{err}</span>}
           {!err && fillLine}
-          {!t.quit && !hand && t.state === "resting" && (
+          {!t.quit && !hand && t.state === "resting" && !t.id.startsWith("lv:") && (
             <span className="flex items-center gap-1" title="This order's risk, against the usual size. It is sent again at that size, within the limits.">
               Risk
               {[0.5, 1, 2].map((x) => (
-                <button key={x} type="button" disabled={busy} aria-pressed={(t.scale ?? 1) === x} onClick={() => send({ do: "scale", x })} className={`rounded border px-1.5 py-0.5 font-medium ${(t.scale ?? 1) === x ? "border-primary bg-secondary text-foreground" : "border-border hover:text-foreground"}`} data-testid={`propr-scale-${x}-${t.id}`}>
+                <button key={x} type="button" disabled={busy} aria-pressed={scale === x} onClick={() => send({ do: "scale", x })} className={`rounded border px-1.5 py-0.5 font-medium ${scale === x ? "border-primary bg-secondary text-foreground" : "border-border hover:text-foreground"}`} data-testid={`propr-scale-${x}-${t.id}`}>
                   {x === 0.5 ? "½" : `${x}×`}
                 </button>
               ))}
             </span>
           )}
-          {!t.quit && t.state === "open" && (
-            <button type="button" disabled={busy} onClick={() => send({ do: "cut", pct: 50 })} className="rounded border border-border px-2.5 py-1 font-medium text-foreground hover:bg-secondary disabled:opacity-50" title="Sells half of what is on, at the market" data-testid={`propr-cut-${t.id}`}>
+          {!t.quit && cutWaits(t) && <span data-testid={`propr-cutting-${t.id}`}>Taking {(t.cuts?.at(-1)?.pct ?? 50) === 50 ? "half" : `${t.cuts?.at(-1)?.pct}%`} off…</span>}
+          {!t.quit && t.state === "open" && !cutWaits(t) && (
+            <button type="button" disabled={busy} onClick={cut} className="rounded border border-border px-2.5 py-1 font-medium text-foreground hover:bg-secondary disabled:opacity-50" title="Sells half of what is on, at the market" data-testid={`propr-cut-${t.id}`}>
               Take half off
             </button>
           )}
@@ -333,13 +365,14 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
   );
 }
 
-function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }>; unread: boolean; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState<Press | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const press = async (what: Press) => {
     setBusy(what);
     setErr(null);
+    lastPress.at = Date.now();
     try {
       await apiRequest("POST", "/api/call-sheet/propr/live", { do: what });
     } catch (e) {
@@ -381,12 +414,13 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
     });
     return { ...b, n: list.length, wins: list.filter((t) => (t.pnl ?? 0) > 0).length, pnl: list.reduce((s, t) => s + (t.pnl ?? 0), 0), r: list.reduce((s, t) => s + (t.ticket.risk > 0 ? (t.pnl ?? 0) / t.ticket.risk : 0), 0) };
   }).filter((b) => b.n > 0);
-  const old = d.at != null && Date.now() - d.at > 5 * 60_000;
+  // Not fresh: the sender has not read the account for five minutes, or the page's last question got no answer.
+  const old = d.at != null && (unread || Date.now() - d.at > 5 * 60_000);
   const group = (name: string, list: LiveTrade[], extra?: React.ReactNode) =>
     (list.length > 0 || extra) && (
       <section className="space-y-1">
         <h3 className={title}>{name}</h3>
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={posOf(t)} paper={d.paper?.[t.id]} sheet={sheet} go={go} />)}{extra}</div>
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={posOf(t)} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}{extra}</div>
       </section>
     );
   return (
@@ -406,7 +440,7 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
         </span>
       </div>
       {d.on && adding && <NewTrade />}
-      {deskErr && <p className="text-xs text-loss">The account's orders could not be read: {plain(deskErr)}</p>}
+      {deskErr && <p className="text-xs text-loss">The account's orders could not be read: {plain(deskErr, true)}</p>}
       {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
       {d.size > 0 && d.total != null && (
         <div className="space-y-3">
@@ -420,7 +454,7 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
             <Meter what="Target" title="Passes the challenge" value={d.total} end={PROPR_RULES.target * d.size} good />
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs tabular-nums text-muted-foreground">
-            <span title="Lost if every open stop is hit">At risk <b className="text-foreground">{fmtFees(open.reduce((s, t) => s + stopRisk(t), 0))}</b></span>
+            <span title="Lost if every open stop is hit">At risk <b className="text-foreground">{fmtFees(open.reduce((s, t) => s + stopRisk(t, posOf(t)?.qty), 0))}</b></span>
             {done.length > 0 && <span title="Winning trades of those closed">Won <b className="text-foreground">{wins}/{done.length}</b></span>}
             {fills.cost != null && <span title={`What the fills cost against the coaches' own entries, on average over ${fills.n} filled trades. Negative is a better price than his.`} data-testid="propr-fill-cost">Fills <b className="text-foreground">{rText(-fills.cost)}</b></span>}
             {fills.both > 0 && <span title={`The same ${fills.both} closed trades here and on the paper pilot`} data-testid="propr-vs-paper">Live <b className={tone(fills.live)}>{rText(fills.live)}</b> · paper <b className={tone(fills.paper)}>{rText(fills.paper)}</b></span>}
@@ -464,10 +498,11 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
 }
 
 export default function ProprSection({ sheet, go }: SectionProps) {
-  const q = useQuery<LiveData>({ queryKey: LIVE, refetchInterval: 15_000 });
+  // Asked again at once when the tab is looked at again or the line comes back: what it shows may be an hour old.
+  const q = useQuery<LiveData>({ queryKey: LIVE, refetchInterval: (query) => livePollMs(query.state.data?.enabled ? query.state.data : null, lastPress.at, Date.now()), refetchOnWindowFocus: "always", refetchOnReconnect: "always" });
   const live = q.data;
   const { data: d } = useQuery<ProprData>({ queryKey: ["/api/call-sheet/propr"], refetchInterval: 60_000, enabled: live?.enabled === false });
-  if (live?.enabled) return <Live d={live} sheet={sheet} go={go} />;
+  if (live?.enabled) return <Live d={live} unread={q.isError || q.isPaused} sheet={sheet} go={go} />;
   if (!d?.on) return <p className="text-sm text-muted-foreground">{live || q.isError ? "Propr is off." : "Loading…"}</p>;
   return (
     <section className="space-y-1" data-testid="propr-test">

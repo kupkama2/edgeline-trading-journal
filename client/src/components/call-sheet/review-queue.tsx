@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { coachName, fmtCallDist, fmtCallPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
-import { livePnl, needsReview, ownLevelsPatch, ownOf, reviewPatch, reviewReasons, suggestStops } from "@shared/call-sheet-trades";
+import { entryText, livePnl, needsReview, ownLevelsPatch, ownOf, reviewPatch, reviewReasons, suggestStops } from "@shared/call-sheet-trades";
 import { fmtR } from "@shared/metrics";
 import { saveCallDoc, setUntracked } from "@/lib/call-sheet";
 import { CARD, CHIP, CoachTag, LABEL, LeadLine, MINI, NoteFold, SideBadge, fmtDay } from "./bits";
@@ -109,7 +109,7 @@ export default function ReviewQueue({ ctx, onOpen }: { ctx: CallCtx; onOpen: (id
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs">
             <span>
               <span className={LABEL}>Entry </span>
-              <b className="tabular-nums">{num(t.entry) ? fmtCallPrice(t.entry, t.instrument) : "not given"}</b>
+              <b className="tabular-nums">{entryText(t) || "not given"}</b>
             </span>
             <span>
               <span className={LABEL}>Stop </span>
