@@ -52,6 +52,7 @@ export async function startBarPersistence(): Promise<void> {
     if (going) return;
     going = true;
     void Promise.allSettled([save(), ...lastWords.map((say) => say())]).finally(() => process.exit(0));
-    setTimeout(() => process.exit(0), 5_000).unref();
+    // Render ends it by force 30 s after the signal: a slow order on Propr has until shortly before that to finish.
+    setTimeout(() => process.exit(0), 25_000).unref();
   });
 }
