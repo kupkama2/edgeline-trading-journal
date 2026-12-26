@@ -1293,7 +1293,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             </div>
           )}
           {/* ticker strip */}
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 bg-card px-3 py-2" data-testid="bar-terminal-ticker">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 bg-card px-3 py-1.5" data-testid="bar-terminal-ticker">
             <div className="flex min-w-0 items-center gap-4">
               <Input
                 ref={symbolInput}
@@ -1349,10 +1349,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 <Tick k={`24h vol (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
                   </>
                 )}
-                <span className="flex items-center gap-4">
-                  <Tick k="Funding rate" v={tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"} />
-                  {fundingIn != null && <Tick k="Next funding in" v={hhmmss(fundingIn)} />}
-                </span>
+                <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} />
               </>
             )}
             {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">{chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
@@ -1857,7 +1854,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   <input value={leverage} onChange={(e) => setLeverage(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" className="w-6 bg-transparent text-right font-mono outline-none" data-testid="input-terminal-leverage" />
                   <span>×</span>
                 </label>
-                <span className="ml-auto font-mono text-xs tabular-nums text-muted-foreground">
+                <span className={`ml-auto font-mono text-xs tabular-nums text-muted-foreground ${focusLayout ? "xl:hidden" : ""}`}>
                   Available <span className="text-foreground">{free != null ? fmtAmount(free, 2) : "—"}</span> {quote}
                 </span>
               </div>
@@ -2179,7 +2176,7 @@ function ManagePanel({
         </div>
         {(!focus || !action || action === "take" || action === "add" || action === "exit") && <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <div className="mb-1 text-xs text-muted-foreground">{resting ? "Resting order" : "Unrealized P&L"}</div>
+            {!resting && <div className="mb-1 text-xs text-muted-foreground">Unrealized P&L</div>}
             {pos && !resting ? (
               <div className={`font-mono text-2xl font-semibold leading-none tabular-nums ${tone(pos.unrealized)}`} data-testid="text-manage-upnl">
                 {fmtMoney(pos.unrealized)}

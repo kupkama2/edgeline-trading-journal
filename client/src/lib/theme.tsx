@@ -83,7 +83,7 @@ function storedTheme(shelf: string): ThemeId {
   } catch {
     raw = null;
   }
-  return THEMES.some((t) => t.id === raw) ? (raw as ThemeId) : "v4";
+  return THEMES.some((t) => t.id === raw) ? (raw as ThemeId) : shelf ? "chart" : "v4";
 }
 
 const ThemeCtx = createContext<{

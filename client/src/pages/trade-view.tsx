@@ -997,7 +997,7 @@ export function TradeBody({
         </span>
         <h1 className="font-mono text-xl font-bold tracking-tight"><SymbolIcon symbol={trade.symbol} size={20} />{trade.symbol}</h1>
         <Badge variant="outline" className="text-[11px] uppercase">
-          {trade.direction} · {trade.status}
+          {trade.status}
         </Badge>
         <StyleChip styleId={trade.styleId} />
         {/* The verdict on the entry, flippable here because this is where a

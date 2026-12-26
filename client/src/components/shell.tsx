@@ -4,7 +4,7 @@ import { Walkthrough, startTour } from "@/components/walkthrough";
 import { BIAS_PRESETS, PALETTES, THEMES, useTheme, type BiasChoice, type PaletteId, type ThemeId } from "@/lib/theme";
 import { Logo } from "@/components/logo";
 import { EdgeScoreChip } from "@/components/edge-score";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NyOpenChip } from "@/components/ny-open";
 import { EventsChip } from "@/components/events-chip";
 import { FollowedChip } from "@/components/followed-chip";
@@ -47,6 +47,8 @@ import {
 
 /** The colours worn before V4 was chosen, put back when another layout is. */
 const BEFORE_V4_KEY = "edgeline.theme.beforeV4";
+const V5_GRAPHITE_KEY = "edgeline.theme.v5graphite";
+const IN_GRAPHITE = new Set<LayoutVersion>(["v4", "v5"]);
 
 /* --------------------------------- shell -------------------------------- */
 
@@ -151,29 +153,39 @@ function ThemePicker() {
 function LayoutSwitch({ always = false }: { always?: boolean }) {
   const { version, setVersion } = useLayout();
   const { theme, setTheme } = useTheme();
-  // V4 and V5 share Graphite. Keep the saved theme when returning to the older layouts.
+  // V4 and V5 wear Graphite. The colours worn before come back with the older layouts.
+  const graphite = (from: LayoutVersion) => {
+    try {
+      if (theme !== "v4" || !IN_GRAPHITE.has(from)) localStorage.setItem(BEFORE_V4_KEY, theme);
+    } catch {
+      /* not remembered; still applied */
+    }
+    setTheme("v4");
+  };
   const pick = (id: LayoutVersion) => {
     setVersion(id);
     if (id === version) return;
-    if (id === "v4" || id === "v5") {
-      if (version !== "v4" && version !== "v5") {
-        try {
-          localStorage.setItem(BEFORE_V4_KEY, theme);
-        } catch {
-          // The palette still works in memory.
-        }
-      }
-      setTheme("v4");
-    } else if (theme === "v4" && (version === "v4" || version === "v5")) {
-      try {
-        const was = localStorage.getItem(BEFORE_V4_KEY);
-        if (THEMES.some((t) => t.id === was)) setTheme(was as ThemeId);
-        localStorage.removeItem(BEFORE_V4_KEY);
-      } catch {
-        // Keep the current palette.
-      }
+    if (IN_GRAPHITE.has(id)) return graphite(version);
+    if (theme !== "v4" || !IN_GRAPHITE.has(version)) return;
+    let was: string | null = null;
+    try {
+      was = localStorage.getItem(BEFORE_V4_KEY);
+    } catch {
+      /* storage blocked */
     }
+    setTheme(THEMES.find((t) => t.id === was)?.id ?? "chart");
   };
+  // Once: a browser already on V5 when it got its colours puts them on too.
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(V5_GRAPHITE_KEY)) return;
+      localStorage.setItem(V5_GRAPHITE_KEY, "1");
+    } catch {
+      return;
+    }
+    if (version === "v5" && theme !== "v4") graphite(version);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const options: { id: LayoutVersion; title: string }[] = [
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },

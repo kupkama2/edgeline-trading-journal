@@ -501,7 +501,7 @@ html[data-scoped] body::after {
   }
 }
 
-/* Shared between the journal dialog, inline trades and coach sheets. */
+/* The journal trade's own prices. */
 .trade-levels {
   padding: .75rem;
   background: hsl(var(--secondary) / .42);
@@ -509,15 +509,9 @@ html[data-scoped] body::after {
   border-radius: .625rem;
   font-variant-numeric: tabular-nums;
 }
-.trade-levels > div, [data-testid="trade-strip"] > div {
+.trade-levels > div {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-[data-testid="trade-strip"] > div:first-child {
-  grid-column: 1 / -1;
-}
-@media (min-width: 640px) {
-  [data-testid="trade-strip"] > div:first-child { grid-column: auto; }
 }
 [data-testid="card-terminal-manage"] :is(dd, [data-testid="text-manage-position"] > div),
 [data-testid="text-terminal-sized"] > span { overflow-wrap: anywhere; }

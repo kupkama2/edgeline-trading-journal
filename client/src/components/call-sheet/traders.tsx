@@ -1,4 +1,3 @@
-import { CallLevels } from "./call-levels";
 import { AuditButton } from "./audit";
 import { useLayout } from "@/lib/layout";
 import { useQuery } from "@tanstack/react-query";
@@ -866,7 +865,6 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
           </div>
         )}
         {focus && chart}
-        {focus && !bare && <CallLevels trade={t} ours={ours} last={p?.px} />}
         {belowChart}
         <AuditButton id={t.id} instrument={k} />
         {focus && !bare && (
