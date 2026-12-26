@@ -41,7 +41,7 @@ import type {
 import { DEMON_TAXONOMY, DEMON_LEGACY_ALIASES } from "@shared/demons";
 import { targetFields } from "@shared/default-target";
 import { noteFields } from "@shared/notes";
-import { BREAKEVEN_AT, REPLAY_VERSION, STOP_WIDTHS } from "@shared/placement";
+import { BREAKEVEN_AT, REPLAY_PLAN, REPLAY_VERSION, STOP_WIDTHS } from "@shared/placement";
 import { collapseToInstrument } from "@shared/binance";
 import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or, like } from "drizzle-orm";
 import { notify } from "./events";
@@ -831,7 +831,7 @@ export class DatabaseStorage implements IStorage {
      */
     const touchesTarget = ["initialStop", "initialTarget", "entryPrice", "direction", "status"].some((k) => k in t);
     // The plan changed: the trade played again on the candles no longer describes it, and is worked out afresh.
-    const touchesPlan = ["initialStop", "initialTarget", "entryPrice", "direction", "entryTime", "exitTime", "account", "pricePair"].some((k) => k in t);
+    const touchesPlan = REPLAY_PLAN.some((k) => k in t);
     // The one note, with the why derived from it (shared/notes.ts).
     const touchesNote = ["notes", "rationale", "reviewNote"].some((k) => k in t);
     let statusBefore: string | null = null;
