@@ -76,17 +76,32 @@ async function once<T>(method: "GET" | "POST" | "PUT", path: string, body: unkno
   return json as T;
 }
 
-/** How many pages of one list are asked for at a time. */
-const SIDE_BY_SIDE = 6;
+/** How many pages are asked for at a time, of all lists together: a pass reads three of them at once. */
+const SIDE_BY_SIDE = 8;
+let out = 0;
+const queued: (() => void)[] = [];
+/** `fn` once fewer than that many are out, in the order they came. */
+async function inTurn<T>(fn: () => Promise<T>): Promise<T> {
+  // Whoever is done hands its place on, so nobody takes it in between.
+  if (out < SIDE_BY_SIDE) out++;
+  else await new Promise<void>((go) => queued.push(go));
+  try {
+    return await fn();
+  } finally {
+    const next = queued.shift();
+    if (next) next();
+    else out--;
+  }
+}
 /** How a list's last whole read went, by its address: how many rows it had, and how long its pages were. */
 const walked = new Map<string, { rows: number; page: number }>();
 /** Until when lists are read a page after the other again (ms), and how long that was last time: Propr asked for fewer requests while pages were read side by side. */
 let apart = { until: 0, ms: 0 };
 const APART_MS = 10 * 60_000;
 const APART_MOST_MS = 24 * 3_600_000;
-/** `fn` over `xs`, `n` at a time, the answers in the order of `xs`. The first failure is the whole's. */
-async function sideBySide<A, B>(xs: A[], n: number, fn: (x: A) => Promise<B>): Promise<B[]> {
-  const out = new Array<B>(xs.length);
+/** `fn` over `xs`, several at a time, the answers in the order of `xs`. The first failure is the whole's. */
+async function sideBySide<A, B>(xs: A[], fn: (x: A) => Promise<B>): Promise<B[]> {
+  const got = new Array<B>(xs.length);
   let next = 0;
   let failed = false;
   const lane = async () => {
@@ -94,15 +109,18 @@ async function sideBySide<A, B>(xs: A[], n: number, fn: (x: A) => Promise<B>): P
     while (next < xs.length && !failed) {
       const i = next++;
       try {
-        out[i] = await fn(xs[i]);
+        // One that waited for its turn while another failed is not asked for either; nobody reads the answers then.
+        await inTurn(async () => {
+          if (!failed) got[i] = await fn(xs[i]);
+        });
       } catch (err) {
         failed = true;
         throw err;
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(n, xs.length) }, lane));
-  return out;
+  await Promise.all(Array.from({ length: Math.min(SIDE_BY_SIDE, xs.length) }, lane));
+  return got;
 }
 
 /**
@@ -139,7 +157,7 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
     offsets.push(had.rows - 1);
     let pages: T[][];
     try {
-      pages = await sideBySide(offsets, SIDE_BY_SIDE, page);
+      pages = await sideBySide(offsets, page);
     } catch (err) {
       walked.delete(key);
       // Told to slow down: a page after the other for a while, longer each time it happens.
