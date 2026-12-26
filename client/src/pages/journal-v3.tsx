@@ -54,9 +54,9 @@ export default function JournalV3() {
   const loadFailed = isError && !trades;
   const { data: accountSettings = [] } = useAccountSettings();
   const feeAccounts = useMemo(() => new Set(accountSettings.filter((a) => a.makerFee > 0 || a.takerFee > 0).map((a) => a.name.trim().toLowerCase())), [accountSettings]);
-  const { data: marks } = useMarks((trades ?? []).some((t) => t.status === "open" && !t.contract?.trim()));
-  const { data: tags = [] } = useMistakeTags();
   const focus = useLayout().version === "v5";
+  const { data: marks, isError: marksFailed } = useMarks((trades ?? []).some((t) => (t.status === "open" || (focus && t.status === "pending")) && !t.contract?.trim()));
+  const { data: tags = [] } = useMistakeTags();
   const { activeStyleId, scope } = useStyleFilter();
   const [path, navigate] = useLocation();
   const [logging, setLogging] = useState(path === "/journal/log");
@@ -275,7 +275,7 @@ export default function JournalV3() {
                 <p className="px-0.5 text-xs font-medium text-muted-foreground">Waiting to be filled · {pending.length}</p>
                 <div className="grid gap-2 [&>*]:min-w-0 md:grid-cols-2">
                   {pending.map((t) => (
-                    <PendingTradeRow key={t.id} t={t} onEdit={() => editTrade(t)} onResolve={() => setResolving(t)} />
+                    <PendingTradeRow key={t.id} mark={marksFailed || marks?.[t.id]?.stale ? undefined : marks?.[t.id]?.price} t={t} onEdit={() => editTrade(t)} onResolve={() => setResolving(t)} />
                   ))}
                 </div>
               </div>

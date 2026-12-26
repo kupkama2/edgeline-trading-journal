@@ -1,11 +1,11 @@
 import { useLayout } from "@/lib/layout";
-import { TradeRange } from "@/components/trade-range";
+import { EntryGap, TradeRange } from "@/components/trade-range";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fmtAmount, fmtFees, fmtMoney } from "@shared/metrics";
 import { EquityCurve } from "@/components/equity-curve";
-import { coachIds, coachName } from "@shared/call-sheet-view";
+import { coachIds, coachName, lastPrice } from "@shared/call-sheet-view";
 import { amountsHidden } from "@shared/redact";
 import { parseTypedNumber } from "@shared/loose-number";
 import { COACH_RISK_MAX, COACH_RISK_MIN, LEVEL_CONFIDENCE, callConfidence, coachRisk, inView, netOf, openNet, pilotReasons, tally, wasFilled, wayOf, type PilotBook, type PilotDoc, type PilotPos, type PilotTally, type PilotView, type PilotWay } from "@shared/pilot";
@@ -178,6 +178,8 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
     </button>
   );
   const row = (p: PilotPos) => {
+    const waiting = focus && p.state === "waiting";
+    const mark = waiting ? lastPrice(ctx.candles, p.instrument) ?? d.marks[p.instrument] : d.marks[p.instrument];
     const r = p.state === "done" ? (wasFilled(p) ? p.r ?? null : null) : p.state === "open" ? liveR(p, d.marks[p.instrument]) : null;
     const way = WAYS.find(([id]) => id === wayOf(p))!;
     const call = ctx.trades.find((x) => x.id === p.id);
@@ -191,9 +193,9 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
         <span className="w-16 text-[11px] text-muted-foreground max-sm:hidden" title={way[2]}>{way[1]}</span>
         <ConfMark c={p.strategy ? LEVEL_CONFIDENCE : (call && callConfidence(call))} className="w-14 max-sm:hidden" />
         {focus && p.state !== "done" && <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
-          <TradeRange entry={p.state === "open" ? p.entry : null} order={p.state === "open" ? null : p.entry} stop={p.stop} target={p.target} mark={d.marks[p.instrument]} short={p.side === "short"} />
+          <TradeRange entry={p.state === "open" ? p.entry : null} order={p.state === "open" ? null : p.want ?? p.entry} stop={p.stop} target={p.target} mark={mark} short={p.side === "short"} />
         </span>}
-        <b className={`w-16 text-right ${tone(r)}`}>{r != null ? rText(r) : "–"}</b>
+        <b className={`w-16 text-right ${tone(r)}`}>{waiting ? <EntryGap entry={p.want ?? p.entry} mark={mark} /> : r != null ? rText(r) : "–"}</b>
         <span className="w-20 text-right text-[11px] text-muted-foreground max-sm:hidden">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
       </button>

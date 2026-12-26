@@ -234,3 +234,17 @@ export async function livePrices(symbols: string[], now = Date.now()): Promise<{
   );
   return { at: now, last };
 }
+
+/** Order tickets already name the execution market. Never substitute a chart alias. */
+export async function orderMids(coins: string[], now = Date.now()) {
+  const last: Record<string, number> = {};
+  if (callSheetPricesEnabled()) {
+    await Promise.all(coins.map(async coin => {
+      if (!/^(?:xyz:)?[A-Za-z0-9]{1,20}$/.test(coin)) return;
+      const book = await midsOf(coin.startsWith("xyz:") ? "xyz" : "", now);
+      const px = book[coin] ?? book[coin.replace(/^xyz:/, "")];
+      if (Number.isFinite(px) && px > 0) last[coin] = px;
+    }));
+  }
+  return { at: now, last };
+}
