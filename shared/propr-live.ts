@@ -256,7 +256,9 @@ export const scaleWanted = (t: LiveTrade, asked: Record<string, number> | undefi
 /** Whether something the owner pressed has not been carried out yet: a close, a part off, another size, his stop, orders to take back after Stop. */
 export function livePending(d: { on: boolean; trades: LiveTrade[]; scale?: Record<string, number> }): boolean {
   return d.trades.some((t) => {
-    if (t.state === "done") return false;
+    // Taken back to go out again at the size he asked for: the pass saves that before it sends the new order, and
+    // read just then the page saw nothing left to wait for and looked again only fifteen seconds later.
+    if (t.state === "done") return t.how === "resized" && !t.filledAt && !t.quit;
     if (t.quit || t.sends.length > 0 || cutWaits(t)) return true;
     if (t.state === "resting") return !d.on || scaleWanted(t, d.scale) !== (t.scale ?? 1);
     // The one in force is rounded to the market's steps.
@@ -463,9 +465,10 @@ export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | 
 
 /**
  * What one trade needs now. `entry` is the order it began with, `orders` every order of its coin, `off` a reason to
- * take nothing new (switched off, or a loss limit). Steps are carried out in order; the next pass reads again.
+ * take nothing new (switched off, or a loss limit). `leaving` are orders cancelled a moment ago, which the list may
+ * still show. Steps are carried out in order; the next pass reads again.
  */
-export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null): LiveStep[] {
+export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null, leaving: Set<string> = new Set()): LiveStep[] {
   const out: LiveStep[] = [];
   const mine = orders.filter((o) => o.base === t.ticket.coin && isLive(o));
   // Any part of it: one beyond the first may fill while the first is being taken back.
@@ -532,7 +535,8 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   // By its name where Propr gives one: a target the price has just reached must not read as a spare stop. Otherwise a target waits past the price, a stop behind it.
   const isTarget = (o: PxOrder) => (/take/i.test(o.type) ? true : /stop/i.test(o.type) ? false : mark > 0 && (long ? num(o.triggerPrice) > mark : num(o.triggerPrice) < mark));
   const stops = exits.filter((o) => !isTarget(o));
-  const good = stops.find((o) => Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
+  // One he goes back to, cancelled a moment ago when he moved on from it, may be listed and gone: the stop that is there would be cleared for it.
+  const good = stops.find((o) => !leaving.has(o.orderId) && Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
   // One at a time: a stop sent a moment ago is given time to show before another is thought of.
   if (!good && nowMs - (t.stopSent ?? 0) > STOP_EVERY_MS) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
   else if (good && stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });
@@ -540,7 +544,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   if (t.mine?.target != null) {
     const want = hlPrice(t.mine.target, szDecimals);
     const tps = exits.filter(isTarget);
-    const there = tps.find((o) => Math.abs(num(o.triggerPrice) - want) <= want * EPS && num(o.quantity) >= qty * (1 - EPS));
+    const there = tps.find((o) => !leaving.has(o.orderId) && Math.abs(num(o.triggerPrice) - want) <= want * EPS && num(o.quantity) >= qty * (1 - EPS));
     if (!there) {
       if (nowMs - (t.targetSent ?? 0) > STOP_EVERY_MS) out.push({ do: "target", price: want, positionId, qty });
     }

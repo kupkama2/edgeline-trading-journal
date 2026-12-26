@@ -393,6 +393,10 @@ describe("propr live: the page's figures", () => {
     expect(livePending(d({ state: "resting" }, { on: false }))).toBe(true);
     // Finished trades never wait for anything.
     expect(livePending(d({ state: "done", quit: true }))).toBe(false);
+    // But one taken back for another size, for the moment before it is out again at it: the page keeps asking soon.
+    expect(livePending(d({ state: "done", how: "resized", filledAt: undefined }))).toBe(true);
+    expect(livePending(d({ state: "done", how: "resized" }))).toBe(false);
+    expect(livePending(d({ state: "done", how: "the coach is out", filledAt: undefined }))).toBe(false);
     const now = 1_000_000;
     expect(livePollMs(d({ quit: true }), now - 5_000, now)).toBe(LIVE_SOON_MS);
     expect(livePollMs(d({}), now - 5_000, now)).toBe(LIVE_POLL_MS);
@@ -734,6 +738,28 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       told.mockRestore();
     }
     expect(fake.on).toHaveLength(3);
+  });
+  it("does not read the fills a second time in the pass a trade ends in", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    // Stopped out on Propr: the position is gone, and after three passes without it the trade has ended.
+    const stop = fake.on.find((o) => o.type === "stop_market")!;
+    fake.fill({ ...stop, closePosition: true });
+    for (const o of fake.on) o.status = "cancelled";
+    fake.positions = [];
+    await tick();
+    await tick();
+    fake.reads = [];
+    await tick();
+    const t = (await doc()).trades[0];
+    expect(t).toMatchObject({ state: "done", how: "stop or target" });
+    // Its result is of its own fills, fees taken off: one closing fill of 3, two fees of 0.1.
+    expect(t.pnl).toBe(2.8);
+    expect(fake.reads.filter((r) => r === "trades")).toHaveLength(1);
   });
   it("reads the orders again for the next trade once the pass has cancelled or sent one", async () => {
     await begin();
@@ -2349,6 +2375,107 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on.map((o) => [o.type, o.triggerPrice]).sort()).toEqual([["stop_market", "95"], ["take_profit_limit", "115"]]);
     expect((await doc()).trades[0].mine).toEqual({ target: 115 });
   });
+  it("puts the owner's second stop on the book at the next pass, not three minutes after the first", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice).sort();
+    expect((await press("edit", "a", { stop: 97 })).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(stops()).toEqual(["97"]);
+    // He thinks again a moment later: twenty seconds on it is there, and the one before is gone the pass after.
+    expect((await press("edit", "a", { stop: 98 })).status).toBe(200);
+    await m.proprLiveTick(now() + 20_000);
+    expect(stops()).toContain("98");
+    await m.proprLiveTick(now() + 40_000);
+    await m.proprLiveTick(now() + 60_000);
+    expect(stops()).toEqual(["98"]);
+    expect((await doc()).trades[0]).toMatchObject({ stop: 98, mine: { stop: 98 } });
+    // The same one pressed again is not another order.
+    const posts = fake.posts;
+    expect((await press("edit", "a", { stop: 98 })).status).toBe(200);
+    await m.proprLiveTick(now() + 80_000);
+    expect(fake.posts).toBe(posts);
+    // Never without one on the way.
+    expect(fake.orders.filter((o) => o.type === "stop_market").every((o) => o.status !== "open" || o.triggerPrice === "98")).toBe(true);
+  });
+  it("still tries his target after Propr refused some of his stops", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    fake.refuse = (o) => o.type === "stop_market";
+    for (const stop of [96, 97, 98, 96, 97]) {
+      expect((await press("edit", "a", { stop })).status).toBe(200);
+      await tick();
+      await tick();
+    }
+    expect((await press("edit", "a", { target: 118 })).status).toBe(200);
+    await tick();
+    await tick();
+    expect(fake.on.filter((o) => o.type === "take_profit_limit").map((o) => o.triggerPrice)).toEqual(["118"]);
+    // The stop that was there all along still is.
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["95"]);
+  });
+  it("never leaves him without a stop when he goes back to the one before, however late Propr's list is", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    vi.useFakeTimers({ toFake: ["Date"], now: now() });
+    const answer = fake.handle;
+    try {
+      const pass = (ms: number, woken = false) => {
+        vi.setSystemTime(Date.now() + ms);
+        return m.proprLiveTick(Date.now(), woken);
+      };
+      await pass(20_000);
+      fake.fill(fake.entries[0]);
+      for (const ms of [20_000, 20_000, 200_000]) await pass(ms);
+      const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice);
+      expect(stops()).toEqual(["95"]);
+      for (const late of [10_000, 20_000, 40_000, 60_000]) {
+        // From here its lists show the orders as they were a while ago.
+        const was: { at: number; orders: typeof fake.orders }[] = [];
+        const keep = () => was.push({ at: Date.now(), orders: structuredClone(fake.orders) });
+        keep();
+        fake.handle = function (this: typeof fake, url: string, method: string, body: unknown) {
+          if (method === "GET" && /\/orders\?/.test(url)) {
+            const real = this.orders;
+            this.orders = (was.filter((w) => w.at <= Date.now() - late).at(-1) ?? was[0]).orders;
+            try {
+              return answer.call(this, url, method, body);
+            } finally {
+              this.orders = real;
+            }
+          }
+          const got = answer.call(this, url, method, body);
+          keep();
+          return got;
+        } as typeof fake.handle;
+        for (const stop of [97, 95.5, 97, 95.5]) {
+          expect((await press("edit", "a", { stop })).status).toBe(200);
+          await pass(1_000, true);
+          for (let i = 0; i < 4; i++) {
+            await pass(20_000);
+            expect(stops().length, `${late / 1000} s late, back to ${stop}`).toBeGreaterThan(0);
+          }
+        }
+        for (let i = 0; i < 25; i++) {
+          await pass(20_000);
+          expect(stops().length).toBeGreaterThan(0);
+        }
+        expect(stops()).toEqual(["95.5"]);
+        fake.handle = answer;
+      }
+    } finally {
+      fake.handle = answer;
+      vi.useRealTimers();
+    }
+  });
   /** A loss booked today, beside the trades here. */
   const lossOf = (usd: number) => fake.fills.push({ tradeId: `L${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now()) } as never);
   it("keeps what rests however much is filled, and pulls it once it could end the day past its limit", async () => {
@@ -2775,6 +2902,16 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await expect(desk.deskDo({ do: "protect", position: "H", stop: 1 }, nonce())).rejects.toThrow(/day's limit/);
     });
 
+    it("closes a position nobody follows when Hyperliquid's list of markets cannot be read", async () => {
+      await begin();
+      // A market whose details this server has not read yet (as any is just after a start), and Hyperliquid says "too many requests".
+      handPos({ base: "xyz:GOLD", markPrice: "3000" });
+      fake.orders.push(stopAt(2900, { positionId: "H", base: "xyz:GOLD" }));
+      venueDown.markets = true;
+      expect(await desk.deskDo({ do: "close", position: "H" }, nonce())).toBe("Closed.");
+      expect(fake.positions[0].quantity).toBe("0");
+      expect(fake.on).toEqual([]);
+    });
     it("closes a position nobody follows, or a part of it, and the same press twice is one order", async () => {
       await begin();
       handPos();

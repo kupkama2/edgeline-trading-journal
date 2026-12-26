@@ -142,8 +142,10 @@ const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => ro
  */
 const pulled = new Map<string, number>();
 const PULLED_MS = 15_000;
+/** For how long one of them is still not counted on as a stop that is there, should its list be later than that. */
+const LEAVING_MS = 3 * 60_000;
 const pull = (orderId: string): void => {
-  for (const [id, when] of Array.from(pulled)) if (Date.now() - when >= PULLED_MS) pulled.delete(id);
+  for (const [id, when] of Array.from(pulled)) if (Date.now() - when >= LEAVING_MS) pulled.delete(id);
   pulled.set(orderId, Date.now());
 };
 const unpulled = (o: PxOrder): PxOrder => {
@@ -203,6 +205,8 @@ export const propr = {
     }
   },
   send: (account: string, orders: LiveOrder[], orderGroupId?: string) => call<{ data?: PxOrder[] }>("POST", `${at(account)}/orders`, orderGroupId ? { orderGroupId, orders } : { orders }),
+  /** The stops and targets cancelled in the last few minutes. One of them still in the list as open may be gone: it is no reason to clear another. */
+  leaving: (): Set<string> => new Set(Array.from(pulled).filter(([, when]) => Date.now() - when < LEAVING_MS).map(([id]) => id)),
   /** False when there was nothing left to cancel. */
   async cancel(account: string, orderId: string): Promise<boolean> {
     try {
