@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { PROPR_LIMITS, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -102,6 +102,71 @@ describe("propr: which calls it takes", () => {
     expect(proprCall(trade({ status: "open", own: { entry: 99, at } } as never)).entry).toBe(100);
     expect((condPatch(trade(p as never), "", now) as { own: object }).own).toEqual({ editedAt: now });
     expect(reviewPatchOf(trade(), { entry: 101, comment: "", checked: false }, now).own).toEqual({ entry: 101, editedAt: now, at: { entry: now } });
+  });
+  it("holds a new call of the coach who ladders his bids, also one saved with only its day", () => {
+    const loma = (x: object) => trade({ source: "haven-loma", postedAt: undefined, ...x } as never);
+    expect(proprHeld(loma({ date: "2026-12-25" }))).toBe(true);
+    expect(proprHeld(loma({ date: "2026-12-24" }))).toBe(false);
+    expect(proprHeld(loma({ date: "2026-12-26", status: "open" }))).toBe(true);
+    expect(proprHeld(loma({ date: "2026-12-26", status: "win" }))).toBe(false);
+    expect(proprHeld(loma({ date: "2026-12-26", own: { hold: false } }))).toBe(false);
+    expect(proprHeld(trade({ date: "2026-12-26" }))).toBe(false);
+    expect(proprHeld(trade({ hold: true } as never))).toBe(true);
+  });
+  it("works that coach's zone in parts: a third at its edge, the rest resting on toward the stop, one trade's risk in all", () => {
+    const at = Date.parse("2026-12-26T00:00:00Z");
+    const zec = (x: object = {}) => trade({ source: "haven-loma", side: "short", entry: 822.5, entryZone: [815, 830], stop: 846, target: 735, postedAt: new Date(at - 300_000).toISOString(), ...x } as never);
+    const on = (mid: number, t = zec(), scale = 1) => proprJudge(t, { ...market, mid }, 25_000, empty(), at, scale);
+    // Price short of the zone: the first third rests at its edge, three more beyond it.
+    const k = on(812).ticket!;
+    expect(k).toMatchObject({ side: "short", entry: 815, stop: 846, target: 735 });
+    expect(k.market).toBeUndefined();
+    expect(k.rungs!.map((r) => r.entry)).toEqual([818.75, 822.5, 826.25]);
+    const sizes = [k.size, ...k.rungs!.map((r) => r.size)];
+    expect(sizes[0] / sizes.reduce((x, y) => x + y)).toBeCloseTo(1 / 3, 1);
+    expect(new Set(k.rungs!.map((r) => r.size)).size).toBe(1);
+    // All of it filled and stopped loses what one trade may, fees included, and no more.
+    const loss = [{ entry: k.entry, size: k.size }, ...k.rungs!].reduce((x, r) => x + r.size * (846 - r.entry + r.entry * 2 * 0.00075), 0);
+    expect(k.risk).toBeCloseTo(loss, 1);
+    expect(k.risk).toBeLessThanOrEqual(100);
+    expect(k.risk).toBeGreaterThan(95);
+    // Inside the zone: the first third at the price now, the rest only beyond it. A coach who is in changes nothing.
+    const mid = on(824, zec({ status: "open" })).ticket!;
+    expect(mid.market).toBe(true);
+    expect(mid.entry).toBeLessThan(824);
+    expect(mid.entry).toBeGreaterThan(820);
+    expect(mid.rungs!.every((r) => r.entry > 824 && r.entry < 830)).toBe(true);
+    expect(mid.risk).toBeLessThanOrEqual(100);
+    // Beyond it, toward the stop: it waits for price to come back.
+    expect(on(835).why).toBe("price is past his zone");
+    expect(proprLater("price is past his zone")).toBe(true);
+    expect(on(847).why).toBe("price is past the stop");
+    // The middle of the zone written down as his entry does not halve it; a worked-out stop does. His own scale counts.
+    expect(on(812, zec({ inferred: ["entry"] })).ticket!.risk).toBeGreaterThan(95);
+    expect(on(812, zec({ inferred: ["stop"] })).ticket!.risk).toBeLessThanOrEqual(50);
+    expect(on(812, zec(), 0.5).ticket!.risk).toBeLessThanOrEqual(50);
+    // The owner's own entry is where it starts.
+    const own = on(812, proprCall(zec({ own: { entry: 820, at: { entry: "2026-12-25T23:50:00Z" } } }))).ticket!;
+    expect(own.entry).toBe(820);
+    expect(own.rungs!.every((r) => r.entry > 820 && r.entry < 830)).toBe(true);
+    // Outside the zone it is one price of his: a plain order, never sold under it at the price now.
+    for (const entry of [800, 835]) {
+      const plain = on(812, proprCall(zec({ own: { entry, at: { entry: "2026-12-25T23:50:00Z" } } })));
+      expect(plain.ticket?.rungs).toBeUndefined();
+      expect(plain.ticket?.market).toBeUndefined();
+    }
+    // The coach in, with some taken off: not the trade he entered. And a zone far behind price is not rested for.
+    expect(on(812, zec({ status: "open", events: [{ at: new Date(at - 60_000).toISOString(), kind: "tp", pct: 50, price: 800 }] })).why).toBe("he has changed it since");
+    expect(on(700, zec({ status: "open", target: 600 })).why).toBe("price is far from his zone");
+    // A long, the other way up. Another coach's zone, and his own older calls, are one order as ever.
+    const long = proprJudge(zec({ side: "long", entryZone: [96, 100], entry: 98, stop: 92, target: 115 }), market, 25_000, empty(), at).ticket!;
+    expect([long.entry, ...long.rungs!.map((r) => r.entry)]).toEqual([100, 99, 98, 97]);
+    expect(on(812, zec({ source: "coach-a" })).ticket!.rungs).toBeUndefined();
+    expect(proprJudge(zec({ postedAt: ago(5) }), { ...market, mid: 812 }, 25_000, empty(), NOW).ticket!.rungs).toBeUndefined();
+    // With a zone it is no longer held; without one it still is.
+    expect(proprHeld(zec())).toBe(false);
+    expect(proprHeld(zec({ entryZone: undefined }))).toBe(true);
+    expect(proprHeld(zec({ own: { hold: true } }))).toBe(true);
   });
   it("does not rest a limit where a planned breakout would fill early", () => {
     expect(judge(trade(), { ...market, mid: 98 }).why).toBe("waits for a breakout");
