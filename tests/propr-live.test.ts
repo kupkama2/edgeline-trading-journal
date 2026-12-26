@@ -1058,6 +1058,32 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.posts).toBe(posts + 1);
     expect((await doc()).trades[0].sends[0].sent).toBe(2);
   });
+  it("a fill a woken pass saw is not given up sooner than one the loop saw, its position not listed yet", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    const on = fake.positions.splice(0);
+    const from = now();
+    await m.proprLiveTick(from, true);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", filledWoken: true });
+    // The loop's passes a second later and on: on main the third that counts comes a minute after the fill was seen.
+    for (const s of [1, 21, 41]) await m.proprLiveTick(from + s * 1000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", gone: 2 });
+    fake.positions.push(...on);
+    await m.proprLiveTick(from + 61_000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", gone: 0 });
+    expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
+  });
+  it("remembers that a trade's stop went out though the pass fails on another call after it", async () => {
+    await noStopListed();
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    fake.fail = (_method, path) => (path.includes("/margin-config/") ? 500 : null);
+    const before = fake.posts;
+    for (let i = 0; i < 5; i++) await expect(woken()).rejects.toThrow();
+    expect(fake.posts).toBe(before + 1);
+    expect((await doc()).trades[0].sends[0]).toMatchObject({ sent: 1, woken: true, orders: [{ type: "stop_market" }] });
+  });
   it("closes a position once while Propr still lists it: again only by the loop, an interval after the close went out", async () => {
     await begin();
     await put(fresh());
@@ -1973,6 +1999,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await press("cut", "a")).status).toBe(200);
     for (let i = 0; i < 3; i++) await tick();
     expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
+    // Pressed again within half a minute, though the first is done: what is left may not be listed yet.
+    expect((await press("cut", "a")).body.message).toMatch(/already/);
     for (let i = 0; i < 3; i++) await tick();
     expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
   });

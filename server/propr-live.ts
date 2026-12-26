@@ -172,7 +172,10 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
 
   const pos = positions.find((p) => p.base === k.coin && p.positionSide === k.side) ?? null;
-  t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + (counts ? 1 : 0);
+  // A fill a woken pass saw may not have its position listed a moment later: the loop counts from an interval on, as
+  // when it saw the fill itself. Taken as closed too soon, a position that is on would lose its stop.
+  const early = t.filledWoken && t.filledAt != null && now - t.filledAt < every;
+  t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + (counts && !early ? 1 : 0);
   // An order that filled while it was being taken back only to be sent again is a trade like any other: kept, with its stop.
   if (t.state === "resting" && pos && KEEP_IF_FILLED.includes(t.how ?? "")) delete t.how;
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
@@ -221,7 +224,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if (s.why) t.how = s.why;
         for (const o of s.orders) await propr.cancel(account, o);
       } else if (s.do === "opened") {
-        Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined });
+        Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined, ...(counts ? {} : { filledWoken: true }) });
         tell(`${name} filled at ${hlWire(k.entry)}, stop ${hlWire(t.stop)}`);
       } else if (s.do === "stop") {
         if (s.bare && (t.badStop ?? 0) >= 3) {
@@ -441,6 +444,8 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
 };
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
+/** How long after the owner took a part off he can take another. */
+const CUT_WAIT_MS = 30_000;
 /** How often an order nobody follows was asked to be cancelled, by its id. */
 const strayTries = new Map<string, number>();
 /** How old an order must be before it counts as one nobody follows. */
@@ -1048,7 +1053,8 @@ export function registerProprLiveRoutes(app: Express): void {
             // Part of a filled trade off at the market; the next pass does it.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state === "open");
             if (!t) return { message: "That trade is not on." };
-            if ((t.cuts ?? []).some((k) => !t.took.includes(k.at))) return { message: "One part is being taken off already." };
+            // Half a minute from the press too: until Propr lists what is left, another would be worked out on what was on before.
+            if ((t.cuts ?? []).some((k) => !t.took.includes(k.at) || Date.now() - Date.parse(k.at) < CUT_WAIT_MS)) return { message: "One part is being taken off already." };
             t.cuts = [...(t.cuts ?? []), { at: new Date().toISOString(), pct: want.data.pct ?? 50 }];
             await save(doc);
           } else if (want.data.do === "edit") {

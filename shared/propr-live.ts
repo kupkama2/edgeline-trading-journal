@@ -128,6 +128,8 @@ export interface LiveTrade {
   /** What those still resting would lose at the stop in force, and how many have filled. */
   rest?: number;
   added?: number;
+  /** A woken pass saw it filled. */
+  filledWoken?: true;
   /** When an order that takes all of it off last went out (ms), and whether a woken pass sent it. */
   closeSent?: { at: number; woken?: true };
   /** The owner asked for it to be closed. */
