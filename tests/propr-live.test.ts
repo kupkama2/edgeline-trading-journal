@@ -1030,9 +1030,185 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(both.rows.map((x) => x.length)).toEqual([31, 22]);
       expect(offsets().sort((a, b) => a - b)).toEqual(Array.from({ length: 16 }, (_, i) => i * 2));
     });
+    describe("on a long-lived account", () => {
+      const ids = (xs: { orderId: string }[]) => xs.map((o) => o.orderId);
+      const live = (id: string) => order({ orderId: id, intentId: id, status: "open" });
+      /** The clock, moved on by hand: rows are left unread once they have been the same for ten minutes. */
+      let ahead = 0;
+      let at: ReturnType<typeof vi.spyOn> | null = null;
+      beforeEach(() => {
+        const clock = Date.now.bind(Date);
+        ahead = 0;
+        at = vi.spyOn(Date, "now").mockImplementation(() => clock() + ahead);
+      });
+      afterEach(() => at?.mockRestore());
+      const read = async (api: typeof import("../server/propr-api")) => {
+        fake.log = [];
+        const got = await api.propr.orders("acc");
+        expect(ids(got)).toEqual(ids(fake.orders));
+        expect(got.map((o) => o.status)).toEqual(fake.orders.map((o) => o.status));
+        return offsets().sort((a, b) => a - b);
+      };
+      it("asks only for the pages that can have changed, and has every row all the same", async () => {
+        const api = await import("../server/propr-api");
+        // The newest first: two orders resting, forty that ended.
+        fake.orders = [live("n1"), live("n2"), ...rows(40)];
+        await read(api);
+        // Just read, any of them may still change: every page.
+        expect(await read(api)).toHaveLength(22);
+        ahead = 11 * 60_000;
+        // The page with the two that rest, and the one on the last row: the list is as long as it was.
+        expect(await read(api)).toEqual([0, 41]);
+        // One of them filled, and a new one before it: seen, and the list read to its new end.
+        fake.orders = [live("n3"), order({ orderId: "n1", intentId: "n1", status: "filled" }), ...fake.orders.slice(1)];
+        expect(await read(api)).toEqual([0, 41, 43]);
+        // The other way about, new rows at the end: read on from there.
+        fake.orders = [...fake.orders, live("n4"), live("n5"), live("n6")];
+        expect(await read(api)).toEqual([0, 2, 42, 45, 46]);
+        // What rests at either end is read each time, the ones that ended between them are not.
+        expect(await read(api)).toEqual([0, 2, 42, 44, 45]);
+        // The fills too, none of which can change.
+        fake.fills = Array.from({ length: 30 }, (_, i) => ({ tradeId: `f${i}`, positionId: "p", realizedPnl: "1", fee: "0" }));
+        const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).map((r) => Number(r.q.get("offset"))).sort((a, b) => a - b);
+        await api.propr.fills("acc");
+        ahead += 11 * 60_000;
+        fake.log = [];
+        expect(await api.propr.fills("acc")).toHaveLength(30);
+        expect(asked()).toEqual([0, 29]);
+        fake.fills = [{ tradeId: "new", positionId: "p", realizedPnl: "-5", fee: "0" }, ...fake.fills];
+        fake.log = [];
+        expect((await api.propr.fills("acc")).map((f) => f.tradeId)).toEqual(fake.fills.map((f) => f.tradeId));
+        expect(asked()).toEqual([0, 29, 31]);
+      });
+      it("reads the whole list at the first row that is not where it was", async () => {
+        const api = await import("../server/propr-api");
+        const start = async () => {
+          fake.orders = [live("n1"), ...rows(40)];
+          ahead += 16 * 60_000;
+          await read(api);
+          ahead += 11 * 60_000;
+          expect(await read(api)).toEqual([0, 40]);
+        };
+        const whole = (asked: number[]) => expect(asked.length).toBeGreaterThan(15);
+        // An order that shows late, among the ones read: not at the start, where a new one would stand.
+        await start();
+        fake.orders = [fake.orders[0], live("late"), ...fake.orders.slice(1)];
+        whole(await read(api));
+        // One that shows late among the ones left unread: the last row is no longer where it was.
+        await start();
+        fake.orders = [...fake.orders.slice(0, 20), live("late"), ...fake.orders.slice(20)];
+        whole(await read(api));
+        // A row gone from among them.
+        await start();
+        fake.orders = [...fake.orders.slice(0, 20), ...fake.orders.slice(21)];
+        whole(await read(api));
+        // One gone and one come in the same read: the first page shows it.
+        await start();
+        fake.orders = [live("n9"), ...fake.orders.slice(1)];
+        whole(await read(api));
+        // Listed the other way round all at once.
+        await start();
+        fake.orders = [...fake.orders].reverse();
+        whole(await read(api));
+        // Pages cut shorter than they were: the rows that rest are read on to, a page after the other, or the whole list is.
+        await start();
+        fake.orders = [live("n1"), live("n2"), live("n3"), live("n4"), ...fake.orders.slice(4)];
+        await read(api);
+        fake.pageRows = 2;
+        expect(await read(api)).toEqual([0, 2, 40]);
+        fake.pageRows = 1;
+        whole(await read(api));
+        fake.pageRows = 3;
+        // A hundred new orders at once, more than a page of them.
+        await start();
+        fake.orders = [...rows(5, 500), ...fake.orders];
+        whole(await read(api));
+        // A filter Propr does not honour changes nothing: none is asked for.
+        expect(fake.log.every((r) => !r.q.get("status"))).toBe(true);
+      });
+      it("believes a row left unread for a quarter of an hour at most", async () => {
+        const api = await import("../server/propr-api");
+        fake.orders = [live("n1"), ...rows(40)];
+        await read(api);
+        ahead = 11 * 60_000;
+        expect(await read(api)).toEqual([0, 40]);
+        // Propr changes an order that had ended, against all it says: the next whole read has it.
+        fake.orders = fake.orders.map((o) => (o.orderId === "h20" ? { ...o, cumulativeQuantity: "7" } : o));
+        ahead = 16 * 60_000;
+        fake.log = [];
+        const got = await api.propr.orders("acc");
+        expect(offsets().length).toBeGreaterThan(15);
+        expect(got.find((o) => o.orderId === "h20")?.cumulativeQuantity).toBe("7");
+        // And it is read again for ten minutes, having changed.
+        ahead += 1;
+        expect((await read(api)).length).toBeGreaterThan(8);
+      });
+      it("has the list as it is after any run of changes, expected or not, also between two answers", async () => {
+        const api = await import("../server/propr-api");
+        let seed = Number(process.env.FUZZ_SEED) || 7;
+        const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+        fake.orders = [live("a0"), live("a1"), ...rows(60)];
+        let made = 0;
+        let part = 0;
+        const change = () => {
+          const o = fake.orders;
+          const at = 1 + rnd(o.length - 1);
+          const what = rnd(12);
+          if (what < 4) fake.orders = [live(`x${made++}`), ...o];
+          else if (what < 6) fake.orders = [...o, live(`x${made++}`)];
+          else if (what < 9) fake.orders = o.map((x, i) => (i === rnd(4) || i === o.length - 1 - rnd(4) ? { ...x, status: x.status === "open" ? "filled" : x.status } : x));
+          else if (what === 9) fake.orders = [...o.slice(0, at), live(`x${made++}`), ...o.slice(at)];
+          else if (what === 10) fake.orders = [...o.slice(0, at), ...o.slice(at + 1)];
+          else fake.orders = [...o.slice(0, at), ...o.slice(at, at + 5).reverse(), ...o.slice(at + 5)];
+        };
+        const f = globalThis.fetch;
+        try {
+          for (let step = 0; step < 150; step++) {
+            ahead += rnd(3) ? 11 * 60_000 : 60_000;
+            const before = fake.orders;
+            // One read in three has the list change while its pages are on their way.
+            let due = rnd(3) === 0 ? 1 + rnd(3) : 0;
+            vi.stubGlobal("fetch", async (u: string, i?: RequestInit) => {
+              const got = await f(u, i);
+              if (/\/orders\?/.test(String(u)) && due && !--due) change();
+              return got;
+            });
+            fake.log = [];
+            const got = await api.propr.orders("acc");
+            const ended = fake.orders === before;
+            if (ended) {
+              expect(got.map((o) => `${o.orderId} ${o.status}`)).toEqual(before.map((o) => `${o.orderId} ${o.status}`));
+              if (offsets().length < 8) part++;
+            } else {
+              // Changed under the read: no row that was there before and after is missing, and none is there twice.
+              const has = new Set(ids(got));
+              expect(has.size).toBe(got.length);
+              for (const o of before) if (fake.orders.includes(o)) expect(has.has(o.orderId)).toBe(true);
+            }
+            vi.stubGlobal("fetch", f);
+            if (rnd(2)) change();
+          }
+        } finally {
+          vi.stubGlobal("fetch", f);
+        }
+        // Many of them were a few pages only.
+        expect(part).toBeGreaterThan(5);
+      });
+      it("asks again for the same few pages after a lost answer", async () => {
+        const api = await import("../server/propr-api");
+        fake.orders = [live("n1"), ...rows(40)];
+        await read(api);
+        ahead = 11 * 60_000;
+        fake.fail = (_m, path, q) => (path.endsWith("/orders") && q.get("offset") === "40" ? "cut" : null);
+        await expect(api.propr.orders("acc")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+        fake.fail = null;
+        expect(await read(api)).toEqual([0, 40]);
+      });
+    });
     it("goes back to a page after the other once a read failed, and for a while for every list when Propr asks for fewer requests", async () => {
       const api = await import("../server/propr-api");
-      fake.orders = rows(31);
+      // Resting, all of them: orders that ended long ago are not asked for again (below).
+      fake.orders = rows(31).map((o) => ({ ...o, status: "open" }));
       fake.fills = Array.from({ length: 5 }, (_, i) => ({ tradeId: `f${i}`, positionId: "p", realizedPnl: "0", fee: "0" }));
       await api.propr.orders("acc");
       await api.propr.fills("acc");
