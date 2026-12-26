@@ -1453,6 +1453,52 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       for (let i = 0; i < 3; i++) await tick();
       expect(could("take_profit_limit", 115)).toBeCloseTo(Number(e.quantity), 6);
     });
+    it("gives up a refused target after three tries, says so once, and tries again when the owner gives it again", async () => {
+      await ready();
+      await put(second());
+      await tick();
+      fake.fill(entryAt("98"));
+      await tick();
+      await put(fresh());
+      await tick();
+      await tick();
+      const e = entryAt("100");
+      const whole = Number(e.quantity);
+      const fillTo = (q: number) => {
+        fake.positions[0].quantity = String(held() + q - Number(e.cumulativeQuantity));
+        Object.assign(e, { status: q >= whole ? "filled" : "partially_filled", cumulativeQuantity: String(q), averageFillPrice: "100" });
+      };
+      fillTo(whole - 0.05);
+      for (let i = 0; i < 3; i++) await tick();
+      expect(could("take_profit_limit", 115)).toBeCloseTo(whole - 0.05, 6);
+      // The last of it is too little for an order of its own.
+      let tries = 0;
+      fake.refuse = (o) => /take/.test(o.type) && Number(o.quantity) < 0.1 && ++tries > 0;
+      const told = vi.spyOn(await import("../server/telegram"), "sendTelegram").mockResolvedValue(true);
+      fillTo(whole);
+      vi.useFakeTimers({ toFake: ["Date"], now: now() });
+      try {
+        for (let i = 0; i < 20; i++) {
+          vi.setSystemTime(Date.now() + 200_000);
+          await m.proprLiveTick(Date.now());
+        }
+        expect(tries).toBe(3);
+        const said = told.mock.calls.map((c) => String(c[0])).filter((x) => /refused its target/.test(x));
+        expect(said).toHaveLength(1);
+        expect(said[0]).toMatch(/for 0\.05 of it, the rest has one/);
+        expect(could("stop_market", 95)).toBeCloseTo(whole, 6);
+        fake.refuse = null;
+        expect((await press("edit", "t1", { target: 115 })).status).toBe(200);
+        for (let i = 0; i < 2; i++) {
+          vi.setSystemTime(Date.now() + 20_000);
+          await m.proprLiveTick(Date.now());
+        }
+        expect(could("take_profit_limit", 115)).toBeCloseTo(whole, 6);
+      } finally {
+        vi.useRealTimers();
+        told.mockRestore();
+      }
+    });
     it("charges no trade with a sale Propr lists late", async () => {
       const { a, b } = await two();
       // The fills are ahead of the orders: they say whose it was at once.
@@ -3309,6 +3355,31 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 140_000 + i * 20_000);
     expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ state: "open", stop: 96 });
     expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["96"]);
+  });
+  it("looks again at a call saved without a stop once it has one, and judges it as any other", async () => {
+    await begin();
+    const calls = [
+      { id: "w", entry: 100 },
+      { id: "in", instrument: "BTC", entry: 100, status: "open" as const },
+      { id: "gone", instrument: "ETH", entry: 90, status: "open" as const },
+      // Said two days ago: price may have been through its stop since. One that still waits is taken all the same.
+      { id: "old", instrument: "SOL", entry: 100, status: "open" as const, postedAt: iso(now() - 48 * 3600_000) },
+    ];
+    for (const c of calls) await put(fresh({ ...c, stop: undefined, target: 115 } as never));
+    await tick();
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).decisions.map((d) => d.why)).toEqual(Array(4).fill("no usable entry and stop"));
+    // Worked out later. The last one's price has left by then.
+    for (const c of calls) await put(fresh({ ...c, stop: c.entry - 10, target: 115, inferred: ["stop"] } as never));
+    await tick();
+    await tick();
+    const d = await doc();
+    expect(d.trades.map((t) => t.id).sort()).toEqual(["in", "w"]);
+    expect(d.trades.map((t) => t.ticket.risk).every((r) => r < 60)).toBe(true);
+    expect(d.decisions.find((x) => x.id === "gone")).toMatchObject({ ticket: null, why: "price has left the entry" });
+    expect(d.decisions.find((x) => x.id === "old")).toMatchObject({ ticket: null, why: "no usable entry and stop" });
+    expect(d.decisions).toHaveLength(4);
   });
   it("holds a call back until the owner lets it go, and takes back an order resting for it", async () => {
     await begin();
