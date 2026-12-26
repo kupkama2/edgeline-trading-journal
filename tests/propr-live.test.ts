@@ -2262,6 +2262,18 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await pass(3);
       expect(resting()).toEqual([]);
     });
+    it("go out again too when price stops between the entry's own distance and the rounded one's", async () => {
+      // 6984.96, sent as 6985: at 7055.54 the first is 1 % away, the second is not.
+      await boxes(6984.96);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7055.54;
+      await pass(4);
+      expect(resting()).toEqual([]);
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([6985]);
+    });
     it("the one price has come clearly nearer to takes the resting order's place, one order at a time", async () => {
       await boxes(6972, 6985);
       await pass(17);
@@ -2303,12 +2315,49 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await boxes(6985, 7018);
       await pass(17);
       price = 7008;
-      // The day has no room for a trade: what rests stays.
+      // With fees like these the nearer one's stop is too near: refused, and what rests stays.
       const live = await doc();
       await store.set("meta", "proprLive", JSON.stringify({ ...live, testOther: { ...live.testOther, fee: 0.01 } }), iso(at));
       await pass(4);
       expect(resting()).toEqual([6985]);
       expect(fake.entries).toHaveLength(1);
+    });
+    it("makes no room beside an order set by hand on Propr: the market is taken either way", async () => {
+      await boxes(6985);
+      await pass(17);
+      await boxes(6985, 7018);
+      await pass(17);
+      price = 7008;
+      // Far below, on the same market.
+      fake.orders.push({ ...fake.on.find((o) => !o.reduceOnly)!, orderId: "H1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", orderGroupId: "H", price: "6900" });
+      await pass(4);
+      expect(resting()).toEqual([6985, 6900]);
+      fake.orders = fake.orders.filter((o) => o.orderId !== "H1");
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+    });
+    it("one the owner gave his own stop and target is not taken back to go out again without them", async () => {
+      await boxes(6985, 7018);
+      await pass(17);
+      const live = await doc();
+      expect(resting()).toEqual([7013]);
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, trades: live.trades.map((t) => ({ ...t, mine: { stop: 7040, target: 6950 } })) }), iso(at));
+      price = 6990;
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+    });
+    it("one not listed yet is waited for: never two orders with one of them followed by nobody", async () => {
+      await boxes(6985, 7018);
+      for (let i = 0; i < 20 && !fake.entries.length; i++) await pass();
+      expect(resting()).toEqual([7013]);
+      // Propr has it, its list does not show it for two and a half minutes.
+      for (const o of fake.orders) o.listedFrom = at + 150_000;
+      price = 6990;
+      await pass(7);
+      expect(resting()).toEqual([7013]);
+      await pass(5);
+      expect(resting()).toEqual([6985]);
+      expect((await doc()).trades.filter((t) => t.state !== "done")).toMatchObject([{ ticket: { entry: 6985 } }]);
     });
     it("one that filled while it was to make room is kept, with its stop", async () => {
       await boxes(6985, 7018);

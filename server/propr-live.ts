@@ -832,7 +832,7 @@ async function pass(now: number): Promise<void> {
       // A price that cannot be read is not known, and nothing is done on it: the order is still taken back when it
       // is to be, and a fill still gets its stop.
       const px = t.state !== "resting" ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin).catch(() => 0);
-      const away = !hand && px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > (level ? OTHER.leave : PROPR_LIMITS.leave) * px ? AWAY : null;
+      const away = !hand && !level && px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
       const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
@@ -842,14 +842,20 @@ async function pass(now: number): Promise<void> {
       // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
       const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
-      const nearer = t.state === "resting" && t.id.startsWith("lv:limit:") && !t.quit && (await nearerLevel(t)) ? AGAIN[9] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;
         throw err;
       });
       sight.read++;
+      // A level's order is taken back to go out again only once Propr lists it: before that there is nothing to cancel.
+      // Not one the owner gave a stop or target of his own, which a new order would lose, nor beside an order not ours.
+      const entryId = idOf(account, t.at, t.id, "entry");
+      const swaps = t.state === "resting" && t.id.startsWith("lv:limit:") && !t.mine && orders.some((o) => o.intentId === entryId && isLive(o));
+      const left = swaps && px > 0 && Math.abs(t.plan.entry - px) / px > OTHER.leave ? AWAY : null;
+      const alone = !orders.some((o) => o.intentId !== entryId && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && isLive(o));
+      const nearer = swaps && alone && !left && !t.quit && (await nearerLevel(t)) ? AGAIN[9] : null;
       const his = call ? shiftCall(call, t.gap ?? 0) : null;
-      const why = (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full ?? nearer;
+      const why = (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? left ?? full ?? nearer;
       await follow(doc, t, his, orders, positions, now, why, fills);
       // Parts of its zone taken back for want of room: out again, the nearest first, as far as there is room now. The
       // loop's passes only, and not while the server this one replaces may still act on a record without them.
