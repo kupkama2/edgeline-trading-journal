@@ -13,7 +13,7 @@ export function TradeDrawer({ symbol, side, source, facts, onClose, children }: 
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   if (useLayout().version !== "v5") return <>{children}</>;
   return <Sheet open onOpenChange={open => { if (!open) onClose(); }}>
-    <SheetContent onOpenAutoFocus={event => {
+    <SheetContent side="center" onOpenAutoFocus={event => {
       // Opening the drawer must not prime a management action for the next Enter.
       event.preventDefault();
       title.current?.focus();
@@ -32,8 +32,8 @@ export function TradeDrawer({ symbol, side, source, facts, onClose, children }: 
         event.preventDefault();
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
       }
-    }} aria-describedby={undefined} className="flex w-full flex-col gap-0 p-0 sm:max-w-[min(94vw,1080px)]" data-testid="trade-drawer">
-      <SheetTitle ref={title} tabIndex={-1} className="outline-none flex flex-wrap items-center gap-2 border-b border-border py-3 pl-4 pr-12 text-base">
+    }} aria-describedby={undefined} className="flex w-full flex-col gap-0 p-0 sm:max-w-[min(94vw,1200px)]" data-testid="trade-drawer">
+      <SheetTitle ref={title} tabIndex={-1} className="outline-none shrink-0 flex flex-wrap items-center gap-2 border-b border-border py-3 pl-4 pr-12 text-base">
         <SymbolIcon symbol={symbol} size={24} />
         {symbol}
         <span className="text-sm font-normal capitalize">{side}</span>

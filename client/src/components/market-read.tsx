@@ -484,10 +484,17 @@ export const MarketRead = memo(function MarketRead({
               tabIndex={iv ? 0 : undefined}
               aria-pressed={iv ? on : undefined}
               onClick={() => iv && !dragged.current && onInterval(iv)}
-              onKeyDown={(e) => iv && e.key === "Enter" && onInterval(iv)}
+              onKeyDown={(e) => {
+                if (!iv || (e.key !== "Enter" && e.key !== " ")) return;
+                e.preventDefault();
+                e.stopPropagation();
+                onInterval(iv);
+              }}
+              onFocus={(e) => e.currentTarget.matches(":focus-visible") && setHover(tf)}
+              onBlur={() => setHover(null)}
               onMouseEnter={() => setHover(tf)}
               title={read ? `ADX ${Math.round(read.adx)} · RSI ${Math.round(read.rsi)} · band ${read.width.toFixed(1)} ATR${ranging ? ` · ${Math.round(read.rpos * 100)}% of the range` : ""}` : "Not enough candles yet"}
-              className={`${iv ? "cursor-pointer" : ""} outline-offset-[-1px] hover:brightness-125 ${on ? "outline outline-1 outline-[#F2F3F5]/70" : ""}`}
+              className={`${iv ? "cursor-pointer" : ""} outline-offset-[-1px] hover:brightness-125 focus-visible:brightness-125 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white ${on ? "outline outline-1 outline-[#F2F3F5]/70" : ""}`}
               data-testid={`market-read-${tf}`}
             >
               <div className={`${cell} pt-0.5 font-semibold`} style={{ background: !read || ranging ? mix(NEUTRAL, 0.9) : fill(read.score) }}>
