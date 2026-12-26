@@ -380,6 +380,7 @@ const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTa
 export function TradeTerminalChart({
   symbol,
   personal = true,
+  focus = false,
   binancePair = false,
   levels,
   marks,
@@ -395,6 +396,8 @@ export function TradeTerminalChart({
 }: {
   symbol: string;
   personal?: boolean;
+  /** Open on the entry and stop of a running or waiting trade, a target beyond 2R behind a button (Home). Without it the whole trade is in view. */
+  focus?: boolean;
   binancePair?: boolean;
   levels: ChartLevel[];
   marks?: ChartMark[];
@@ -411,7 +414,7 @@ export function TradeTerminalChart({
 }) {
   const sym = symbol.toUpperCase();
   const fromMs = from != null ? from * 1000 : null;
-  const active = position && position.to == null ? position : null;
+  const active = focus && position && position.to == null ? position : null;
   const [full, setFull] = useState(false);
   const [tf, setTf] = useState<Tf>(() => {
     if (active) return openingInterval(active.ahead ? null : fromMs, active);

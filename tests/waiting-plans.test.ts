@@ -36,5 +36,12 @@ it("uses remaining size, side and multiplier and flags incomplete or split prote
   expect(stopRisk({...entry,stop:102})).toBe(-2);
   expect(stopRisk({...entry,stop:100})).toBe(0);
   expect(stopRisk({...entry,stop:95,exits:[{...stop,size:.5}]})).toBeNull();
+  // Two stops for more than the position, or for less: which part each guards is not known.
   expect(stopRisk({...entry,stop:95,exits:[stop,{...stop,price:90}]})).toBeNull();
+  expect(stopRisk({...entry,stop:95,exits:[{...stop,size:.4},{...stop,size:.4,price:90}]})).toBeNull();
+  // Trades sharing a position, a stop each: never the nearest stop for all of it.
+  expect(stopRisk({...entry,price:3000,stop:2900,exits:[{...stop,price:2900,size:.4},{...stop,price:2850,size:.6}]})).toBeCloseTo(130);
+  expect(stopRisk({...entry,side:"short",price:100,size:3,multiplier:2,exits:[{...stop,price:110,size:1},{...stop,price:105,size:2}]})).toBeCloseTo(40);
+  // A stop that closes the whole position names no size.
+  expect(stopRisk({...entry,size:2,stop:95,exits:[{...stop,size:null}]})).toBe(10);
 });

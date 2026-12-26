@@ -48,18 +48,24 @@ export function waitingPlans<T extends Leg>(orders: T[]) {
 }
 
 type RiskLeg = { price:number|null; size:number|null; multiplier?:number; stop?:number|null };
+/** What is lost if every stop is hit, before costs. Null where that cannot be told: a leg with no stop, or a part no stop covers. */
 export function stopRisk(row: RiskLeg & {side:string; entries?:RiskLeg[]; exits?:(RiskLeg & {kind?:string})[]}) {
   const stops = row.exits?.filter(o => o.kind?.startsWith('stop')) ?? [];
   const entries = row.entries ?? [row];
   const qty = entries.reduce((n,e) => n + (e.size ?? 0), 0);
-  if (stops.some(o => o.price !== row.stop)) return null;
-  if (stops.length && stops.every(o => o.size != null) &&
-      stops.reduce((sum,o) => sum + o.size!, 0) < qty * (1-1e-9)) return null;
+  const covered = stops.reduce((sum,o) => sum + (o.size ?? 0), 0);
+  if (stops.length && stops.every(o => o.size != null) && covered < qty * (1-1e-9)) return null;
+  const away = (price: number, sl: number) => (row.side === 'short' ? -1 : 1) * (price - sl);
+  if (stops.some(o => o.price !== stops[0].price)) {
+    // Trades sharing one position, each with its own stop: exact when the stops together are the position, no more and no less.
+    if (row.entries || covered > qty * (1+1e-9) || !row.price || !stops.every(o => o.size && o.price)) return null;
+    return stops.reduce((sum,o) => sum + away(row.price!, o.price!) * o.size!, 0) * (row.multiplier ?? 1);
+  }
   let risk = 0;
   for (const leg of entries) {
-    const sl = stops.length ? row.stop : leg.stop;
+    const sl = stops.length ? stops[0].price : leg.stop;
     if (!sl || sl <= 0 || !leg.price || leg.price <= 0 || !leg.size || leg.size <= 0) return null;
-    const loss = (row.side === 'short' ? -1 : 1) * (leg.price - sl);
+    const loss = away(leg.price, sl);
     if (row.entries && loss < 0) return null;
     risk += loss * leg.size * (leg.multiplier ?? 1);
   }
