@@ -323,6 +323,8 @@ class FakePropr {
 const mids: Record<string, string> = {};
 /** Hyperliquid answering "too many requests": to its prices, to its lists of markets. */
 const venueDown = { mids: false, markets: false };
+/** What was asked of Hyperliquid, by kind. */
+const venueAsked: string[] = [];
 /** Candles by coin, as Hyperliquid sends them. */
 const bars: Record<string, { t: number; c: number }[]> = {};
 /** Hyperliquid, its own book and the one with stocks, metals and indices. */
@@ -426,6 +428,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake = new FakePropr();
     Object.assign(mids, { ABC: "101", BTC: "101", ETH: "101", SOL: "101", XRP: "101" });
     Object.assign(venueDown, { mids: false, markets: false });
+    venueAsked.length = 0;
     const answer = async (url: unknown, init?: any) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
@@ -451,7 +454,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
           fake.loseRead = false;
           throw new TypeError("fetch failed");
         }
-      } else out = (body.type === "allMids" ? venueDown.mids : venueDown.markets && body.type !== "candleSnapshot") ? { status: 429, json: null } : { status: 200, json: venue(body) };
+      } else if (venueAsked.push(String(body.type))) out = (body.type === "allMids" ? venueDown.mids : venueDown.markets && body.type !== "candleSnapshot") ? { status: 429, json: null } : { status: 200, json: venue(body) };
       return new Response(JSON.stringify(out.json), { status: out.status, headers: { "content-type": "application/json" } });
     };
     vi.resetModules();
@@ -1678,6 +1681,44 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(await seen(() => fake.passes === from + 3, 1000)).toBe(true);
     expect(fake.passAt[from + 2] - fake.passAt[from + 1]).toBeLessThan(1000);
   }, 15_000);
+  it("asks for Hyperliquid's prices beside Propr's lists, not after them, and reads them anew when the lists were slow", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    await tick();
+    const prices = () => venueAsked.filter((x) => x === "allMids").length;
+    /** One pass with Propr's lists held back for `ms`: how often prices were asked for before the lists came, and in all. */
+    const pass = async (ms: number) => {
+      venueAsked.length = 0;
+      let free = () => {};
+      fake.hold = new Promise<void>((r) => (free = r));
+      fake.holdOnly = (method) => method === "GET";
+      const made = tick();
+      await new Promise((r) => setTimeout(r, ms));
+      const before = prices();
+      fake.hold = null;
+      free();
+      await made;
+      return [before, prices()];
+    };
+    // The order rests, so the pass needs its price: on its way while the lists still are, and not asked for twice.
+    expect(await pass(40)).toEqual([1, 1]);
+    // The lists came long after the prices: those are not used for an order, and are read again.
+    m.setAhead(30);
+    expect(await pass(120)).toEqual([1, 2]);
+    // Prices that could not be read at the start are asked for again when they are needed, as they always were.
+    m.setAhead(1500);
+    venueDown.mids = true;
+    await pass(40);
+    venueDown.mids = false;
+    // A pass that needs none asks for none, and neither does the one after it.
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    venueAsked.length = 0;
+    await tick();
+    expect(prices()).toBe(0);
+  });
   it("makes ten passes a minute for what the owner presses, and leaves the rest to the loop", async () => {
     await begin();
     await put(fresh({ id: "far", entry: 50, stop: 45 }));
