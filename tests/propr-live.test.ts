@@ -2263,6 +2263,24 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await third.proprLiveTick(now() + 200_000);
     expect(fake.entries.some((o) => o.base === "ETH")).toBe(true);
 
+    // A deploy that failed: its server made passes and was stopped, the one before it still runs. Its word is older than
+    // the next one's start, and says nothing of who is about.
+    const failed = await server();
+    await failed.proprLiveTick(now() + 2000);
+    failed.setBegan(0);
+    await failed.sayLeft(now() - 1000);
+    const fixed = await server();
+    await fixed.proprLiveTick(now() + 2000);
+    await fixed.proprLiveTick(now() + 22_000);
+    expect(fixed.oldGone(now() + 22_000)).toBe(false);
+    // And one that started on its heels has the name now: that the one before `fixed` left says nothing of it.
+    const late = await server();
+    await late.proprLiveTick(now() + 2000);
+    failed.setBegan(0);
+    await failed.sayLeft(now() + 60_000);
+    await fixed.proprLiveTick(now() + 42_000);
+    expect(fixed.oldGone(now() + 42_000)).toBe(false);
+
     // A server that died without a word: three minutes, as before.
     const fourth = await server();
     await put(fresh({ id: "t3", instrument: "SOL" }));

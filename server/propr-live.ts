@@ -534,7 +534,7 @@ let before: string | null | undefined;
 let beforeLeft = false;
 /** This server is on its way out: it makes no more passes. */
 let leaving = false;
-const serverWord = async (id: string): Promise<{ boot?: string; settled?: boolean } | null> => {
+const serverWord = async (id: string): Promise<{ boot?: string; settled?: boolean; at?: number } | null> => {
   const [row] = await sql<{ body: string }[]>`SELECT body FROM call_sheet_docs WHERE collection = 'server' AND id = ${id}`;
   try {
     return row ? JSON.parse(row.body) : null;
@@ -557,9 +557,12 @@ async function whoElse(now: number): Promise<void> {
     before = typeof was === "string" && was !== BOOT ? was : null;
   }
   if (before == null || oldGone(now)) return;
+  // Another has made a pass since this one took its name down: it is not gone because the one before is.
+  if ((await serverWord("propr"))?.boot !== BOOT) return;
   const left = await serverWord("proprLeft");
-  // One that left while it was itself still waiting for the server before it says nothing of that one.
-  if (left?.boot === before && left.settled === true) beforeLeft = true;
+  // One that left while it was itself still waiting for the server before it says nothing of that one. Nor does one that
+  // left before this one started: it was not what Render replaced (a deploy that failed, a rollback), and that is about still.
+  if (left?.boot === before && left.settled === true && Number(left.at) > began) beforeLeft = true;
 }
 /**
  * This server's last word, on SIGTERM: no more passes from here on (one under way ends under the lock, which the
@@ -569,7 +572,8 @@ export async function sayLeft(now = Date.now()): Promise<void> {
   leaving = true;
   stopProprLive();
   if (before === undefined) return;
-  await sayWord("proprLeft", { boot: BOOT, settled: oldGone(now) });
+  await sayWord("proprLeft", { boot: BOOT, settled: oldGone(now), at: now });
+  console.log("[propr-live] said that this server left");
 }
 /** The lost ladder waits longer: it is sent again only once. */
 const LOST_MS = 6 * 60_000;
@@ -971,7 +975,7 @@ export async function proprLiveTick(now = Date.now(), woken = false): Promise<bo
   busy = true;
   try {
     counts = !woken;
-    return !(await enabled()) || (await alone(async () => (await pass(now), true))) === true;
+    return !(await enabled()) || (await alone(async () => (leaving ? undefined : await pass(now), true))) === true;
   } finally {
     counts = true;
     busy = false;

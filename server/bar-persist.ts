@@ -46,7 +46,11 @@ export async function startBarPersistence(): Promise<void> {
   }
   setInterval(() => void save(), EVERY_MS).unref();
   // Render stops the old server with SIGTERM once the new one is up: one last save on the way out.
-  process.once("SIGTERM", () => {
+  // Not `once`: started through npm it may come twice, and the second would end it before the first is dealt with.
+  let going = false;
+  process.on("SIGTERM", () => {
+    if (going) return;
+    going = true;
     void Promise.allSettled([save(), ...lastWords.map((say) => say())]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref();
   });
