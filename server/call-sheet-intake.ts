@@ -394,7 +394,6 @@ async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, nam
 }
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
-const firstText = (...xs: unknown[]) => xs.find((x): x is string => typeof x === "string" && !!x);
 const zoneOf = (t: Record<string, unknown>): [number, number] | null => {
   const z = entryRange({ ...t, own: undefined } as unknown as CoachTrade);
   return z && [z.lo, z.hi];
@@ -403,7 +402,7 @@ const zoneOf = (t: Record<string, unknown>): [number, number] | null => {
 function openTradesOf(trades: Record<string, unknown>[], coach: string): OpenTrade[] {
   return trades
     .filter((t) => t.source === coach && (t.status === "open" || t.status === "planned" || !t.status))
-    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(zoneOf(t) ? { zone: zoneOf(t)! } : {}), ...(typeof t.stop === "number" ? { stop: t.stop } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), openedAt: firstText(t.postedAt, t.openedAt, t.date), saidAt: firstText(t.saidAt, t.postedAt, t.openedAt, t.date) }));
+    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(zoneOf(t) ? { zone: zoneOf(t)! } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}), openedAt: [t.postedAt, t.openedAt, t.date].find((x): x is string => typeof x === "string" && !!x) }));
 }
 
 /** A video write gets its tier at intake: what the rules say for its presenter, and whether a full read is wanted. */
