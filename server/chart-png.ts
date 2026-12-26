@@ -76,6 +76,8 @@ const G: Record<string, string> = {
   "×": "00000 10001 01010 00100 01010 10001 00000",
   "(": "00010 00100 01000 01000 01000 00100 00010",
   ")": "01000 00100 00010 00010 00010 00100 01000",
+  $: "00100 01111 10100 01110 00101 11110 00100",
+  "−": "00000 00000 00000 11111 00000 00000 00000",
   " ": "00000 00000 00000 00000 00000 00000 00000",
 };
 
@@ -169,6 +171,8 @@ export const fmtPx = (x: number) => x.toLocaleString("en-US", { maximumFractionD
 export interface PngBox {
   /** Ms: the bar it starts at. */
   from: number;
+  /** Ms: the bar it ends at; to the right edge without one. */
+  to?: number | null;
   entry: number;
   stop: number | null;
   target: number | null;
@@ -210,24 +214,29 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
   const step = niceStep((hi - lo) / 6);
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
     c.hline(left, right, Math.round(y(v)), grid);
-    c.text(fmtPx(v), right + 8, Math.round(y(v)) - 7, dim, 2);
+    // Not under one of the trade's own prices.
+    if (!p.lines.some((l) => Math.abs(y(l.price) - y(v)) < 18)) c.text(fmtPx(v), right + 8, Math.round(y(v)) - 7, dim, 2);
   }
 
   const n = Math.max(bars.length, 1);
   const slot = (right - left - 6) / n;
   const bodyW = Math.max(1, Math.floor(slot * 0.66));
   const xOf = (i: number) => left + slot * i + slot / 2;
+  /** The bar a moment falls in: the last one that had begun by then, -1 before the first. */
+  const barAt = (ms: number) => bars.reduce((at, b, i) => (b.t <= ms ? i : at), -1);
   if (p.entryAt != null && bars.length) {
-    const i = bars.findIndex((b) => b.t >= p.entryAt!);
+    const i = barAt(p.entryAt);
     if (i >= 0) for (let yy = top; yy < bottom; yy += 6) c.rect(xOf(i), yy, xOf(i), yy + 2, dim);
   }
   // The boxes behind the candles, from their bar to the right edge.
   for (const box of p.boxes ?? []) {
-    const i = bars.findIndex((b) => b.t >= box.from);
+    // Whole bars, the one it began in to the one it ended in: never less than one wide.
+    const i = barAt(box.from);
     const x0 = i >= 0 ? xOf(i) - slot / 2 : left;
+    const x1 = box.to == null ? right : Math.max(xOf(barAt(box.to)) + slot / 2, x0);
     const a = box.waiting ? 0.1 : 0.16;
-    if (box.stop != null) c.rect(x0, y(box.entry), right, y(box.stop), rgb("#2962ff"), a);
-    if (box.target != null) c.rect(x0, y(box.entry), right, y(box.target), rgb("#f5c542"), a);
+    if (box.stop != null) c.rect(x0, y(box.entry), x1, y(box.stop), rgb("#2962ff"), a);
+    if (box.target != null) c.rect(x0, y(box.entry), x1, y(box.target), rgb("#f5c542"), a);
   }
   bars.forEach((b, i) => {
     const col = b.c >= b.o ? up : down;
@@ -257,6 +266,44 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
       c.rect(x1 - w - 6, yy - 18, x1, yy - 3, bg, 0.75);
       c.text(l.label, x1 - w - 3, yy - 16, col, 2);
       named.push({ y: yy, x0: x1 - w - 6 });
+    }
+  }
+  return png(c);
+}
+
+/** A running result as a line, zero marked: green while it is ahead, red while it is behind. */
+export function curvePng(p: { title: string; points: number[]; width?: number; height?: number }): Buffer {
+  const W = p.width ?? 960;
+  const H = p.height ?? 420;
+  const c = new Canvas(W, H, rgb("#0f121a"));
+  const [top, bottom, left, right] = [48, H - 20, 14, W - 100];
+  const last = p.points[p.points.length - 1];
+  const col = rgb(last < 0 ? "#ef4444" : "#22c55e");
+  c.text(p.title, left, 12, rgb("#e5e7eb"), 2);
+  let lo = Math.min(0, ...p.points);
+  let hi = Math.max(0, ...p.points);
+  if (hi === lo) [lo, hi] = [-1, 1];
+  const pad = (hi - lo) * 0.08;
+  [lo, hi] = [lo - pad, hi + pad];
+  const y = (v: number) => top + ((hi - v) / (hi - lo)) * (bottom - top);
+  const step = niceStep((hi - lo) / 5);
+  for (let k = Math.ceil(lo / step); k * step <= hi; k++) {
+    c.hline(left, right, Math.round(y(k * step)), rgb(k === 0 ? "#565d70" : "#212531"));
+    c.text(`${k < 0 ? "−" : ""}$${fmtPx(Math.abs(k * step))}`, right + 8, Math.round(y(k * step)) - 7, rgb("#8b93a7"), 2);
+  }
+  const xOf = (i: number) => left + ((right - left) * i) / Math.max(1, p.points.length - 1);
+  for (let x = left; x <= right; x++) {
+    const at = ((x - left) / (right - left)) * (p.points.length - 1);
+    const i = Math.min(p.points.length - 2, Math.floor(at));
+    const v = p.points.length < 2 ? last : p.points[i] + (p.points[i + 1] - p.points[i]) * (at - i);
+    c.rect(x, y(0), x, y(v), col, 0.14);
+  }
+  for (let i = 1; i < p.points.length; i++) {
+    const [x0, y0, x1, y1] = [xOf(i - 1), y(p.points[i - 1]), xOf(i), y(p.points[i])];
+    const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1));
+    for (let k = 0; k <= n; k++) {
+      const [x, yy] = [x0 + ((x1 - x0) * k) / n, y0 + ((y1 - y0) * k) / n];
+      c.rect(x - 1, yy - 1, x + 1, yy + 1, col);
     }
   }
   return png(c);
