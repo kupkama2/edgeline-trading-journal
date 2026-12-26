@@ -276,6 +276,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         const was = t.stop;
         t.stop = s.price;
         t.stopSent = now;
+        t.stopQty = s.qty;
         queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())], was, bare: s.bare });
       } else if (s.do === "target") {
         if ((t.bad ?? 0) >= 3) {

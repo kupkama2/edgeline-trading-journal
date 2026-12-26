@@ -54,6 +54,18 @@ describe("propr live: what a trade needs", () => {
     expect(steps(live(), call(), filled, [filled, stopAt(95, { quantity: "1" })], pos())[0]).toMatchObject({ do: "stop", bare: false });
     expect(steps(live(), call(), filled, [filled, stopAt(95)], pos())).toEqual([]);
   });
+  it("does not wait to cover what filled after the stop was sent", () => {
+    // Half was on when the stop was moved, so the stop is for half; the rest of the order has filled since.
+    const half = stopAt(97, { quantity: "1" });
+    const t = (x: Partial<LiveTrade> = {}) => live({ stop: 97, mine: { stop: 97 }, stopSent: NOW + 30_000, stopQty: 1, ...x });
+    expect(steps(t(), call(), filled, [filled, half], pos())).toEqual([{ do: "stop", price: 97, positionId: "p1", qty: 2, bare: false }]);
+    // Sent for all of it and not listed yet, or refused: waited for as ever.
+    expect(steps(t({ stopQty: 2 }), call(), filled, [filled, half], pos())).toEqual([]);
+    // Every part of it has a stop, if not one stop: no hurry.
+    expect(steps(t(), call(), filled, [filled, half, stopAt(95, { quantity: "1" })], pos())).toEqual([]);
+    // A record from before the size was kept.
+    expect(steps(t({ stopQty: undefined }), call(), filled, [filled, half], pos())).toEqual([]);
+  });
   it("moves the stop nearer with the coach, never farther, and clears the old one only once the new one is on", () => {
     const moved = call({ status: "open", events: [{ at: iso(NOW + 1000), kind: "stop", price: 100 }] as never });
     expect(steps(live(), moved, filled, [filled, stopAt(95)], pos())).toEqual([{ do: "stop", price: 100, positionId: "p1", qty: 2, bare: false }]);
@@ -2620,6 +2632,32 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on.filter((o) => o.type === "take_profit_limit").map((o) => o.triggerPrice)).toEqual(["118"]);
     // The stop that was there all along still is.
     expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["95"]);
+  });
+  it("covers the rest of an order that fills after his stop was moved, on the next pass", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    // Half of it fills: the order stays, with the stop it came with for all of it.
+    const e = fake.entries[0];
+    const all = Number(e.quantity);
+    Object.assign(e, { status: "partially_filled", cumulativeQuantity: String(all / 2), positionId: "P1" });
+    fake.positions.push(pos({ positionId: "P1", base: e.base, positionSide: e.positionSide, quantity: String(all / 2), unrealizedPnl: "0", markPrice: String(fake.mark) }));
+    await tick();
+    await tick();
+    expect((await press("edit", "a", { stop: 97 })).status).toBe(200);
+    await tick();
+    await tick();
+    const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => [o.triggerPrice, Number(o.quantity)]);
+    // His stop is for what is on; the one the order came with has gone.
+    expect(stops()).toEqual([["97", all / 2]]);
+    // The rest fills a moment later.
+    Object.assign(e, { status: "filled", cumulativeQuantity: e.quantity });
+    fake.positions[0].quantity = e.quantity;
+    await tick();
+    await tick();
+    expect(stops().some(([at, q]) => at === "97" && q === all)).toBe(true);
+    await tick();
+    expect(stops()).toEqual([["97", all]]);
   });
   it("never leaves him without a stop when he goes back to the one before, however late Propr's list is", async () => {
     await begin();
