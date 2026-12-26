@@ -331,8 +331,11 @@ function look(what: Ahead): Promise<boolean> {
       a.look = null;
       if (now === a.stamp) return false;
       // Taken before whatever is read next, so a write in between shows at the next look. A look that failed keeps the old one.
+      const first = a.stamp === "";
       a.stamp = now ?? a.stamp;
       callSheetStore.reread(what);
+      // The other open pages are told by whoever finds it: a later look finds nothing new. Not for a look that failed, or an outage would have the pages asking in a circle.
+      if (now != null && !first) tellPage(what === "candles");
       return true;
     });
   return a.look;
@@ -370,12 +373,13 @@ async function candlesAnswer(): Promise<{ tag: string; json: string }> {
  */
 export async function warmCallSheet(proveAfterMs = 90_000): Promise<void> {
   try {
+    // From the first moment, so an ask that comes during the build looks too, and nothing read before a look is kept past it.
+    for (const what of ["docs", "candles"] as const) ahead[what] = { stamp: "", left: Infinity, look: null };
     for (const what of ["docs", "candles"] as const) {
-      // Taken before the documents are read: a write in between then shows as a change, never as nothing.
-      const stamp = await stampOf(what);
+      // Before the documents are read: a write in between then shows as a change, never as nothing.
+      await look(what);
       const built = what === "docs" ? await sheetDocs().then(sheetAnswerOf) : await candlesJson().then(candlesAnswerOf);
       await packBuilt(what === "docs" ? "sheet" : "candles", built.tag, built.json);
-      ahead[what] = { stamp, left: Infinity, look: null };
     }
   } finally {
     // The replaced server is gone by now, and the first price run, which extends the candles kept here, is still to come.
@@ -384,8 +388,9 @@ export async function warmCallSheet(proveAfterMs = 90_000): Promise<void> {
         const a = ahead[what];
         if (!a) continue;
         a.left = 1;
-        // A page that asked before holds what was true then, and nothing else would tell it.
-        if (await look(what)) tellPage(what === "candles");
+        // A page that asked before holds what was true then. Told here too when the look failed: this was the last one of its own accord.
+        const was = a.stamp;
+        if ((await look(what)) && a.stamp === was) tellPage(what === "candles");
       }
     }, proveAfterMs).unref();
   }

@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** Every read of the Call Sheet's documents, and every compression, counted. */
-const seen = vi.hoisted(() => ({ asked: [] as string[], packed: 0, told: [] as string[], afterRead: null as null | (() => Promise<unknown>) }));
+const seen = vi.hoisted(() => ({ asked: [] as string[], packed: 0, told: [] as string[], failLook: false, afterRead: null as null | (() => Promise<unknown>) }));
 vi.mock("../server/db", async (original) => {
   const real = await original<typeof import("../server/db")>();
   const sql = new Proxy(real.sql, {
     apply(target, self, args) {
       const text = Array.isArray(args[0]?.raw) ? args[0].join("?") : "";
       if (/^\s*SELECT[\s\S]*FROM call_sheet_docs/.test(text)) seen.asked.push(text);
+      if (seen.failLook && /md5\(/.test(text)) return Promise.reject(new Error("no database"));
       // `afterRead`: run once, between a read of whole documents coming back and its caller seeing it.
       if (seen.afterRead && /^\s*SELECT id, body/.test(text)) {
         const then = seen.afterRead;
@@ -225,6 +226,69 @@ describe.skipIf(!process.env.DATABASE_URL)("the Call Sheet's answers are ready b
       expect(seen.asked.every((q) => /md5\(/.test(q))).toBe(true);
       expect(await trades(ask)).toEqual(["t1:6", "t9:7"]);
     } finally {
+      close();
+    }
+  });
+
+  it("an ask while the answers are still being built sees what the replaced server has just written", async () => {
+    const { warmCallSheet } = await import("../server/call-sheet-api");
+    const { sql } = await import("../server/db");
+    const { ask, close } = await page();
+    try {
+      for (const [path, collection, id, find] of [
+        ["", "trades", "t1", (d: any) => d.trades[0].entry],
+        ["/candles", "candles", "ETH", (d: any) => d.candles.ETH.c[0]],
+      ] as const) {
+        const body = { instrument: "ETH", side: "long", entry: 1, tf: 900, t: [1], c: [1] };
+        // Written, and asked for, after the build has read the documents and before it is done.
+        seen.packed = 0;
+        const warm = warmCallSheet();
+        while (seen.packed < (path === "" ? 1 : 2)) await wait(1);
+        await sql`UPDATE call_sheet_docs SET body = ${JSON.stringify(body)}, version = version + 1 WHERE collection = ${collection} AND id = ${id}`;
+        const got = find(JSON.parse(text(await ask(path))));
+        await warm;
+        expect(got, path).toBe(1);
+        expect(find(JSON.parse(text(await ask(path)))), path).toBe(1);
+      }
+    } finally {
+      close();
+    }
+  });
+
+  it("what a page read before the first look is not taken for what the look saw", async () => {
+    const { warmCallSheet } = await import("../server/call-sheet-api");
+    const { sql } = await import("../server/db");
+    const { ask, close } = await page();
+    try {
+      await ask("/candles");
+      await sql`UPDATE call_sheet_docs SET body = ${JSON.stringify({ instrument: "ETH", tf: 900, t: [1], c: [1] })}, version = version + 1 WHERE collection = 'candles' AND id = 'ETH'`;
+      await warmCallSheet();
+      expect(JSON.parse(text(await ask("/candles"))).candles.ETH.c).toEqual([1]);
+    } finally {
+      close();
+    }
+  });
+
+  it("the ask that finds a change tells the other pages; one that could not look tells none", async () => {
+    const { warmCallSheet } = await import("../server/call-sheet-api");
+    const { sql } = await import("../server/db");
+    await warmCallSheet();
+    const { ask, close } = await page();
+    try {
+      await ask("");
+      await wait(450);
+      seen.told.length = 0;
+      await sql`UPDATE call_sheet_docs SET version = version + 1 WHERE collection = 'trades' AND id = 't1'`;
+      await ask("");
+      await wait(450);
+      expect(seen.told.length).toBe(1);
+      seen.failLook = true;
+      await ask("");
+      await ask("");
+      await wait(450);
+      expect(seen.told.length).toBe(1);
+    } finally {
+      seen.failLook = false;
       close();
     }
   });
