@@ -207,6 +207,8 @@ export interface ProprLive {
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
   inAt?: Record<string, number>;
+  /** When the calls were last looked at (ms), to five minutes. */
+  lookedAt?: number;
   /** Calls not sent yet, as last looked at: price still far off (`off`, a share of it), or their own condition not met (`cond`). */
   waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
   /** The owner's scale of a call's risk (1 left out): half, double. Kept by call, so it stands when the order is sent again. */

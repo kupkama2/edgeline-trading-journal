@@ -915,9 +915,12 @@ async function pass(now: number): Promise<void> {
       (doc.metAs ??= {})[c.id] = ANEW;
     }
   }
+  // Not after a while without a look: when he got in is not known then, and it counts from when he gave the plan.
+  const watched = now - (doc.lookedAt ?? 0) < 15 * 60_000;
+  if (calls.size) doc.lookedAt = Math.floor(now / 300_000) * 300_000;
   for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) {
     if (calls.get(id)?.status === "planned") continue;
-    if (calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
+    if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
     delete doc.condAs![id];
   }
   for (const id of calls.size ? Object.keys(doc.inAt ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.inAt![id];
@@ -1228,7 +1231,7 @@ async function pass(now: number): Promise<void> {
           else if ((long ? bars[0].c >= target! : bars[0].c <= target!) && !bars.slice(1).some((b) => (long ? b.l <= entry : b.h >= entry))) ({ ticket, why } = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), { beyond: true }));
         }
         // He is in, and it is seen only now: over if price has been to its stop or its target since, whatever the call
-        // still says. A touch of the stop is not it for one who is out on a candle's close.
+        // still says. For one who is out on a candle's close, that close or the wider stop.
         if (ticket && market && c.status === "open" && !level) {
           // From when he got in, where that was after he gave the plan; from the day after, where only the day is known.
           const gaveAt = postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000;
@@ -1236,8 +1239,16 @@ async function pass(now: number): Promise<void> {
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
           const long = plan.side === "long";
           const after = (bars ?? []).filter((b) => b.t > since);
+          // His close is the last of the candles that make up his timeframe's; the stop we would have on the book is touched.
+          const soft = closeStop(c);
+          const out = (b: Bar15) => {
+            const hard = soft?.hard ?? plan.stop;
+            if (long ? b.l <= hard : b.h >= hard) return true;
+            const end = b.t + CLOSE_MS["15m"];
+            return !!soft && end <= now - FINAL_MS && closesTf(end, soft.tf) && (long ? b.c < soft.price : b.c > soft.price);
+          };
           if (!bars) [ticket, why] = [null, "no live price"];
-          else if (!closeStop(c) && after.some((b) => (long ? b.l <= plan.stop : b.h >= plan.stop))) [ticket, why] = [null, "price has been to the stop"];
+          else if (after.some(out)) [ticket, why] = [null, "price has been to the stop"];
           else if (plan.target != null && after.some((b) => (long ? b.h >= plan.target! : b.l <= plan.target!))) [ticket, why] = [null, "price has been to the target"];
         }
         // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose

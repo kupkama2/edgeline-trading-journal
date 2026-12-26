@@ -3439,6 +3439,19 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const d = await doc();
     expect(d.trades.map((t) => t.id)).toEqual(["p"]);
     expect(d.trades[0].ticket.market).toBe(true);
+    // Nobody looked for an hour in between: when he got in is not known, so it counts from the plan.
+    const q = { ...plan, id: "q", instrument: "ETH", tf: undefined };
+    bars.ETH = bars.BTC;
+    mids.ETH = "140";
+    await put(fresh(q));
+    await tick();
+    await store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), lookedAt: now() - 3600_000 }), iso(now()));
+    mids.ETH = "101";
+    await put(fresh({ ...q, status: "open" }));
+    await tick();
+    await tick();
+    expect((await doc()).trades.map((t) => t.id)).toEqual(["p"]);
+    expect((await doc()).decisions.find((x) => x.id === "q")).toMatchObject({ ticket: null, why: "price has been to the target" });
   });
   it("does not join a trade the coach is in once price has been to its stop or target since", async () => {
     await begin();
@@ -3466,18 +3479,23 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(d.trades.concat(d.decisions as never).some((x) => x.id === "DOGE")).toBe(false);
     expect(d.decisions.find((x) => x.id === "ETH")).toMatchObject({ ticket: null, why: "price has been to the target" });
   });
-  it("holds a touch of the target, not of the stop, against a coach who is out on a candle's close", async () => {
+  it("holds his close, the wider stop and the target, not a touch of his price, against a coach who is out on a candle's close", async () => {
     await begin();
     const said = now() - 30 * 3600_000;
+    // The quarter hour that ends a 4h candle, and the one before it.
+    const last = Math.floor((said + 12 * 3600_000) / 14_400_000) * 14_400_000 - 900_000;
     const call = (instrument: string) => fresh({ id: instrument, instrument, source: "haven-loma", status: "open", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92", postedAt: iso(said) } as never);
-    Object.assign(mids, { BTC: "99", ETH: "99" });
-    bars.BTC = [{ t: said + 3600_000, c: 91 }, { t: now() - 3600_000, c: 99 }];
+    Object.assign(mids, { BTC: "99", ETH: "99", SOL: "99", XRP: "99" });
+    bars.BTC = [{ t: last - 900_000, c: 91 }, { t: last, c: 93 }, { t: now() - 3600_000, c: 99 }];
+    bars.SOL = [{ t: last, c: 91 }, { t: now() - 3600_000, c: 99 }];
+    bars.XRP = [{ t: last - 900_000, c: 80 }, { t: last, c: 93 }, { t: now() - 3600_000, c: 99 }];
     bars.ETH = [{ t: said + 3600_000, c: 116 }, { t: now() - 3600_000, c: 99 }];
-    for (const k of ["BTC", "ETH"]) await put(call(k));
+    for (const k of ["BTC", "ETH", "SOL", "XRP"]) await put(call(k));
     await tick();
     await tick();
     const d = await doc();
     expect(d.trades.map((t) => t.id)).toEqual(["BTC"]);
+    for (const id of ["SOL", "XRP"]) expect(d.decisions.find((x) => x.id === id)).toMatchObject({ ticket: null, why: "price has been to the stop" });
     expect(d.decisions.find((x) => x.id === "ETH")).toMatchObject({ ticket: null, why: "price has been to the target" });
   });
   it("holds a call back until the owner lets it go, and takes back an order resting for it", async () => {
