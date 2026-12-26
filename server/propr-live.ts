@@ -68,14 +68,30 @@ const idOf = (account: string, ms: number, id: string, part: string) => ulidOf(m
 
 /** Send what is waiting to go, saved beforehand. A refusal is kept for the next pass to check against the list. */
 async function deliver(account: string, s: LiveSend): Promise<void> {
+  // Already sent, it is the loop's to send again: a woken pass waits for it like any other, so a burst sends nothing twice.
+  if (!counts && s.sent) return;
+  // Sent first by a woken pass: the loop looks at it, and sends it again, only once it has been out for an interval (`settled`).
+  if (!counts) s.woken = true;
+  const first = !s.sent;
   s.sent++;
   try {
     await propr.send(account, s.orders, s.orderGroupId);
   } catch (err) {
     if (err instanceof ProprRefused) s.refused = said(err);
     else if (!(err instanceof ProprNoAnswer)) throw err;
+  } finally {
+    // Once Propr has answered, or has not: from here on its list may be asked about the order.
+    if (first) s.at = Date.now();
   }
 }
+/**
+ * Whether Propr's list can be believed about an order that is not in it. One the loop sent first is looked at by the
+ * loop's next pass, an interval later. One a woken pass sent first may be looked at by a pass of the loop's a moment
+ * later (the one made right after the woken pass, or one that came due then), before Propr lists it: that pass
+ * concludes nothing from the list, and the loop does only once the order has been out for an interval, which is when
+ * it would have looked had it sent the order itself. A record kept before sends had a time is read as it always was.
+ */
+const settled = (s: LiveSend, now: number) => !s.woken || s.at == null || now - s.at >= every;
 const queue = (t: LiveTrade, s: Omit<LiveSend, "sent">) => t.sends.push({ ...s, sent: 0 });
 
 const coachTrade = (body: string, id: string): CoachTrade | null => {
@@ -104,7 +120,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (!arrived && !s.refused) {
       // Sent several times and still not in the list (an order done at once may never be listed): no longer waited for,
       // so the trade is looked at again. Its stop has its own brake, a part taken off is not taken twice.
-      if (s.sent >= STALE_SENDS && s.orders[0].intentId !== first) {
+      // The loop's to decide, on its own sends: woken a moment after the fourth, it is still waited for until the loop's next pass.
+      if (counts && s.sent >= STALE_SENDS && s.orders[0].intentId !== first) {
         t.sends = t.sends.filter((x) => x !== s);
         // A stop that never showed is not the one in force: the record goes back to the one before.
         if (isStop && s.was != null) t.stop = s.was;
@@ -118,6 +135,9 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       }
       continue;
     }
+    // A refusal is the loop's to act on: refusals in a row close a position, and woken passes must not bring that sooner by the clock.
+    // Nor one a woken pass got a moment ago: it is acted on when one the loop got would be.
+    if (!arrived && (!counts || !settled(s, now))) continue;
     t.sends = t.sends.filter((x) => x !== s);
     if (arrived) {
       t.bad = 0;
@@ -143,7 +163,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
   // An order that was sent may be on Propr before its list shows it: it is given a minute to show, so that it can be
   // taken back there, before the record lets go of it. Let go of at once, it stayed on the book with nobody following it.
-  if (t.state === "resting" && !entry && t.sends.length && t.sends[0].sent && now - t.at > (off ? 60_000 : 5 * 60_000)) {
+  // The loop's passes only, and never on an order a woken pass sent a moment ago.
+  if (counts && t.state === "resting" && !entry && t.sends.length && t.sends[0].sent && settled(t.sends[0], now) && now - t.at > (off ? 60_000 : 5 * 60_000)) {
     // Never arrived and no longer wanted. It is not in the list, so there is nothing to cancel.
     t.sends = [];
     Object.assign(t, { state: "done", how: off ?? "never reached Propr", closedAt: now, pnl: 0 });
@@ -151,7 +172,10 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
 
   const pos = positions.find((p) => p.base === k.coin && p.positionSide === k.side) ?? null;
-  t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + 1;
+  // A fill a woken pass saw may not have its position listed a moment later: the loop counts from an interval on, as
+  // when it saw the fill itself. Taken as closed too soon, a position that is on would lose its stop.
+  const early = t.filledWoken && t.filledAt != null && now - t.filledAt < every;
+  t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + (counts && !early ? 1 : 0);
   // An order that filled while it was being taken back only to be sent again is a trade like any other: kept, with its stop.
   if (t.state === "resting" && pos && KEEP_IF_FILLED.includes(t.how ?? "")) delete t.how;
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
@@ -185,6 +209,13 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     t.added = Math.max(t.added ?? 0, added);
   }
   const { szDecimals } = await hlMarket(k.coin);
+  // A close that went out and is listed may be ahead of the list of positions. It is closed again only by the loop, an
+  // interval later: each close is an order of its own, which Propr cannot tell from the one before.
+  const closing = t.closeSent != null && (!counts || (t.closeSent.woken && now - t.closeSent.at < every));
+  const close = (positionId: string, qty: number, id: string) => {
+    t.closeSent = { at: now, ...(counts ? {} : { woken: true }) };
+    queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, true, id)] });
+  };
   // An order still on its way is waited for before another is thought of.
   if (!t.sends.length) {
     for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off)) {
@@ -193,12 +224,12 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if (s.why) t.how = s.why;
         for (const o of s.orders) await propr.cancel(account, o);
       } else if (s.do === "opened") {
-        Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined });
+        Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined, ...(counts ? {} : { filledWoken: true }) });
         tell(`${name} filled at ${hlWire(k.entry)}, stop ${hlWire(t.stop)}`);
       } else if (s.do === "stop") {
         if (s.bare && (t.badStop ?? 0) >= 3) {
           t.how = "its stop was refused";
-          queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, s.qty, true, id())] });
+          if (!closing) close(s.positionId, s.qty, id());
           break;
         }
         // What Propr lists for the coin, when none of it reads as this trade's stop.
@@ -224,7 +255,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if (qty > 0) queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, qty, false, id())] });
       } else if (s.do === "close") {
         t.how = s.why;
-        queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, s.qty, true, id())] });
+        if (!closing) close(s.positionId, s.qty, id());
       } else {
         const fills = t.filledAt ? (await propr.fills(account)).filter((f) => f.positionId === t.positionId) : [];
         Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl: Math.round(fills.reduce((x, f) => x + num(f.realizedPnl) - num(f.fee), 0) * 100) / 100 });
@@ -238,8 +269,12 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
   if (!t.sends.length) return;
   await save(doc);
-  // An entry no longer wanted is not sent a second time while it is waited for.
-  for (const s of t.sends) if (!s.refused && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first)) await deliver(account, s);
+  // An entry no longer wanted is not sent a second time while it is waited for. Nor is one a woken pass sent a moment
+  // ago: its answer may be lost with the order still on its way, and the loop never sent again sooner than an interval.
+  const go = t.sends.filter((s) => !s.refused && (!s.sent || settled(s, now)) && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first));
+  for (const s of go) await deliver(account, s);
+  // That it went out is kept at once: should the pass fail further on, a woken one after it would send it anew.
+  if (go.length) await save(doc);
 }
 
 /** The market of a call as Hyperliquid and Propr list it, or null when either does not. `fee` is set for one beside crypto. */
@@ -409,6 +444,8 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
 };
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
+/** How long after the owner took a part off he can take another. */
+const CUT_WAIT_MS = 30_000;
 /** How often an order nobody follows was asked to be cancelled, by its id. */
 const strayTries = new Map<string, number>();
 /** How old an order must be before it counts as one nobody follows. */
@@ -458,7 +495,8 @@ async function pass(now: number): Promise<void> {
   if (running().length) listed.warm();
   if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
     // One read without it is not the end: nothing is touched, stops stay on the book, until several in a row agree.
-    if (++accountGone < ACCOUNT_GONE_PASSES) {
+    if (counts) accountGone++;
+    if (accountGone < ACCOUNT_GONE_PASSES) {
       console.error(`[propr-live] the account was not in Propr's list (${accountGone} of ${ACCOUNT_GONE_PASSES})`);
       return;
     }
@@ -600,7 +638,8 @@ async function pass(now: number): Promise<void> {
   // that opens a position is: its stop and target go with it on Propr, and one that has filled keeps them.
   const short = (x: string | undefined) => String(x ?? "").split(":").pop()!;
   const followed = new Set(running().flatMap((t) => [t.ticket.coin, short(t.ticket.coin)]));
-  const strays = (calls.size ? await listed.all().catch(() => [] as PxOrder[]) : []).filter((o) => isLive(o) && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && !(num(o.cumulativeQuantity) > 0) && !followed.has(o.base) && !followed.has(short(o.asset)) && !positions.some((p) => short(p.base) === short(o.base)) && (strayTries.get(o.orderId) ?? 0) < 3);
+  // The loop's passes only: three tries are three of its looks, not three woken a moment apart.
+  const strays = (calls.size && counts ? await listed.all().catch(() => [] as PxOrder[]) : []).filter((o) => isLive(o) && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && !(num(o.cumulativeQuantity) > 0) && !followed.has(o.base) && !followed.has(short(o.asset)) && !positions.some((p) => short(p.base) === short(o.base)) && (strayTries.get(o.orderId) ?? 0) < 3);
   for (const o of strays) {
     const ms = ulidMs(o.intentId);
     // One just sent may be followed by the other server of a deploy, whose record is newer: left alone at first.
@@ -707,6 +746,7 @@ async function pass(now: number): Promise<void> {
         doc.trades = [t, ...doc.trades];
         await save(doc);
         await deliver(account, t.sends[0]);
+        await save(doc);
       }
     }
   }
@@ -720,28 +760,122 @@ async function pass(now: number): Promise<void> {
 }
 
 let busy = false;
-export async function proprLiveTick(now = Date.now()): Promise<void> {
-  if (busy) return;
+/** How far apart the loop's own passes are (ms). */
+let every = 20_000;
+/**
+ * Whether this pass counts toward "so many in a row" (a position missing, the account missing, an order sent and not
+ * listed, an order refused). Those are the loop's own passes, twenty seconds apart. A pass that was woken in between
+ * looks and acts like any other and counts nothing, so what waits for several passes still waits as long by the clock.
+ */
+let counts = true;
+/** A pass was asked for while one was running: one more follows it. Who asked. */
+let wanted: "write" | "press" | null = null;
+/** When the last pass ended (ms), whoever asked for it. */
+let endedAt = 0;
+/** False when another server held the lock, so no pass was made: one of two, for the minute a deploy has both running. */
+export async function proprLiveTick(now = Date.now(), woken = false): Promise<boolean> {
+  if (busy) return true;
   busy = true;
   try {
-    if (await enabled()) await alone(() => pass(now));
+    counts = !woken;
+    return !(await enabled()) || (await alone(async () => (await pass(now), true))) === true;
   } finally {
+    counts = true;
     busy = false;
+    endedAt = Date.now();
   }
 }
 let failing = 0;
-export function startProprLive(everyMs = 20_000): void {
-  setInterval(() => {
-    proprLiveTick().then(
-      () => (failing = 0),
+/** One of the loop's passes came due while a woken one was running: it is made when that one ends. One, however many came due. */
+let owed = false;
+function run(woken: boolean, by: "write" | "press" = "write", tries = 0): void {
+  // Nothing was read, so nothing is said of whether Propr can be: the count of failed passes stands.
+  if (!woken && busy) return void (owed ||= !counts);
+  let again = 0;
+  proprLiveTick(Date.now(), woken)
+    .then(
+      (made) => {
+        if (made) failing = 0;
+        // The other server was in its pass: asked again shortly, a few times, then left to the loop.
+        else if (woken && tries < LOCK_TRIES) [wanted, again] = [wanted ?? by, tries + 1];
+      },
       (err) => {
         console.error(`[propr-live] ${said(err)}`);
         // Five minutes blind with something running is worth a message; every pass is not.
-        if (++failing === 15) tell("cannot be read for five minutes. Stops already on the book stay there.");
+        if (!woken && ++failing === 15) tell("cannot be read for five minutes. Stops already on the book stay there.");
       },
-    );
-  }, everyMs).unref();
+    )
+    .finally(() => {
+      // What only the loop's passes do (send again, act on a refusal, count what is missing) is not put off twenty seconds.
+      // The loop's next is an interval after this one, not where it was due: two of its passes are never closer than
+      // that, so what waits for several of them waits no shorter by the clock.
+      if (owed) {
+        owed = false;
+        if (loop) loopAnew();
+        run(false);
+      }
+      if (!wanted) return;
+      const who = wanted;
+      wanted = null;
+      wakeProprLive(again ? 1_000 : 250, who, again);
+    });
 }
+let looping = false;
+let soon: ReturnType<typeof setTimeout> | null = null;
+/** When the pass that waits in `soon` is due (ms). */
+let soonAt = 0;
+/** The least time between the end of one pass and one woken by a write to the sheet: writes come in bursts. */
+let wakeGap = 2_000;
+/** The most woken passes in a minute, by what woke them, so that a burst cannot hammer Propr and cannot use up the owner's. */
+const WAKES_A_MIN = { write: 6, press: 10 } as const;
+/** How often a woken pass is asked again when the other server holds the lock. */
+const LOCK_TRIES = 5;
+const woke: Record<keyof typeof WAKES_A_MIN, number[]> = { write: [], press: [] };
+/** For tests. */
+export const setWakeGap = (ms: number) => ((wakeGap = ms), (woke.write.length = 0), (woke.press.length = 0), (endedAt = 0));
+/**
+ * A pass now, not at the next of the twenty seconds: the owner pressed something (`press`), or a coach's trade was
+ * written (`write`). Several at once make one pass; asked for during a pass, one more follows it. One woken by a write
+ * is never sooner than `wakeGap` after the pass before, and there are six of those a minute at most, ten for what
+ * the owner presses: past that it is the loop's own pass, twenty seconds away at most. Nothing before the loop is started.
+ */
+export function wakeProprLive(inMs = 250, by: keyof typeof WAKES_A_MIN = "write", tries = 0): void {
+  if (!looping) return;
+  const now = Date.now();
+  const at = now + Math.max(inMs, by === "write" ? endedAt + wakeGap - now : 0);
+  // One already waits: what the owner pressed may bring it forward.
+  if (soon && at >= soonAt) return;
+  const list = woke[by];
+  while (list.length && now - list[0] >= 60_000) list.shift();
+  if (list.length >= WAKES_A_MIN[by]) return;
+  if (soon) clearTimeout(soon);
+  soonAt = at;
+  soon = setTimeout(() => {
+    soon = null;
+    if (busy) return void (wanted = wanted === "press" ? wanted : by);
+    list.push(Date.now());
+    run(true, by, tries);
+  }, at - now);
+  soon.unref();
+}
+/** The loop's own passes, `every` ms apart. */
+let loop: ReturnType<typeof setInterval> | null = null;
+const loopAnew = () => {
+  if (loop) clearInterval(loop);
+  loop = setInterval(() => run(false), every);
+  loop.unref();
+};
+export function startProprLive(everyMs = 20_000): void {
+  looping = true;
+  every = everyMs;
+  loopAnew();
+}
+/** For tests. */
+export const stopProprLive = () => {
+  looping = false;
+  if (loop) clearInterval(loop);
+  loop = null;
+};
 
 /* ---------------------------------- the test --------------------------------- */
 
@@ -919,7 +1053,8 @@ export function registerProprLiveRoutes(app: Express): void {
             // Part of a filled trade off at the market; the next pass does it.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state === "open");
             if (!t) return { message: "That trade is not on." };
-            if ((t.cuts ?? []).some((k) => !t.took.includes(k.at))) return { message: "One part is being taken off already." };
+            // Half a minute from the press too: until Propr lists what is left, another would be worked out on what was on before.
+            if ((t.cuts ?? []).some((k) => !t.took.includes(k.at) || Date.now() - Date.parse(k.at) < CUT_WAIT_MS)) return { message: "One part is being taken off already." };
             t.cuts = [...(t.cuts ?? []), { at: new Date().toISOString(), pct: want.data.pct ?? 50 }];
             await save(doc);
           } else if (want.data.do === "edit") {
@@ -967,6 +1102,8 @@ export function registerProprLiveRoutes(app: Express): void {
       );
       if (!done) return res.status(409).json({ message: "Busy. Try again." });
       if ("message" in done && done.message) return res.status(409).json(done);
+      // What was pressed is carried out now, not at the next pass.
+      if (!want.data.do.startsWith("test")) wakeProprLive(0, "press");
       res.json({ ok: true });
     } catch (err) {
       res.status(502).json({ message: said(err) });
