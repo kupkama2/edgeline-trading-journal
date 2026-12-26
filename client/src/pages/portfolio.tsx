@@ -722,7 +722,7 @@ export default function PortfolioPage() {
       )}
 
       {/* ------------------------------ the addresses ------------------------------ */}
-      <Section id="addresses" title="Tracked addresses" defaultOpen={!d?.addresses.length || !!d?.errors.length} hint="the accounts and wallets being read">
+      <Section id="addresses" title="Tracked addresses" defaultOpen={!!d && (!d.addresses.length || !!d.errors.length || !!address)} hint="the accounts and wallets being read">
       <Card className="border-card-border bg-card p-4" data-testid="portfolio-addresses">
         <p className="text-[12px] text-muted-foreground">Read-only access to wallets, spot, perps and vaults.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">

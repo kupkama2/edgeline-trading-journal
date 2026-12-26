@@ -206,7 +206,7 @@ function Plan({ day }: { day: string }) {
           ))}
         </div>
       )}
-      <p className="text-[12px] text-muted-foreground">{reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : save.isPending ? "Saving…" : dirty ? "Leave the field to save." : saved ? "Saved in today's note." : notes ? "No note today." : ""}</p>
+      <p className="text-[12px] text-muted-foreground">{reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : save.isPending ? "Saving…" : dirty ? "Not saved · click away to save" : saved ? "Saved in today's note." : notes ? "No note today." : ""}</p>
       {/* The plan's levels live on a chart, never in the text: a price on its own is a number to misread. */}
       {chart}
     </div>
@@ -649,7 +649,7 @@ export default function TodayPage() {
         <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-needs">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <H2>Needs you · one list, in order</H2>
-            {needs.length === 0 && <span className="text-[11px] text-gain">Review complete</span>}
+            {needs.length === 0 && <span className="text-[11px] text-gain">Nothing waiting</span>}
           </div>
           {needs.length > 0 && (
             <ul className="space-y-1.5">

@@ -809,7 +809,7 @@ export default function Analysis({ embedded = false, overview = false }: { embed
               <h2 className="text-sm font-semibold tracking-tight">Skipped setups</h2>
               <p className="mt-0.5 text-[12px] text-muted-foreground">
                 {missed.resolved} of {missed.count} resolved. Winners priced at their planned R,
-                losers at −1R.
+                losers at −1R.{!missed.resolved && " Mark what they did."}
               </p>
             </div>
           </div>

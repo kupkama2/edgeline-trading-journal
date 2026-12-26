@@ -297,3 +297,13 @@ export function placement(rows: (Replayed & { short?: boolean })[]): Placement |
     side: [bucket("Longs", rows.filter((r) => !r.short)), bucket("Shorts", rows.filter((r) => r.short))],
   };
 }
+
+/** A difference in R that fees and slippage alone can make: not an exit to look at. */
+export const EXIT_APART = 0.1;
+/** The trades whose plan reached its target, or its stop, first and whose exit made clearly more or less than the plan: the largest difference first. */
+export function exitsApart<R extends { f: Pick<ReplayFacts, "how" | "held">; actual: number }>(rows: R[], how: "target" | "stop") {
+  const off = (r: R) => r.actual - r.f.held;
+  const list = rows.filter((r) => r.f.how === how && Math.abs(off(r)) > EXIT_APART).sort((a, b) => Math.abs(off(b)) - Math.abs(off(a)));
+  const better = list.filter((r) => off(r) > 0).length;
+  return { list, better, worse: list.length - better };
+}

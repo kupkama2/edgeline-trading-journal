@@ -39,7 +39,7 @@ export function NetWorthSection() {
         </div>
         {known.length > 0 && (
           <div>
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Reported P&L · {known.length}/{d.parts.length} sources</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">P&L · known cost only</p>
             <p className={`tabular-nums text-lg font-bold leading-tight ${tone(pnl)}`} data-testid="networth-pnl">
               {pnl >= 0 ? "+" : "−"}
               {fmtAmount(Math.abs(pnl), 0)}
@@ -78,7 +78,7 @@ export function NetWorthSection() {
       {d.missing.map((m) => (
         <p key={m} className="mt-1 flex items-start gap-1.5 text-[12px] text-amber-500" data-testid="networth-missing">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-          {m}. Excluded from net worth.
+          {m}. The total is incomplete.
         </p>
       ))}
       <div className="mt-3">
