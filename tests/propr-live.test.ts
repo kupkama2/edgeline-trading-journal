@@ -323,6 +323,8 @@ class FakePropr {
 const mids: Record<string, string> = {};
 /** Hyperliquid answering "too many requests": to its prices, to its lists of markets. */
 const venueDown = { mids: false, markets: false };
+/** What was asked of Hyperliquid, by kind. */
+const venueAsked: string[] = [];
 /** Candles by coin, as Hyperliquid sends them. */
 const bars: Record<string, { t: number; c: number }[]> = {};
 /** Hyperliquid, its own book and the one with stocks, metals and indices. */
@@ -426,6 +428,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     fake = new FakePropr();
     Object.assign(mids, { ABC: "101", BTC: "101", ETH: "101", SOL: "101", XRP: "101" });
     Object.assign(venueDown, { mids: false, markets: false });
+    venueAsked.length = 0;
     const answer = async (url: unknown, init?: any) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
@@ -451,7 +454,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
           fake.loseRead = false;
           throw new TypeError("fetch failed");
         }
-      } else out = (body.type === "allMids" ? venueDown.mids : venueDown.markets && body.type !== "candleSnapshot") ? { status: 429, json: null } : { status: 200, json: venue(body) };
+      } else if (venueAsked.push(String(body.type))) out = (body.type === "allMids" ? venueDown.mids : venueDown.markets && body.type !== "candleSnapshot") ? { status: 429, json: null } : { status: 200, json: venue(body) };
       return new Response(JSON.stringify(out.json), { status: out.status, headers: { "content-type": "application/json" } });
     };
     vi.resetModules();
@@ -914,6 +917,35 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(again.atOnce).toBe(4);
       expect(again.rows.map((o) => o.orderId)).toEqual(fake.orders.map((o) => o.orderId));
       expect(offsets().sort((a, b) => a - b)).toEqual([0, 2, 4, 6]);
+    });
+    it("asks for a list of one row and the page after it together, and reads on when it is no longer that row alone", async () => {
+      const api = await import("../server/propr-api");
+      const asked = () => fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/positions")).map((r) => Number(r.q.get("offset")));
+      const one = (id: string) => pos({ positionId: id, base: "ABC", positionSide: "long", quantity: "1", unrealizedPnl: "0", markPrice: "100" });
+      fake.positions = [one("P-a")];
+      fake.log = [];
+      expect(await api.propr.positions("acc")).toHaveLength(1);
+      expect(asked()).toEqual([0, 1]);
+      // Read again: both requests are out before either is answered, so the read is one answer long, not two.
+      fake.positions = [one("P-a")];
+      const again = await held(() => api.propr.positions("acc") as Promise<unknown[]>, 2);
+      expect(again.atOnce).toBe(2);
+      expect(again.rows).toHaveLength(1);
+      expect(asked().sort()).toEqual([0, 1]);
+      // A second position since: the page after the first row is not empty, and the list is read on to its end.
+      fake.positions = [one("P-a"), one("P-b"), one("P-c"), one("P-d")];
+      fake.log = [];
+      expect((await api.propr.positions("acc")).map((p) => p.positionId)).toEqual(["P-a", "P-b", "P-c", "P-d"]);
+      // Another row in its place, alone: not taken for the list as it was without the page after it.
+      fake.positions = [one("P-e")];
+      await api.propr.positions("acc");
+      fake.positions = [one("P-f")];
+      expect((await api.propr.positions("acc")).map((p) => p.positionId)).toEqual(["P-f"]);
+      // Gone: an empty list, and the next read begins as a first one.
+      fake.positions = [];
+      expect(await api.propr.positions("acc")).toHaveLength(0);
+      fake.positions = [one("P-g"), one("P-h")];
+      expect(await api.propr.positions("acc")).toHaveLength(2);
     });
     it("loses no row when orders come in between two of its pages' answers", async () => {
       const api = await import("../server/propr-api");
@@ -1649,6 +1681,49 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(await seen(() => fake.passes === from + 3, 1000)).toBe(true);
     expect(fake.passAt[from + 2] - fake.passAt[from + 1]).toBeLessThan(1000);
   }, 15_000);
+  it("asks for Hyperliquid's prices beside Propr's lists, not after them, and reads them anew when the lists were slow", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    await tick();
+    const prices = () => venueAsked.filter((x) => x === "allMids").length;
+    /** One pass with Propr's lists held back for `ms`: how often prices were asked for before the lists came, and in all. */
+    const pass = async (ms: number) => {
+      venueAsked.length = 0;
+      let free = () => {};
+      fake.hold = new Promise<void>((r) => (free = r));
+      fake.holdOnly = (method) => method === "GET";
+      const made = tick();
+      await new Promise((r) => setTimeout(r, ms));
+      const before = prices();
+      fake.hold = null;
+      free();
+      await made;
+      return [before, prices()];
+    };
+    // The order rests, so the pass needs its price: on its way while the lists still are, and not asked for twice.
+    expect(await pass(40)).toEqual([1, 1]);
+    // The lists came long after the prices: those are not used for an order, and are read again.
+    m.setAhead(30);
+    expect(await pass(120)).toEqual([1, 2]);
+    // Prices that could not be read at the start are asked for again when they are needed, as they always were.
+    m.setAhead(1500);
+    venueDown.mids = true;
+    const down = await pass(120);
+    // Read while they are waited for, a failure stands: no more is asked of a venue in trouble than before.
+    const waited = await pass(0);
+    venueDown.mids = false;
+    expect(down[0]).toBeGreaterThan(0);
+    expect(down[1]).toBe(2 * down[0]);
+    expect(waited[1]).toBe(down[0]);
+    // A pass that needs none asks for none, and neither does the one after it.
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    venueAsked.length = 0;
+    await tick();
+    expect(prices()).toBe(0);
+  });
   it("makes ten passes a minute for what the owner presses, and leaves the rest to the loop", async () => {
     await begin();
     await put(fresh({ id: "far", entry: 50, stop: 45 }));

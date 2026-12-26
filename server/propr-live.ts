@@ -530,6 +530,12 @@ const LOST: Record<string, number> = { "2026-12-25-loma-zec-1": 1798246185198 };
 const NO_ROOM: Record<string, number> = { "2026-12-25-loma-zec-1": 1798247408109 };
 /** When the account was last read (ms). */
 let readAt = 0;
+/** Whether the pass before this one asked for Hyperliquid's prices: then this one will too. */
+let pricesAsked = false;
+/** How old prices asked for at the start of a pass may be when they are first used (ms): older, they are read anew. */
+let aheadMs = 1_500;
+/** For tests. */
+export const setAhead = (ms: number): void => void (aheadMs = ms);
 export const proprReadAt = (): number => readAt;
 /** A call without the target of the owner's that he has since taken away on its trade. */
 const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
@@ -566,6 +572,11 @@ async function pass(now: number): Promise<void> {
   const asked = { fills: later(propr.fills(account)), positions: later(propr.positions(account)) };
   const listed = ordersOnce(account);
   if (running().length) listed.warm();
+  // Hyperliquid's prices too, when the last pass needed them: they were asked for only once Propr's lists were in,
+  // so every pass with an order resting or a call waiting was one more answer long, and so was a new call's order.
+  const ahead = !idle && pricesAsked ? { at: 0, failed: false, read: fetchAllMidsNow() } : null;
+  ahead?.read.then(() => (ahead.at = Date.now()), () => (ahead.failed = true));
+  pricesAsked = false;
   if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
     // One read without it is not the end: nothing is touched, stops stay on the book, until several in a row agree.
     if (counts) accountGone++;
@@ -606,7 +617,14 @@ async function pass(now: number): Promise<void> {
   const off = !doc.on ? doc.halted ?? "switched off" : day <= -PROPR_LIMITS.dayLoss * doc.size ? "the day's loss limit is reached" : null;
   const read = otherReader(now);
   let all: Promise<Record<string, number>> | null = null;
-  const mid = async (coin: string) => (await (all ??= fetchAllMidsNow()))[coin];
+  // Those asked for at the start when they are still on their way or came a moment ago (Propr was no slower than
+  // Hyperliquid by much); read now, as they always were, when they are older than that or had failed by then. Not when
+  // they fail while waited for: that read has tried three times, and three more would hold the pass as long again.
+  const prices = () => {
+    pricesAsked = true;
+    return ahead && !ahead.failed && (!ahead.at || Date.now() - ahead.at < aheadMs) ? ahead.read : fetchAllMidsNow();
+  };
+  const mid = async (coin: string) => (await (all ??= prices()))[coin];
   const levels = await levelCalls(doc, !off && otherOn(doc), now, read).catch((err) => {
     console.error(`[propr-live] levels: ${said(err)}`);
     return null;
