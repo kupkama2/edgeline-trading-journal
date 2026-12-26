@@ -1074,7 +1074,9 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Somebody else's order on a coin of its own.
     fake.orders.push({ ...fake.orders[0], orderId: "X1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", base: "SOL", status: "open" });
     await tick();
-    expect(fake.on.filter((o) => o.base === "ABC")).toEqual([]);
+    // Only the entry is cancelled here: on Propr its stop and target go with it.
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toEqual([]);
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "stop_market")).toHaveLength(1);
     expect(fake.on.filter((o) => o.base === "SOL")).toHaveLength(1);
     // The position keeps its stop.
     expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market")).toHaveLength(1);
