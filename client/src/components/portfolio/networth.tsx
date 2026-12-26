@@ -39,7 +39,7 @@ export function NetWorthSection() {
         </div>
         {known.length > 0 && (
           <div>
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">P&L · known cost only</p>
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">P&L · where known</p>
             <p className={`tabular-nums text-lg font-bold leading-tight ${tone(pnl)}`} data-testid="networth-pnl">
               {pnl >= 0 ? "+" : "−"}
               {fmtAmount(Math.abs(pnl), 0)}

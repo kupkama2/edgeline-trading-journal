@@ -206,7 +206,7 @@ function Plan({ day }: { day: string }) {
           ))}
         </div>
       )}
-      <p className="text-[12px] text-muted-foreground">{reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : save.isPending ? "Saving…" : dirty ? "Not saved · click away to save" : saved ? "Saved in today's note." : notes ? "No note today." : ""}</p>
+      <p className="text-[12px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved · click away to save" : reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : saved ? "Saved in today's note." : notes ? "No note today." : ""}</p>
       {/* The plan's levels live on a chart, never in the text: a price on its own is a number to misread. */}
       {chart}
     </div>

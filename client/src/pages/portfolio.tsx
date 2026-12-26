@@ -10,6 +10,7 @@ import { NetWorthSection } from "@/components/portfolio/networth";
 import { TypedPositions } from "@/components/portfolio/typed";
 import { Link, useRoute } from "wouter";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayout } from "@/lib/layout";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { dropSpikes } from "@shared/spikes";
 import { ColorType, createChart, LineSeries, type IChartApi, type UTCTimestamp } from "lightweight-charts";
@@ -446,6 +447,9 @@ export default function PortfolioPage() {
 
   const [kind, setKind] = useState<AddressKind>("hyperliquid");
   const [address, setAddress] = useState("");
+  const focus = useLayout().version === "v5";
+  // Opened once for an empty list or a failed read, it stays open for the visit.
+  const [wanted, setWanted] = useState(false);
   const [label, setLabel] = useState("");
   // Dust and what the owner hid stay off the page until asked for; remembered in this browser.
   const [showHidden, setShowHidden] = useState<boolean>(() => {
@@ -466,6 +470,10 @@ export default function PortfolioPage() {
     });
 
   const d = page.data;
+  const asks = !!d && (!d.addresses.length || !!d.errors.length);
+  useEffect(() => {
+    if (asks) setWanted(true);
+  }, [asks]);
   const hiddenKeys = useMemo(() => new Set(d?.hidden ?? []), [d]);
   const shadeOf = (key: string, p?: Position): Shade => (hiddenKeys.has(key) ? "hidden" : p && isDust(p) ? "dust" : null);
   const perps = d?.positions.filter((p) => p.source === "hl-perp") ?? [];
@@ -722,7 +730,7 @@ export default function PortfolioPage() {
       )}
 
       {/* ------------------------------ the addresses ------------------------------ */}
-      <Section id="addresses" title="Tracked addresses" defaultOpen={!!d && (!d.addresses.length || !!d.errors.length || !!address)} hint="the accounts and wallets being read">
+      <Section id="addresses" title="Tracked addresses" defaultOpen={!focus || wanted} hint="the accounts and wallets being read">
       <Card className="border-card-border bg-card p-4" data-testid="portfolio-addresses">
         <p className="text-[12px] text-muted-foreground">Read-only access to wallets, spot, perps and vaults.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
