@@ -2802,6 +2802,16 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await expect(desk.deskDo({ do: "protect", position: "H", stop: 1 }, nonce())).rejects.toThrow(/day's limit/);
     });
 
+    it("closes a position nobody follows when Hyperliquid's list of markets cannot be read", async () => {
+      await begin();
+      // A market whose details this server has not read yet (as any is just after a start), and Hyperliquid says "too many requests".
+      handPos({ base: "xyz:GOLD", markPrice: "3000" });
+      fake.orders.push(stopAt(2900, { positionId: "H", base: "xyz:GOLD" }));
+      venueDown.markets = true;
+      expect(await desk.deskDo({ do: "close", position: "H" }, nonce())).toBe("Closed.");
+      expect(fake.positions[0].quantity).toBe("0");
+      expect(fake.on).toEqual([]);
+    });
     it("closes a position nobody follows, or a part of it, and the same press twice is one order", async () => {
       await begin();
       handPos();
