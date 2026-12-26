@@ -125,6 +125,8 @@ export interface LiveTrade {
   fill?: number;
   /** The scale its size was worked out with (1 left out). */
   scale?: number;
+  /** The dollars its coach was set to when it was sent (left out at the usual size). */
+  coach?: number;
   /** Parts the owner took off himself: when, and what share of what was on then. `key` names the press: sent again after a lost answer, it is the same part. */
   cuts?: { at: string; pct: number; key?: string }[];
   /** When a stop was last sent for the position (ms). */
@@ -183,6 +185,8 @@ export interface ProprLive {
   waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
   /** The owner's scale of a call's risk (1 left out): half, double. Kept by call, so it stands when the order is sent again. */
   scale?: Record<string, number>;
+  /** The owner's risk per trade for a coach, in dollars, by the coach's id. One not in it trades at the usual size. */
+  coach?: Record<string, number>;
   /** By call: when the owner took away, on the trade, the target he had given on the call sheet (ms). An order sent again goes without it. */
   untarget?: Record<string, number>;
   /** Waiting calls seen with price still short of their entry, as they stood then: taken as price goes through it, not on a pullback. */

@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, clearCall, coachShare, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket, type ProprTicket } from "@shared/propr";
 import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
@@ -547,6 +547,8 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
   const cs = c && !gap && !k.coin.includes(":") && c.stopBy !== "you" ? closeStop(c) : null;
   return cs && Math.abs(cs.price - k.stop) <= cs.price * 1e-6 ? { tf: cs.tf, price: cs.price, hard: hlPrice(cs.hard, szDecimals) } : null;
 };
+/** What an order and its parts lose with the stop at `stop`, fees in and out. */
+const countedTo = (k: ProprTicket, stop: number): number => Math.round([{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - stop) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100;
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** How long after a part went off the owner can take another. */
@@ -782,14 +784,19 @@ async function pass(now: number): Promise<void> {
   const tight = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
   const crowded = new Set(Array.from(tight).filter((id) => counts && tightBefore.has(id)));
   if (counts) tightBefore = tight;
+  const shareOf = (source: string) => coachShare(doc.coach, source, doc.size);
   /** Whether a resting order, taken back now, would be sent again at another size: its market read, price near, and room for it. */
   const otherSize = async (t: LiveTrade, call: CoachTrade): Promise<boolean> => {
     if (!counts || !oldGone(now)) return false;
     const on = await placed(doc, call, mid, read, now).catch(() => null);
     if (!on || "waits" in on || !on.market) return false;
     const book = liveBook({ ...doc, trades: doc.trades.filter((x) => x !== t) }, positions, [], fills, now);
-    const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[t.id] ?? 1, brokeFor(doc, call));
-    return !!ticket && dayHolds(doc.size, book, ticket.risk) && Math.abs(ticket.risk - t.ticket.risk) > 0.1 * t.ticket.risk;
+    const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[t.id] ?? 1, brokeFor(doc, call), shareOf(t.source));
+    if (!ticket) return false;
+    // Counted to the wider stop, as it is when it is sent: what the order out now risks was counted so.
+    const wide = on.market.other ? null : wideStop(on.c, ticket, on.gap, on.market.szDecimals);
+    const risk = wide ? countedTo(ticket, wide.hard) : ticket.risk;
+    return dayHolds(doc.size, book, risk) && Math.abs(risk - t.ticket.risk) > 0.1 * t.ticket.risk;
   };
   /**
    * Whether another coach's level, clearly nearer to price, would go out now if this level's order did not hold the
@@ -805,7 +812,7 @@ async function pass(now: number): Promise<void> {
       if (!(Math.abs(px - t.ticket.entry) - Math.abs(px - c.entry!) > OTHER.nearer * px)) continue;
       const on = await placed(doc, c, mid, read, now).catch(() => null);
       if (!on || "waits" in on || !on.market) continue;
-      const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[c.id] ?? 1, brokeFor(doc, c));
+      const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[c.id] ?? 1, brokeFor(doc, c), shareOf(String(c.source ?? "")));
       if (ticket && dayHolds(doc.size, book, ticket.risk)) return true;
     }
     return false;
@@ -851,8 +858,9 @@ async function pass(now: number): Promise<void> {
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
       const full = crowded.has(t.id) ? FULL : null;
-      // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
-      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
+      // Another size by the owner's word on it, for how clear the call reads now, or by his word on the coach: those two
+      // only when it goes straight out again, and the last not where he gave it a stop or target, which it would lose.
+      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call))) || (call != null && !t.mine && doc.coach?.[t.source] !== t.coach && (await otherSize(t, call)))) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;
@@ -991,11 +999,11 @@ async function pass(now: number): Promise<void> {
         // As read for this pass: what is sent in it is in the record.
         seenNow ??= await listed.all();
         const book = liveBook(doc, positions, seenNow, fills, now);
-        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
+        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), shareOf(String(his.source ?? "")));
         // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
         // is counted to there from the start.
         const wide = ticket && market && !market.other ? wideStop(c, ticket, gap, market.szDecimals) : null;
-        if (ticket && wide) ticket = { ...ticket, risk: Math.round([{ entry: ticket.entry, size: ticket.size }, ...(ticket.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - wide.hard) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100 };
+        if (ticket && wide) ticket = { ...ticket, risk: countedTo(ticket, wide.hard) };
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
@@ -1022,7 +1030,7 @@ async function pass(now: number): Promise<void> {
         const plan = pilotPlan(c)!;
         // Sent with the wider stop from the start: the book never shows one that would take it out on a touch of his price.
         const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), ...(market.other && clearCall(his) ? { clear: true } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), ...(market.other && clearCall(his) ? { clear: true } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), ...(doc.coach?.[String(his.source ?? "")] ? { coach: doc.coach[String(his.source ?? "")] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
         const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
         if (Object.keys(mine).length) t.mine = mine;
@@ -1329,7 +1337,7 @@ export function registerProprLiveRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     if (!(await enabled())) return res.json({ enabled: false, key: !!(await proprKey()) });
     const d = (await readLive()) ?? emptyLive(SIZE());
-    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, at: readAt || null, positions: d.positions ?? [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [], scale: d.scale ?? {}, paper: await paperOf(d.trades) });
+    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, at: readAt || null, positions: d.positions ?? [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [], scale: d.scale ?? {}, coach: d.coach ?? {}, paper: await paperOf(d.trades) });
   });
   // The key goes in and never comes out. Propr has to know it, and it has to reach the account that has trades on.
   app.post("/api/call-sheet/propr/key", async (req: Request, res: Response) => {
@@ -1347,7 +1355,7 @@ export function registerProprLiveRoutes(app: Express): void {
     }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
-    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), key: z.string().min(8).max(64).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish(), was: z.enum(["resting", "open"]).optional(), back: z.object({ stop: z.number().nullish(), target: z.number().nullish() }).optional(), nonce: deskNonce.optional() }).safeParse(req.body);
+    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "coach", "cut"]), risk: z.number().positive().optional(), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), key: z.string().min(8).max(64).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish(), was: z.enum(["resting", "open"]).optional(), back: z.object({ stop: z.number().nullish(), target: z.number().nullish() }).optional(), nonce: deskNonce.optional() }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
     if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
@@ -1366,6 +1374,17 @@ export function registerProprLiveRoutes(app: Express): void {
             if (x === 1) delete scale[id];
             else scale[id] = x;
             doc.scale = scale;
+            await save(doc);
+          } else if (want.data.do === "coach") {
+            // One coach's risk per trade, for what is sent from here on. The usual size is kept as nothing set.
+            const usual = doc.size * PROPR_LIMITS.risk;
+            const { id, risk } = want.data;
+            if (!id || risk == null || !(usual > 0)) return { message: "The account's size is not known yet." };
+            if (risk < usual * COACH_MIN || risk > usual * COACH_MAX) return { message: `Between ${usd(usual * COACH_MIN)} and ${usd(usual * COACH_MAX)}.` };
+            const coach = { ...doc.coach };
+            if (risk === usual) delete coach[id];
+            else coach[id] = risk;
+            doc.coach = coach;
             await save(doc);
           } else if (want.data.do === "cut") {
             // Part of a filled trade off at the market; the next pass does it.

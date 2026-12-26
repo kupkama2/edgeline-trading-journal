@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -413,5 +413,32 @@ describe("propr: what a reclaim takes, by the coach's own rule", () => {
     expect(trendBand(flat(40, 100), "above")).toBeNull();
     expect(reclaimMet(r, 104, "above", flat(40, 120), [...flat(250, 99), 120])).toBe(false);
     expect(reclaimSays(r, "91.4", "above")).toBe("4h close above the 4h trend (91.4), 1h above its 200 EMA");
+  });
+});
+
+describe("propr: a coach's own size", () => {
+  const at = (share: number, m: ProprMarket = market, t = trade(), book = empty(), scale = 1) => proprJudge(t, m, 25_000, book, NOW, scale, false, share).ticket;
+  it("is his dollars against the usual ones, within bounds, and the usual size for everybody else", () => {
+    expect(coachShare({ "coach-a": 200 }, "coach-a", 25_000)).toBe(2);
+    expect(coachShare({ "coach-a": 200 }, "coach-b", 25_000)).toBe(1);
+    expect(coachShare({ "coach-a": 200 }, "constructor", 25_000)).toBe(1);
+    expect(coachShare(undefined, "coach-a", 25_000)).toBe(1);
+    expect(coachShare({ "coach-a": 9_999 }, "coach-a", 25_000)).toBe(COACH_MAX);
+    expect(coachShare({ "coach-a": 1 }, "coach-a", 25_000)).toBe(COACH_MIN);
+    expect(coachShare({ "coach-a": 200 }, "coach-a", 0)).toBe(1);
+  });
+  it("multiplies what the call would risk, halved and scaled as before", () => {
+    const usual = proprJudge(trade(), market, 25_000, empty(), NOW).ticket!.risk;
+    expect(at(1)!.risk).toBe(usual);
+    expect(at(2)!.risk / usual).toBeCloseTo(2, 1);
+    expect(at(0.5)!.risk / usual).toBeCloseTo(0.5, 1);
+    expect(at(2, market, trade({ inferred: ["stop"] }))!.risk / usual).toBeCloseTo(1, 1);
+    expect(at(2, market, trade(), empty(), 0.5)!.risk / usual).toBeCloseTo(1, 1);
+  });
+  it("goes in at the usual size when there is no margin for the larger one", () => {
+    const usual = at(1)!;
+    // Room for the usual order and a half more.
+    const book = { ...empty(), margin: PROPR_LIMITS.margin * 25_000 - ((usual.size * usual.entry) / proprLeverage(usual.coin)) * 1.5 };
+    expect(at(2, market, trade(), book)!.risk).toBe(usual.risk);
   });
 });
