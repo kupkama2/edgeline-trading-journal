@@ -197,7 +197,7 @@ async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise
   if (a.act === "scale") {
     if (t?.state === "open") no("It is filled. Take part off instead.");
     if (t && t.id.startsWith("me:")) no("Cancel it and open it again at that size.");
-    return { line: `${name}: ${a.x ?? 1}× the usual risk`, button: "Set size", live: { do: "scale", id: a.id, x: a.x ?? 1 } };
+    return { line: `${name}: ${a.x ?? 1}× the usual risk for the coach`, button: "Set size", live: { do: "scale", id: a.id, x: a.x ?? 1 } };
   }
   if (a.stop === undefined && a.target === undefined) no("Give a stop or a target.");
   // Where his own is taken away, the card says the price it goes back to.

@@ -441,4 +441,19 @@ describe("propr: a coach's own size", () => {
     const book = { ...empty(), margin: PROPR_LIMITS.margin * 25_000 - ((usual.size * usual.entry) / proprLeverage(usual.coin)) * 1.5 };
     expect(at(2, market, trade(), book)!.risk).toBe(usual.risk);
   });
+  it("holds the call's own scale and the coach's size together to what a coach may be set to", () => {
+    const usual = at(1)!.risk;
+    expect(at(2.5, market, trade(), empty(), 2)!.risk / usual).toBeCloseTo(2.5, 1);
+    expect(at(1, market, trade(), empty(), 2)!.risk / usual).toBeCloseTo(2, 1);
+  });
+  it("sizes a zone worked in parts the same way, and falls back the same way", () => {
+    const zone = trade({ source: "haven-loma", side: "short", entry: 822.5, entryZone: [815, 830], stop: 846, target: 735, postedAt: "2026-12-25T23:55:00Z" } as never);
+    const zoned = (share: number, book = empty()) => proprJudge(zone, { ...market, mid: 812 }, 25_000, book, Date.parse("2026-12-26T00:00:00Z"), 1, false, share).ticket!;
+    const one = zoned(1);
+    expect(one.rungs).toHaveLength(3);
+    expect(zoned(2).risk / one.risk).toBeCloseTo(2, 1);
+    expect(zoned(2).rungs![0].size / one.rungs![0].size).toBeCloseTo(2, 1);
+    const worth = [one, ...one.rungs!].reduce((x, r) => x + r.size * r.entry, 0) / proprLeverage(market.coin);
+    expect(zoned(2, { ...empty(), margin: PROPR_LIMITS.margin * 25_000 - worth * 1.5 }).risk).toBe(one.risk);
+  });
 });

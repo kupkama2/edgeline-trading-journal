@@ -3734,47 +3734,48 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 3; i++) await tick();
     expect(Number(fake.positions[0].quantity)).toBeCloseTo(size / 2, 2);
   });
-  it("sizes one coach's trades by the owner's dollars: new ones, one that rests, never one that is on", async () => {
+  it("sizes a coach's next orders by the owner's dollars, and leaves alone what is out or on", async () => {
     await begin();
-    await put(fresh({ id: "on", instrument: "ABC" }));
-    await put(fresh({ id: "rests", instrument: "BTC" }));
-    await put(fresh({ id: "other", source: "coach-b", instrument: "XRP" }));
+    for (const [id, instrument] of [["on", "ABC"], ["r1", "BTC"], ["r2", "XRP"]]) await put(fresh({ id, instrument }));
     await tick();
     fake.fill(fake.entries.find((o) => o.base === "ABC")!);
     for (let i = 0; i < 2; i++) await tick();
-    const of = async (id: string) => (await doc()).trades.find((t) => t.id === id)!;
-    const before = { on: await of("on"), rests: await of("rests"), other: await of("other") };
     const usual = (await doc()).size * PROPR_LIMITS.risk;
+    const before = (await doc()).trades.map((t) => ({ id: t.id, at: t.at, ticket: t.ticket }));
+    const sent = fake.entries.length;
     expect((await press("coach", "coach-a", { risk: usual * 3 })).status).toBe(409);
+    expect((await press("coach", "coach-a", { risk: usual * 0.2 })).status).toBe(409);
     expect((await press("coach", "coach-a", { risk: usual * 2 })).status).toBe(200);
     expect((await page()).coach).toEqual({ "coach-a": usual * 2 });
     for (let i = 0; i < 4; i++) await tick();
-    expect((await of("rests")).ticket.risk / before.rests.ticket.risk).toBeCloseTo(2, 1);
-    expect(await of("rests")).toMatchObject({ state: "resting", coach: usual * 2 });
-    expect((await of("on")).ticket).toEqual(before.on.ticket);
-    expect((await of("other")).at).toBe(before.other.at);
-    // Settled: nothing more is taken back and sent again.
-    const sent = fake.entries.length;
-    for (let i = 0; i < 4; i++) await tick();
+    expect((await doc()).trades.map((t) => ({ id: t.id, at: t.at, ticket: t.ticket }))).toEqual(before);
     expect(fake.entries).toHaveLength(sent);
+    // One of his called after it, and one of another coach's.
+    await press("close", "r1");
+    await press("close", "r2");
+    for (let i = 0; i < 2; i++) await tick();
+    await put(fresh({ id: "new", instrument: "BTC" }));
+    await put(fresh({ id: "other", source: "coach-b", instrument: "XRP" }));
+    for (let i = 0; i < 2; i++) await tick();
+    const risk = async (id: string) => (await doc()).trades.find((t) => t.id === id)!.ticket.risk;
+    expect((await risk("new")) / before.find((t) => t.id === "r1")!.ticket.risk).toBeCloseTo(2, 1);
+    expect(await risk("other")).toBeCloseTo(before.find((t) => t.id === "r2")!.ticket.risk, 1);
     // Back to the usual size is nothing set.
     expect((await press("coach", "coach-a", { risk: usual })).status).toBe(200);
     expect((await page()).coach).toEqual({});
-    for (let i = 0; i < 4; i++) await tick();
-    expect((await of("rests")).ticket.risk).toBeCloseTo(before.rests.ticket.risk, 1);
-    expect((await of("rests")).coach).toBeUndefined();
   });
-  it("keeps an order out at its size where the coach's new one would not fit the day's limit", async () => {
+  it("sends a coach's trade at the usual size where the day has no room for his larger one", async () => {
     await begin();
-    await put(fresh({ id: "a" }));
-    await tick();
     const usual = (await doc()).size * PROPR_LIMITS.risk;
-    // 4.4 times the usual risk lost today: room for the order that is out, not for twice of it.
+    // 4.4 times the usual risk lost today: room for one more at that, not for one at 2.5 times it.
     fake.fills.push({ tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: String(-usual * 4.4), fee: "0", executedAt: iso(now()) } as never);
-    const was = (await doc()).trades[0].at;
     expect((await press("coach", "coach-a", { risk: usual * 2.5 })).status).toBe(200);
-    for (let i = 0; i < 4; i++) await tick();
-    expect((await doc()).trades[0]).toMatchObject({ state: "resting", at: was });
+    await put(fresh({ id: "a" }));
+    for (let i = 0; i < 2; i++) await tick();
+    const t = (await doc()).trades[0];
+    expect(t).toMatchObject({ id: "a", state: "resting" });
+    expect(t.ticket.risk).toBeLessThanOrEqual(usual);
+    expect(t.ticket.risk).toBeGreaterThan(usual * 0.9);
   });
   /** Half a minute and more has gone by since a part of the first trade went out. */
   const later = async () => {

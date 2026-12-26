@@ -383,6 +383,8 @@ export const SCALE_MAX = 2;
 /** How far the owner may set one coach's risk per trade from the usual one, down and up. */
 export const COACH_MIN = 0.25;
 export const COACH_MAX = 2.5;
+/** Both of the owner's words on a size, the one on the call and the one on its coach: together no more than a coach may be set to. */
+const times = (scale: number, share: number): number => Math.min(COACH_MAX, Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale)) * share);
 /** The owner's dollars for a coach on an account of `size`, against the usual risk. 1 for a coach he set nothing for. */
 export function coachShare(sizes: Record<string, number> | undefined, source: string, size: number): number {
   const usd = sizes && Object.prototype.hasOwnProperty.call(sizes, source) ? sizes[source] : null;
@@ -465,7 +467,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const inferred = workedOut(t);
   const sized = (rate: number, of = share) => {
     // The owner's own word on this call's size, within what the limits below still allow.
-    const risk = size * rate * of * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+    const risk = size * rate * (inferred ? 0.5 : 1) * times(scale, of);
     return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   };
   const roomy = (notional: number) => book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) <= PROPR_LIMITS.margin * size;
@@ -504,7 +506,7 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
 
   // The zone is his own: the one price written down for it is not what is traded, so it does not halve the size.
   const inferred = isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
-  const risk = size * PROPR_LIMITS.risk * share * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+  const risk = size * PROPR_LIMITS.risk * (inferred ? 0.5 : 1) * times(scale, share);
   const stop = hlPrice(plan.stop, m.szDecimals);
   const rest = (1 - LADDER_PARTS.first) / LADDER_PARTS.at.length;
   const parts = [{ px: hlPrice(first, m.szDecimals), w: LADDER_PARTS.first }, ...LADDER_PARTS.at.map((f) => ({ px: hlPrice(start + f * (zone.far - start), m.szDecimals), w: rest }))];

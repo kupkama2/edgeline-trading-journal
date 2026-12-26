@@ -792,11 +792,7 @@ async function pass(now: number): Promise<void> {
     if (!on || "waits" in on || !on.market) return false;
     const book = liveBook({ ...doc, trades: doc.trades.filter((x) => x !== t) }, positions, [], fills, now);
     const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[t.id] ?? 1, brokeFor(doc, call), shareOf(t.source));
-    if (!ticket) return false;
-    // Counted to the wider stop, as it is when it is sent: what the order out now risks was counted so.
-    const wide = on.market.other ? null : wideStop(on.c, ticket, on.gap, on.market.szDecimals);
-    const risk = wide ? countedTo(ticket, wide.hard) : ticket.risk;
-    return dayHolds(doc.size, book, risk) && Math.abs(risk - t.ticket.risk) > 0.1 * t.ticket.risk;
+    return !!ticket && dayHolds(doc.size, book, ticket.risk) && Math.abs(ticket.risk - t.ticket.risk) > 0.1 * t.ticket.risk;
   };
   /**
    * Whether another coach's level, clearly nearer to price, would go out now if this level's order did not hold the
@@ -858,9 +854,9 @@ async function pass(now: number): Promise<void> {
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
       const full = crowded.has(t.id) ? FULL : null;
-      // Another size by the owner's word on it, for how clear the call reads now, or by his word on the coach: those two
-      // only when it goes straight out again, and the last not where he gave it a stop or target, which it would lose.
-      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call))) || (call != null && !t.mine && doc.coach?.[t.source] !== t.coach && (await otherSize(t, call)))) ? AGAIN[4] : null;
+      // Another size by the owner's word, or for how clear the call reads now: that one only when it goes straight out again.
+      // Not for a new size of its coach: that counts from the next order on.
+      const resized = t.state === "resting" && !level && !hand && ((doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) || (t.ticket.coin.includes(":") && call != null && clearCall(call) !== !!t.clear && (await otherSize(t, call)))) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
         sight.unread = err;
@@ -999,12 +995,20 @@ async function pass(now: number): Promise<void> {
         // As read for this pass: what is sent in it is in the record.
         seenNow ??= await listed.all();
         const book = liveBook(doc, positions, seenNow, fills, now);
-        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), shareOf(String(his.source ?? "")));
-        // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
-        // is counted to there from the start.
-        const wide = ticket && market && !market.other ? wideStop(c, ticket, gap, market.szDecimals) : null;
-        if (ticket && wide) ticket = { ...ticket, risk: countedTo(ticket, wide.hard) };
-        if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
+        const judged = (share: number) => {
+          const j = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), share);
+          // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
+          // is counted to there from the start.
+          const wide = j.ticket && market && !market.other ? wideStop(c, j.ticket, gap, market.szDecimals) : null;
+          const ticket = j.ticket && wide ? { ...j.ticket, risk: countedTo(j.ticket, wide.hard) } : j.ticket;
+          return ticket && !dayHolds(doc.size, book, ticket.risk) ? { ticket: null, why: "could pass the day's limit", wide: null } : { ticket, why: j.why, wide };
+        };
+        const share = shareOf(String(his.source ?? ""));
+        let first: { ticket: ProprTicket | null; why: string | null; wide: ReturnType<typeof wideStop> } = over ? { ticket: null, why: "over before it was seen", wide: null } : judged(share);
+        // No room in the day for a coach's larger size: the usual one, as he had before, not none.
+        if (!over && share > 1 && first.why === "could pass the day's limit") first = judged(1);
+        const { wide } = first;
+        let { ticket, why } = first;
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
         // A level is a limit only: one that price went through is put aside, as it always was.
@@ -1030,7 +1034,7 @@ async function pass(now: number): Promise<void> {
         const plan = pilotPlan(c)!;
         // Sent with the wider stop from the start: the book never shows one that would take it out on a touch of his price.
         const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), ...(market.other && clearCall(his) ? { clear: true } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), ...(doc.coach?.[String(his.source ?? "")] ? { coach: doc.coach[String(his.source ?? "")] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), ...(market.other && clearCall(his) ? { clear: true } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
         const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
         if (Object.keys(mine).length) t.mine = mine;
