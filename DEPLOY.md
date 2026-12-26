@@ -466,10 +466,14 @@ The hourly task reads the channels itself and writes calls and trades through
 in the intake's shape without `source`, each with `receivedAt` and, where
 known, `coach` and `missingImages`; after the run
 `{"model": "…", "verdicts": [{"messageId": "…", "kind": "call|trade|update|video|noise"}]}`.
-They are stored with status `archived`: never read by a model, never turned
-into a call or trade, and not read again if the intake sees the same message.
-The server adds the saved call or trade that links to the message, so the
-Intake health comparison can use it. Never send these posts to
+They are stored with status `archived`: sent to a model only when the owner
+presses Compare in Intake health, never turned into a call or trade, and not
+read if the intake sees the same message later. So a message that is archived
+and then not handled waits for the task's next run; the intake will not take
+it over. The server adds the saved call or trade that came from the message,
+for the comparison. `unlinked` in the answer lists messages called a call or
+trade that no saved one links to: save it with the message's link, then send
+the same verdict again. Never send these posts to
 `/api/call-sheet/intake`: that door reads them and can open trades.
 
 #### The userscript: one pinned tab per channel

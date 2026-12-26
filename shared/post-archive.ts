@@ -4,6 +4,7 @@
  */
 import * as z from "zod";
 import { intakePostSchema, parsedPostSchema, type StoredPost } from "./call-sheet-intake";
+import { isInferred } from "./call-sheet-trades";
 import type { CallDoc, CoachTrade } from "./call-sheet-view";
 
 const messageId = z.string().regex(/^\d{15,22}$/);
@@ -23,25 +24,32 @@ export const archiveSchema = z.object({
 }).refine((b) => b.posts.length + b.verdicts.length > 0, "Nothing to keep");
 export type ArchivedPost = z.infer<typeof archiveSchema>["posts"][number];
 
-/** Whether a document's link is this message, not one whose id starts the same. */
-const links = (link: unknown, id: string) => typeof link === "string" && new RegExp(`/${id}(?!\\d)`).test(link);
+/** Whether a call or trade came from this message: by the post it names, else by its link. The message is a link's last part; before it stands the channel, and a thread's channel has the id of the message that opened it. */
+const from = (d: CoachTrade | NonNullable<CallDoc["items"]>[number], id: string, dayLink?: unknown) => {
+  const { postId, link = dayLink } = d as { postId?: unknown; link?: unknown };
+  if (typeof postId === "string") return postId === `discord__${id}`;
+  return typeof link === "string" && new RegExp(`/${id}/?(?:[?#].*)?$`).test(link.trim());
+};
+const list = <T>(v: T[] | undefined): T[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
 const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const KINDS = new Set(["support", "resistance", "target", "pivot", "zone"]);
 
 /** What was saved from this one message, in the shape a parsed post has. Null when nothing links to it, empty when what does cannot be put in that shape. */
 export function readingOf(id: string, calls: CallDoc[], trades: CoachTrade[]): StoredPost["reading"] | null {
-  const items = calls.flatMap((c) => (c.items ?? []).filter((i) => links(i.link ?? c.link, id)).map((i) => ({
+  const items = calls.flatMap((c) => list(c.items).filter((i) => from(i, id, c.link)).map((i) => ({
     instrument: i.instrument, bias: i.bias ?? "none", context: text(i.context, 1200) ?? "",
-    levels: (i.levels ?? []).filter((l) => price(l.price) != null).slice(0, 30).map((l) => ({
+    levels: list(i.levels).filter((l) => price(l.price) != null).slice(0, 30).map((l) => ({
       kind: KINDS.has(String(l.kind)) ? l.kind : "pivot", label: text(l.label, 160) ?? "", price: l.price, priceHigh: price(l.priceHigh),
     })),
   })));
-  const taken = trades.filter((t) => links(t.link, id)).map((t) => {
+  const taken = trades.filter((t) => from(t, id)).map((t) => {
+    // A price worked out for him is not one he gave.
+    const given = (k: "entry" | "stop" | "target") => (isInferred(t, k) ? undefined : price(t[k]));
     const zone = Array.isArray(t.entryZone) && t.entryZone.length === 2 ? t.entryZone.map(price) : [];
     return {
-      instrument: t.instrument, side: t.side, status: t.status, entry: zone[0] ?? price(t.entry), entryHigh: zone[1],
-      stop: price(t.stop), target: price(t.target), r: price(t.r), invalidation: text(t.invalidation, 600), headline: text(t.headline, 200),
+      instrument: t.instrument, side: t.side, status: t.status, entry: zone[0] ?? given("entry"), entryHigh: zone[1],
+      stop: given("stop"), target: given("target"), r: price(t.r), invalidation: text(t.invalidation, 600), headline: text(t.headline, 200),
     };
   });
   if (!items.length && !taken.length) return null;

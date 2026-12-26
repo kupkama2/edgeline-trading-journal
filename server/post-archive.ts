@@ -26,9 +26,21 @@ async function keep({ coach, missingImages, ...post }: ArchivedPost, channels: C
   const old = parse<StoredPost>(row?.body);
   // One the intake holds is the intake's: it may be waiting to be read.
   if (!row || old?.status !== "archived") return "left";
-  // Pulled again with more in it (a picture drawn late), and not judged yet: the fuller one, from when it first came.
-  if (old.result || post.text.length <= old.text.length && post.imageUrls.length <= old.imageUrls.length && (missingImages ?? 0) <= (old.missingImages ?? 0)) return "same";
-  return (await store.finishPost(id, row.version, JSON.stringify({ ...old, ...fresh, receivedAt: old.receivedAt }), now)) ? "stored" : "left";
+  if (old.result) return "same";
+  // Pulled again before it was judged. Words he changed since or that came in late, and a picture drawn late, are taken;
+  // the rest stays as it was, and so does when it first came.
+  const reworded = Date.parse(post.editedAt ?? "") > Date.parse(old.editedAt ?? old.postedAt) && post.text !== old.text;
+  const words = reworded || post.text.length > old.text.length;
+  const [was, is] = [old.missingImages ?? 0, missingImages ?? 0];
+  const more = post.imageUrls.length + is - old.imageUrls.length - was;
+  const pictures = more > 0 || (more === 0 && is < was);
+  if (!words && !pictures) return "same";
+  const { missingImages: _, ...rest } = old;
+  const next: StoredPost = {
+    ...rest, ...(words ? { text: post.text, links: post.links, ...(reworded ? { editedAt: post.editedAt } : {}) } : {}),
+    imageUrls: pictures ? post.imageUrls : old.imageUrls, ...((pictures ? is : was) ? { missingImages: pictures ? is : was } : {}),
+  };
+  return (await store.finishPost(id, row.version, JSON.stringify(next), now)) ? "stored" : "left";
 }
 
 export function registerPostArchive(app: Express): void {
@@ -42,7 +54,7 @@ export function registerPostArchive(app: Express): void {
     try {
       const { posts, verdicts, model } = body.data;
       const now = new Date().toISOString();
-      const count = { stored: 0, same: 0, left: 0, judged: 0, unjudged: [] as string[] };
+      const count = { stored: 0, same: 0, left: 0, judged: 0, unjudged: [] as string[], unlinked: [] as string[] };
       if (posts.length) {
         const channels = parse<{ channels?: ChannelMap }>((await store.get("meta", "channels"))?.body)?.channels ?? {};
         const sources = parse<{ sources?: Record<string, CoachName> }>((await store.get("meta", "sources"))?.body)?.sources ?? {};
@@ -58,17 +70,23 @@ export function registerPostArchive(app: Express): void {
           const row = await store.get("posts", id);
           const post = parse<StoredPost>(row?.body);
           const reading = readingOf(v.messageId, calls, trades);
+          const writes = reading ? reading.items.length + reading.trades.length : 0;
+          const read = v.kind === "call" || v.kind === "trade";
+          // Judged before its call or trade was saved or linked: the same word again brings the reading.
+          const late = post?.result?.kind === v.kind && read && !post.reading;
           // The first word on a post stands: a later run sees the same message again and only knows it is handled.
           // One called noise that a saved call or trade links to is a contradiction, and is left without a verdict.
-          if (!row || post?.status !== "archived" || post.result || (v.kind === "noise" && reading)) {
+          if (!row || post?.status !== "archived" || (post.result && !late) || (v.kind === "noise" && reading)) {
             if (!post?.result) count.unjudged.push(v.messageId);
             continue;
           }
           const judged: StoredPost = {
             ...post, model: model ?? "hourly task", parsedAt: now, finishedAt: now,
-            ...(reading && reading.items.length + reading.trades.length && (v.kind === "call" || v.kind === "trade") ? { reading } : {}),
-            result: { kind: v.kind, writes: reading ? reading.items.length + reading.trades.length : 0 },
+            ...(reading && writes && read ? { reading } : {}),
+            result: { kind: v.kind, writes },
           };
+          if (read && !writes) count.unlinked.push(v.messageId);
+          if (late && !writes) continue;
           if (await store.finishPost(id, row.version, JSON.stringify(judged), now)) count.judged++;
           else count.unjudged.push(v.messageId);
         }

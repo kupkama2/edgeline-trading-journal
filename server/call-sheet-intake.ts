@@ -94,11 +94,17 @@ async function noteEdit(id: string, post: IntakePost, now: Date): Promise<boolea
 export async function ingestPost(post: IntakePost, now = new Date(), lookedBack = false): Promise<{ id: string; stored: boolean }> {
   const id = postDocId(post);
   await changeIntakeMeta((m) => withHeartbeat(m, post), now);
-  const had = await callSheetStore.get("posts", id);
-  if (had) {
+  const stored: StoredPost = { ...post, status: "new", receivedAt: now.toISOString() };
+  // Never written over a copy that came in since it was looked for: that one may be the archive's, already traded elsewhere.
+  for (let tries = 0; tries < 5; tries++) {
+    const had = await callSheetStore.get("posts", id, true);
+    if (!had) {
+      if (await callSheetStore.addPost(id, JSON.stringify(stored), now.toISOString())) return { id, stored: true };
+      continue;
+    }
     // The same message again, but fuller (Discord drew its embed or image after the text): keep the fuller copy and read it again.
     const old = parse(had.body) as unknown as StoredPost;
-    // Read elsewhere and traded from there already: reading it here too would make its trade twice.
+    // The hourly task has this message and trades from it: reading it here too would make its trade twice.
     if (old.status === "archived") return { id, stored: false };
     // What the coach edited is kept beside the message, for the audit page to show.
     const edited = post.editedAt != null && Date.parse(post.editedAt) > Date.parse(old.editedAt ?? old.postedAt) && post.text !== old.text;
@@ -109,12 +115,10 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
     if (!richer) return { id, stored: false };
     // Words he changed are said when he changed them; the same words with a picture drawn late are as old as the message.
     const again: StoredPost = { ...old, ...(edited ? { reworded: post.editedAt } : {}), queuedAt: now.toISOString(), text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
-    await callSheetStore.set("posts", id, JSON.stringify(again), now.toISOString());
-    return { id, stored: true };
+    if (await callSheetStore.finishPost(id, had.version, JSON.stringify(again), now.toISOString())) return { id, stored: true };
   }
-  const stored: StoredPost = { ...post, status: "new", receivedAt: now.toISOString() };
-  await callSheetStore.set("posts", id, JSON.stringify(stored), now.toISOString());
-  return { id, stored: true };
+  // The sender keeps a post that was refused and sends it again.
+  throw new Error(`post ${id} kept changing while it was stored`);
 }
 
 /**
@@ -422,7 +426,9 @@ async function tradesSince(id: string, post: StoredPost, parsed: { trades: { ins
   const postOf = async (pid: string) => {
     if (!seen.has(pid)) {
       const row = await callSheetStore.get("posts", pid);
-      seen.set(pid, row ? (parse(row.body) as unknown as StoredPost) : null);
+      const p = row ? (parse(row.body) as unknown as StoredPost) : null;
+      // An archived post is a record only: it has no say in what this reader does with a trade.
+      seen.set(pid, p?.status === "archived" ? null : p);
     }
     return seen.get(pid);
   };
