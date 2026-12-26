@@ -322,7 +322,8 @@ export function movedClose(t: CoachTrade, soft: SoftStop, held: number | null, n
   const short = t.side === "short";
   if (!last || !said || first == null || Math.abs(said.price - last.price!) > said.price * 1e-9 || said.dir !== (short ? "above" : "below")) return null;
   const from = Date.parse(last.at);
-  if (soft.from === from && soft.price === said.price && soft.tf === said.tf) return null;
+  // The rule it already holds: taken before, or said again. Nothing has moved.
+  if (Math.abs(soft.price - said.price) <= said.price * 1e-9 && soft.tf === said.tf) return null;
   const beyond = (a: number, b: number) => (short ? a > b : a < b);
   // Past the stop on the book it would never be reached: that one stands.
   if (!beyond(soft.hard, said.price)) return null;

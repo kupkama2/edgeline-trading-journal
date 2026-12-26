@@ -1934,6 +1934,27 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "4h close below 96" });
     delete bars.ABC;
   });
+  it("keeps the parts of a zone when the coach only says his stop again", async () => {
+    await begin();
+    const c = fresh({ id: "mf", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never);
+    await put(c);
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.on.find((o) => !o.reduceOnly && Number(o.price) === 100)!);
+    await put({ ...c, status: "open", stopInitial: 92, events: [{ at: iso(now() - 1000), kind: "stop", price: 92, text: "H4 close below 92" }] } as never);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", stop: 87.2 });
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(3);
+  });
+  it("puts the stop at the moved close when the fill and the coach's move come in one pass", async () => {
+    await begin();
+    const d = fresh({ id: "mg", instrument: "BTC", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never);
+    await put(d);
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.on.find((o) => o.base === "BTC" && !o.reduceOnly && Number(o.price) === 100)!);
+    await put({ ...d, status: "open", stop: 96, stopInitial: 92, events: [{ at: iso(now() - 1000), kind: "stop", price: 96, text: "H4 close below 96" }] } as never);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 200_000);
+    expect((await doc()).trades.find((t) => t.id === "mg")).toMatchObject({ state: "open", stop: 91.2, soft: { price: 96, hard: 91.2 } });
+  });
   it("sends the ladder a deploy took back once more, only once the older server is gone, and never twice", async () => {
     await begin();
     const id = "2026-12-25-loma-zec-1";

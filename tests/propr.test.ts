@@ -181,6 +181,8 @@ describe("propr: which calls it takes", () => {
     expect(movedClose(zec(850, "H4 close above 850"), soft, 865, at)?.hard).toBe(865);
     expect(movedClose(zec(830, "H4 close above 830"), soft, 840, at)?.hard).toBe(840);
     expect(movedClose(zec(870, "H4 close above 870"), soft, 865, at)).toBeNull();
+    // His first rule said again is no move.
+    expect(movedClose(zec(846, "H4 close above 846"), soft, 865, at)).toBeNull();
     // Once taken it is not taken again.
     expect(movedClose(zec(830, "H4 close above 830"), { tf: "4h", price: 830, hard: 849, from }, 849, at)).toBeNull();
     // A plain move, another price in the words, more words, the wrong side, a move still to come, another coach: a price, as ever.

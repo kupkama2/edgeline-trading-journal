@@ -644,7 +644,8 @@ async function pass(now: number): Promise<void> {
       }
       const widen = wide && t.state === "resting" ? AGAIN[8] : null;
       // Moved by him since to another candle's close: that one is watched from his post on, and the book's stop comes nearer with it.
-      const moved = t.soft && call && t.state === "open" ? movedClose(call, t.soft, t.mine?.stop == null ? t.stop : null, now) : null;
+      // One still waiting too: it may fill in this very pass, and its stop is then put where he has it now.
+      const moved = t.soft && call ? movedClose(call, t.soft, t.mine?.stop == null ? t.stop : null, now) : null;
       if (moved) t.soft = { ...moved, hard: hlPrice(moved.hard, (t.sz ??= (await hlMarket(t.ticket.coin)).szDecimals)) };
       if (t.soft && t.state === "open" && !t.how && t.mine?.stop == null) {
         const long = t.ticket.side === "long";
