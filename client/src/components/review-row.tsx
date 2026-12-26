@@ -124,7 +124,7 @@ export function ReviewRow({
     return update
       .mutateAsync({ id: t.id, trade: patch as any })
       .then((saved: any) => {
-        if ("notes" in patch) draftSaved(t.id, String(patch.notes ?? ""), String(saved?.notes ?? patch.notes ?? ""));
+        if ("notes" in patch) draftSaved(t.id, String(patch.notes ?? ""), { before: t.notes ?? "", after: String(saved?.notes ?? patch.notes ?? "") });
         return { reading: saved?.noteReading === true };
       })
       .catch((err: any) => {
