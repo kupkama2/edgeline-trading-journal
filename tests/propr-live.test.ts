@@ -193,6 +193,11 @@ describe("propr live: what a trade needs", () => {
     expect(book("-14", [], zone)).toMatchObject({ openRisk: 18, filled: 14, lost: 0 });
     // Stopped: only what still rests of it.
     expect(liveBook(zone, [], [], [booked(-10, NOW, "p1")], NOW)).toMatchObject({ openRisk: 4, filled: 0, lost: -10 });
+    // One order filled in part: half is on, and what is left of it rests on.
+    const part = { ...doc, trades: [live({ positionId: "p1", rest: 5.15 })] };
+    expect(liveBook(part, [pos({ quantity: "1", unrealizedPnl: "0" })], [], [], NOW)).toMatchObject({ openRisk: 5.075 + 5.15, filled: 5.075 });
+    // And is what has no room, when the day has none.
+    expect(Array.from(noRoom(5000, { openRisk: 0, filled: 121, margin: 0, day: 0, lost: 0, lostAll: 0, sides: new Map() }, part.trades))).toEqual(["t1"]);
   });
   it("keeps the resting orders that fit beside what is on, the ones out longest first", () => {
     const rests = (id: string, at: number, risk: number) => live({ id, at, state: "resting", filledAt: undefined, ticket: { ...live().ticket, risk } });
@@ -2232,6 +2237,30 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 200_000);
     expect(fake.entries.filter((o) => o.base === "BTC")).toHaveLength(1);
     m.setBegan(0);
+  });
+  it("counts what is left of an order that filled in part with what is on", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    const e = fake.entries[0];
+    const all = Number(e.quantity);
+    const whole = (await doc()).trades[0].ticket.risk;
+    Object.assign(e, { status: "partially_filled", cumulativeQuantity: String(all / 4), positionId: "P1" });
+    fake.positions.push(pos({ positionId: "P1", base: e.base, positionSide: e.positionSide, quantity: String(all / 4), entryPrice: e.price, unrealizedPnl: "0", markPrice: String(fake.mark) }));
+    await tick();
+    await tick();
+    const t = (await doc()).trades[0];
+    expect(t.state).toBe("open");
+    // Three quarters of it still rest.
+    expect(t.rest).toBeCloseTo(whole * 0.75, 1);
+    const book = liveBook(await doc(), fake.positions, [], [], Date.now());
+    expect(book.openRisk).toBeGreaterThan(whole * 0.97);
+    expect(book.filled).toBeLessThan(whole * 0.26);
+    // All of it on: nothing rests.
+    Object.assign(e, { status: "filled", cumulativeQuantity: e.quantity });
+    fake.positions[0].quantity = e.quantity;
+    await tick();
+    expect((await doc()).trades[0].rest).toBeUndefined();
   });
   it("keeps to a candle's close when the coach moves his stop to another one", async () => {
     await begin();

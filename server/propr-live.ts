@@ -229,6 +229,14 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.rungs.length + 1} parts in`, t);
     t.added = Math.max(t.added ?? 0, added);
   }
+  if (!k.rungs) {
+    // One order, filled in part: what is left of it rests on, to the stop in force. Counted with what is on, as the
+    // parts of a zone are: left out, a call was taken, or an order kept, beside it that the day had no room for.
+    const left = entry && isLive(entry) && num(entry.cumulativeQuantity) > 0 ? Math.max(0, num(entry.quantity) - num(entry.cumulativeQuantity)) : 0;
+    const rest = Math.round(left * (Math.abs(k.entry - t.stop) + k.entry * 2 * PROPR_FEE) * 100) / 100;
+    if (rest > 0) t.rest = rest;
+    else delete t.rest;
+  }
   // How finely its size and prices are cut, kept on the trade once read: a market's does not change, and Hyperliquid's
   // list is not always to be had (too many requests just after a start) while the trade needs its stop, or closing.
   const szDecimals = (t.sz ??= (await hlMarket(k.coin)).szDecimals);

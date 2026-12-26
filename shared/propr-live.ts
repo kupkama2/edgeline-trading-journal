@@ -135,7 +135,7 @@ export interface LiveTrade {
   rungs?: { id: string; stop: string; target?: string }[];
   /** The coach is out on a candle closing beyond `price`: the stop on the book is the wider `hard`, for a price that runs before the candle ends. */
   soft?: SoftStop;
-  /** What those still resting would lose at the stop in force, and how many have filled. */
+  /** What those still resting would lose at the stop in force, and how many have filled. Without a zone: what is left of its one order, filled in part. */
   rest?: number;
   added?: number;
   /** Of `rungs`, the ids taken back only because too much was on: sent again once there is room. `again` counts the times. */
@@ -366,7 +366,8 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     // With the wider stop its risk was reckoned to that stop, so the fees are taken on their own.
     const fees = t.soft ? k.size * k.entry * 2 * PROPR_FEE : Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
     const risk = gone ? 0 : Math.max(down, Math.max(0, dir * (k.entry - t.stop)) * left + (fees / 2) * paid * (left / k.size));
-    book.openRisk += risk;
+    // An order that filled in part still rests for what is left: that may fill too, and is counted beside what is on.
+    book.openRisk += risk + (t.state === "open" ? t.rest ?? 0 : 0);
     if (t.state === "open") book.filled! += risk;
     book.margin += (left * k.entry) / (t.leverage || proprLeverage(k.coin));
     book.sides.set(k.coin, k.side);
