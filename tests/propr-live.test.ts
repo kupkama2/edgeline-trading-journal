@@ -1321,6 +1321,63 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(held()).toBeCloseTo(b, 5);
       expect(fake.on.map((o) => Number(o.quantity))).toEqual([b, b]);
     });
+    it("keeps a target for no more than what has filled of an order that waits for the rest", async () => {
+      await ready();
+      await put(second());
+      await tick();
+      fake.fill(entryAt("98"));
+      await tick();
+      await put(fresh());
+      await tick();
+      await tick();
+      const e = entryAt("100");
+      for (const got of [1, 1.5]) {
+        fake.positions[0].quantity = String(held() + got - Number(e.cumulativeQuantity));
+        Object.assign(e, { status: "partially_filled", cumulativeQuantity: String(got), averageFillPrice: "100" });
+        for (let i = 0; i < 3; i++) await tick();
+        expect(could("take_profit_limit", 115)).toBeCloseTo(got, 6);
+        expect(could("stop_market", 95)).toBeGreaterThanOrEqual(got);
+      }
+    });
+    it("does not sell while a stop of its own may be on the book after a cancel without an answer", async () => {
+      const { b } = await two();
+      await put(fresh({ status: "closed" }));
+      let lost = 0;
+      fake.fail = (method, path) => (method === "POST" && path.endsWith("/cancel") && lost++ < 1 ? "cut" : null);
+      await tick();
+      expect(held()).toBeGreaterThan(b);
+      // Read at once again, the list has that order as cancelled; Propr's own has it live.
+      fake.onPost = (o) => {
+        if (o.type === "market") expect(fake.on.filter((x) => x.type === "stop_market" && Number(x.triggerPrice) === 95)).toEqual([]);
+      };
+      await m.proprLiveTick(now() + 2000, true);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(held()).toBeCloseTo(b, 6);
+      expect((await of("t2")).state).toBe("open");
+    });
+    it("puts the stop before back when Propr refuses a new one", async () => {
+      const { b } = await two();
+      fake.refuse = (o) => o.type === "stop_market" && Number(o.triggerPrice) === 97;
+      expect((await press("edit", "t2", { stop: 97 })).status).toBe(200);
+      for (let i = 0; i < 8; i++) await tick();
+      expect((await of("t2")).state).toBe("open");
+      expect(could("stop_market", 92)).toBeCloseTo(b, 6);
+      // Another price of his is tried.
+      expect((await press("edit", "t2", { stop: 96 })).status).toBe(200);
+      for (let i = 0; i < 3; i++) await tick();
+      expect([could("stop_market", 92), could("stop_market", 96)]).toEqual([0, b]);
+    });
+    it("does not sell for a stop that went without a word from Propr on which order it was", async () => {
+      const { a, b } = await two();
+      // The stop is gone and the position smaller; neither the orders nor the fills say why.
+      fake.orders.find((o) => o.type === "stop_market" && Number(o.triggerPrice) === 95)!.status = "triggered";
+      fake.positions[0].quantity = String(held() - a);
+      fake.positions[0].markPrice = "94.9";
+      for (let i = 0; i < 16; i++) await tick();
+      expect(held()).toBeCloseTo(b, 6);
+      expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["done", "open"]);
+      expect(could("stop_market", 92)).toBeCloseTo(b, 6);
+    });
     it("charges no trade with a sale Propr lists late", async () => {
       const { a, b } = await two();
       // The fills are ahead of the orders: they say whose it was at once.

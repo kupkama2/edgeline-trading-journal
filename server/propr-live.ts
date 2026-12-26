@@ -189,6 +189,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
 
   // What was sent and is in Propr's list has arrived. A refusal that is not there was one.
   for (const s of [...t.sends]) {
+    // Told once: it is still waited for, and nothing else is done with the trade meanwhile.
+    if (counts && t.shared && s.sent === 10 && s.orders[0].type === "market" && !known.has(s.orders[0].intentId)) tell(`${name}: Propr took an order to sell but does not show it. Look at the account.`);
     const arrived = known.has(s.orders[0].intentId);
     const isStop = s.orders[0].type === "stop_market";
     if (!arrived && !s.refused) {
@@ -224,6 +226,13 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       t.badStop = (t.badStop ?? 0) + 1;
       // The stop on the book is still the one before: the record says so, and the risk is counted to it.
       if (s.was != null) t.stop = s.was;
+      // Its last one went off the book for this: that goes back on, and this price is not tried again.
+      const no = num(s.orders[0].triggerPrice);
+      if (t.shared && s.was != null && Math.abs(s.was - no) > no * 1e-9) {
+        t.stopNo = no;
+        t.badStop = 0;
+        tell(`${name}: Propr refused a stop at ${hlWire(no)}. It stays at ${hlWire(s.was)}.`);
+      }
     }
     // Said once: the next pass may well try the same again.
     if (!t.bad) console.error(`[propr-live] ${name}: order refused, ${s.refused}`);
@@ -307,25 +316,51 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // A close that went out and is listed may be ahead of the list of positions. It is closed again only by the loop, an
   // interval later: each close is an order of its own, which Propr cannot tell from the one before.
   const closing = t.closeSent != null && (!counts || (t.closeSent.woken && now - t.closeSent.at < every));
-  const close = (positionId: string, qty: number, id: string) => {
+  const close = (positionId: string, qty: number, id: string, all = true) => {
     t.closeSent = { at: now, ...(counts ? {} : { woken: true }) };
-    queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, !t.shared, id)] });
+    queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, all, id)] });
   };
   /**
-   * For one that shares its position: take exits of its own off the book, and only once Propr shows each as over look
-   * at what it still holds. A stop that fills while a sale goes out beside it would sell another trade's. Null when
-   * one may still be live: nothing is sold or put on then, and the next pass looks again.
+   * For one that shares its position: take exits of its own off the book (`exits`, and any other of that kind Propr
+   * still has as live), and only once it shows each as over look at what the trade still holds. A stop that fills
+   * while a sale goes out beside it would sell another trade's. Null when one may still be live: nothing is sold or
+   * put on then, and the next pass looks again.
    */
-  const lift = async (exits: string[]): Promise<number | null> => {
-    for (const o of exits) await propr.cancel(account, o);
-    if (exits.length) resend = true;
+  const lift = async (exits: string[], kind: "stop" | "target" | "all" | null): Promise<number | null> => {
+    const asked = new Set<string>();
+    const off = async (o: string) => {
+      asked.add(o);
+      resend = true;
+      await propr.cancel(account, o);
+    };
+    for (const o of exits) await off(o);
     for (let i = 0; i < 4; i++) {
       if (i) await new Promise((r) => setTimeout(r, Math.min(testWait, 500)));
       const now = (await propr.orders(account, k.coin, true)).filter((o) => o.base === k.coin);
-      noteFills(t, idsOf(account, t), now, fills);
-      if (exits.every((x) => now.some((o) => o.orderId === x && !isLive(o)))) return ownQty(t) ?? 0;
+      const own = idsOf(account, t);
+      noteFills(t, own, now, fills);
+      const asleep = new Set((t.rungs ?? []).filter((r) => now.some((o) => o.intentId === r.id && isLive(o))).flatMap((r) => [r.stop, r.target ?? ""]));
+      const left = now.filter((o) => kind && own.has(o.intentId) && !asleep.has(o.intentId) && isLive(o) && num(o.triggerPrice) > 0 && (kind === "all" || (kind === "target") === /take/i.test(o.type)));
+      for (const o of left) if (!asked.has(o.orderId)) await off(o.orderId);
+      if (!left.length && exits.every((x) => now.some((o) => o.orderId === x && !isLive(o)))) return ownQty(t) ?? 0;
     }
     return null;
+  };
+  /** Whether the account holds what its trades on this side say, and how much that is: null when it is less, as something was sold that no order explains yet. */
+  const agreed = async (): Promise<number | null> => {
+    const whole = num((await propr.positions(account)).find((p) => p.base === k.coin && p.positionSide === k.side)?.quantity);
+    return sideOn(doc.trades, k.coin, k.side).reduce((x, y) => x + (ownQty(y) ?? 0), 0) <= whole * (1 + 1e-6) ? whole : null;
+  };
+  /**
+   * Close one that shares its position: its exits off, then what it holds sold. Not while the account holds less than
+   * its trades do: its own stop may have gone, and the sale would be of another trade's. Its stop stays on till then.
+   */
+  const closeOwn = async (positionId: string): Promise<void> => {
+    if (closing || (await agreed()) == null) return;
+    const has = await lift(exitsOn(), "all");
+    const whole = has ? await agreed() : null;
+    // The last of the position goes whole: a rest too small to be an order would stay.
+    if (has && whole != null) close(positionId, has, idOf(account, t.at, t.id, `more${++t.n}`), whole <= has * (1 + 1e-6));
   };
   /** Its stops and targets on the book as last read, not those of parts still waiting whole. */
   const exitsOn = () => orders.filter((o) => isLive(o) && num(o.triggerPrice) > 0 && o.side === (k.side === "long" ? "sell" : "buy") && !notYet.has(o.intentId)).map((o) => o.orderId);
@@ -383,13 +418,15 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         let most = Infinity;
         if (s.exits) {
           // Its stop goes back on for what is left, together with the sale: never more of either than it holds.
-          const has = await lift(s.exits);
+          if ((await agreed()) == null) break;
+          const has = await lift(s.exits, "all");
           if (!has) break;
           most = has;
           const rest = Number((has - hlSize(Math.min(s.qty, has), szDecimals)).toFixed(8));
           if (rest > 0) {
+            const was = t.stop;
             Object.assign(t, { stop: s.stop!, stopSent: now, stopQty: rest, stopAs: `${hlWire(s.stop!)} ${hlWire(rest)}` });
-            queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, rest, s.stop!, id())], bare: true });
+            queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, rest, s.stop!, id())], was, bare: true });
           }
         }
         t.took.push(s.at);
@@ -398,24 +435,22 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if (qty > 0) queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, qty, false, id())] });
       } else if (s.do === "close") {
         t.how = s.why;
-        if (closing) continue;
-        const has = t.shared ? await lift(exitsOn()) : s.qty;
-        if (has) close(s.positionId, has, id());
+        if (t.shared) await closeOwn(s.positionId);
+        else if (!closing) close(s.positionId, s.qty, id());
       } else if (s.do === "swap") {
         if (s.what === "stop" && s.bare && (t.badStop ?? 0) >= 3) {
           t.how = "its stop was refused";
-          const has = closing ? null : await lift(exitsOn());
-          if (has) close(s.positionId, has, id());
+          await closeOwn(s.positionId);
           break;
         }
         if (s.what === "target" && (t.bad ?? 0) >= 3) {
-          if (t.mine?.target != null) tell(`${name}: Propr refused your target, it has none`);
+          tell(`${name}: Propr refused ${t.mine?.target != null ? "your" : "its"} target, it has none`);
           delete t.mine?.target;
           t.noTarget = "none";
           t.bad = 0;
           continue;
         }
-        const has = await lift(s.orders);
+        const has = await lift(s.orders, s.orders.length ? s.what : null);
         // Some of it sold meanwhile, or one still there: looked at again.
         if (has !== s.have) break;
         if (s.price == null) continue;
@@ -1495,6 +1530,9 @@ async function runTestBoth(): Promise<LiveTest> {
     const id = (part: string) => idOf(account, ms, TEST_BOTH_ID, part);
     const px = (x: number) => hlPrice(mid * x, szDecimals);
     const open = async (name: string, side: "long" | "short", stop: number) => {
+      // The price of now: it may have moved since the last one.
+      const mid = (await fetchAllMidsNow())[coin];
+      const px = (x: number) => hlPrice(mid * x, szDecimals);
       const up = side === "long" ? 1 : -1;
       const { orderGroupId, orders } = proprOrders(account, { coin, side, entry: px(1 + up * 0.002), stop: px(1 - up * stop), target: null, size: qty, risk: 0 }, (part) => id(`${name} ${part}`));
       await propr.send(account, orders, orderGroupId);
@@ -1524,10 +1562,14 @@ async function runTestBoth(): Promise<LiveTest> {
     // One still waiting, its target already past the price: it must sell nothing of what is on before it has filled.
     const far = { coin, side: "long" as const, entry: px(0.9), stop: px(0.87), target: px(0.95), size: roundQty(TEST_BOTH_USD, mid * 0.9, szDecimals), risk: 0 };
     const sent = proprOrders(account, far, (part) => id(`d ${part}`));
-    await propr.send(account, sent.orders, sent.orderGroupId);
+    // Refused for that target, there is no such order to be careful of.
+    const taken = await propr.send(account, sent.orders, sent.orderGroupId).then(() => true, (err) => {
+      if (err instanceof ProprRefused) return false;
+      throw err;
+    });
     const its = async () => (await propr.orders(account, coin, true)).filter((o) => isLive(o) && ["entry", "stop", "target"].some((x) => o.intentId === id(`d ${x}`)));
-    let still = !!(await until(async () => (await its()).length === 3));
-    for (let i = 0; i < 3 && still; i++) {
+    let still = !taken || !!(await until(async () => (await its()).length === 3));
+    for (let i = 0; i < 3 && still && taken; i++) {
       await new Promise((r) => setTimeout(r, testWait));
       still = (await holds(2 * qty, qty)) && (await its()).length === 3;
     }

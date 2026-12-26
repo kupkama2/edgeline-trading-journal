@@ -110,6 +110,8 @@ export interface LiveTrade {
   shared?: true;
   /** Of one that shares its position: the last stop and target sent for it, as price and size. */
   stopAs?: string;
+  /** A stop Propr refused for it: the one before stands until another is wanted. */
+  stopNo?: number;
   targetAs?: string;
   /** Of what it held, what went without an order of its own (sold in Propr's app, say), and the passes in a row that some is missing. */
   off?: number;
@@ -711,7 +713,9 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     out.push(...pull, { do: "close", why: t.how ?? "the coach is out", positionId, qty });
     return out;
   }
-  const stop = wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals);
+  const asked = wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals);
+  // Sharing its position, a price Propr has refused is not tried again: the stop would be off the book for each try.
+  const stop = t.shared && t.stopNo != null && Math.abs(asked - t.stopNo) <= asked * EPS ? t.stop : asked;
   const mark = num(pos.markPrice);
   if (mark > 0 && (long ? mark <= stop : mark >= stop)) {
     out.push(...pull, { do: "close", why: "price is past the stop", positionId, qty });
@@ -757,16 +761,17 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     const cut = parted()[0];
     if (cut?.do === "reduce") return [{ ...cut, stop, exits: exits.map((o) => o.orderId) }];
     const steps: LiveStep[] = [];
-    // An order that has filled in part came with a stop and target for all of it: they stand while it waits for the rest.
+    // An order that has filled in part came with a stop and target for all of it. The stop stands while it waits for the
+    // rest, as price comes past the rest first. The target does not: price turning to it would sell another trade's.
     const partly = [entry, ...rungs].filter((o): o is PxOrder => !!o && isLive(o) && num(o.cumulativeQuantity) > 0);
-    const most = qty + partly.reduce((x, o) => x + leftOf(o), 0);
+    const waits = partly.reduce((x, o) => x + leftOf(o), 0);
     const came = mine.filter((o) => t.rungs?.some((r) => [r.stop, r.target].includes(o.intentId) && partly.some((p) => p.intentId === r.id)));
     const own = [...exits, ...came];
     const aim = (what: "stop" | "target", want: number | null, sent: { at?: number; as?: string }) => {
       const list = own.filter((o) => isTarget(o) === (what === "target"));
       const wrong = list.some((o) => (want == null ? what === "target" && t.noTarget === "clear" : Math.abs(num(o.triggerPrice) - want) > want * EPS));
       const on = tidy(list.reduce((x, o) => x + leftOf(o), 0));
-      const over = on > most * (1 + 1e-6);
+      const over = on > (qty + (what === "stop" ? waits : 0)) * (1 + 1e-6);
       if (!wrong && !over && (want == null || on >= qty * (1 - 1e-6))) return;
       const px = want ?? (t.noTarget === "clear" ? null : num(list[0].triggerPrice));
       const swap = wrong || over;
