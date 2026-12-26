@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, emptyLive, fillCost, fillTally, liveBook, liveCurve, livePending, livePollMs, liveSteps, mineProblem, partsAgain, results, scaleWanted, stopRisk, wantedStop, zoneWorked, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, emptyLive, fillCost, fillTally, liveBook, liveCurve, livePending, livePollMs, liveSteps, mineProblem, noRoom, partsAgain, results, scaleWanted, stopRisk, wantedStop, zoneWorked, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -157,17 +157,43 @@ describe("propr live: what a trade needs", () => {
   });
   it("counts a trade that is on once: its risk from the entry, not what it stands at now", () => {
     const doc = { ...emptyLive(5000), trades: [live({ positionId: "p1" })] };
-    const at = (pnl: string, day: number, total = day) => liveBook(doc, [pos({ unrealizedPnl: pnl })], [], day, total);
-    const risk = at("0", 0).openRisk;
-    expect(risk).toBeCloseTo(10.3, 5);
-    // Down 6 of it already: the same 10.3 is what it may lose, and nothing is lost beside it.
-    expect(at("-6", -6)).toMatchObject({ openRisk: risk, lost: 0, lostAll: 0 });
-    // Up 50 on it does not hide 40 booked today, nor 90 booked in all.
-    expect(at("50", 10, -40)).toMatchObject({ openRisk: risk, lost: -40, lostAll: -90 });
+    const booked = (usd: number, at = NOW - 60_000, positionId = "x") => ({ tradeId: `b${usd}`, positionId, base: "ZZZ", realizedPnl: String(usd), fee: "0", executedAt: iso(at) });
+    const book = (pnl: string, fills: ReturnType<typeof booked>[] = [], d = doc) => liveBook(d, [pos({ unrealizedPnl: pnl })], [], fills, NOW);
+    const risk = book("0").openRisk;
+    // Two at 5 each to the stop, and the fee of the way out: the way in is paid.
+    expect(risk).toBeCloseTo(10.15, 5);
+    // Down 6 of it already: the same is what it may lose, and nothing is lost beside it.
+    expect(book("-6")).toMatchObject({ openRisk: risk, lost: 0, lostAll: 0 });
+    // Up 50 on it does not hide 40 booked today, nor 50 the day before.
+    expect(book("50", [booked(-40), booked(-50, NOW - 86_400_000)])).toMatchObject({ openRisk: risk, lost: -40, lostAll: -90 });
     // Price through its stop: what it stands at, when that is more.
-    expect(at("-14", -14)).toMatchObject({ openRisk: 14, lost: 0 });
+    expect(book("-14")).toMatchObject({ openRisk: 14, lost: 0 });
     // A position nobody follows stays in the result.
-    expect(liveBook(doc, [pos(), pos({ positionId: "p9", base: "BTC", unrealizedPnl: "-7" })], [], -3, -3).lost).toBe(-7);
+    expect(liveBook(doc, [pos(), pos({ positionId: "p9", base: "BTC", unrealizedPnl: "-7" })], [], [], NOW).lost).toBe(-7);
+    // Out of the list with its loss booked it is not counted again; with nothing booked, a list read badly, it still is.
+    const off = (fills: ReturnType<typeof booked>[]) => liveBook(doc, [], [], fills, NOW);
+    expect(off([booked(-10, NOW, "p1")])).toMatchObject({ openRisk: 0, filled: 0, lost: -10 });
+    expect(off([]).openRisk).toBeCloseTo(10.15, 5);
+    // A zone the same way, what still rests of it on top.
+    const zone = { ...doc, trades: [live({ positionId: "p1", rest: 4, ticket: { ...live().ticket, rungs: [{ entry: 99, size: 1 }] } })] };
+    expect(book("-6", [], zone).openRisk).toBeCloseTo(14.15, 5);
+    expect(book("-6", [], zone)).toMatchObject({ lost: 0 });
+    expect(book("-14", [], zone)).toMatchObject({ openRisk: 18, filled: 14, lost: 0 });
+  });
+  it("keeps the resting orders that fit beside what is on, the ones out longest first", () => {
+    const rests = (id: string, at: number, risk: number) => live({ id, at, state: "resting", filledAt: undefined, ticket: { ...live().ticket, risk } });
+    const book = { openRisk: 999, filled: 40, margin: 0, day: -40, lost: -40, lostAll: -40, sides: new Map() };
+    const trades = [rests("new", 3, 20), rests("mid", 2, 20), rests("old", 1, 20)];
+    // 125 may be lost: 40 is, 40 is on, and two more of 20 fit.
+    expect(Array.from(noRoom(5000, book, trades))).toEqual(["new"]);
+    expect(Array.from(noRoom(5000, { ...book, lost: 0 }, trades))).toEqual([]);
+    // One that fits after one that does not is kept.
+    expect(Array.from(noRoom(5000, book, [rests("small", 3, 4), rests("big", 2, 60)]))).toEqual(["big"]);
+    // The account in all: 275.
+    expect(Array.from(noRoom(5000, { ...book, lost: 0, lostAll: -200 }, trades))).toEqual(["mid", "new"]);
+    // The parts of a zone that is on, not its first order.
+    expect(Array.from(noRoom(5000, { ...book, filled: 80 }, [live({ rest: 6 })]))).toEqual(["t1"]);
+    expect(Array.from(noRoom(5000, { ...book, filled: 80 }, [live({ rest: 4 }), live({ id: "on", rest: undefined })]))).toEqual([]);
   });
 });
 
@@ -2476,6 +2502,38 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await pass(5);
       expect(parts()).toEqual(["98", "97"]);
     });
+  });
+  it("takes nothing back when a trade is stopped as planned, coach's or the owner's own", async () => {
+    await begin();
+    for (const coin of ["ABC", "BTC", "ETH", "SOL", "XRP"]) await put(fresh({ id: `s${coin}`, instrument: coin }));
+    for (let i = 0; i < 3; i++) await tick();
+    // Nearly all the day may lose is on or waiting: five at 24 on 125.
+    const d = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: d.trades.map((t) => ({ ...t, ticket: { ...t.ticket, risk: 24 } })) }), iso(Date.now()));
+    for (const o of fake.entries.filter((o) => o.base !== "XRP")) fake.fill(o);
+    for (let i = 0; i < 3; i++) await tick();
+    expect((await doc()).trades.filter((t) => t.state === "resting")).toHaveLength(1);
+    const p = fake.positions.find((x) => x.base === "ABC")!;
+    fake.positions = fake.positions.filter((x) => x !== p);
+    for (const o of fake.on.filter((o) => o.base === "ABC")) o.status = "cancelled";
+    fake.fills.push({ tradeId: "S", positionId: p.positionId, base: "ABC", realizedPnl: "-24", fee: "0", executedAt: iso(now()) } as never);
+    const before = fake.entries.length;
+    for (let i = 0; i < 6; i++) await tick();
+    expect((await doc()).trades.find((t) => t.id === "sABC")).toMatchObject({ state: "done" });
+    expect((await doc()).trades.filter((t) => t.state === "resting").map((t) => t.ticket.coin)).toEqual(["XRP"]);
+    expect(fake.entries).toHaveLength(before);
+  });
+  it("pulls what rests near the end of what the account may lose in all", async () => {
+    await begin();
+    await put(fresh({ id: "all" }));
+    await tick();
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(1);
+    // 260 of 275 lost, none of it today.
+    fake.fills.push({ tradeId: "Y", positionId: "x", base: "ZZZ", realizedPnl: "-260", fee: "0", executedAt: iso(now() - 2 * 86_400_000) } as never);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+    expect((await doc()).on).toBe(true);
+    expect((await doc()).waiting).toMatchObject([{ id: "all", cond: "could pass the day's limit" }]);
   });
   it("scales one order's risk on the owner's word, and takes half of a filled trade off", async () => {
     await begin();

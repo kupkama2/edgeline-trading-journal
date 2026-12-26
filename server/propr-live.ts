@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -641,9 +641,8 @@ async function pass(now: number): Promise<void> {
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
     for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !calls.get(p.id)!.condBad && !proprHeld(calls.get(p.id)!) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
-  // What is filled, to the stops in force: an order still resting that could with it end the day past its limit is pulled.
-  const nowOn = liveBook(doc, positions, [], day, total);
-  nowOn.openRisk = nowOn.filled ?? 0;
+  // What is on, to the stops in force, and what rests beside it: an order that could with them end the day past its limit is pulled.
+  const crowded = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
   for (const t of running()) {
@@ -684,9 +683,7 @@ async function pass(now: number): Promise<void> {
       const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
-      // What still rests of a zone partly on counts the same way.
-      const rests = t.state === "resting" ? t.ticket.risk : t.rest ?? 0;
-      const full = rests > 0 && !dayHolds(doc.size, nowOn, rests) ? FULL : null;
+      const full = crowded.has(t.id) ? FULL : null;
       const resized = t.state === "resting" && !level && !hand && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
@@ -702,7 +699,7 @@ async function pass(now: number): Promise<void> {
       if (NO_ROOM[t.id] === t.at && !t.room && t.rungs) t.room = t.rungs.map((r) => r.id);
       if (!why && counts && oldGone(now) && t.room?.length) {
         const pos = positions.find((p) => p.base === t.ticket.coin && p.positionSide === t.ticket.side) ?? null;
-        const book = liveBook(doc, positions, [], day, total);
+        const book = liveBook(doc, positions, [], fills, now);
         // One whose cancel never got through still rests: it was not taken back.
         t.room = t.room.filter((id) => !orders.some((o) => o.intentId === id && isLive(o)));
         const fits: number[] = [];
@@ -818,7 +815,7 @@ async function pass(now: number): Promise<void> {
         const { c, market, gap } = on as { c: CoachTrade; market: ProprMarket | null; gap?: number };
         // As read for this pass: what is sent in it is in the record.
         seenNow ??= await listed.all();
-        const book = liveBook(doc, positions, seenNow, day, total);
+        const book = liveBook(doc, positions, seenNow, fills, now);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
         // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
         // is counted to there from the start.

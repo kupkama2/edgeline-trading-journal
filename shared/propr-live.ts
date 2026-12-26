@@ -325,8 +325,9 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
   return { day, total };
 }
 
-/** Where the account stands for the next call: its own trades, and anything else found on it. */
-export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], day: number, total: number): ProprBook {
+/** Where the account stands for the next call: its own trades, and anything else found on it. `fills` as Propr lists them, for what is booked already. */
+export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], fills: PxFill[], nowMs: number): ProprBook {
+  const { day, total } = results(fills, positions, nowMs);
   const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map() };
   // What the followed trades stand at now is in both results: taken out, as their risk is counted whole, from the entry.
   let now = 0;
@@ -340,12 +341,16 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     // Price through the stop before it is out: it has lost more than its risk.
     const down = t.state === "open" && pos ? -num(pos.unrealizedPnl) : 0;
     now -= down;
+    // Gone from the list with a result booked: closed, though the record waits a few passes to call it so. Its loss is in the day.
+    const gone = t.state === "open" && !pos && !!t.positionId && fills.some((f) => f.positionId === t.positionId && num(f.realizedPnl) !== 0);
+    // Out of what was filled, the fee of the way in is in the day too.
+    const paid = t.state === "open" ? 1 : 2;
     const dir = k.side === "long" ? 1 : -1;
     if (k.rungs) {
       // In parts: what is on, from where it was filled, and what still rests. Before any is sent, the whole of it.
       const all = k.size + k.rungs.reduce((x, r) => x + r.size, 0);
       const fill = pos && num(pos.entryPrice) > 0 ? num(pos.entryPrice) : k.entry;
-      const on = t.state === "open" ? Math.max(down, Math.max(0, dir * (fill - t.stop)) * left * (1 + (2 * PROPR_FEE * fill) / Math.max(Math.abs(fill - t.stop), fill * 1e-6))) : 0;
+      const on = t.state === "open" && !gone ? Math.max(down, Math.max(0, dir * (fill - t.stop)) * left * (1 + (paid * PROPR_FEE * fill) / Math.max(Math.abs(fill - t.stop), fill * 1e-6))) : 0;
       book.openRisk += t.state === "open" ? on + (t.rest ?? 0) : k.risk;
       book.filled! += on;
       book.margin += (Math.max(left, all) * k.entry) / (t.leverage || proprLeverage(k.coin));
@@ -354,7 +359,7 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     }
     // With the wider stop its risk was reckoned to that stop, so the fees are taken on their own.
     const fees = t.soft ? k.size * k.entry * 2 * PROPR_FEE : Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
-    const risk = Math.max(down, Math.max(0, dir * (k.entry - t.stop)) * left + fees * (left / k.size));
+    const risk = gone ? 0 : Math.max(down, Math.max(0, dir * (k.entry - t.stop)) * left + (fees / 2) * paid * (left / k.size));
     book.openRisk += risk;
     if (t.state === "open") book.filled! += risk;
     book.margin += (left * k.entry) / (t.leverage || proprLeverage(k.coin));
@@ -363,6 +368,21 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
   book.lost = Math.min(0, day - now);
   book.lostAll = Math.min(0, total - now);
   return book;
+}
+/**
+ * The trades whose resting orders no longer fit beside what is on, by id: those out longest are kept first, and each
+ * one kept takes its room.
+ */
+export function noRoom(size: number, book: ProprBook, trades: LiveTrade[]): Set<string> {
+  const out = new Set<string>();
+  const now = { ...book, openRisk: book.filled ?? 0 };
+  for (const t of [...trades].sort((a, b) => a.at - b.at)) {
+    const rests = t.state === "resting" ? t.ticket.risk : t.state === "open" ? t.rest ?? 0 : 0;
+    if (!(rests > 0)) continue;
+    if (dayHolds(size, now, rests)) now.openRisk += rests;
+    else out.add(t.id);
+  }
+  return out;
 }
 /** Whether `risk` dollars more, with everything else going wrong too, still end the day and the account short of their limits. */
 export const dayHolds = (size: number, book: ProprBook, risk: number): boolean => {
