@@ -1,3 +1,6 @@
+import { SavedViews } from "@/components/saved-views";
+import { comparison } from "@/lib/view-presets";
+import { scopedKey } from "@/lib/scoped-storage";
 import { useLayout } from "@/lib/layout";
 import { tickerOf, type FollowedMark } from "@shared/position-moves";
 import { useQuery } from "@tanstack/react-query";
@@ -290,7 +293,25 @@ export default function ScreenerPage() {
     <div className="space-y-4" data-testid="page-screener">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="text-xl font-bold tracking-tight">Screener</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-xl font-bold tracking-tight">Screener</h1>
+            {focus && <SavedViews label="Presets" storageKey={scopedKey("edgeline.screener.views")} schema={comparison}
+              current={run ? {tf, span, filter, search, sector, universe:shownUniverse, portfolio:followedOf, coins:order} : null}
+              restore={saved => {
+                setUniverse(saved.universe);
+                setFollowedOf(saved.portfolio);
+                setTf(saved.tf);
+                pickSpan(saved.span);
+                setFilter(saved.filter);
+                setSearch(saved.search);
+                setSector(saved.sector);
+                setExtra({tf:saved.tf, coins:[]});
+                setPickedFor(saved.tf);
+                setPicked(new Set(saved.coins));
+                setResetCount(n => n + 1);
+              }}
+            />}
+          </div>
           <p className="text-[12px] text-muted-foreground" data-testid="screener-asof">
             {run ? (
               <>

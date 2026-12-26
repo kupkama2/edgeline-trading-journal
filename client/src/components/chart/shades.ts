@@ -209,6 +209,11 @@ interface Mark {
 export class ZoneShade {
   private zones: { lo: number; hi: number; color: string; from: Time | null }[] = [];
   private segs: Seg[] = [];
+  private reserved: number[] = [];
+  reserve(prices: number[]) {
+    this.reserved = prices;
+    this.redraw?.();
+  }
   private marks: Mark[] = [];
   private series: ISeriesApi<"Candlestick"> | null = null;
   private chart: IChartApi | null = null;
@@ -313,13 +318,19 @@ export class ZoneShade {
               context.font = `${Math.round(10 * vr)}px sans-serif`;
               context.textAlign = "right";
               context.textBaseline = "bottom";
+              // Reproject on every draw so zooming can reveal labels again.
+              const protectedY = this.reserved.flatMap(price => {
+                const y = s.priceToCoordinate(price);
+                return y == null ? [] : [y * vr];
+              });
               const taken: number[] = [];
               for (const g of this.segs.filter((x) => x.label).sort((a, b) => (b.rank ?? 0) - (a.rank ?? 0))) {
                 const yc = s.priceToCoordinate(g.price);
                 if (yc == null) continue;
                 // Above a line; inside a zone, its middle.
                 const y = g.inside ? yc * vr + 5 * vr : yc * vr - 2 * vr;
-                if (taken.some((t) => Math.abs(t - y) < 11 * vr)) continue;
+                if (protectedY.some(t => Math.abs(t - (y - 5 * vr)) < 18 * vr)) continue;
+                if (taken.some(t => Math.abs(t - y) < (protectedY.length ? 16 : 11) * vr)) continue;
                 taken.push(y);
                 context.fillStyle = g.color;
                 context.globalAlpha = 1;

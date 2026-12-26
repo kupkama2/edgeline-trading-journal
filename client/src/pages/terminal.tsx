@@ -1,3 +1,5 @@
+import { SavedViews } from "@/components/saved-views";
+import { workspace } from "@/lib/view-presets";
 import { SymbolIcon } from "@/components/symbol-icon";
 /**
  * The terminal: draw a plan on the chart, send it, and watch the venue act
@@ -17,7 +19,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useChartHabits } from "@/lib/chart-habits";
 import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
-import { readMarketTabs, visitMarket } from "@/lib/market-tabs";
+import { lastTab, readMarketTabs, visitMarket } from "@/lib/market-tabs";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
@@ -379,11 +381,13 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   // Another account keeps the market and timeframe too; only the ticket starts empty.
   const [was] = useState(() => (view.current && !view.current.account === !account ? view.current : null));
   const [, fromBook] = useRoute("/terminal/:symbol/:account/:side");
-  const [symbol, setSymbol] = useState(was?.symbol ?? fromBook?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
   const focusLayout = useLayout().version === "v5";
   const tabKey = scopedKey("edgeline.marketTabs." + account);
   const [markets, setMarkets] = useState(() => focusLayout ? readMarketTabs(tabKey) : []);
-  const [interval, setInterval_] = useState<string>(() => was?.interval ?? markets.find((m) => m.symbol === symbol && baseOf(m.interval))?.interval ?? "15m");
+  const [, initialMarket] = useRoute("/terminal/:symbol");
+  const [resume] = useState(() => !initialMarket && !fromBook && !was ? lastTab(tabKey, markets) : undefined);
+  const [symbol, setSymbol] = useState(was?.symbol ?? fromBook?.symbol ?? resume?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
+  const [interval, setInterval_] = useState<string>(() => was?.interval ?? resume?.interval ?? markets.find((m) => m.symbol === symbol && baseOf(m.interval))?.interval ?? "15m");
   useEffect(() => {
     view.current = { account, symbol, interval };
   }, [view, account, symbol, interval]);
@@ -402,8 +406,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const symbolInput = useRef<HTMLInputElement>(null);
   const fav = useFavourites();
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
-  const [, marketRoute] = useRoute("/terminal/:symbol");
-  const routed = marketRoute ?? fromBook;
+  const routed = initialMarket ?? fromBook;
   const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
   const took = useRef<string | null>(was ? `${asked}|${rules.length}` : null);
   useEffect(() => {
@@ -496,12 +499,18 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   useEffect(() => {
     if (!focusLayout || !charted) return;
     // Settled on, not passed through while a symbol is typed.
-    const t = setTimeout(() => setMarkets((prev) => visitMarket(prev, {symbol: charted, interval, feed})), 1_500);
+    const remember = () => {
+      const next = visitMarket(markets, {symbol:charted, interval, feed});
+      if (next !== markets) setMarkets(next);
+      try { localStorage.setItem(tabKey + ".active", feed + "/" + charted); } catch { /* memory only */ }
+    };
+    if (markets.some(m => m.symbol === charted && m.feed === feed)) return remember();
+    const t = setTimeout(remember, 750);
     return () => clearTimeout(t);
-  }, [charted, interval, feed, focusLayout]);
+  }, [charted, interval, feed, focusLayout, tabKey, markets]);
   useEffect(() => {
     if (!focusLayout) return;
-    try { sessionStorage.setItem(tabKey, JSON.stringify(markets)); } catch { /* in-memory only */ }
+    try { localStorage.setItem(tabKey, JSON.stringify(markets)); } catch { /* in-memory only */ }
   }, [markets, tabKey, focusLayout]);
   useEffect(() => {
     if (!charted) return;
@@ -1253,6 +1262,26 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               {focusLayout && (
                 <div role="group" aria-label="Market tabs" className="flex shrink-0 items-center gap-1">
                   {full && account && <span className={`mr-2 text-xs font-medium ${env === "live" ? "text-amber-500" : "text-muted-foreground"}`}>{account} · {env === "live" ? "LIVE" : "Testnet"}</span>}
+                  <SavedViews label="Workspaces" storageKey={tabKey + ".views"} schema={workspace}
+                    current={charted ? {
+                      active: {symbol:charted, feed, interval},
+                      tabs: visitMarket(markets, {symbol:charted, feed, interval}),
+                      indicators: indStash ?? ind,
+                    } : null}
+                    restore={saved => {
+                      const next = { ...DEFAULT_INDICATORS };
+                      for (const k of Object.keys(next) as (keyof Indicators)[]) next[k] = saved.indicators[k] ?? next[k];
+                      setIndStash(null);
+                      setInd(next);
+                      setMarkets(saved.tabs);
+                      setSymbol(saved.active.symbol);
+                      setInterval_(saved.active.interval);
+                      try {
+                        localStorage.setItem(IND_KEY(), JSON.stringify({...next, v:SETUP_VERSION}));
+                        localStorage.setItem(tabKey + ".active", saved.active.feed + "/" + saved.active.symbol);
+                      } catch { /* memory only */ }
+                    }}
+                  />
                   {markets.map((m) => {
                     const active = m.symbol === charted && feed === m.feed;
                     return (
@@ -1737,7 +1766,6 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 <ErrorBoundary resetKey={`${charted}|${interval}|${look.candleStyle}`} what="The chart" note="Your drawings, orders and ticket are untouched.">
                 <Suspense fallback={<div className="h-[500px] animate-pulse rounded-md bg-secondary/30" />}>
                   <Candles
-                    axisGap={focusLayout ? 24 : 15}
                     keys={{ timeframes: tfs.all, onTimeframe: setInterval_, onLetter: () => {
                       symbolInput.current?.focus();
                       symbolInput.current?.select();

@@ -243,7 +243,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
                   {main.map((p) => <PlaceLink key={p.href} p={p} wide active={active === p.href} />)}
                 </nav>
               )}
-              <button type="button" onClick={() => setJump(true)} aria-label="Find a page" className={`flex min-w-0 items-center gap-2 rounded-md p-2 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground ${trading ? "lg:ml-auto" : "sm:w-56 sm:border sm:border-border sm:bg-card"}`}>
+              <button type="button" onClick={() => setJump(true)} aria-label={trading ? "Search markets, trades, coaches and pages" : "Find a page"} title="Search · ⌘K / Ctrl K" className={`flex min-w-0 items-center gap-2 rounded-md p-2 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground ${trading ? "lg:ml-auto" : "sm:w-56 sm:border sm:border-border sm:bg-card"}`}>
                 <Search className="h-4 w-4 shrink-0" />
                 {!trading && <span className="hidden sm:inline">Find a page</span>}
                 {!trading && <span className="ml-auto hidden sm:inline"><Kbd>Ctrl K</Kbd></span>}
@@ -463,7 +463,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (
         <Suspense fallback={null}>
-          <JumpPalette groups={groups} onClose={() => setJump(false)} go={(href, external) => (external ? window.open(href, "_blank", "noreferrer") : navigate(href))} />
+          <JumpPalette trading={trading} groups={groups} onClose={() => setJump(false)} go={(href, external) => (external ? window.open(href, "_blank", "noreferrer") : navigate(href))} />
         </Suspense>
       )}
 

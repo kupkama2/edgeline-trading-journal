@@ -1,3 +1,4 @@
+import { marketTab } from "./view-presets";
 import type { Feed } from "./terminal";
 
 export type MarketTab = { symbol: string; interval: string; feed: Feed };
@@ -11,12 +12,20 @@ export function visitMarket(tabs: MarketTab[], next: MarketTab): MarketTab[] {
 
 export function readMarketTabs(key: string): MarketTab[] {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    const saved = JSON.parse(localStorage.getItem(key) ?? sessionStorage.getItem(key) ?? "[]");
     if (!Array.isArray(saved)) return [];
-    return saved.slice(-12).flatMap((t) =>
-      typeof t?.symbol === "string" && typeof t.interval === "string" && ["binance", "hyperliquid", "sheet"].includes(t.feed)
-        ? [{symbol: t.symbol, interval: t.interval, feed: t.feed}] : []);
+    return saved.slice(-12).flatMap(t => {
+      const result = marketTab.safeParse(t);
+      return result.success ? [result.data] : [];
+    });
   } catch {
     return [];
   }
+}
+
+export function lastTab(key: string, tabs: MarketTab[]) {
+  try {
+    const last = localStorage.getItem(key + ".active");
+    return tabs.find(t => t.feed + "/" + t.symbol === last);
+  } catch { return undefined; }
 }

@@ -1,3 +1,4 @@
+import { TradeDrawer } from "@/components/trade-drawer";
 import { TradeLine, tradeButton } from "@/components/trade-line";
 import { useLayout } from "@/lib/layout";
 import { EntryGap, TradeRange } from "@/components/trade-range";
@@ -207,6 +208,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
         </>}
       </button>
       {shown === p.id && (
+        <TradeDrawer symbol={p.instrument} side={p.side} source={`Pilot · ${coachName(ctx, p.source)}`} onClose={() => setShown(null)}>
         <div className="space-y-2 pb-3" data-testid={`pilot-chart-${p.id}`}>
           {call && !p.strategy ? (
             <TradeUnfold ctx={ctx} t={call} go={go} />
@@ -232,6 +234,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
             </p>
           )}
         </div>
+        </TradeDrawer>
       )}
       </div>
     );

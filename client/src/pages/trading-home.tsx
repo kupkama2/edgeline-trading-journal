@@ -1,3 +1,4 @@
+import { TradeDrawer } from "@/components/trade-drawer";
 import { groupExits } from "@/lib/group-exits";
 import { tradeGrid } from "@/components/trade-line";
 import { currentStop } from "@shared/stops";
@@ -92,7 +93,8 @@ function BookRows({ grouped, rows, orders, loading, partial }: { grouped?: boole
                     </span>}
                   </button>
                   {active && (
-                    <div className="space-y-2 bg-background/50 px-2 pb-3 sm:px-4">
+                    <TradeDrawer symbol={r.market} side={r.side} source={r.source} onClose={() => setPicked(undefined)}>
+                    <div className="space-y-2">
                       <Suspense fallback={<div className="h-96 animate-pulse bg-secondary"/>}>
                         <TradeTerminalChart personal symbol={r.market} binancePair={r.href.startsWith("/terminal/")} height={390} testId="home-chart"
                           levels={[
@@ -104,13 +106,15 @@ function BookRows({ grouped, rows, orders, loading, partial }: { grouped?: boole
                           fallback={<p className="p-3 text-xs text-muted-foreground">No chart available for this market.</p>}/>
                       </Suspense>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                        <span>{r.source}</span>
+                        {orders ? r.kind : <><b className={tone(r.pnl)}>{r.pnl == null ? "—" : fmtMoney(r.pnl)}</b>
+                          <b className={tone(r.r)}>{r.r == null ? "—" : fmtR(r.r)}</b></>}
                         {r.size != null && <span>Size {number(r.size)}</span>}
                         <Link className={`${link} ml-auto text-foreground`} href={r.href}>
                           {r.href.startsWith("/terminal") ? "Open Terminal" : r.href === "/calls/propr" ? "Open Propr" : "View trade"} <ArrowUpRight size={14}/>
                         </Link>
                       </div>
                     </div>
+                    </TradeDrawer>
                   )}
                 </div>
               );

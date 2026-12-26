@@ -1,3 +1,5 @@
+import { downColor, upColor } from "@/lib/chart-theme";
+import { TradeDrawer } from "@/components/trade-drawer";
 import { TradeLine, tradeButton, tradeGrid } from "@/components/trade-line";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
@@ -125,7 +127,9 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
           {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
         </span>}
       </button>
-      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />}
+      {shown && call && <TradeDrawer symbol={w.instrument} side={w.side} source="Propr · Waiting" onClose={() => setShown(false)}>
+        <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />
+      </TradeDrawer>}
     </div>
   );
 }
@@ -135,7 +139,7 @@ const plainButton = "rounded border border-border px-2.5 py-1 text-xs font-mediu
 const mainButton = "rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50";
 
 /** A line of the account nobody follows: placed by hand, or left behind. Its controls a click away. */
-function HandRow({ id, coin, side, what, pnl, children, position }: { position?: DeskPosition; id: string; coin: string; side: string; what: string; pnl?: number; children: React.ReactNode }) {
+function HandRow({ id, coin, side, what, pnl, children, position, order }: { position?: DeskPosition; order?: DeskOrder; id: string; coin: string; side: string; what: string; pnl?: number; children: React.ReactNode }) {
   const focus = useLayout().version === "v5";
   const [shown, setShown] = useState(false);
   return (
@@ -154,7 +158,20 @@ function HandRow({ id, coin, side, what, pnl, children, position }: { position?:
         <span className="ml-auto text-muted-foreground">{what}</span>
         </>}
       </button>
-      {shown && <div className="flex flex-wrap items-center justify-end gap-2 px-1 py-2 text-xs text-muted-foreground">{children}</div>}
+      {shown && <TradeDrawer symbol={shortCoin(coin)} side={side} source="Propr · By hand" onClose={() => setShown(false)}>
+        {focus && (position || order) && <Suspense fallback={<div className="h-96 animate-pulse bg-secondary" />}>
+          <TradeTerminalChart symbol={coin} height={420} testId="propr-manual-chart"
+            levels={[
+              ...(position ? [{price:position.entry, title:"Entry", color:"#94a3b8", keep:true}] : []),
+              ...(position?.stop ? [{price:position.stop, title:"Stop", color:downColor(), keep:true}] : []),
+              ...(position?.target ? [{price:position.target, title:"Target", color:upColor(), keep:true}] : []),
+              ...(order && order.price > 0 ? [{price:order.price, title:order.kind, color:"#94a3b8", keep:true}] : []),
+            ]}
+            fallback={<p className="p-3 text-xs text-muted-foreground">No chart available for this market.</p>} />
+        </Suspense>}
+        {focus && what && <p className={what === "no stop" ? "text-loss" : "text-muted-foreground"}>{what}</p>}
+        <div className="flex flex-wrap items-center justify-end gap-2 px-1 py-2 text-xs text-muted-foreground">{children}</div>
+      </TradeDrawer>}
     </div>
   );
 }
@@ -163,7 +180,7 @@ const Said = ({ s }: { s: { done: string | null; error: string | null } }) => ((
 function HandOrder({ o }: { o: DeskOrder }) {
   const s = useProprSend(`order ${o.id}`);
   return (
-    <HandRow id={o.id} coin={o.coin} side={o.side} what={`${o.kind === "entry" ? "" : `${o.kind} `}${hlWire(o.qty)} @ ${o.price > 0 ? hlWire(o.price) : "market"}`}>
+    <HandRow order={o} id={o.id} coin={o.coin} side={o.side} what={`${o.kind === "entry" ? "" : `${o.kind} `}${hlWire(o.qty)} @ ${o.price > 0 ? hlWire(o.price) : "market"}`}>
       <Said s={s} />
       <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "cancel", order: o.id })} className={plainButton} data-testid={`propr-cancel-${o.id}`}>{s.busy ? "Cancelling…" : "Cancel order"}</button>
     </HandRow>
@@ -417,8 +434,10 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
         </>}
       </button>
       {!focus && controls}
-      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
-      {shown && !call && (
+      {shown && <TradeDrawer symbol={t.instrument} side={t.ticket.side} source={`Propr · ${hand ? "You" : coachName(sheet.ctx, t.source)}`}
+        onClose={() => {setManaging(false); setShown(false);}}>
+      {call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
+      {!call && (
         <div className="space-y-2 pb-3">
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <TradeTerminalChart
@@ -440,6 +459,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
           </p>
         </div>
       )}
+      </TradeDrawer>}
     </div>
   );
 });

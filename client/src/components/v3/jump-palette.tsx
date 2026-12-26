@@ -1,15 +1,26 @@
+import { useState } from "react";
+import { usePublicMode } from "@/lib/public-mode";
+import { JumpResults } from "./jump-results";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import type { PlaceGroup } from "@/components/v3/nav";
 
 const key = (k: string) => (k === "," ? "," : k.toUpperCase());
 
 /** Ctrl K: every place by name, and a new trade. Loaded the first time it is opened. */
-export default function JumpPalette({ groups, onClose, go }: { groups: PlaceGroup[]; onClose: () => void; go: (href: string, external?: boolean) => void }) {
+export default function JumpPalette({ trading, groups, onClose, go }: { trading: boolean; groups: PlaceGroup[]; onClose: () => void; go: (href: string, external?: boolean) => void }) {
+  const [query, setQuery] = useState("");
+  const { isPublic } = usePublicMode();
+  const search = trading && !isPublic;
+  const places = groups.flatMap(g => g.places);
   return (
     <CommandDialog open onOpenChange={(o) => !o && onClose()}>
-      <CommandInput placeholder="Jump to a page…" data-testid="v3-jump-input" />
+      <CommandInput value={query} onValueChange={setQuery} placeholder={search ? "Find a market, trade, coach or page…" : "Jump to a page…"} data-testid="v3-jump-input" />
       <CommandList>
-        <CommandEmpty>No page by that name.</CommandEmpty>
+        <CommandEmpty>No matches.</CommandEmpty>
+        {search && query.trim() && <JumpResults query={query}
+          terminal={places.some(p => p.href === "/terminal")}
+          calls={places.some(p => p.href === "/calls/desk")}
+          jump={href => {onClose(); go(href);}} />}
         {groups.map((g) => (
           <CommandGroup key={g.name} heading={g.name}>
             {g.places.map((p) => (

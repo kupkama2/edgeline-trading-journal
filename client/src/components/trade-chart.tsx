@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { afterMove, chartMoved } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
@@ -521,7 +522,6 @@ export function Candles({
   events,
   fills,
   drawingsKey,
-  axisGap = 15,
   drawingsBar = true,
   endAt,
   context: contextIn,
@@ -669,7 +669,6 @@ export function Candles({
   /** Ms, with startAt: the view opens closed in on startAt..endAt (a trade from its entry to its exit), a few bars either side. */
   endAt?: number | null;
   /** With drawingsKey: false shows the drawings without the tool column beside the chart. */
-  axisGap?: number;
   drawingsBar?: boolean;
   /** The session VWAP (UTC day), dotted blue as on his TradingView; below the daily chart only. */
   vwap?: boolean;
@@ -709,6 +708,8 @@ export function Candles({
   link?: string;
 }) {
   const { theme } = useTheme();
+  const focusLayout = useLayout().version === "v5";
+  const axisGap = focusLayout ? 24 : 15;
   const hostRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   /** How many decimals this instrument is quoted to, so the copy is exact. */
@@ -2588,6 +2589,13 @@ export function Candles({
    */
   const axisShown = useRef<WeakMap<object, boolean>>(new WeakMap());
   const thinFrame = useRef(0);
+  const lastClose = candles[candles.length - 1]?.c;
+  useEffect(() => {
+    const prices = levels.filter(l => !l.faint).map(l => l.price);
+    if (lastClose != null) prices.push(lastClose);
+    api.current?.zones.reserve(focusLayout ? prices : []);
+  }, [epoch, levels, lastClose, focusLayout]);
+
   const thinAxis = () => {
     const a = api.current;
     if (!a) return;
@@ -2616,11 +2624,13 @@ export function Candles({
       set(line, on, (x) => line.applyOptions({ axisLabelVisible: x }));
     }
   };
+  const thinLatest = useRef(thinAxis);
+  thinLatest.current = thinAxis;
   const askThin = () => {
     if (thinFrame.current) return;
     thinFrame.current = requestAnimationFrame(() => {
       thinFrame.current = 0;
-      thinAxis();
+      thinLatest.current();
     });
   };
   useEffect(() => {
@@ -2646,7 +2656,7 @@ export function Candles({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epoch]);
-  useEffect(() => askThin(), [candles, structure]);
+  useEffect(() => askThin(), [candles, structure, levels, axisGap]);
 
   /*
    * The price scale, as on TradingView: on "auto" it fits the candles in view, so dragging the chart sideways
