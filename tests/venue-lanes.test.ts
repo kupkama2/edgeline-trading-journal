@@ -4,10 +4,15 @@ import type { Turn } from "../server/read-turn";
 /** Every candle read that reached Hyperliquid's door, with its place in the queue. `hold`: they wait there until let go. */
 let reads: { coin: string; turn?: Turn }[] = [];
 let hold: Promise<void> | null = null;
+/** Every other question for Hyperliquid, with the lane it was asked in. */
+let asks: { type: string; lane?: string }[] = [];
 const universe = [{ name: "SOL" }, { name: "ETH" }];
 vi.mock("../server/hyperliquid", async (real) => ({
   ...(await real<typeof import("../server/hyperliquid")>()),
-  hlInfo: async () => ({ universe }),
+  hlInfo: async (body: { type: string }, _ms?: number, opts: { lane?: string | Turn } = {}) => {
+    asks.push({ type: body.type, lane: typeof opts.lane === "object" ? opts.lane.lane : opts.lane });
+    return { universe };
+  },
   hyperliquidAssets: async () => universe.map((u) => ({ ...u, dex: null, delisted: false })),
   readHlCandles: async (coin: string, _tf: string, from: number, to: number, _max: number, turn?: Turn) => {
     reads.push({ coin, turn });
@@ -33,6 +38,7 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
   beforeEach(async () => {
     (await import("../server/candles")).forgetCandles();
     reads = [];
+    asks = [];
     hold = null;
   });
 
@@ -114,6 +120,8 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
     it("are read beside the charts by the clock, and at once for someone who asks", async () => {
       const { go, refreshCallSheetPrices, refreshSymbol } = await start();
       expect(lanes()).toEqual(["beside"]);
+      // The venue's coin list, which every price waits for, was asked where the run itself waits.
+      expect(asks).toEqual([{ type: "meta", lane: "beside" }]);
       const asked = refreshCallSheetPrices();
       expect(lanes()).toEqual(["now"]);
       go();
@@ -122,6 +130,18 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
       await refreshSymbol("SOL");
       await refreshCallSheetPrices();
       expect(lanes()).toEqual(["now", "now", "now", "now", "now"]);
+    });
+
+    it("ask for the venue's coin list at once for a chart someone opens, and behind everything for the clock's funding", async () => {
+      vi.resetModules();
+      const { keptCandles } = await import("../server/call-sheet-prices");
+      expect((await keptCandles("SOL", "1h")).doc).toBeTruthy();
+      expect(asks).toEqual([{ type: "meta", lane: "now" }]);
+      expect(lanes()).toEqual(["now"]);
+      vi.resetModules();
+      asks = [];
+      expect(await (await import("../server/call-sheet-prices")).hyperliquidCoin("SOL")).toBe("SOL");
+      expect(asks).toEqual([{ type: "meta", lane: "background" }]);
     });
 
     it("stop giving way halfway to the next run, so a run is over before it", async () => {
@@ -137,5 +157,22 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
         vi.useRealTimers();
       }
     });
+  });
+
+  it("reads the day's bias beside the charts for the page that shows it", async () => {
+    vi.resetModules();
+    const { registerScreenerRoutes } = await import("../server/screener-routes");
+    const app = (await import("express")).default();
+    app.use((req: any, _res, next) => ((req.account = { isOwner: true }), next()));
+    registerScreenerRoutes(app);
+    const server = app.listen(0);
+    try {
+      const board = await (await fetch(`http://127.0.0.1:${(server.address() as any).port}/api/screener/bias`)).json();
+      expect(board.markets.length).toBeGreaterThan(0);
+      // Whatever the store here holds of them, the markets asked of the venue were asked beside the charts.
+      expect(new Set(asks.map((a) => `${a.type} ${a.lane}`))).toEqual(new Set(["candleSnapshot beside"]));
+    } finally {
+      server.close();
+    }
   });
 });
