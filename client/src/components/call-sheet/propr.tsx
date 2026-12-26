@@ -150,7 +150,7 @@ function HandOrder({ o }: { o: DeskOrder }) {
   );
 }
 function HandPosition({ p }: { p: DeskPosition }) {
-  const s = useProprSend(`position ${p.id}`, true);
+  const s = useProprSend();
   // What he typed; null while a box is untouched, which then shows the level on the account.
   const [stop, setStop] = useState<string | null>(null);
   const [target, setTarget] = useState<string | null>(null);

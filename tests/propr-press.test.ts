@@ -3,20 +3,25 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useProprSend } from "../client/src/components/propr-act";
+import type { DeskAct } from "@shared/propr-desk";
 import { queryClient } from "../client/src/lib/queryClient";
 
 /** The hook as a card or a row of the page holds it. */
-function held(card?: string, row?: boolean) {
+function held(card?: string) {
   let s!: ReturnType<typeof useProprSend>;
-  const Show = () => ((s = useProprSend(card, row)), null);
+  const Show = () => ((s = useProprSend(card)), null);
   renderToStaticMarkup(createElement(QueryClientProvider, { client: queryClient }, createElement(Show)));
   return s;
 }
 const say = (status: number, message: string) => new Response(JSON.stringify({ message }), { status, headers: { "Content-Type": "application/json" } });
+let n = 0;
+/** Of another position in each test. */
+let half: DeskAct & { position: string } = { do: "close", position: "P", pct: 50 };
 let sent: string[] = [];
-let answers: (() => Response)[] = [];
+let answers: (() => Response | Promise<Response>)[] = [];
 beforeEach(() => {
   sent = [];
+  half = { ...half, position: `P${++n}` };
   vi.stubGlobal("fetch", async (_: string, init: { body: string }) => {
     sent.push(JSON.parse(init.body).nonce);
     return answers.shift()!();
@@ -24,7 +29,6 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const half = { do: "close", position: "P", pct: 50 } as const;
 const lost = () => {
   throw new TypeError("Failed to fetch");
 };
@@ -52,18 +56,53 @@ it("does not lend the number to another act", async () => {
   const s = held();
   answers = [lost, done];
   await s.send(half);
-  await s.send({ do: "close", position: "P" });
+  await s.send({ do: "close", position: half.position });
   expect(sent[1]).not.toBe(sent[0]);
 });
-it("remembers a row's press without an answer when the page is left and opened again, and nothing it said", async () => {
+it("is the same press when the row is left and shown again, answered with nothing before that or after", async () => {
+  for (const late of [false, true]) {
+    half = { ...half, position: `P${++n}` };
+    sent = [];
+    let fail!: (e: Error) => void;
+    answers = [() => new Promise<Response>((_, no) => (fail = no)), busy, busy, done, done];
+    const first = held().send(half);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const again = held();
+    expect(again).toMatchObject({ busy: false, error: null, done: null });
+    const drop = async () => (fail(new TypeError("Failed to fetch")), void (await first));
+    if (!late) await drop();
+    await again.send(half);
+    if (late) await drop();
+    await again.send(half);
+    await again.send(half);
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent).size).toBe(1);
+    await again.send(half);
+    expect(sent[4]).not.toBe(sent[0]);
+  }
+});
+it("is the same press with another act in between", async () => {
+  const s = held();
+  answers = [lost, busy, done, done];
+  await s.send(half);
+  await s.send({ do: "protect", position: half.position, stop: 90 });
+  await s.send({ do: "protect", position: half.position, stop: 91 });
+  await s.send(half);
+  expect(sent[3]).toBe(sent[0]);
+  expect(new Set(sent).size).toBe(3);
+});
+it("asks anew for a stop that another one came after", async () => {
+  const s = held();
+  const at = (stop: number) => s.send({ do: "protect", position: half.position, stop });
   answers = [lost, done, done];
-  await held("position P", true).send(half);
-  const again = held("position P", true);
-  expect(again).toMatchObject({ busy: false, error: null, done: null });
-  await again.send(half);
-  expect(sent[1]).toBe(sent[0]);
-  const third = held("position P", true);
-  expect(third.done).toBeNull();
-  await third.send(half);
-  expect(sent[2]).not.toBe(sent[0]);
+  await at(95);
+  await at(90);
+  await at(95);
+  expect(new Set(sent).size).toBe(3);
+});
+it("does not take one card's press for another's that does the same", async () => {
+  answers = [lost, done];
+  await held("a").send(half);
+  await held("b").send(half);
+  expect(sent[1]).not.toBe(sent[0]);
 });

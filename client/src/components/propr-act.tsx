@@ -18,34 +18,36 @@ export const plain = (e: unknown, read = false): string => {
 };
 /** Refused, with nothing done by that request. */
 const nothingDone = (e: unknown) => /^4\d\d: /.test(String((e as Error)?.message ?? e));
-/**
- * What is left of a press that failed. A plain no ends it: the next is a new one. With no answer it is sent again under
- * the same number, so nothing goes out twice, and a no to a later try ("Busy") does not end it: that says nothing of the
- * first. Only the server's word that it is too old to be sent again does.
- */
-const left = (press: Press, e: unknown): Press | undefined => (!nothingDone(e) ? { ...press, lost: true } : press.lost && !/too old/.test(String((e as Error)?.message)) ? press : undefined);
 
-interface Press {
-  nonce: string;
-  of: string;
-  /** A try of it got no answer: it may have been carried out. */
-  lost?: boolean;
-}
 interface Sending {
   busy: boolean;
   done: string | null;
   error: string | null;
-  /** The press under way or without an answer yet, and what it was for. */
-  press?: Press;
 }
 const IDLE: Sending = { busy: false, done: null, error: null };
-/** What became of each card of this visit: one closed and shown again is not a new one to press. A row of the page keeps only a press without an answer. */
+/** What became of each card of this visit: one closed and shown again is not a new one to press. */
 const cards = new Map<string, Sending>();
 
-/** Sends an act, each press under a number of its own. Sent again after a lost answer, the same act keeps its number; another act never gets it. */
-export function useProprSend(card?: string, row = false) {
+interface Press {
+  nonce: string;
+  act: DeskAct;
+  /** A try of it got no answer, or not yet: it may have been carried out. */
+  lost: boolean;
+}
+/**
+ * The presses not answered for good, by their card and what they do. Kept beside the page, not in it: left while one is
+ * on its way and opened again, or with another act in between, the same act is still the same press.
+ */
+const presses = new Map<string, Press>();
+
+/**
+ * Sends an act, each press under a number of its own. A plain no ends it: the next is a new one. With no answer it is
+ * sent again under the same number, so nothing goes out twice, and a no to a later try ("Busy") does not end it: that
+ * says nothing of the first. Only the server's word that it is too old to be sent again does. Another act never gets it.
+ */
+export function useProprSend(card?: string) {
   const qc = useQueryClient();
-  const [state, setState] = useState<Sending>(() => row ? { ...IDLE, press: cards.get(card ?? "")?.press } : (card && cards.get(card)) || IDLE);
+  const [state, setState] = useState<Sending>(() => (card && cards.get(card)) || IDLE);
   const now = useRef(state);
   const put = (x: Sending) => {
     now.current = x;
@@ -54,9 +56,15 @@ export function useProprSend(card?: string, row = false) {
   };
   const send = async (act: DeskAct, check?: DeskCheck): Promise<boolean> => {
     if (now.current.busy) return false;
-    const of = JSON.stringify(act);
-    const press: Press = now.current.press?.of === of ? now.current.press : { of, nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}` };
-    put({ busy: true, done: null, error: null, press });
+    const of = `${card ?? ""} ${JSON.stringify(act)}`;
+    const before = presses.get(of);
+    const press: Press = before ?? { nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}`, act, lost: false };
+    if (before) press.lost = true;
+    presses.set(of, press);
+    // A stop set after another one is asked for anew, also when it is the one before that: under its old number it would count as done.
+    if (act.do === "protect") presses.forEach((x, k) => x !== press && x.act.do === "protect" && x.act.position === act.position && presses.delete(k));
+    const over = () => void (presses.get(of) === press && presses.delete(of));
+    put({ busy: true, done: null, error: null });
     let ok = false;
     lastPress.at = Date.now();
     try {
@@ -67,9 +75,12 @@ export function useProprSend(card?: string, row = false) {
         const out = (await (await apiRequest("POST", "/api/call-sheet/propr/desk", { act, nonce: press.nonce, at: check?.at })).json()) as { done: string };
         put({ busy: false, done: out.done, error: null });
       }
+      over();
       ok = true;
     } catch (e) {
-      put({ busy: false, done: null, error: plain(e), press: left(press, e) });
+      if (!nothingDone(e)) press.lost = true;
+      else if (!press.lost || /too old/.test(String((e as Error)?.message))) over();
+      put({ busy: false, done: null, error: plain(e) });
     }
     void qc.invalidateQueries({ queryKey: PROPR_LIVE });
     void qc.invalidateQueries({ queryKey: PROPR_DESK });
