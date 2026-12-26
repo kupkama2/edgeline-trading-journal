@@ -779,7 +779,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
       const swap = wrong || over;
       const size = swap ? qty : tidy(qty - on);
       // Refused at that price and size: tried again once it holds another.
-      if (px != null && what === "target" && !list.length && t.targetNo === `${hlWire(px)} ${hlWire(size)}`) return;
+      if (px != null && what === "target" && !swap && t.targetNo === `${hlWire(px)} ${hlWire(size)}`) return;
       // The same one sent a moment ago is given time to show.
       if (px != null && sent.as === `${hlWire(px)} ${hlWire(size)}` && nowMs - (sent.at ?? 0) <= STOP_EVERY_MS) return;
       steps.push({ do: "swap", what, orders: swap ? list.map((o) => o.orderId) : [], price: px, positionId, have: qty, qty: size, bare: what === "stop" && (swap || !list.length) });

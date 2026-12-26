@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, NO_PLAN, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
@@ -455,7 +455,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
           break;
         }
         if (s.what === "target" && (t.bad ?? 0) >= 3) {
-          tell(`${name}: Propr refused ${t.mine?.target != null ? "your" : "its"} target, it has none`);
+          tell(`${name}: Propr refused ${t.mine?.target != null ? "your" : "its"} target${s.qty < s.have * (1 - 1e-6) ? ` for ${hlWire(s.qty)} of it, the rest has one` : ", it has none"}`);
           t.targetNo = t.targetAs;
           t.bad = 0;
           continue;
@@ -894,6 +894,8 @@ async function pass(now: number): Promise<void> {
   // The owner changed a price or the condition of a call that was put aside: looked at again.
   doc.decisions = doc.decisions.filter((d) => {
     const c = d.ticket ? null : calls.get(d.id);
+    // A call saved before its stop was known, and it has one now: judged as any other, how late it is included.
+    if (c && d.why === NO_PLAN && pilotPlan(c)) return false;
     const at = c?.status === "planned" ? Date.parse(String(ownOf(c).editedAt ?? "")) : NaN;
     return !(at > Date.parse(d.at));
   });
@@ -1748,7 +1750,10 @@ export function registerProprLiveRoutes(app: Express): void {
             if (back === null) t.noTarget = "clear";
             else if (mine.target != null) delete t.noTarget;
             // A new target of his goes out on the next pass, not after the wait for the one before.
-            if (want.data.target !== undefined) delete t.targetSent;
+            if (want.data.target !== undefined) {
+              delete t.targetSent;
+              delete t.targetNo;
+            }
             await save(doc);
           } else if (want.data.do === "close") {
             // Marked here; the next pass cancels what waits or closes what is on, and the call is not taken again.
