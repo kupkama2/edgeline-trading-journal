@@ -25,8 +25,8 @@ export const archiveSchema = z.object({
 export type ArchivedPost = z.infer<typeof archiveSchema>["posts"][number];
 
 /** Whether a call or trade came from this message: by the post it names, else by its link. The message is a link's last part; before it stands the channel, and a thread's channel has the id of the message that opened it. */
-const from = (d: CoachTrade | NonNullable<CallDoc["items"]>[number], id: string, dayLink?: unknown) => {
-  const { postId, link = dayLink } = d as { postId?: unknown; link?: unknown };
+const from = (d: object, id: string) => {
+  const { postId, link } = d as { postId?: unknown; link?: unknown };
   if (typeof postId === "string") return postId === `discord__${id}`;
   return typeof link === "string" && new RegExp(`/${id}/?(?:[?#].*)?$`).test(link.trim());
 };
@@ -35,11 +35,17 @@ const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, ma
 const price = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const KINDS = new Set(["support", "resistance", "target", "pivot", "zone"]);
 
+/** A call document's items from this message. The day's own link stands for them only when none names its own: beside one that does, an item without a link could be from any post. */
+function ownItems(c: CallDoc, id: string) {
+  const items = list(c.items);
+  return items.some((i) => "link" in i || "postId" in i) ? items.filter((i) => from(i, id)) : from({ link: c.link }, id) ? items : [];
+}
+
 /** What was saved from this one message, in the shape a parsed post has. Null when nothing links to it, empty when what does cannot be put in that shape. */
 export function readingOf(id: string, calls: CallDoc[], trades: CoachTrade[]): StoredPost["reading"] | null {
-  const items = calls.flatMap((c) => list(c.items).filter((i) => from(i, id, c.link)).map((i) => ({
+  const items = calls.flatMap((c) => ownItems(c, id).map((i) => ({
     instrument: i.instrument, bias: i.bias ?? "none", context: text(i.context, 1200) ?? "",
-    levels: list(i.levels).filter((l) => price(l.price) != null).slice(0, 30).map((l) => ({
+    levels: list(i.levels).filter((l) => price(l.price) != null && l.inferred !== true && l.confidence !== "check").slice(0, 30).map((l) => ({
       kind: KINDS.has(String(l.kind)) ? l.kind : "pivot", label: text(l.label, 160) ?? "", price: l.price, priceHigh: price(l.priceHigh),
     })),
   })));
@@ -48,7 +54,7 @@ export function readingOf(id: string, calls: CallDoc[], trades: CoachTrade[]): S
     const given = (k: "entry" | "stop" | "target") => (isInferred(t, k) ? undefined : price(t[k]));
     const zone = Array.isArray(t.entryZone) && t.entryZone.length === 2 ? t.entryZone.map(price) : [];
     return {
-      instrument: t.instrument, side: t.side, status: t.status, entry: zone[0] ?? given("entry"), entryHigh: zone[1],
+      instrument: t.instrument, side: t.side ?? t.direction, status: t.status, entry: zone[0] ?? given("entry"), entryHigh: zone[1],
       stop: given("stop"), target: given("target"), r: price(t.r), invalidation: text(t.invalidation, 600), headline: text(t.headline, 200),
     };
   });

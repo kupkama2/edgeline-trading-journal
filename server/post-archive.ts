@@ -38,7 +38,7 @@ async function keep({ coach, missingImages, ...post }: ArchivedPost, channels: C
   const { missingImages: _, ...rest } = old;
   const next: StoredPost = {
     ...rest, ...(words ? { text: post.text, links: post.links, ...(reworded ? { editedAt: post.editedAt } : {}) } : {}),
-    imageUrls: pictures ? post.imageUrls : old.imageUrls, ...((pictures ? is : was) ? { missingImages: pictures ? is : was } : {}),
+    imageUrls: pictures ? [...post.imageUrls, ...old.imageUrls.slice(post.imageUrls.length)] : old.imageUrls, ...((pictures ? is : was) ? { missingImages: pictures ? is : was } : {}),
   };
   return (await store.finishPost(id, row.version, JSON.stringify(next), now)) ? "stored" : "left";
 }
@@ -85,7 +85,7 @@ export function registerPostArchive(app: Express): void {
             ...(reading && writes && read ? { reading } : {}),
             result: { kind: v.kind, writes },
           };
-          if (read && !writes) count.unlinked.push(v.messageId);
+          if (read && !reading) count.unlinked.push(v.messageId);
           if (late && !writes) continue;
           if (await store.finishPost(id, row.version, JSON.stringify(judged), now)) count.judged++;
           else count.unjudged.push(v.messageId);

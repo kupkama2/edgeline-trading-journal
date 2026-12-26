@@ -16,7 +16,7 @@ const post = (over: object = {}) => ({ messageId: A, channelId: "111", author: "
 
 describe("what was saved from one message", () => {
   const call = { id: "c", date: "2026-03-10", source: COACH, link: link(A), items: [
-    { instrument: "BTC", bias: "bullish", context: "above", levels: [{ kind: "support", label: "low", price: 90 }, { kind: "odd", price: 95 }, { price: null }] },
+    { instrument: "BTC", link: link(A), bias: "bullish", context: "above", levels: [{ kind: "support", label: "low", price: 90 }, { kind: "odd", price: 95 }, { price: null }] },
     { instrument: "ETH", bias: "bearish", link: link(B), levels: [] },
   ] } as any;
   const trade = { id: "t", source: COACH, instrument: "BTC", side: "long", status: "open", entry: 105, entryZone: [100, 110], stop: 90, link: link(A) } as any;
@@ -34,7 +34,10 @@ describe("what was saved from one message", () => {
   });
   it("goes by the post an item names, and by the message in a link, not its thread", () => {
     const eth = { ...call.items[0], instrument: "ETH", postId: `discord__${B}` };
-    expect(readingOf(A, [{ ...call, items: [call.items[0], eth] }], [])!.items.map((i) => i.instrument)).toEqual(["BTC"]);
+    expect(readingOf(A, [{ ...call, items: [{ ...call.items[0], link: link(A) }, eth] }], [])!.items.map((i) => i.instrument)).toEqual(["BTC"]);
+    // The day's link speaks for its items only when none has its own.
+    expect(readingOf(A, [{ ...call, items: [{ instrument: "BTC" }, eth] }], [])).toBeNull();
+    expect(readingOf(A, [{ ...call, items: [{ instrument: "BTC" }] }], [])!.items).toHaveLength(1);
     expect(readingOf(B, [{ ...call, items: [eth] }], [])!.items).toHaveLength(1);
     // A thread has the id of the message that opened it.
     const reply = { ...trade, link: `https://discord.com/channels/1/${A}/${B}` };
@@ -45,6 +48,8 @@ describe("what was saved from one message", () => {
     const read = readingOf(A, [{ id: "bad", items: {}, link: link(A) } as any, { id: "worse", items: [null], link: link(A) } as any], [{ ...trade, target: 130, inferred: ["stop"] }])!;
     expect(read.trades[0]).toMatchObject({ entry: 100, target: 130 });
     expect(read.trades[0].stop).toBeUndefined();
+    const levels = [{ kind: "support", price: 90, inferred: true }, { kind: "support", price: 91, confidence: "check" }, { kind: "support", price: 92 }];
+    expect(readingOf(A, [{ ...call, items: [{ ...call.items[0], levels }] }], [])!.items[0].levels.map((l) => l.price)).toEqual([92]);
   });
 });
 
@@ -143,11 +148,18 @@ describe.skipIf(!process.env.DATABASE_URL)("the archive door", () => {
     const get = store.get.bind(store);
     const spy = vi.spyOn(store, "get").mockImplementation(async (collection, id, fresh) => {
       const row = await get(collection, id, fresh);
-      if (collection === "posts") { spy.mockRestore(); await store.finishPost(id, row!.version, JSON.stringify({ ...JSON.parse(row!.body), status: "noise" }), when); }
+      if (collection === "posts") { spy.mockRestore(); await store.finishPost(id, row!.version, JSON.stringify({ ...JSON.parse(row!.body), status: "noise", links: ["https://example.com/kept"] }), when); }
       return row;
     });
     expect((await intake.ingestPost({ ...seen, imageUrls: ["https://cdn.example.com/a.png"] })).stored).toBe(true);
-    expect(await kept()).toMatchObject({ status: "new", imageUrls: ["https://cdn.example.com/a.png"] });
+    // Made from the row as it stood then, not from the older one.
+    expect(await kept()).toMatchObject({ status: "new", imageUrls: ["https://cdn.example.com/a.png"], links: ["https://example.com/kept"] });
+  });
+
+  it("refuses a post it cannot store, so that the sender keeps it", async () => {
+    const spy = vi.spyOn(store, "addPost").mockResolvedValue(false);
+    try { await expect(intake.ingestPost({ source: "userscript", messageId: A, channelId: "111", author: "x", postedAt: when, text: "short", links: [], imageUrls: [] })).rejects.toThrow("kept changing"); }
+    finally { spy.mockRestore(); }
   });
 
   it("leaves a post the intake holds as it is", async () => {
@@ -173,8 +185,8 @@ describe.skipIf(!process.env.DATABASE_URL)("the archive door", () => {
     expect(await ok({ posts: [post({ imageUrls: [pic] })] })).toMatchObject({ stored: 1 });
     expect(await kept()).toMatchObject({ imageUrls: [pic] });
     expect((await kept()).missingImages).toBeUndefined();
-    await ok({ posts: [post({ text: "BTC long 100, stop 90, target 130" })] });
-    expect(await kept()).toMatchObject({ text: "BTC long 100, stop 90, target 130", imageUrls: [pic] });
+    await ok({ posts: [post({ text: "BTC long 100, stop 90, target 130", missingImages: 2 })] });
+    expect(await kept()).toMatchObject({ text: "BTC long 100, stop 90, target 130", imageUrls: [pic], missingImages: 2 });
     const editedAt = new Date().toISOString();
     expect(await ok({ posts: [post({ text: "BTC long 100, stop 80", editedAt })] })).toMatchObject({ stored: 1 });
     expect(await kept()).toMatchObject({ text: "BTC long 100, stop 80", editedAt });
