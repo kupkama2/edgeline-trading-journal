@@ -165,8 +165,8 @@ describe("what a read post writes", () => {
       expect(doc(x).data).not.toHaveProperty("entryZone");
     }
   });
-  const t = { id: "t-1", instrument: "ZEC", side: "short" as const, postId: "discord__m1", openedAt: "2026-12-26T09:00:00Z" };
-  const waiting = { ...t, planned: true, entry: 622.5, zone: [615, 630] as [number, number] };
+  const t = { id: "t-1", instrument: "ZEC", side: "short" as const, postId: "discord__m1" };
+  const waiting = { ...t, planned: true, entry: 622.5 };
   it("does not move the entry of a trade he is in, or is out of, when the range is told again", () => {
     for (const w of [doc({ status: "open", stop: 640 }, [{ ...t, entry: 618 }]), doc({ status: "win", stop: 640 }, [waiting])]) {
       expect(w).toMatchObject({ op: "update", id: "t-1", data: { stop: 640 } });
@@ -177,34 +177,6 @@ describe("what a read post writes", () => {
     expect(doc({ status: "open", entry: 618, entryHigh: undefined }, [waiting]).data).toMatchObject({ entry: 618 });
     expect(doc({ status: "open", entry: 619, entryHigh: undefined }, [{ ...t, entry: 618 }]).data).toMatchObject({ entry: 619 });
     expect(doc({ status: "win" }, [t]).data).toMatchObject({ entry: 622.5 });
-  });
-  it("holds the ladder coach's range told again, and leaves the first call as it is", () => {
-    const loma = (x: object, open: Parameters<typeof writesFor>[4]) => doc(x, open, "haven-loma");
-    for (const o of [waiting, { ...t, entry: 618 }, { ...waiting, zone: [628, 640] as [number, number] }]) {
-      const w = loma({}, [o]);
-      expect(w).toMatchObject({ op: "set", id: "2026-12-27-haven-loma-m7-1", data: { hold: true, entryZone: [615, 630] } });
-      expect(proprHeld({ ...w.data, id: w.id } as never)).toBe(true);
-    }
-    // Another plan, an old one, the other side, and his own post read again are not a repeat.
-    for (const o of [{ ...waiting, entry: 650, zone: [640, 660] as [number, number] }, { ...waiting, openedAt: "2026-12-19T09:00:00Z" }, { ...waiting, side: "long" as const }, { ...waiting, held: true }, { ...waiting, id: "2026-12-27-haven-loma-m7-1" }]) expect(loma({}, [o]).data).not.toHaveProperty("hold");
-    // A repeat read again stays one, also once the first is over.
-    expect(loma({}, [{ ...waiting, id: "2026-12-27-haven-loma-m7-1", held: true, hold: true }]).data).toMatchObject({ hold: true });
-    // In one post: beside the trade he is in, or a second plan; not after the one it closes.
-    const both = (a: object, b: object, first: object = {}) => writesFor(parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [a, b].map((x) => ({ instrument: "ZEC", side: "short", stop: 660, ...x })) }), post({ messageId: "m7", postedAt: "2026-12-27T14:00:00.000Z" }), "haven-loma", null, [{ ...t, entry: 622, ...first }]).map((w) => w.data?.hold);
-    expect(both({ status: "open" }, { status: "planned", entry: 620, entryHigh: 640 })).toEqual([undefined, true]);
-    expect(both({ status: "planned", entry: 640, entryHigh: 650 }, { status: "planned", entry: 645, entryHigh: 655 })).toEqual([undefined, true]);
-    const plan = { status: "planned", entry: 620, entryHigh: 640 };
-    expect(both({ status: "closed" }, plan)).toEqual([undefined, undefined]);
-    expect(both(plan, { status: "closed" })).toEqual([undefined, undefined]);
-    // The same where the one he is now in was waiting, and held for its single price.
-    for (const range of [{ entry: 615, entryHigh: 630 }, {}]) {
-      expect(both({ status: "open", ...range }, plan, { planned: true, held: true })).toEqual([undefined, true]);
-      expect(both(plan, { status: "open", ...range }, { planned: true, held: true })).toEqual([true, undefined]);
-    }
-    expect(both(plan, { status: "open", entry: 625 }, { planned: true, held: true, entry: 700 })).toEqual([true, undefined]);
-    // Any other coach's calls go on as before.
-    expect(doc({}, [waiting])).toMatchObject({ op: "set" });
-    expect(doc({}, [waiting]).data).not.toHaveProperty("hold");
   });
   it("closes the trade he is in before one still waiting", () => {
     expect(doc({ status: "win", entry: undefined, entryHigh: undefined }, [{ ...waiting, id: "t-0" }, { ...t, entry: 700 }]).id).toBe("t-1");
@@ -354,7 +326,7 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
     }
   });
 
-  it("reads a range from the model's own reply, holds it when told twice, and asks for it", async () => {
+  it("reads a range from the model's own reply, and asks for it", async () => {
     let schema: any;
     let status = "planned";
     vi.doMock("@anthropic-ai/sdk", () => ({
@@ -386,7 +358,7 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
       expect(await say("z1", "09")).toMatchObject([{ status: "planned", entry: 622.5, entryZone: [615, 630], stop: 646, invalidation: "H4 close above 646" }]);
       for (const k of ["entryHigh", "invalidation"]) expect(schema.required).toContain(k);
       const two = await say("z2", "10");
-      expect(two.map((t) => [t.postId, t.hold, t.entryZone]).sort()).toEqual([["discord__z1", undefined, [615, 630]], ["discord__z2", true, [615, 630]]]);
+      expect(two.map((t) => [t.postId, t.entryZone]).sort()).toEqual([["discord__z1", [615, 630]], ["discord__z2", [615, 630]]]);
       await callSheetStore.remove("trades", "2026-12-27-haven-loma-z2-1");
       // He is in at a price of his own: the range said again leaves it.
       const [d] = await callSheetStore.list("trades");

@@ -43,8 +43,6 @@ import {
 } from "@shared/call-sheet-intake";
 import type { CallWrite } from "@shared/call-sheet";
 import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
-import { entryRange } from "@shared/call-sheet-trades";
-import { proprHeld } from "@shared/propr";
 import { coachHistory, marketsNamed, priceSince } from "@shared/call-sheet-history";
 import { keptCandles } from "./call-sheet-prices";
 import { sendTelegram } from "./telegram";
@@ -395,15 +393,11 @@ async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, nam
 }
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
-const zoneOf = (t: Record<string, unknown>): [number, number] | null => {
-  const z = entryRange({ ...t, own: undefined } as unknown as CoachTrade);
-  return z && [z.lo, z.hi];
-};
 /** A coach's trades still running, for the reader to match a close against. */
 function openTradesOf(trades: Record<string, unknown>[], coach: string): OpenTrade[] {
   return trades
     .filter((t) => t.source === coach && (t.status === "open" || t.status === "planned" || !t.status))
-    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", held: proprHeld(t as unknown as CoachTrade), hold: t.hold === true, ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(zoneOf(t) ? { zone: zoneOf(t)! } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}), openedAt: [t.postedAt, t.openedAt, t.date].find((x): x is string => typeof x === "string" && !!x) }));
+    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}) }));
 }
 
 /** A video write gets its tier at intake: what the rules say for its presenter, and whether a full read is wanted. */
