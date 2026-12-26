@@ -181,6 +181,8 @@ app.use((req, res, next) => {
    */
   httpServer.listen({ port, host: "0.0.0.0" }, () => {
     log(`serving on port ${port}`);
+    // The Call Sheet's two big answers, ready before the first page after a deploy asks for them.
+    void import("./call-sheet-api").then((m) => m.warmCallSheet()).catch((err) => console.error(`[call-sheet] warm: ${String(err?.message ?? err).slice(0, 200)}`));
   });
   // The bars held before the last restart, back in memory for the first charts asked for.
   void (await import("./bar-persist")).startBarPersistence();
