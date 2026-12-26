@@ -89,6 +89,14 @@ describe.skipIf(!DB)("a cut database connection", () => {
     expect(bare.out).not.toContain("alive");
   }, 30_000);
 
+  it("a caller's own query cut at that moment and heard by nobody still ends the server", async () => {
+    const w = await cutWire();
+    w.cutOn = "pg_catalog.pg_type";
+    const unheard = await child(through(w.port), "guarded", "unheard");
+    expect(unheard.code).toBe(1);
+    expect(unheard.out).not.toContain("alive");
+  }, 30_000);
+
   it("any other unhandled rejection ends the server as before", async () => {
     const other = await child("-", "guarded", "other");
     expect(other.code).not.toBe(0);

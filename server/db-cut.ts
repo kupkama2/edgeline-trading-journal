@@ -21,8 +21,12 @@ export function isTypesFetchCut(reason: unknown): boolean {
 }
 
 export function surviveTypesFetchCut(): void {
+  // The driver rejects with one and the same error whoever waits on that connection, so a caller's own query carries
+  // this text too. Its own promise takes each error once; a second one with the same error is a caller's, unheard.
+  const taken = new WeakSet<object>();
   process.on("unhandledRejection", (reason) => {
-    if (!isTypesFetchCut(reason)) throw reason;
+    if (!isTypesFetchCut(reason) || taken.has(reason as object)) throw reason;
+    taken.add(reason as object);
     console.warn(`[db] a new connection was cut before it was ready: ${String((reason as Error)?.message ?? reason).slice(0, 200)}`);
   });
 }
