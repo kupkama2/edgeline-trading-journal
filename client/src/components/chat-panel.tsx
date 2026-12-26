@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { CHAT_ASK, takeChatAsk } from "@/lib/chat-ask";
 import { readChartScreen, useHasChartScreen } from "@/lib/chart-screen";
 import { ArrowUp, Check, ChevronDown, DollarSign, ImagePlus, Loader2, MessageSquarePlus, NotebookPen, Square, Trash2, X } from "lucide-react";
@@ -8,7 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/markdown";
 import { queryClient } from "@/lib/queryClient";
 import { saveAiSetup } from "@/lib/ai-setup";
-import { HL_RISK_KEY } from "@/lib/venues";
+import { frameBatch } from "@/lib/frame-batch";
+import { followsEnd } from "@/lib/follow-end";
+import { useRisk } from "@/lib/venues";
 import { parseLooseNumber } from "@shared/loose-number";
 import { setUpTrade } from "@/lib/trade-setup";
 import { useLocation } from "wouter";
@@ -111,16 +114,30 @@ function NotesButton({ notes }: { notes: string }) {
   );
 }
 
-function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) => string }) {
+/*
+ * An older bubble that is off the screen is not laid out or painted (the browser keeps its last height, or a
+ * guess before it was ever seen), so a long conversation costs what is on screen, not all of it. The newest
+ * are always laid out, so the end of the list, where an answer lands, never rests on a guess.
+ */
+const SIZED = "[contain-intrinsic-size:auto_6rem]";
+const OFF_SCREEN = `[content-visibility:auto] ${SIZED}`;
+const ALWAYS_DRAWN = 2;
+
+/**
+ * Drawn again only when its own message changes: not on every piece of the answer below it, nor on a key in the box.
+ * So whatever else a bubble shows has to come through a hook that redraws it (`useRisk`, a query), never from storage
+ * or the clock read while drawing: that would stay as it was when the bubble was first drawn.
+ */
+const Bubble = memo(function Bubble({ b, modelLabel, old = false }: { b: ChatBubble; modelLabel: (id?: string) => string; old?: boolean }) {
   if (b.role === "user") {
     return (
-      <div className="flex justify-end animate-in fade-in slide-in-from-bottom-2 duration-300" data-testid="chat-user">
+      <div className={`flex justify-end animate-in fade-in slide-in-from-bottom-2 duration-300 ${old ? OFF_SCREEN : SIZED}`} data-testid="chat-user">
         <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary/15 px-3 py-2 text-sm">{b.text}</div>
       </div>
     );
   }
   return (
-    <div className="space-y-1.5" data-testid="chat-assistant">
+    <div className={`space-y-1.5 ${old ? OFF_SCREEN : SIZED}`} data-testid="chat-assistant">
       {b.tools.length > 0 && <ToolChips tools={b.tools.map((name) => ({ name, done: true, ok: true }))} />}
       {b.charts?.map((c, i) => <ChartCard key={i} c={c} />)}
       <Markdown text={b.text} />
@@ -133,7 +150,7 @@ function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) =>
       )}
     </div>
   );
-}
+});
 
 /**
  * One line per setup an answer ended with: the market, the side, and a dollar button for his version (when the chat
@@ -172,7 +189,8 @@ function SetUpRow({ s }: { s: ChatSetup }) {
  */
 function ProposalRow({ p }: { p: Proposal }) {
   const [state, setState] = useState<{ busy: boolean; done: string | null; error: string | null }>({ busy: false, done: null, error: null });
-  const risk = parseLooseNumber(localStorage.getItem(HL_RISK_KEY)) || 100;
+  // What the button says is what it sends: both are this one value, and the ticket setting another redraws it.
+  const risk = parseLooseNumber(useRisk("hl")) || 100;
   const places = p.orders.length + p.rules.reduce((n, r) => n + r.then.filter((a) => a.place).length, 0) + (p.peg ? 1 : 0);
   /*
    * Each request is sent at most once, whatever came back: one that failed may still have placed orders (an answer
@@ -222,7 +240,7 @@ function ProposalRow({ p }: { p: Proposal }) {
           title="Places the orders above now and arms the rules on the server. Nothing happens until this click."
           data-testid="chat-proposal-arm"
         >
-          {state.busy ? "Arming…" : state.done ?? (state.error ? (allTried ? "Not armed" : "Arm the rest") : `Arm${places ? ` · ${fmtAmount(risk)} risk each` : ""}`)}
+          {state.busy ? "Arming…" : state.done ?? (state.error ? (allTried ? "Not armed" : "Arm the rest") : `Arm${places ? ` · ${fmtAmount(risk, Number.isInteger(risk) ? undefined : 2)} risk each` : ""}`)}
         </button>
         {state.error && <span className="text-[11px] text-loss">{state.error}</span>}
       </div>
@@ -284,20 +302,34 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
   };
   const [live, setLive] = useState<Live | null>(null);
   const stop = useRef<AbortController | null>(null);
+  const list = useRef<HTMLDivElement | null>(null);
   const end = useRef<HTMLDivElement | null>(null);
 
   const models = home.data?.models ?? [];
   // The remembered model while it is still offered; else the server's default.
   const chosen = models.some((m) => m.id === model) ? model : (home.data?.defaultModel ?? models[0]?.id ?? "");
-  const modelLabel = (id?: string) => models.find((m) => m.id === id)?.label ?? id ?? "";
+  const offered = home.data?.models;
+  const modelLabel = useCallback((id?: string) => offered?.find((m) => m.id === id)?.label ?? id ?? "", [offered]);
   const bubbles = useMemo(() => (threadId != null ? (thread.data?.messages ?? []) : []), [threadId, thread.data]);
   const answering = !!live && !live.error;
 
-  /* Follow the answer down only while the reader is at the bottom: scrolled up to read, the list stays put. */
+  /*
+   * Follow the answer down only while the reader is at the bottom: scrolled up to read, the list stays put.
+   * Whenever the list changes height (a piece of the answer, a chart that loaded, a bubble measured for the
+   * first time as it comes on screen) the bottom is found again, in the browser's own layout pass.
+   */
   const stick = useRef(true);
+  const lastTop = useRef(0);
   useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: "end" });
-  }, [bubbles.length, live?.text, live?.tools.length, live?.error]);
+    if (!list.current || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current) end.current?.scrollIntoView({ block: "end" });
+      // Where the list now rests is not the reader's doing: only a move up from here lets go of the bottom.
+      lastTop.current = list.current?.parentElement?.scrollTop ?? 0;
+    });
+    ro.observe(list.current);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => () => stop.current?.abort(), []);
   // The button in the corner shows when an answer is being written behind a folded window.
   useEffect(() => onBusy?.(answering), [answering, onBusy]);
@@ -325,13 +357,17 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
     const toPropose: unknown[] = [];
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
+    // The answer arrives in more pieces than the screen draws frames: what is shown grows once per frame.
+    // Only the showing waits; `answer` above takes every piece as it comes, and is what is kept at the end.
+    // Drawn inside the frame that asked for it, not in a task after it: else every frame would show the one before.
+    const shown = frameBatch<(l: Live) => Live>((steps) => flushSync(() => setLive((l) => (l ? steps.reduce((x, step) => step(x), l) : l))));
     try {
       await streamChat({ threadId, model: chosen, effort, message: question, screen: seen ? { text: seen.text.slice(0, 20_000), image: seen.image } : null, images: sending.map(({ media, data }) => ({ media, data })) }, (e) => {
         if (e.t === "thread") made = e.id;
         else if (e.t === "text") {
           answer += e.d;
-          setLive((l) => (l ? { ...l, text: l.text + e.d } : l));
-        } else if (e.t === "thinking") setLive((l) => (l ? { ...l, thinking: (l.thinking + e.d).slice(-400) } : l));
+          shown.add((l) => ({ ...l, text: l.text + e.d }));
+        } else if (e.t === "thinking") shown.add((l) => ({ ...l, thinking: (l.thinking + e.d).slice(-400) }));
         else if (e.t === "tool") {
           used.push(e.name);
           // The chat's own version of a setup it rated: drawn next to the trader's on the Terminal chart.
@@ -381,6 +417,8 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
       if (!ctl.signal.aborted) failed = String(err?.message ?? err);
     }
     stop.current = null;
+    // What follows sets the whole answer (or clears it): pieces still waiting for a frame must not land on top.
+    shown.cancel();
     if (finished) {
       const id = made ?? threadId;
       if (id != null) {
@@ -473,60 +511,63 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3"
+          className="min-h-0 flex-1 overflow-y-auto"
           onScroll={(e) => {
             const el = e.currentTarget;
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            stick.current = followsEnd(stick.current, lastTop.current, el);
+            lastTop.current = el.scrollTop;
           }}
           data-testid="chat-messages"
         >
-          {empty && (
-            <div className="space-y-2 py-6">
-              <p className="text-sm text-muted-foreground">Ask about the screener, your positions or your trading. For example:</p>
-              <div className="flex flex-col gap-1.5">
-                {STARTERS.map((s) => (
-                  <button key={s} type="button" disabled={!home.data?.enabled} onClick={() => void send(s)} className="rounded-md border border-border px-3 py-2 text-left text-xs text-foreground/90 transition-colors hover:border-primary/40 disabled:opacity-50" data-testid="chat-starter">
-                    {s}
-                  </button>
-                ))}
+          <div ref={list} className="space-y-4 p-3">
+            {empty && (
+              <div className="space-y-2 py-6">
+                <p className="text-sm text-muted-foreground">Ask about the screener, your positions or your trading. For example:</p>
+                <div className="flex flex-col gap-1.5">
+                  {STARTERS.map((s) => (
+                    <button key={s} type="button" disabled={!home.data?.enabled} onClick={() => void send(s)} className="rounded-md border border-border px-3 py-2 text-left text-xs text-foreground/90 transition-colors hover:border-primary/40 disabled:opacity-50" data-testid="chat-starter">
+                      {s}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-          {threadId != null && thread.isLoading && <p className="text-xs text-muted-foreground">Loading the conversation…</p>}
-          {bubbles.map((b, i) => (
-            <Bubble key={i} b={b} modelLabel={modelLabel} />
-          ))}
-          {live && (
-            <>
-              <Bubble b={{ role: "user", text: live.question, tools: [], at: "" }} modelLabel={modelLabel} />
-              <div className="space-y-1.5" data-testid="chat-live">
-                {live.tools.length > 0 && <ToolChips tools={live.tools} />}
-                {live.charts.map((c, i) => (
-                  <ChartCard key={i} c={c} />
-                ))}
-                {live.text && (
-                  <div className="animate-in fade-in duration-300">
-                    <Markdown text={live.text} />
-                    {!live.error && <ThinkingDots className="mt-1 opacity-70" />}
-                  </div>
-                )}
-                {!live.error && !live.text && (
-                  <div className="flex items-start gap-2 rounded-lg bg-secondary/40 px-3 py-2 text-xs animate-in fade-in slide-in-from-bottom-1 duration-300" data-testid="chat-thinking">
-                    <ThinkingDots className="mt-1 shrink-0" />
-                    <span className="line-clamp-2 bg-[linear-gradient(90deg,hsl(var(--muted-foreground))_0%,hsl(var(--muted-foreground))_40%,hsl(var(--foreground))_50%,hsl(var(--muted-foreground))_60%,hsl(var(--muted-foreground))_100%)] bg-[length:200%_100%] bg-clip-text text-transparent animate-chat-shimmer motion-reduce:animate-none">
-                      {live.thinking ? live.thinking.split("\n").filter(Boolean).pop() : live.tools.length ? "Reading the data…" : "Thinking…"}
-                    </span>
-                  </div>
-                )}
-                {live.error && (
-                  <p className="text-xs text-amber-500" data-testid="chat-error">
-                    {live.error} Your message is back in the box.
-                  </p>
-                )}
-              </div>
-            </>
-          )}
-          <div ref={end} />
+            )}
+            {threadId != null && thread.isLoading && <p className="text-xs text-muted-foreground">Loading the conversation…</p>}
+            {bubbles.map((b, i) => (
+              <Bubble key={i} b={b} modelLabel={modelLabel} old={i < bubbles.length - ALWAYS_DRAWN} />
+            ))}
+            {live && (
+              <>
+                <Bubble b={{ role: "user", text: live.question, tools: [], at: "" }} modelLabel={modelLabel} />
+                <div className="space-y-1.5" data-testid="chat-live">
+                  {live.tools.length > 0 && <ToolChips tools={live.tools} />}
+                  {live.charts.map((c, i) => (
+                    <ChartCard key={i} c={c} />
+                  ))}
+                  {live.text && (
+                    <div className="animate-in fade-in duration-300">
+                      <Markdown text={live.text} />
+                      {!live.error && <ThinkingDots className="mt-1 opacity-70" />}
+                    </div>
+                  )}
+                  {!live.error && !live.text && (
+                    <div className="flex items-start gap-2 rounded-lg bg-secondary/40 px-3 py-2 text-xs animate-in fade-in slide-in-from-bottom-1 duration-300" data-testid="chat-thinking">
+                      <ThinkingDots className="mt-1 shrink-0" />
+                      <span className="line-clamp-2 bg-[linear-gradient(90deg,hsl(var(--muted-foreground))_0%,hsl(var(--muted-foreground))_40%,hsl(var(--foreground))_50%,hsl(var(--muted-foreground))_60%,hsl(var(--muted-foreground))_100%)] bg-[length:200%_100%] bg-clip-text text-transparent animate-chat-shimmer motion-reduce:animate-none">
+                        {live.thinking ? live.thinking.split("\n").filter(Boolean).pop() : live.tools.length ? "Reading the data…" : "Thinking…"}
+                      </span>
+                    </div>
+                  )}
+                  {live.error && (
+                    <p className="text-xs text-amber-500" data-testid="chat-error">
+                      {live.error} Your message is back in the box.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+            <div ref={end} />
+          </div>
         </div>
 
         <form
@@ -643,12 +684,15 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
                 ))}
               </select>
             </div>
+            {/* Stop and Send are one button to the browser, and a click can turn one into the other before it is over: Stop
+                must not go on to submit, the second click of a double click is not one on the button now there, and a key held
+                down presses once. */}
             {answering ? (
-              <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => stop.current?.abort()} data-testid="chat-stop">
+              <Button type="button" size="sm" variant="outline" className="h-8" onClick={(e) => { e.preventDefault(); if (e.detail !== 2) stop.current?.abort(); }} onKeyDown={once} data-testid="chat-stop">
                 <Square className="mr-1 h-3 w-3" /> Stop
               </Button>
             ) : (
-              <Button type="submit" size="sm" className="h-8" disabled={!draft.trim() || !chosen || home.data?.enabled === false} data-testid="chat-send">
+              <Button type="submit" size="sm" className="h-8" onClick={(e) => { if (e.detail > 1) e.preventDefault(); }} onKeyDown={once} disabled={!draft.trim() || !chosen || home.data?.enabled === false} data-testid="chat-send">
                 <ArrowUp className="mr-1 h-3.5 w-3.5" /> Send
               </Button>
             )}
@@ -658,6 +702,11 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
     </div>
   );
 }
+
+/** A key held down repeats: only its first press counts. */
+const once = (e: { repeat: boolean; preventDefault(): void }) => {
+  if (e.repeat) e.preventDefault();
+};
 
 type Pic = { media: "image/jpeg"; data: string; url: string };
 

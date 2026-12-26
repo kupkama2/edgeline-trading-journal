@@ -182,6 +182,18 @@ describe.skipIf(!DB)("a debrief over the wire", () => {
     expect(debrief.unmentioned).toEqual([]);
   });
 
+  it("passes over a number too large to be a trade's id, and reads the rest", async () => {
+    const res = await fetch(`${base}/api/debrief`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ day: "2026-10-18", text: WORDS, tradeIds: [...ids, 2_147_483_648, -2_147_483_649, Number.MAX_SAFE_INTEGER] }),
+    });
+    expect(res.status).toBe(200);
+    const { debrief } = await res.json();
+    expect(debrief.entries.map((x: any) => x.tradeId)).toEqual([ids[0], ids[1]]);
+    expect(debrief.unmentioned).toEqual([ids[2]]);
+  });
+
   it("refuses a request without words", async () => {
     const res = await fetch(`${base}/api/debrief`, {
       method: "POST",

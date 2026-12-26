@@ -66,6 +66,13 @@ describe("the entry bar's answer", () => {
   });
 });
 
+describe("a level that is no number", () => {
+  it("is said, never saved as a trade without one", () => {
+    expect(quickEntry(typed({ target: "110..5" }), ctx())).toEqual({ kind: "fix", message: "The target is not a number." });
+    expect(quickEntry(typed({ stop: "95,5," }), ctx())).toEqual({ kind: "fix", message: "The stop is not a number." });
+  });
+});
+
 describe("what the bar shows and hands on", () => {
   it("reads reward in R of the stop distance", () => {
     expect(quickPreview({ entry: "100", stop: "95", target: "110" })?.rr).toBeCloseTo(2);
@@ -75,6 +82,8 @@ describe("what the bar shows and hands on", () => {
   it("treats an empty box as no price, and reads a comma as a thousands mark", () => {
     expect(priceOrNull("")).toBeNull();
     expect(priceOrNull("97,240")).toBe(97240);
+    expect(priceOrNull("97,24")).toBe(97.24);
+    expect(priceOrNull("1e-7")).toBe(1e-7);
     expect(priceOrNull("abc")).toBeNull();
   });
   it("hands the full form what was typed, the unit included", () => {

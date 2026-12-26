@@ -117,9 +117,9 @@ async function passOne(w: Watch, read: { t: number; h: number; l: number }[], mi
     if (e.kind === "touched") {
       // Whether he had a trade on it, from his journal: what decides if a result counts as missed.
       const trades = await storageFor(w.userId)
-        .listTrades()
+        .entriesOf(w.params.long ? "long" : "short")
         .catch(() => null);
-      if (trades && state.entry != null && state.stop != null) state = { ...state, taken: tookIt(trades as any, { coin: w.coin, long: w.params.long, entry: state.entry, stop: state.stop, from: Date.parse(w.createdAt), touchedAt: e.at }) };
+      if (trades && state.entry != null && state.stop != null) state = { ...state, taken: tookIt(trades, { coin: w.coin, long: w.params.long, entry: state.entry, stop: state.stop, from: Date.parse(w.createdAt), touchedAt: e.at }) };
     }
   }
   const status = out.status;

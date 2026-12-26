@@ -18,7 +18,7 @@ import { useTerminalLog } from "@/lib/terminal";
 import { useHlAct, useHlExits, useHlKey, useHlPreview, useHlSend, useHlStatus, type HlExits, type HlPlanIn } from "@/lib/terminal-hl";
 import { useToast } from "@/hooks/use-toast";
 import { ownitMovesEntry, ownitMovesExits, reloadOwnitTab, sendOwnitEntry, sendOwnitExits, sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
-import { HL_RISK_KEY, OWNIT_RISK_KEY, VENUE_TICK_KEY } from "@/lib/venues";
+import { VENUE_TICK_KEY, readRisk, saveRisk } from "@/lib/venues";
 import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
 import { SEND_LOG_KEEP } from "@/lib/chart-sync";
@@ -43,7 +43,6 @@ function ofOpened(t: TradeWithTags, e: HlExits) {
   return { ...e, base, partials: e.partials.map(share), stops: (e.stops ?? []).map(share) };
 }
 const said = (err: any) => String(err?.message ?? err).replace(/^\d+:\s*/, "").replace(/^\{"message":"(.*)"\}$/, "$1").slice(0, 220);
-const RISK_KEY = HL_RISK_KEY;
 /** The trades he took off the chart (their ids); the rest are drawn faintly behind the one in focus. */
 const HIDDEN_KEY = "edgeline.terminal.hl-hidden-trades.v1";
 const readHidden = (): Set<number> => {
@@ -188,7 +187,7 @@ export const HlDesk = forwardRef<
   const [entry, setEntry] = useState("");
   const [stop, setStop] = useState("");
   const [target, setTarget] = useState("");
-  const [risk, setRisk] = useState(() => localStorage.getItem(RISK_KEY) ?? "100");
+  const [risk, setRisk] = useState(() => readRisk("hl"));
   /*
    * Where the entry comes from: a price typed or dragged, or a level the order follows on the venue (a watched
    * Fib's level, the VWAP). Pegged, the entry field shows the level and the order is re-priced as it moves.
@@ -260,11 +259,11 @@ export const HlDesk = forwardRef<
     // The risks he named (through the chat), and those venues ticked.
     if (setup.risk?.hl != null) {
       setRisk(String(setup.risk.hl));
-      localStorage.setItem(RISK_KEY, String(setup.risk.hl));
+      saveRisk("hl", String(setup.risk.hl));
     }
     if (setup.risk?.ownit != null) {
       setOwRisk(String(setup.risk.ownit));
-      localStorage.setItem(OWNIT_RISK_KEY, String(setup.risk.ownit));
+      saveRisk("ownit", String(setup.risk.ownit));
     }
     if (setup.risk && (setup.risk.hl != null || setup.risk.ownit != null)) setTick((t) => ({ hl: setup.risk!.hl != null || t.hl, ownit: setup.risk!.ownit != null || t.ownit }));
     arm.current = setup.arm ? Date.now() : 0;
@@ -304,7 +303,7 @@ export const HlDesk = forwardRef<
 
   /* The same trade for Ownit at its own risk, through the add-on (Ownit has no API). */
   const bridge = useOwnitBridge();
-  const [owRisk, setOwRisk] = useState(() => localStorage.getItem(OWNIT_RISK_KEY) ?? "700");
+  const [owRisk, setOwRisk] = useState(() => readRisk("ownit"));
   const owPlan = useMemo(() => (plan && n(owRisk) != null ? { ...plan, risk: n(owRisk)! } : null), [plan, owRisk]);
   const owPreview = useHlPreview(owPlan);
   const po = owPlan ? owPreview.data ?? null : null;
@@ -338,7 +337,7 @@ export const HlDesk = forwardRef<
       risk,
       setRisk: (v: string) => {
         setRisk(v);
-        localStorage.setItem(RISK_KEY, v);
+        saveRisk("hl", v);
       },
       p,
       wrong: p?.problems ?? [],
@@ -354,7 +353,7 @@ export const HlDesk = forwardRef<
       risk: owRisk,
       setRisk: (v: string) => {
         setOwRisk(v);
-        localStorage.setItem(OWNIT_RISK_KEY, v);
+        saveRisk("ownit", v);
       },
       p: po,
       // Hyperliquid's own cap is not Ownit's; Ownit's form needs a target.

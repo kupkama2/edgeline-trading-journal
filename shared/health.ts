@@ -111,6 +111,14 @@ export function journalHealth(
     "path-unmeasured": [],
   };
 
+  // How long each style holds, worked out once a style: it reads every closed trade, and used to for each open one.
+  const norms = new Map<number | null, number>();
+  const staleAfter = (styleId: number | null): number => {
+    let norm = norms.get(styleId);
+    if (norm === undefined) norms.set(styleId, (norm = staleAfterMs(trades, styleId)));
+    return norm;
+  };
+
   for (const t of trades) {
     if (t.status === "cancelled") continue;
     // A scalp is a result, not a plan: it has no levels to be missing, no
@@ -130,7 +138,7 @@ export function journalHealth(
     }
     if (t.status === "open") {
       const age = now - ms(t.entryTime);
-      if (Number.isFinite(age) && age > staleAfterMs(trades, t.styleId)) byKind["stale-open"].push(t);
+      if (Number.isFinite(age) && age > staleAfter(t.styleId)) byKind["stale-open"].push(t);
     }
     if (
       t.status === "closed" &&

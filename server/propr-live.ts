@@ -208,7 +208,9 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.rungs.length + 1} parts in`);
     t.added = Math.max(t.added ?? 0, added);
   }
-  const { szDecimals } = await hlMarket(k.coin);
+  // How finely its size and prices are cut, kept on the trade once read: a market's does not change, and Hyperliquid's
+  // list is not always to be had (too many requests just after a start) while the trade needs its stop, or closing.
+  const szDecimals = (t.sz ??= (await hlMarket(k.coin)).szDecimals);
   // A close that went out and is listed may be ahead of the list of positions. It is closed again only by the loop, an
   // interval later: each close is an order of its own, which Propr cannot tell from the one before.
   const closing = t.closeSent != null && (!counts || (t.closeSent.woken && now - t.closeSent.at < every));
@@ -251,6 +253,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         }
       } else if (s.do === "reduce") {
         t.took.push(s.at);
+        t.tookAt = now;
         const qty = hlSize(s.qty, szDecimals);
         if (qty > 0) queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, qty, false, id())] });
       } else if (s.do === "close") {
@@ -372,6 +375,8 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
   return k;
 };
 
+/** Orders in the whole list from which a trade does not have it read again (ten pages). */
+const LONG_LIST = 1000;
 /**
  * The account's orders for one pass: the whole list read once, however many trades ask for their coin's. Every
  * read of it was the whole list for a market beside crypto and for the book, so each trade's own read came on top.
@@ -384,17 +389,20 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
 function ordersOnce(account: string) {
   let got: { read: Promise<PxOrder[]>; writes: number } | null = null;
   let endless: unknown = null;
+  let long = false;
   const all = (): Promise<PxOrder[]> => {
     if (endless) return Promise.reject(endless);
     if (got && got.writes !== proprWrites()) got = null;
     const mine = (got ??= { read: propr.orders(account), writes: proprWrites() });
-    mine.read.catch((err) => {
+    mine.read.then((rows) => (long ||= rows.length > LONG_LIST)).catch((err) => {
       if (err instanceof ProprNoAnswer && err.endless) endless = err;
       if (got === mine) got = null;
     });
     return mine.read;
   };
   const of = async (coin: string): Promise<PxOrder[]> => {
+    // A long list is not walked again for every trade that had something sent: the coin's own orders do.
+    if (long && got?.writes !== proprWrites() && !coin.includes(":")) return propr.orders(account, coin);
     let whole: PxOrder[];
     try {
       whole = await all();
@@ -444,7 +452,7 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
 };
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
-/** How long after the owner took a part off he can take another. */
+/** How long after a part went off the owner can take another. */
 const CUT_WAIT_MS = 30_000;
 /** How often an order nobody follows was asked to be cancelled, by its id. */
 const strayTries = new Map<string, number>();
@@ -485,7 +493,7 @@ async function pass(now: number): Promise<void> {
   // Off with nothing of its own on, the account is only looked at, once a minute, for the page.
   const idle = !doc.on && !running().length;
   if (idle && now - readAt < 60_000) return;
-  const before = JSON.stringify(doc);
+  let before = JSON.stringify(doc);
   const account = doc.account;
   // Asked for together, not one after the other: the pass is as long as the slowest of them. Whether the challenge
   // still runs is looked at first all the same, and the rest is not used when it does not.
@@ -596,12 +604,12 @@ async function pass(now: number): Promise<void> {
     try {
       // The coach who is out on a candle's close: once ours is on, sized to his stop, the book's stop goes to the wider
       // one and his rule is watched here, on candles that ended after the fill. The owner's own stop stands over it.
-      const wide = !level && !t.soft && t.mine?.stop == null ? wideStop(call, t.ticket, t.gap, (await hlMarket(t.ticket.coin)).szDecimals) : null;
+      const wide = !level && !t.soft && t.mine?.stop == null ? wideStop(call, t.ticket, t.gap, (t.sz ??= (await hlMarket(t.ticket.coin)).szDecimals)) : null;
       // One on before this was built takes the wider stop now; one still resting whole is sent again with it.
       if (wide && t.state === "open") {
         t.soft = wide;
         // Counted to there from now; a stop already brought nearer than his price stays where it is.
-        if (Math.abs(t.stop - hlPrice(wide.price, (await hlMarket(t.ticket.coin)).szDecimals)) <= wide.price * 1e-6) t.stop = wide.hard;
+        if (Math.abs(t.stop - hlPrice(wide.price, (t.sz ??= (await hlMarket(t.ticket.coin)).szDecimals))) <= wide.price * 1e-6) t.stop = wide.hard;
       }
       const widen = wide && t.state === "resting" ? AGAIN[8] : null;
       if (t.soft && t.state === "open" && !t.how && t.mine?.stop == null) {
@@ -609,7 +617,9 @@ async function pass(now: number): Promise<void> {
         const last = (await closesOf(t.ticket.coin, t.soft.tf as CloseTf, 1, now)).at(-1);
         if (last != null && closedSince(t.ticket.coin, t.soft.tf as CloseTf, 1, t.filledAt ?? now) >= 1 && (long ? last < t.soft.price : last > t.soft.price)) t.how = `${t.soft.tf} close ${long ? "below" : "above"} ${hlWire(t.soft.price)}`;
       }
-      const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin);
+      // A price that cannot be read is not known, and nothing is done on it: the order is still taken back when it
+      // is to be, and a fill still gets its stop.
+      const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin).catch(() => 0);
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
@@ -631,6 +641,20 @@ async function pass(now: number): Promise<void> {
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
     }
   }
+
+  const today = new Date(now).toISOString().slice(0, 10);
+  if (doc.reported !== today) {
+    if (doc.reported) {
+      const ended = doc.trades.filter((t) => t.state === "done" && t.filledAt && t.closedAt && new Date(t.closedAt).toISOString().slice(0, 10) === doc.reported);
+      tell(`${doc.reported}: ${usd(ended.reduce((s, t) => s + (t.pnl ?? 0), 0))} from ${ended.length} closed, ${running().filter((t) => t.state === "open").length} open, ${usd(total)} in all`);
+    }
+    doc.reported = today;
+  }
+
+  // What was seen and done for the running trades is saved before new calls are looked at: when Hyperliquid's prices or
+  // markets cannot be read the pass ends there, and the next would find and tell the same fill again, and never close it.
+  if (JSON.stringify(doc) !== before) await save(doc);
+  before = JSON.stringify(doc);
 
   // An entry of ours that no trade follows (its record was lost between two servers at a deploy, say) is taken back:
   // left there it would fill with nobody watching, and it keeps its coin taken. Ours is told by its id, which is
@@ -654,14 +678,6 @@ async function pass(now: number): Promise<void> {
     }
   }
 
-  const today = new Date(now).toISOString().slice(0, 10);
-  if (doc.reported !== today) {
-    if (doc.reported) {
-      const ended = doc.trades.filter((t) => t.state === "done" && t.filledAt && t.closedAt && new Date(t.closedAt).toISOString().slice(0, 10) === doc.reported);
-      tell(`${doc.reported}: ${usd(ended.reduce((s, t) => s + (t.pnl ?? 0), 0))} from ${ended.length} closed, ${running().filter((t) => t.state === "open").length} open, ${usd(total)} in all`);
-    }
-    doc.reported = today;
-  }
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit).map((t) => t.id));
   if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
@@ -739,7 +755,7 @@ async function pass(now: number): Promise<void> {
         const plan = pilotPlan(c)!;
         // Sent with the wider stop from the start: the book never shows one that would take it out on a touch of his price.
         const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
         const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
         if (Object.keys(mine).length) t.mine = mine;
@@ -1012,7 +1028,7 @@ export function registerProprLiveRoutes(app: Express): void {
     res.setHeader("Cache-Control", "private, no-cache");
     if (!(await enabled())) return res.json({ enabled: false, key: !!(await proprKey()) });
     const d = (await readLive()) ?? emptyLive(SIZE());
-    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, at: readAt || null, positions: d.positions ?? [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [], paper: await paperOf(d.trades) });
+    res.json({ enabled: true, on: d.on, halted: d.halted ?? null, size: d.size, test: d.test ?? null, testOther: d.testOther ?? null, day: d.day ?? null, total: d.total ?? null, at: readAt || null, positions: d.positions ?? [], trades: d.trades, decisions: d.decisions.filter((x) => !x.ticket), waiting: d.on ? d.waiting ?? [] : [], scale: d.scale ?? {}, paper: await paperOf(d.trades) });
   });
   // The key goes in and never comes out. Propr has to know it, and it has to reach the account that has trades on.
   app.post("/api/call-sheet/propr/key", async (req: Request, res: Response) => {
@@ -1030,7 +1046,7 @@ export function registerProprLiveRoutes(app: Express): void {
     }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
-    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish() }).safeParse(req.body);
+    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), key: z.string().min(8).max(64).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish() }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
     if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
@@ -1053,9 +1069,11 @@ export function registerProprLiveRoutes(app: Express): void {
             // Part of a filled trade off at the market; the next pass does it.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state === "open");
             if (!t) return { message: "That trade is not on." };
-            // Half a minute from the press too: until Propr lists what is left, another would be worked out on what was on before.
-            if ((t.cuts ?? []).some((k) => !t.took.includes(k.at) || Date.now() - Date.parse(k.at) < CUT_WAIT_MS)) return { message: "One part is being taken off already." };
-            t.cuts = [...(t.cuts ?? []), { at: new Date().toISOString(), pct: want.data.pct ?? 50 }];
+            // The same press, sent again because its answer was lost: it is in the record already, and is not a second part.
+            if (want.data.key && (t.cuts ?? []).some((k) => k.key === want.data.key)) return {};
+            // Half a minute after any part went out too, his or the coach's: until Propr lists what is left, another would be worked out on what was on before.
+            if ((t.cuts ?? []).some((k) => !t.took.includes(k.at)) || Date.now() - (t.tookAt ?? 0) < CUT_WAIT_MS) return { message: "One part is being taken off already." };
+            t.cuts = [...(t.cuts ?? []), { at: new Date().toISOString(), pct: want.data.pct ?? 50, ...(want.data.key ? { key: want.data.key } : {}) }];
             await save(doc);
           } else if (want.data.do === "edit") {
             // The owner's stop and target for one trade; null takes his away. The next pass moves the orders.

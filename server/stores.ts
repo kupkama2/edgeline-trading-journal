@@ -404,9 +404,15 @@ export const chartStateStore = {
  * at the clock, so a restart never matches a number an old page holds.
  */
 export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date.now() };
-const bumpGen = (collection: string) => {
+/**
+ * Written by the server on its own clock and held by no page: the live Propr record is saved on every pass while a
+ * position is on (its price moves), three times a minute. It is read by name, never through the number, so it
+ * leaves the number alone: everything built once per change stays built.
+ */
+const OFF_SHEET = new Set(["meta/proprLive"]);
+const bumpGen = (collection: string, id?: string) => {
   // The server's own saved bars are not the Call Sheet's: no page holds them.
-  if (collection === "bars") return;
+  if (collection === "bars" || OFF_SHEET.has(`${collection}/${id}`)) return;
   if (collection === "candles") callSheetGen.candles++;
   // The posts waiting to be read are not on the page: storing one leaves what the page holds current.
   else if (collection === "posts") callSheetGen.posts++;
@@ -526,14 +532,14 @@ export const callSheetStore = {
   async set(collection: string, id: string, body: string, updatedAt: string): Promise<number> {
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
       ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
-    bumpGen(collection);
+    bumpGen(collection, id);
     if (collection === "candles") noteCandles(id, body);
     if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0]?.version ?? 1, updatedAt });
     return rows[0]?.version ?? 1;
   },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
-    bumpGen(collection);
+    bumpGen(collection, id);
     if (collection === "candles") noteCandles(id, null);
     dropDoc(`${collection}/${id}`);
     return rows.length > 0;

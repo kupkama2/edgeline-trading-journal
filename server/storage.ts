@@ -41,7 +41,7 @@ import type {
 import { DEMON_TAXONOMY, DEMON_LEGACY_ALIASES } from "@shared/demons";
 import { targetFields } from "@shared/default-target";
 import { noteFields } from "@shared/notes";
-import { BREAKEVEN_AT, REPLAY_VERSION, STOP_WIDTHS } from "@shared/placement";
+import { BREAKEVEN_AT, REPLAY_PLAN, REPLAY_VERSION, STOP_WIDTHS } from "@shared/placement";
 import { collapseToInstrument } from "@shared/binance";
 import { and, eq, desc, inArray, isNull, sql as sqlx, isNotNull, ne, gt, or, like } from "drizzle-orm";
 import { notify } from "./events";
@@ -375,6 +375,9 @@ export const accounts = {
   },
 };
 
+/** Up to this many trades, what hangs under them is asked for with one parameter an id; past it, with all the ids as one. */
+const IDS_AS_LIST = 500;
+
 export interface IStorage {
   seed(): Promise<void>;
 
@@ -391,6 +394,8 @@ export interface IStorage {
   /** Open and waiting for a fill: what a live price is wanted for. */
   listOnOrWaiting(): Promise<TradeWithTags[]>;
   listLiveTrades(since: string): Promise<TradeWithTags[]>;
+  listTradesByIds(ids: number[]): Promise<TradeWithTags[]>;
+  listTradesWithoutEntryType(): Promise<TradeWithTags[]>;
   getTrade(id: number): Promise<TradeWithTags | undefined>;
   createTrade(t: InsertTrade, tagIds?: number[]): Promise<TradeWithTags>;
   updateTrade(id: number, t: UpdateTrade, tagIds?: number[], opts?: { quiet?: boolean }): Promise<TradeWithTags | undefined>;
@@ -554,12 +559,6 @@ export class DatabaseStorage implements IStorage {
     return Boolean(row);
   }
 
-  /** Our trade ids, for the child-table lookups that fan out from a list. */
-  private async myTradeIds(): Promise<number[]> {
-    const rows = await db.select({ id: trades.id }).from(trades).where(this.owns(trades));
-    return rows.map((r) => r.id);
-  }
-
   /* --------------------------- trading styles --------------------------- */
 
   async listTradingStyles(): Promise<TradingStyle[]> {
@@ -616,7 +615,8 @@ export class DatabaseStorage implements IStorage {
     const rows = await db
       .select()
       .from(tradeMistakes)
-      .where(eq(tradeMistakes.tradeId, tradeId));
+      .where(eq(tradeMistakes.tradeId, tradeId))
+      .orderBy(tradeMistakes.id);
     return rows.map((r) => r.mistakeTagId);
   }
 
@@ -726,17 +726,23 @@ export class DatabaseStorage implements IStorage {
     const rows = await on.select().from(trades).where(where).orderBy(desc(trades.entryTime));
     if (rows.length === 0) return [];
     const ids = rows.map((t) => t.id);
+    // Past a few hundred trades their ids go as one parameter, an array, not one each: ten thousand ids were three
+    // statements of ten thousand parameters each, slow to write out, and none can pass 65,535. They are still the ids
+    // of the rows just read, so a trade that leaves `where` between the two reads keeps what hangs under it.
+    const under = (tradeId: AnyPgColumn) => (ids.length > IDS_AS_LIST ? sqlx`${tradeId} = ANY(${`{${ids.join(",")}}`}::int[])` : inArray(tradeId, ids));
 
-    // The tags, the image counts and the fills at once: three round trips for the price of one.
+    // The tags, the image counts and the fills at once: three round trips for the price of one. Each in a set order
+    // (fills by time, then as they were added), the one `tagIdsFor` and `fillsFor` give for a trade read alone: the
+    // ledger walks the fills in turn, and an add and a partial of the same moment are not the same either way round.
     const [links, counts, allFills] = await Promise.all([
-      on.select().from(tradeMistakes).where(inArray(tradeMistakes.tradeId, ids)),
+      on.select().from(tradeMistakes).where(under(tradeMistakes.tradeId)).orderBy(tradeMistakes.id),
       // Counts only — the payloads stay in trade_images until a detail view asks.
       on
         .select({ tradeId: tradeImages.tradeId, n: sqlx<number>`count(*)::int` })
         .from(tradeImages)
-        .where(inArray(tradeImages.tradeId, ids))
+        .where(under(tradeImages.tradeId))
         .groupBy(tradeImages.tradeId),
-      on.select().from(tradeFills).where(inArray(tradeFills.tradeId, ids)).orderBy(tradeFills.time),
+      on.select().from(tradeFills).where(under(tradeFills.tradeId)).orderBy(tradeFills.time, tradeFills.id),
     ]);
     const countFor = new Map(counts.map((c) => [c.tradeId, c.n]));
     // Grouped once. Filtering the whole tag and fill lists per trade was
@@ -774,6 +780,37 @@ export class DatabaseStorage implements IStorage {
       imageCount: await this.imageCountFor(id),
       fills: await this.fillsFor(id),
     };
+  }
+
+  /*
+   * The narrow reads below stand in for `listTrades()` followed by a filter, where the caller wanted a few trades of
+   * a long journal. Each gives the rows that filter kept, whole and in the journal's order, and never a paper trade.
+   */
+
+  /** The journal's trades among these ids: the ones a day's debrief names. Someone else's id finds nothing. */
+  async listTradesByIds(ids: number[]): Promise<TradeWithTags[]> {
+    // A number the id column cannot hold is no trade's id: passed over, where Postgres would refuse the whole read.
+    const real = ids.filter((id) => id > 0 && id <= 2_147_483_647);
+    if (real.length === 0) return [];
+    return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), inArray(trades.id, real)));
+  }
+
+  /** The journal's trades whose way in (limit or market) was never recorded: what the venue is asked about. */
+  async listTradesWithoutEntryType(): Promise<TradeWithTags[]> {
+    return this.tradesWhere(and(this.owns(trades), eq(trades.paper, false), isNull(trades.entryType)));
+  }
+
+  /**
+   * Where and when he got in, one way: the six columns "did he take this setup" reads (shared/setup-watch.ts), for
+   * every journal trade in that direction. No notes, fills, demons or screenshots come with them.
+   */
+  async entriesOf(
+    direction: string,
+  ): Promise<{ symbol: string; direction: string; entryPrice: number; entryTime: string; status: string; cancelReason: string | null }[]> {
+    return db
+      .select({ symbol: trades.symbol, direction: trades.direction, entryPrice: trades.entryPrice, entryTime: trades.entryTime, status: trades.status, cancelReason: trades.cancelReason })
+      .from(trades)
+      .where(and(this.owns(trades), eq(trades.paper, false), eq(trades.direction, direction)));
   }
 
   /** A trade as it is written: every writer comes through here — the form, an import, a sync — so the 1R default is applied once, here, for all of them. */
@@ -831,7 +868,7 @@ export class DatabaseStorage implements IStorage {
      */
     const touchesTarget = ["initialStop", "initialTarget", "entryPrice", "direction", "status"].some((k) => k in t);
     // The plan changed: the trade played again on the candles no longer describes it, and is worked out afresh.
-    const touchesPlan = ["initialStop", "initialTarget", "entryPrice", "direction", "entryTime", "exitTime", "account", "pricePair"].some((k) => k in t);
+    const touchesPlan = REPLAY_PLAN.some((k) => k in t);
     // The one note, with the why derived from it (shared/notes.ts).
     const touchesNote = ["notes", "rationale", "reviewNote"].some((k) => k in t);
     let statusBefore: string | null = null;
@@ -910,7 +947,7 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(tradeFills)
       .where(eq(tradeFills.tradeId, tradeId))
-      .orderBy(tradeFills.time);
+      .orderBy(tradeFills.time, tradeFills.id);
   }
 
   async addFill(
@@ -1220,21 +1257,27 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * How much of the database YOUR screenshots occupy. length(data) counts the
-   * base64 characters, which IS the stored size for a text column — the
-   * honest number to hold against Neon's free-tier 512 MB. Scoped to this
-   * account: someone else's screenshots are not your storage problem.
+   * How much of the database YOUR screenshots occupy: the bytes of each one's
+   * text, which IS the stored size for a text column — the honest number to
+   * hold against Neon's free-tier 512 MB. Scoped to this account: someone
+   * else's screenshots are not your storage problem.
+   *
+   * octet_length, not length: Postgres keeps a long value's size beside it,
+   * so the bytes are known without reading the screenshot, while counting
+   * characters reads every screenshot whole, every time. A screenshot is a
+   * base64 data URL, one byte a character, so the two are the same number.
    */
   async imageUsage(): Promise<{ images: number; bytes: number }> {
-    const ids = await this.myTradeIds();
-    if (ids.length === 0) return { images: 0, bytes: 0 };
+    // Joined to the account's trades in the database. Reading every trade id and sending them back, one parameter
+    // each, grew with the journal and could not pass Postgres's 65,535 parameters: no answer past that many trades.
     const [row] = await db
       .select({
         images: sqlx<number>`count(*)::int`,
-        bytes: sqlx<number>`coalesce(sum(length(${tradeImages.data})), 0)::bigint`,
+        bytes: sqlx<number>`coalesce(sum(octet_length(${tradeImages.data})), 0)::bigint`,
       })
       .from(tradeImages)
-      .where(inArray(tradeImages.tradeId, ids));
+      .innerJoin(trades, eq(trades.id, tradeImages.tradeId))
+      .where(this.owns(trades));
     return { images: row?.images ?? 0, bytes: Number(row?.bytes ?? 0) };
   }
 

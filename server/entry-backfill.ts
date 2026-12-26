@@ -61,7 +61,7 @@ async function hlFillHistory(wallet: string): Promise<HlFill[]> {
 export async function backfillEntryTypes(userId: number): Promise<EntryBackfill> {
   const s = storageFor(userId);
   const result: EntryBackfill = { asked: 0, filled: 0, unanswered: 0, noVenue: 0, errors: [] };
-  const [all, settings] = await Promise.all([s.listTrades(), s.listAccountSettings()]);
+  const [all, settings] = await Promise.all([s.listTradesWithoutEntryType(), s.listAccountSettings()]);
   const todo = all.filter((t) => t.entryType == null && !t.paper && t.status !== "cancelled" && t.status !== "pending");
   const byAccount = new Map<string, TradeWithTags[]>();
   for (const t of todo) {

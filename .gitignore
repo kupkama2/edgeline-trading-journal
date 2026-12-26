@@ -1,3 +1,6 @@
+# Both forms: with the slash alone a link named node_modules (a worktree borrowing another checkout's packages) is
+# not ignored, and got committed once.
+node_modules
 node_modules/
 dist/
 .vite/

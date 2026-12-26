@@ -141,7 +141,8 @@ export function registerScreenerRoutes(app: Express): void {
   /** The day's bias for BTC, the stock indices and the metals: read from stored daily candles, so a demo visitor may see it too. */
   app.get("/api/screener/bias", async (req, res) => {
     const { biasBoard } = await import("./screener-bias");
-    res.json(await biasBoard({ askVenue: (req as any).session?.demo !== true }));
+    // Someone is looking at the panel: its few daily reads wait beside the charts, not behind a run.
+    res.json(await biasBoard({ askVenue: (req as any).session?.demo !== true, lane: "beside" }));
   });
 
   /** The lines: each coin's RS ratio rebased to 0% at the window's start, on the timeframe's base series as measured. */

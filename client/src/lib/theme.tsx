@@ -126,7 +126,8 @@ export function ThemeProvider({ children, shelf = "" }: { children: React.ReactN
     return () => clearTimeout(t);
   }, [theme]);
 
-  useEffect(() => {
+  // Before the other effects too: a chart's levels are coloured again from it.
+  useLayoutEffect(() => {
     document.documentElement.dataset.palette = palette;
     try {
       localStorage.setItem(PALETTE_KEY + shelf, palette);

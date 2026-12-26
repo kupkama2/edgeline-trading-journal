@@ -4,7 +4,7 @@ import { Card } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { Award, Star, Flame, Sparkles } from "lucide-react";
 import { useDailyNotes, useTrades, useWeeklyReviews } from "@/lib/data";
-import { computeProgression, type Progression } from "@shared/xp";
+import { progressionOf, type Progression } from "@shared/xp";
 
 /**
  * Progression UI — the deliberately un-Robinhood kind.
@@ -29,12 +29,14 @@ export function useProgression(): Progression & { ready: boolean } {
   const ready = trades.isFetched && notes.isFetched && reviews.isFetched;
   return useMemo(
     () => ({
-      ...computeProgression(trades.data ?? [], notes.data ?? [], reviews.data ?? []),
+      ...progressionOf(trades.data ?? NONE, notes.data ?? NONE, reviews.data ?? NONE),
       ready,
     }),
     [trades.data, notes.data, reviews.data, ready],
   );
 }
+
+const NONE: never[] = [];
 
 /**
  * The toast's line-by-line, with repeats folded.
