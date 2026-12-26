@@ -431,7 +431,17 @@ const bumpGen = (collection: string, id?: string) => {
  * The settings are read again after a minute in case they were changed straight in the database.
  */
 type KeptDoc = { body: string; version: number; updatedAt: string } | null;
-const keptDocs = new Map<string, { at: number; doc: KeptDoc }>();
+/** `object`: the body is known to be the text of a JSON object, so it can be set into a larger JSON text as it is. */
+const keptDocs = new Map<string, { at: number; doc: KeptDoc; object?: boolean }>();
+/** True for the text of a JSON object: what every document written through here is, and a row put in by hand may not be. */
+const isObjectText = (body: string): boolean => {
+  try {
+    const v = JSON.parse(body);
+    return v != null && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+};
 const KEPT = (collection: string) => collection === "meta" || collection === "candles";
 // A ceiling on what is held: about 24 MB of text, and so many documents.
 const keptFull = (more: number) => keptBytes + more > 24_000_000 || keptDocs.size > 600;
@@ -440,7 +450,7 @@ const dropDoc = (key: string) => {
   keptBytes -= keptDocs.get(key)?.doc?.body.length ?? 0;
   keptDocs.delete(key);
 };
-const keepDoc = (collection: string, id: string, doc: KeptDoc) => {
+const keepDoc = (collection: string, id: string, doc: KeptDoc, object = false) => {
   const key = `${collection}/${id}`;
   dropDoc(key);
   // Past the ceiling everything is let go and read again as asked for.
@@ -449,7 +459,7 @@ const keepDoc = (collection: string, id: string, doc: KeptDoc) => {
     keptBytes = 0;
   }
   keptBytes += doc?.body.length ?? 0;
-  keptDocs.set(key, { at: Date.now(), doc });
+  keptDocs.set(key, { at: Date.now(), doc, object });
 };
 /**
  * From which bar on each symbol's quarter-hour candles changed, by the number of the write: what lets a tab be sent
@@ -462,13 +472,21 @@ const forgetChanges = () => {
   candleChanges.clear();
   candlesKnownFrom = callSheetGen.candles;
 };
-/** Called with the write's number already given out, and before what is kept is replaced: that is what the write is compared with. */
-const noteCandles = (id: string, body: string | null) => {
-  if (id.includes("@")) return;
+/**
+ * Called with the write's number already given out, and before what is kept is replaced: that is what the write is
+ * compared with. True when the body was read here and is the text of a JSON object.
+ */
+const noteCandles = (id: string, body: string | null): boolean => {
+  if (id.includes("@")) return false;
   let from = WHOLE;
+  let object = false;
   const prev = keptDocs.get(`candles/${id}`)?.doc;
   try {
-    if (prev && body) from = changedFrom(JSON.parse(prev.body), JSON.parse(body));
+    if (prev && body) {
+      const now = JSON.parse(body);
+      object = now != null && typeof now === "object" && !Array.isArray(now);
+      from = changedFrom(JSON.parse(prev.body), now);
+    }
   } catch {
     /* not a document that can be compared: it goes whole */
   }
@@ -476,6 +494,7 @@ const noteCandles = (id: string, body: string | null) => {
   noteChange(list, callSheetGen.candles, from);
   candleChanges.set(id, list);
   if (candleChanges.size > 600) forgetChanges();
+  return object;
 };
 /** The symbols whose candles were written after a number; null when that is not known. */
 export const candlesChangedAfter = (since: number): string[] | null =>
@@ -528,6 +547,24 @@ export const callSheetStore = {
     takeKept();
     return out;
   },
+  /**
+   * The same documents, each as the text of a JSON object, to be set into a larger JSON text as it stands: the page's
+   * answer is all of them in one object, and reading every one into numbers only to write the same text out again
+   * was most of the time it took to build. A document written through `set` was read once there, to see what changed;
+   * one read from the database is read once here; after that its text is trusted for as long as it is kept. One that
+   * is not an object (a row put in by hand) is the empty object, as it always was.
+   */
+  async candleTexts(ids: string[]): Promise<Map<string, string>> {
+    const out = await this.candleBodies(ids);
+    for (const [id, body] of Array.from(out)) {
+      const kept = keptDocs.get(`candles/${id}`);
+      const same = kept?.doc?.body === body;
+      if (same && kept.object) continue;
+      if (!isObjectText(body)) out.set(id, "{}");
+      else if (same) kept.object = true;
+    }
+    return out;
+  },
   /** The posts still to be read: new, or failed. Chosen in the database, so the read ones never leave it. */
   async postsWaiting(): Promise<{ id: string; body: string }[]> {
     return sql<{ id: string; body: string }[]>`SELECT id, body FROM call_sheet_docs WHERE collection = 'posts' AND (body LIKE '%"status":"new"%' OR body LIKE '%"status":"failed"%') ORDER BY id`;
@@ -555,8 +592,8 @@ export const callSheetStore = {
     // Written, it always says its version. Asked in the moment the connections drop, it can come back with nothing though it never ran.
     if (!rows[0]) throw new Error(`${collection}/${id} was not saved`);
     bumpGen(collection, id);
-    if (collection === "candles") noteCandles(id, body);
-    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt });
+    const object = collection === "candles" && noteCandles(id, body);
+    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt }, object);
     return rows[0].version;
   },
   async remove(collection: string, id: string): Promise<boolean> {
