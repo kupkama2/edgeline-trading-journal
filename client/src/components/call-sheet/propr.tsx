@@ -2,7 +2,7 @@
  * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
  * account stands against its limits, its trades with the chart of each, Test, Start and Stop.
  */
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, memo, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { levelEdit, parseTypedNumber } from "@shared/loose-number";
 import { fmtFees, fmtMoney } from "@shared/metrics";
@@ -226,7 +226,12 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
 };
 
 /** One trade, its chart a click away. */
-function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+/**
+ * One trade. Drawn again only when something of it changed: the page asks for the record every 15 s (every 2 s after
+ * a press), and each answer drew every row anew, the hundreds that are closed among them, each looking its call up in
+ * the whole sheet. What is the same in a new answer is the same object as before, so a row that did not change is left.
+ */
+export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const [shown, setShown] = useState(false);
   const pnl = t.state === "open" ? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
   const gap = t.gap ?? 0;
@@ -382,7 +387,7 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
       )}
     </div>
   );
-}
+});
 
 function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }>; unread: boolean; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
   const qc = useQueryClient();
@@ -439,7 +444,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
     (list.length > 0 || extra) && (
       <section className="space-y-1">
         <h3 className={title}>{name}</h3>
-        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={posOf(t)} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}{extra}</div>
+        <div>{list.map((t) => <TradeRow key={t.id} t={t} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}{extra}</div>
       </section>
     );
   return (
