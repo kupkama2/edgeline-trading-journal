@@ -8,7 +8,7 @@
 import { dayLeans, type DayMark } from "@shared/chart-events";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { isInferred, withOwn } from "@shared/call-sheet-trades";
+import { entryRange, isInferred, withOwn } from "@shared/call-sheet-trades";
 import { coachTradeBoxes, type PastBox, type WaitingBox } from "@shared/coach-trade-boxes";
 import { coachName, coachShort, isHidden, isUntracked, tierOf, type CallCtx, type CoachSource, type Tier } from "@shared/call-sheet-view";
 import { earlierContext, levelInstruments, sheetTickers, terminalDrawings, terminalLevels, type CoachContext, type ContextLevel } from "@shared/terminal-levels";
@@ -230,13 +230,17 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             const line = (price: unknown, title: string, color: string, dashed: boolean): ContextLevel[] =>
               typeof price === "number" && Number.isFinite(price) ? [{ price, priceHigh: null, title, color, fade: 1, dashed, dotted: false, zone: false, box: false, trade: true, src: only, about: about(title) }] : [];
             const wait = t.status === "planned";
+            // A range he waits to enter is one shaded zone, not a line at its middle.
+            const range = wait ? entryRange(t) : null;
             // What his plan already draws (its entry zone, stop and target) is not drawn again; an entry only inferred
             // gives way to the one he wrote.
             const fromPlan = read.levels.filter((l) => l.src === only && l.trade === t.side && /\b(entry|stop|target)$/.test(l.about?.label ?? ""));
             const has = (price: unknown) => typeof price === "number" && fromPlan.some((l) => Math.abs(l.price - price) <= Math.abs(price) * 1e-4 || (l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)));
             const planEntry = fromPlan.some((l) => /entry$/.test(l.about?.label ?? ""));
+            // His range stands unless the plan draws all of it; that its middle was worked out says nothing against its edges.
+            const planRange = range && fromPlan.some((l) => l.priceHigh != null && Math.min(l.price, l.priceHigh) <= range.lo * 1.0001 && Math.max(l.price, l.priceHigh) >= range.hi * 0.9999);
             return [
-              ...(has(t.entry) || (planEntry && isInferred(t, "entry")) ? [] : line(t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry"))),
+              ...((range ? planRange : has(t.entry) || (planEntry && isInferred(t, "entry"))) ? [] : line(range?.lo ?? t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")).map((l) => (range ? { ...l, priceHigh: range.hi, zone: true } : l))),
               ...(has(t.stop) ? [] : line(t.stop, "stop", "#ef4444", true)),
               ...(has(t.target) ? [] : line(t.target, "target", "#22c55e", true)),
             ];

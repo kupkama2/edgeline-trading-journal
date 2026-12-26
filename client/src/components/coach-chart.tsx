@@ -259,8 +259,8 @@ export default function CoachChart({
   // A handful of levels: each at full strength, each named.
   // His trades as his position tool draws them: waiting ones side by side past the last candle, the rest from their fill.
   const boxes = levels.trades;
-  const waiting = useMemo(() => boxes.waiting.map(({ side, entry, stop, target, from }) => ({ side, entry, stop, target, from })), [boxes]);
-  const past = useMemo(() => boxes.past.map(({ from, to, entry, stop, target, stops, tags }) => ({ from, to, entry, stop, target, stops, tags })), [boxes]);
+  const waiting = useMemo(() => boxes.waiting.map(({ side, entry, range, stop, target, from }) => ({ side, entry, range, stop, target, from })), [boxes]);
+  const past = useMemo(() => boxes.past.map(({ from, to, entry, range, stop, target, stops, tags }) => ({ from, to, entry, range, stop, target, stops, tags })), [boxes]);
   // A trade's entry, stop and target are its box: not drawn again as lines.
   const unboxed = useMemo(() => levels.levels.filter((l) => !(l.trade && drawnByBox(l, [...boxes.waiting, ...boxes.past]))), [levels.levels, boxes]);
   const trading = useMemo(() => unboxed.filter((l) => l.trade).map((l) => ({ ...l, fade: Math.max(l.fade, 0.8) })), [unboxed]);

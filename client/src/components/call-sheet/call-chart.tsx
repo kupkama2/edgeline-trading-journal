@@ -4,6 +4,7 @@ import { CandlestickSeries, ColorType, CrosshairMode, LineSeries, LineStyle, cre
 import type { CandleDoc } from "@shared/call-sheet";
 import { aggregateBars } from "@shared/call-sheet-desk";
 import { invalidateCallSheet, useCallCandles } from "@/lib/call-sheet";
+import { boxFrom } from "@shared/call-sheet-trades";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import { useTheme } from "@/lib/theme";
 import { copyText } from "@/lib/copy-text";
@@ -86,6 +87,8 @@ export interface ChartPosition {
   /** Seconds; the last bar when open. */
   to?: number | null;
   entry: number;
+  /** The range the coach enters between. Waiting, the box opens from its edges; filled, it is a faint band behind the fill. */
+  range?: { lo: number; hi: number } | null;
   stop?: number | null;
   target?: number | null;
   /** The furthest price went the trade's way, and when (seconds). */
@@ -312,8 +315,9 @@ function CallChartNow({
         const box = (price: number | null | undefined, rgb: string, x0: number, w: number, fill: number, edge: string) => {
           const py = typeof price === "number" ? y(price) : null;
           if (py == null) return;
-          const top = Math.max(0, Math.min(ey, py));
-          const bottom = Math.min(H, Math.max(ey, py));
+          const fy = y(boxFrom(pos, price as number)) ?? ey;
+          const top = Math.max(0, Math.min(fy, py));
+          const bottom = Math.min(H, Math.max(fy, py));
           if (bottom - top >= 1 && w > 1) html += `<div style="position:absolute;left:${x0}px;width:${w}px;top:${top}px;height:${bottom - top}px;background:rgba(${rgb},${fill});${edge}"></div>`;
         };
         // What it could have made: entry to the furthest price its way, out to when it got there.
@@ -348,6 +352,14 @@ function CallChartNow({
             box(s.price, "41,98,255", a, b - a, last ? 0.2 : 0.1, last ? "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)" : "border-bottom:1px dashed rgba(41,98,255,0.5);border-top:1px dashed rgba(41,98,255,0.5)");
           });
         } else box(at("stop"), "41,98,255", left, width, 0.2, "box-shadow:inset 0 0 0 1px rgba(41,98,255,0.5)");
+        // The range he enters between.
+        const r1 = pos.range ? y(pos.range.hi) : null;
+        const r2 = pos.range ? y(pos.range.lo) : null;
+        if (r1 != null && r2 != null) {
+          const top = Math.max(0, r1);
+          const h = Math.min(H, r2) - top;
+          if (h >= 1 && width > 1) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${top}px;height:${h}px;background:rgba(178,181,190,${pos.ahead ? 0.22 : 0.12});border:1px ${pos.ahead ? "solid" : "dashed"} rgba(178,181,190,${pos.ahead ? 0.9 : 0.45})"></div>`;
+        }
         // The coach's management, tagged at its time and price.
         for (const g of pos.tags ?? []) {
           const gx = xAt(g.at);
@@ -358,7 +370,7 @@ function CallChartNow({
           html += `<div style="position:absolute;left:${cx - 3}px;top:${gy - 3}px;width:6px;height:6px;border-radius:9999px;background:${g.color}"></div>`;
           html += `<div style="position:absolute;left:${cx + 6}px;top:${gy - 18}px;padding:0 4px;border-radius:3px;font-size:10px;line-height:14px;white-space:nowrap;color:#fff;background:${g.color}">${esc}</div>`;
         }
-        if (width > 1 && ey >= 0 && ey <= H) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${ey - 0.5}px;height:1px;background:rgba(178,181,190,0.9)"></div>`;
+        if (!(pos.range && pos.ahead) && width > 1 && ey >= 0 && ey <= H) html += `<div style="position:absolute;left:${left}px;width:${width}px;top:${ey - 0.5}px;height:1px;background:rgba(178,181,190,0.9)"></div>`;
       }
     }
     // The coach's own drawings, at their times and prices. A time between bars falls between them; one past the
