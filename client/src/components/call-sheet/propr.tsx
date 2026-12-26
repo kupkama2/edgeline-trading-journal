@@ -12,7 +12,7 @@ import { useOrderMids } from "@/lib/order-mids";
 import { coachName, lastPrice } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
-import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePart, livePollMs, scaleWanted, severalOn, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
 import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
@@ -511,7 +511,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
         <span className="ml-auto flex flex-wrap justify-end gap-2">
           {d.on && <button type="button" aria-expanded={adding} onClick={() => setAdding((x) => !x)} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-secondary" data-testid="propr-new-open">New trade</button>}
           {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
-          {ready && d.testBoth?.state !== "passed" && button("testBoth", "Test several on one coin", false)}
+          {ready && !severalOn(d) && button("testBoth", "Test several on one coin", false)}
           {d.on ? button("stop", "Stop automation", false) : (
             <>
               {!running && button("test", "Test", !ready)}
