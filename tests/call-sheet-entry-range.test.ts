@@ -10,6 +10,8 @@ describe("a coach's entry range", () => {
   it("is read under both names it is written, low first, and shown whole", () => {
     expect(entryRange(zec())).toEqual({ lo: 815, hi: 830 });
     expect(entryRange(zec({ entryZone: undefined, zone: [830, 815] }))).toEqual({ lo: 815, hi: 830 });
+    // An older zone he enters at the edge of is the area he watches, not a range.
+    expect(entryRange(zec({ entryZone: undefined, zone: [830, 815], entry: 815 }))).toBeNull();
     expect(entryText(zec())).toMatch(/^815(\.0+)?–830(\.0+)?$/);
     expect(tradeLead(zec()).text).toContain(`at ${entryText(zec())}`);
     // Filled, his fill is the entry.

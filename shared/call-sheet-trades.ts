@@ -32,12 +32,15 @@ export function postedMark(t: CoachTrade): { time: number; color: string; text: 
 
 /**
  * The two prices a coach gave to enter between ("815-830"), low first; null when he gave one price. Written as
- * `entryZone`, on older trades as `zone`; `entry` beside it is its middle, its edge or his fill. An entry the reader
+ * `entryZone`, on older trades as `zone`; `entry` beside it is its middle or his fill. An entry the reader
  * set himself stands in place of the range.
  */
 export function entryRange(t: CoachTrade): { lo: number; hi: number } | null {
   if (isNum(ownOf(t).entry)) return null;
-  const z = Array.isArray(t.entryZone) ? t.entryZone : t.zone;
+  const own = Array.isArray(t.entryZone);
+  const z = own ? t.entryZone : t.zone;
+  // An older `zone` with the entry on its edge is an area he watches, entered at that price: not a range to enter in.
+  if (!own && Array.isArray(z) && z.includes(t.entry)) return null;
   if (!Array.isArray(z) || z.length !== 2 || !z.every((x) => isNum(x) && x > 0) || z[0] === z[1]) return null;
   return { lo: Math.min(z[0], z[1]), hi: Math.max(z[0], z[1]) };
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
-import { PROPR_LIMITS, closeStop, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
+import { PROPR_LIMITS, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
@@ -31,6 +31,7 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade(), null).why).toBe("not a market it trades");
     expect(judge(trade({ instrument: "XAU" })).why).toBe("not a market it trades");
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
+    expect(proprLater("no live price")).toBe(true);
     expect(judge(trade({ stop: null })).why).toBe("no usable entry and stop");
   });
   it("takes a trade the coach has been in for days only near his entry and untouched", () => {
@@ -168,6 +169,31 @@ describe("propr: which calls it takes", () => {
     expect(proprHeld(zec({ entryZone: undefined }))).toBe(true);
     expect(proprHeld(zec({ own: { hold: true } }))).toBe(true);
   });
+  it("follows that coach's moved stop as a close too, when the move says so in the same plain line", () => {
+    const at = Date.parse("2026-12-26T09:00:00Z");
+    const soft = { tf: "4h", price: 846, hard: 865 };
+    const zec = (price: number, text: string | undefined, x: object = {}) =>
+      trade({ source: "haven-loma", side: "short", status: "open", entry: 822.5, stop: price, stopInitial: 846, target: 735, postedAt: "2026-12-25T23:20:00Z", invalidation: "H4 close above 846", events: [{ at: "2026-12-26T08:00:00Z", kind: "stop", price, ...(text ? { text } : {}) }], ...x } as never);
+    const from = Date.parse("2026-12-26T08:00:00Z");
+    // The book's stop keeps its distance beyond the close.
+    expect(movedClose(zec(830, "H4 close above 830"), soft, 865, at)).toEqual({ tf: "4h", price: 830, hard: 849, from });
+    expect(movedClose(zec(800, "H1 close above 800"), soft, 865, at)).toEqual({ tf: "1h", price: 800, hard: 819, from });
+    // Never farther than the one held, and past that one it is not a rule.
+    expect(movedClose(zec(850, "H4 close above 850"), soft, 865, at)?.hard).toBe(865);
+    expect(movedClose(zec(830, "H4 close above 830"), soft, 840, at)?.hard).toBe(840);
+    expect(movedClose(zec(870, "H4 close above 870"), soft, 865, at)).toBeNull();
+    // His first rule said again is no move.
+    expect(movedClose(zec(846, "H4 close above 846"), soft, 865, at)).toBeNull();
+    // Once taken it is not taken again.
+    expect(movedClose(zec(830, "H4 close above 830"), { tf: "4h", price: 830, hard: 849, from }, 849, at)).toBeNull();
+    // A plain move, another price in the words, more words, the wrong side, a move still to come, another coach: a price, as ever.
+    expect(movedClose(zec(830, undefined), soft, 865, at)).toBeNull();
+    expect(movedClose(zec(830, "H4 close above 835"), soft, 865, at)).toBeNull();
+    expect(movedClose(zec(830, "stop to 830, H4 close above 830"), soft, 865, at)).toBeNull();
+    expect(movedClose(zec(830, "H4 close below 830"), soft, 865, at)).toBeNull();
+    expect(movedClose(zec(830, "H4 close above 830"), soft, 865, from - 1)).toBeNull();
+    expect(movedClose(zec(830, "H4 close above 830", { source: "coach-a" }), soft, 865, at)).toBeNull();
+  });
   it("reads that coach's stop on a candle's close only from one plain line that names his stop", () => {
     const zec = (x: object = {}) => trade({ source: "haven-loma", side: "short", entry: 822.5, stop: 846, target: 735, postedAt: "2026-12-25T23:20:00Z", invalidation: "H4 close above 846", ...x } as never);
     expect(closeStop(zec())).toEqual({ tf: "4h", price: 846, dir: "above", hard: 865 });
@@ -209,9 +235,8 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade(), market, book).why).toBe("opposes the short on ABC");
     expect(judge(trade({ side: "short", entry: 102, stop: 107, target: 87 }), market, book).why).toBe("already short ABC");
   });
-  it("stops at the open-risk, margin and day limits", () => {
-    expect(judge(trade(), market, { ...empty(), openRisk: 55 }).ticket).not.toBeNull();
-    expect(judge(trade(), market, { ...empty(), openRisk: 55.1 }).why).toBe("too much is at risk already");
+  it("stops at the margin and day limits, not at what is at risk", () => {
+    expect(judge(trade(), market, { ...empty(), openRisk: 100 }).ticket).not.toBeNull();
     expect(judge(trade(), market, { ...empty(), margin: 2400 }).why).toBe("needs too much margin");
     expect(judge(trade(), market, { ...empty(), day: -PROPR_LIMITS.dayLoss * 5000 }).why).toBe("the day's loss limit is reached");
   });

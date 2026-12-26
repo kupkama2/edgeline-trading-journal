@@ -1,6 +1,7 @@
 /**
  * The markets beside crypto on a Propr account: which of Hyperliquid's perps a call is traded on, how a futures
- * price is put onto the index perp it is traded with, and a coach's levels as calls. Traded far smaller than crypto.
+ * price is put onto the index perp it is traded with, and a coach's levels as calls. Low-timeframe and undefined calls
+ * are traded far smaller than crypto.
  */
 import { HL_TRADFI } from "./call-sheet";
 import { marketOf } from "./call-sheet-live";
@@ -11,7 +12,7 @@ import { LEVEL_LIFE_S, confirmation, runLevel, type LevelStrategy, type PilotLev
 export const OTHER = {
   /** The least Propr allows on any of them is 4. */
   leverage: 4,
-  /** Of the account's size, on one trade: an eighth of a crypto one. Half when something in the call was inferred. */
+  /** Of the account's size, on one trade that is a low-timeframe one or not fully defined (`clearCall` in ./propr); the rest get a crypto trade's. Half when something in the call was inferred. */
   risk: 0.0005,
   /** How far from the live price an entry may be before it is taken for another market of the same name. */
   far: 0.15,

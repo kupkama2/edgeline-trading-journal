@@ -17,8 +17,6 @@ import { OTHER } from "./propr-other";
 export const PROPR_LIMITS = {
   /** Of the account's size, on one trade. Half when something in the call was inferred. */
   risk: 0.004,
-  /** On everything that is filled, to the stops in force. Orders still resting are pulled when a fill takes it there. */
-  openRisk: 0.015,
   /** Lost since midnight UTC, when Propr's day starts: nothing new until the next. */
   dayLoss: 0.02,
   /** Of the account's size, held as margin by everything at once. */
@@ -105,6 +103,9 @@ export interface ProprBook {
   margin: number;
   /** Dollars made (or lost, negative) by trades closed since midnight UTC. */
   day: number;
+  /** Of today's result and of the one in all, the loss (zero or negative) that `openRisk` does not hold already: what is closed, and what nobody follows. */
+  lost?: number;
+  lostAll?: number;
   /** The side each coin is taken on. */
   sides: Map<string, "long" | "short">;
 }
@@ -281,6 +282,12 @@ const ladders = (t: CoachTrade): boolean => (t.status === "planned" || t.status 
 /** Where the stop on the book sits when the coach gets out on a candle's close: this many of his risk from his entry, to three figures (865 for 822.5 and 846, as the owner put it). */
 export const CLOSE_STOP_R = 1.8;
 const CLOSE_TF: Record<string, CloseTf> = { h1: "1h", h2: "2h", h4: "4h", d1: "1d", "1h": "1h", "2h": "2h", "4h": "4h", "1d": "1d" };
+/** "H4 close above 846", and nothing else on the line. */
+const closeLine = (text: unknown): { tf: CloseTf; price: number; dir: "above" | "below" } | null => {
+  const said = /^\s*(H1|H2|H4|D1|1h|2h|4h|1d)\s+close\s+(above|below)\s+\$?(\d[\d,]*(?:\.\d+)?)\s*$/i.exec(String(text ?? ""));
+  const price = said ? Number(said[3].replace(/,/g, "")) : 0;
+  return said && price > 0 ? { tf: CLOSE_TF[said[1].toLowerCase()], price, dir: said[2].toLowerCase() as "above" | "below" } : null;
+};
 /**
  * That coach's stop where it is a candle closing beyond a price, said in one plain line ("H4 close above 846") that
  * names his stop: he is out on that close, and the stop resting on the book is a wider one for a price that runs
@@ -288,19 +295,46 @@ const CLOSE_TF: Record<string, CloseTf> = { h1: "1h", h2: "2h", h4: "4h", d1: "1
  */
 export function closeStop(t: CoachTrade): { tf: CloseTf; price: number; dir: "above" | "below"; hard: number } | null {
   if (!hisWay(t) || (t.side !== "long" && t.side !== "short") || typeof t.entry !== "number") return null;
-  const said = /^\s*(H1|H2|H4|D1|1h|2h|4h|1d)\s+close\s+(above|below)\s+\$?(\d[\d,]*(?:\.\d+)?)\s*$/i.exec(String((t as { invalidation?: unknown }).invalidation ?? ""));
+  const said = closeLine((t as { invalidation?: unknown }).invalidation);
   const stop = initialStop(t);
   if (!said || stop == null) return null;
-  const price = Number(said[3].replace(/,/g, ""));
-  const dir = said[2].toLowerCase() as "above" | "below";
-  if (!(price > 0) || Math.abs(price - stop) > stop * 1e-9 || dir !== (t.side === "short" ? "above" : "below")) return null;
+  const { tf, price, dir } = said;
+  if (Math.abs(price - stop) > stop * 1e-9 || dir !== (t.side === "short" ? "above" : "below")) return null;
   const per = Math.abs(stop - t.entry);
   if (!(per > 0) || (t.side === "short" ? stop <= t.entry : stop >= t.entry)) return null;
   // To three figures (865, not 864.8) where that stays between 1.5 and 2.2 of his risk from his entry; as reckoned otherwise.
   const exact = t.entry + (t.side === "short" ? 1 : -1) * CLOSE_STOP_R * per;
   const round = Number(exact.toPrecision(3));
   const far = Math.abs(round - t.entry) / per;
-  return { tf: CLOSE_TF[said[1].toLowerCase()], price, dir, hard: far >= 1.5 && far <= 2.2 ? round : exact };
+  return { tf, price, dir, hard: far >= 1.5 && far <= 2.2 ? round : exact };
+}
+/** His close rule as a running trade holds it: the candle, the price, the stop on the book, and once he moved it, from when (ms). */
+export type SoftStop = { tf: string; price: number; hard: number; from?: number };
+/**
+ * The same rule after he moved his stop and gave the new one as a candle's close too: his last move, its text one
+ * plain line that names its price. The book's stop keeps its distance beyond the close (0.8 of his first risk), and
+ * is never farther than the one held (`held`: on the book now). A move said any other way is a price, as ever: null.
+ */
+export function movedClose(t: CoachTrade, soft: SoftStop, held: number | null, nowMs: number): SoftStop | null {
+  if (!hisWay(t) || t.stopBy === "you" || typeof t.entry !== "number") return null;
+  const last = tradeEvents(t).filter((e) => e.kind === "stop" && Date.parse(e.at) <= nowMs).at(-1);
+  const said = last ? closeLine(last.text) : null;
+  const first = initialStop(t);
+  const short = t.side === "short";
+  if (!last || !said || first == null || Math.abs(said.price - last.price!) > said.price * 1e-9 || said.dir !== (short ? "above" : "below")) return null;
+  const from = Date.parse(last.at);
+  // The rule it already holds: taken before, or said again. Nothing has moved.
+  if (Math.abs(soft.price - said.price) <= said.price * 1e-9 && soft.tf === said.tf) return null;
+  const beyond = (a: number, b: number) => (short ? a > b : a < b);
+  // Past the stop on the book it would never be reached: that one stands.
+  if (!beyond(soft.hard, said.price)) return null;
+  const per = Math.abs(first - t.entry);
+  const exact = said.price + (short ? 1 : -1) * (CLOSE_STOP_R - 1) * per;
+  const round = Number(exact.toPrecision(3));
+  const far = (Math.abs(round - said.price) / per) * (beyond(round, said.price) ? 1 : -1);
+  let hard = far >= 0.5 && far <= 1.2 ? round : exact;
+  for (const x of [soft.hard, held]) if (x != null && beyond(hard, x)) hard = x;
+  return { tf: said.tf, price: said.price, hard, from };
 }
 /**
  * The zone such a call is entered across: `near` is the edge price reaches first, `far` the one toward the stop.
@@ -327,12 +361,28 @@ export function proprHeld(t: CoachTrade): boolean {
   return t.hold === true || (ladders(t) && !ladderZone(t));
 }
 
+/** A timeframe not said is told by the stop: this near the entry, it is a low one. */
+const LTF_STOP = 0.01;
+/** A trade on a chart under an hour, or called a scalp or intraday one. */
+function lowTf(t: CoachTrade, entry: number, stop: number): boolean {
+  const tf = typeof t.tf === "string" ? t.tf : "";
+  if (/\b(ltf|scalp|intraday|m\d+|\d+ ?(m|mins?|minutes?))\b/i.test(tf)) return true;
+  if (/\b([hdw]\d+|\d+ ?(h|hrs?|hours?|d|days?|w|weeks?)|hourly|daily|weekly|monthly|swing|htf)\b/i.test(tf)) return false;
+  return Math.abs(entry - stop) <= LTF_STOP * entry;
+}
+/** Whether something in the call was worked out and not said by the coach: a price, or the condition it waits for. */
+const workedOut = (t: CoachTrade): boolean => isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
+/** A call on a market beside crypto that gets a crypto trade's risk: his own entry, stop and target, and not on a low timeframe. The owner's own trades say their risk themselves. */
+export function clearCall(t: CoachTrade): boolean {
+  const plan = pilotPlan(t);
+  return !!plan && plan.target != null && !t.id.startsWith("me:") && !workedOut(t) && !lowTf(t, plan.entry, plan.stop);
+}
 /** How far the owner may scale one call's risk, down and up. */
 export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 
@@ -403,14 +453,19 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   // Half when a price was worked out, or the condition it waits for was: the scan lists what it inferred.
-  const inferred = isInferred(t, "entry") || isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
-  // The owner's own word on this call's size, within what the limits below still allow.
-  const risk = size * (m.other ? OTHER.risk : PROPR_LIMITS.risk) * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
-  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
+  const inferred = workedOut(t);
+  const sized = (rate: number) => {
+    // The owner's own word on this call's size, within what the limits below still allow.
+    const risk = size * rate * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+    return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
+  };
+  const roomy = (notional: number) => book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) <= PROPR_LIMITS.margin * size;
+  let z = sized(!m.other || clearCall(t) ? PROPR_LIMITS.risk : OTHER.risk);
+  // A near stop on a market with little leverage can need more margin than there is: the small size then, not none.
+  if (m.other && clearCall(t) && !z.problems.length && !roomy(z.notional)) z = sized(OTHER.risk);
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
-  if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
-  if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
+  if (!roomy(z.notional)) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(now ? { market: true as const } : {}) }, why: null };
 }
 
@@ -455,7 +510,6 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const every = [{ entry: z.entry, size: z.size }, ...rungs];
   const loss = every.reduce((x, r) => x + r.size * (Math.abs(r.entry - z.stop) + r.entry * 2 * PROPR_FEE), 0);
   const notional = every.reduce((x, r) => x + r.size * r.entry, 0);
-  if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(inside ? { market: true as const } : {}), rungs }, why: null };
 }

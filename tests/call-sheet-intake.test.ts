@@ -16,6 +16,8 @@ import {
   type ChannelMap,
   type IntakePost,
 } from "../shared/call-sheet-intake";
+import { entryRange } from "../shared/call-sheet-trades";
+import { closeStop, ladderZone, proprHeld } from "../shared/propr";
 
 const DB = !!process.env.DATABASE_URL;
 
@@ -147,6 +149,50 @@ describe("what a read post writes", () => {
     // No open trade on that side: a trade of its own.
     expect(writesFor(close, post({ messageId: "m5" }), "zz-alba", null, [{ id: "t-open-1", instrument: "BTC", side: "short" }])[0]).toMatchObject({ op: "set", id: "2026-03-10-zz-alba-m5-1" });
   });
+  // Made-up prices, in the shape the posts come in.
+  const zone = (x: object = {}) => parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [{ instrument: "ZEC", side: "short", status: "planned", entry: 615, entryHigh: 630, stop: 646, target: 535, invalidation: "H4 close above 646", ...x }] });
+  const doc = (x: object = {}, open: Parameters<typeof writesFor>[4] = [], coach = "zz-alba") => writesFor(zone(x), post({ messageId: "m7", postedAt: "2026-12-27T14:00:00.000Z" }), coach, null, open)[0];
+  it("keeps the range a coach gave to enter in, with its middle as the one price", () => {
+    expect(doc().data).toMatchObject({ entry: 622.5, entryZone: [615, 630], stop: 646, target: 535, invalidation: "H4 close above 646" });
+    expect(doc({ entry: 630, entryHigh: 615 }).data).toMatchObject({ entry: 622.5, entryZone: [615, 630] });
+    expect(doc({ entry: 0.1, entryHigh: 0.2 }).data).toMatchObject({ entry: 0.15 });
+    expect(doc().data).not.toHaveProperty("entryHigh");
+    expect(entryRange(doc().data as never)).toEqual({ lo: 615, hi: 630 });
+  });
+  it("leaves one price as one price, and does not take a cut-short number for a range", () => {
+    for (const x of [{ entryHigh: undefined }, { entryHigh: 615 }, { entryHigh: 63 }, { entryHigh: 0 }]) {
+      expect(doc(x).data).toMatchObject({ entry: 615 });
+      expect(doc(x).data).not.toHaveProperty("entryZone");
+    }
+  });
+  const t = { id: "t-1", instrument: "ZEC", side: "short" as const, postId: "discord__m1" };
+  const waiting = { ...t, planned: true, entry: 622.5 };
+  it("does not move the entry of a trade he is in, or is out of, when the range is told again", () => {
+    for (const w of [doc({ status: "open", stop: 640 }, [{ ...t, entry: 618 }]), doc({ status: "win", stop: 640 }, [waiting])]) {
+      expect(w).toMatchObject({ op: "update", id: "t-1", data: { stop: 640 } });
+      for (const k of ["entry", "entryZone", "invalidation"]) expect(w.data).not.toHaveProperty(k);
+    }
+    // The waiting call he now takes gets it, a fill he states is the entry, and one never known is filled in.
+    expect(doc({ status: "open" }, [waiting]).data).toMatchObject({ status: "open", entry: 622.5, entryZone: [615, 630] });
+    expect(doc({ status: "open", entry: 618, entryHigh: undefined }, [waiting]).data).toMatchObject({ entry: 618 });
+    expect(doc({ status: "open", entry: 619, entryHigh: undefined }, [{ ...t, entry: 618 }]).data).toMatchObject({ entry: 619 });
+    expect(doc({ status: "win" }, [t]).data).toMatchObject({ entry: 622.5 });
+  });
+  it("closes the trade he is in before one still waiting", () => {
+    expect(doc({ status: "win", entry: undefined, entryHigh: undefined }, [{ ...waiting, id: "t-0" }, { ...t, entry: 700 }]).id).toBe("t-1");
+  });
+  it("lets a post read again correct itself until another has spoken", () => {
+    const own = { ...t, postId: "discord__m7", entry: 615 };
+    expect(doc({ status: "open" }, [own]).data).toMatchObject({ entry: 622.5, entryZone: [615, 630], invalidation: "H4 close above 646" });
+    for (const k of ["entry", "invalidation"]) expect(doc({ status: "open" }, [{ ...own, lastPostId: "discord__m8" }]).data).not.toHaveProperty(k);
+  });
+  it("is what Propr works in parts, out on the candle's close, for the coach who trades so", () => {
+    const t = { ...doc({}, [], "haven-loma").data, id: "x" } as never;
+    expect(ladderZone(t)).toEqual({ near: 615, far: 630 });
+    expect(closeStop(t)).toMatchObject({ tf: "4h", price: 646, dir: "above" });
+    expect(proprHeld(t)).toBe(false);
+    expect(proprHeld({ ...doc({ entryHigh: undefined }, [], "haven-loma").data, id: "x" } as never)).toBe(true);
+  });
   it("is nothing for a post with nothing in it", () => {
     expect(writesFor(parsedPostSchema.parse({ kind: "noise", confidence: 1 }), post(), "zz-alba", null)).toEqual([]);
   });
@@ -276,6 +322,56 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
       delete process.env.CALL_SHEET_TOKEN;
       delete process.env.CALL_SHEET_PARSE;
       server.close();
+      await callSheetStore.clear();
+    }
+  });
+
+  it("reads a range from the model's own reply, and asks for it", async () => {
+    let schema: any;
+    let status = "planned";
+    vi.doMock("@anthropic-ai/sdk", () => ({
+      default: class {
+        messages = {
+          create: async (req: any) => {
+            schema = req.output_config.format.schema.properties.trades.items;
+            const t = { instrument: "ZEC", side: "short", status, entry: 615, entryHigh: 630, stop: 646, invalidation: "H4 close above 646", target: 535, r: null, headline: "Short 615-630", note: "" };
+            return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ kind: "trade", confidence: 0.9, coach: null, headline: "", items: [], trades: [t], video: null, summary: null }) }] };
+          },
+        };
+      },
+    }));
+    const { initSchema, callSheetStore } = await import("../server/storage");
+    await initSchema();
+    await callSheetStore.clear();
+    const at = "2026-12-27T08:00:00Z";
+    await callSheetStore.set("meta", "channels", JSON.stringify({ channels: { ...CHANNELS, "777": { coach: "haven-loma" } } }), at);
+    await callSheetStore.set("meta", "sources", JSON.stringify({ sources: SOURCES }), at);
+    const { ingestPost, parsePending } = await import("../server/call-sheet-intake");
+    const key = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    const say = async (messageId: string, hour: string) => {
+      await ingestPost(post({ messageId, postedAt: `2026-12-27T${hour}:00:00Z`, channelId: "777", text: "ZEC short, entry 615-630, H4 close above 646 stop, target 535" }));
+      expect(await parsePending()).toBe(1);
+      return (await callSheetStore.list("trades")).map((d) => JSON.parse(d.body));
+    };
+    try {
+      expect(await say("z1", "09")).toMatchObject([{ status: "planned", entry: 622.5, entryZone: [615, 630], stop: 646, invalidation: "H4 close above 646" }]);
+      for (const k of ["entryHigh", "invalidation"]) expect(schema.required).toContain(k);
+      const two = await say("z2", "10");
+      expect(two.map((t) => [t.postId, t.entryZone]).sort()).toEqual([["discord__z1", [615, 630]], ["discord__z2", [615, 630]]]);
+      await callSheetStore.remove("trades", "2026-12-27-haven-loma-z2-1");
+      // He is in at a price of his own: the range said again leaves it.
+      const [d] = await callSheetStore.list("trades");
+      await callSheetStore.set("trades", d.id, JSON.stringify({ ...JSON.parse(d.body), status: "open", entry: 618 }), at);
+      status = "open";
+      expect(await say("z3", "11")).toMatchObject([{ status: "open", entry: 618, entryZone: [615, 630], lastPostId: "discord__z3" }]);
+      // The exit is of the trade he is in, not of one still waiting.
+      await callSheetStore.set("trades", "2026-12-27-a-waiting", JSON.stringify({ source: "haven-loma", instrument: "ZEC", side: "short", status: "planned", entry: 700, date: "2026-12-27" }), at);
+      status = "win";
+      expect((await say("z4", "12")).map((t) => [t.status, t.entry]).sort()).toEqual([["planned", 700], ["win", 618]]);
+    } finally {
+      if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = key;
       await callSheetStore.clear();
     }
   });
