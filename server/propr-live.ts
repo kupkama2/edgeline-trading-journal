@@ -162,7 +162,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     t.rungs = [];
     k.rungs.forEach((r, i) => {
       const part = (p: string) => idOf(account, t.at, t.id, `${p}${i + 2}`);
-      const { orderGroupId, orders: group } = proprOrders(account, { ...k, entry: r.entry, size: r.size }, part);
+      const { orderGroupId, orders: group } = proprOrders(account, { ...k, entry: r.entry, size: r.size, stop: t.stop }, part);
       t.rungs!.push({ id: part("entry"), stop: part("stop"), ...(k.target != null ? { target: part("target") } : {}) });
       queue(t, { orderGroupId, orders: group });
     });
@@ -394,6 +394,14 @@ const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
   // A condition he has added since makes the entry the pullback after it.
   return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c);
 };
+/**
+ * The wider stop a trade of the coach who is out on a candle's close holds on the book, when the trade is sized to
+ * his price: on this market, not one beside crypto, and not with the owner's own stop.
+ */
+const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: number }, gap: number | undefined, szDecimals: number): { tf: string; price: number; hard: number } | null => {
+  const cs = c && !gap && !k.coin.includes(":") && c.stopBy !== "you" ? closeStop(c) : null;
+  return cs && Math.abs(cs.price - k.stop) <= cs.price * 1e-6 ? { tf: cs.tf, price: cs.price, hard: hlPrice(cs.hard, szDecimals) } : null;
+};
 /** Before this, a condition could be marked met on a touch alone. */
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** How often an order nobody follows was asked to be cancelled, by its id. */
@@ -531,8 +539,10 @@ async function pass(now: number): Promise<void> {
     try {
       // The coach who is out on a candle's close: once ours is on, sized to his stop, the book's stop goes to the wider
       // one and his rule is watched here, on candles that ended after the fill. The owner's own stop stands over it.
-      const cs = !level && call && t.state === "open" && !t.gap && !t.ticket.coin.includes(":") && t.mine?.stop == null ? closeStop(call) : null;
-      if (cs && !t.soft && Math.abs(cs.price - t.ticket.stop) <= cs.price * 1e-6) t.soft = { tf: cs.tf, price: cs.price, hard: cs.hard };
+      const wide = !level && !t.soft && t.mine?.stop == null ? wideStop(call, t.ticket, t.gap, (await hlMarket(t.ticket.coin)).szDecimals) : null;
+      // One on before this was built takes the wider stop now; one still resting whole is sent again with it.
+      if (wide && t.state === "open") t.soft = wide;
+      const widen = wide && t.state === "resting" ? AGAIN[7] : null;
       if (t.soft && t.state === "open" && !t.how && t.mine?.stop == null) {
         const long = t.ticket.side === "long";
         const last = (await closesOf(t.ticket.coin, t.soft.tf as CloseTf, 1, now)).at(-1);
@@ -554,7 +564,7 @@ async function pass(now: number): Promise<void> {
         throw err;
       });
       sight.read++;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, orders, positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? away ?? full);
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, orders, positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
@@ -640,11 +650,8 @@ async function pass(now: number): Promise<void> {
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
         // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
         // is counted to there from the start.
-        const wide = ticket && market && !market.other && !gap && his.stopBy !== "you" ? closeStop(c) : null;
-        if (ticket && wide && Math.abs(wide.price - ticket.stop) <= wide.price * 1e-6) {
-          const hard = hlPrice(wide.hard, market!.szDecimals);
-          ticket = { ...ticket, risk: Math.round([{ entry: ticket.entry, size: ticket.size }, ...(ticket.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - hard) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100 };
-        }
+        const wide = ticket && market && !market.other ? wideStop(c, ticket, gap, market.szDecimals) : null;
+        if (ticket && wide) ticket = { ...ticket, risk: Math.round([{ entry: ticket.entry, size: ticket.size }, ...(ticket.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - wide.hard) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100 };
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
@@ -663,8 +670,9 @@ async function pass(now: number): Promise<void> {
         doc = withDecision(doc, { id: c.id, at: new Date(now).toISOString(), source: String(c.source ?? ""), instrument: c.instrument, side: String(c.side ?? ""), ticket, why }) as ProprLive;
         if (!ticket || !market) continue;
         const plan = pilotPlan(c)!;
-        const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        // Sent with the wider stop from the start: the book never shows one that would take it out on a touch of his price.
+        const { orderGroupId, orders } = proprOrders(account, wide ? { ...ticket, stop: wide.hard } : ticket, (part) => idOf(account, now, c.id, part));
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: wide ? wide.hard : ticket.stop, ...(wide ? { soft: wide } : {}), took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
         const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
         if (Object.keys(mine).length) t.mine = mine;

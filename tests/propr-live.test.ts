@@ -80,16 +80,16 @@ describe("propr live: what a trade needs", () => {
     expect(steps(t, c, filled, [filled, stopAt(95)], pos({ quantity: "1" }))).toEqual([{ do: "reduce", at, positionId: "p1", qty: 0.5 }]);
   });
   it("holds the wider stop while the coach's is a candle close, follows him nearer, and never backs out again", () => {
-    const t = { ticket: { side: "short", stop: 846 }, stop: 846, soft: { tf: "4h", price: 846, hard: 864.8 } } as LiveTrade;
+    const t = { ticket: { side: "short", stop: 846 }, stop: 846, soft: { tf: "4h", price: 846, hard: 865 } } as LiveTrade;
     const c = (stop: number) => ({ id: "z", side: "short", entry: 822.5, stop: 846, stopInitial: 846, stopNow: stop, events: stop === 846 ? [] : [{ at: "2026-12-26T02:00:00Z", kind: "stop", price: stop }] }) as never;
     const at = Date.parse("2026-12-26T03:00:00Z") / 1000;
-    expect(wantedStop(t, c(846), at, 2)).toBe(864.8);
-    expect(wantedStop({ ...t, stop: 864.8 }, c(846), at, 2)).toBe(864.8);
-    expect(wantedStop({ ...t, stop: 864.8 }, c(830), at, 2)).toBe(830);
+    expect(wantedStop(t, c(846), at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865 }, c(846), at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865 }, c(830), at, 2)).toBe(830);
     // Brought nearer and his stop then written as 846 again: it stays where it is.
     expect(wantedStop({ ...t, stop: 830 }, c(846), at, 2)).toBe(830);
-    expect(wantedStop({ ...t, stop: 864.8 }, null, at, 2)).toBe(864.8);
-    expect(wantedStop({ ...t, stop: 864.8, mine: { stop: 840 } }, c(846), at, 2)).toBe(840);
+    expect(wantedStop({ ...t, stop: 865 }, null, at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865, mine: { stop: 840 } }, c(846), at, 2)).toBe(840);
   });
   it("knows its stop however Propr names it, waits for one just sent, and clears the copies", () => {
     // Listed under another type and with no position side: still an order that sells at 95.
@@ -1097,13 +1097,24 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await begin();
     await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
     for (let i = 0; i < 3; i++) await tick();
-    expect(fake.on.filter((o) => o.type === "stop_market").every((o) => o.triggerPrice === "92")).toBe(true);
+    // Every part goes out with the wider stop (1.8 of his risk from his entry, to three figures), never his price.
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["87.2", "87.2", "87.2", "87.2"]);
+    expect((await doc()).trades[0]).toMatchObject({ state: "resting", stop: 87.2, soft: { tf: "4h", price: 92, hard: 87.2 } });
+    // One sent before this was built, still resting whole with his price as its stop, is taken back and sent again.
+    const old = await doc();
+    const was = fake.entries.map((o) => o.intentId);
+    await store.set("meta", "proprLive", JSON.stringify({ ...old, trades: old.trades.map(({ soft: _s, ...t }) => ({ ...t, stop: 92, ticket: { ...t.ticket, risk: 20 } })) }), iso(Date.now()));
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 400_000 + i * 20_000);
+    const again = fake.on.filter((o) => !o.reduceOnly);
+    expect(again).toHaveLength(4);
+    expect(again.some((o) => was.includes(o.intentId))).toBe(false);
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["87.2", "87.2", "87.2", "87.2"]);
     // What it may lose is counted to the wider stop from the start: every part filled, stopped at 87.2.
     const k = (await doc()).trades[0].ticket;
     expect(k.risk).toBeCloseTo([{ entry: k.entry, size: k.size }, ...k.rungs!].reduce((x, r) => x + r.size * (r.entry - 87.2 + r.entry * 0.0015), 0), 1);
-    fake.fill(fake.entries[0]);
-    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 20_000);
-    // On: the position's stop is the wider one (1.8 of his risk from his entry), and the parts still resting stay.
+    fake.fill(again.find((o) => Number(o.price) === k.entry)!);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 600_000 + i * 20_000);
+    // On: the position's stop is the wider one, and the parts still resting stay.
     const d = await doc();
     expect(d.trades[0]).toMatchObject({ id: "cs", state: "open", stop: 87.2, soft: { tf: "4h", price: 92 } });
     const qty = Number(fake.positions[0].quantity);
@@ -1113,7 +1124,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const H4 = 14_400_000;
     const end = Math.floor((now() + 5 * 3_600_000) / H4) * H4;
     bars.ABC = [{ t: end - 4 * H4, c: 91 }, { t: end - 3 * H4, c: 91 }];
-    await m.proprLiveTick(now() + 200_000);
+    await m.proprLiveTick(now() + 700_000);
     expect((await doc()).trades[0].how).toBeUndefined();
     bars.ABC.push({ t: end - H4, c: 91.5 });
     for (let i = 0; i < 6; i++) await m.proprLiveTick(end + 60_000 + i * 20_000);

@@ -278,7 +278,7 @@ const LADDER = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25) / 1000 };
 export const LADDER_PARTS = { first: 1 / 3, at: [0.25, 0.5, 0.75] } as const;
 const hisWay = (t: CoachTrade): boolean => LADDER.source.test(String(t.source ?? "")) && (saidSec(t) ?? 0) >= LADDER.from;
 const ladders = (t: CoachTrade): boolean => (t.status === "planned" || t.status === "open") && hisWay(t);
-/** Where the stop on the book sits when the coach gets out on a candle's close: this many of his risk from his entry. */
+/** Where the stop on the book sits when the coach gets out on a candle's close: this many of his risk from his entry, to three figures (865 for 822.5 and 846, as the owner put it). */
 export const CLOSE_STOP_R = 1.8;
 const CLOSE_TF: Record<string, CloseTf> = { h1: "1h", h2: "2h", h4: "4h", d1: "1d", "1h": "1h", "2h": "2h", "4h": "4h", "1d": "1d" };
 /**
@@ -296,7 +296,7 @@ export function closeStop(t: CoachTrade): { tf: CloseTf; price: number; dir: "ab
   if (!(price > 0) || Math.abs(price - stop) > stop * 1e-9 || dir !== (t.side === "short" ? "above" : "below")) return null;
   const per = Math.abs(stop - t.entry);
   if (!(per > 0) || (t.side === "short" ? stop <= t.entry : stop >= t.entry)) return null;
-  return { tf: CLOSE_TF[said[1].toLowerCase()], price, dir, hard: t.entry + (t.side === "short" ? 1 : -1) * CLOSE_STOP_R * per };
+  return { tf: CLOSE_TF[said[1].toLowerCase()], price, dir, hard: Number((t.entry + (t.side === "short" ? 1 : -1) * CLOSE_STOP_R * per).toPrecision(3)) };
 }
 /**
  * The zone such a call is entered across: `near` is the edge price reaches first, `far` the one toward the stop.

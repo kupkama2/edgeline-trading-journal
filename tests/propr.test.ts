@@ -170,7 +170,7 @@ describe("propr: which calls it takes", () => {
   });
   it("reads that coach's stop on a candle's close only from one plain line that names his stop", () => {
     const zec = (x: object = {}) => trade({ source: "haven-loma", side: "short", entry: 822.5, stop: 846, target: 735, postedAt: "2026-12-25T23:20:00Z", invalidation: "H4 close above 846", ...x } as never);
-    expect(closeStop(zec())).toEqual({ tf: "4h", price: 846, dir: "above", hard: expect.closeTo(864.8, 5) });
+    expect(closeStop(zec())).toEqual({ tf: "4h", price: 846, dir: "above", hard: 865 });
     expect(closeStop(zec({ invalidation: "D1 close above $846.00" }))?.tf).toBe("1d");
     expect(closeStop(zec({ side: "long", entry: 100, stop: 92, invalidation: "2h close below 92" }))).toMatchObject({ tf: "2h", dir: "below", hard: expect.closeTo(85.6, 5) });
     // Anything else leaves his stop a price: another price, the wrong way, more words, no line, another coach, an older call.
