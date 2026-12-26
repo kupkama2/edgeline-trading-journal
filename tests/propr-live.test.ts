@@ -1745,6 +1745,50 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(fake.on.some((o) => o.type === "stop_market")).toBe(true);
       expect((await doc()).trades[0]).toMatchObject({ state: "open", noMore: true });
     });
+    it("does not send again the parts of a cancelled zone that got no answer, and takes back one that shows late", async () => {
+      await begin();
+      await put({ ...fresh({ id: "z1", source: "haven-loma", entry: 99, stop: 95, target: 115, postedAt: iso(Math.max(now(), Date.UTC(2026, 11, 25, 1)) - 60_000) }), entryZone: [98, 100] } as CoachTrade);
+      fake.fail = (method, path) => (method === "POST" && path.endsWith("/orders") && fake.entries.length ? "cut" : null);
+      await tick();
+      await tick();
+      expect((await doc()).trades[0].sends.length).toBeGreaterThan(1);
+      expect(fake.entries).toHaveLength(1);
+      fake.fail = null;
+      expect((await press("close", "z1", { was: "resting" })).status).toBe(200);
+      await tick();
+      expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+      expect(fake.entries).toHaveLength(1);
+      expect((await doc()).trades[0].state).toBe("resting");
+      const late = (await doc()).trades[0].sends[0].orders[0];
+      fake.orders.push({ ...order({ orderId: "late", intentId: late.intentId, quantity: late.quantity }), orderGroupId: null });
+      for (let i = 0; i < 5; i++) await tick();
+      expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+      expect(fake.entries.map((o) => o.orderId)).toHaveLength(2);
+      expect((await doc()).trades[0].state).toBe("done");
+    });
+    it("does not go back to a target the price is already past", async () => {
+      await begin();
+      await put(fresh({ entry: 100 }));
+      await tick();
+      fake.fill(fake.entries[0]);
+      await tick();
+      await tick();
+      expect((await press("edit", "t1", { target: 130 })).status).toBe(200);
+      for (let i = 0; i < 3; i++) await tick();
+      for (const p of fake.positions) p.markPrice = "120";
+      await tick();
+      await expect(desk.deskCheck({ do: "trade", id: "t1", act: "edit", target: null })).rejects.toThrow(/past the price/);
+      expect((await press("edit", "t1", { target: null })).body.message).toMatch(/past the price/);
+      for (let i = 0; i < 2; i++) await tick();
+      expect(fake.on.filter((o) => /take/.test(o.type)).map((o) => o.triggerPrice)).toEqual(["130"]);
+    });
+    it("keeps a stop that names no group while an entry with only a target waits", async () => {
+      await begin();
+      stray(99);
+      const s = fake.orders.find((o) => o.orderId === "S")!;
+      s.orderGroupId = null;
+      await expect(desk.deskCheck({ do: "cancel", order: "S" })).rejects.toThrow();
+    });
     it("looks after an order whose cancel got no answer, and does not believe a stop that is about to go", async () => {
       await begin();
       stray(99);

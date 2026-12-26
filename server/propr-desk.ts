@@ -14,7 +14,7 @@ import { pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
 import { PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, isLive, liveBook, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
-import { cameWith, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
+import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
@@ -142,9 +142,6 @@ const seek = <T>(read: () => Promise<T | null | undefined | false>) =>
     }),
   );
 
-/** The orders still waiting that share a position's own stop or target: they go when it is closed. */
-const waitingOn = (n: Now, p: PxPosition): DeskPx[] => Array.from(new Set(exitsOf(p, n.orders).map((x) => waitsFor(x, n.orders)).filter((x): x is DeskPx => !!x)));
-
 /** Refused when the order is what keeps a position, on now or once an order fills, from being without a stop. */
 function mayCancel(n: Now, o: DeskPx): void {
   if (opens(o)) return;
@@ -203,10 +200,13 @@ async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise
   const back = { stop: t!.state === "open" && a.stop === null ? await stopWithout(t!) : null, target: t!.state === "open" && a.target === null ? t!.ticket.target : null };
   if (t!.state === "open" && a.target === null && back.target == null) no("It had no target to go back to.");
   const mine = { ...t!.mine };
+  const wasMine = mine.target != null;
   for (const k of ["stop", "target"] as const) {
     if (a[k] === null) delete mine[k];
     else if (a[k] !== undefined) mine[k] = a[k]!;
   }
+  // Checked like one he types: past the price, the press would sell at once.
+  if (wasMine && back.target != null) mine.target = back.target;
   const p = n.positions.find((x) => x.base === t!.ticket.coin && sideOf(x) === t!.ticket.side);
   const problem = mineProblem(t!, mine, t!.state === "open" && p ? num(p.markPrice) : null);
   if (problem) no(problem);
@@ -234,7 +234,7 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
   const t = tradeOf(n, p);
   if (a.do === "close") {
     if (t) return checkTrade(n, a.pct == null ? { do: "trade", id: t.id, act: "close" } : { do: "trade", id: t.id, act: "cut", pct: a.pct });
-    return { line: a.pct == null ? `Close ${posSays(p)} at the market${waitingOn(n, p).map((o) => ` and cancel ${orderSays(asDesk(n, o))}`).join("")}` : `Take ${a.pct}% off ${posSays(p)} at the market`, button: a.pct == null ? "Close" : "Take off" };
+    return { line: a.pct == null ? `Close ${posSays(p)} at the market${waitingOn(p, n.orders).map((o) => ` and cancel ${orderSays(asDesk(n, o))}`).join("")}` : `Take ${a.pct}% off ${posSays(p)} at the market`, button: a.pct == null ? "Close" : "Take off" };
   }
   if (t) return checkTrade(n, { do: "trade", id: t.id, act: "edit", stop: a.stop, target: a.target });
   mayProtect(n, p, a);
@@ -346,7 +346,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
   const side = sideOf(p);
   if (a.do === "close" && a.pct == null) {
     // What still waits on this position's stop goes first: it would fill later with none.
-    const waiting = waitingOn(n, p);
+    const waiting = waitingOn(p, n.orders);
     for (const e of waiting)
       await cancelOrder(n, e, ms, nonce).catch((err) => {
         // The position is closed all the same; below, an order that still waits keeps its stop.

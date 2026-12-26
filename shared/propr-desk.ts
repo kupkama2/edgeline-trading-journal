@@ -58,6 +58,8 @@ export interface DeskPosition {
   stop: number | null;
   target: number | null;
   trade: string | null;
+  /** How many waiting orders go with it when it is closed. */
+  waiting: number;
 }
 export interface Desk {
   positions: DeskPosition[];
@@ -97,8 +99,8 @@ export function cameWith(entry: DeskPx, orders: DeskPx[], positions: PxPosition[
 }
 /** The entry, still waiting for some of itself, that an exit came with: once it fills, this is what it has. */
 export function waitsFor(exit: DeskPx, orders: DeskPx[]): DeskPx | null {
-  // An entry whose own exits are known has no claim on one that names no group.
-  const its = (o: DeskPx) => (!o.orderGroupId ? true : exit.orderGroupId ? o.orderGroupId === exit.orderGroupId : !orders.some((x) => isLive(x) && !opens(x) && x.orderGroupId === o.orderGroupId));
+  // An entry whose own stop is known has no claim on one that names no group.
+  const its = (o: DeskPx) => (!o.orderGroupId ? true : exit.orderGroupId ? o.orderGroupId === exit.orderGroupId : !orders.some((x) => isLive(x) && /stop/i.test(x.type) && x.orderGroupId === o.orderGroupId));
   return orders.find((o) => isLive(o) && opens(o) && o.base === exit.base && sideOf(o) === sideOf(exit) && its(o)) ?? null;
 }
 /** The exits that are a position's own: not those that came with an entry still waiting whole. */
@@ -106,6 +108,8 @@ export function exitsOf(p: PxPosition, orders: DeskPx[]): DeskPx[] {
   const waiting = new Set(orders.filter((o) => isLive(o) && opens(o) && !(num(o.cumulativeQuantity) > 0) && o.orderGroupId).map((o) => o.orderGroupId));
   return orders.filter((o) => isLive(o) && !opens(o) && o.base === p.base && sideOf(o) === sideOf(p) && !(o.orderGroupId && waiting.has(o.orderGroupId)));
 }
+/** The orders still waiting that share a position's own stop or target: they go when it is closed. */
+export const waitingOn = (p: PxPosition, orders: DeskPx[]): DeskPx[] => Array.from(new Set(exitsOf(p, orders).map((x) => waitsFor(x, orders)).filter((x): x is DeskPx => !!x)));
 /** The stop price is hit first at: the nearest one. */
 const nearest = (side: "long" | "short", px: number[], stop: boolean): number | null => (px.length ? ((side === "long") === stop ? Math.max(...px) : Math.min(...px)) : null);
 
@@ -116,7 +120,7 @@ export function deskOf(positions: PxPosition[], orders: DeskPx[], ownerOf: (o: D
     positions: positions.map((p) => {
       const side = sideOf(p);
       const px = (kind: DeskOrder["kind"]) => exitsOf(p, orders).filter((o) => kindOf(o, num(p.markPrice)) === kind).map((o) => num(o.triggerPrice));
-      return { id: p.positionId, coin: p.base, side, qty: num(p.quantity), entry: num(p.entryPrice), mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100, stop: nearest(side, px("stop"), true), target: nearest(side, px("target"), false), trade: tradeOf(p) };
+      return { id: p.positionId, coin: p.base, side, qty: num(p.quantity), entry: num(p.entryPrice), mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100, stop: nearest(side, px("stop"), true), target: nearest(side, px("target"), false), trade: tradeOf(p), waiting: waitingOn(p, orders).length };
     }),
     orders: orders.filter(isLive).map((o) => ({ id: o.orderId, coin: o.base, side: sideOf(o), kind: kindOf(o, markOf(o)), price: num(o.triggerPrice) || num(o.price), qty: Math.max(0, num(o.quantity) - num(o.cumulativeQuantity)), at: o.createdAt ?? null, trade: ownerOf(o) })),
   };

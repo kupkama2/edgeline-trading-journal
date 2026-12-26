@@ -165,7 +165,7 @@ function HandPosition({ p }: { p: DeskPosition }) {
       <label className="flex items-center gap-1.5">Stop <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={field} data-testid={`propr-hand-stop-${p.id}`} /></label>
       <label className="flex items-center gap-1.5">Target <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={field} /></label>
       <button type="button" disabled={s.busy || (act.stop == null && act.target == null)} onClick={() => void s.send(act)} className={mainButton}>Set</button>
-      <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "close", position: p.id })} className={plainButton} title="Close the position at the market" data-testid={`propr-hand-close-${p.id}`}>Close</button>
+      <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "close", position: p.id })} className={plainButton} title="Close the position at the market" data-testid={`propr-hand-close-${p.id}`}>{p.waiting ? `Close and cancel ${p.waiting} ${p.waiting === 1 ? "order" : "orders"}` : "Close"}</button>
     </HandRow>
   );
 }

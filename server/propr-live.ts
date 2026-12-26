@@ -190,10 +190,15 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     t.added = Math.max(t.added ?? 0, added);
   }
   const { szDecimals } = await hlMarket(k.coin);
+  // Parts of a zone no longer wanted, their first send without an answer: not sent again, only looked for a while longer.
+  const unwanted = (s: LiveSend) => !!off && !!t.rungs?.some((r) => r.id === s.orders[0].intentId);
   // An order still on its way is waited for before another is thought of.
-  if (!t.sends.length) {
+  if (t.sends.every(unwanted)) {
+    const looking = t.sends.length > 0;
     for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off)) {
       const id = () => idOf(account, t.at, t.id, `more${++t.n}`);
+      // One of them may still show, and is taken back then: the trade is not let go of before.
+      if (s.do === "ended" && looking) break;
       if (s.do === "cancel") {
         if (s.why) t.how = s.why;
         for (const o of s.orders) await propr.cancel(account, o);
@@ -244,7 +249,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   if (!t.sends.length) return;
   await save(doc);
   // An entry no longer wanted is not sent a second time while it is waited for.
-  for (const s of t.sends) if (!s.refused && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first)) await deliver(account, s);
+  for (const s of t.sends) if (unwanted(s)) s.sent++;
+  else if (!s.refused && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first)) await deliver(account, s);
 }
 
 /** The market of a call as Hyperliquid and Propr list it, or null when either does not. `fee` is set for one beside crypto. */
@@ -912,6 +918,8 @@ export function registerProprLiveRoutes(app: Express): void {
               if (v === null) delete mine[k];
               else if (v !== undefined) mine[k] = v;
             }
+            // The target on the book is his: the one it was sent with is put back in its place.
+            if (t.state === "open" && want.data.target === null && t.mine?.target != null && t.ticket.target != null) mine.target = t.ticket.target;
             const mark = doc.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)?.mark ?? null;
             const problem = mineProblem(t, mine, t.state === "open" ? mark : null);
             if (problem) return { message: problem };
@@ -922,8 +930,6 @@ export function registerProprLiveRoutes(app: Express): void {
               t.stop = back;
               delete t.stopSent;
             }
-            // The target on the book is his: the one it was sent with is put back in its place.
-            if (t.state === "open" && want.data.target === null && t.mine?.target != null && t.ticket.target != null) mine.target = t.ticket.target;
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
             // A new target of his goes out on the next pass, not after the wait for the one before.
