@@ -22,7 +22,7 @@ async function sourcePost(id: string, instrument: string): Promise<SourcePost | 
   const { author, coach, attribution, channelName, postedAt, text, url, model, parsedAt, result, source, editedAt, reading } = post;
   const same = (x: { instrument: string }) => x.instrument.toUpperCase() === instrument.toUpperCase();
   return {
-    receivedAt:post.receivedAt, finishedAt:post.finishedAt, author, coach, attribution, channelName, postedAt, text, url, model, parsedAt, result, source, editedAt,
+    receivedAt:post.receivedAt, queuedAt:post.queuedAt, finishedAt:post.finishedAt, author, coach, attribution, channelName, postedAt, text, url, model, parsedAt, result, source, editedAt,
     images: post.imageUrls?.length ?? 0,
     edits: await read<Revision[]>("postEdits", id) ?? [],
     reading: reading && { headline: reading.headline, items: reading.items.filter(same), trades: reading.trades.filter(same) },

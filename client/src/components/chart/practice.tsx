@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { computeMetrics, fmtR } from "@shared/metrics";
 import type { TradeWithTags } from "@shared/schema";
 import { useTradeCandles } from "@/lib/data";
-import { practicePlan, practiceStart, practiceTouch } from "@/lib/practice";
+import { practiceMark, practicePlan, practiceStart, practiceStep } from "@/lib/practice";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 
@@ -11,21 +11,20 @@ const Chart = lazy(() => import("@/components/trade-chart").then(m => ({ default
 
 function Round({ trade,close }: {trade:TradeWithTags;close:()=>void}) {
   const q = useTradeCandles(trade.id);
-  const [step,setStep] = useState(0);
+  const [at,setAt] = useState<number>();
   const [exit,setExit] = useState(false);
   const plan = practicePlan(trade);
   if (q.isLoading || q.isPlaceholderData) return <p>Loading candles…</p>;
+  if (q.isError) return <p role="status">The candles could not be read just now.</p>;
   const bars = q.data?.candles ?? [];
   const start = plan ? practiceStart(bars,Date.parse(trade.entryTime),plan) : -1;
-  if (!plan || start < 0 || q.isError) return <p role="status">No reliable entry candle, or a level was touched during the fill. Try another trade.</p>;
-  const cursor = Math.min(start+step,bars.length-1);
+  if (!plan || start < 0) return <p role="status">No reliable entry candle, or a level was touched during the fill. Try another trade.</p>;
+  const cursor = at ?? start;
   const seen = bars.slice(0,cursor+1);
   const last = seen[seen.length-1];
-  const touch = practiceTouch(plan,last);
+  const { touch, score } = practiceMark(plan,last);
   const end = cursor === bars.length-1;
   const done = exit || !!touch || end;
-  const price = touch ? touch.price : last.c;
-  const score = price == null ? null : plan.sign*(price-plan.entry)/plan.risk;
   return <>
     <div className="flex flex-wrap gap-2 text-sm"><b>{trade.symbol}</b>{trade.direction} · {q.data?.interval} · {new Date(last.t).toLocaleString(undefined,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</div>
     <Suspense fallback={<div className="h-72 animate-pulse bg-secondary"/>}>
@@ -41,7 +40,8 @@ function Round({ trade,close }: {trade:TradeWithTags;close:()=>void}) {
       <p>{touch?.label ?? (exit ? "Practice exit" : "End of sample · marked at close")} {score != null && <b>{fmtR(score,2)}</b>}</p>
       <p>Recorded result <b>{fmtR(computeMetrics(trade).actualR,2)}</b> · <Link className="underline" href={"/trade/"+trade.id} onClick={close}>Review trade ↗</Link></p>
     </div> : <div className="flex flex-wrap gap-2">
-      <Button onClick={() => setStep(step+1)}>Next candle</Button>
+      <Button onClick={() => setAt(practiceStep(plan,bars,cursor,1))}>Next candle</Button>
+      <Button variant="outline" onClick={() => setAt(practiceStep(plan,bars,cursor,10))}>+10</Button>
       <Button variant="outline" onClick={() => setExit(true)}>Exit at close · {fmtR(score,2)}</Button>
     </div>}
   </>;

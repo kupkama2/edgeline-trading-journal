@@ -21,6 +21,19 @@ export function practiceTouch(plan: Plan, bar: Candle) {
   return null;
 }
 
+/** What the trade stands at on this bar, in R: at the level it touched, else at the close. */
+export function practiceMark(plan: Plan, bar: Candle) {
+  const touch = practiceTouch(plan, bar);
+  const price = touch ? touch.price : bar.c;
+  return { touch, score: price == null ? null : plan.sign * (price - plan.entry) / plan.risk };
+}
+/** `n` bars on, stopping at the first that touches a level, or at the last there is. */
+export function practiceStep(plan: Plan, bars: Candle[], from: number, n: number) {
+  let i = from;
+  while (n-- > 0 && i < bars.length - 1) if (practiceTouch(plan, bars[++i])) break;
+  return i;
+}
+
 // Start after the entry candle. Its extremes may predate the fill.
 export function practiceStart(bars:Candle[], at:number, plan:Plan) {
   const next = bars.findIndex(b => b.t > at);

@@ -91,7 +91,7 @@ import {
   useReduce, useTradesSending,
   useSendPlan,
   useTerminalBook,
-  candlesQuery,
+  candlesQuery, drawn,
   useTerminalCandles,
   useTerminalLog,
   useTerminalStatus,
@@ -394,7 +394,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     if (m.symbol === charted && feed === m.feed) return;
     hoverTimer.current = window.setTimeout(() => {
       if (!document.hidden) void queryClient.prefetchQuery({
-        ...candlesQuery(m.symbol,baseOf(m.interval) ?? "15m",m.feed), staleTime:55_000, retry:false,
+        ...candlesQuery(m.symbol,baseOf(m.interval) ?? "15m",m.feed), ...drawn, staleTime:55_000,
       });
     },120);
   }

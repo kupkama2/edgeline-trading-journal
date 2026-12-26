@@ -54,11 +54,12 @@ function Edited({ before, after }: { before: string; after: string }) {
 function elapsed(a?:string,b?:string) {
   const ms = Date.parse(b ?? "")-Date.parse(a ?? "");
   if (!Number.isFinite(ms) || ms < 0) return null;
+  if (ms >= 3600000) return Math.floor(ms/3600000)+"h "+Math.floor(ms/60000%60)+"m";
   return ms < 60000 ? (ms/1000).toFixed(1)+"s" : Math.floor(ms/60000)+"m "+Math.floor(ms/1000%60)+"s";
 }
 function Message({ post: p }: { post: SourcePost }) {
   const delivery = elapsed(p.postedAt,p.receivedAt);
-  const processing = elapsed(p.receivedAt,p.finishedAt);
+  const processing = elapsed(p.queuedAt ?? p.receivedAt,p.finishedAt);
   const discord = p.source !== "youtube";
   const link = p.url && /^https:\/\/(?:[a-z]+\.)?discord\.com\/channels\/\d+\/\d+\/\d+$/.test(p.url) ? p.url : null;
   return (

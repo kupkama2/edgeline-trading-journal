@@ -106,7 +106,7 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
     const richer = post.text.length > (old.text ?? "").length + 20 || post.imageUrls.length > (old.imageUrls ?? []).length;
     if (!richer) return { id, stored: false };
     // Words he changed are said when he changed them; the same words with a picture drawn late are as old as the message.
-    const again: StoredPost = { ...old, ...(edited ? { reworded: post.editedAt } : {}), text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
+    const again: StoredPost = { ...old, ...(edited ? { reworded: post.editedAt } : {}), queuedAt: now.toISOString(), text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
     await callSheetStore.set("posts", id, JSON.stringify(again), now.toISOString());
     return { id, stored: true };
   }

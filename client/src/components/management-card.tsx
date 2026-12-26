@@ -19,6 +19,7 @@ import type { TradeWithTags } from "@shared/schema";
 import { computeMetrics, fmtMoney } from "@shared/metrics";
 import { ideaOf, managementTimeline, parseTerminalRef, planVerdictOf, rAt } from "@shared/terminal";
 import { useReviewTrade } from "@/lib/terminal";
+import { useLayout } from "@/lib/layout";
 import { useToast } from "@/hooks/use-toast";
 import { num } from "@/components/trade-shared";
 
@@ -30,20 +31,23 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
   const ref = useMemo(() => parseTerminalRef(trade.terminal), [trade.terminal]);
   const review = useReviewTrade();
   const { toast } = useToast();
+  const focus = useLayout().version === "v5";
   if (trade.status === "pending" || trade.status === "cancelled") return null;
   if (!ref) {
     // The existing journal verdict wins. A fallback simulation is only meaningful for a real, resolved plan.
-    if (trade.status !== "closed" || trade.paper || trade.pairId || trade.scalp || trade.contract?.trim()) return null;
+    if (!focus || trade.status !== "closed" || trade.paper || trade.pairId || trade.scalp || trade.contract?.trim()) return null;
     const saved = parseReplay(trade.replay);
     const setup = practicePlan(trade);
     if (!saved || saved.how === "open" || !setup || Math.abs(setup.target-setup.entry)/setup.risk >= 30) return null;
     const metrics = computeMetrics(trade);
     if (metrics.actualR == null || metrics.managementDeltaR != null) return null;
-    const delta = metrics.actualR-saved.held;
+    // The replay pays no costs, so what was made is taken before them too.
+    const made = metrics.riskDollars > 0 && metrics.grossPnL != null ? metrics.grossPnL/metrics.riskDollars : metrics.actualR;
+    const delta = made-saved.held;
     return <section className="flex flex-wrap items-baseline gap-2 rounded-lg border border-border bg-card px-4 py-3 text-xs" aria-label="Execution review">
       <strong>Execution review</strong>
       <span className="text-muted-foreground">Candle replay · {saved.how === "target" ? "TP" : "SL"} first · {fmtR(saved.held)}</span>
-      <span className="ml-auto font-medium tabular-nums">Actual vs replay {fmtR(delta)}</span>
+      <span className="ml-auto font-medium tabular-nums">Actual vs replay, before costs {fmtR(delta)}</span>
     </section>;
   }
 
@@ -108,7 +112,7 @@ export function ManagementCard({ trade }: { trade: TradeWithTags }) {
       </p>
 
       {/* The timeline. */}
-      <details className="mt-3 text-xs">
+      <details open={!focus} className="mt-3 text-xs">
       <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Execution history · {rows.length}</summary>
       <ol className="mt-3 space-y-1 border-l border-border/60 pl-3 text-[12px]" data-testid="list-management-timeline">
         {rows.map((r, i) => (

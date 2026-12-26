@@ -781,18 +781,23 @@ export function Candles({
   const exhaustedRef = useRef(false);
   /** Charts already replaced, not yet taken apart. */
   const gone = useRef<IChartApi[]>([]);
-  // Remember horizontal scale only. Reopen on the latest candle, never an old trade or price range.
+  // Remember horizontal scale only, and only once the owner has zoomed. Reopen on the latest candle, never an old trade or price range.
   useEffect(() => {
-    if (!zoomKey || !zoomMemory) return;
-    const chart = api.current?.chart;
+    const host = hostRef.current;
+    if (!zoomKey || !zoomMemory || !host) return;
+    let zoomed = false;
+    const mark = () => void (zoomed = true);
+    // The wheel, a pinch, or a pull on the time axis.
+    const by = ["wheel", "pointerdown"] as const;
+    for (const e of by) host.addEventListener(e, mark, { capture: true, passive: true });
     return () => {
-      if (!chart || api.current?.chart !== chart) return;
-      const spacing = chart.timeScale().options().barSpacing;
-      if (spacing > 0 && Number.isFinite(spacing)) {
-        zoomMemory.delete(zoomKey);
-        zoomMemory.set(zoomKey, spacing);
-        if (zoomMemory.size > 48) zoomMemory.delete(zoomMemory.keys().next().value!);
-      }
+      for (const e of by) host.removeEventListener(e, mark, { capture: true });
+      // The chart as it is on leaving: the one of the first market is made after this effect has run.
+      const spacing = zoomed && api.current?.chart.timeScale().options().barSpacing;
+      if (!spacing || !Number.isFinite(spacing)) return;
+      zoomMemory.delete(zoomKey);
+      zoomMemory.set(zoomKey, spacing);
+      if (zoomMemory.size > 48) zoomMemory.delete(zoomMemory.keys().next().value!);
     };
   }, [zoomKey,zoomMemory]);
   const api = useRef<{

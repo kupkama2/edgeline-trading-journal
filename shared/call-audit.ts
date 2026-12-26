@@ -7,6 +7,7 @@ import { PROPR_LIMITS, saidSec } from "./propr";
 export type Revision = { at: string; text: string; images: number };
 export type SourcePost = Pick<StoredPost, "author" | "coach" | "attribution" | "channelName" | "postedAt" | "text" | "url" | "model" | "parsedAt" | "result" | "source" | "editedAt"> & {
   receivedAt?: string;
+  queuedAt?: string;
   finishedAt?: string;
   edits: Revision[];
   images: number;

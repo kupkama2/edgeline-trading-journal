@@ -3,13 +3,6 @@
 Read [CLAUDE.md](CLAUDE.md) in full first: its rules on tests, design and
 waiting apply to every agent.
 
-## Chart-first review
-
-**If the chart already communicates something clearly, the surrounding
-interface should not repeat it.** Put optional detail behind a click, focus
-or hover. Keep risk, live versus simulated state, stale data and execution
-warnings visible. Keep an accessible text alternative for chart-only values.
-
 ## Pull request handoff
 
 For every pull request you open or update, read
