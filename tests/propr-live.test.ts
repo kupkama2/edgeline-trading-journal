@@ -1766,6 +1766,30 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(fake.entries.map((o) => o.orderId)).toHaveLength(2);
       expect((await doc()).trades[0].state).toBe("done");
     });
+    it("does not send the parts of a zone again once it is being taken back, though the reason lasted one pass", async () => {
+      await begin();
+      await put({ ...fresh({ id: "z1", source: "haven-loma", entry: 99, stop: 95, target: 115, postedAt: iso(Math.max(now(), Date.UTC(2026, 11, 25, 1)) - 60_000) }), entryZone: [98, 100] } as CoachTrade);
+      fake.fail = (method, path) => (method === "POST" && path.endsWith("/orders") && fake.entries.length ? "cut" : null);
+      await tick();
+      await tick();
+      const loss = { tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: "-110", fee: "0", executedAt: iso(now()) };
+      fake.fills.push(loss);
+      await tick();
+      expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+      fake.fills = fake.fills.filter((f) => f !== loss);
+      fake.fail = null;
+      const before = fake.posts;
+      await tick();
+      expect(fake.posts).toBe(before);
+      expect(fake.entries).toHaveLength(1);
+    });
+    it("keeps the stop of an entry that is itself a stop order", async () => {
+      await begin();
+      stray(99, { type: "stop_limit", triggerPrice: "105" });
+      fake.orders = fake.orders.filter((o) => o.orderId !== "T");
+      fake.orders.find((o) => o.orderId === "S")!.orderGroupId = null;
+      await expect(desk.deskCheck({ do: "cancel", order: "S" })).rejects.toThrow(/still waits/);
+    });
     it("does not go back to a target the price is already past", async () => {
       await begin();
       await put(fresh({ entry: 100 }));

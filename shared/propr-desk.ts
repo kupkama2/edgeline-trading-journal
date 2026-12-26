@@ -100,7 +100,7 @@ export function cameWith(entry: DeskPx, orders: DeskPx[], positions: PxPosition[
 /** The entry, still waiting for some of itself, that an exit came with: once it fills, this is what it has. */
 export function waitsFor(exit: DeskPx, orders: DeskPx[]): DeskPx | null {
   // An entry whose own stop is known has no claim on one that names no group.
-  const its = (o: DeskPx) => (!o.orderGroupId ? true : exit.orderGroupId ? o.orderGroupId === exit.orderGroupId : !orders.some((x) => isLive(x) && /stop/i.test(x.type) && x.orderGroupId === o.orderGroupId));
+  const its = (o: DeskPx) => (!o.orderGroupId ? true : exit.orderGroupId ? o.orderGroupId === exit.orderGroupId : !orders.some((x) => isLive(x) && !opens(x) && /stop/i.test(x.type) && x.orderGroupId === o.orderGroupId));
   return orders.find((o) => isLive(o) && opens(o) && o.base === exit.base && sideOf(o) === sideOf(exit) && its(o)) ?? null;
 }
 /** The exits that are a position's own: not those that came with an entry still waiting whole. */

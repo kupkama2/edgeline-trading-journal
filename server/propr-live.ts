@@ -191,7 +191,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
   const { szDecimals } = await hlMarket(k.coin);
   // Parts of a zone no longer wanted, their first send without an answer: not sent again, only looked for a while longer.
-  const unwanted = (s: LiveSend) => !!off && !!t.rungs?.some((r) => r.id === s.orders[0].intentId);
+  // Being taken back counts too, also when what it was for has passed.
+  const unwanted = (s: LiveSend) => (!!off || !!t.how) && !!t.rungs?.some((r) => r.id === s.orders[0].intentId);
   // An order still on its way is waited for before another is thought of.
   if (t.sends.every(unwanted)) {
     const looking = t.sends.length > 0;
