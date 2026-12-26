@@ -7,10 +7,14 @@ import { bearerMatches } from './bearer';
 import { registerRoutes } from "./routes";
 import { loggableError } from "./errors";
 import { setupAuth } from "./auth";
+import { surviveTypesFetchCut } from "./db-cut";
 import { serveStatic } from "./static";
 import { createServer } from "node:http";
 import { bodyParser } from "./body";
 import { sameOriginWrites, securityHeaders } from "./origin";
+
+// Before anything asks the database: a connection cut in its first moment does not end the server (server/db-cut.ts).
+surviveTypesFetchCut();
 
 const app = express();
 
