@@ -13,7 +13,7 @@ import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
 import { PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, isLive, liveBook, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
+import { dayHolds, isLive, liveBook, mineProblem, num, outOrder, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
 import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
@@ -104,8 +104,7 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
   if (a.target != null && (long ? a.target <= entry : a.target >= entry)) no(`The target is on the wrong side of the entry for a ${a.side}.`);
   // At the price now, it is read as a trade that is on already: that is how the rules take one in at the market.
   const call: CoachTrade = { id, source: "you", instrument: shortCoin(market.coin), status: a.entry == null ? "open" : "planned", side: a.side, entry, stop: a.stop, ...(a.target == null ? {} : { target: a.target }), postedAt: new Date(now).toISOString() };
-  const day = results(await propr.fills(account), n.positions, now).day;
-  const book = liveBook(doc, n.positions, n.orders, day);
+  const book = liveBook(doc, n.positions, n.orders, await propr.fills(account), now);
   // What is on by hand and not followed takes its room too: its margin, and what it still loses from here to its stop.
   for (const p of n.positions) {
     if (tradeOf(n, p)) continue;
@@ -158,7 +157,7 @@ function mayCancel(n: Now, o: DeskPx): void {
   if (!stopsOver(p, n.orders).some((x) => x !== o)) no(`That is the only stop on the ${shortCoin(p.base)} ${sideOf(p)}. Move it, or close the position.`);
 }
 /** Refused when a stop or target cannot be where it is asked for. */
-function mayProtect(n: Now, p: PxPosition, a: Extract<DeskAct, { do: "protect" }>): void {
+async function mayProtect(n: Now, p: PxPosition, a: Extract<DeskAct, { do: "protect" }>): Promise<void> {
   const dir = sideOf(p) === "long" ? 1 : -1;
   const mark = num(p.markPrice);
   if (a.stop == null && a.target == null) no("Give a stop or a target.");
@@ -173,9 +172,8 @@ function mayProtect(n: Now, p: PxPosition, a: Extract<DeskAct, { do: "protect" }
   const had = deskOf([p], n.orders, () => null, () => null).positions[0].stop;
   if (a.stop != null && had != null && dir * (had - a.stop) > 0) {
     // Farther than the one on the book: it may not put the day at risk. The day counts it from the price now.
-    const day = num(n.doc.day);
     const loses = dir * (mark - a.stop) * num(p.quantity);
-    if (Math.min(0, day) - liveBook(n.doc, n.positions, n.orders, day).openRisk - loses < -LIVE_LIMITS.dayWorst * n.doc.size) no("Stopped there, the day's limit could be passed.");
+    if (!dayHolds(n.doc.size, liveBook(n.doc, n.positions, n.orders, await propr.fills(n.account), Date.now()), loses)) no("Stopped there, the day's limit could be passed.");
   }
 }
 
@@ -242,7 +240,7 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
     return { line: a.pct == null ? `Close ${posSays(p)} at the market${waitingOn(p, n.orders).map((o) => ` and cancel ${orderSays(asDesk(n, o))}`).join("")}` : `Take ${a.pct}% off ${posSays(p)} at the market`, button: a.pct == null ? "Close" : "Take off" };
   }
   if (t) return checkTrade(n, { do: "trade", id: t.id, act: "edit", stop: a.stop, target: a.target });
-  mayProtect(n, p, a);
+  await mayProtect(n, p, a);
   return { line: `${posSays(p)}: ${[a.stop != null ? `stop ${hlWire(a.stop)}` : "", a.target != null ? `target ${hlWire(a.target)}` : ""].filter(Boolean).join(", ")}`, button: "Set" };
 }
 /** What an act would do. Nothing is sent. Refused (DeskNo) with the reason when it cannot be done. */
