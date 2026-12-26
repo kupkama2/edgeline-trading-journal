@@ -855,6 +855,7 @@ export const CHAT_TOOLS = [
       stop: z.number().positive().nullable().optional(),
       target: z.number().positive().nullable().optional(),
       condition: z.string().max(300).nullable().optional(),
+      hold: z.boolean().nullable().optional(),
       comment: z.string().max(2000).nullable().optional(),
       checked: z.boolean().optional(),
     }),
@@ -871,6 +872,7 @@ export const CHAT_TOOLS = [
             "For a price that only has to trade there: 'above 48,000'. Above for a long, below for a short. If his words need more than this form can say (an average, a retest, a sweep), tell him so and do not save it. " +
             "Null goes back to the coach's condition. Read back from the result how it is checked and tell him.",
         },
+        hold: { type: ["boolean", "null"], description: "True holds a waiting call back from Propr (no order goes out, a resting one is taken back); false lets it go; null goes back to what the call itself says. Only when he asks." },
         comment: { type: ["string", "null"], description: "His word on the trade; null removes it." },
         checked: { type: "boolean", description: "True when he says the reading is right as it stands." },
       },
