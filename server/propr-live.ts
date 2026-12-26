@@ -1151,7 +1151,7 @@ async function pass(now: number): Promise<void> {
   // that opens a position is: its stop and target go with it on Propr, and one that has filled keeps them.
   const short = (x: string | undefined) => String(x ?? "").split(":").pop()!;
   const followed = running().map((t) => ({ coin: short(t.ticket.coin), side: t.ticket.side }));
-  // By side: a trade the other way is not the one that follows it.
+  // By side: a trade the other way does not follow it, and it would close that one when it fills.
   // Where a coin takes several, by its name alone: another trade on its side does not follow it.
   const named = severalOn(doc) ? running().map((t) => idsOf(account, t)) : null;
   const has = (o: PxOrder) => named ? named.some((s) => s.has(o.intentId)) : followed.some((t) => [short(o.base), short(o.asset)].includes(t.coin) && orderSide(o) === t.side) || positions.some((p) => short(p.base) === short(o.base) && orderSide(o) === p.positionSide);
@@ -1171,7 +1171,7 @@ async function pass(now: number): Promise<void> {
     }
   }
 
-  // The long and short test failed a moment ago, and an order of its that was not listed then is there now.
+  // The test of several on one coin failed a moment ago, and an order of its that was not listed then is there now.
   const tried = doc.testBoth;
   if (counts && tried?.state === "failed" && tried.coin && tried.ms && now - tried.ms < TEST_LATE_MS && !running().some((t) => t.ticket.coin === tried.coin)) {
     const its = new Set(["a", "b", "c", "d"].map((n) => idOf(account, tried.ms!, TEST_BOTH_ID, `${n} entry`)));

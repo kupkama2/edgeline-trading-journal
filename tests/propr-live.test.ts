@@ -973,6 +973,34 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       fake.positions = [];
       fake.fills = [];
     };
+    for (const [what, tested, lone] of [
+      ["a short, which would close that long", true, { side: "short", entry: 104, stop: 109, target: 90 }],
+      ["a short where the coin takes one", false, { side: "short", entry: 104, stop: 109, target: 90 }],
+      ["another long", true, { side: "long", entry: 98, stop: 92, target: 120 }],
+    ] as const)
+      it(`takes back an order of its own that lost its record beside a long: ${what}`, async () => {
+        if (tested) await ready();
+        else await begin();
+        await put(fresh({ id: "t2", source: "coach-b", ...lone }));
+        await tick();
+        const lost = fake.orders.filter((o) => o.base === "ABC");
+        const stray = lost.find((o) => o.type === "limit" && Number(o.price) === lone.entry)!;
+        expect(stray.status).toBe("open");
+        // Out of the record and, for now, out of sight, so that the long goes out.
+        fake.orders = fake.orders.filter((o) => o.base !== "ABC");
+        const d = await doc();
+        await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: d.trades.filter((t) => t.id !== "t2"), decisions: d.decisions.filter((x) => x.id !== "t2") }), iso(Date.now()));
+        await put(fresh({ id: "t2", source: "coach-b", ...lone, own: { hold: true } } as never));
+        await put(fresh());
+        await tick();
+        const long = fake.entries.find((o) => o.base === "ABC" && o.price === "100")!;
+        fake.fill(long);
+        await tick();
+        fake.orders.push(...lost);
+        await m.proprLiveTick(now() + 200_000);
+        expect(stray.status).toBe("cancelled");
+        expect(fake.on.some((o) => o.base === "ABC" && o.type === "stop_market" && o.side === "sell")).toBe(true);
+      });
     const of = async (id: string) => (await doc()).trades.find((t) => t.id === id)!;
     const entryAt = (px: string) => fake.entries.find((o) => o.price === px)!;
     const held = () => Number(fake.positions.find((p) => p.base === "ABC")!.quantity);
