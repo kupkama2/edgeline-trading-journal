@@ -143,16 +143,22 @@ interface Kept<T> {
   rows: T[];
   since: number[];
   at: Map<string, number>;
+  /** When it was last read, whatever pages that took. */
+  read: number;
   /** When every page of it was last read. */
   whole: number;
 }
 const kept = new Map<string, Kept<unknown>>();
-/** For how long a row has to have been the same before it is left unread: Propr's list may be late with a fill. */
+/** For how long a row has to have been the same, from one read to a later one, before it is left unread: Propr's list may be late with a fill. */
 const SETTLED_MS = 10 * 60_000;
 /** How often the whole list is read all the same: nothing left unread is believed for longer than that. */
 const WHOLE_EVERY_MS = 15 * 60_000;
-/** Fewer pages than this are not worth leaving any out. */
-const PART_FROM_PAGES = 4;
+/** A list of fewer pages is read whole every time, which takes well under a second or two. */
+let partFrom = 20;
+/** For tests. */
+export const setPartFrom = (pages: number): void => void (partFrom = pages);
+/** What an order can no longer change from. A status not known here is read every time, like a live one. */
+const ENDED = new Set(["filled", "cancelled", "rejected", "expired"]);
 const same = (a: unknown, b: unknown): boolean => {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
@@ -175,7 +181,9 @@ const keep = <T>(key: string, rows: T[], idOf: (x: T) => string, whole: number, 
     const i = was?.at.get(idOf(x));
     return i != null && same(was!.rows[i], x) ? was!.since[i] : now;
   });
-  kept.set(key, { rows, since, at, whole });
+  // A list nobody has asked for since is not held on to.
+  kept.forEach((k, other) => now - k.read > WHOLE_EVERY_MS && kept.delete(other));
+  kept.set(key, { rows, since, at, read: now, whole });
 };
 /**
  * The list from the pages that can have changed, the rest as it was kept; null when anything is not as it was expected,
@@ -183,11 +191,12 @@ const keep = <T>(key: string, rows: T[], idOf: (x: T) => string, whole: number, 
  *
  * Which end new rows come in at is not documented, nor whether a filter is honoured, so neither is counted on: the
  * pages are asked for by their place alone, as the whole read asks for them. Asked for are the first page, every page
- * with a row that may still change (a live order, a row not the same for ten minutes yet), and the page on the last row.
+ * with a row that may still change (a live order, a row not the same for ten minutes yet), and the end of the list.
  * Every row they bring has to be the kept row of that place, by its id: new rows may stand only before the first or
  * after the last of them, all pages have to agree on how many came in at the start, and the list has to end where it
  * did or on a page that brings nothing. A row that moved, went, or came in anywhere else shows as a row out of its
- * place on one of these pages: then nothing kept is used.
+ * place on one of these pages: then nothing kept is used. What does not show is one gone and one come in among the rows
+ * left unread, or one of them changed in its place, which Propr gives no reason to expect: the next whole read has it.
  */
 async function part<T>(key: string, had: { rows: number; page: number }, page: (offset: number) => Promise<T[]>, idOf: (x: T) => string, final: (x: T) => boolean): Promise<T[] | null> {
   const k = kept.get(key) as Kept<T> | undefined;
@@ -197,10 +206,10 @@ async function part<T>(key: string, had: { rows: number; page: number }, page: (
   if (!k || n !== had.rows || now - k.whole >= WHOLE_EVERY_MS || now < k.whole || step < 1) return null;
   const grid: number[] = [];
   for (let at = 0; at < n - 1; at += step) grid.push(at);
-  if (grid.length < PART_FROM_PAGES) return null;
+  if (grid.length < Math.max(4, partFrom)) return null;
   // The rows that may change stand at one end or at both: the longest run of settled rows between them is left unread.
   const open: number[] = [];
-  for (let i = 0; i < n; i++) if (now - k.since[i] < SETTLED_MS || !final(k.rows[i])) open.push(i);
+  for (let i = 0; i < n; i++) if (k.read - k.since[i] < SETTLED_MS || !final(k.rows[i])) open.push(i);
   let head = -1;
   let tail = n;
   let gap = 0;
@@ -212,11 +221,15 @@ async function part<T>(key: string, had: { rows: number; page: number }, page: (
       tail = marks[i + 1];
     }
   }
-  // The pages over the rows up to `head` and from `tail` on; the first and the one on the last row in any case.
-  const offsets = grid.filter((at) => at === 0 || at <= head || (tail < n && at + step >= tail));
+  // The pages over the rows up to `head` and from `tail` on; the first, the last and the one on the last row in any
+  // case. The last one, for a list by last change, oldest first: a row that changed stands there now, before the last.
+  const last = grid[grid.length - 1];
+  const offsets = grid.filter((at) => at === 0 || at === last || at <= head || (tail < n && at + step >= tail));
   if (offsets.length > grid.length - 2) return null;
   offsets.push(n - 1);
   const pages = await sideBySide(offsets, page, Date.now() >= apart.until ? SIDE_BY_SIDE : 1);
+  // Propr caps its pages otherwise than it did: a page of one row would no longer say that the list ends there.
+  if (pages[0].length !== had.page) return null;
   // Every row read, by its place in the list as it is now.
   const fresh = new Map<number, T>();
   const put = (offset: number, p: T[]): boolean => {
@@ -329,9 +342,8 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
   // Most of a long list is rows that ended long ago: only the pages that can have changed are asked for, when all is
   // as it was expected. At the first surprise, and every quarter of an hour, the whole list as below.
   if (had && final) {
-    let rows: T[] | null;
     // A lost answer here is a few pages lost: asked for again next time, the same few.
-    rows = await part(key, had, page, idOf, final);
+    const rows = await part(key, had, page, idOf, final);
     if (rows) {
       walked.set(key, { rows: rows.length, page: had.page });
       return rows.slice();
@@ -478,7 +490,7 @@ export const propr = {
   /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. `raw` is the list as Propr gives it, for whoever asks what became of a cancel. */
   async orders(account: string, coin?: string, raw = false): Promise<PxOrder[]> {
     const plain = coin && !coin.includes(":");
-    const list = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId, (o) => !isLive(o)));
+    const list = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId, (o) => ENDED.has(o.status)));
     const rows = raw ? list : list.map(unpulled);
     return coin && !plain ? rows.filter((o) => o.base === coin) : rows;
   },
