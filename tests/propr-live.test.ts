@@ -681,6 +681,27 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.positions[0].quantity).toBe("0");
     expect((await again.readLive())!.trades[0].sz).toBe(3);
   });
+  it("keeps what a pass saw of the trades that are on though a new call ends it: a fill is told once and can be closed, a stopped trade ends", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await (await import("../server/db")).sql.end({ timeout: 2 });
+    vi.resetModules();
+    const told = vi.spyOn(await import("../server/telegram"), "sendTelegram").mockResolvedValue(true);
+    const again = await import("../server/propr-live");
+    again.setBegan(0);
+    // The markets cannot be read, the prices can; the order has filled and another call waits.
+    venueDown.markets = true;
+    fake.fill(fake.entries[0]);
+    for (let i = 0; i < 3; i++) await expect(again.proprLiveTick(now() + 2000)).rejects.toThrow();
+    expect((await again.readLive())!.trades[0]).toMatchObject({ id: "t1", state: "open", filledAt: expect.any(Number) });
+    expect(told.mock.calls.filter((x) => /filled at/.test(JSON.stringify(x)))).toHaveLength(1);
+    // Its stop fires: ended after the passes that miss it, as with nothing else waiting.
+    fake.positions[0].quantity = "0";
+    for (let i = 0; i < 5; i++) await again.proprLiveTick(now() + 2000).catch(() => undefined);
+    expect((await again.readLive())!.trades.find((t) => t.id === "t1")).toMatchObject({ state: "done" });
+  });
   it("puts back a stop that went missing", async () => {
     await begin();
     fake.attach = false;

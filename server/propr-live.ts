@@ -550,8 +550,6 @@ async function pass(now: number): Promise<void> {
   const onNow = liveBook(doc, positions, [], day).filled ?? 0;
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
-  /** A resting order's price could not be read. */
-  const blind = { is: false };
   for (const t of running()) {
     if (out && t.state === "open") t.how ??= "loss limit";
     if (t.quit && t.state === "open") t.how ??= QUIT;
@@ -577,7 +575,7 @@ async function pass(now: number): Promise<void> {
       }
       // A price that cannot be read is not known, and nothing is done on it: the order is still taken back when it
       // is to be, and a fill still gets its stop.
-      const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin).catch(() => ((blind.is = true), 0));
+      const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin).catch(() => 0);
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
@@ -600,9 +598,9 @@ async function pass(now: number): Promise<void> {
     }
   }
 
-  // Hyperliquid's prices could not be read: no new call can be looked at, and the pass ends on that below. What was
-  // done for the running trades is saved first, so that the next pass does not find and tell the same fill again.
-  if (blind.is && JSON.stringify(doc) !== before) await save(doc);
+  // What was seen and done for the running trades is saved before new calls are looked at: when Hyperliquid's prices or
+  // markets cannot be read the pass ends there, and the next would find and tell the same fill again, and never close it.
+  if (JSON.stringify(doc) !== before) await save(doc);
 
   // An entry of ours that no trade follows (its record was lost between two servers at a deploy, say) is taken back:
   // left there it would fill with nobody watching, and it keeps its coin taken. Ours is told by its id, which is
