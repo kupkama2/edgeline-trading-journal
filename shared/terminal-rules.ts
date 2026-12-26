@@ -145,7 +145,8 @@ export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number
  * he drew it. A retrace changes neither end: the next new high moves the far end on. Price past the start breaks
  * the leg, and the Fib is held as it stood. `bars` are one-minute bars in time order; the last may still be forming,
  * and a bar at `now` (the mid) may close the list. Bars at or before `through` were read in an earlier pass and are
- * skipped: a bar read again after the Fib had moved would be measured against levels it never saw.
+ * skipped: a bar read again after the Fib had moved would be measured against levels it never saw. The same goes for
+ * an alert and the bars up to the minute it was armed in: they hold price from before it.
  *
  * Within one bar the high is taken first, then the low (on an upward Fib): a bar that made a new high and came
  * back to the level counts as both. Taken the other way round it would still count as touched (the level only
@@ -154,7 +155,7 @@ export type FibEvent = { kind: "moved"; b: Pt } | { kind: "retraced"; at: number
 export function stepFib(
   s: FibState,
   p: Pick<FibParams, "follow" | "until">,
-  alerts: { id: number; from: number; to: number }[],
+  alerts: { id: number; from: number; to: number; armedAt?: number }[],
   bars: Bar[],
   now: number,
   barMs = 60_000,
@@ -177,6 +178,7 @@ export function stepFib(
     const f = { a, b };
     for (let i = waiting.length - 1; i >= 0; i--) {
       const al = waiting[i];
+      if (al.armedAt != null && bar.t <= Math.floor(al.armedAt / barMs) * barMs) continue;
       // The band's near edge, the one price meets first on its way back.
       const level = fibAt(f, Math.min(al.from, al.to));
       if (touches(up, bar, level)) {
