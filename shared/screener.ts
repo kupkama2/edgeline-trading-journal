@@ -211,10 +211,27 @@ export function parseScreenerCandles(json: unknown): ScreenerCandle[] {
   return out.sort((a, b) => a.t - b.t);
 }
 
+/** A series' positive closes by time: what every reading against a yardstick looks the yardstick up in. */
+function closesByTime(series: ScreenerCandle[]): Map<number, number> {
+  const held = heldCloses.get(series);
+  if (held) return held;
+  const at = new Map<number, number>();
+  for (const b of series) if (b.c > 0) at.set(b.t, b.c);
+  return at;
+}
+const heldCloses = new WeakMap<ScreenerCandle[], Map<number, number>>();
+/**
+ * Makes a yardstick's closes-by-time once and keeps it for as long as the series itself is kept. A run measures
+ * every coin against the same few series (BTC, ETH, the basket, a stock index), and each reading made the same
+ * index again: some twenty times a coin. Only for a series the caller will not change afterwards.
+ */
+export function holdCloses(series: ScreenerCandle[]): void {
+  if (!heldCloses.has(series)) heldCloses.set(series, closesByTime(series));
+}
+
 /** The ratio series: alt close over BTC close on bars that share a timestamp, with the alt's volume carried along. */
 export function ratioSeries(alt: ScreenerCandle[], btc: ScreenerCandle[]): { t: number; r: number; v: number }[] {
-  const btcAt = new Map<number, number>();
-  for (const b of btc) if (b.c > 0) btcAt.set(b.t, b.c);
+  const btcAt = closesByTime(btc);
   const out: { t: number; r: number; v: number }[] = [];
   for (const a of alt) {
     const bc = btcAt.get(a.t);
@@ -308,6 +325,17 @@ export function tfMetrics(series: { t: number; r: number; v: number }[], tf: Tim
   }
 
   return { rs, accel, breakout, rvol, breakoutLevel };
+}
+
+/** Only a timeframe's RS change on a ratio series: `tfMetrics(series, tf).rs`, without the rest being worked out to be thrown away. */
+export function rsOver(series: { r: number }[], tf: Timeframe): number | null {
+  const end = series.length - 1;
+  const i = end - TF_SPEC[tf].bars;
+  if (i < 0 || end < 0) return null;
+  const a = series[i].r;
+  const b = series[end].r;
+  if (!(a > 0) || !(b > 0)) return null;
+  return b / a - 1;
 }
 
 /** Every timeframe on a coin's two series against BTC's. */
@@ -414,6 +442,11 @@ export function quantile(sortedAsc: number[], q: number): number | null {
  * since the funding decile is a property of the universe.
  */
 export function flagRows(rows: ScreenerRow[], settings: Pick<ScreenerSettings, "rvolMin" | "oiJumpMin">): ScreenerRow[] {
+  return allSteps(flagSteps(rows, settings));
+}
+
+/** The flags, a step at a time: it stops after each ranking and each row (see basketSteps). */
+export function* flagSteps(rows: ScreenerRow[], settings: Pick<ScreenerSettings, "rvolMin" | "oiJumpMin">): Generator<void, ScreenerRow[]> {
   /*
    * Crypto is ranked against crypto, and the other markets against each
    * other. A stock index moves a tenth as much as an alt: ranked together,
@@ -425,15 +458,15 @@ export function flagRows(rows: ScreenerRow[], settings: Pick<ScreenerSettings, "
   const groupOf = (r: ScreenerRow) => (assetClassOf(r.coin) === "crypto" ? "crypto" : benchmarkKindOf(r.coin));
   const groups = new Map<string, ScreenerRow[]>();
   for (const r of rows) groups.set(groupOf(r), [...(groups.get(groupOf(r)) ?? []), r]);
-  if (groups.size <= 1) return flagGroup(rows, settings);
+  if (groups.size <= 1) return yield* flagGroup(rows, settings);
   const done = new Map<string, ScreenerRow>();
-  groups.forEach((g) => {
-    for (const r of flagGroup(g, settings)) done.set(r.coin, r);
-  });
+  for (const g of Array.from(groups.values())) {
+    for (const r of yield* flagGroup(g, settings)) done.set(r.coin, r);
+  }
   return rows.map((r) => done.get(r.coin)!);
 }
 
-function flagGroup(rows: ScreenerRow[], settings: Pick<ScreenerSettings, "rvolMin" | "oiJumpMin">): ScreenerRow[] {
+function* flagGroup(rows: ScreenerRow[], settings: Pick<ScreenerSettings, "rvolMin" | "oiJumpMin">): Generator<void, ScreenerRow[]> {
   const fundings = rows.map((r) => r.fundingAnnual).filter((x): x is number => x != null).sort((a, b) => a - b);
   const fundingTop = quantile(fundings, 0.9);
   const thresholds = {} as Record<Timeframe, { top: number | null; bottom: number | null }>;
@@ -441,9 +474,13 @@ function flagGroup(rows: ScreenerRow[], settings: Pick<ScreenerSettings, "rvolMi
     const xs = rows.map((r) => r.tf[tf].rs).filter((x): x is number => x != null).sort((a, b) => a - b);
     thresholds[tf] = { top: quantile(xs, 0.9), bottom: quantile(xs, 0.1) };
   }
+  yield;
   const ratingNow = rsRatings(rows.map((r) => ({ coin: r.coin, rs: { "1D": r.tf["1D"].rs, "1W": r.tf["1W"].rs, "1M": r.tf["1M"].rs } })));
+  yield;
   const ratingWas = rsRatings(rows.map((r) => ({ coin: r.coin, rs: r.strength?.rsWeekAgo ?? { "1D": null, "1W": null, "1M": null } })));
-  return rows.map((r) => {
+  yield;
+  const out: ScreenerRow[] = [];
+  for (const r of rows) {
     const rsUp = (r.tf["1D"].rs ?? r.tf["4h"].rs ?? 0) > 0;
     const leverageDriven =
       rsUp && fundingTop != null && r.fundingAnnual != null && r.fundingAnnual >= fundingTop && fundings.length >= 10 && r.oiChange != null && r.oiChange >= settings.oiJumpMin;
@@ -470,8 +507,10 @@ function flagGroup(rows: ScreenerRow[], settings: Pick<ScreenerSettings, "rvolMi
       };
     }
     const { rsiPeak: _p, rsiTrough: _t, ...rest } = r;
-    return { ...rest, leverageDriven, flags, positioning, signals, ...(strength ? { strength } : {}) };
-  });
+    out.push({ ...rest, leverageDriven, flags, positioning, signals, ...(strength ? { strength } : {}) });
+    yield;
+  }
+  return out;
 }
 
 /** Funding per hour, as the venue states it, to a yearly rate. Hyperliquid settles funding every hour. */
@@ -589,14 +628,21 @@ export interface PriceReadings {
 
 /** The closes, highs and lows of the last N blocks of L bars, newest last. */
 export function blocksOf(candles: ScreenerCandle[], L: number, n: number): { c: number[]; h: number[]; l: number[] } {
-  const c: number[] = [];
-  const h: number[] = [];
-  const l: number[] = [];
-  for (let end = candles.length - 1, k = 0; end - L + 1 >= 0 && k < n; end -= L, k++) {
-    const b = candles.slice(end - L + 1, end + 1);
-    c.unshift(b[b.length - 1].c);
-    h.unshift(Math.max(...b.map((x) => x.h)));
-    l.unshift(Math.min(...b.map((x) => x.l)));
+  // Counted first and filled from the back: copying each block out and pushing onto the front was a tenth of a run's arithmetic.
+  const blocks = L >= 1 ? Math.max(0, Math.min(n, Math.floor(candles.length / L))) : 0;
+  const c = new Array<number>(blocks);
+  const h = new Array<number>(blocks);
+  const l = new Array<number>(blocks);
+  for (let end = candles.length - 1, k = blocks - 1; k >= 0; end -= L, k--) {
+    let hi = -Infinity;
+    let lo = Infinity;
+    for (let i = end - L + 1; i <= end; i++) {
+      hi = Math.max(hi, candles[i].h);
+      lo = Math.min(lo, candles[i].l);
+    }
+    c[k] = candles[end].c;
+    h[k] = hi;
+    l[k] = lo;
   }
   return { c, h, l };
 }
@@ -776,16 +822,40 @@ export function rsiExtremes(candles: ScreenerCandle[], tf: Timeframe): { peak: n
  * arithmetic as against BTC.
  */
 export function basketSeries(alts: { candles: ScreenerCandle[]; weight: number }[]): ScreenerCandle[] {
+  return allSteps(basketSteps(alts));
+}
+
+/** A calculation in steps, run to its end in one go. */
+export function allSteps<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+
+/**
+ * The basket, a step at a time: it stops after each coin and each timestamp, so a server that has other things
+ * to answer can do so in between (five hundred markets' basket is a second of arithmetic on half a core).
+ */
+export function* basketSteps(alts: { candles: ScreenerCandle[]; weight: number }[]): Generator<void, ScreenerCandle[]> {
   // Each coin as its value against its own first close, by time.
-  const coins = alts
-    .filter((a) => a.weight > 0)
-    .map((a) => {
-      const first = a.candles.find((c) => c.c > 0)?.c;
-      return first ? { w: a.weight, v: new Map(a.candles.filter((c) => c.c > 0).map((c) => [c.t, c.c / first])) } : null;
-    })
-    .filter((x): x is { w: number; v: Map<number, number> } => x !== null);
+  const coins: { w: number; v: Map<number, number> }[] = [];
+  for (const a of alts) {
+    if (!(a.weight > 0)) continue;
+    const candles = a.candles;
+    const first = candles.find((c) => c.c > 0)?.c;
+    if (first) {
+      const v = new Map<number, number>();
+      for (const c of candles) if (c.c > 0) v.set(c.t, c.c / first);
+      coins.push({ w: a.weight, v });
+    }
+    yield;
+  }
   const weightAt = new Map<number, number>();
-  for (const c of coins) c.v.forEach((_v, t) => weightAt.set(t, (weightAt.get(t) ?? 0) + c.w));
+  for (const c of coins) {
+    c.v.forEach((_v, t) => weightAt.set(t, (weightAt.get(t) ?? 0) + c.w));
+    yield;
+  }
   // Only timestamps most of the basket has, so a thin early history does not swing the index.
   const full = Math.max(...Array.from(weightAt.values()), 0);
   const times = Array.from(weightAt.entries())
@@ -828,6 +898,7 @@ export function basketSeries(alts: { candles: ScreenerCandle[]; weight: number }
     }
     out.push({ t, o: level, h: level, l: level, c: level, v: 0 });
     prev = t;
+    yield;
   }
   return out;
 }
@@ -887,8 +958,7 @@ const MIN_RETURNS = 72;
 
 /** Returns of the two series over the same consecutive bars: a pair only where both have this bar and the one before. */
 export function pairedReturns(alt: ScreenerCandle[], btc: ScreenerCandle[]): { a: number; b: number }[] {
-  const btcAt = new Map<number, number>();
-  for (const x of btc) if (x.c > 0) btcAt.set(x.t, x.c);
+  const btcAt = closesByTime(btc);
   const out: { a: number; b: number }[] = [];
   for (let i = 1; i < alt.length; i++) {
     const a0 = alt[i - 1];
@@ -944,8 +1014,7 @@ export function captureOf(pairs: { a: number; b: number }[], hours = CAPTURE_HOU
 /** The coin's move over the last L bars with beta × BTC's taken out, on bars both series have. */
 export function alphaOver(alt: ScreenerCandle[], btc: ScreenerCandle[], L: number, beta: number | null): number | null {
   if (beta == null) return null;
-  const btcAt = new Map<number, number>();
-  for (const x of btc) if (x.c > 0) btcAt.set(x.t, x.c);
+  const btcAt = closesByTime(btc);
   const both = alt.filter((x) => x.c > 0 && btcAt.has(x.t));
   const last = both.length - 1;
   if (last - L < 0) return null;
@@ -986,9 +1055,19 @@ export function rsRatings(rows: { coin: string; rs: { "1D": number | null; "1W":
     if (have.length >= 10) {
       const sorted = have.map((r) => r.rs[tf]!).sort((a, b) => a - b);
       // The share of the universe at or below it, counting itself once: the top coin is 1, the bottom 1/n.
+      // Found by halving when every number is an ordinary one (the order is then a true one); counted one by one otherwise, as it always was.
+      const ordinary = sorted.every(Number.isFinite);
       for (const r of have) {
+        const x = r.rs[tf]!;
         let below = 0;
-        for (const v of sorted) if (v <= r.rs[tf]!) below++;
+        if (ordinary) {
+          let hi = sorted.length;
+          while (below < hi) {
+            const mid = (below + hi) >> 1;
+            if (sorted[mid] <= x) below = mid + 1;
+            else hi = mid;
+          }
+        } else for (const v of sorted) if (v <= x) below++;
         m.set(r.coin, below / sorted.length);
       }
     }
