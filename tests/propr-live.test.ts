@@ -3997,15 +3997,21 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Set while it was out: it keeps its size, also when price leaves and comes back.
     expect((await press("coach", "coach-a", { risk: usual * 2 })).status).toBe(200);
     await away();
+    // Another coach set in between is nothing to it.
+    expect((await press("coach", "coach-b", { risk: usual * 0.5 })).status).toBe(200);
     await back();
     expect(await risk()).toBeCloseTo(was, 1);
-    // Cut while nothing of it was out, with another coach set in between: the cut counts.
-    expect((await press("coach", "coach-b", { risk: usual * 2 })).status).toBe(200);
+    // Cut while nothing of it was out: the cut counts.
     await away();
     expect((await press("coach", "coach-a", { risk: usual * 0.5 })).status).toBe(200);
     await back();
     expect((await risk())! / was).toBeCloseTo(0.5, 1);
+    // Another coach set while it is out does not hold it to its size: his own cut after that counts.
+    expect((await press("coach", "coach-b", { risk: usual })).status).toBe(200);
+    expect((await doc()).sized ?? {}).toEqual({});
     // The call over, nothing of it is kept.
+    expect((await press("coach", "coach-a", { risk: usual })).status).toBe(200);
+    expect((await doc()).sized).toEqual({ a: { coach: "coach-a", share: 0.5 } });
     await put(fresh({ id: "a", status: "loss" } as Partial<CoachTrade>));
     for (let i = 0; i < 3; i++) await tick();
     expect((await doc()).sized ?? {}).toEqual({});

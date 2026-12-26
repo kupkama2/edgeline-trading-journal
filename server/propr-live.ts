@@ -554,7 +554,7 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
   return cs && Math.abs(cs.price - k.stop) <= cs.price * 1e-6 ? { tf: cs.tf, price: cs.price, hard: hlPrice(cs.hard, szDecimals) } : null;
 };
 /** Hold a call to the size by its coach that its order went out at. */
-const keepSize = (doc: ProprLive, t: LiveTrade): void => void ((doc.sized ??= {})[t.id] ??= t.ticket.share ?? 1);
+const keepSize = (doc: ProprLive, t: LiveTrade): void => void ((doc.sized ??= {})[t.id] ??= { coach: t.source, share: t.ticket.share ?? 1 });
 /** What an order and its parts lose with the stop at `stop`, fees in and out. */
 const countedTo = (k: ProprTicket, stop: number): number => Math.round([{ entry: k.entry, size: k.size }, ...(k.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - stop) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100;
 /** Before this, a condition could be marked met on a touch alone. */
@@ -792,7 +792,7 @@ async function pass(now: number): Promise<void> {
   const crowded = new Set(Array.from(tight).filter((id) => counts && tightBefore.has(id)));
   if (counts) tightBefore = tight;
   /** A call's size by its coach: the one its order went out at, where that was kept, or what he is set to now. */
-  const shareOf = (id: string, source: string) => doc.sized?.[id] ?? coachShare(doc.coach, source, doc.size);
+  const shareOf = (id: string, source: string) => doc.sized?.[id]?.share ?? coachShare(doc.coach, source, doc.size);
   /** Whether a resting order, taken back now, would be sent again at another size: its market read, price near, and room for it. */
   const otherSize = async (t: LiveTrade, call: CoachTrade): Promise<boolean> => {
     if (!counts || !oldGone(now)) return false;
@@ -1535,8 +1535,8 @@ export function registerProprLiveRoutes(app: Express): void {
             if (risk < usual * COACH_MIN || risk > usual * COACH_MAX) return { message: `Between ${usd(usual * COACH_MIN)} and ${usd(usual * COACH_MAX)}.` };
             // What is out stays as it is, also when it is taken back for another reason and sent again.
             for (const t of doc.trades) if (t.state !== "done" && t.source === id) keepSize(doc, t);
-            // A call with nothing out has no size to keep: it goes out at what its coach is set to now, also a smaller one.
-            for (const x of Object.keys(doc.sized ?? {})) if (!doc.trades.some((t) => t.id === x && t.state !== "done")) delete doc.sized![x];
+            // A call of his with nothing out has no size to keep: it goes out at what its coach is set to now, also a smaller one.
+            for (const [x, kept] of Object.entries(doc.sized ?? {})) if (kept.coach === id && !doc.trades.some((t) => t.id === x && t.state !== "done")) delete doc.sized![x];
             const coach = { ...doc.coach };
             if (risk === usual) delete coach[id];
             else coach[id] = risk;
