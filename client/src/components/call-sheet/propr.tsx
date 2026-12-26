@@ -4,6 +4,7 @@
  */
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { levelEdit, parseTypedNumber } from "@shared/loose-number";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
@@ -12,7 +13,6 @@ import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePol
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
 import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from "@/components/propr-act";
-import { parseLooseNumber } from "@shared/loose-number";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
@@ -151,20 +151,27 @@ function HandOrder({ o }: { o: DeskOrder }) {
 }
 function HandPosition({ p }: { p: DeskPosition }) {
   const s = useProprSend();
-  const [stop, setStop] = useState(p.stop == null ? "" : String(p.stop));
-  const [target, setTarget] = useState(p.target == null ? "" : String(p.target));
-  const changed = (text: string, was: number | null) => {
-    const n = parseLooseNumber(text);
-    return n != null && n > 0 && n !== was ? n : undefined;
+  // What he typed; null while a box is untouched, which then shows the level on the account.
+  const [stop, setStop] = useState<string | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  const [slip, setSlip] = useState<string | null>(null);
+  const set = () => {
+    // An emptied box asks for nothing: a position's stop is moved here, never taken away.
+    const at = (text: string | null, was: number | null) => (text == null ? undefined : levelEdit(text, was, null, p.mark > 0 ? p.mark : p.entry) ?? undefined);
+    const act = { do: "protect" as const, position: p.id, stop: at(stop, p.stop), target: at(target, p.target) };
+    if (Number.isNaN(act.stop) || Number.isNaN(act.target)) return setSlip(`${Number.isNaN(act.stop) ? "Stop" : "Target"} is not a price near this trade.`);
+    setSlip(null);
+    const done = () => (setStop((x) => (x === stop ? null : x)), setTarget((x) => (x === target ? null : x)));
+    if (act.stop == null && act.target == null) return done();
+    void s.send(act).then((ok) => ok && done());
   };
-  const act = { do: "protect" as const, position: p.id, stop: changed(stop, p.stop), target: changed(target, p.target) };
   return (
     <HandRow id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what={p.stop == null ? "no stop" : ""}>
-      <Said s={s} />
+      <Said s={slip ? { done: null, error: slip } : s} />
       <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "close", position: p.id, pct: 50 })} className={plainButton}>Take half off</button>
-      <label className="flex items-center gap-1.5">Stop <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={field} data-testid={`propr-hand-stop-${p.id}`} /></label>
-      <label className="flex items-center gap-1.5">Target <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={field} /></label>
-      <button type="button" disabled={s.busy || (act.stop == null && act.target == null)} onClick={() => void s.send(act)} className={mainButton}>Set</button>
+      <label className="flex items-center gap-1.5">Stop <input value={stop ?? (p.stop == null ? "" : String(p.stop))} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={field} data-testid={`propr-hand-stop-${p.id}`} /></label>
+      <label className="flex items-center gap-1.5">Target <input value={target ?? (p.target == null ? "" : String(p.target))} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={field} /></label>
+      <button type="button" disabled={s.busy || (stop == null && target == null)} onClick={set} className={mainButton}>Set</button>
       <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "close", position: p.id })} className={plainButton} title="Close the position at the market" data-testid={`propr-hand-close-${p.id}`}>{p.waiting ? `Close and cancel ${p.waiting} ${p.waiting === 1 ? "order" : "orders"}` : "Close"}</button>
     </HandRow>
   );
@@ -177,7 +184,7 @@ function NewTrade() {
   const [px, setPx] = useState({ entry: "", stop: "", target: "", risk: "" });
   const [act, setAct] = useState<{ act: DeskAct; n: number } | null>(null);
   const one = (text: string) => {
-    const n = parseLooseNumber(text);
+    const n = parseTypedNumber(text);
     return n != null && n > 0 ? n : undefined;
   };
   const stop = one(px.stop);
@@ -228,15 +235,20 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
   const [err, setErr] = useState<string | null>(null);
   const stopNow = t.mine?.stop ?? t.stop;
   const targetNow = t.mine?.target ?? (t.noTarget ? null : t.ticket.target);
-  const [stop, setStop] = useState(String(stopNow));
-  const [target, setTarget] = useState(targetNow == null ? "" : String(targetNow));
+  // What he typed; null while a box is untouched, which then shows the level in force, the coach's changes included.
+  const [stop, setStop] = useState<string | null>(null);
+  const [target, setTarget] = useState<string | null>(null);
   const send = async (body: object) => {
     setBusy(true);
     setErr(null);
     lastPress.at = Date.now();
-    await apiRequest("POST", "/api/call-sheet/propr/live", { ...body, id: t.id }).catch((e) => setErr(plain(e)));
+    const ok = await apiRequest("POST", "/api/call-sheet/propr/live", { ...body, id: t.id }).then(
+      () => true,
+      (e) => (setErr(plain(e)), false),
+    );
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
+    return ok;
   };
   /** One name for a half taken off, kept until the server has answered or the record shows it: pressed again before that, it is the same half. */
   const cutKey = useRef<string | null>(null);
@@ -271,9 +283,16 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
   const quit = () => send({ do: "close", was: t.state });
   /** Only what was changed is sent; an emptied field takes the owner's own away. */
   const edit = () => {
-    const one = (text: string, was: number | null | undefined, own: number | undefined) => (text.trim() === "" ? (own == null ? undefined : null) : Number(text) === was ? undefined : Number(text));
-    const body = { stop: one(stop, stopNow, t.mine?.stop), target: one(target, targetNow, t.mine?.target) };
-    if (body.stop !== undefined || body.target !== undefined) void send({ do: "edit", ...body });
+    setErr(null);
+    const body = {
+      stop: stop == null ? undefined : levelEdit(stop, stopNow, t.mine?.stop, stopNow),
+      target: target == null ? undefined : levelEdit(target, targetNow, t.mine?.target, targetNow ?? stopNow),
+    };
+    if (Number.isNaN(body.stop) || Number.isNaN(body.target)) return setErr(`${Number.isNaN(body.stop) ? "Stop" : "Target"} is not a price near this trade.`);
+    // Only what was sent: something typed while it was on its way stays.
+    const done = () => (setStop((x) => (x === stop ? null : x)), setTarget((x) => (x === target ? null : x)));
+    if (body.stop === undefined && body.target === undefined) return done();
+    void send({ do: "edit", ...body }).then((ok) => ok && done());
   };
   const hand = isHand(t.id);
   const call = t.id.startsWith("lv:") ? undefined : sheet.ctx.trades.find((x) => x.id === t.id);
@@ -324,10 +343,10 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
           {!t.quit && (
             <>
               <label className="flex items-center gap-1.5" title="Your own stop on Propr, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">
-                Stop <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.stop != null ? "border-sky-500/60" : ""}`} data-testid={`propr-stop-${t.id}`} />
+                Stop <input value={stop ?? String(stopNow)} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.stop != null ? "border-sky-500/60" : ""}`} data-testid={`propr-stop-${t.id}`} />
               </label>
               <label className="flex items-center gap-1.5" title="Your own target on Propr, in this market's prices. Empty goes back to the coach's, or to none.">
-                Target <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
+                Target <input value={target ?? (targetNow == null ? "" : String(targetNow))} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
               </label>
               <button type="button" disabled={busy} onClick={edit} className="rounded border border-primary bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50" data-testid={`propr-edit-${t.id}`}>Set</button>
             </>

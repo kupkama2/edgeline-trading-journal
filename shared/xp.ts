@@ -318,3 +318,23 @@ export function computeProgression(
 
   return { level: levelInfo(total), streak, wellTraded: wellRun, events, achievements };
 }
+
+/**
+ * The progression of the lists last asked about, kept: the header's chip and the toaster each ask for the same
+ * three lists, and each used to go through every trade for it. Kept for the day it was worked out on, as the streak
+ * counts back from today. A list is the same list only when it is the very same array: one of the same length with
+ * other trades in it is worked out again.
+ */
+let kept: { trades: unknown; notes: unknown; reviews: unknown; day: string; value: Progression } | null = null;
+export function progressionOf(
+  trades: TradeWithTags[],
+  notes: DailyNote[],
+  reviews: WeeklyReview[],
+  today = new Date(),
+): Progression {
+  const day = today.toDateString();
+  if (kept && kept.trades === trades && kept.notes === notes && kept.reviews === reviews && kept.day === day) return kept.value;
+  const value = computeProgression(trades, notes, reviews, today);
+  kept = { trades, notes, reviews, day, value };
+  return value;
+}

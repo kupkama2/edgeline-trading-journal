@@ -13,7 +13,8 @@ import type { Express, Request, Response } from "express";
 import type { PairRef } from "@shared/binance";
 import { pairForTradeWithFallback } from "@shared/binance";
 import { venueOfAccount } from "@shared/hyperliquid";
-import { REPLAY_BEFORE_MS, REPLAY_VERSION, parseReplay, replayTrade } from "@shared/placement";
+import { REPLAY_BEFORE_MS, REPLAY_VERSION, parseReplay, replayPlan, replayTrade, replayable } from "@shared/placement";
+import type { Replayed } from "@shared/trade-patch";
 import type { TradeWithTags } from "@shared/schema";
 import { BAR_MS, type Interval } from "./binance";
 import { pairForTradeAt, readCandlesAt } from "./candles";
@@ -25,7 +26,7 @@ const DAY = 86_400_000;
 const RETRY_MS = DAY;
 
 export const wanted = (t: TradeWithTags, now: number): boolean => {
-  if (t.status !== "closed" || t.paper || t.exitPrice == null || t.initialStop == null || !(t.entryPrice > 0) || t.contract?.trim()) return false;
+  if (!replayable(t)) return false;
   if (parseReplay(t.replay)) return false;
   // Asked before and no venue had the bars: not again for a day.
   try {
@@ -37,11 +38,24 @@ export const wanted = (t: TradeWithTags, now: number): boolean => {
   return true;
 };
 
-let running: Promise<{ done: number; pending: number }> | null = null;
-/** Replay up to `max` of the account's trades that have not been. One run at a time: a second ask shares the first. */
-export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<{ done: number; pending: number }> {
-  if (running) return running;
-  running = (async () => {
+/** What a sweep did: how many trades it replayed, how many still wait, and what it wrote on each, for a page to put into the list it holds. */
+export interface SweepResult {
+  done: number;
+  pending: number;
+  replays: Replayed[];
+}
+
+/**
+ * The sweep each account has running, by account. An answer names trades and says what was written on them, so it is
+ * only ever shared with a second ask from the same account: another account's ask starts, or joins, its own.
+ */
+const running = new Map<number, Promise<SweepResult>>();
+/** Replay up to `max` of the account's trades that have not been. One run at a time for an account: its second ask shares the first. */
+export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<SweepResult> {
+  const mine = running.get(userId);
+  if (mine) return mine;
+  const replays: Replayed[] = [];
+  const run = (async () => {
     const store = storageFor(userId);
     const due = (await store.listTradesToReplay(new Date(now - RETRY_MS).toISOString())).filter((t) => wanted(t, now)).sort((a, b) => b.entryTime.localeCompare(a.entryTime));
     if (!due.length) return { done: 0, pending: 0 };
@@ -75,14 +89,19 @@ export function replaySweep(userId: number, max = 4, now = Date.now()): Promise<
           /* the next venue or bar size */
         }
       }
-      await store.setReplay(t.id, JSON.stringify(facts ?? { v: REPLAY_VERSION, none: new Date(now).toISOString() }));
+      const replay = JSON.stringify(facts ?? { v: REPLAY_VERSION, none: new Date(now).toISOString() });
+      await store.setReplay(t.id, replay);
+      replays.push({ id: t.id, replay, plan: replayPlan(t) });
       done++;
     }
     return { done, pending: Math.max(0, due.length - done) };
-  })().finally(() => {
-    running = null;
-  });
-  return running;
+  })()
+    .then((r) => ({ ...r, replays }))
+    .finally(() => {
+      if (running.get(userId) === run) running.delete(userId);
+    });
+  running.set(userId, run);
+  return run;
 }
 
 export function registerPlacementRoutes(app: Express): void {

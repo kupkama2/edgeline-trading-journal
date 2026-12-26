@@ -436,8 +436,9 @@ export const CHAT_TOOLS = [
       limit: { type: "integer", minimum: 1, maximum: 100, description: "Default 30." },
     }),
     run: async (userId, input) => {
-      const all = await storageFor(userId).listTrades();
       const status = input.status ?? "closed";
+      // Asked for what is on: those alone are read, not the journal behind them.
+      const all = status === "open" ? await storageFor(userId).listOpenTrades() : await storageFor(userId).listTrades();
       const kept = all
         .filter((t) => (status === "all" ? t.status !== "cancelled" : status === "open" ? t.status === "open" : t.status === "closed"))
         .filter((t) => !input.symbol || t.symbol.toLowerCase() === input.symbol.toLowerCase())

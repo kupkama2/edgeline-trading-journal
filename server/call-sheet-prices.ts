@@ -38,23 +38,38 @@ const parse = <T>(raw: string | undefined | null): T | null => {
 /** Hyperliquid's own perps, by name: asked once an hour, since a listing is rare. */
 let hlCoins: { at: number; names: Set<string> } = { at: 0, names: new Set() };
 let hlFailAt = 0;
-async function hyperliquidCoins(now: number): Promise<Set<string>> {
+/** The one read of the list on its way, and its place in the venue's queue. */
+let hlAsking: { run: Promise<void>; turn: Turn } | null = null;
+/**
+ * `turn`: the place in the venue's queue of the read that waits for the list. Every price read here waits for it, and
+ * behind everything it waited out a screener run before a chart someone had opened drew. Asked once for all who wait,
+ * where the most urgent of them would.
+ */
+async function hyperliquidCoins(now: number, turn: Turn): Promise<Set<string>> {
   if ((now - hlCoins.at < 3600_000 && hlCoins.names.size) || now - hlFailAt < 60_000) return hlCoins.names;
-  try {
-    const meta = (await hlInfo({ type: "meta" }, 12_000, { lane: "background" })) as { universe?: { name?: string; isDelisted?: boolean }[] } | null;
-    const names = new Set((meta?.universe ?? []).filter((u) => u?.name && !u.isDelisted).map((u) => String(u.name).toUpperCase()));
-    if (names.size) hlCoins = { at: now, names };
-  } catch {
-    // The last list stands, and the venue is not asked again for a minute: a live-price poll does not wait on an outage.
-    hlFailAt = now;
+  if (hlAsking) hlAsking.turn.join(turn);
+  else {
+    // A turn of its own: whoever joins moves this read up, not the caller's other reads.
+    const own = new Turn(turn.lane);
+    const run = hlInfo({ type: "meta" }, 12_000, { lane: own })
+      .then((raw) => {
+        const meta = raw as { universe?: { name?: string; isDelisted?: boolean }[] } | null;
+        const names = new Set((meta?.universe ?? []).filter((u) => u?.name && !u.isDelisted).map((u) => String(u.name).toUpperCase()));
+        if (names.size) hlCoins = { at: now, names };
+      })
+      // The last list stands, and the venue is not asked again for a minute: a live-price poll does not wait on an outage.
+      .catch(() => void (hlFailAt = now))
+      .finally(() => (hlAsking = null));
+    hlAsking = { run, turn: own };
   }
+  await hlAsking.run;
   return hlCoins.names;
 }
 
-/** The Hyperliquid market a symbol is priced from, when it is: whose funding a position in it pays. */
-export async function hyperliquidCoin(symbol: string, now = Date.now()): Promise<string | null> {
+/** The Hyperliquid market a symbol is priced from, when it is: whose funding a position in it pays. Asked by the clock's jobs: the list is read behind everything unless they say otherwise. */
+export async function hyperliquidCoin(symbol: string, now = Date.now(), turn = new Turn("background")): Promise<string | null> {
   const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols"))?.body) ?? {};
-  return liveCoin(symbol, await hyperliquidCoins(now), registry);
+  return liveCoin(symbol, await hyperliquidCoins(now, turn), registry);
 }
 
 async function yahooBars(ticker: string, tf: Tf): Promise<Bar[]> {
@@ -93,7 +108,7 @@ async function barsFrom(src: PriceSource, tf: Tf, fromMs: number, now: number, t
 /** One symbol at one timeframe: the first source that answers with bars. Returns the document saved, or why none was. `since` asks for bars from then on, whatever is kept; `turn` is its place in the venue's queue. */
 export async function refreshSymbol(symbol: string, tf: Tf = "15m", now = Date.now(), since?: number, turn = new Turn()): Promise<{ doc: CandleDoc | null; error: string | null }> {
   const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols"))?.body) ?? {};
-  const sources = priceSources(symbol, await hyperliquidCoins(now), registry);
+  const sources = priceSources(symbol, await hyperliquidCoins(now, turn), registry);
   if (!sources.length) return { doc: null, error: "no price source for this symbol" };
   const id = tf === "15m" ? symbol : `${symbol}@${tf}`;
   const prev = parse<CandleDoc>((await callSheetStore.get("candles", id))?.body);
@@ -204,7 +219,9 @@ const midsOf = (dex: string, now: number): Promise<Record<string, number>> => {
 export async function livePrices(symbols: string[], now = Date.now()): Promise<{ at: number; last: Record<string, number> }> {
   if (!callSheetPricesEnabled()) return { at: now, last: {} };
   const registry = parse<SymbolRegistry>((await callSheetStore.get("meta", "symbols").catch(() => null))?.body) ?? {};
-  const coins = await hyperliquidCoins(now);
+  // Asked as before, without the tries again a refusal gets in the other lanes: a poll every few seconds does not wait on an outage.
+  // The page that polls has a chart open too, and that read moves the list up.
+  const coins = await hyperliquidCoins(now, new Turn("background"));
   const last: Record<string, number> = {};
   await Promise.all(
     symbols.map(async (k) => {

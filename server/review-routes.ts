@@ -220,9 +220,7 @@ export function registerReviewRoutes(app: Express): void {
       return res.status(400).json({ message: "Invalid request", issues: parsed.error.issues });
     const { day, text, tradeIds } = parsed.data;
     try {
-      const want = new Set(tradeIds);
-      const trades = (await store(req).listTrades())
-        .filter((t) => want.has(t.id))
+      const trades = (await store(req).listTradesByIds(tradeIds))
         .sort((a, b) => a.entryTime.localeCompare(b.entryTime));
       const demons = await store(req).listMistakeTags();
       const highlights = Array.from(new Set(HIGHLIGHT_TAXONOMY));
