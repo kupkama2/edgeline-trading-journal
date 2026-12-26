@@ -13,8 +13,8 @@ export interface BarWindow {
 
 /** Bars drawn before anything is measured: a wide screen of ten-pixel bars, and the margin. */
 const UNMEASURED = 400;
-/** The edges land on multiples of this many bars. */
-const STEP = 25;
+/** The edges land on multiples of this many bars, and the bars are drawn in groups of it. */
+export const STEP = 25;
 
 export function barWindow(count: number, scrollLeft: number, viewWidth: number, barWidth: number): BarWindow {
   if (!(count > 0)) return { from: 0, to: 0 };
@@ -24,8 +24,9 @@ export function barWindow(count: number, scrollLeft: number, viewWidth: number, 
   const shown = Math.ceil(viewWidth / barWidth) + 1;
   // A screen's worth beyond each edge: a flick of the scrollbar, or Tab to the next bar, lands on bars already there.
   const margin = Math.max(STEP, shown);
-  const from = Math.max(0, first - margin);
-  const to = Math.min(count, first + STEP + shown + margin);
+  // Whole groups, so a move of the window fills one group and empties another.
+  const from = Math.max(0, Math.floor((first - margin) / STEP) * STEP);
+  const to = Math.min(count, Math.ceil((first + STEP + shown + margin) / STEP) * STEP);
   // Scrolled past the end (the list got shorter under it): the last screens, not nothing.
   return from >= to ? { from: Math.max(0, count - shown - margin), to: count } : { from, to };
 }
@@ -49,4 +50,11 @@ export function barsDrawn(count: number, win: BarWindow, focus: number | null): 
   for (let i = from; i < to; i++) drawn.push(i);
   for (const i of outside) if (i >= to) drawn.push(i);
   return drawn;
+}
+
+/** The same bars, in fixed groups of STEP by their place in the strip: every group of the strip, most of them empty. */
+export function barsInGroups(count: number, win: BarWindow, focus: number | null): number[][] {
+  const groups: number[][] = Array.from({ length: Math.ceil(Math.max(0, count) / STEP) }, () => []);
+  for (const i of barsDrawn(count, win, focus)) groups[Math.floor(i / STEP)].push(i);
+  return groups;
 }

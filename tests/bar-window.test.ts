@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barsDrawn, barWindow } from "../shared/bar-window";
+import { barsDrawn, barsInGroups, barWindow, STEP } from "../shared/bar-window";
 
 describe("the bars of a long strip that are drawn", () => {
   it("draws every bar of a short strip", () => {
@@ -92,5 +92,31 @@ describe("the bars drawn, by their place in the strip", () => {
   it("ignores a focus left over from a longer list, and a window past the end", () => {
     expect(barsDrawn(50, { from: 0, to: 50 }, 80)).toEqual(range(0, 50));
     expect(barsDrawn(50, { from: 20, to: 400 }, null)).toEqual([0, ...range(20, 50)]);
+  });
+});
+
+describe("the bars drawn, in fixed groups", () => {
+  it("is every group of the strip, holding the drawn bars in order, each in its own group", () => {
+    for (const [count, focus] of [[9_745, null], [9_745, 5_000], [9_745, 5_024], [1_000, 0], [26, 25], [25, 3], [1, 0]] as const) {
+      const w = barWindow(count, 4_000, 1_100, 10);
+      const groups = barsInGroups(count, w, focus);
+      expect(groups).toHaveLength(Math.ceil(count / STEP));
+      expect(groups.flat()).toEqual(barsDrawn(count, w, focus));
+      groups.forEach((g, at) => g.forEach((i) => expect(Math.floor(i / STEP)).toBe(at)));
+    }
+    expect(barsInGroups(0, { from: 0, to: 0 }, null)).toEqual([]);
+  });
+
+  it("changes one group at each end when the window moves a step", () => {
+    const count = 9_745;
+    for (const view of [320, 760, 1_100, 1_357]) {
+      let was = barsInGroups(count, barWindow(count, 20_000, view, 10), null);
+      for (let left = 20_000 + STEP * 10; left < 24_000; left += STEP * 10) {
+        const now = barsInGroups(count, barWindow(count, left, view, 10), null);
+        const changed = now.filter((g, at) => g.length !== was[at].length);
+        expect(changed.map((g) => g.length).sort((a, b) => a - b)).toEqual([0, STEP]);
+        was = now;
+      }
+    }
   });
 });

@@ -1,5 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { barsDrawn, barWindow, type BarWindow } from "@shared/bar-window";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { barsInGroups, barWindow, type BarWindow } from "@shared/bar-window";
 import { fmtR } from "@shared/metrics";
 import type { Excursion } from "@shared/excursion";
 
@@ -41,6 +41,220 @@ const H = 220;
 const PAD = { top: 14, bottom: 14 };
 const BAR_MIN = 10; // px per bar incl. gap; the chart scrolls past ~60 trades
 
+/** The strip's scale, as every bar needs it. One object per list of trades, so a bar can tell that it has not changed. */
+interface Scale {
+  barW: number;
+  zero: number;
+  y: (r: number) => number;
+  clipped: (r: number) => boolean;
+}
+
+interface BarEvents {
+  enter: (i: number) => void;
+  focus: (tradeId: number, i: number) => void;
+  blur: (tradeId: number) => void;
+  open: (tradeId: number) => void;
+}
+
+/**
+ * One trade's column.
+ *
+ * Kept as it is while its own props are the same: scrolling brings in a few bars at one end and drops a few at the
+ * other, and the pointer lights one and unlights another. The hundreds between are not gone over again, so everything
+ * passed in here has to keep its identity from one draw of the chart to the next.
+ */
+const Bar = memo(function Bar({
+  r,
+  i,
+  scale: { barW, zero, y, clipped },
+  hovered,
+  focused,
+  opens,
+  on,
+}: {
+  r: Excursion;
+  /** Its place in the strip. */
+  i: number;
+  scale: Scale;
+  hovered: boolean;
+  focused: boolean;
+  /** Clicking it opens the trade. */
+  opens: boolean;
+  on: BarEvents;
+}) {
+  const cx = i * barW + barW / 2;
+  const bw = Math.max(3, barW * 0.6);
+  const topY = y(r.mfeR);
+  const botY = y(r.maeR);
+  const exitY = y(r.actualR);
+  // Where the in-trade story ends: normally the high, but a trade
+  // whose MFE was never recorded stops at the exit itself.
+  const inTradeTopR = Math.max(r.mfeR, r.actualR);
+  // Under a hundredth of an R is a rounding artefact, not a run.
+  const ranOn = r.postPeakR != null && r.postPeakR > inTradeTopR + 0.01;
+  const ghostTopY = ranOn ? y(r.postPeakR!) : 0;
+  const ghostBotY = ranOn ? y(inTradeTopR) : 0;
+  // Mirror image below: new ground made against you after the exit.
+  const inTradeBotR = Math.min(r.maeR, r.actualR);
+  const fellOn = r.postAdverseR != null && r.postAdverseR < inTradeBotR - 0.01;
+  const underTopY = fellOn ? y(inTradeBotR) : 0;
+  const underBotY = fellOn ? y(r.postAdverseR!) : 0;
+  return (
+    <g
+      onMouseEnter={() => on.enter(i)}
+      onClick={() => on.open(r.tradeId)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          on.open(r.tradeId);
+        }
+      }}
+      onFocus={() => on.focus(r.tradeId, i)}
+      onBlur={(e) => {
+        // Tab to the next bar: it takes the focus over. Letting go first would take that bar away, when
+        // it is one kept only for being next to this one.
+        if (e.relatedTarget instanceof Node && e.currentTarget.ownerSVGElement?.contains(e.relatedTarget)) return;
+        // Another window came to the front: the bar is still the page's focused element, and gets the
+        // focus back with the window.
+        if (document.activeElement === e.currentTarget) return;
+        on.blur(r.tradeId);
+      }}
+      tabIndex={opens ? 0 : undefined}
+      role={opens ? "button" : undefined}
+      aria-label={opens ? `Open ${r.symbol} trade` : undefined}
+      className={opens ? "cursor-pointer focus:outline-none" : undefined}
+      data-testid={`excursion-bar-${r.tradeId}`}
+    >
+      {/* invisible full-height hit target so thin bars are hoverable */}
+      <rect x={i * barW} y={0} width={barW} height={H} fill="transparent" />
+      {/* what it made after you were out — behind the in-trade
+          bands in the stacking order so they always read first */}
+      {ranOn && (
+        <>
+          <rect
+            x={cx - bw / 2}
+            y={ghostTopY}
+            width={bw}
+            height={Math.max(0, ghostBotY - ghostTopY)}
+            rx={1.5}
+            className="fill-muted-foreground/25"
+          />
+          {/* A thin cap so a shallow run still has a visible top
+              edge instead of dissolving into the background. */}
+          <line
+            x1={cx - bw / 2}
+            x2={cx + bw / 2}
+            y1={ghostTopY}
+            y2={ghostTopY}
+            className="stroke-muted-foreground/70"
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+          />
+        </>
+      )}
+      {/* what it did against you after you were out — on a
+          stop-out, the part the stop saved you from */}
+      {fellOn && (
+        <>
+          <rect
+            x={cx - bw / 2}
+            y={underTopY}
+            width={bw}
+            height={Math.max(0, underBotY - underTopY)}
+            rx={1.5}
+            className="fill-muted-foreground/25"
+          />
+          <line
+            x1={cx - bw / 2}
+            x2={cx + bw / 2}
+            y1={underBotY}
+            y2={underBotY}
+            className="stroke-muted-foreground/70"
+            strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+          />
+        </>
+      )}
+      {/* favourable reach, above zero */}
+      <rect
+        x={cx - bw / 2}
+        y={topY}
+        width={bw}
+        height={Math.max(0, zero - topY)}
+        rx={1.5}
+        className="fill-gain/70"
+      />
+      {/* adverse dip, below zero */}
+      <rect
+        x={cx - bw / 2}
+        y={zero}
+        width={bw}
+        height={Math.max(0, botY - zero)}
+        rx={1.5}
+        className="fill-loss/60"
+      />
+      {/* A torn edge where a bar runs past the axis. The number is
+          still in the tooltip; what this says is "there is more of
+          this bar than the card can show", which is the one thing a
+          silently clipped bar cannot. */}
+      {clipped(r.postPeakR ?? r.mfeR) && (
+        <polyline
+          points={`${cx - bw / 2},${PAD.top + 3} ${cx - bw / 6},${PAD.top} ${cx + bw / 6},${PAD.top + 3} ${cx + bw / 2},${PAD.top}`}
+          fill="none"
+          className="stroke-foreground/60"
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+          data-testid={`excursion-clipped-top-${r.tradeId}`}
+        />
+      )}
+      {clipped(r.postAdverseR ?? r.maeR) && (
+        <polyline
+          points={`${cx - bw / 2},${H - PAD.bottom - 3} ${cx - bw / 6},${H - PAD.bottom} ${cx + bw / 6},${H - PAD.bottom - 3} ${cx + bw / 2},${H - PAD.bottom}`}
+          fill="none"
+          className="stroke-foreground/60"
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+          data-testid={`excursion-clipped-bottom-${r.tradeId}`}
+        />
+      )}
+      {/* the exit tick — where you actually got out inside that range */}
+      <line
+        x1={cx - bw / 2 - 1.5}
+        x2={cx + bw / 2 + 1.5}
+        y1={exitY}
+        y2={exitY}
+        className={r.win ? "stroke-gain" : "stroke-loss"}
+        strokeWidth={2}
+        vectorEffect="non-scaling-stroke"
+      />
+      {hovered && (
+        <rect
+          x={i * barW}
+          y={0}
+          width={barW}
+          height={H}
+          className="fill-foreground/5"
+        />
+      )}
+      {/* Keyboard focus needs its own ring — the hover wash is a
+          pointer affordance and never fires from the keyboard. */}
+      {focused && (
+        <rect
+          x={i * barW + 1}
+          y={1}
+          width={barW - 2}
+          height={H - 2}
+          rx={2}
+          fill="none"
+          className="stroke-primary"
+          strokeWidth={2}
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
+    </g>
+  );
+});
+
 export function ExcursionChart({
   rows,
   onSelect,
@@ -59,6 +273,23 @@ export function ExcursionChart({
     const at = focus == null ? -1 : rows.findIndex((r) => r.tradeId === focus);
     return at < 0 ? null : at;
   }, [rows, focus]);
+  // The page passes a new onSelect each time it draws; the bars get one set of handlers that calls the latest.
+  const select = useRef(onSelect);
+  useLayoutEffect(() => {
+    select.current = onSelect;
+  });
+  const on = useMemo<BarEvents>(
+    () => ({
+      enter: setHover,
+      focus: (tradeId, i) => {
+        setFocus(tradeId);
+        setHover(i); // the tooltip is the label; keyboard needs it too
+      },
+      blur: (tradeId) => setFocus((f) => (f === tradeId ? null : f)),
+      open: (tradeId) => select.current?.(tradeId),
+    }),
+    [],
+  );
   /*
    * Only the bars in view are drawn, and a screen's worth to each side.
    *
@@ -166,8 +397,14 @@ export function ExcursionChart({
     };
   }, [count, stripWidth]);
 
+  // A trade that changes place in the list can land in another group, where its bar is built anew: focus goes along.
+  useLayoutEffect(() => {
+    if (focus == null || focusAt == null || document.activeElement !== document.body) return;
+    scroller.current?.querySelector<SVGGElement>(`[data-testid="excursion-bar-${focus}"]`)?.focus({ preventScroll: true });
+  }, [focus, focusAt]);
+
   if (!geom) return null;
-  const { barW, width, y, zero, clipped, over, hi, lo, rawHi, rawLo } = geom;
+  const { barW, width, zero, over, hi, lo, rawHi, rawLo } = geom;
   const h = hover != null ? rows[hover] : null;
 
   return (
@@ -197,182 +434,26 @@ export function ExcursionChart({
             vectorEffect="non-scaling-stroke"
           />
 
-          {/* The focused bar stays drawn when it scrolls out of view, so focus, its ring and Enter stay with it. */}
-          {barsDrawn(rows.length, win, focusAt).map((i) => {
-            const r = rows[i];
-            const cx = i * barW + barW / 2;
-            const bw = Math.max(3, barW * 0.6);
-            const topY = y(r.mfeR);
-            const botY = y(r.maeR);
-            const exitY = y(r.actualR);
-            // Where the in-trade story ends: normally the high, but a trade
-            // whose MFE was never recorded stops at the exit itself.
-            const inTradeTopR = Math.max(r.mfeR, r.actualR);
-            // Under a hundredth of an R is a rounding artefact, not a run.
-            const ranOn = r.postPeakR != null && r.postPeakR > inTradeTopR + 0.01;
-            const ghostTopY = ranOn ? y(r.postPeakR!) : 0;
-            const ghostBotY = ranOn ? y(inTradeTopR) : 0;
-            // Mirror image below: new ground made against you after the exit.
-            const inTradeBotR = Math.min(r.maeR, r.actualR);
-            const fellOn = r.postAdverseR != null && r.postAdverseR < inTradeBotR - 0.01;
-            const underTopY = fellOn ? y(inTradeBotR) : 0;
-            const underBotY = fellOn ? y(r.postAdverseR!) : 0;
-            return (
-              <g
-                key={r.tradeId}
-                onMouseEnter={() => setHover(i)}
-                onClick={() => onSelect?.(r.tradeId)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onSelect?.(r.tradeId);
-                  }
-                }}
-                onFocus={() => {
-                  setFocus(r.tradeId);
-                  setHover(i); // the tooltip is the label; keyboard needs it too
-                }}
-                onBlur={(e) => {
-                  // Tab to the next bar: it takes the focus over. Letting go first would take that bar away, when
-                  // it is one kept only for being next to this one.
-                  if (e.relatedTarget instanceof Node && e.relatedTarget.parentNode === e.currentTarget.parentNode) return;
-                  setFocus((f) => (f === r.tradeId ? null : f));
-                }}
-                tabIndex={onSelect ? 0 : undefined}
-                role={onSelect ? "button" : undefined}
-                aria-label={onSelect ? `Open ${r.symbol} trade` : undefined}
-                className={onSelect ? "cursor-pointer focus:outline-none" : undefined}
-                data-testid={`excursion-bar-${r.tradeId}`}
-              >
-                {/* invisible full-height hit target so thin bars are hoverable */}
-                <rect x={i * barW} y={0} width={barW} height={H} fill="transparent" />
-                {/* what it made after you were out — behind the in-trade
-                    bands in the stacking order so they always read first */}
-                {ranOn && (
-                  <>
-                    <rect
-                      x={cx - bw / 2}
-                      y={ghostTopY}
-                      width={bw}
-                      height={Math.max(0, ghostBotY - ghostTopY)}
-                      rx={1.5}
-                      className="fill-muted-foreground/25"
-                    />
-                    {/* A thin cap so a shallow run still has a visible top
-                        edge instead of dissolving into the background. */}
-                    <line
-                      x1={cx - bw / 2}
-                      x2={cx + bw / 2}
-                      y1={ghostTopY}
-                      y2={ghostTopY}
-                      className="stroke-muted-foreground/70"
-                      strokeWidth={1.5}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </>
-                )}
-                {/* what it did against you after you were out — on a
-                    stop-out, the part the stop saved you from */}
-                {fellOn && (
-                  <>
-                    <rect
-                      x={cx - bw / 2}
-                      y={underTopY}
-                      width={bw}
-                      height={Math.max(0, underBotY - underTopY)}
-                      rx={1.5}
-                      className="fill-muted-foreground/25"
-                    />
-                    <line
-                      x1={cx - bw / 2}
-                      x2={cx + bw / 2}
-                      y1={underBotY}
-                      y2={underBotY}
-                      className="stroke-muted-foreground/70"
-                      strokeWidth={1.5}
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </>
-                )}
-                {/* favourable reach, above zero */}
-                <rect
-                  x={cx - bw / 2}
-                  y={topY}
-                  width={bw}
-                  height={Math.max(0, zero - topY)}
-                  rx={1.5}
-                  className="fill-gain/70"
+          {/* The focused bar stays drawn when it scrolls out of view, so focus, its ring and Enter stay with it.
+              The groups are all there from the start, most of them empty, and bars come and go inside them: the
+              page's spacing rules (space-y, "every element after another") make the browser restyle everything that
+              shares a parent with an element added or removed, which was every bar drawn, several times a screen. */}
+          {barsInGroups(rows.length, win, focusAt).map((group, at) => (
+            <g key={at}>
+              {group.map((i) => (
+                <Bar
+                  key={rows[i].tradeId}
+                  r={rows[i]}
+                  i={i}
+                  scale={geom}
+                  hovered={hover === i}
+                  focused={focusAt === i}
+                  opens={onSelect != null}
+                  on={on}
                 />
-                {/* adverse dip, below zero */}
-                <rect
-                  x={cx - bw / 2}
-                  y={zero}
-                  width={bw}
-                  height={Math.max(0, botY - zero)}
-                  rx={1.5}
-                  className="fill-loss/60"
-                />
-                {/* A torn edge where a bar runs past the axis. The number is
-                    still in the tooltip; what this says is "there is more of
-                    this bar than the card can show", which is the one thing a
-                    silently clipped bar cannot. */}
-                {clipped(r.postPeakR ?? r.mfeR) && (
-                  <polyline
-                    points={`${cx - bw / 2},${PAD.top + 3} ${cx - bw / 6},${PAD.top} ${cx + bw / 6},${PAD.top + 3} ${cx + bw / 2},${PAD.top}`}
-                    fill="none"
-                    className="stroke-foreground/60"
-                    strokeWidth={1.5}
-                    vectorEffect="non-scaling-stroke"
-                    data-testid={`excursion-clipped-top-${r.tradeId}`}
-                  />
-                )}
-                {clipped(r.postAdverseR ?? r.maeR) && (
-                  <polyline
-                    points={`${cx - bw / 2},${H - PAD.bottom - 3} ${cx - bw / 6},${H - PAD.bottom} ${cx + bw / 6},${H - PAD.bottom - 3} ${cx + bw / 2},${H - PAD.bottom}`}
-                    fill="none"
-                    className="stroke-foreground/60"
-                    strokeWidth={1.5}
-                    vectorEffect="non-scaling-stroke"
-                    data-testid={`excursion-clipped-bottom-${r.tradeId}`}
-                  />
-                )}
-                {/* the exit tick — where you actually got out inside that range */}
-                <line
-                  x1={cx - bw / 2 - 1.5}
-                  x2={cx + bw / 2 + 1.5}
-                  y1={exitY}
-                  y2={exitY}
-                  className={r.win ? "stroke-gain" : "stroke-loss"}
-                  strokeWidth={2}
-                  vectorEffect="non-scaling-stroke"
-                />
-                {hover === i && (
-                  <rect
-                    x={i * barW}
-                    y={0}
-                    width={barW}
-                    height={H}
-                    className="fill-foreground/5"
-                  />
-                )}
-                {/* Keyboard focus needs its own ring — the hover wash is a
-                    pointer affordance and never fires from the keyboard. */}
-                {focusAt === i && (
-                  <rect
-                    x={i * barW + 1}
-                    y={1}
-                    width={barW - 2}
-                    height={H - 2}
-                    rx={2}
-                    fill="none"
-                    className="stroke-primary"
-                    strokeWidth={2}
-                    vectorEffect="non-scaling-stroke"
-                  />
-                )}
-              </g>
-            );
-          })}
+              ))}
+            </g>
+          ))}
         </svg>
       </div>
 
