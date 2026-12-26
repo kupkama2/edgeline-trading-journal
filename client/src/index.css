@@ -335,7 +335,7 @@
 
 /* Chart — the default dark, TradingView's navy with a blue accent — gets its
    glow here rather than in .dark, so the base block stays a pure palette. */
-.dark:not([data-theme='terminal']):not([data-theme='midnight']):not([data-theme='ember']) {
+.dark[data-theme='chart'] {
   --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(224 100% 58% / 0.05), transparent 65%);
 }
 
@@ -540,7 +540,7 @@ html[data-scoped] body::after {
   }
   & [data-testid="journal-pane"] { min-width: 0; }
   & .journal-workspace { display: grid; gap: 1rem; align-items: start; }
-  @media (min-width: 1440px) {
+  @media (min-width: 1280px) {
     & .journal-workspace {
       grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
     }
@@ -553,3 +553,28 @@ html[data-scoped] body::after {
     }
   }
 }
+
+.dark[data-theme='lagoon'], .dark[data-theme='iris'] {
+  --base-hue: 200;
+  --background: var(--base-hue) 28% 7%;
+  --card: var(--base-hue) 25% 10%;
+  --popover: var(--base-hue) 23% 12%;
+  --secondary: var(--base-hue) 22% 17%;
+  --muted: var(--base-hue) 20% 15%;
+  --muted-foreground: var(--base-hue) 15% 69%;
+  --accent: var(--base-hue) 23% 17%;
+  --border: var(--base-hue) 20% 21%;
+  --popover-border: var(--border);
+  --card-border: var(--border);
+  --input: var(--base-hue) 18% 25%;
+  --primary: 175 63% 56%;
+  --primary-foreground: var(--background);
+  --ring: var(--primary);
+  --ambient: none;
+}
+.dark[data-theme='iris'] {
+  --base-hue: 252;
+  --primary: 252 96% 81%;
+}
+
+[data-layout="focus"]:has([data-testid="terminal-fullscreen"][aria-pressed="true"]) [data-testid="chat-open"] { display: none; }

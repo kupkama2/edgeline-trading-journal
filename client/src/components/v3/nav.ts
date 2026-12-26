@@ -112,17 +112,17 @@ export function pinPlace(top: readonly string[], href: string, on: boolean, at?:
 }
 
 const NAV_KEY = "edgeline.nav";
-export function readNavPrefs(): NavPrefs {
+export function readNavPrefs(key = NAV_KEY): NavPrefs {
   try {
-    const v = JSON.parse(localStorage.getItem(NAV_KEY) ?? "{}");
+    const v = JSON.parse(localStorage.getItem(key) ?? "{}");
     return { top: Array.isArray(v.top) ? v.top.filter((x: unknown) => typeof x === "string") : undefined, order: Array.isArray(v.order) ? v.order.filter((x: unknown) => typeof x === "string") : undefined };
   } catch {
     return {};
   }
 }
-export function writeNavPrefs(p: NavPrefs): void {
+export function writeNavPrefs(p: NavPrefs, key = NAV_KEY): void {
   try {
-    localStorage.setItem(NAV_KEY, JSON.stringify(p));
+    localStorage.setItem(key, JSON.stringify(p));
   } catch {
     /* a private window: the arrangement lasts this visit */
   }
@@ -153,6 +153,7 @@ export function focusPlaces(session: SessionResponse | undefined): PlaceGroup[] 
     {
       name: "Trading",
       places: [
+        { href: "/", label: "Home", icon: LayoutDashboard, key: "h" },
         ...primary.map((p) => p.href === "/calls" ? { ...p, href: "/calls/desk" } : p),
         { href: "/calls/pilot", label: "Pilot", icon: CandlestickChart, key: "p" },
         { href: "/calls/propr", label: "Propr", icon: BarChart3, key: "r" },
@@ -161,7 +162,13 @@ export function focusPlaces(session: SessionResponse | undefined): PlaceGroup[] 
     ...groups.map((g) => ({
       ...g,
       places: g.places.filter((p) => !primary.includes(p)).map((p) =>
-        p.href === "/" && session.terminal ? { ...p, href: "/today" } : p),
+        p.href === "/" ? { ...p, href: "/today" } : p),
     })).filter((g) => g.places.length),
   ];
+}
+
+export function focusPins(groups: PlaceGroup[], prefs: NavPrefs): Place[] {
+  const available = groups.flatMap((g) => g.places);
+  if (!prefs.top) return groups[0]?.places ?? [];
+  return [...new Set(prefs.top)].flatMap((href) => available.filter((p) => p.href === href));
 }

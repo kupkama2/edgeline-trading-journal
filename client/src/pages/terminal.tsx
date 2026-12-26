@@ -17,6 +17,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useChartHabits } from "@/lib/chart-habits";
 import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
+import { readMarketTabs, visitMarket } from "@/lib/market-tabs";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
@@ -239,7 +240,8 @@ function TerminalScreen({ view }: { view: View }) {
   const focus = useLayout().version === "v5";
   const allowed = session.data?.terminal === true;
   const status = useTerminalStatus(allowed);
-  const [account, setAccount] = useState<string | null>(view.current?.account || null);
+  const [, bookRoute] = useRoute("/terminal/:symbol/:account/:side");
+  const [account, setAccount] = useState<string | null>(() => view.current?.account || bookRoute?.account || null);
   const accounts = status.data?.accounts ?? [];
   useEffect(() => {
     if (!account && accounts.length) setAccount(accounts[0].name);
@@ -311,9 +313,12 @@ function TerminalScreen({ view }: { view: View }) {
           </span>
         </Card>
       )}
+      {account && !acct && !status.isLoading && (
+        <p role="alert" className="p-3 text-sm text-amber-500">This account is unavailable. <a href="#/terminal" className="underline">Open Terminal</a></p>
+      )}
       {acct && acct.hedgeMode === false && <HedgeModeBar account={acct.name} />}
 
-      {acct && <Desk view={view} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
+      {acct && <Desk key={acct.name} view={view} account={acct.name} env={acct.env} hedge={acct.hedgeMode !== false} free={acct.balance?.available ?? null} quote={acct.balance?.asset ?? "USDT"} />}
       {/* Without a key the chart still stands, on Hyperliquid's markets: levels, drawings and indicators need no account. */}
       {!acct && accounts.length === 0 && !status.isLoading && <Desk view={view} account="" env="live" hedge={false} free={null} quote="USDC" />}
     </div>
@@ -371,8 +376,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const chartOnly = !account;
   // Drawn again: back on the chart that was up.
   const [was] = useState(() => (view.current?.account === account ? view.current : null));
-  const [symbol, setSymbol] = useState(was?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
-  const [interval, setInterval_] = useState<string>(was?.interval ?? "15m");
+  const [, fromBook] = useRoute("/terminal/:symbol/:account/:side");
+  const [symbol, setSymbol] = useState(was?.symbol ?? fromBook?.symbol ?? (chartOnly ? "BTC" : "BTCUSDT"));
+  const focusLayout = useLayout().version === "v5";
+  const tabKey = scopedKey("edgeline.marketTabs." + account);
+  const [markets, setMarkets] = useState(() => focusLayout ? readMarketTabs(tabKey) : []);
+  const [interval, setInterval_] = useState<string>(() => was?.interval ?? markets.find((m) => m.symbol === symbol && baseOf(m.interval))?.interval ?? "15m");
   useEffect(() => {
     view.current = { account, symbol, interval };
   }, [view, account, symbol, interval]);
@@ -391,7 +400,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const symbolInput = useRef<HTMLInputElement>(null);
   const fav = useFavourites();
   // Opened on a market from the Call Sheet (/terminal/BTC): the Binance perpetual when this account has it, else the name as given.
-  const [, routed] = useRoute("/terminal/:symbol");
+  const [, marketRoute] = useRoute("/terminal/:symbol");
+  const routed = marketRoute ?? fromBook;
   const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
   const took = useRef<string | null>(was ? `${asked}|${rules.length}` : null);
   useEffect(() => {
@@ -411,6 +421,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   };
   // The chart over the whole window, for drawing: Esc or the button again brings the page back.
   const [full, setFull] = useState(false);
+  const [showTicket, setShowTicket] = useState(false);
+  const [action, setAction] = useState<ManageAction | null>(null);
   // The trades and the coaches' takes: two cards that pop up from the bottom, as the chat does. Remembered.
   const [tradesOpen, setTradesOpen] = useDockOpen("terminal-trades");
   const [newsOpen, setNewsOpen] = useDockOpen("terminal-news");
@@ -474,6 +486,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   // The quick switch (Tab): the last charts, the markets with a trade on, the ones opened most.
   const [switching, setSwitching] = useState(false);
   const journalAll = useAllTrades().data;
+  // Market tabs remember only the viewing context. Never restore order inputs or confirmations.
+  useEffect(() => {
+    if (focusLayout && charted) setMarkets((prev) => visitMarket(prev, {symbol: charted, interval, feed}));
+  }, [charted, interval, feed, focusLayout]);
+  useEffect(() => {
+    if (!focusLayout) return;
+    try { sessionStorage.setItem(tabKey, JSON.stringify(markets)); } catch { /* in-memory only */ }
+  }, [markets, tabKey, focusLayout]);
   useEffect(() => {
     if (!charted) return;
     const t = setTimeout(() => noteLook({ symbol: charted, feed, interval }), 1_500);
@@ -789,7 +809,21 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
    */
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [ticketToo, setTicketToo] = useState(false);
-  const live = mine.find((x) => x.t.id === selectedId && x.ref.symbol === symbol) ?? mine.find((x) => x.ref.symbol === symbol) ?? null;
+  const requestedSide = fromBook?.account === account && fromBook?.symbol === symbol ? fromBook.side : null;
+  const live = mine.find((x) => x.t.id === selectedId && x.ref.symbol === symbol)
+    ?? mine.find((x) => x.ref.symbol === symbol && (!requestedSide || requestedSide === "BOTH" || x.ref.positionSide === requestedSide))
+    ?? null;
+  const compact = focusLayout && !!live && !hlSymbol && !chartOnly;
+  const panelOpen = showTicket || (compact && ticketToo);
+  const hidePanel = () => {
+    setAction(null);
+    setShowTicket(false);
+    if (compact) setTicketToo(false);
+  };
+  useEffect(() => {
+    setAction(null);
+    setShowTicket(false);
+  }, [live?.t.id, symbol, full]);
   const select = (x: { t: TradeWithTags; ref: { symbol: string } }) => {
     setSelectedId(x.t.id);
     setSymbol(x.ref.symbol);
@@ -1168,7 +1202,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     [rules, hlNames],
   );
   // The same functions from one tick to the next, always doing what the latest drawing of the page would.
-  const focusLayout = useLayout().version === "v5";
+
   const listOpenRow = useSteady((m: ListMarket) => setSymbol(m.charted));
   const listFold = useSteady(() => foldList(false));
   const listUnfold = useSteady(() => foldList(true));
@@ -1177,14 +1211,30 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
       {switching && <QuickSwitch current={charted ?? symbol} open={switchOpen} all={switchAll} onPick={switchTo} onClose={() => setSwitching(false)} />}
-      <div className={`grid gap-px ${chartOnly || hlSymbol ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
+      <div className={`grid gap-px ${chartOnly || hlSymbol || (compact && !ticketToo) ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
         {/* One column as wide as the page, whatever its contents would like: a long coach line or many markets used to widen it past the card, and the price scale went off the edge. */}
-        <div className={full ? `fixed inset-0 z-50 grid grid-cols-[minmax(0,1fr)] content-start gap-px overflow-y-auto overflow-x-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
+        <div className={full ? `fixed inset-0 ${focusLayout && panelOpen && !compact && !chartOnly && !hlSymbol ? "lg:right-[360px]" : ""} z-50 grid auto-rows-max grid-cols-[minmax(0,1fr)] content-start gap-px overflow-y-auto overflow-x-hidden bg-background` : "grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_minmax(0,1fr)] gap-px overflow-hidden"} data-testid="terminal-chart-column">
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
-          {stripTickers.length > 0 && (
+          {(focusLayout || stripTickers.length > 0) && (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Pinned and Call Sheet markets" data-testid="terminal-sheet-tickers">
-              {stripTickers.map((t, i) => {
+              {focusLayout && (
+                <div role="group" aria-label="Market tabs" className="flex shrink-0 items-center gap-1">
+                  {full && account && <span className={`mr-2 text-xs font-medium ${env === "live" ? "text-amber-500" : "text-muted-foreground"}`}>{account} · {env === "live" ? "LIVE" : "Testnet"}</span>}
+                  {markets.map((m) => {
+                    const active = m.symbol === charted && feed === m.feed;
+                    return (
+                      <div key={m.feed + m.symbol} className={`flex items-center rounded-md text-xs ${active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60"}`}>
+                        <button type="button" className="px-2 py-1.5 font-semibold" aria-pressed={active} title={m.feed + " · " + m.symbol}
+                          onClick={() => switchTo({...m, why:"recent"})}>{m.symbol} <span className="ml-1 font-normal text-muted-foreground">{m.interval}</span></button>
+                        {!active && <button type="button" aria-label={`Remove ${m.symbol} tab`} onClick={() => setMarkets((ms) => ms.filter((x) => x !== m))} className="px-1.5 py-1 hover:text-foreground">×</button>}
+                      </div>
+                    );
+                  })}
+                  <button type="button" aria-label="Add market tab" title="Add market tab · Tab" onClick={() => setSwitching(true)} className="rounded px-2 text-lg text-muted-foreground hover:bg-secondary">+</button>
+                </div>
+              )}
+              {stripTickers.filter((t) => !focusLayout || !markets.some((m) => marketKey(m.symbol) === marketKey(t.instrument))).map((t, i) => {
                 const on = marketKey(charted ?? symbol) === marketKey(t.instrument);
                 const gap = t.pinned && i === pins.length - 1 && i < stripTickers.length - 1;
                 const name = t.instrument.replace(/^[a-z0-9]+:/i, "");
@@ -1588,9 +1638,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               >
                 {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               </button>
+              {focusLayout && (full || compact) && !panelOpen && !chartOnly && !hlSymbol && (
+                <button type="button" aria-expanded={showTicket} onClick={() => setShowTicket(!showTicket)} className="order-last rounded-md bg-secondary px-2 py-1 text-xs font-medium">
+                  {live ? "Manage" : "Order ticket"}
+                </button>
+              )}
               {live && (
                 <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">
-                  Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}
+                  {focusLayout ? (ticketToo ? "Drawing a new order" : "Click to edit · drag to send") : <>Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}</>}
                   {live.ref.unprotected && live.t.status === "open" && <span className="ml-2 font-semibold text-loss">No stop is resting on this position.</span>}
                 </p>
               )}
@@ -1659,6 +1714,11 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     held={candlesQ.isPlaceholderData}
                     candles={chartCandles}
                     levels={hlSymbol ? hlLines : levels}
+                    onLevelClick={compact && !ticketToo && !candlesQ.isPlaceholderData ? (field) => {
+                      if (field !== "initialStop" && field !== "initialTarget" && field !== "entryPrice") return;
+                      setAction(field === "initialStop" ? "stop" : field === "initialTarget" ? "target" : "entry");
+                      setShowTicket(true);
+                    } : undefined}
                     onLevel={hlSymbol ? (f, price, done, id) => hlDesk.current?.onLevel(f, price, done, id) : onLevel}
                     onManage={hlSymbol ? (price, x, y, boxId) => void hlDesk.current?.manageAt(price, x, y, boxId) : null}
                     onBoxClick={hlSymbol ? (id) => hlDesk.current?.select(id) : null}
@@ -1754,8 +1814,19 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
         </div>
 
         {/* ------------------------------ right: the order form ------------------------------ */}
-        <div className={`min-w-0 content-start gap-px overflow-hidden ${chartOnly || hlSymbol ? "hidden" : "grid"}`}>
-          {live && <ManagePanel key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
+        <div className={`min-w-0 content-start gap-px ${
+          compact && !ticketToo
+            ? "fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-[min(340px,94vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-card shadow-2xl lg:left-24 lg:translate-x-0"
+            : focusLayout && full && panelOpen
+              ? "fixed bottom-0 right-0 top-0 z-50 w-[min(360px,100vw)] overflow-y-auto border-l border-border bg-card shadow-2xl"
+              : "overflow-hidden"
+        } ${chartOnly || hlSymbol || (focusLayout && (full || compact) && !panelOpen) ? "hidden" : "grid"}`}>
+          {focusLayout && (full || compact) && panelOpen && (
+            <button type="button" className="flex items-center justify-between bg-secondary px-3 py-2 text-xs" onClick={hidePanel}>
+              <b>{account} · {env === "live" ? "Live" : "Testnet"}</b> Hide panel ×
+            </button>
+          )}
+          {live && (!compact || panelOpen) && <ManagePanel action={action} setAction={setAction} key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
               {/* margin mode · leverage · available */}
@@ -1977,7 +2048,11 @@ type Live = { t: TradeWithTags; ref: NonNullable<ReturnType<typeof parseTerminal
  * venue and one line in the journal; the recent terminal log sits under it
  * so a refusal is read here rather than guessed at.
  */
+type ManageAction = "entry" | "stop" | "target" | "take" | "add" | "exit";
+
 function ManagePanel({
+  action,
+  setAction,
   live,
   book,
   rule,
@@ -1986,6 +2061,8 @@ function ManagePanel({
   onNewOrder,
   ticketOpen,
 }: {
+  action: ManageAction | null;
+  setAction: (v: ManageAction | null) => void;
   live: Live;
   book: BookData | undefined;
   rule: SymbolRules | null;
@@ -2060,6 +2137,10 @@ function ManagePanel({
   const tone = (v: number | null | undefined) => (v == null ? "" : v >= 0 ? "text-gain" : "text-loss");
   const sideCls = long ? "bg-gain/15 text-gain" : "bg-loss/15 text-loss";
 
+  const actions: [ManageAction, string][] = [["stop", currentStop == null ? "Add stop" : "Stop"], ["target", currentTarget == null ? "Add target" : "Target"]];
+  if (resting) actions.unshift(["entry", "Entry"]);
+  else actions.push(["take", "Take profit"], ["add", "Add size"], ["exit", "Close"]);
+
   return (
     <Card className="overflow-hidden border-card-border bg-card" data-testid="card-terminal-manage">
       {/* ---- the position ---- */}
@@ -2075,7 +2156,7 @@ function ManagePanel({
             <span>· {ref.leverage}×</span>
           </span>
         </div>
-        <div className="mt-2 flex items-end justify-between gap-3">
+        {(!focus || !action || action === "take" || action === "add" || action === "exit") && <div className="mt-2 flex items-end justify-between gap-3">
           <div>
             {pos && !resting ? (
               <div className={`font-mono text-2xl font-semibold leading-none tabular-nums ${tone(pos.unrealized)}`} data-testid="text-manage-upnl">
@@ -2096,16 +2177,30 @@ function ManagePanel({
               <div><div className="text-[11px] uppercase tracking-wider text-muted-foreground">on for</div>{heldFor ?? "—"}</div>
             </div>
           )}
-        </div>
+        </div>}
+        {(!focus || (!action && (currentStop !== (idea?.stop ?? t.initialStop) || currentTarget !== (idea?.targets[0] ?? t.initialTarget) || entry !== (idea?.entry ?? t.entryPrice)))) && (
         <p className="mt-2 font-mono text-[11px] text-muted-foreground/80">
           idea · {num(ref.idea?.entry ?? t.entryPrice)} · stop {(ref.idea?.stop ?? t.initialStop) != null ? num((ref.idea?.stop ?? t.initialStop)!) : "—"} · target{" "}
           {(ref.idea?.targets[0] ?? t.initialTarget) != null ? num((ref.idea?.targets[0] ?? t.initialTarget)!) : "—"}
         </p>
-        {!resting && <PlanWatchLine t={t} ref_={ref} mark={pos?.markPrice ?? last} />}
+        )}
+        {!resting && (!focus || planVerdictOf(t, ref).verdict) && <PlanWatchLine t={t} ref_={ref} mark={focus ? null : pos?.markPrice ?? last} />}
       </div>
 
-      <div className="space-y-4 p-3.5">
-        {resting && (
+      <div className={focus ? "space-y-3 p-3" : "space-y-4 p-3.5"}>
+        {focus && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Manage trade">
+            {actions.map(([key, label]) => (
+              <button key={key} type="button" aria-expanded={action === key}
+                onClick={() => setAction(action === key ? null : key)}
+                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium ${action === key ? "border-primary bg-secondary" : "border-border hover:bg-secondary"} ${key === "exit" || (key === "stop" && !currentStop) ? "text-loss" : ""}`}>
+                {label}
+              </button>
+            ))}
+            {!resting && <button type="button" onClick={onNewOrder} className="rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-secondary">{ticketOpen ? "Hide ticket" : "New order"}</button>}
+          </div>
+        )}
+        {resting && (!focus || action === "entry") && (
           <section className="space-y-1.5">
             <SectionLabel>Resting entry</SectionLabel>
             <div className="grid grid-cols-[1fr_auto_auto] items-center gap-1.5">
@@ -2123,7 +2218,7 @@ function ManagePanel({
         )}
 
         {/* ---- protection ---- */}
-        <section className="space-y-1.5">
+        {(!focus || action === "stop") && (<section className="space-y-1.5">
           <div className="flex items-center justify-between">
             <SectionLabel tone={currentStop == null && !waiting ? "text-loss" : undefined}>
               Stop{currentStop == null ? (waiting ? " · on fill" : " · none resting") : br.stop ? "" : " · on fill"}
@@ -2138,8 +2233,10 @@ function ManagePanel({
             </Button>
           </div>
           {!resting && (
+            <details open={!focus || undefined}>
+              <summary className={focus ? "cursor-pointer py-1 text-xs text-muted-foreground" : "hidden"}>Stop shortcuts</summary>
             <div className="flex flex-wrap gap-1.5">
-              <Button size="sm" variant="outline" className={CHIP} disabled={busy || !canLock(beAt)} title="Stop to the entry: the trade can no longer lose"
+              <Button size="sm" variant="outline" className={CHIP} disabled={busy || !canLock(beAt)} title="Move the stop to entry before fees and slippage"
                 onClick={() => run("Stop at breakeven", move.mutateAsync({ tradeId: t.id, kind: "stop", price: beAt }), `${ref.symbol} stop ${num(beAt)}.`)} data-testid="button-manage-be">
                 → breakeven
               </Button>
@@ -2150,11 +2247,12 @@ function ManagePanel({
                 </Button>
               )}
             </div>
+            </details>
           )}
-        </section>
+        </section>)}
 
         {/* ---- target ---- */}
-        <section className="space-y-1.5">
+        {(!focus || action === "target") && (<section className="space-y-1.5">
           <SectionLabel>Target{currentTarget == null ? " · none" : br.targets.length ? "" : " · on fill"}</SectionLabel>
           <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
             <Input value={targetIn} onChange={(e) => setTargetIn(e.target.value)} inputMode="decimal" placeholder="target price" className="h-8 font-mono text-sm" data-testid="input-manage-target" />
@@ -2163,12 +2261,12 @@ function ManagePanel({
               {currentTarget == null ? "Place" : "Set"}
             </Button>
           </div>
-        </section>
+        </section>)}
 
         {!resting && (
           <>
             {/* ---- take profit ---- */}
-            <section className="space-y-1.5">
+            {(!focus || action === "take") && (<section className="space-y-1.5">
               <SectionLabel>Take profit</SectionLabel>
               <div className="flex flex-wrap items-center gap-1.5">
                 {[0.25, 0.5, 0.75].map((f) => (
@@ -2205,10 +2303,10 @@ function ManagePanel({
                   ))}
                 </ul>
               )}
-            </section>
+            </section>)}
 
             {/* ---- add ---- */}
-            <section className="space-y-1.5">
+            {(!focus || action === "add") && (<section className="space-y-1.5">
               <SectionLabel>Add size</SectionLabel>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Input value={addQty} onChange={(e) => setAddQty(e.target.value)} placeholder="qty" inputMode="decimal" className="h-7 w-20 font-mono text-[12px]" data-testid="input-manage-add-qty" />
@@ -2226,21 +2324,21 @@ function ManagePanel({
                   {(book?.orders ?? []).filter((o) => ref.addOrderIds!.includes(o.orderId)).map((o) => `${num(o.origQty)} resting at ${num(o.price ?? 0)}`).join(" · ") || `${ref.addOrderIds!.length} add${ref.addOrderIds!.length === 1 ? "" : "s"} filled`}
                 </p>
               )}
-            </section>
+            </section>)}
 
-            <div className="grid grid-cols-[1fr_auto] gap-2 pt-1">
+            {(!focus || action === "exit") && <div className="grid grid-cols-[1fr_auto] gap-2 pt-1">
               <Button variant="outline" className="h-9 border-loss/40 text-xs font-semibold text-loss hover:bg-loss/10 hover:text-loss" disabled={busy || !pos}
                 onClick={() => arm.press("close", () => run("Closed at market", close.mutateAsync(t.id), "The position is flat and the brackets are off."))} data-testid="button-manage-close">
                 {arm.armed === "close" ? `Close ${fmt(held)} ${rule?.baseAsset ?? ""} at market? Press again` : "Close at market"}
               </Button>
-              <Button variant="ghost" className="h-9 text-xs text-muted-foreground" onClick={onNewOrder} data-testid="button-manage-new-order">
+              {!focus && <Button variant="ghost" className="h-9 text-xs text-muted-foreground" onClick={onNewOrder} data-testid="button-manage-new-order">
                 {ticketOpen ? "Hide ticket" : "New order"}
-              </Button>
-            </div>
+              </Button>}
+            </div>}
           </>
         )}
 
-        {mineLog.length > 0 && (
+        {!focus && mineLog.length > 0 && (
           <ul className="space-y-0.5 border-t border-border/60 pt-2 font-mono text-[11px]" data-testid="list-manage-log">
             {mineLog.map((l) => (
               <li key={l.id} className={`flex gap-2 truncate ${l.ok ? "text-muted-foreground/80" : "text-loss"}`} title={l.response ?? ""}>
@@ -2407,6 +2505,7 @@ const TH = "px-2 py-1.5 text-left text-[11px] font-medium text-muted-foreground 
 const TD = "px-2 py-2 font-mono text-[12px] tabular-nums whitespace-nowrap first:pl-3 last:pr-3";
 
 function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }: { account: string; mine: Mine[]; book: ReturnType<typeof useTerminalBook>["data"]; selectedId: number | null; onSelect: (x: Mine) => void; unmanaged: VenuePositionRow[] }) {
+  const focus = useLayout().version === "v5";
   const { toast } = useToast();
   const arm = useArm();
   const [, navigate] = useLocation();
@@ -2431,7 +2530,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
           <th className={TH}>Size</th>
           <th className={TH}>Entry / Mark</th>
           <th className={TH}>Margin / Liq.</th>
-          <th className={TH}>PNL (ROI %) / R</th>
+          <th className={TH}>PNL (ROI %){!focus && " / R"}</th>
           <th className={TH}>TP / SL</th>
           <th className={`${TH} text-right`}></th>
         </tr>
@@ -2487,7 +2586,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                       {fmtMoney(p.unrealized)}
                       {roi != null && <span className="ml-1 text-[11px]">({roi >= 0 ? "+" : ""}{roi.toFixed(2)}%)</span>}
                     </div>
-                    <div className={`text-[11px] ${rNow == null ? "text-muted-foreground" : rNow >= 0 ? UP : DOWN}`}>{fmtR(rNow)}</div>
+                    {!focus && <div className={`text-[11px] ${rNow == null ? "text-muted-foreground" : rNow >= 0 ? UP : DOWN}`}>{fmtR(rNow)}</div>}
                   </>
                 ) : t.status === "pending" ? (
                   <span className="text-muted-foreground">resting</span>
@@ -2510,7 +2609,7 @@ function PositionsTable({ account, mine, book, selectedId, onSelect, unmanaged }
                     </Button>
                   ) : (
                     <>
-                      {p && stop0 != null && (long ? p.markPrice > t.entryPrice : p.markPrice < t.entryPrice) && br.stop?.stopPrice !== t.entryPrice && (
+                      {!focus && p && stop0 != null && (long ? p.markPrice > t.entryPrice : p.markPrice < t.entryPrice) && br.stop?.stopPrice !== t.entryPrice && (
                         <Button size="sm" variant="ghost" className={CHIP} disabled={move.isPending} title="Stop to breakeven"
                           onClick={() => move.mutateAsync({ tradeId: t.id, kind: "stop", price: t.entryPrice }).then(() => toast({ title: "Stop at breakeven" })).catch((err: any) => toast({ title: "Not moved", description: said(err).slice(0, 200), variant: "destructive" }))}
                           data-testid={`button-terminal-be-${t.id}`}>

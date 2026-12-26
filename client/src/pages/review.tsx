@@ -46,7 +46,7 @@ export default function Review() {
   const { data: trades, isLoading } = useTrades();
   // Keyed on the route's string, so the memo below can actually hit.
   const week = useMemo(() => parseWeek(params?.week), [params?.week]);
-  const p = useMemo(() => reviewProgress(trades ?? [], week), [trades, week]);
+  const p = useMemo(() => reviewProgress(focus ? (trades ?? []).filter((t) => t.status === "closed" && !t.paper) : trades ?? [], week), [focus, trades, week]);
 
   const go = (d: Date) => navigate(`/review/${weekKey(d)}`);
   const thisWeek = weekKey(new Date());

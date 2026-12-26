@@ -57,11 +57,12 @@ const Portfolio = adminOnly(PortfolioPageLazy, NotFound);
 const Vaults = adminOnly(lazy(() => import("@/pages/vaults")), NotFound);
 const CallSheet = adminOnly(lazy(() => import("@/pages/call-sheet")), NotFound);
 
+const TradingHome = lazy(() => import("@/pages/trading-home"));
 const Today = lazy(() => import("@/pages/today"));
 function Home() {
   const { version } = useLayout();
   const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
-  if (version === "v5" && session.data?.admin && session.data.terminal) return <Terminal />;
+  if (version === "v5" && session.data?.admin) return <TradingHome terminal={!!session.data.terminal} />;
   return version !== "v2" ? <Today /> : <Journal />;
 }
 
@@ -111,6 +112,8 @@ function AppRouter() {
         <Route path="/" component={Home} />
         <Route path="/today" component={Today} />
         <Route path="/journal" component={Journal} />
+        <Route path="/journal/log" component={Journal} />
+        <Route path="/journal/review" component={Journal} />
         <Route path="/calendar" component={Daily} />
         {/* The old address, kept working: it is in bookmarks and in every
             "open that day" handoff written before the rename. */}
@@ -126,6 +129,7 @@ function AppRouter() {
         <Route path="/terminal" component={Terminal} />
         {/* Opened on a market from the Call Sheet: /terminal/BTC. */}
         <Route path="/terminal/:symbol" component={Terminal} />
+        <Route path="/terminal/:symbol/:account/:side" component={Terminal} />
         <Route path="/screener" component={Screener} />
         <Route path="/paper" component={Paper} />
         <Route path="/portfolio" component={Portfolio} />

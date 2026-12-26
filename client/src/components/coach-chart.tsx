@@ -34,14 +34,14 @@ type Tf = (typeof TFS)[number];
  * sheet's delayed source, what Hyperliquid lists from there, the rest from Binance, and what Binance does not
  * have (a stock, a currency pair) from the sheet's source again. Every chart of a market reads the same bars.
  */
-function useSheetBars(sym: string, tf: Tf) {
+function useSheetBars(sym: string, tf: Tf, binancePair = false) {
   const names = useHlSymbols(true);
-  const at = sheetFeed(sym, names.data, names.isLoading);
+  const at = binancePair ? {feed:"binance" as const, symbol:sym} : sheetFeed(sym, names.data, names.isLoading);
   const first: Feed = at?.feed ?? "binance";
   const asked = at?.symbol ?? null;
   const q1 = useTerminalCandles(asked, tf, first);
   // Not there at the first answer is enough to look at the other source: no waiting for the tries after it.
-  const none = first === "binance" && (q1.isError || (q1.failureCount > 0 && !q1.data) || (q1.isSuccess && !q1.data?.candles?.length));
+  const none = !binancePair && first === "binance" && (q1.isError || (q1.failureCount > 0 && !q1.data) || (q1.isSuccess && !q1.data?.candles?.length));
   const q2 = useTerminalCandles(none ? sym : null, tf, "sheet");
   const feed: Feed = none ? "sheet" : first;
   const charted = none ? sym : asked;
@@ -381,6 +381,7 @@ const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTa
  */
 export function TradeTerminalChart({
   symbol,
+  binancePair = false,
   levels,
   marks,
   height = 560,
@@ -394,6 +395,7 @@ export function TradeTerminalChart({
   testId,
 }: {
   symbol: string;
+  binancePair?: boolean;
   levels: ChartLevel[];
   marks?: ChartMark[];
   height?: number;
@@ -410,7 +412,7 @@ export function TradeTerminalChart({
   const sym = symbol.toUpperCase();
   const fromMs = from != null ? from * 1000 : null;
   const [tf, setTf] = useState<Tf>(() => tfFor(fromMs));
-  const { charted, feed, candles, held, loading } = useSheetBars(sym, tf);
+  const { charted, feed, candles, held, loading } = useSheetBars(sym, tf, binancePair);
   const setup = useChartSetup(charted, tf, feed);
   // A line being dragged: the box follows it before it is saved.
   const [drag, setDrag] = useState<{ id: string; price: number } | null>(null);

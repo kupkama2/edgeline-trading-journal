@@ -7,7 +7,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { useMarks, useTrades } from "@/lib/data";
 import { fmtMoney, fmtR } from "@shared/metrics";
 import { todayBoard } from "@shared/today";
-import { focusPlaces, activeHref, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor, readNavPrefs, writeNavPrefs, type NavPrefs, type Place, type PlaceGroup } from "@/components/v3/nav";
+import { scopedKey } from "@/lib/scoped-storage";
+import { focusPins, focusPlaces, activeHref, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor, readNavPrefs, writeNavPrefs, type NavPrefs, type Place, type PlaceGroup } from "@/components/v3/nav";
 
 /**
  * The V3 layout: the three places the day is spent in across the top, one
@@ -146,17 +147,22 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
   const [statusOpen, setStatusOpen] = useState(false);
   const [location, navigate] = useLocation();
   const trading = focus && !!session?.admin;
-  const terminal = trading && ((location === "/" && session?.terminal) || location === "/terminal" || location.startsWith("/terminal/"));
-  const dock = useWide() && docked && !trading;
+  const terminal = trading && (location === "/terminal" || location.startsWith("/terminal/"));
+  const navKey = trading ? scopedKey("edgeline.nav.v5") : undefined;
+  const [fixed, setFixed] = useState(() => {
+    try { return !!navKey && localStorage.getItem(navKey + ".fixed") === "1"; } catch { return false; }
+  });
+  const wide = useWide();
+  const dock = wide && docked && (!trading || fixed);
   // How the reader arranged the two bars, kept on this device; edit mode is where they change it.
-  const [prefs, setPrefs] = useState<NavPrefs>(readNavPrefs);
+  const [prefs, setPrefs] = useState<NavPrefs>(() => readNavPrefs(navKey));
   const [editing, setEditing] = useState(false);
   const save = (p: NavPrefs) => {
     setPrefs(p);
-    writeNavPrefs(p);
+    writeNavPrefs(p, navKey);
   };
   const groups = useMemo(() => orderedGroups(trading ? focusPlaces(session) : placesFor(session), prefs), [session, prefs, trading]);
-  const main = useMemo(() => mainPlaces(session, prefs), [session, prefs]);
+  const main = useMemo(() => trading ? focusPins(groups, prefs) : mainPlaces(session, prefs), [trading, groups, session, prefs]);
   const topHrefs = main.map((p) => p.href);
   const setTop = (top: string[]) => save({ ...prefs, top });
   /** A sidebar place moved within its group, by a step or onto another place's spot. */
@@ -228,8 +234,8 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
                 </button>
               )}
               {trading && (
-                <nav aria-label="Trading" className="hidden items-center gap-1 lg:flex">
-                  {groups[0].places.map((p) => <PlaceLink key={p.href} p={p} wide active={active === p.href} />)}
+                <nav aria-label="Trading" className="hidden min-w-0 items-center gap-1 overflow-x-auto lg:flex [&>a]:shrink-0">
+                  {main.map((p) => <PlaceLink key={p.href} p={p} wide active={active === p.href} />)}
                 </nav>
               )}
               <button type="button" onClick={() => setJump(true)} aria-label="Find a page" className={`flex min-w-0 items-center gap-2 rounded-md p-2 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground ${trading ? "lg:ml-auto" : "sm:w-56 sm:border sm:border-border sm:bg-card"}`}>
@@ -330,9 +336,9 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
             {foot}
           </span>
         </div>
-        {trading && (
-          <nav aria-label="Trading" className="flex justify-around border-t border-border py-1 lg:hidden">
-            {groups[0].places.map((p) => (
+        {trading && main.length > 0 && (
+          <nav aria-label="Trading" className="flex justify-around gap-1 overflow-x-auto whitespace-nowrap border-t border-border py-1 lg:hidden">
+            {main.map((p) => (
               <Link key={p.href} href={p.href} aria-current={active === p.href ? "page" : undefined} className={`rounded-md px-1.5 py-2 text-xs font-medium ${active === p.href ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
                 {p.href === "/terminal" ? p.label : p.short ?? p.label}
               </Link>
@@ -361,6 +367,30 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
           <Logo className="h-5 w-5 text-primary" />
           <span className="text-sm font-bold tracking-tight">Edgeline</span>
         </Link>
+        {trading && wide && (
+          <button type="button" tabIndex={shown ? 0 : -1} className="flex items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary" aria-pressed={fixed}
+            onClick={() => {
+              setFixed(!fixed);
+              setPinned(false);
+              setHover(false);
+              try { localStorage.setItem(navKey + ".fixed", fixed ? "0" : "1"); } catch { /* session only */ }
+            }}>
+            <Pin className="h-3.5 w-3.5" />{fixed ? "Auto-hide sidebar" : "Keep sidebar open"}
+          </button>
+        )}
+        {trading && editing && (
+          <section aria-label="Pinned pages" className="border-b border-border pb-2">
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">Top bar</p>
+            {main.map((p, i) => (
+              <div key={p.href} className="flex items-center gap-1 px-2 py-1 text-xs">
+                <span className="flex-1 truncate">{p.label}</span>
+                <button disabled={!i} aria-label={`Move ${p.label} left`} onClick={() => setTop(moveItem(topHrefs, i, i - 1))} className="rounded p-1 hover:bg-secondary disabled:opacity-30"><ChevronLeft size={14} /></button>
+                <button disabled={i === main.length - 1} aria-label={`Move ${p.label} right`} onClick={() => setTop(moveItem(topHrefs, i, i + 1))} className="rounded p-1 hover:bg-secondary disabled:opacity-30"><ChevronRight size={14} /></button>
+                <button aria-label={`Unpin ${p.label}`} onClick={() => setTop(pinPlace(topHrefs, p.href, false))} className="rounded p-1 hover:bg-secondary"><X size={14} /></button>
+              </div>
+            ))}
+          </section>
+        )}
         <nav aria-label="All pages" className="flex flex-col">
           {groups.map((g, gi) => (
             <div key={g.name} className={`flex flex-col gap-px ${dock ? "mt-3" : gi ? "mt-1.5 border-t border-border/60 pt-1.5" : ""}`}>
@@ -387,7 +417,8 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
                     </button>
                     <button
                       type="button"
-                      hidden={dock || focus}
+                      hidden={dock && !trading}
+                      aria-label={`Pin ${p.label} to top bar`}
                       onClick={() => setTop(pinPlace(topHrefs, p.href, !topHrefs.includes(p.href)))}
                       aria-pressed={topHrefs.includes(p.href)}
                       className={`rounded p-0.5 hover:text-foreground ${topHrefs.includes(p.href) ? "text-primary" : "text-muted-foreground"}`}
@@ -404,7 +435,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
             </div>
           ))}
         </nav>
-        <div className="mt-auto flex items-center gap-1 border-t border-border/60 px-1 pt-1.5">
+        <div className="sticky bottom-0 mt-auto flex items-center gap-1 border-t border-border/60 bg-card px-1 py-1.5">
           {editing ? (
             <>
               <button type="button" onClick={() => setEditing(false)} className="rounded-md bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground" tabIndex={shown ? 0 : -1}>
@@ -416,7 +447,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
             </>
           ) : (
             <button type="button" onClick={() => setEditing(true)} className="flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary/50 hover:text-foreground" tabIndex={shown ? 0 : -1} data-testid="v3-edit">
-              <Pencil className="h-3 w-3" /> {dock || focus ? "Reorder" : "Edit bars"}
+              <Pencil className="h-3 w-3" /> {trading ? "Reorder and pin" : dock || focus ? "Reorder" : "Edit bars"}
             </button>
           )}
         </div>

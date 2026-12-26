@@ -79,6 +79,7 @@ export interface ReviewPressure {
 }
 
 export function useReviewPressure(): ReviewPressure {
+  const focus = useLayout().version === "v5";
   // The chapter being written now, whatever chapter a page is showing: the
   // review owed is today's debt, and looking at last quarter on the stats
   // page must neither add last quarter's backlog to it nor hide this week's.
@@ -89,8 +90,8 @@ export function useReviewPressure(): ReviewPressure {
   const now = useMinute();
   const [snoozed, setSnoozed] = useState<Snooze>(readSnooze);
   const debt = useMemo(
-    () => reviewDebt(trades, now, { gateSince: prefs.reviewEnforcedSince }),
-    [trades, now, prefs.reviewEnforcedSince],
+    () => reviewDebt(focus ? trades.filter((t) => t.status === "closed" && !t.paper) : trades, now, { gateSince: prefs.reviewEnforcedSince }),
+    [focus, trades, now, prefs.reviewEnforcedSince],
   );
   return {
     mode: prefs.reviewMode,

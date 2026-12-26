@@ -302,6 +302,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   if (version !== "v2")
     return (
       <ShellV3
+        key={version === "v5" && session.data?.admin ? "owner-v5" : "standard"}
         docked={version === "v4" || version === "v5"}
         focus={version === "v5"}
         session={session.data}
