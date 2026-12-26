@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import type { PositionRow } from "@shared/positions-read";
 import { placeReplays, type Replayed } from "@shared/trade-patch";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { chapterTrades } from "@shared/chapters";
+import { chapterTrades, type Chapter, type ChapterView } from "@shared/chapters";
 import { useChapters } from "./chapters";
 import type { CloseRead } from "@shared/close-read";
 import { apiRequest, queryClient } from "./queryClient";
@@ -35,6 +35,17 @@ export function useAllTrades() {
 }
 
 /**
+ * One list for every reader: a list of its own for each component would say "changed" to whatever is kept for the
+ * list itself, such as the progression (shared/xp.ts). Shared, so never sorted or changed in place.
+ */
+let shown: { all: TradeWithTags[]; chapters: Chapter[]; view: ChapterView; list: TradeWithTags[] } | null = null;
+export function shownTrades(all: TradeWithTags[], chapters: Chapter[], view: ChapterView): TradeWithTags[] {
+  if (shown?.all !== all || shown.chapters !== chapters || shown.view !== view)
+    shown = { all, chapters, view, list: chapterTrades(all, chapters, view) };
+  return shown.list;
+}
+
+/**
  * The trades of the chapter on screen — the current one unless the stats
  * were asked for another. This is what every page reads, so a fresh start
  * reaches the list, the statistics, the calendar, the review queue and the
@@ -45,7 +56,7 @@ export function useTrades() {
   const q = useAllTrades();
   const { chapters, view } = useChapters();
   const data = useMemo(
-    () => (q.data ? chapterTrades(q.data, chapters, view) : q.data),
+    () => (q.data ? shownTrades(q.data, chapters, view) : q.data),
     [q.data, chapters, view],
   );
   return { ...q, data } as typeof q;
