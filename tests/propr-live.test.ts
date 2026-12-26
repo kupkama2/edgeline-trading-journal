@@ -2265,7 +2265,6 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     it("the one price has come clearly nearer to takes the resting order's place, one order at a time", async () => {
       await boxes(6972, 6985);
       await pass(17);
-      // The nearest first, whichever was given first.
       expect(resting()).toEqual([6985]);
       // Nearer to the lower one, not by enough: they do not trade places at every tick between them.
       await boxes(6985, 6972, 6980);
@@ -2290,6 +2289,13 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       price = 6990;
       await pass(4);
       expect(resting()).toEqual([6985]);
+    });
+    it("the nearest goes out first, whichever is listed first", async () => {
+      // Sold at 7018, 18 away; bought at 6985, 15 away.
+      await boxes(6985, 7023);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      expect(fake.entries).toHaveLength(1);
     });
     it("makes room only for one that can go out", async () => {
       await boxes(6985);
