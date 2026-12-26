@@ -261,6 +261,16 @@ describe.skipIf(!process.env.DATABASE_URL)("a tab sent only what changed ends le
     expect(t.asked).toEqual([expect.stringMatching(/\?since=/)]);
   });
 
+  it("nothing but the saving code above puts a value of its own into the sheet a tab holds", async () => {
+    // Whoever does must answer for it as saveCallDoc does (doubtSheet, a read after), or the tab never ends level.
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const root = new URL("../client/src/", import.meta.url);
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && f.replace(/\\/g, "/") !== "lib/call-sheet.ts");
+    expect(files.length).toBeGreaterThan(100);
+    const writes = files.filter((f) => /setQueryData(<[^>(]*>)?\(\s*(\["\/api\/call-sheet"\]|SHEET\b)/.test(readFileSync(new URL(f, root), "utf8")));
+    expect(writes).toEqual([]);
+  });
+
   it("one save alone that succeeds asks for nothing more", async () => {
     const t = await tab();
     await t.saveCallDoc("trades", "a", { own: { stop: 60 } }, true);
