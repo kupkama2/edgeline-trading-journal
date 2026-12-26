@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, partsAgain, results, scaleWanted, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, partsAgain, results, scaleWanted, stopRisk, wantedStop, zoneWorked, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -19,7 +19,7 @@ describe("propr live: what a trade needs", () => {
     const gone = (id: string, x: Partial<PxOrder> = {}) => order({ orderId: id, intentId: id, status: "cancelled", ...x });
     const both = [gone("r1"), gone("r2")];
     const on = call({ status: "open" });
-    const again = (x: Partial<LiveTrade> = {}, c: CoachTrade | null = on, orders = both, p: PxPosition | null = pos()) => partsAgain(t(x), c, orders, p, 2, NOW + 60_000);
+    const again = (x: Partial<LiveTrade> = {}, c: CoachTrade | null = on, orders = both, p: PxPosition | null = pos()) => partsAgain(t(x), c, filled, orders, p, 2, NOW + 60_000);
     expect(again()).toEqual([0, 1]);
     expect(again({ room: ["r2"] })).toEqual([1]);
     expect(again({ room: undefined })).toEqual([]);
@@ -30,6 +30,14 @@ describe("propr live: what a trade needs", () => {
     expect(again({}, on, both, pos({ markPrice: "98.5" }))).toEqual([1]);
     expect(again({}, on, both, pos({ markPrice: "0" }))).toEqual([]);
     expect(again({}, on, both, null)).toEqual([]);
+    // Less on than was filled: a fill not shown yet, or some taken off on Propr itself.
+    expect(again({}, on, both, pos({ quantity: "1" }))).toEqual([]);
+    expect(again({ qty: 3 })).toEqual([]);
+    expect(again({}, on, [gone("r1", { status: "filled", cumulativeQuantity: "1" }), gone("r2")])).toEqual([]);
+    expect(again({}, on, [gone("r1", { status: "filled", cumulativeQuantity: "1" }), gone("r2")], pos({ quantity: "3" }))).toEqual([1]);
+    expect(again({ posted: NOW - 8 * 86_400_000 })).toEqual([]);
+    expect(again({}, call({ status: "open", expiresAt: iso(NOW) } as never))).toEqual([]);
+    expect(again({}, call({ status: "open", events: [{ at: iso(NOW), kind: "close", price: 105 }] } as never))).toEqual([]);
     for (const x of [{ how: "x" }, { quit: true }, { noMore: true }, { again: 5 }, { state: "resting" }, { cuts: [{ at: "x", pct: 50 }] }, { mine: { stop: 97 } }, { sends: [{ orders: [], sent: 1 }] }] as Partial<LiveTrade>[]) expect(again(x)).toEqual([]);
     for (const c of [null, call({ status: "win" }), call({ status: "open", side: "short", stop: 105, target: 85 }), call({ status: "open", events: [{ at: iso(NOW), kind: "tp", pct: 50, price: 105 }] } as never), call({ status: "open", events: [{ at: iso(NOW), kind: "stop", price: 97 }] } as never)]) expect(again({}, c)).toEqual([]);
   });
@@ -1826,6 +1834,54 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(Number(fake.positions[0].quantity)).toBe(0);
     expect((await doc()).trades[0]).toMatchObject({ id: "lz", state: "done" });
   });
+  it("does not work a zone a second time for the plan told twice, but takes one posted after, or the owner's word", async () => {
+    await begin();
+    const zone = (x: object = {}) => fresh({ id: "z1", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
+    const again = zone({ id: "z2", entry: 97, entryZone: [95, 99], stop: 91 });
+    const sent = async () => (await doc()).trades.map((t) => [t.id, t.state]);
+    await put(zone());
+    await tick();
+    await put(again);
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    expect(await sent()).toEqual([["z1", "open"]]);
+    // He is out of the first: the one he had told again stays back.
+    await put(zone({ status: "win" }));
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 60_000 + i * 20_000);
+    expect(await sent()).toEqual([["z1", "done"]]);
+    const d = await doc();
+    expect(d.waiting?.map((w) => [w.id, w.cond])).toEqual([["z2", "held: this zone was worked already"]]);
+    expect(d.decisions.map((x) => x.id)).toEqual(["z1"]);
+    expect(fake.on).toEqual([]);
+    // Another zone of his, and one posted after the first was over, are new plans.
+    const ended = d.trades[0].closedAt!;
+    const as = { id: "z2", source: "haven-loma", posted: ended - 1, coin: "ABC", side: "long", zone: { near: 99, far: 95 } };
+    const on = () => true;
+    expect(zoneWorked(d, as, on)).toBe(true);
+    for (const x of [{ posted: ended + 1 }, { source: "coach-a" }, { id: "z1" }, { side: "short" }, { coin: "BTC" }, { zone: { near: 90, far: 88 } }]) expect(zoneWorked(d, { ...as, ...x }, on)).toBe(false);
+    // One that never filled: over where the plan was, not where its order failed or its call was replaced.
+    const not = (x: object) => ({ ...d, trades: [{ ...d.trades[0], filledAt: undefined, ...x }] });
+    for (const x of [{ how: "the coach is out" }, { how: "not filled in time" }, { how: "cancelled", quit: true as const }, { state: "resting" as const, closedAt: undefined }]) expect(zoneWorked(not(x), as, on)).toBe(true);
+    for (const how of ["refused: no margin", "never reached Propr", "cancelled"]) expect(zoneWorked(not({ how }), as, on)).toBe(false);
+    expect(zoneWorked(not({ how: "the coach is out" }), as, () => false)).toBe(false);
+    // The owner lets it go.
+    await put({ ...again, own: { hold: false } } as never);
+    await m.proprLiveTick(now() + 300_000);
+    expect((await sent())[0]).toEqual(["z2", "resting"]);
+  });
+  it("works a zone whose call was replaced by another before anything filled", async () => {
+    await begin();
+    const zone = (id: string) => fresh({ id, source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115 } as never);
+    await put(zone("z1"));
+    await tick();
+    await tick();
+    await put(zone("z2"));
+    await store.remove("trades", "z1");
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 20_000 + i * 20_000);
+    expect((await doc()).trades.map((t) => [t.id, t.state])).toEqual([["z2", "resting"], ["z1", "done"]]);
+  });
   it("keeps a part of a zone that fills while the first order is gone, and takes the rest back when the coach takes profit", async () => {
     await begin();
     const zone = (x: object = {}) => fresh({ id: "lz", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
@@ -2290,6 +2346,72 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await put(zone({ status: "open", events: [{ at: iso(now() + at), kind: "tp", pct: 50, price: 105 }] }));
       await over();
       expect(held.length).toBeLessThan(3);
+      expect(parts()).toEqual([]);
+    });
+    const mine = async () => (await doc()).trades.find((x) => x.id === "zr")!;
+    it("sends only as many as there is room for, and no more on a fill the position does not show yet", async () => {
+      await crowd();
+      await pass(5);
+      expect(parts()).toEqual(["99"]);
+      expect(await mine()).toMatchObject({ again: 1 });
+      const p = fake.positions.find((x) => x.base === "ABC")!;
+      const was = p.quantity;
+      fake.fill(fake.on.find((o) => o.base === "ABC" && !o.reduceOnly)!);
+      const is = p.quantity;
+      p.quantity = was;
+      const sent = fake.entries.length;
+      await pass(3);
+      expect(fake.entries).toHaveLength(sent);
+      p.quantity = is;
+      await pass(3);
+      expect(fake.entries).toHaveLength(sent);
+    });
+    it("keeps to what the day may still lose", async () => {
+      await crowd();
+      await pass(3);
+      fake.on.filter((o) => o.base === "ABC" && !o.reduceOnly).forEach((o) => (o.status = "cancelled"));
+      // One other trade stays on, and most of the day's room is lost.
+      for (const coin of ["ETH", "SOL"]) await put(fresh({ id: `o${coin}`, instrument: coin, status: "win" }));
+      fake.fills = [{ tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: "-99.5", fee: "0", executedAt: iso(now()) }] as never;
+      await pass(6);
+      expect((await doc()).on).toBe(true);
+      expect(parts()).toEqual([]);
+    });
+    it("leaves them off when some was taken off on Propr itself", async () => {
+      await crowd();
+      const p = fake.positions.find((x) => x.base === "ABC")!;
+      p.quantity = String(Number(p.quantity) / 2);
+      const before = parts();
+      await over();
+      expect(parts()).toEqual(before);
+    });
+    it("sends none while switched off, nor ones taken back for that", async () => {
+      at = 0;
+      await begin();
+      await put(zone());
+      await pass(3);
+      fake.fill(fake.entries[0]);
+      await pass(2);
+      await press("stop");
+      await pass(3);
+      expect(parts()).toEqual([]);
+      expect((await mine()).room ?? []).toEqual([]);
+      await press("start");
+      await pass(4);
+      expect(parts()).toEqual([]);
+    });
+    it("does not double one whose answer was lost, nor send again one that never left the book", async () => {
+      await crowd();
+      fake.loseNext = true;
+      await over();
+      expect(parts().sort()).toEqual(["97", "98", "99"]);
+      // Marked as taken back while it still rests: the mark goes, so one cancelled by hand later stays off.
+      const d = await doc();
+      await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: d.trades.map((t) => (t.id === "zr" ? { ...t, room: t.rungs!.map((r) => r.id) } : t)) }), iso(Date.now()));
+      await pass(2);
+      expect((await mine()).room).toEqual([]);
+      for (const o of fake.on.filter((o) => o.base === "ABC" && !o.reduceOnly)) o.status = "cancelled";
+      await pass(3);
       expect(parts()).toEqual([]);
     });
     it("does the same for the zone this happened to before it was remembered, not while an older server may still run", async () => {

@@ -21,8 +21,8 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -701,9 +701,11 @@ async function pass(now: number): Promise<void> {
       if (!why && counts && oldGone(now) && t.room?.length) {
         const pos = positions.find((p) => p.base === t.ticket.coin && p.positionSide === t.ticket.side) ?? null;
         const book = liveBook(doc, positions, [], day);
+        // One whose cancel never got through still rests: it was not taken back.
+        t.room = t.room.filter((id) => !orders.some((o) => o.intentId === id && isLive(o)));
         const fits: number[] = [];
         let risk = t.rest ?? 0;
-        for (const i of partsAgain(t, his, orders, pos, t.sz ?? 0, now)) {
+        for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now)) {
           const more = partRisk(t, i);
           if ((book.filled ?? 0) + risk + more + 0.01 > PROPR_LIMITS.openRisk * doc.size || !dayHolds(doc.size, book, risk - (t.rest ?? 0) + more)) break;
           fits.push(i);
@@ -832,6 +834,12 @@ async function pass(now: number): Promise<void> {
         if (why === "waits for a breakout" && !level && !triggerOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
         // Tried enough: the market does not let it in near the price.
         if (ticket?.market && c.status === "planned" && (doc.unfilled?.[his.id] ?? 0) >= BREAK_TRIES) [ticket, why] = [null, "the breakout did not fill"];
+        // The same zone told again is not worked a second time once the first is over: it waits for the owner's word.
+        const zone = ticket?.rungs && ownOf(his).hold !== false ? ladderZone(c) : null;
+        if (ticket && zone && zoneWorked(doc, { id: his.id, source: String(his.source ?? ""), posted: posted * 1000, coin: ticket.coin, side: ticket.side, zone }, (id) => calls.has(id))) {
+          waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: ticket.side, entry: pilotPlan(his)?.entry ?? 0, cond: "held: this zone was worked already" });
+          continue;
+        }
         // Room for it may come: it waits, and is looked at again.
         if (proprLater(why) && !(level && /breakout/.test(why!))) {
           waiting.push({ id: his.id, source: String(his.source ?? ""), instrument: his.instrument, side: String(c.side ?? ""), entry: pilotPlan(his)?.entry ?? 0, cond: why! });

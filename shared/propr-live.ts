@@ -280,6 +280,22 @@ export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: numb
   }
   return out;
 }
+/**
+ * Whether a zone about to be worked in parts was worked already: a trade of the same coach, coin and side that met it
+ * was on when the call was posted, so it is that plan told again (or saved twice), not a new one after it ended. One
+ * that never filled counts where the plan itself was over (the coach out, its time up, the owner's word), not where
+ * its order failed or its call was replaced by another on the sheet.
+ */
+export function zoneWorked(doc: ProprLive, c: { id: string; source: string; posted: number; coin: string; side: string; zone: { near: number; far: number } }, onSheet: (id: string) => boolean): boolean {
+  const [lo, hi] = [Math.min(c.zone.near, c.zone.far), Math.max(c.zone.near, c.zone.far)];
+  return doc.trades.some((t) => {
+    if (t.id === c.id || t.source !== c.source || t.ticket.coin !== c.coin || t.ticket.side !== c.side || !t.ticket.rungs) return false;
+    if (t.state === "done" && !t.filledAt && !t.quit && !(onSheet(t.id) && ["the coach is out", "not filled in time"].includes(t.how ?? ""))) return false;
+    const at = [t.ticket.entry, ...t.ticket.rungs.map((r) => r.entry)];
+    return Math.min(...at) <= hi && Math.max(...at) >= lo && c.posted <= (t.closedAt ?? Infinity);
+  });
+}
+
 export const emptyLive = (size: number): ProprLive => ({ on: false, account: null, size, from: 0, trades: [], decisions: [] });
 
 export const num = (v: unknown): number => {
@@ -397,11 +413,14 @@ export const partRisk = (t: LiveTrade, i: number): number => t.ticket.rungs![i].
  * trade is on and stands as it did, and price has not passed them (sent then, they would fill at once). Whether there
  * is room is the caller's to say. A part is one of them only when Propr lists its order as gone with nothing filled.
  */
-export function partsAgain(t: LiveTrade, c: CoachTrade | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number): number[] {
+export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number): number[] {
   const { rungs, side } = t.ticket;
   if (!t.room?.length || !t.rungs || !rungs || t.state !== "open" || !pos || t.how || t.quit || t.noMore || t.sends.length || (t.again ?? 0) >= ROOM_TRIES) return [];
   if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || nowMs - t.posted > PROPR_LIMITS.staleWaitMs || expired(c, nowMs)) return [];
   if (tradeEvents(c).some((e) => e.kind === "close") || worked(t, c, wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals), szDecimals)) return [];
+  // Less on than was filled: a fill the position does not show yet, whose risk is counted nowhere, or some taken off on Propr itself.
+  const filled = num(entry?.cumulativeQuantity) + t.rungs.reduce((x, r) => x + num(orders.find((o) => o.intentId === r.id)?.cumulativeQuantity), 0);
+  if (num(pos.quantity) < Math.max(filled, t.qty ?? 0) * (1 - EPS)) return [];
   const dir = side === "long" ? 1 : -1;
   const mark = num(pos.markPrice);
   return t.rungs.flatMap((r, i) => {
