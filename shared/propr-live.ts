@@ -113,6 +113,8 @@ export interface LiveTrade {
   gone?: number;
   /** The owner's own stop and target, in this market's prices. They stand over the coach's until taken away. */
   mine?: { stop?: number; target?: number };
+  /** The owner took his own target away and the coach has none: what is on the book as one goes. */
+  noTarget?: true;
   /** The price it was filled at, as Propr has the position. */
   fill?: number;
   /** The scale its size was worked out with (1 left out). */
@@ -429,6 +431,9 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
       if (nowMs - (t.targetSent ?? 0) > STOP_EVERY_MS) out.push({ do: "target", price: want, positionId, qty });
     }
     else if (tps.length > 1) out.push({ do: "cancel", orders: tps.filter((o) => o !== there).map((o) => o.orderId) });
+  } else if (t.noTarget) {
+    const tps = exits.filter(isTarget);
+    if (tps.length) out.push({ do: "cancel", orders: tps.map((o) => o.orderId) });
   }
   let left = qty;
   // The coach's share is of his whole trade: of ours, less what the owner has already taken off himself.

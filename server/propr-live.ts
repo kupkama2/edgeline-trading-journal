@@ -932,6 +932,15 @@ export async function stopWithout(t: LiveTrade): Promise<number> {
   return wantedStop({ ...t, soft, mine: undefined, stop: soft?.hard ?? t.ticket.stop }, call ? shiftCall(call, t.gap ?? 0) : null, Math.floor(Date.now() / 1000), szDecimals);
 }
 
+/** The target a trade has without the owner's own: the coach's as it stands, null when he gives none. His own trade's is the one he opened it with. */
+export async function targetWithout(t: LiveTrade): Promise<number | null> {
+  const row = isHand(t.id) || t.id.startsWith("lv:") ? null : await callSheetStore.get("trades", t.id);
+  const c = row && coachTrade(row.body, t.id);
+  const plan = c && pilotPlan(shiftCall({ ...c, own: undefined }, t.gap ?? 0));
+  if (!plan) return t.ticket.target;
+  return plan.target == null ? null : hlPrice(plan.target, (await hlMarket(t.ticket.coin)).szDecimals);
+}
+
 export const until = async <T>(read: () => Promise<T | null | undefined | false>): Promise<T | null> => {
   for (let i = 0; i < 12; i++) {
     const got = await read();
@@ -1112,22 +1121,25 @@ export function registerProprLiveRoutes(app: Express): void {
               if (v === null) delete mine[k];
               else if (v !== undefined) mine[k] = v;
             }
-            // The target on the book is his: the one it was sent with is put back in its place.
-            if (t.state === "open" && want.data.target === null && t.mine?.target != null && t.ticket.target != null) mine.target = t.ticket.target;
+            // The target on the book is his: the coach's is put in its place, or none where he has none.
+            const back = want.data.target === null && t.mine?.target != null ? await targetWithout(t) : undefined;
+            if (back != null) mine.target = back;
             const mark = doc.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)?.mark ?? null;
             const problem = mineProblem(t, mine, t.state === "open" ? mark : null);
             if (problem) return { message: problem };
             if (t.state === "open" && want.data.stop === null) {
               // His own taken away: back to the coach's, also where that is farther, and followed from there.
-              const back = await stopWithout(t);
-              if (mark != null && mark > 0 && (t.ticket.side === "long" ? mark <= back : mark >= back)) return { message: "The stop it would go back to is past the price now. Use Close trade." };
-              t.stop = back;
+              const to = await stopWithout(t);
+              if (mark != null && mark > 0 && (t.ticket.side === "long" ? mark <= to : mark >= to)) return { message: "The stop it would go back to is past the price now. Use Close trade." };
+              t.stop = to;
               delete t.stopSent;
               // One of his still on its way and refused does not bring the record back to the stop before it.
-              for (const s of t.sends) if (s.was != null && (t.ticket.side === "long" ? s.was > back : s.was < back)) delete s.was;
+              for (const s of t.sends) if (s.was != null && (t.ticket.side === "long" ? s.was > to : s.was < to)) delete s.was;
             }
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
+            if (back === null) t.noTarget = true;
+            else if (mine.target != null) delete t.noTarget;
             // A new target of his goes out on the next pass, not after the wait for the one before.
             if (want.data.target !== undefined) delete t.targetSent;
             await save(doc);

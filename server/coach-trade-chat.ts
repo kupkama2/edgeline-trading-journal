@@ -50,7 +50,7 @@ async function onPropr(id: string): Promise<unknown> {
     return null;
   }
   const t = doc.trades?.find((x) => x.id === id);
-  if (t) return { state: t.state === "resting" ? "order resting" : t.state === "open" ? "position open" : `ended: ${t.how ?? ""}`, market: t.ticket.coin, entry: t.ticket.entry, stop: t.stop, target: t.mine?.target ?? t.ticket.target, size: t.ticket.size, riskDollars: t.ticket.risk, yourOwn: t.mine ?? null, result: t.pnl ?? null };
+  if (t) return { state: t.state === "resting" ? "order resting" : t.state === "open" ? "position open" : `ended: ${t.how ?? ""}`, market: t.ticket.coin, entry: t.ticket.entry, stop: t.stop, target: t.mine?.target ?? (t.noTarget ? null : t.ticket.target), size: t.ticket.size, riskDollars: t.ticket.risk, yourOwn: t.mine ?? null, result: t.pnl ?? null };
   const w = doc.waiting?.find((x) => x.id === id);
   if (w) return { state: "waiting", for: w.cond ?? (w.off != null ? `price within 10% of the entry, now ${(w.off * 100).toFixed(1)}% away` : "its market") };
   const d = doc.decisions?.find((x) => x.id === id);

@@ -227,7 +227,7 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const stopNow = t.mine?.stop ?? t.stop;
-  const targetNow = t.mine?.target ?? t.ticket.target;
+  const targetNow = t.mine?.target ?? (t.noTarget ? null : t.ticket.target);
   const [stop, setStop] = useState(String(stopNow));
   const [target, setTarget] = useState(targetNow == null ? "" : String(targetNow));
   const send = async (body: object) => {
@@ -294,7 +294,7 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
               <label className="flex items-center gap-1.5" title="Your own stop on Propr, in this market's prices. Nearer only: never farther than the one the trade was sized to. Empty goes back to the coach's.">
                 Stop <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.stop != null ? "border-sky-500/60" : ""}`} data-testid={`propr-stop-${t.id}`} />
               </label>
-              <label className="flex items-center gap-1.5" title="Your own target on Propr, in this market's prices">
+              <label className="flex items-center gap-1.5" title="Your own target on Propr, in this market's prices. Empty goes back to the coach's, or to none.">
                 Target <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={`${field} ${t.mine?.target != null ? "border-sky-500/60" : ""}`} data-testid={`propr-target-${t.id}`} />
               </label>
               <button type="button" disabled={busy} onClick={edit} className="rounded border border-primary bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50" data-testid={`propr-edit-${t.id}`}>Set</button>

@@ -2712,6 +2712,48 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await m.proprLiveTick(now() + 25_000);
       expect(fake.entries).toHaveLength(1);
     });
+    const targets = () => fake.on.filter((o) => o.type === "take_profit_limit").map((o) => o.triggerPrice);
+    it("takes his target off the book where the coach has none, also while Propr lists it late, and puts on a new one", async () => {
+      await begin();
+      await put(fresh({ entry: 100, target: undefined }));
+      await tick();
+      fake.fill(fake.entries[0]);
+      await tick();
+      await expect(desk.deskCheck({ do: "trade", id: "t1", act: "edit", target: null })).rejects.toThrow(/no target of your own/);
+      await press("edit", "t1", { target: 120 });
+      await tick();
+      await tick();
+      expect(targets()).toEqual(["120"]);
+      lateList();
+      const card = await desk.deskCheck({ do: "trade", id: "t1", act: "edit", target: null });
+      expect(card.line).toBe("ABC long: no target");
+      expect((await press("edit", "t1", card.live)).status).toBe(200);
+      for (let i = 0; i < 3; i++) await tick();
+      expect(targets()).toEqual([]);
+      expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["95"]);
+      await press("edit", "t1", { target: 125 });
+      for (let i = 0; i < 3; i++) await tick();
+      expect(targets()).toEqual(["125"]);
+      expect((await doc()).trades[0].noTarget).toBeUndefined();
+    });
+    for (const resting of [false, true])
+      it(`goes back to the coach's target when it was sent with the owner's, taken away ${resting ? "before" : "after"} it filled`, async () => {
+        await begin();
+        await put(fresh({ entry: 100, target: 115, own: { target: 130, at: { target: iso(now()) } } } as never));
+        await tick();
+        expect((await doc()).trades[0]).toMatchObject({ ticket: { target: 130 }, mine: { target: 130 } });
+        const fill = async () => {
+          fake.fill(fake.entries[0]);
+          await tick();
+        };
+        if (!resting) await fill();
+        const card = await desk.deskCheck({ do: "trade", id: "t1", act: "edit", target: null });
+        expect(card.line).toBe("ABC long: target back to 115");
+        expect((await press("edit", "t1", card.live)).status).toBe(200);
+        if (resting) await fill();
+        for (let i = 0; i < 4; i++) await tick();
+        expect(targets()).toEqual(["115"]);
+      });
     it("does not go back to a target the price is already past", async () => {
       await begin();
       await put(fresh({ entry: 100 }));

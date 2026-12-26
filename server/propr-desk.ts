@@ -19,7 +19,7 @@ import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr } from "./propr-api";
-import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, oldGone, stopWithout, until } from "./propr-live";
+import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, oldGone, stopWithout, targetWithout, until } from "./propr-live";
 
 /** It cannot be done, and nothing was: said to the owner. */
 export class DeskNo extends Error {}
@@ -199,22 +199,22 @@ async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise
     return { line: `${name}: ${a.x ?? 1}× the usual risk`, button: "Set size", live: { do: "scale", id: a.id, x: a.x ?? 1 } };
   }
   if (a.stop === undefined && a.target === undefined) no("Give a stop or a target.");
-  // Where his own is taken away from a trade that is on, the card says the price it goes back to.
-  const back = { stop: t!.state === "open" && a.stop === null ? await stopWithout(t!) : null, target: t!.state === "open" && a.target === null ? t!.ticket.target : null };
-  if (t!.state === "open" && a.target === null && back.target == null) no("It had no target to go back to.");
+  // Where his own is taken away, the card says the price it goes back to.
+  const wasMine = t!.mine?.target != null;
+  if (a.target === null && !wasMine) no("It has no target of your own.");
+  const back = { stop: t!.state === "open" && a.stop === null ? await stopWithout(t!) : null, target: a.target === null ? await targetWithout(t!) : null };
   const mine = { ...t!.mine };
-  const wasMine = mine.target != null;
   for (const k of ["stop", "target"] as const) {
     if (a[k] === null) delete mine[k];
     else if (a[k] !== undefined) mine[k] = a[k]!;
   }
   // Checked like one he types: past the price, the press would sell at once.
-  if (wasMine && back.target != null) mine.target = back.target;
+  if (back.target != null) mine.target = back.target;
   const p = n.positions.find((x) => x.base === t!.ticket.coin && sideOf(x) === t!.ticket.side);
   const problem = mineProblem(t!, mine, t!.state === "open" && p ? num(p.markPrice) : null);
   if (problem) no(problem);
   const whose = t!.id.startsWith("me:") ? "the one it was opened with" : "the coach's";
-  const says = (k: "stop" | "target") => (a[k] === undefined ? [] : [a[k] === null ? `${k} back to ${back[k] == null ? whose : hlWire(back[k]!)}` : `${k} ${hlWire(a[k]!)}`]);
+  const says = (k: "stop" | "target") => (a[k] === undefined ? [] : [a[k] === null && k === "target" && back.target == null ? "no target" : a[k] === null ? `${k} back to ${back[k] == null ? whose : hlWire(back[k]!)}` : `${k} ${hlWire(a[k]!)}`]);
   return { line: `${name}: ${[...says("stop"), ...says("target")].join(", ")}`, button: "Set", live: { do: "edit", id: a.id, ...(a.stop === undefined ? {} : { stop: a.stop }), ...(a.target === undefined ? {} : { target: a.target }) } };
 }
 
