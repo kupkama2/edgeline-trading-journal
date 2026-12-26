@@ -404,15 +404,18 @@ function candlesJson(): Promise<{ gen: number; json: string }> {
   if (candlesBuilt?.gen === gen) return Promise.resolve(candlesBuilt);
   if (candlesBuilding?.gen === gen) return candlesBuilding.made;
   const made = (async () => {
-    const out: Record<string, unknown> = {};
     // Only the names are listed; the documents come from what the store keeps (the price run has just written them).
     const ids = (await callSheetStore.ids("candles")).map((d) => d.id).filter((id) => !id.includes("@"));
-    const bodies = await callSheetStore.candleBodies(ids);
-    for (const id of ids) {
-      const body = bodies.get(id);
-      if (body != null) out[id] = parse(body);
+    // Each document's own text, joined: none is read into numbers and written out again (callSheetStore.candleTexts).
+    const texts = await callSheetStore.candleTexts(ids);
+    const parts: string[] = [];
+    // In the order an object's keys are written out, whole numbers first, so the answer is the text it always was.
+    const whole = (id: string) => /^(0|[1-9]\d{0,9})$/.test(id) && Number(id) < 4294967295;
+    for (const id of [...ids.filter(whole).sort((a, b) => Number(a) - Number(b)), ...ids.filter((id) => !whole(id))]) {
+      const text = texts.get(id);
+      if (text != null) parts.push(`${JSON.stringify(id)}:${text}`);
     }
-    const built = { gen, json: JSON.stringify(out) };
+    const built = { gen, json: `{${parts.join(",")}}` };
     if (callSheetGen.candles === gen) candlesBuilt = built;
     return built;
   })().finally(() => {
