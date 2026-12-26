@@ -69,7 +69,7 @@ export async function readDesk(): Promise<Desk & { on: boolean; halted: string |
 }
 
 /** What the trade would be, held to the same rules as a coach's; refused with the reason. `ask` reads without setting the leverage. */
-async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string, ask: boolean, now = Date.now()): Promise<{ call: CoachTrade; ticket: ProprTicket; leverage: number }> {
+async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string, ask: boolean, now = Date.now()): Promise<{ call: CoachTrade; ticket: ProprTicket; leverage: number; sz: number }> {
   const { doc, account } = n;
   if (!doc.on) no(`Propr is off${doc.halted ? ` (${doc.halted})` : ""}. Press Start on its page first.`);
   // The server being replaced may not know this trade, and would take it back.
@@ -128,7 +128,7 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
   const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale);
   if (!ticket) return no(why === "waits for a breakout" ? `Price is already past ${hlWire(entry)}: a limit there fills at once. Leave the entry out to go in at the price now.` : `Not sent: ${why}.`);
   if (!dayHolds(doc.size, book, ticket.risk)) no("Not sent: with everything else going wrong too, it could pass the day's limit.");
-  return { call, ticket, leverage: market.leverage ?? 1 };
+  return { call, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals };
 }
 
 const orderAt = (n: Now, id: string): DeskPx => n.orders.find((o) => o.orderId === id && isLive(o)) ?? no("That order is no longer on Propr.");
@@ -326,14 +326,14 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     // The same press again, after an answer that was lost.
     const had = doc.trades.find((t) => t.id === id);
     if (had) return had.state === "done" ? no(`That order is off: ${had.how ?? ""}`) : had.sends[0]?.refused ? no(`Propr refused it: ${had.sends[0].refused}`) : "Already sent.";
-    const { call, ticket, leverage } = await ticketOf(n, a, id, false);
+    const { call, ticket, leverage, sz } = await ticketOf(n, a, id, false);
     if (at != null && Math.abs(ticket.entry - at) > PROPR_LIMITS.drift * Math.abs(at - ticket.stop)) no("Price has moved since this was worked out. Look at it again.");
     const plan = pilotPlan(call)!;
     // From now, not from the press: how long it is given to show on Propr is counted from here.
     const sent = Date.now();
     // Sent between two of the loop's passes (`woken`): the next may come before Propr lists it.
     const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, sent, id, part));
-    const t: LiveTrade = { id, source: "you", instrument: call.instrument, ticket, leverage, at: sent, posted: sent, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0, woken: true }], n: 0 };
+    const t: LiveTrade = { id, source: "you", instrument: call.instrument, ticket, leverage, sz, at: sent, posted: sent, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0, woken: true }], n: 0 };
     doc.trades = [t, ...doc.trades];
     // Kept before it is sent: whatever comes back, the sender follows it from here.
     await saveLive(doc);
