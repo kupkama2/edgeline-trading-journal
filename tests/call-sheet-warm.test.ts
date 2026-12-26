@@ -442,6 +442,32 @@ describe.skipIf(!process.env.DATABASE_URL)("the Call Sheet's answers are ready b
     }
   });
 
+  it("this server's own write made from the other server's document does not hide what that one changed", async () => {
+    const { warmCallSheet } = await import("../server/call-sheet-api");
+    await warmCallSheet();
+    const { callSheetStore } = await import("../server/storage");
+    const { ask, close } = await page();
+    const btc = (c: number[]) => ({ instrument: "BTC", tf: 900, t: c.map((_, i) => i + 1), c });
+    try {
+      // The tab reads BTC while this server saves another symbol: BTC is sent and not kept.
+      callSheetStore.reread("candles");
+      seen.afterRead = () => callSheetStore.set("candles", "ETH", JSON.stringify({ instrument: "ETH", tf: 900, t: [1], c: [9] }), "2026-01-02T00:00:00.000Z");
+      const first = await ask("/candles");
+      expect(seen.afterRead).toBeNull();
+      const tab = held(first);
+      expect(JSON.parse(text(first)).candles.BTC.c).toEqual([5, 6, 7]);
+      // The other server ends the third bar and begins a fourth; this one reads that and moves the fourth alone.
+      await other("BTC", btc([5, 6, 8, 9]), "candles");
+      expect(JSON.parse((await callSheetStore.get("candles", "BTC"))!.body).c).toEqual([5, 6, 8, 9]);
+      await callSheetStore.set("candles", "BTC", JSON.stringify(btc([5, 6, 8, 10])), "2026-01-02T00:00:01.000Z");
+      const got = await since(ask, tab);
+      const all = got.candles?.BTC ?? got.changed!.BTC.doc;
+      expect(all.c).toEqual([5, 6, 8, 10]);
+    } finally {
+      close();
+    }
+  });
+
   it("a look at the candles that failed lets go of all of them, as before: a tab gets every symbol", async () => {
     const { warmCallSheet } = await import("../server/call-sheet-api");
     await warmCallSheet();

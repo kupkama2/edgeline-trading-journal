@@ -474,9 +474,10 @@ const forgetChanges = () => {
 };
 /**
  * Called with the write's number already given out, and before what is kept is replaced: that is what the write is
- * compared with. True when the body was read here and is the text of a JSON object.
+ * compared with, unless it is known to have missed one (`whole`). True when the body was read here and is the text of
+ * a JSON object.
  */
-const noteCandles = (id: string, body: string | null): boolean => {
+const noteCandles = (id: string, body: string | null, whole = false): boolean => {
   if (id.includes("@")) return false;
   let from = WHOLE;
   let object = false;
@@ -485,7 +486,7 @@ const noteCandles = (id: string, body: string | null): boolean => {
     if (prev && body) {
       const now = JSON.parse(body);
       object = now != null && typeof now === "object" && !Array.isArray(now);
-      from = changedFrom(JSON.parse(prev.body), now);
+      if (!whole) from = changedFrom(JSON.parse(prev.body), now);
     }
   } catch {
     /* not a document that can be compared: it goes whole */
@@ -600,8 +601,11 @@ export const callSheetStore = {
     // Written, it always says its version. Asked in the moment the connections drop, it can come back with nothing though it never ran.
     if (!rows[0]) throw new Error(`${collection}/${id} was not saved`);
     bumpGen(collection, id);
+    // Not the version after the one known here: another server wrote in between, and what is kept may be its document,
+    // which no tab was told of. The change is then the whole of it, not what differs from that.
+    const between = collection === "candles" && rows[0].version !== (parseInt(candleRows.get(id) ?? "0", 10) || 0) + 1;
     if (collection === "candles") candleRows.set(id, `${rows[0].version}:${updatedAt}`);
-    const object = collection === "candles" && noteCandles(id, body);
+    const object = collection === "candles" && noteCandles(id, body, between);
     if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt }, object);
     return rows[0].version;
   },
