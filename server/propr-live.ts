@@ -963,7 +963,9 @@ async function pass(now: number): Promise<void> {
       if (isLive(o)) await propr.cancel(account, o.orderId).catch((err) => console.error(`[propr-live] late test order: ${said(err)}`));
       else if (!tried.told && num(o.cumulativeQuantity) > 0 && positions.some((x) => x.base === tried.coin && (o.positionId ? x.positionId === o.positionId : x.positionSide === orderSide(o)))) {
         tried.told = true;
-        tell(`an order of the failed test filled late: ${hlWire(num(o.quantity))} ${tried.coin} ${orderSide(o)} is on, with its stop. Close it.`);
+        // Kept first: a pass that fails further on would say it again every time.
+        await save(doc);
+        tell(`an order of the failed test filled late: ${hlWire(num(o.cumulativeQuantity))} ${tried.coin} ${orderSide(o)} is on, with its stop. Close it.`);
       }
     }
   }
