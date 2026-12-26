@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, results, scaleWanted, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, partsAgain, results, scaleWanted, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -14,6 +14,25 @@ const filled = order({ status: "filled", cumulativeQuantity: "2" });
 const steps = (t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], p: PxPosition | null, off: string | null = null) => liveSteps(t, c, entry, orders, p, 2, NOW + 60_000, off);
 
 describe("propr live: what a trade needs", () => {
+  it("sends a part of a zone again only when it was taken back for room, is gone unfilled, and price is still short of it", () => {
+    const t = (x: Partial<LiveTrade> = {}) => live({ ticket: { ...live().ticket, rungs: [{ entry: 99, size: 1 }, { entry: 98, size: 1 }] }, rungs: [{ id: "r1", stop: "x1" }, { id: "r2", stop: "x2" }], room: ["r1", "r2"], ...x });
+    const gone = (id: string, x: Partial<PxOrder> = {}) => order({ orderId: id, intentId: id, status: "cancelled", ...x });
+    const both = [gone("r1"), gone("r2")];
+    const on = call({ status: "open" });
+    const again = (x: Partial<LiveTrade> = {}, c: CoachTrade | null = on, orders = both, p: PxPosition | null = pos()) => partsAgain(t(x), c, orders, p, 2, NOW + 60_000);
+    expect(again()).toEqual([0, 1]);
+    expect(again({ room: ["r2"] })).toEqual([1]);
+    expect(again({ room: undefined })).toEqual([]);
+    expect(again({}, on, [gone("r1", { cumulativeQuantity: "0.4" }), gone("r2", { status: "open" })])).toEqual([]);
+    // Not listed: not known to be gone.
+    expect(again({}, on, [gone("r2")])).toEqual([1]);
+    // Price is past the nearer one, or not known.
+    expect(again({}, on, both, pos({ markPrice: "98.5" }))).toEqual([1]);
+    expect(again({}, on, both, pos({ markPrice: "0" }))).toEqual([]);
+    expect(again({}, on, both, null)).toEqual([]);
+    for (const x of [{ how: "x" }, { quit: true }, { noMore: true }, { again: 5 }, { state: "resting" }, { cuts: [{ at: "x", pct: 50 }] }, { mine: { stop: 97 } }, { sends: [{ orders: [], sent: 1 }] }] as Partial<LiveTrade>[]) expect(again(x)).toEqual([]);
+    for (const c of [null, call({ status: "win" }), call({ status: "open", side: "short", stop: 105, target: 85 }), call({ status: "open", events: [{ at: iso(NOW), kind: "tp", pct: 50, price: 105 }] } as never), call({ status: "open", events: [{ at: iso(NOW), kind: "stop", price: 97 }] } as never)]) expect(again({}, c)).toEqual([]);
+  });
   it("leaves a waiting order alone until the coach drops or changes it, or the sender is off", () => {
     const t = live({ state: "resting", filledAt: undefined });
     const o = order();
@@ -2220,6 +2239,95 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Not put aside: they wait for room.
     expect(d.waiting?.filter((w) => w.cond === "too much is at risk already").length).toBeGreaterThan(0);
     expect(d.decisions.filter((x) => x.why === "too much is at risk already")).toEqual([]);
+  });
+  describe("a zone whose parts were taken back for want of room", () => {
+    const zone = (x: object = {}) => fresh({ id: "zr", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
+    const parts = () => fake.on.filter((o) => o.base === "ABC" && !o.reduceOnly).map((o) => o.price);
+    let at = 0;
+    const pass = async (n = 1) => {
+      for (let i = 0; i < n; i++) await m.proprLiveTick(now() + (at += 20_000));
+    };
+    /** The zone's first order fills, then others' trades fill until its parts no longer fit; those then end. */
+    const crowd = async () => {
+      at = 0;
+      await begin();
+      await put(zone());
+      await pass(3);
+      expect(parts()).toEqual(["100", "99", "98", "97"]);
+      fake.fill(fake.entries[0]);
+      await pass(3);
+      // On their own these hold; with the parts on top they do not.
+      for (const coin of ["BTC", "ETH", "SOL"]) await put(fresh({ id: `o${coin}`, instrument: coin }));
+      await pass(3);
+      for (const o of fake.entries.filter((o) => o.base !== "ABC" && o.status === "open")) fake.fill(o);
+      await pass(2);
+    };
+    const over = async () => {
+      for (const coin of ["BTC", "ETH", "SOL"]) await put(fresh({ id: `o${coin}`, instrument: coin, status: "win" }));
+      await pass(8);
+    };
+    it("sends them again once there is room, each with its stop, and only once", async () => {
+      await crowd();
+      const held = parts();
+      expect(held.length).toBeLessThan(3);
+      await over();
+      expect(parts().sort()).toEqual(["97", "98", "99"]);
+      const t = (await doc()).trades.find((x) => x.id === "zr")!;
+      expect(t).toMatchObject({ state: "open", stop: 92 });
+      expect(t.rest).toBeGreaterThan(0);
+      expect(fake.on.filter((o) => o.base === "ABC" && o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["92", "92", "92", "92"]);
+      const sent = fake.entries.length;
+      await pass(5);
+      expect(fake.entries).toHaveLength(sent);
+      // One of them fills like any other part.
+      fake.fill(fake.on.find((o) => o.base === "ABC" && !o.reduceOnly && o.price === "99")!);
+      await pass(4);
+      expect((await doc()).trades.find((x) => x.id === "zr")).toMatchObject({ added: 1, state: "open" });
+    });
+    it("leaves them off once the coach has taken profit", async () => {
+      await crowd();
+      const held = parts();
+      await put(zone({ status: "open", events: [{ at: iso(now() + at), kind: "tp", pct: 50, price: 105 }] }));
+      await over();
+      expect(held.length).toBeLessThan(3);
+      expect(parts()).toEqual([]);
+    });
+    it("does the same for the zone this happened to before it was remembered, not while an older server may still run", async () => {
+      at = 0;
+      await begin();
+      const id = "2026-12-25-loma-zec-1";
+      await put(zone({ id }));
+      await pass(3);
+      fake.fill(fake.entries[0]);
+      await pass(2);
+      const gone = fake.entries.slice(1);
+      for (const o of gone) o.status = "cancelled";
+      await pass();
+      expect(parts()).toEqual([]);
+      const now2 = await doc();
+      await store.set("meta", "proprLive", JSON.stringify({ ...now2, trades: now2.trades.map((t) => ({ ...t, at: 1798247408109 })) }), iso(Date.now()));
+      m.setBegan(now() + at);
+      await pass(3);
+      expect(parts()).toEqual([]);
+      m.setBegan(0);
+      await pass(3);
+      expect(parts()).toEqual(["99", "98", "97"]);
+      // Taken off by hand after that, they stay off.
+      for (const o of fake.on.filter((o) => !o.reduceOnly)) o.status = "cancelled";
+      await pass(3);
+      expect(parts()).toEqual([]);
+    });
+    it("leaves off a part taken back by hand", async () => {
+      at = 0;
+      await begin();
+      await put(zone());
+      await pass(3);
+      fake.fill(fake.entries[0]);
+      await pass(2);
+      fake.entries[1].status = "cancelled";
+      await pass(5);
+      expect(parts()).toEqual(["98", "97"]);
+    });
   });
   it("scales one order's risk on the owner's word, and takes half of a filled trade off", async () => {
     await begin();
