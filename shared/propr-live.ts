@@ -113,8 +113,8 @@ export interface LiveTrade {
   fill?: number;
   /** The scale its size was worked out with (1 left out). */
   scale?: number;
-  /** Parts the owner took off himself: when, and what share of what was on then. */
-  cuts?: { at: string; pct: number }[];
+  /** Parts the owner took off himself: when, and what share of what was on then. `key` names the press: sent again after a lost answer, it is the same part. */
+  cuts?: { at: string; pct: number; key?: string }[];
   /** When a stop was last sent for the position (ms). */
   stopSent?: number;
   /** The owner asked for it to be closed. */
@@ -176,8 +176,10 @@ export interface LivePosition {
   mark: number;
   /** Dollars, before the fee out. */
   pnl: number;
+  /** How much is on now (absent in a record read before it was kept). */
+  qty?: number;
 }
-export const livePositions = (list: PxPosition[]): LivePosition[] => list.map((p) => ({ id: p.positionId, coin: p.base, side: p.positionSide, mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100 }));
+export const livePositions = (list: PxPosition[]): LivePosition[] => list.map((p) => ({ id: p.positionId, coin: p.base, side: p.positionSide, mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100, qty: num(p.quantity) }));
 /** The same call on the paper pilot: where it got in and how it ended, in R. */
 export interface PaperTrade {
   entry: number;
@@ -208,7 +210,27 @@ export function fillTally(trades: LiveTrade[], paper: Record<string, PaperTrade>
   return out;
 }
 /** What is still lost if the stop in force is hit; nothing once it is past the entry. */
-export const stopRisk = (t: LiveTrade): number => Math.max(0, (t.ticket.side === "long" ? 1 : -1) * (t.ticket.entry - t.stop)) * (t.qty || t.ticket.size);
+/** `on` is how much of it is on now, where the account says: a trade with part taken off risks what is left, not the most it held. */
+export const stopRisk = (t: LiveTrade, on?: number | null): number => Math.max(0, (t.ticket.side === "long" ? 1 : -1) * (t.ticket.entry - t.stop)) * (on ?? (t.qty || t.ticket.size));
+
+/** A part the owner asked off that has not been taken yet. */
+export const cutWaits = (t: LiveTrade): boolean => t.state === "open" && (t.cuts ?? []).some((k) => !t.took.includes(k.at));
+/** The risk the owner asked for on a call, against the usual size: what he pressed, whether or not the order has been sent again at it. */
+export const scaleWanted = (t: LiveTrade, asked: Record<string, number> | undefined): number => (asked ? asked[t.id] ?? 1 : t.scale ?? 1);
+/** Whether something the owner pressed has not been carried out yet: a close, a part off, another size, his stop, orders to take back after Stop. */
+export function livePending(d: { on: boolean; trades: LiveTrade[]; scale?: Record<string, number> }): boolean {
+  return d.trades.some((t) => {
+    if (t.state === "done") return false;
+    if (t.quit || t.sends.length > 0 || cutWaits(t)) return true;
+    if (t.state === "resting") return !d.on || scaleWanted(t, d.scale) !== (t.scale ?? 1);
+    return t.mine?.stop != null && t.mine.stop !== t.stop;
+  });
+}
+/** The page asks every fifteen seconds; every two for a while after a press, until what was pressed has happened. */
+export const LIVE_POLL_MS = 15_000;
+export const LIVE_SOON_MS = 2_000;
+export const LIVE_SOON_FOR_MS = 90_000;
+export const livePollMs = (d: Parameters<typeof livePending>[0] | null | undefined, pressedAt: number, now: number): number => (d && now - pressedAt < LIVE_SOON_FOR_MS && livePending(d) ? LIVE_SOON_MS : LIVE_POLL_MS);
 /** The finished trades' running result, a point a day (UTC). */
 export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: number; cumulativePnL: number }[] {
   const out: { day: string; cumulativeR: number; cumulativePnL: number }[] = [];
