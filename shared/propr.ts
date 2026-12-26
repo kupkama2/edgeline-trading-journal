@@ -417,6 +417,8 @@ export function coachShare(sizes: Record<string, number> | undefined, source: st
 export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
+/** The reason of a call that says too little to be traded: it lapses once the call says enough. */
+export const NO_PLAN = "no usable entry and stop";
 
 /**
  * Whether a waiting call is entered as price goes through its entry, not on a pullback to it, as the paper pilot
@@ -436,7 +438,7 @@ export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: n
  */
 export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, share = 1): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
-  if (!plan) return no("no usable entry and stop");
+  if (!plan) return no(NO_PLAN);
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
   if (!(m.mid > 0)) return no("no live price");
   if (Array.isArray(t.inferred) && t.inferred.includes("setup")) return no("not a call he made");
