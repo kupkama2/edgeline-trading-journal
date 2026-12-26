@@ -72,6 +72,7 @@ describe("a level's box, sent only when it was changed", () => {
 
   it("refuses a slip of the keys, and a price far from the trade's", () => {
     for (const t of ["79.5.", "79..5", "79,5,", "79,5.", "795", "7.95"]) expect(levelEdit(t, 80, 80, 80), t).toBeNaN();
+    for (const [t, near] of [["12 5", 40], ["1.2.5", 100], ["12,5.5", 100], ["10.2.5", 250]] as const) expect(levelEdit(t, near, near, near), t).toBeNaN();
     // Near enough by themselves: refused for how they are typed.
     for (const t of ["79.", "79,", "7,9."]) expect(levelEdit(t, 80, 80, 20), t).toBeNaN();
   });

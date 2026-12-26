@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planSides } from "../shared/terminal-levels";
-import { num, ticketTrades, unreadBoxes } from "../client/src/components/call-sheet/plan-ticket";
+import { num, shareOf, ticketTrades, unreadBoxes } from "../client/src/components/call-sheet/plan-ticket";
 
 describe("a coach's trades ready to place from the Call Sheet", () => {
   it("takes his plan's whole trades, then his logged ones not already among them", () => {
@@ -34,7 +34,12 @@ describe("a price or a risk typed into the ticket", () => {
   });
 
   it("names a box whose text is no number, so it is never sent as an empty one", () => {
-    expect(unreadBoxes([["Entry to", "42"], ["Stop", "43,5"], ["Target", "79..5"], ["Risk", "abc"]])).toEqual(["Target is not a number", "Risk is not a number"]);
+    expect(unreadBoxes([["Entry to", "42"], ["Stop", "43,5"], ["Target", "79..5"], ["Risk", "abc"]])).toEqual(["Target is not a number above 0", "Risk is not a number above 0"]);
     expect(unreadBoxes([["Target", " "]])).toEqual([]);
+  });
+
+  it("reads the first entry's share, and refuses one above the whole", () => {
+    expect(["", "0", "33,5", "50%", "100"].map(shareOf)).toEqual([null, null, 0.335, 0.5, 0.95]);
+    for (const t of ["33,333", "120", "abc", "12.5."]) expect(shareOf(t), t).toBeNaN();
   });
 });

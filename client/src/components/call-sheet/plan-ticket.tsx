@@ -86,7 +86,13 @@ export const num = (s: string) => {
   return x != null && x > 0 ? x : null;
 };
 /** The boxes holding text that is no number, named: an unread target sent as none would be an order without one. */
-export const unreadBoxes = (boxes: [name: string, text: string][]) => boxes.filter(([, text]) => text.trim() !== "" && num(text) == null).map(([name]) => `${name} is not a number`);
+export const unreadBoxes = (boxes: [name: string, text: string][]) => boxes.filter(([, text]) => text.trim() !== "" && num(text) == null).map(([name]) => `${name} is not a number above 0`);
+/** The first entry's share as typed: null for none, NaN for text that is no share, such as "33,333" read as thousands. */
+export const shareOf = (text: string) => {
+  if (text.trim() === "" || parseTypedNumber(text) === 0) return null;
+  const x = num(text);
+  return x != null && x <= 100 ? Math.min(95, x) / 100 : NaN;
+};
 const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 2 : x >= 1 ? 4 : 6 });
 /** Signed dollars through the shared formatter, so a masked page masks them too. */
 const money = (x: number) => fmtMoney(Math.round(x));
@@ -183,10 +189,7 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     return Number.isFinite(x) && x >= 1 && x <= LADDER_MAX_RATIO ? x : 1;
   });
   const [firstPct, setFirstPct] = useState(() => readKept(FIRST_KEY, ""));
-  const firstShare = (() => {
-    const x = num(firstPct);
-    return x != null ? Math.min(95, x) / 100 : null;
-  })();
+  const firstShare = shareOf(firstPct) || null;
   const n = zone ? bits : 1;
   const base = t && coin && num(lo) && num(stop) ? { coin, long: t.side === "long", lo: num(lo)!, hi: num(hi) ?? num(lo)!, stop: num(stop)!, target: num(target), bits: n, mode: skew > 1 ? ("skewed" as const) : ("equal" as const), ratio: skew, first: n > 1 ? firstShare : null } : null;
   const can: Record<VenueId, boolean> = { hl: accounts.length > 0, ownit: !!bridge };
@@ -214,9 +217,9 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     ["Entry to", hi],
     ["Stop", stop],
     ["Target", target],
-    ...(zone && bits > 1 && parseTypedNumber(firstPct) !== 0 ? [["1st %", firstPct] as [string, string]] : []),
     ...(["hl", "ownit"] as const).filter(on).map((v): [string, string] => [`${VENUE_NAME[v]} risk`, risks[v]]),
   ]);
+  if (zone && bits > 1 && Number.isNaN(shareOf(firstPct))) unread.push("1st is not a share of 100%");
   const problems = Array.from(new Set([...unread, ...going.flatMap(problemsOf)]));
   const ready = going.length > 0 && !problems.length && going.every((v) => current[v]) && !hlQ.isFetching && !owQ.isFetching;
   const [armed, setArmed] = useState(false);
