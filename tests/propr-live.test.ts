@@ -217,6 +217,8 @@ describe("propr live: what a trade needs", () => {
     const sent = { ...emptyLive(5000), trades: [rests("sent", 1, 20)] };
     sent.trades[0].ticket.market = true;
     expect(liveBook(sent, [], [], [], NOW).filled).toBeCloseTo(20, 5);
+    sent.trades[0].ticket.rungs = [{ entry: 99, size: 1 }];
+    expect(liveBook(sent, [], [], [], NOW).filled).toBeCloseTo(20, 5);
     expect(Array.from(noRoom(5000, { ...book, filled: 80 }, sent.trades))).toEqual([]);
     // The parts of a zone that is on, not its first order.
     expect(Array.from(noRoom(5000, { ...book, filled: 80 }, [live({ rest: 6 })]))).toEqual(["t1"]);
@@ -4554,7 +4556,10 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 4; i++) await tick();
     expect((await doc()).trades.filter((t) => t.state === "resting")).toHaveLength(n - 2);
     fake.fill(fake.entries[2]);
-    for (let i = 0; i < 4; i++) await tick();
+    // The pass that sees it filled, and the next.
+    for (let i = 0; i < 2; i++) await tick();
+    expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+    for (let i = 0; i < 2; i++) await tick();
     expect((await doc()).trades.filter((t) => t.state === "resting")).toEqual([]);
     expect(await risk("open")).toBeLessThanOrEqual(0.025 * (await doc()).size);
     expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);

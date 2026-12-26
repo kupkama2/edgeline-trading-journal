@@ -1129,6 +1129,8 @@ async function pass(now: number): Promise<void> {
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
     }
   }
+  // Again with what filled in this pass, so that the next, which reads the lists anew, is the second to say so.
+  if (counts) tightBefore = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
 
   const today = new Date(now).toISOString().slice(0, 10);
   if (doc.reported !== today) {
