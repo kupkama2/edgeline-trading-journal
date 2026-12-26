@@ -2,7 +2,7 @@ import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ScreenerTable } from "../client/src/components/screener/table";
-import { OVERSCAN, rowWindow, widestRows, WINDOW_OVER } from "../client/src/lib/screener-window";
+import { FIRST_ROWS, OVERSCAN, rowWindow, watchRows, widestRows, WINDOW_OVER, type RowWindow } from "../client/src/lib/screener-window";
 import { emptyFlags, emptyMetrics, emptyPrice, emptySignals, type ScreenerRow } from "../shared/screener";
 
 /** A run's rows: the n-th is C<n>, each with its own RS so the order is known. */
@@ -58,6 +58,68 @@ describe("the rows of a long table worth drawing", () => {
   });
 });
 
+describe("the window kept up with the page", () => {
+  /** A page of 530 rows that scrolls, with rows of these heights drawn: `top` is where the first row starts. */
+  const page = (...heights: number[]) => {
+    const sum = (n: number) => heights.slice(0, n).reduce((a, h) => a + h, 0);
+    const win = Object.assign(new EventTarget(), { innerHeight: 1000 });
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("requestAnimationFrame", (f: () => void) => frames.push(f));
+    vi.stubGlobal("cancelAnimationFrame", (n: number) => n && (frames[n - 1] = () => {}));
+    const at = { top: 400 };
+    const body = { getBoundingClientRect: () => ({ top: at.top }), querySelectorAll: () => heights.map((_, i) => ({ getBoundingClientRect: () => ({ top: sum(i), bottom: sum(i + 1) }) })) } as unknown as HTMLElement;
+    const seen: [RowWindow, boolean | undefined][] = [];
+    const stop = watchRows(530, () => body, (w, printing) => seen.push([w, printing]));
+    const frame = () => frames.splice(0).forEach((f) => f());
+    return { at, heights, seen, stop, frame, say: (what: string) => win.dispatchEvent(new Event(what)) };
+  };
+
+  it("follows a scroll, once a frame, until it is stopped", () => {
+    const p = page(28);
+    expect(p.seen.map(([w]) => w)).toEqual([{ ...rowWindow(530, 28, 400, 1000), rowH: 28 }]);
+    p.at.top = -5600;
+    p.say("scroll");
+    p.say("scroll");
+    p.frame();
+    expect(p.seen.slice(1).map(([w]) => w)).toEqual([{ ...rowWindow(530, 28, -5600, 1000), rowH: 28 }]);
+    p.say("scroll");
+    p.stop();
+    p.say("scroll");
+    p.frame();
+    expect(p.seen).toHaveLength(2);
+  });
+
+  it("takes a row's height as it is, not rounded, and off all the drawn rows, not the first", () => {
+    expect(page(28.5, 28.5).seen[0][0].rowH).toBe(28.5);
+    expect(page(26.5, 26.25, 26.25, 26.25).seen[0][0].rowH).toBe(26.3125);
+  });
+
+  it("keeps the height it has for a hair's difference: the empty row above would move the page", () => {
+    const p = page(26.5, 26.25, 26.25, 26.25);
+    p.heights[0] = 26.25;
+    p.say("scroll");
+    p.frame();
+    expect(p.seen[1][0].rowH).toBe(26.3125);
+    p.heights.fill(30);
+    p.say("resize");
+    p.frame();
+    expect(p.seen[2][0].rowH).toBe(30);
+  });
+
+  it("draws every row for paper, and goes back to the screen's after", () => {
+    const p = page(28);
+    p.say("beforeprint");
+    expect(p.seen[1]).toEqual([{ from: 0, to: 530, rowH: 28 }, true]);
+    p.say("resize");
+    p.frame();
+    expect(p.seen).toHaveLength(2);
+    p.say("afterprint");
+    p.frame();
+    expect(p.seen[2][0]).toEqual(p.seen[0][0]);
+  });
+});
+
 describe("the rows that give the columns their width", () => {
   it("is the row with the widest cell of each column, each once", () => {
     const widths = [
@@ -91,6 +153,31 @@ describe("the screener's table", () => {
     expect(html).toContain('data-testid="screener-row-C0"');
     expect(html).not.toContain('data-testid="screener-row-C400"');
     expect(html).toContain(`height:${(530 - WINDOW_OVER) * 28}px`);
+  });
+
+  it("scrolled down: an empty row above as tall as the rows it stands for, and each row says its place in the whole", () => {
+    // Drawn without a browser, the table starts from where the window starts: put it where a scroll would.
+    Object.assign(FIRST_ROWS, { from: 180, to: 260, rowH: 28.5 });
+    try {
+      const html = table(rows(530));
+      expect(drawn(html)).toBe(80);
+      expect(html).toContain('data-testid="screener-row-C180"');
+      expect(html).not.toContain('data-testid="screener-row-C179"');
+      expect(html).toMatch(/<tbody[^>]*><tr aria-hidden="true"><td colSpan="\d+" class="p-0" style="height:5130px">/);
+      expect(html).toContain(`height:${270 * 28.5}px`);
+      expect(html).toContain('aria-rowcount="531"');
+      expect(html).toMatch(/aria-rowindex="182"[^>]*aria-label="Open C180"/);
+    } finally {
+      Object.assign(FIRST_ROWS, { from: 0, to: WINDOW_OVER, rowH: undefined });
+    }
+  });
+
+  it("knows Weak from Fast: as many letters, and a wider badge", () => {
+    const list = rows(530);
+    list[3] = { ...list[3], flags: { ...list[3].flags, "4h": { ...list[3].flags["4h"], movingFast: true } } };
+    list[500] = { ...list[500], flags: { ...list[500].flags, "4h": { ...list[500].flags["4h"], weakest: true } } };
+    const sizers = table(list).split("<tr").filter((tr) => tr.includes("visibility:collapse"));
+    expect(sizers.some((tr) => tr.includes(">Weak<"))).toBe(true);
   });
 
   it("keeps the widest cells of the whole table, out of sight and out of reach", () => {

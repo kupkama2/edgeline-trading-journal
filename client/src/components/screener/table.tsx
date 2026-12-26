@@ -1,4 +1,5 @@
 import { SymbolIcon } from "@/components/symbol-icon";
+import { flushSync } from "react-dom";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ArrowUp, Pin } from "lucide-react";
 import { CAPTURE_BAND, TIMEFRAMES, type ScreenerRow, type Timeframe } from "@shared/screener";
@@ -7,7 +8,7 @@ import { sectorOf } from "@shared/sectors";
 import { tickerOf, type FollowedMark } from "@shared/position-moves";
 import { ACCEL_ARROW, fmtPct, fmtUsd, fmtX, heat } from "@/lib/screener";
 import { useClickOrDouble } from "@/components/screener/chart";
-import { rowWindow, widestRows, WINDOW_OVER, type RowWindow } from "@/lib/screener-window";
+import { FIRST_ROWS, watchRows, widestRows, WINDOW_OVER } from "@/lib/screener-window";
 
 export type Filter = "all" | "candidates" | "fast" | "weakest" | "diverging";
 
@@ -146,33 +147,18 @@ export function ScreenerTable({
   /*
    * Only the rows on screen are drawn, and a margin each side: with all 530
    * a sort, a filter or a key in the search laid out twenty thousand elements.
-   * Until the page is measured it is the first rows, which is what is on screen.
    */
   const bodyRef = useRef<HTMLTableSectionElement>(null);
-  const [win, setWin] = useState<RowWindow>({ from: 0, to: WINDOW_OVER });
+  const [win, setWin] = useState(FIRST_ROWS);
   const count = shown.length;
   useEffect(() => {
     if (count <= WINDOW_OVER) return;
-    let frame = 0;
-    const measure = () => {
-      frame = 0;
-      const body = bodyRef.current;
-      if (!body) return;
-      // One row's height off a drawn row: the first is the spacer once scrolled.
-      const rowH = body.querySelector<HTMLElement>("tr[data-row]")?.offsetHeight || 28;
-      const next = rowWindow(count, rowH, body.getBoundingClientRect().top, window.innerHeight);
-      setWin((was) => (was.from === next.from && was.to === next.to && was.rowH === rowH ? was : { ...next, rowH }));
-    };
-    const soon = () => (frame ||= requestAnimationFrame(measure));
-    measure();
-    // Captured: whichever element scrolls the page, and the table's own sideways scroll costs nothing.
-    window.addEventListener("scroll", soon, { capture: true, passive: true });
-    window.addEventListener("resize", soon);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", soon, { capture: true });
-      window.removeEventListener("resize", soon);
-    };
+    return watchRows(count, () => bodyRef.current, (next, printing) => {
+      const set = () => setWin((was) => (was.from === next.from && was.to === next.to && was.rowH === next.rowH ? was : next));
+      // The browser takes the page for printing as soon as it has said so.
+      if (printing) flushSync(set);
+      else set();
+    });
   }, [count, shown]);
   const windowed = count > WINDOW_OVER;
   const to = windowed ? Math.min(count, Math.max(win.to, 1)) : count;
@@ -193,9 +179,9 @@ export function ScreenerTable({
 
   return (
     <div className="-mx-1 overflow-x-auto">
-      <table className="w-full min-w-[820px] border-separate border-spacing-0 text-xs" data-testid="screener-table">
+      <table className="w-full min-w-[820px] border-separate border-spacing-0 text-xs" aria-rowcount={count + 1} data-testid="screener-table">
         <thead>
-          <tr>
+          <tr aria-rowindex={1}>
             <th className="sticky left-0 z-10 w-5 bg-card px-1" />
             <Head sort={sort} setSort={setSort} k="coin" className="sticky left-5 z-10 bg-card text-left">
               Coin
@@ -238,7 +224,8 @@ export function ScreenerTable({
             <th className="px-1 py-1.5 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Flags</th>
           </tr>
         </thead>
-        <tbody ref={bodyRef}>
+        {/* Not an anchor for the browser's own scroll keeping: it would follow a row that a new run or a sort moved, and take the page with it. */}
+        <tbody ref={bodyRef} className="[overflow-anchor:none]">
           {from > 0 && (
             <tr aria-hidden>
               <td colSpan={COLUMNS} className="p-0" style={{ height: from * rowH }} />
@@ -263,6 +250,7 @@ export function ScreenerTable({
                   ? { "aria-hidden": true, inert: "", style: { visibility: "collapse" as const } }
                   : {
                       "data-row": "",
+                      "aria-rowindex": from + i + 2,
                       onClick: () => onOpen(r.coin),
                       // A row is opened by keyboard too: Enter on it, as on a button.
                       tabIndex: 0,
@@ -447,8 +435,8 @@ function cellWidths(r: ScreenerRow, tf: Timeframe, followed?: Map<string, Follow
   const rose = st?.rating != null && st.ratingWas != null ? st.rating - st.ratingWas : null;
   const marks = followed?.get(tickerOf(r.coin)) ?? [];
   const div = r.signals?.[tf]?.divergence;
-  // Each flag is its word and the badge around it.
-  const flags = [f.candidate ? 6 : f.movingFast ? 6 : 0, f.volumeConfirmed ? 5 : 0, r.leverageDriven ? 5 : 0, f.weakest ? 6 : 0, div ? 6 : 0];
+  // Each badge as wide as it is drawn, in pixels, and the gap after it: Weak and Fast have as many letters and are 6 apart.
+  const flags = [f.candidate ? 47 : f.movingFast ? 43 : 0, f.volumeConfirmed ? 37 : 0, r.leverageDriven ? 36 : 0, f.weakest ? 49 : 0, div ? (div === "bearish" ? 44 : 43) : 0];
   return [
     nameWidth(r.coin) + (r.pinned ? 2 : 0) + marks.reduce((n, m) => n + (m.portfolio === "sigil" ? 7 : 8) + (m.state === "held" ? 0 : 2), 0) + (r.error ? 6 : 0),
     ...TIMEFRAMES.map((t) => fmtPct(r.tf[t].rs).length + (t === tf ? (r.tf[t].accel ? 2 : 0) + (r.tf[t].breakout ? 2 : 0) : 0)),
