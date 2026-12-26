@@ -28,11 +28,15 @@ const STALE_PENDING_DAYS = 3;
  */
 export function PendingTradeRow({
   mark,
+  expanded,
+  onSelect,
   t,
   onEdit,
   onResolve,
 }: {
   mark?: number;
+  expanded?: boolean;
+  onSelect?: () => void;
   t: TradeWithTags;
   onEdit: () => void;
   onResolve: () => void;
@@ -59,23 +63,27 @@ export function PendingTradeRow({
       });
     }
   }
+  const Summary = onSelect ? "button" : "div";
   return (
     <Card className="min-w-0 p-3" data-testid={`row-pending-${t.id}`}>
       <div className={`flex items-center gap-2 ${focus ? "flex-wrap" : ""}`}>
-        {t.direction === "long" ? (
-          <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" />
-        ) : (
-          <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />
-        )}
-        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-semibold"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
-        {focus ? <span className="order-last flex basis-full items-center gap-2">
-          <TradeRange mark={mark} order={t.entryPrice} stop={t.initialStop} target={t.initialTarget} short={t.direction === "short"} />
-          <EntryGap entry={t.entryPrice} mark={mark} />
-        </span> : (
-        <span className="min-w-0 truncate font-mono text-[12px] text-muted-foreground">
-          {maskIfQuote(t.sizeUnit, String(t.size))}
-          {t.sizeUnit === "quote" ? " USD" : ""} @ {num(t.entryPrice)}
-        </span>)}
+        <Summary type={onSelect ? "button" : undefined} aria-expanded={expanded} onClick={onSelect}
+          className={onSelect ? "flex min-w-0 flex-1 basis-52 items-center gap-2 rounded text-left hover:bg-secondary/50 aria-expanded:bg-secondary/50" : "contents"}>
+          {t.direction === "long" ? (
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-gain" />
+          ) : (
+            <ArrowDownRight className="h-3.5 w-3.5 shrink-0 text-loss" />
+          )}
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-semibold"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
+          {focus ? <span className={onSelect ? "flex min-w-0 flex-1 items-center gap-2" : "order-last flex basis-full items-center gap-2"}>
+            <TradeRange mark={mark} order={t.entryPrice} stop={t.initialStop} target={t.initialTarget} short={t.direction === "short"} />
+            <EntryGap entry={t.entryPrice} mark={mark} />
+          </span> : (
+          <span className="min-w-0 truncate font-mono text-[12px] text-muted-foreground">
+            {maskIfQuote(t.sizeUnit, String(t.size))}
+            {t.sizeUnit === "quote" ? " USD" : ""} @ {num(t.entryPrice)}
+          </span>)}
+        </Summary>
         {/* A resting order that has sat for days is usually a decision nobody
             made: the level is gone, or the idea is. Age is only worth showing
             once it becomes a question. */}

@@ -1,5 +1,5 @@
 import { downColor, upColor } from "@/lib/chart-theme";
-import { TradeDrawer } from "@/components/trade-drawer";
+import { TradeExpansion } from "@/components/trade-expansion";
 import { TradeLine, tradeButton, tradeGrid } from "@/components/trade-line";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
@@ -127,9 +127,9 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
           {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
         </span>}
       </button>
-      {shown && call && <TradeDrawer symbol={w.instrument} side={w.side} source="Propr · Waiting" onClose={() => setShown(false)}>
+      {shown && call && <TradeExpansion symbol={w.instrument} onClose={() => setShown(false)}>
         <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />
-      </TradeDrawer>}
+      </TradeExpansion>}
     </div>
   );
 }
@@ -158,7 +158,7 @@ function HandRow({ id, coin, side, what, pnl, children, position, order }: { pos
         <span className="ml-auto text-muted-foreground">{what}</span>
         </>}
       </button>
-      {shown && <TradeDrawer symbol={shortCoin(coin)} side={side} source="Propr · By hand" facts={pnl != null && <b className={tone(pnl)}>{fmtMoney(pnl)}</b>} onClose={() => setShown(false)}>
+      {shown && <TradeExpansion symbol={shortCoin(coin)} onClose={() => setShown(false)}>
         {focus && (position || order) && <Suspense fallback={<div className="h-96 animate-pulse bg-secondary" />}>
           <TradeTerminalChart symbol={coin} height={420} testId="propr-manual-chart"
             levels={[
@@ -171,7 +171,7 @@ function HandRow({ id, coin, side, what, pnl, children, position, order }: { pos
         </Suspense>}
         {focus && what && <p className={what === "no stop" ? "text-loss" : "text-muted-foreground"}>{what}</p>}
         <div className="flex flex-wrap items-center justify-end gap-2 px-1 py-2 text-xs text-muted-foreground">{children}</div>
-      </TradeDrawer>}
+      </TradeExpansion>}
     </div>
   );
 }
@@ -434,14 +434,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
         </>}
       </button>
       {!focus && controls}
-      {shown && <TradeDrawer symbol={t.instrument} side={t.ticket.side} source={`Propr · ${hand ? "You" : coachName(sheet.ctx, t.source)}`}
-        facts={<>
-          {pnl != null && <b className={tone(pnl)}>{fmtMoney(pnl)}</b>}
-          {t.state !== "resting" && pnl != null && t.ticket.risk > 0 && <b className={tone(pnl)}>{rText(pnl / t.ticket.risk)}</b>}
-          <span className="text-xs text-muted-foreground">Risk {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}</span>
-          <span className="text-xs text-muted-foreground">Entry {hlWire(t.fill ?? t.ticket.entry)}</span>
-        </>}
-        onClose={() => {setManaging(false); setShown(false);}}>
+      {shown && <TradeExpansion symbol={t.instrument} onClose={() => {setManaging(false); setShown(false);}}>
       {call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
       {!call && (
         <div className="space-y-2 pb-3">
@@ -465,7 +458,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
           </p>
         </div>
       )}
-      </TradeDrawer>}
+      </TradeExpansion>}
     </div>
   );
 });

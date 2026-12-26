@@ -1067,6 +1067,7 @@ export default function TradersSection({ sheet, arg, go }: SectionProps) {
   const ctx = sheet.ctx;
   // Every level's outcome, read from the candles: only the record pages need it, not an open trade.
   // A trade that is no longer on the sheet falls through to the record below, which needs the scores.
+  const focus = useLayout().version === "v5";
   const shown = arg?.startsWith("trade:") ? ctx.trades.find((x) => x.id === arg.slice(6)) : undefined;
   const onTrade = !!shown;
   const closeTrade = () => (hashMoves > 0 ? window.history.back() : go("desk"));
@@ -1097,7 +1098,8 @@ export default function TradersSection({ sheet, arg, go }: SectionProps) {
 
   return (
     <div className="space-y-4">
-      <ReviewQueue ctx={ctx} onOpen={(id) => go("traders", `trade:${id}`)} />
+      <ReviewQueue ctx={ctx} onOpen={(id) => go("traders", `trade:${id}`)}
+        inlineChart={focus ? t => <TradeUnfold ctx={ctx} t={t} go={go} /> : undefined} />
       <p className="text-xs text-muted-foreground">Who is making money and whose levels work. Open a trader for the detail.</p>
       {arg?.startsWith("trade:") && <p className="text-xs text-loss">That trade is no longer on the sheet.</p>}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
