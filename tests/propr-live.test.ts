@@ -3401,6 +3401,25 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Its candles could not be read: it waits.
     expect(d.waiting?.find((w) => w.id === "SOL")?.cond).toBe("no live price");
   });
+  it("sends such a limit at its coach's size, and at the usual one where the day has no room for that", async () => {
+    await begin();
+    const usual = (await doc()).size * PROPR_LIMITS.risk;
+    const said = now() - 5 * 3600_000;
+    mids.BTC = mids.ETH = "109";
+    bars.BTC = bars.ETH = [{ t: Math.floor(said / 900_000) * 900_000, c: 108 }];
+    expect((await press("coach", "coach-a", { risk: usual * 2 })).status).toBe(200);
+    const call = { entry: 100, stop: 98, target: 106, postedAt: iso(said) };
+    await put(fresh({ id: "BTC", instrument: "BTC", ...call }));
+    await tick();
+    const risk = async (id: string) => (await doc()).trades.find((t) => t.id === id)!.ticket.risk;
+    expect(await risk("BTC")).toBeGreaterThan(usual * 1.8);
+    // With that one waiting and this lost, there is room for the usual size only.
+    fake.fills.push({ tradeId: "L", positionId: "x", base: "ZZZ", realizedPnl: String(-usual * 2.4), fee: "0", executedAt: iso(now()) } as never);
+    await put(fresh({ id: "ETH", instrument: "ETH", ...call }));
+    await tick();
+    expect(await risk("ETH")).toBeGreaterThan(usual * 0.9);
+    expect(await risk("ETH")).toBeLessThanOrEqual(usual);
+  });
   it("asks the same of a short, and drops a plan that price has been back to since", async () => {
     await begin();
     const said = now() - 5 * 3600_000;
@@ -4134,6 +4153,47 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect(fake.entries).toHaveLength(1);
     expect((await doc()).trades[0]).toMatchObject({ id: "sw", ticket: { side: "short", market: true } });
+  });
+  it("ends a two-step call at its stop once price has been through its entry, not before", async () => {
+    await begin();
+    const short = { side: "short" as const, entry: 97, stop: 104, target: 70, firstPrice: 103, firstDir: "above" };
+    await put(fresh({ id: "sw", ...short } as never));
+    const go = async (px: number) => {
+      mids.ABC = String(px);
+      fake.mark = px;
+      await tick();
+    };
+    await go(103.5);
+    // On its way up past the stop, before it broke: it still waits.
+    await go(105);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "sw", cond: "waits for a breakout" });
+    // Through the entry and too far to join, then back past the stop: over, whatever price does after.
+    await go(94);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "sw", cond: "price is past the breakout" });
+    await go(105);
+    expect((await doc()).decisions[0]).toMatchObject({ id: "sw", ticket: null, why: "price is past the stop" });
+    await go(96.8);
+    expect(fake.entries).toEqual([]);
+  });
+  it("rests at the entry after a first step short of it, also when the call was waiting for a breakout before", async () => {
+    await begin();
+    const short = { side: "short" as const, entry: 100, stop: 110, target: 70 };
+    const go = async (px: number) => {
+      mids.ABC = String(px);
+      fake.mark = px;
+      await tick();
+    };
+    await put(fresh({ id: "nb", ...short }));
+    await go(97);
+    await store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), broke: { nb: { side: "short", entry: 100 } } }), iso(now()));
+    await put(fresh({ id: "nb", ...short, firstPrice: 99, firstDir: "below" } as never));
+    for (let i = 0; i < 3; i++) await go(99.5);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(0);
+    await go(98.7);
+    await go(98.7);
+    const on = fake.on.filter((o) => !o.reduceOnly);
+    expect(on).toHaveLength(1);
+    expect(Number(on[0].price)).toBe(100);
   });
   it("finds the first step in the candles between two looks, and rests no order until it is there", async () => {
     await begin();

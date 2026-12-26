@@ -443,9 +443,10 @@ export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: n
  * A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. `broke`: the
  * call was seen waiting for price to break its entry. `share`: the coach's own size (`coachShare`). `beyond`: price was
  * past its target already when he said it, so that he waits for it to come back. `inAt`: when he got in (ms), where
- * that was after he gave the plan.
+ * that was after he gave the plan. `through`: price has been through its entry since his first step, so that a move
+ * back past the stop is the end of it, as for any other call.
  */
-export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, share = 1, { beyond = false, inAt }: { beyond?: boolean; inAt?: number } = {}): { ticket: ProprTicket | null; why: string | null } {
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, share = 1, { beyond = false, inAt, through = false }: { beyond?: boolean; inAt?: number; through?: boolean } = {}): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no(NO_PLAN);
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
@@ -464,7 +465,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const dir = long ? 1 : -1;
   const per = Math.abs(plan.entry - plan.stop);
   // On its way from his first step through the entry: until then it may stand anywhere, past the stop too.
-  const f = waiting && breaksIn(t, plan, false) ? firstOf(t) : null;
+  const f = waiting && !through && breaksIn(t, plan, false) ? firstOf(t) : null;
   if (f && dir * (m.mid - plan.entry) <= 0) return no("waits for a breakout");
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
   if (plan.target != null && dir * (m.mid - plan.target) >= 0 && !(waiting && beyond)) return no(waiting ? RAN : "price is past the target");

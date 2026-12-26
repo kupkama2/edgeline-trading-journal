@@ -725,8 +725,8 @@ const firstOpen = (doc: ProprLive, c: CoachTrade): boolean => {
 const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
   const b = doc.broke?.[c.id];
   const plan = b && pilotPlan(c);
-  // A condition he has added since makes the entry the pullback after it.
-  return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c);
+  // A condition or a first step he has added since makes the entry the pullback after it.
+  return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c) && !firstOf(c);
 };
 /**
  * The wider stop a trade of the coach who is out on a candle's close holds on the book, when the trade is sized to
@@ -1259,8 +1259,9 @@ async function pass(now: number): Promise<void> {
         seenNow ??= await listed.all();
         const book = bookOf(doc, positions, seenNow, fills, now);
         const level = his.id.startsWith("lv:");
+        const step = doc.first?.[his.id];
         const judged = (share: number, beyond = false) => {
-          const j = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), share, { beyond, inAt: doc.inAt?.[his.id] });
+          const j = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), share, { beyond, inAt: doc.inAt?.[his.id], through: step?.through });
           // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
           // is counted to there from the start.
           const wide = j.ticket && market && !market.other ? wideStop(c, j.ticket, gap, market.szDecimals) : null;
@@ -1281,6 +1282,9 @@ async function pass(now: number): Promise<void> {
         }
         // No room in the day for a coach's larger size: the usual one, as he had before, not none.
         if (!over && share > 1 && first.why === "could pass the day's limit") first = judged(1, beyond);
+        // Through the entry after his first step, in or not: from here the stop ends it.
+        const way = pilotPlan(c);
+        if (step?.at != null && market && way && (way.side === "long" ? market.mid > way.entry : market.mid < way.entry)) step.through = true;
         const { wide } = first;
         let { ticket, why } = first;
         // He is in, and it is seen only now: over if price has been to its stop or its target since, whatever the call
@@ -1309,7 +1313,7 @@ async function pass(now: number): Promise<void> {
         // A level is a limit only: one that price went through is put aside, as it always was.
         // Kept in the coach's own prices: the gap to another market moves.
         const plan0 = pilotPlan(his);
-        if (why === "waits for a breakout" && !level && !triggerOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
+        if (why === "waits for a breakout" && !level && !triggerOf(c) && !firstOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
         // Tried enough: the market does not let it in near the price.
         if (ticket?.market && c.status === "planned" && (doc.unfilled?.[his.id] ?? 0) >= BREAK_TRIES) [ticket, why] = [null, "the breakout did not fill"];
         // The same zone told again is not worked a second time once the first is over: it waits for the owner's word.
