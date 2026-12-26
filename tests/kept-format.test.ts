@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { keptDateFormat, keptNumberFormat } from "../shared/kept-format";
 import { fmtCallDist, fmtCallPrice } from "../shared/call-sheet-view";
 import { nyParts } from "../shared/ny-open";
+import { fmtDay, fmtWeekday, fmtWhen } from "../client/src/components/call-sheet/bits";
 
 /**
  * The Call Sheet writes its dates and prices from formatters it keeps (shared/kept-format.ts): the text must be
@@ -91,6 +92,25 @@ describe("a kept date formatter", () => {
       }
     });
 
+    it("notices a zone with the same offset today and another in summer", () => {
+      const was = process.env.TZ;
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date("2026-01-14T12:00:00Z"));
+        const july = Date.parse("2026-07-01T18:00:00Z");
+        process.env.TZ = "America/Phoenix";
+        vi.advanceTimersByTime(5000);
+        expect(fmtWhen(july)).toBe("Wed 11:00");
+        process.env.TZ = "America/Denver";
+        vi.advanceTimersByTime(1500);
+        expect(fmtWhen(july)).toBe("Wed 12:00");
+      } finally {
+        if (was === undefined) delete process.env.TZ;
+        else process.env.TZ = was;
+        vi.useRealTimers();
+      }
+    });
+
     it("the New York clock builds its formatter once", () => {
       nyParts(Date.UTC(2026, 0, 14, 13));
       count = counting("DateTimeFormat");
@@ -149,6 +169,18 @@ describe("a kept number formatter", () => {
 });
 
 describe("the Call Sheet's own code", () => {
+  it("writes a call's day and time as it did", () => {
+    for (const iso of DATES) {
+      const d = new Date(iso);
+      expect(fmtWhen(d.getTime())).toBe(d.toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" }));
+      const day = iso.slice(0, 10);
+      const noon = new Date(`${day}T12:00:00`);
+      expect(fmtDay(day)).toBe(noon.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }));
+      expect(fmtWeekday(day)).toBe(noon.toLocaleDateString("en-GB", { weekday: "short" }));
+    }
+    expect(fmtWhen(NaN)).toBe("Invalid Date");
+  });
+
   it("builds no formatter per call: nothing in it formats with toLocaleString and options", () => {
     const root = path.resolve(__dirname, "..");
     const dir = path.join(root, "client/src/components/call-sheet");

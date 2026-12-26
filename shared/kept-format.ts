@@ -10,15 +10,21 @@
 /*
  * A formatter keeps the time zone it was built in. This device's offset from UTC is looked at once a second at
  * most, and when it has moved (the zone was changed, or the clocks went forward or back) every kept date
- * formatter is built again on its next use.
+ * formatter is built again on its next use. January's and July's offsets are looked at too: Phoenix and Denver
+ * are the same all winter, and an hour apart on a date in summer.
  */
-let zoneOffset = new Date().getTimezoneOffset();
+const offsets = (now: number): string => {
+  const d = new Date(now);
+  const y = d.getFullYear();
+  return `${d.getTimezoneOffset()},${new Date(y, 0, 1).getTimezoneOffset()},${new Date(y, 6, 1).getTimezoneOffset()}`;
+};
+let zoneOffset = offsets(Date.now());
 let zoneAsked = Date.now();
 let zoneGen = 0;
 function zone(now = Date.now()): number {
   if (now - zoneAsked >= 1000 || now < zoneAsked) {
     zoneAsked = now;
-    const o = new Date(now).getTimezoneOffset();
+    const o = offsets(now);
     if (o !== zoneOffset) {
       zoneOffset = o;
       zoneGen++;
