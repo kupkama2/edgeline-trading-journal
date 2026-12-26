@@ -12,7 +12,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
-import { PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { COACH_MAX, COACH_MIN, PROPR_FEE, PROPR_LIMITS, coachShare, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
 import { dayHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
 import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
@@ -20,6 +20,7 @@ import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr } from "./propr-api";
 import { alone, bookOf, deliver, idOf, idsOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, oldGone, stopWithout, targetWithout, until } from "./propr-live";
+import { coachesKnown } from "./coach-size-chat";
 
 /** It cannot be done, and nothing was: said to the owner. */
 export class DeskNo extends Error {}
@@ -124,7 +125,7 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
     book.openRisk += Math.min(...stops) * left;
     book.margin += (left * px) / proprLeverage(o.base);
   }
-  const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale, false, { beyond: a.entry != null });
+  const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale, false, 1, { beyond: a.entry != null });
   if (!ticket) return no(why === "waits for a breakout" ? `Price is already past ${hlWire(entry)}: a limit there fills at once. Leave the entry out to go in at the price now.` : `Not sent: ${why}.`);
   if (!dayHolds(doc.size, book, ticket.risk)) no("Not sent: with everything else going wrong too, it could pass the day's limit.");
   return { call, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals };
@@ -197,7 +198,7 @@ async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise
   if (a.act === "scale") {
     if (t?.state === "open") no("It is filled. Take part off instead.");
     if (t && t.id.startsWith("me:")) no("Cancel it and open it again at that size.");
-    return { line: `${name}: ${a.x ?? 1}× the usual risk`, button: "Set size", live: { do: "scale", id: a.id, x: a.x ?? 1 } };
+    return { line: `${name}: ${a.x ?? 1}× its usual risk`, button: "Set size", live: { do: "scale", id: a.id, x: a.x ?? 1 } };
   }
   if (a.stop === undefined && a.target === undefined) no("Give a stop or a target.");
   // Where his own is taken away, the card says the price it goes back to.
@@ -221,6 +222,13 @@ async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise
 
 async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
   if (a.do === "trade") return checkTrade(n, a);
+  if (a.do === "coach") {
+    const usual = n.doc.size * PROPR_LIMITS.risk;
+    if (a.risk < usual * COACH_MIN || a.risk > usual * COACH_MAX) no(`A coach's risk on this account can be ${usd(usual * COACH_MIN)} to ${usd(usual * COACH_MAX)}.`);
+    const name = (await coachesKnown()).get(a.id);
+    if (!name) no("No coach has that id. Look it up with coach_sizes.");
+    return { line: `${name}: ${usd(a.risk)} a trade on Propr, now ${usd(usual * coachShare(n.doc.coach, a.id, n.doc.size))}`, button: "Set size", live: { do: "coach", id: a.id, risk: a.risk } };
+  }
   if (a.do === "open") {
     const { ticket: k } = await ticketOf(n, a, handId("check"), true);
     return { line: `${shortCoin(k.coin)} ${k.side} ${hlWire(k.size)} ${a.entry == null ? "at the market" : `@ ${hlWire(k.entry)}`} · stop ${hlWire(k.stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`, button: "Open trade", ...(a.entry == null ? { at: k.entry } : {}) };
@@ -349,6 +357,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     return cancelOrder(n, orderAt(n, a.order), ms, nonce);
   }
   if (a.do === "trade") return no("That trade is changed on its own page.");
+  if (a.do === "coach") return no("A coach's size is set on his own page.");
   let p = positionAt(n, a.position);
   const side = sideOf(p);
   if (a.do === "close" && a.pct == null) {

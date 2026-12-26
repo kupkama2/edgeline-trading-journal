@@ -164,6 +164,7 @@ export const TOOL_LABEL: Record<string, string> = {
   propose_orders: "Setting up the orders for you to arm",
   coach_trade: "Reading the coach's call",
   edit_coach_trade: "Saving your correction",
+  coach_sizes: "Reading the coaches' sizes",
   propr_account: "Reading the Propr account",
   propr_act: "Setting it up on Propr for you to press",
   web_search: "Searching the web",

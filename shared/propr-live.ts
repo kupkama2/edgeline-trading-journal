@@ -215,6 +215,10 @@ export interface ProprLive {
   waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
   /** The owner's scale of a call's risk (1 left out): half, double. Kept by call, so it stands when the order is sent again. */
   scale?: Record<string, number>;
+  /** The owner's risk per trade for a coach, in dollars, by the coach's id, for what is sent from then on. One not in it trades at the usual size. */
+  coach?: Record<string, number>;
+  /** Calls whose order was out as its coach's size changed, or was scaled: the share of the usual risk it went out at. */
+  sized?: Record<string, { coach: string; share: number }>;
   /** By call: when the owner took away, on the trade, the target he had given on the call sheet (ms). An order sent again goes without it. */
   untarget?: Record<string, number>;
   /** Waiting calls seen with price still short of their entry, as they stood then: taken as price goes through it, not on a pullback. */
