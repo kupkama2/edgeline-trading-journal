@@ -526,7 +526,7 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
 /** Where the account stands for the next call: its own trades, and anything else found on it. `fills` as Propr lists them, for what is booked already. */
 export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], fills: PxFill[], nowMs: number): ProprBook {
   const { day, total } = results(fills, positions, nowMs);
-  const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map(), both: doc.testBoth?.state === "passed", plans: [] };
+  const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map(), plans: [] };
   // What the followed trades stand at now is in both results: taken out, as their risk is counted whole, from the entry.
   let now = 0;
   for (const p of positions) takeSide(book, p.base, p.positionSide === "short" ? "short" : "long");
