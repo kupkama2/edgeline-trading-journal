@@ -35,6 +35,7 @@ import { GroupMenu, LevelsMenu, LineMenu, MoreMenu, SwatchMenu, TemplateMenu, Te
 import { FIB_BANDS, liveAlertsOf, liveFibs, sameBand, untilOf, useCreateRule, usePatchFib, useRules, useStopRule, type RuleView } from "@/lib/terminal-rules";
 import { useToast } from "@/hooks/use-toast";
 import { ZoneShade, type Seg } from "@/components/chart/shades";
+import { primaryFib } from "@/lib/fib-labels";
 import { fibForward } from "@shared/fib-forward";
 
 /**
@@ -276,11 +277,19 @@ function libBars(from: readonly { t: number; o: number; h: number; l: number; c:
   return out;
 }
 
+// Let the chart place names for the standard two-pocket drawing. Leave custom
+// alignments, prices, reversed scales and edited templates to the library.
+function pocketNames(base: any) {
+  if (base.showPrices || base.showCoeffs === false || base.reverse || base.fibLevelsAsPercents || base.horzLabelsAlign !== "right") return false;
+  const lines = (base.levels ?? []).filter((l: Lvl) => l.visible && isLine(l));
+  return lines.length === FIB_MAIN.length && lines.every((l: Lvl, i: number) => l.coeff === FIB_MAIN[i]);
+}
+
 function fibLit(base: any): any {
   // Found by the mouse on its levels drawn forward, so it reaches there while lit too: a lit fib that ended at
   // its own high would no longer be under the mouse, go back to a ghost, be found again, and flicker.
   // And it says where it was drawn from: a dotted line from its first point to its second.
-  return { ...base, extendRight: true, fibTrendLine: { color: "rgba(242,243,245,0.7)", width: 1, ...(base.fibTrendLine ?? {}), visible: true, style: "dotted" } };
+  return { ...base, ...(pocketNames(base) ? { showCoeffs: false } : {}), extendRight: true, fibTrendLine: { color: "rgba(242,243,245,0.7)", width: 1, ...(base.fibTrendLine ?? {}), visible: true, style: "dotted" } };
 }
 /**
  * Away from the mouse: each level as strong as it is near price, full within 15% of the pane's height, gone past
@@ -297,7 +306,7 @@ function nearness(price: number, chart: { chart: IChartApi; series: ISeriesApi<"
 }
 /** Away from the mouse the fib itself is a ghost (there to be found by the mouse): its levels are drawn forward instead. */
 function fibGhost(base: any): any {
-  return { ...base, fillBackground: false, showText: false, extendRight: true, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, color: alphaTimes(l.color, 0.12) })) };
+  return { ...base, ...(pocketNames(base) ? { showCoeffs: false } : {}), fillBackground: false, showText: false, extendRight: true, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, color: alphaTimes(l.color, 0.12) })) };
 }
 const solid = (c: string, a: number) => {
   const m = /^rgba\(([^)]*),\s*[\d.]+\)$/.exec(c.replace(/\s+/g, ""));
@@ -404,16 +413,33 @@ export function useChartDrawings(
         const segs: Seg[] = [];
         for (const d of m.drawings() as any[]) {
           if (d.kind !== "fib-retracement" || d.points.length < 2) continue;
-          if (m.hoveredId() === d.id || m.selection().includes(d.id)) continue;
+          const lit = m.hoveredId() === d.id || m.selection().includes(d.id);
           const base = baseOf(d);
+          const pockets = pocketNames(base);
+          if (lit && !pockets) continue;
           const lines: Lvl[] = (base.levels ?? []).filter((l: Lvl) => l.visible && (l.width ?? 1) >= 0.5);
+          if (lit) {
+            // The library draws the lines. Give each caption its exact price.
+            for (const l of lines) {
+              const primary = primaryFib(l.coeff);
+              segs.push({ price: fibPrice(d, l.coeff), color: solid(l.color, 1), from: null, touch: null,
+                dash: [], inside: true, label: String(l.coeff).slice(1), rank: primary ? 5 : 4, fib: { primary, inspecting: true } });
+            }
+            continue;
+          }
           const out = fibForward(d.points, lines.map((l) => l.coeff), all);
           const at = new Map<number, (typeof out)[number] & { color: string; k: number }>();
           out.forEach((f, i) => {
             const k = base.edgelineFade !== false ? nearness(f.price, chart, last) : 1;
             if (k <= 0) return;
             at.set(f.coeff, { ...f, color: lines[i].color, k });
-            segs.push({ price: f.price, color: solid(lines[i].color, 0.9 * k), from: (f.from / 1000) as any, touch: f.touch != null ? ((f.touch / 1000) as any) : null, dash: DASHES[lines[i].style ?? "solid"], wide: lines[i].width, label: String(f.coeff), rank: k });
+            const primary = pockets && primaryFib(f.coeff);
+            segs.push({
+              price: f.price, color: solid(lines[i].color, 0.9 * k), from: (f.from / 1000) as any,
+              touch: f.touch != null ? ((f.touch / 1000) as any) : null, dash: DASHES[lines[i].style ?? "solid"], wide: lines[i].width,
+              label: pockets ? String(f.coeff).slice(1) : String(f.coeff), rank: primary ? 2 + k : k,
+              fib: pockets ? { primary, inspecting: false } : undefined,
+            });
           });
           // His two pockets, shaded between their lines.
           for (const [a, b] of [[0.618, 0.66], [0.7275, 0.786]]) {

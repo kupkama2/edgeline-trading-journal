@@ -14,25 +14,22 @@ export function RecentResults({ trades, coach, open }: {
   const results = recentResults(trades, coach);
   if (!results.length) return null;
   const streak = streakOf(results);
-  return <section aria-label="Recent results" className="space-y-2" data-testid="coach-results">
-    <div className="flex items-center gap-3 text-xs text-muted-foreground">
-      <h3 className="font-medium text-foreground">Last {Math.min(5, results.length)} settled</h3>
-      {streak && <span className={streak.latest === "win" ? "text-gain" : "text-loss"}>
-        {streak.n} {streak.latest === "win" ? "wins" : "losses"} in a row
-      </span>}
-    </div>
-    <div className="grid gap-1 sm:grid-cols-5">
-      {results.slice(0,5).map(t => <button key={t.id} type="button" onClick={() => open(t.id)} title={t.closedBy === "reader" ? "Marked by you" : undefined}
-        className="flex min-w-0 items-center justify-between gap-1 rounded-md border border-border px-2 py-1.5 text-xs transition-colors hover:border-primary/50 hover:bg-secondary focus-visible:ring-2 focus-visible:ring-primary sm:flex-col sm:items-start">
-        <span className="truncate font-medium">{t.instrument} <span className="font-normal text-muted-foreground">{t.side}</span></span>
-        <span className="flex gap-2 sm:w-full sm:flex-wrap sm:justify-between">
-          <span className="text-muted-foreground">{Number.isFinite(tradeTime(t)) && day(new Date(tradeTime(t)))}</span>
-          <strong className={t.status === "win" || (t.status === "closed" && Number(t.r) > 0) ? "text-gain" : t.status === "loss" || (t.status === "closed" && Number(t.r) < 0) ? "text-loss" : ""}>
-            {typeof t.r === "number" ? fmtR(t.r,1) : t.status === "be" ? "Flat" : t.status === "win" ? "Win" : "Loss"}
-          </strong>
-        </span>
-      </button>)}
-    </div>
+  return <section aria-label="Recent settled trades, newest first" className="flex items-center gap-1 overflow-x-auto whitespace-nowrap text-xs tabular-nums" data-testid="coach-results">
+    <span className="mr-1 hidden shrink-0 text-muted-foreground sm:inline">Last {Math.min(5, results.length)}</span>
+    {results.slice(0, 5).map(t => {
+      const when = tradeTime(t);
+      const outcome = typeof t.r === "number" ? fmtR(t.r, 1) : t.status === "be" ? "Flat" : t.status === "win" ? "Win" : "Loss";
+      const result = t.status === "closed" ? Math.sign(Number(t.r)) : t.status === "win" ? 1 : t.status === "loss" ? -1 : 0;
+      const title = [t.instrument, t.side, outcome, Number.isFinite(when) && day(new Date(when)), t.closedBy === "reader" && "Marked by you"].filter(Boolean).join(" · ");
+      return <button key={t.id} type="button" onClick={() => open(t.id)} title={title} aria-label={title}
+        className="flex h-8 shrink-0 items-center gap-1 rounded px-1 transition-colors hover:bg-secondary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary sm:px-2">
+        <span className="hidden max-w-20 truncate text-muted-foreground lg:block">{t.instrument}</span>
+        <span className={result > 0 ? "text-gain" : result < 0 ? "text-loss" : "text-muted-foreground"}>{outcome}</span>
+      </button>;
+    })}
+    {streak && <span className="shrink-0 border-l border-border pl-2 font-medium" title={streak.n + (streak.latest === "win" ? " wins in a row" : " losses in a row")}>
+      {streak.n}{streak.latest === "win" ? "W" : "L"}<span className="sr-only"> in a row</span>
+    </span>}
   </section>;
 }
 
