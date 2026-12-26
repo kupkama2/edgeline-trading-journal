@@ -92,8 +92,6 @@ describe.skipIf(!process.env.DATABASE_URL)("a tab sent only what changed ends le
     const off = new QueryObserver<any>(queryClient, { queryKey: KEY, staleTime: 60_000 }).subscribe(() => {});
     const held = () => queryClient.getQueryData<any>(KEY);
     await vi.waitFor(() => expect(held()).toBeTruthy());
-    // The first `?since=` is the server's first stamp and reads the whole sheet; from then on, what changed.
-    await queryClient.invalidateQueries({ queryKey: KEY, exact: true });
     const stop = (id = "a") => held()?.trades.find((t: any) => t.id === id)?.own?.stop;
     /** The server wrote and said so. */
     const change = async (id: string, data: Record<string, unknown>) => {

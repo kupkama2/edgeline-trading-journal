@@ -25,7 +25,7 @@ import { bearerMatches, bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
-import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter, docsChangedAfter } from "./storage";
+import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter, docsChangedAfter, docsKnownFromNow } from "./storage";
 import { SHEET_LISTS, SHEET_MAPS, type SheetDelta } from "@shared/sheet-delta";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
@@ -261,6 +261,9 @@ async function sheetDocs(): Promise<SheetBuilt> {
   if (sheetBuilding && sheetBuildingGen === gen) return sheetBuilding;
   sheetBuildingGen = gen;
   sheetBuilding = (async () => {
+    // What a tab is sent as "what changed" is known from before the documents are read, so a tab that holds this
+    // answer can be sent what changed after it (and the first tab to ask need not start it, moving the number).
+    await docsKnownFromNow();
     const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
     const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
     const metaOut: Record<string, unknown> = {};
@@ -381,7 +384,7 @@ function proven(what: Ahead): Promise<boolean> | void {
 
 /** The page's answer as it stands: what its tag is, and its text. */
 const sheetAnswerOf = (docs: SheetBuilt): { tag: string; json: string } => {
-  const rest = JSON.stringify(sheetRest(docs.copy)).slice(1, -1);
+  const rest = `"copy":${JSON.stringify({ ...copyStatus(), ...docs.copy })},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24}`;
   return { tag: `W/"cs-${fingerprint(docs.hash + rest)}"`, json: `{${docs.json},${rest},"gen":${docs.gen}}` };
 };
 const candlesTag = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
@@ -404,9 +407,6 @@ async function candlesAnswer(): Promise<{ tag: string; json: string }> {
 export async function warmCallSheet(proveAfterMs = 90_000): Promise<void> {
   try {
     for (const what of ["docs", "candles"] as const) {
-      // What a tab is sent as "what changed" starts from here, not from the first tab that asks: that start moves the
-      // sheet's number, and what is built below would be built for nothing.
-      if (what === "docs") await docsChangedAfter(0);
       // Taken before the documents are read: a write in between then shows as a change, never as nothing.
       const stamp = await stampOf(what);
       const built = what === "docs" ? await sheetDocs().then(sheetAnswerOf) : await candlesJson().then(candlesAnswerOf);

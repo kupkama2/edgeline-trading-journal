@@ -429,17 +429,19 @@ const bumpGen = (collection: string, id?: string) => {
  */
 const docChanges = new Map<string, number>();
 let docsKnownFrom = callSheetGen.docs;
+/** The sheet's number as this log last saw it: see `movedWithoutWrite`. */
+let docsGenSeen = callSheetGen.docs;
 /** The log let go: a number from before now is answered with the whole sheet. */
 const forgetDocs = () => {
   docChanges.clear();
-  docsKnownFrom = callSheetGen.docs;
+  docsKnownFrom = docsGenSeen = callSheetGen.docs;
 };
 /** Past this many names the log starts again. */
 const DOC_CHANGES = 2000;
 function noteDoc(collection: string, id?: string): void {
   // A write that names no document (the store emptied), or too many to keep: every page reads the whole sheet again.
   if (id == null || docChanges.size >= DOC_CHANGES) return forgetDocs();
-  docChanges.set(`${collection}/${id}`, callSheetGen.docs);
+  docChanges.set(`${collection}/${id}`, (docsGenSeen = callSheetGen.docs));
 }
 /**
  * The log above knows only this process's writes. Another one (the old server still running through a deploy, a
@@ -476,8 +478,33 @@ const docWrite = (collection: string, id: string) => {
     else if (docsStamp != null) docsStamp += put.reduce((a, v) => a + docHash(collection, id, v), 0n) - gone.reduce((a, v) => a + docHash(collection, id, v), 0n);
   };
 };
+/**
+ * The number moved and no write of a document moved it: what this server read was let go because another one wrote
+ * (`reread`, after a deploy). The log is then not the whole story, and the stamp is taken afresh.
+ */
+const movedWithoutWrite = () => {
+  if (callSheetGen.docs === docsGenSeen) return;
+  docsStamp = null;
+  forgetDocs();
+};
+/**
+ * The log starts here if it has not started: called before the sheet is read for building, so whoever holds what is
+ * built can be sent what changed after it. The number stays: nothing built is thrown away for it.
+ */
+export async function docsKnownFromNow(): Promise<void> {
+  movedWithoutWrite();
+  if (docsStamp != null) return;
+  const gen = callSheetGen.docs;
+  const busy = docWrites > 0;
+  const now = await readDocsStamp();
+  // Stamped while a write of ours was under way, it may or may not have that write: left for the first ask.
+  if (docsStamp != null || busy || docWrites > 0 || callSheetGen.docs !== gen) return;
+  docsStamp = now;
+  forgetDocs();
+}
 /** The documents written or deleted after a number, as [collection, id]; null when that is not known and the whole sheet is to be read. */
 export async function docsChangedAfter(since: number): Promise<[string, string][] | null> {
+  movedWithoutWrite();
   const gen = callSheetGen.docs;
   const busy = docWrites > 0;
   const now = await readDocsStamp();
@@ -667,12 +694,7 @@ export const callSheetStore = {
    * as after a write of its own. The number moves, so a read under way is not kept either.
    */
   reread(what: "docs" | "candles"): void {
-    if (what === "docs") {
-      // What a tab is sent as "what changed" comes from this server's own writes: after another's it is not the whole story.
-      callSheetGen.docs++;
-      docsStamp = null;
-      return forgetDocs();
-    }
+    if (what === "docs") return void callSheetGen.docs++;
     callSheetGen.candles++;
     Array.from(keptDocs.keys()).forEach((key) => key.startsWith("candles/") && dropDoc(key));
     forgetChanges();

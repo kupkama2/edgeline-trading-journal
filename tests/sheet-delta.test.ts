@@ -130,8 +130,7 @@ describe.skipIf(!process.env.DATABASE_URL)("asking the server what changed in th
         expect(asked.length > 1 || !asked[0].includes("?since=")).toBe(whole);
         return before;
       };
-      // The first ask counts the documents and reads the whole sheet once; from then on, what changed.
-      await sync(true);
+      // What changed is known from when the sheet was first built: the first ask is already a part.
       await sync();
       expect(asked).toEqual([`/api/call-sheet?since=${callSheetGen.docs}`]);
 
