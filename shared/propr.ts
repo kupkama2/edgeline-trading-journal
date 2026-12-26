@@ -11,7 +11,7 @@ import { HL_TRADFI } from "./call-sheet";
 import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { HL_MIN_NOTIONAL, hlPrice, hlSize, hlWire, sizeHlPlan } from "./hl-orders";
-import { pilotPlan, type PilotPos } from "./pilot";
+import { firstOf, pilotPlan, type PilotPos } from "./pilot";
 import { OTHER } from "./propr-other";
 
 export const PROPR_LIMITS = {
@@ -414,12 +414,15 @@ const SCALP_MS = 24 * 3600_000;
 /**
  * Whether a waiting call is entered as price goes through its entry, not on a pullback to it, as the paper pilot
  * does: one that was seen with price still short of its entry (`broke`), or one whose own condition sits at or
- * short of the entry, so that the condition being met is the breakout.
+ * short of the entry, so that the condition being met is the breakout. Or one with a first step on the far side of
+ * its entry: price comes from there through the entry.
  */
 export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: number }, broke: boolean): boolean {
   // A level is a limit only.
   if (t.status !== "planned" || t.id.startsWith("lv:")) return false;
   const g = triggerOf(t);
+  const f = firstOf(t);
+  if (f && !g && (plan.side === "long" ? f.price <= plan.entry : f.price >= plan.entry)) return true;
   return broke || (!!g && (plan.side === "long" ? plan.entry >= g.price : plan.entry <= g.price));
 }
 

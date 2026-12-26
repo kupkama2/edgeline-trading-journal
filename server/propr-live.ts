@@ -24,7 +24,7 @@ import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, NO_PLAN, RAN, clearCall, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
-import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
+import { callConfidence, firstOf, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
 import { fetchAllMidsNow, readHlCandles } from "./hyperliquid";
@@ -529,14 +529,27 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
     if (proprHeld(c)) return { waits: true, cond: "held for your plan" };
     if (x.status === "planned" && x.condBad) return { waits: true, cond: "your condition does not read: say it again" };
+    const f = x.status === "planned" ? firstOf(x) : null;
+    const asked = f ? JSON.stringify(firstOf(c)) : "";
+    if (f && doc.first?.[c.id]?.as !== asked) {
+      const gave = (saidSec(c) ?? 0) * 1000;
+      const there = (y: number) => (f.dir === "above" ? y >= f.price : y <= f.price);
+      // Now, or in a candle since he gave it: price may have been there between two looks.
+      const bar = px > 0 && there(px) ? null : (await barsSince(coin, gave, now))?.find((b) => b.t > gave && there(f.dir === "above" ? b.h : b.l));
+      if (bar === undefined) return { waits: true, cond: `first ${f.dir} ${hlWire(Number(f.price.toPrecision(5)))}` };
+      (doc.first ??= {})[c.id] = { at: bar ? Math.min(now, bar.t + CLOSE_MS["15m"]) : now, as: asked };
+      // A condition met before it does not count.
+      delete doc.triggered?.[c.id];
+    }
     const g = x.status === "planned" ? triggerOf(x) : null;
     if (g && !doc.triggered?.[c.id]) {
       // A reclaim is a finished candle beyond the price, or beyond his trend where it is now; anything else, the price getting there.
       const bars = g.close ? await closesOf(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, now) : [];
       // His own rule counts from when he set it: a candle that had closed before is not the one he waits for.
       const mine = x.condBy === "you";
-      const setAt = mine ? Date.parse(String(ownOf(c).cond?.at ?? ownOf(c).editedAt ?? "")) : NaN;
-      const fresh = !g.close || !mine || (setAt > 0 && closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes);
+      // Nor is one that had closed before price got to the first of his two steps.
+      const setAt = Math.max(mine ? Date.parse(String(ownOf(c).cond?.at ?? ownOf(c).editedAt ?? "")) : 0, f ? doc.first![c.id].at : 0);
+      const fresh = !g.close || (!mine && !f) || (setAt > 0 && closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes);
       const met = g.close ? fresh && reclaimMet(g.close, g.price, g.dir, bars, g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
       // Where the level stands now: his trend as of the last candle, or the price he gave when it cannot be worked out.
       const at = hlWire(Number(((g.close?.band ? trendBand(bars, g.dir) : null) ?? g.price).toPrecision(5)));
@@ -703,6 +716,11 @@ let resend = false;
 const ANEW = "anew";
 /** Orders for one breakout that may go unfilled before it is put aside. */
 const BREAK_TRIES = 5;
+/** Whether a call's first step, as it stands now, is still to come. */
+const firstOpen = (doc: ProprLive, c: CoachTrade): boolean => {
+  const f = firstOf(c);
+  return !!f && doc.first?.[c.id]?.as !== JSON.stringify(f);
+};
 /** Whether a call was seen short of its entry, as it stands now: a changed side or entry is a new call. */
 const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
   const b = doc.broke?.[c.id];
@@ -923,6 +941,7 @@ async function pass(now: number): Promise<void> {
     if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
     delete doc.condAs![id];
   }
+  for (const id of calls.size ? Object.keys(doc.first ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.first![id];
   for (const id of calls.size ? Object.keys(doc.inAt ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.inAt![id];
   for (const id of calls.size ? Object.keys(doc.metAs ?? {}) : []) if (!calls.has(id) || (doc.metAs![id] === ANEW && calls.get(id)!.status !== "planned")) delete doc.metAs![id];
   // The owner changed a price or the condition of a call that was put aside: looked at again.
@@ -953,7 +972,7 @@ async function pass(now: number): Promise<void> {
   }
   // What the paper pilot has seen of a waiting call's condition, for the calls this record does not know it of yet.
   // The owner's condition that does not read is never met: an order resting for such a call is taken back.
-  const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && (!!c.condBad || proprHeld(c) || (!!triggerOf(c) && !doc.triggered?.[c.id]));
+  const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && (!!c.condBad || proprHeld(c) || (!!triggerOf(c) && !doc.triggered?.[c.id]) || firstOpen(doc, c));
   if (Array.from(calls.values()).some((c) => unsure(c) && now - (saidSec(c) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs)) {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;

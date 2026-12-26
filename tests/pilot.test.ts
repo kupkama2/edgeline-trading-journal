@@ -87,6 +87,15 @@ describe("pilot: one trade through the bars", () => {
     // Gapped over: filled where it opened, not at a price that never traded.
     expect(follow(t, [bar(5, 98, 99, 97, 98), bar(10, 102, 103, 101, 102)], FROM, NOW)!.entry).toBe(102);
   });
+  it("waits for the first of two steps before anything else counts", () => {
+    // A short under 98 once price has been above 104: under it before that is not the trade.
+    const t = trade({ side: "short", entry: 98, stop: 105, target: 88, firstPrice: 104, firstDir: "above" });
+    const early = [bar(5, 101, 101, 97, 99), bar(10, 99, 103, 97, 101)];
+    expect(follow(t, early, FROM, NOW)).toMatchObject({ state: "waiting" });
+    const swept = [...early, bar(15, 101, 104.5, 97, 102)];
+    expect(follow(t, swept, FROM, NOW)).toMatchObject({ state: "waiting", first: bar(15, 0, 0, 0, 0).t });
+    expect(follow(t, [...swept, bar(20, 102, 102, 97.5, 97.6)], FROM, NOW)).toMatchObject({ state: "open", entry: 98 });
+  });
   it("waits for the coach's trigger, then rests at his entry", () => {
     const t = trade({ entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above" });
     const before = [bar(5, 101, 102, 99, 101)];

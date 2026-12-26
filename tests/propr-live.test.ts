@@ -4109,6 +4109,75 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).triggered).toHaveProperty("rc");
     expect((await doc()).trades[0]).toMatchObject({ id: "rc", state: "resting" });
   });
+  it("takes two steps in order: price somewhere first, then through the entry", async () => {
+    await begin();
+    const said = now() - 3 * 3600_000;
+    const at = (h: number) => Math.floor((said + h * 3600_000) / 900_000) * 900_000;
+    const short = { side: "short" as const, entry: 97, stop: 104, target: 80, firstPrice: 103, firstDir: "above", postedAt: iso(said) };
+    // The candle he spoke in was up there; that is not after it.
+    bars.ABC = [{ t: at(0), c: 103.5 }, { t: at(1), c: 101 }];
+    mids.ABC = "96.8";
+    await put(fresh({ id: "sw", ...short } as never));
+    await tick();
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "sw", cond: "first above 103" });
+    mids.ABC = "103.2";
+    fake.mark = 103.2;
+    await tick();
+    expect((await doc()).first).toHaveProperty("sw");
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "sw", cond: "waits for a breakout" });
+    expect(fake.entries).toEqual([]);
+    mids.ABC = "96.8";
+    fake.mark = 96.8;
+    await tick();
+    expect(fake.entries).toHaveLength(1);
+    expect((await doc()).trades[0]).toMatchObject({ id: "sw", ticket: { side: "short", market: true } });
+  });
+  it("finds the first step in the candles between two looks, and rests no order until it is there", async () => {
+    await begin();
+    const said = now() - 3 * 3600_000;
+    const at = (h: number) => Math.floor((said + h * 3600_000) / 900_000) * 900_000;
+    // A pullback long, resting at once; then the coach adds that price has to go down there first.
+    const long = { entry: 100, stop: 90, target: 130, postedAt: iso(said) };
+    bars.ABC = [{ t: at(0), c: 101 }, { t: at(1), c: 101 }];
+    await put(fresh({ id: "pb", ...long }));
+    await tick();
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(1);
+    await put(fresh({ id: "pb", ...long, firstPrice: 98, firstDir: "below" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(0);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "pb", cond: "first below 98" });
+    bars.ABC.push({ t: at(2), c: 97.5 });
+    await m.proprLiveTick(now() + 70_000);
+    // From there up through his entry: in at the price now.
+    expect((await doc()).trades[0]).toMatchObject({ id: "pb", ticket: { market: true } });
+    // Another first step is another plan.
+    expect((await doc()).first?.pb.at).toBe(at(2) + 900_000);
+  });
+  it("counts only a candle that closes after the first step for the second", async () => {
+    await begin();
+    const H1 = 3600_000;
+    const open = Math.floor(now() / H1) * H1;
+    const said = open - 3 * H1;
+    mids.ABC = "101";
+    bars.ABC = [{ t: open - 2 * H1, c: 103.5 }, { t: open - H1, c: 101 }];
+    const call = { id: "bi", side: "short" as const, entry: 102, stop: 106, target: 90, firstPrice: 103, firstDir: "above", trigger: "1h close back below 102", tf: "H1", triggerPrice: 102, triggerDir: "below", postedAt: iso(said) };
+    // Up there two hours ago, and the candle after it closed back inside.
+    await put(fresh(call as never));
+    await tick();
+    expect((await doc()).triggered).toHaveProperty("bi");
+    // Up there only now: no candle has closed since.
+    bars.ETH = [{ t: open - 2 * H1, c: 101 }, { t: open - H1, c: 101 }];
+    mids.ETH = "103.2";
+    await put(fresh({ ...call, id: "no", instrument: "ETH" } as never));
+    await tick();
+    mids.ETH = "101";
+    await tick();
+    expect((await doc()).first).toHaveProperty("no");
+    expect((await doc()).triggered ?? {}).not.toHaveProperty("no");
+    expect((await doc()).waiting?.find((w) => w.id === "no")?.cond).toBe("1h close below 102");
+  });
   it("counts only candles that close after the owner set his condition", async () => {
     await begin();
     const H4 = 14_400_000;
