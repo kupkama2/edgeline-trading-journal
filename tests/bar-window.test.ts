@@ -81,7 +81,7 @@ describe("the bars drawn, by their place in the strip", () => {
         for (let k = 1; k < drawn.length; k++) expect(drawn[k]).toBeGreaterThan(drawn[k - 1]);
         expect(drawn[0]).toBe(0);
         expect(drawn[drawn.length - 1]).toBe(count - 1);
-        for (let i = w.from; i < w.to; i++) expect(drawn).toContain(i);
+        expect(drawn.filter((i) => i >= w.from && i < w.to)).toEqual(range(w.from, w.to));
         if (focus != null && Number.isInteger(focus) && focus >= 0 && focus < count) expect(drawn).toContain(focus);
         // The window and at most five more.
         expect(drawn.length).toBeLessThanOrEqual(w.to - w.from + 5);
