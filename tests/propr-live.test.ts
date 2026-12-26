@@ -3362,12 +3362,14 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       { id: "w", entry: 100 },
       { id: "in", instrument: "BTC", entry: 100, status: "open" as const },
       { id: "gone", instrument: "ETH", entry: 90, status: "open" as const },
+      // Said two days ago: price may have been through its stop since. One that still waits is taken all the same.
+      { id: "old", instrument: "SOL", entry: 100, status: "open" as const, postedAt: iso(now() - 48 * 3600_000) },
     ];
     for (const c of calls) await put(fresh({ ...c, stop: undefined, target: 115 } as never));
     await tick();
     await tick();
     expect(fake.entries).toEqual([]);
-    expect((await doc()).decisions.map((d) => d.why)).toEqual(Array(3).fill("no usable entry and stop"));
+    expect((await doc()).decisions.map((d) => d.why)).toEqual(Array(4).fill("no usable entry and stop"));
     // Worked out later. The last one's price has left by then.
     for (const c of calls) await put(fresh({ ...c, stop: c.entry - 10, target: 115, inferred: ["stop"] } as never));
     await tick();
@@ -3376,7 +3378,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(d.trades.map((t) => t.id).sort()).toEqual(["in", "w"]);
     expect(d.trades.map((t) => t.ticket.risk).every((r) => r < 60)).toBe(true);
     expect(d.decisions.find((x) => x.id === "gone")).toMatchObject({ ticket: null, why: "price has left the entry" });
-    expect(d.decisions).toHaveLength(3);
+    expect(d.decisions.find((x) => x.id === "old")).toMatchObject({ ticket: null, why: "no usable entry and stop" });
+    expect(d.decisions).toHaveLength(4);
   });
   it("holds a call back until the owner lets it go, and takes back an order resting for it", async () => {
     await begin();

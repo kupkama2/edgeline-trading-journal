@@ -894,8 +894,9 @@ async function pass(now: number): Promise<void> {
   // The owner changed a price or the condition of a call that was put aside: looked at again.
   doc.decisions = doc.decisions.filter((d) => {
     const c = d.ticket ? null : calls.get(d.id);
-    // A call saved before its stop was known, and it has one now: judged as any other, how late it is included.
-    if (c && d.why === NO_PLAN && pilotPlan(c)) return false;
+    // A call saved before its stop was known, and it has one now: judged as any other. One the coach is in only for a
+    // day after he said it: price may have been through that stop since, and nothing here would know.
+    if (c && d.why === NO_PLAN && pilotPlan(c) && (c.status === "planned" || now - (saidSec(c) ?? 0) * 1000 < 24 * 3600_000)) return false;
     const at = c?.status === "planned" ? Date.parse(String(ownOf(c).editedAt ?? "")) : NaN;
     return !(at > Date.parse(d.at));
   });
