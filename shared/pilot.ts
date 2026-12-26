@@ -94,6 +94,10 @@ export interface PilotPos {
   want?: number;
   /** While waiting: resting for a pullback, waiting for a breakout, or for the coach's trigger before either. */
   via?: "limit" | "stop" | "trigger";
+  /** The bar in which price got to the first of two steps (seconds). */
+  first?: number;
+  /** That step as it stood: another one is waited for anew. */
+  firstAs?: string;
   /** The stop the size was worked out against. */
   stop0: number;
   /** The stop in force now. */
@@ -187,6 +191,14 @@ export function confidenceSays(c: CallConfidence): string {
 }
 
 /** What the pilot would take from a trade, or null when it cannot be traded (no side, no entry, no stop, or a stop on the wrong side). */
+/**
+ * The first of two steps in order ("above 1,667 first, then short under 1,546"): price has to get there after the
+ * call was given before its condition or its entry counts for anything. A touch is enough. Either way round, for a long too.
+ */
+export function firstOf(t: CoachTrade): { price: number; dir: "above" | "below" } | null {
+  const { firstPrice: price, firstDir: dir } = t as { firstPrice?: unknown; firstDir?: unknown };
+  return isNum(price) && price > 0 && (dir === "above" || dir === "below") ? { price, dir } : null;
+}
 export function pilotPlan(t0: CoachTrade): PilotPlan | null {
   const t = coachOnly(t0);
   if (t.side !== "long" && t.side !== "short") return null;
@@ -383,6 +395,19 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
         if (!enter(b.o, b.t, false)) break;
         p.chased = true;
       } else {
+        const first = firstOf(t);
+        const as = first ? `${first.dir} ${first.price}` : undefined;
+        if (p.firstAs !== as) {
+          delete p.first;
+          delete p.via;
+          if (as) p.firstAs = as;
+          else delete p.firstAs;
+        }
+        if (first && p.first == null) {
+          // What comes after it counts from the next bar.
+          if (first.dir === "above" ? b.h >= first.price : b.l <= first.price) p.first = b.t;
+          continue;
+        }
         if (!p.via) p.via = trigger != null && !reached(b.o, trigger) ? "trigger" : reached(b.o, want) ? "limit" : "stop";
         if (p.via === "trigger") {
           if (!reached(best(b), trigger!)) continue;

@@ -11,7 +11,7 @@ import { HL_TRADFI } from "./call-sheet";
 import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { HL_MIN_NOTIONAL, hlPrice, hlSize, hlWire, sizeHlPlan } from "./hl-orders";
-import { pilotPlan, type PilotPos } from "./pilot";
+import { firstOf, pilotPlan, type PilotPos } from "./pilot";
 import { OTHER } from "./propr-other";
 
 export const PROPR_LIMITS = {
@@ -419,24 +419,34 @@ export const proprLater = (why: string | null): boolean => !!why && /^(no live p
 const no = (why: string) => ({ ticket: null, why });
 /** The reason of a call that says too little to be traded: it lapses once the call says enough. */
 export const NO_PLAN = "no usable entry and stop";
+/** The reason of a waiting call with price at its target: the move may be over, unless price was there when he said it. */
+export const RAN = "price got to the target first";
+/** How long a scalp the coach is in can still be joined. */
+const SCALP_MS = 24 * 3600_000;
 
 /**
  * Whether a waiting call is entered as price goes through its entry, not on a pullback to it, as the paper pilot
  * does: one that was seen with price still short of its entry (`broke`), or one whose own condition sits at or
- * short of the entry, so that the condition being met is the breakout.
+ * short of the entry, so that the condition being met is the breakout. Or one with a first step on the far side of
+ * its entry: price comes from there through the entry.
  */
 export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: number }, broke: boolean): boolean {
   // A level is a limit only.
   if (t.status !== "planned" || t.id.startsWith("lv:")) return false;
   const g = triggerOf(t);
+  const f = firstOf(t);
+  if (f && !g && (plan.side === "long" ? f.price <= plan.entry : f.price >= plan.entry)) return true;
   return broke || (!!g && (plan.side === "long" ? plan.entry >= g.price : plan.entry <= g.price));
 }
 
 /**
  * A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. `broke`: the
- * call was seen waiting for price to break its entry. `share`: the coach's own size (`coachShare`).
+ * call was seen waiting for price to break its entry. `share`: the coach's own size (`coachShare`). `beyond`: price was
+ * past its target already when he said it, so that he waits for it to come back. `inAt`: when he got in (ms), where
+ * that was after he gave the plan. `through`: price has been through its entry since his first step, so that a move
+ * back past the stop is the end of it, as for any other call.
  */
-export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, share = 1): { ticket: ProprTicket | null; why: string | null } {
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, share = 1, { beyond = false, inAt, through = false }: { beyond?: boolean; inAt?: number; through?: boolean } = {}): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no(NO_PLAN);
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
@@ -449,11 +459,16 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
   if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
+  if (!waiting && nowMs - Math.max(posted * 1000, inAt ?? 0) > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");
+
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
   const per = Math.abs(plan.entry - plan.stop);
+  // On its way from his first step through the entry: until then it may stand anywhere, past the stop too.
+  const f = waiting && !through && breaksIn(t, plan, false) ? firstOf(t) : null;
+  if (f && dir * (m.mid - plan.entry) <= 0) return no("waits for a breakout");
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
-  if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
+  if (plan.target != null && dir * (m.mid - plan.target) >= 0 && !(waiting && beyond)) return no(waiting ? RAN : "price is past the target");
   const zone = m.other ? null : ladderZone(t);
   // His own entry outside the zone is one price of his: a plain order there, as any call he corrected.
   const his = ownOf(t).at?.entry && typeof ownOf(t).entry === "number" ? ownOf(t).entry! : null;

@@ -3,6 +3,7 @@ import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
 import { COACH_MAX, COACH_MIN, PROPR_LIMITS, coachShare, proprLeverage, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
+import { shiftCall } from "../shared/propr-other";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -27,7 +28,11 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade({ inferred: ["setup", "side"] })).why).toBe("not a call he made");
     expect(judge(trade({ status: "open" }), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(trade(), { ...market, mid: 94 }).why).toBe("price is past the stop");
-    expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price is past the target");
+    expect(judge(trade(), { ...market, mid: 116 }).why).toBe("price got to the target first");
+    expect(judge(trade({ status: "open" }), { ...market, mid: 116 }).why).toBe("price is past the target");
+    // Said with price up there already: the limit waits for it to come back.
+    expect(proprJudge(trade(), { ...market, mid: 116 }, 5000, empty(), NOW, 1, false, 1, { beyond: true }).ticket).toEqual(judge().ticket);
+    expect(proprJudge(trade({ status: "open" }), { ...market, mid: 116 }, 5000, empty(), NOW, 1, false, 1, { beyond: true }).ticket).toBeNull();
     expect(judge(trade(), null).why).toBe("not a market it trades");
     expect(judge(trade({ instrument: "XAU" })).why).toBe("not a market it trades");
     expect(judge(trade(), { ...market, mid: undefined as unknown as number }).why).toBe("no live price");
@@ -41,10 +46,26 @@ describe("propr: which calls it takes", () => {
     expect(judge(old()).ticket!.risk).toBeCloseTo(judge().ticket!.risk, 0);
     expect(judge(trade({ status: "open", postedAt: undefined, date: "2026-02-28" })).ticket?.market).toBe(true);
     expect(judge(old(), { ...market, mid: 97 }).why).toBe("price is too near the stop");
+    // A scalp only for a day, whether he says so or its stop does.
+    expect(judge(old({ tf: "5m" })).why).toBe("seen too late");
+    expect(judge(old({ stop: 99.2 }), { ...market, mid: 100 }).why).toBe("seen too late");
+    expect(judge(old({ tf: "5m", postedAt: ago(23 * 60) })).ticket).not.toBeNull();
+    expect(judge(old({ tf: "5m", status: "planned" })).ticket).not.toBeNull();
+    // From when he got in, not from when he gave the plan.
+    expect(proprJudge(old({ tf: "5m" }), market, 5000, empty(), NOW, 1, false, 1, { inAt: NOW - 3600_000 }).ticket).not.toBeNull();
     expect(judge().ticket?.market).toBeUndefined();
     expect(judge(old(), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(old({ stopInitial: 95, stop: 100 })).why).toBe("he has changed it since");
     expect(judge(old({ events: [{ at: ago(60), kind: "tp", pct: 50 }] as never })).why).toBe("he has changed it since");
+  });
+  it("waits for price to come from his first step through the entry, past the stop too, and in another market's prices", () => {
+    const t = trade({ side: "short", entry: 100, stop: 105, target: 80, firstPrice: 106, firstDir: "above" });
+    for (const mid of [106, 104, 100]) expect(judge(t, { ...market, mid }).why).toBe("waits for a breakout");
+    expect(judge(t, { ...market, mid: 99.5 }).ticket).toMatchObject({ side: "short", market: true });
+    expect(judge(t, { ...market, mid: 98 }).why).toBe("price is past the breakout");
+    // One given at the entry itself is not come back from yet.
+    expect(judge(trade({ side: "short", entry: 100, stop: 105, target: 80, firstPrice: 100, firstDir: "above" }), { ...market, mid: 100 }).why).toBe("waits for a breakout");
+    expect(shiftCall(t, 6)).toMatchObject({ entry: 94, firstPrice: 100 });
   });
   it("rates a call by how much of it is the coach's own, and by what the owner checked or set", () => {
     expect(callConfidence(trade())).toEqual({ score: 100, entry: "given", stop: "given", target: "given" });

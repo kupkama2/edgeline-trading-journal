@@ -21,10 +21,10 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, clearCall, coachShare, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, COACH_MAX, COACH_MIN, NO_PLAN, RAN, clearCall, coachShare, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprBook, type ProprMarket, type ProprTicket } from "@shared/propr";
 import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, orderSide, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
-import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
+import { callConfidence, firstOf, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
 import { fetchAllMidsNow, readHlCandles } from "./hyperliquid";
@@ -529,14 +529,27 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
   const waits = async (x: CoachTrade, px: number, coin: string): Promise<Waits | null> => {
     if (proprHeld(c)) return { waits: true, cond: "held for your plan" };
     if (x.status === "planned" && x.condBad) return { waits: true, cond: "your condition does not read: say it again" };
+    const f = x.status === "planned" ? firstOf(x) : null;
+    const step = f ? doc.first?.[c.id] : null;
+    if (f && step?.at == null) {
+      const there = (y: number) => (f.dir === "above" ? y >= f.price : y <= f.price);
+      // Now, or in a candle since he gave it: price may have been there between two looks.
+      const bar = px > 0 && there(px) ? null : step && (await barsSince(coin, step.since, now))?.find((b) => b.t > step.since && there(f.dir === "above" ? b.h : b.l));
+      if (!step || bar === undefined) return { waits: true, cond: `first ${f.dir} ${hlWire(Number(f.price.toPrecision(5)))}` };
+      step.at = bar ? Math.min(now, bar.t + CLOSE_MS["15m"]) : now;
+      // A condition met before it does not count, here or on the paper pilot.
+      delete doc.triggered?.[c.id];
+      (doc.metAs ??= {})[c.id] = ANEW;
+    }
     const g = x.status === "planned" ? triggerOf(x) : null;
     if (g && !doc.triggered?.[c.id]) {
       // A reclaim is a finished candle beyond the price, or beyond his trend where it is now; anything else, the price getting there.
       const bars = g.close ? await closesOf(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, now) : [];
       // His own rule counts from when he set it: a candle that had closed before is not the one he waits for.
       const mine = x.condBy === "you";
-      const setAt = mine ? Date.parse(String(ownOf(c).cond?.at ?? ownOf(c).editedAt ?? "")) : NaN;
-      const fresh = !g.close || !mine || (setAt > 0 && closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes);
+      // Nor is one that had closed before price got to the first of his two steps.
+      const setAt = Math.max(mine ? Date.parse(String(ownOf(c).cond?.at ?? ownOf(c).editedAt ?? "")) : 0, step?.at ?? 0);
+      const fresh = !g.close || (!mine && !f) || (setAt > 0 && closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes);
       const met = g.close ? fresh && reclaimMet(g.close, g.price, g.dir, bars, g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
       // Where the level stands now: his trend as of the last candle, or the price he gave when it cannot be worked out.
       const at = hlWire(Number(((g.close?.band ? trendBand(bars, g.dir) : null) ?? g.price).toPrecision(5)));
@@ -605,6 +618,32 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
   while (k < ends.length && ends[ends.length - 1 - k] > since) k++;
   return k;
 };
+
+type Bar15 = { t: number; h: number; l: number; c: number };
+const since15 = new Map<string, { at: number; bars: Bar15[] | null }>();
+/**
+ * A market's 15-minute candles from the one `since` (ms) falls in, or null when they cannot be read or none has come
+ * yet that should have. Kept a minute: a call that then waits for room is looked at on every pass.
+ */
+async function barsSince(coin: string, since: number, now: number): Promise<Bar15[] | null> {
+  const key = `${coin} ${since}`;
+  for (const [k, x] of since15) if (Math.abs(now - x.at) >= 60_000 || Math.floor(now / CLOSE_MS["15m"]) !== Math.floor(x.at / CLOSE_MS["15m"])) since15.delete(k);
+  const had = since15.get(key);
+  if (had) return had.bars;
+  const got = await read15(coin, since, now);
+  const bars = got?.length || now - since < 2 * CLOSE_MS["15m"] ? got : null;
+  since15.set(key, { at: now, bars });
+  return bars;
+}
+async function read15(coin: string, since: number, now: number): Promise<Bar15[] | null> {
+  try {
+    const { coin: name } = await hlMarket(coin);
+    return (await readHlCandles(name, "15m", Math.floor(since / CLOSE_MS["15m"]) * CLOSE_MS["15m"], now)).candles;
+  } catch (err) {
+    console.error(`[propr-live] ${coin} candles: ${said(err)}`);
+    return null;
+  }
+}
 
 /** Orders in the whole list from which a trade does not have it read again (ten pages). */
 const LONG_LIST = 1000;
@@ -677,12 +716,17 @@ let resend = false;
 const ANEW = "anew";
 /** Orders for one breakout that may go unfilled before it is put aside. */
 const BREAK_TRIES = 5;
+/** Whether a call's first step is still to come. */
+const firstOpen = (doc: ProprLive, c: CoachTrade): boolean => {
+  const f = firstOf(c);
+  return !!f && doc.first?.[c.id]?.at == null;
+};
 /** Whether a call was seen short of its entry, as it stands now: a changed side or entry is a new call. */
 const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
   const b = doc.broke?.[c.id];
   const plan = b && pilotPlan(c);
-  // A condition he has added since makes the entry the pullback after it.
-  return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c);
+  // A condition or a first step he has added since makes the entry the pullback after it.
+  return !!plan && plan.side === b.side && plan.entry === b.entry && !triggerOf(c) && !firstOf(c);
 };
 /**
  * The wider stop a trade of the coach who is out on a candle's close holds on the book, when the trade is sized to
@@ -892,8 +936,21 @@ async function pass(now: number): Promise<void> {
       delete doc.triggered?.[c.id];
       (doc.metAs ??= {})[c.id] = ANEW;
     }
+    const f = JSON.stringify(firstOf(c));
+    if (f === "null") delete doc.first?.[c.id];
+    // Counted from when he gave the call; a step added to it or changed since, from now. From the day after, where only the day is known.
+    else if (doc.first?.[c.id]?.as !== f) (doc.first ??= {})[c.id] = { as: f, since: was != null ? now : Math.min(now, postedAtSec(c) == null ? ((saidSec(c) ?? 0) + 86_400) * 1000 : postedAtSec(c)! * 1000) };
   }
-  for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.condAs![id];
+  // Not after a while without a look: when he got in is not known then, and it counts from when he gave the plan.
+  const watched = now - (doc.lookedAt ?? 0) < 15 * 60_000;
+  if (calls.size) doc.lookedAt = Math.floor(now / 300_000) * 300_000;
+  for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) {
+    if (calls.get(id)?.status === "planned") continue;
+    if (watched && calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
+    delete doc.condAs![id];
+  }
+  for (const id of calls.size ? Object.keys(doc.first ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.first![id];
+  for (const id of calls.size ? Object.keys(doc.inAt ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.inAt![id];
   for (const id of calls.size ? Object.keys(doc.metAs ?? {}) : []) if (!calls.has(id) || (doc.metAs![id] === ANEW && calls.get(id)!.status !== "planned")) delete doc.metAs![id];
   // The owner changed a price or the condition of a call that was put aside: looked at again.
   doc.decisions = doc.decisions.filter((d) => {
@@ -901,6 +958,8 @@ async function pass(now: number): Promise<void> {
     // A call saved before its stop was known, and it has one now: judged as any other. One the coach is in only for a
     // day after he said it: price may have been through that stop since, and nothing here would know.
     if (c && d.why === NO_PLAN && pilotPlan(c) && (c.status === "planned" || now - (saidSec(c) ?? 0) * 1000 < 24 * 3600_000)) return false;
+    // Put aside for its target before it was asked where price was when he said it.
+    if (c?.status === "planned" && d.why === "price is past the target") return false;
     const at = c?.status === "planned" ? Date.parse(String(ownOf(c).editedAt ?? "")) : NaN;
     return !(at > Date.parse(d.at));
   });
@@ -921,7 +980,7 @@ async function pass(now: number): Promise<void> {
   }
   // What the paper pilot has seen of a waiting call's condition, for the calls this record does not know it of yet.
   // The owner's condition that does not read is never met: an order resting for such a call is taken back.
-  const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && (!!c.condBad || proprHeld(c) || (!!triggerOf(c) && !doc.triggered?.[c.id]));
+  const unsure = (c: CoachTrade | undefined) => !!c && c.status === "planned" && (!!c.condBad || proprHeld(c) || (!!triggerOf(c) && !doc.triggered?.[c.id]) || firstOpen(doc, c));
   if (Array.from(calls.values()).some((c) => unsure(c) && now - (saidSec(c) ?? 0) * 1000 < PROPR_LIMITS.staleWaitMs)) {
     const row = await callSheetStore.get("meta", "pilot");
     const paper = row ? (JSON.parse(row.body) as PilotDoc) : null;
@@ -1199,8 +1258,13 @@ async function pass(now: number): Promise<void> {
         // As read for this pass: what is sent in it is in the record.
         seenNow ??= await listed.all();
         const book = bookOf(doc, positions, seenNow, fills, now);
-        const judged = (share: number) => {
-          const j = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), share);
+        const level = his.id.startsWith("lv:");
+        const step = doc.first?.[his.id];
+        // Of the entry as it stands: one he moved since has not been broken.
+        const [way, own] = [pilotPlan(c), pilotPlan(his)];
+        const asked = own ? `${own.side} ${own.entry}` : "";
+        const judged = (share: number, beyond = false) => {
+          const j = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), share, { beyond, inAt: doc.inAt?.[his.id], through: !!step?.through && step.through === asked });
           // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
           // is counted to there from the start.
           const wide = j.ticket && market && !market.other ? wideStop(c, j.ticket, gap, market.szDecimals) : null;
@@ -1209,17 +1273,49 @@ async function pass(now: number): Promise<void> {
         };
         const share = shareOf(his.id, String(his.source ?? ""));
         let first: { ticket: ProprTicket | null; why: string | null; wide: ReturnType<typeof wideStop> } = over ? { ticket: null, why: "over before it was seen", wide: null } : judged(share);
+        // At its target while it waits: the move ran without us, or he said it with price up there and waits for it to come back.
+        // Back at his entry since, the plan has had its turn. One with no minute to it is not known to have been said up there.
+        let beyond = false;
+        if (first.why === RAN && market && !level && postedAtSec(his) != null) {
+          const bars = await barsSince(market.coin, posted * 1000, now);
+          const { side, entry, target } = pilotPlan(c)!;
+          const long = side === "long";
+          if (!bars?.length) first = { ...first, why: "no live price" };
+          else if ((long ? bars[0].c >= target! : bars[0].c <= target!) && !bars.slice(1).some((b) => (long ? b.l <= entry : b.h >= entry))) first = judged(share, (beyond = true));
+        }
         // No room in the day for a coach's larger size: the usual one, as he had before, not none.
-        if (!over && share > 1 && first.why === "could pass the day's limit") first = judged(1);
+        if (!over && share > 1 && first.why === "could pass the day's limit") first = judged(1, beyond);
+        // Through the entry after his first step, in or not: from here the stop ends it.
+        if (step?.at != null && market && way && (way.side === "long" ? market.mid > way.entry : market.mid < way.entry)) step.through = asked;
         const { wide } = first;
         let { ticket, why } = first;
+        // He is in, and it is seen only now: over if price has been to its stop or its target since, whatever the call
+        // still says. For one who is out on a candle's close, that close or the wider stop.
+        if (ticket && market && c.status === "open" && !level) {
+          // From when he got in, where that was after he gave the plan; from the day after, where only the day is known.
+          const gaveAt = postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000;
+          const since = Math.min(now, Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0));
+          const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
+          const long = plan.side === "long";
+          const after = (bars ?? []).filter((b) => b.t > since);
+          // His close is the last of the candles that make up his timeframe's; the stop we would have on the book is touched.
+          const soft = closeStop(c);
+          const out = (b: Bar15) => {
+            const hard = soft?.hard ?? plan.stop;
+            if (long ? b.l <= hard : b.h >= hard) return true;
+            const end = b.t + CLOSE_MS["15m"];
+            return !!soft && end <= now - FINAL_MS && closesTf(end, soft.tf) && (long ? b.c < soft.price : b.c > soft.price);
+          };
+          if (!bars) [ticket, why] = [null, "no live price"];
+          else if (after.some(out)) [ticket, why] = [null, "price has been to the stop"];
+          else if (plan.target != null && after.some((b) => (long ? b.h >= plan.target! : b.l <= plan.target!))) [ticket, why] = [null, "price has been to the target"];
+        }
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
         // A level is a limit only: one that price went through is put aside, as it always was.
         // Kept in the coach's own prices: the gap to another market moves.
         const plan0 = pilotPlan(his);
-        const level = his.id.startsWith("lv:");
-        if (why === "waits for a breakout" && !level && !triggerOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
+        if (why === "waits for a breakout" && !level && !triggerOf(c) && !firstOf(c) && plan0 && !brokeFor(doc, his)) (doc.broke ??= {})[his.id] = { side: plan0.side, entry: plan0.entry };
         // Tried enough: the market does not let it in near the price.
         if (ticket?.market && c.status === "planned" && (doc.unfilled?.[his.id] ?? 0) >= BREAK_TRIES) [ticket, why] = [null, "the breakout did not fill"];
         // The same zone told again is not worked a second time once the first is over: it waits for the owner's word.

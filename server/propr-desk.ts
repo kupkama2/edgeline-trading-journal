@@ -125,7 +125,7 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
     book.openRisk += Math.min(...stops) * left;
     book.margin += (left * px) / proprLeverage(o.base);
   }
-  const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale);
+  const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale, false, 1, { beyond: a.entry != null });
   if (!ticket) return no(why === "waits for a breakout" ? `Price is already past ${hlWire(entry)}: a limit there fills at once. Leave the entry out to go in at the price now.` : `Not sent: ${why}.`);
   if (!dayHolds(doc.size, book, ticket.risk)) no("Not sent: with everything else going wrong too, it could pass the day's limit.");
   return { call, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals };
