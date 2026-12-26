@@ -19,7 +19,7 @@ import {
   ThumbsDown,
   Zap,
 } from "lucide-react";
-import { useMistakeTags, useTradeImages, useUpdateTrade, readTradeNote } from "@/lib/data";
+import { useMistakeTags, useTradeImages, useUpdateTrade, readTradeNote, noteOnLists } from "@/lib/data";
 import { computeMetrics, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
 import { closeReadSummary } from "@shared/close-read";
 import { exclusiveVerdict } from "@shared/well-traded";
@@ -124,7 +124,11 @@ export function ReviewRow({
     return update
       .mutateAsync({ id: t.id, trade: patch as any })
       .then((saved: any) => {
-        if ("notes" in patch) draftSaved(t.id, String(patch.notes ?? ""), { before: t.notes ?? "", after: String(saved?.notes ?? patch.notes ?? "") });
+        if ("notes" in patch) {
+          const kept = (saved?.notes ?? patch.notes ?? null) as string | null;
+          noteOnLists(t.id, kept);
+          draftSaved(t.id, String(patch.notes ?? ""), kept ?? "");
+        }
         return { reading: saved?.noteReading === true };
       })
       .catch((err: any) => {
