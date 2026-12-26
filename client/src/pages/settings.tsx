@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { GateSettingsCard } from "@/components/gate-card";
 import { parseLooseNumber } from "@shared/loose-number";
 import { useAccountBalances, useAddAccountBalance, useBinanceSync, useDeleteAccountBalance, useHyperliquidSync } from "@/lib/data";
@@ -1121,6 +1122,7 @@ function StylesCard() {
 }
 
 export default function Settings() {
+  const focus = useLayout().version === "v5";
   const { toast } = useToast();
   const { data: tags, isLoading } = useMistakeTags();
   const { data: trades = [] } = useAllTrades();
@@ -1158,9 +1160,9 @@ export default function Settings() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight">Settings</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">
+        {!focus && <p className="mt-0.5 text-xs text-muted-foreground">
           Your demons (named mistakes) and the risk guardrails that halt trading.
-        </p>
+        </p>}
       </div>
 
       <PublicModeCard />

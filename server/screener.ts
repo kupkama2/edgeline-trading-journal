@@ -1103,6 +1103,7 @@ export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_M
     // The coaches' posts: the Discord bot and YouTube feeds polled, and anything waiting read into calls.
     // Not waited for: a batch of model reads must not hold up the snapshot. It keeps its own guard against running twice.
     void import("./call-sheet-intake").then((m) => m.intakeTick()).catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
+    void import("./playbook-review").then(m => m.playbookTick()).catch(() => console.error("[playbook] Review unavailable"));
     // While a run is on too: a long one would leave hours without a reading.
     await takeSnapshot().catch((err) => console.error(`[screener] snapshot: ${String(err?.message ?? err)}`));
   };

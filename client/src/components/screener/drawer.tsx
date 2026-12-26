@@ -1,3 +1,6 @@
+import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import type { SessionResponse } from "@/components/login-gate";
 import { said as saidOf } from "@/lib/format";
 import { CANDLE_DOWN, CANDLE_UP, LEVEL, downColor, downRgba, upColor, upRgba } from "@/lib/chart-theme";
 import { benchmarkLabel } from "@shared/sectors";
@@ -434,6 +437,7 @@ export function CoinDrawer({
   defaultRisk: number;
   onClose: () => void;
 }) {
+  const { data: session } = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
   const [riskText, setRiskText] = useState(String(defaultRisk));
   useEffect(() => setRiskText(String(defaultRisk)), [defaultRisk]);
   const typedRisk = parseLooseNumber(riskText);
@@ -464,6 +468,15 @@ export function CoinDrawer({
         <SheetHeader className="text-left">
           <SheetTitle className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <span className="text-xl font-bold">{coin}</span>
+            {coin && !viewOnly && session?.admin && session.terminal && (
+              <Link
+                href={`/terminal/${encodeURIComponent(coin)}`}
+                className="rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-secondary"
+                data-testid="screener-open-terminal"
+              >
+                Open in Terminal →
+              </Link>
+            )}
             {row && (
               <span className="font-mono text-sm text-muted-foreground">
                 {fmtPx(row.mark)} · vol {fmtUsd(row.volume24h)} · funding {fmtPct(row.fundingAnnual, 0)}/yr · OI {fmtPct(row.oiChange)}

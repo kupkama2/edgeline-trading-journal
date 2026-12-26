@@ -19,6 +19,8 @@ export const OTHER = {
   /** A level's resting order goes out when price is this near, and comes back when it is `leave` away: one order a market. */
   near: 0.003,
   leave: 0.01,
+  /** How much nearer to price, as a share of it, another level's entry has to be to take the place of the order that rests. */
+  nearer: 0.001,
 } as const;
 
 /** The futures the coaches quote, and the symbol the Call Sheet prices the matching index perp under. */

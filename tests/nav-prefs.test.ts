@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mainPlaces, moveItem, orderedGroups, pinPlace, placesFor } from "../client/src/components/v3/nav";
+import { focusPins, focusPlaces, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor } from "../client/src/components/v3/nav";
 
 const owner = { admin: true } as never;
 
@@ -25,5 +25,25 @@ describe("the sidebar order", () => {
     const review = orderedGroups(groups, { order: ["/settings", "/stats"] }).find((g) => g.name === "Review");
     expect(review?.places.map((p) => p.href)).toEqual(["/settings", "/stats", "/review"]);
     expect(orderedGroups(groups, {})).toBe(groups);
+  });
+});
+
+describe("V5 trading navigation", () => {
+  it("keeps the owner's chart, discovery and tracking pages one click away", () => {
+    const groups = focusPlaces({ user: null, provider: "local", admin: true, terminal: true });
+    expect(groups[0].places.map((p) => p.href)).toEqual([
+      "/", "/terminal", "/screener", "/calls/desk", "/calls/pilot", "/calls/propr",
+    ]);
+    expect(focusPins(groups, { top: ["/journal", "/calls/propr", "/journal", "/missing"] }).map((p) => p.href)).toEqual(["/journal", "/calls/propr"]);
+    expect(focusPins(groups, { top: [] })).toEqual([]);
+    const places = groups.flatMap((g) => g.places);
+    expect(places.some((p) => p.href === "/today")).toBe(true);
+    expect(new Set(places.map((p) => p.key)).size).toBe(places.length);
+  });
+
+  it("respects the terminal flag and leaves demo navigation alone", () => {
+    expect(focusPlaces(owner)[0].places.some((p) => p.href === "/terminal")).toBe(false);
+    const demo = { user: null, provider: "local", demo: true } as const;
+    expect(focusPlaces(demo)).toEqual(placesFor(demo));
   });
 });

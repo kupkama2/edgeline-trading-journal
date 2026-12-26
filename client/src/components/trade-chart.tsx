@@ -508,6 +508,7 @@ export function Candles({
   candles,
   levels,
   onLevel,
+  onLevelClick,
   direction,
   entryMs,
   exitMs,
@@ -523,6 +524,7 @@ export function Candles({
   drawingsBar = true,
   endAt,
   context: contextIn,
+  fitContext = false,
   sourceName,
   contextMarks,
   onContextPick,
@@ -572,6 +574,7 @@ export function Candles({
   candles: Candle[];
   levels: Level[];
   onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
+  onLevelClick?: (field: LevelField) => void;
   direction?: string;
   /** Where to mark the entry and exit. Omitted, nothing is marked. */
   entryMs?: number | null;
@@ -598,8 +601,10 @@ export function Candles({
   fills?: { kind: "add" | "partial"; time: number; size: number; pct?: number | null }[];
   /** Turns on the drawing tools, with the drawings kept under this key (the symbol). */
   drawingsKey?: string;
-  /** Lines and zones behind the trade's own: the coaches' levels. Never dragged, and never part of the vertical range. */
+  /** Lines and zones behind the trade's own: the coaches' levels. Never dragged. */
   context?: ContextLevel[];
+  /** A single coach post can bring nearby levels into the candle range. */
+  fitContext?: boolean;
   /** Where a level comes from, by its `src`, for its hover card: a coach's name, an indicator's. */
   sourceName?: (src: string) => string;
   /** Coach trades on this market: an arrow at the bar each was opened in. */
@@ -808,6 +813,8 @@ export function Candles({
   const hiddenOnChart = useChartHidden(drawingsKey ?? seriesKey);
   const hiddenSig = hiddenOnChart.list.map((x) => x.id).join(",");
   const context = useMemo(() => (contextIn && hiddenSig ? contextIn.filter((l) => !hiddenOnChart.has(levelId(l))) : contextIn), [contextIn, hiddenSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fitRef = useRef(fitContext ? context : undefined);
+  fitRef.current = fitContext ? context : undefined;
   const days = hiddenOnChart.has(DAYS_ID) ? undefined : daysIn;
   /** The level that was clicked: its card stays, says what it is and how far, hides it, and opens the whole context. Hovering shows nothing, the line already carries its label. */
   const [hoverLvl, setHoverLvl] = useState<{ l: ContextLevel; x: number; y: number; cx: number; cy: number } | null>(null);
@@ -1161,6 +1168,10 @@ export function Candles({
       autoscaleInfoProvider: stillWhileHeld<AutoscaleInfo>((base) => {
         const info = base();
         const prices = levelsRef.current.map((l) => l.price);
+        for (const l of fitRef.current ?? []) {
+          prices.push(l.price);
+          if (l.priceHigh != null) prices.push(l.priceHigh);
+        }
         const box = positionRef.current;
         if (box) for (const v of [box.entry, box.stop, box.target]) if (typeof v === "number" && Number.isFinite(v)) prices.push(v);
         if (!info?.priceRange || prices.length === 0) return info;
@@ -3043,6 +3054,7 @@ export function Candles({
           // release on the same pixel is a click, and a click is not an edit.
           const price = priceLetGo(drag);
           if (price != null) onLevelRef.current?.(drag.field, price, true, drag.tradeId);
+          else if (!drag.moved && levelsRef.current[drag.index]?.field === drag.field) onLevelClick?.(drag.field);
           e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
           armFor(yOf(e));
         }}

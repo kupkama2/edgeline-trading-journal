@@ -333,9 +333,8 @@
     radial-gradient(700px 340px at 8% 108%, hsl(258 80% 60% / 0.05), transparent 60%);
 }
 
-/* Chart — the default dark, TradingView's navy with a blue accent — gets its
-   glow here rather than in .dark, so the base block stays a pure palette. */
-.dark:not([data-theme='terminal']):not([data-theme='midnight']):not([data-theme='ember']) {
+/* Keep the blue glow exclusive to Chart. */
+.dark[data-theme='chart'] {
   --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(224 100% 58% / 0.05), transparent 65%);
 }
 
@@ -500,4 +499,151 @@ html[data-scoped] body::after {
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
+}
+
+/* The journal trade's own prices. */
+.trade-levels {
+  padding: .75rem;
+  background: hsl(var(--secondary) / .42);
+  border: 1px solid hsl(var(--border) / .8);
+  border-radius: .625rem;
+  font-variant-numeric: tabular-nums;
+}
+.trade-levels > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-testid="card-terminal-manage"] :is(dd, [data-testid="text-manage-position"] > div),
+[data-testid="text-terminal-sized"] > span { overflow-wrap: anywhere; }
+.terminal-book-scroll {
+  max-height: 48dvh;
+  scrollbar-width: thin;
+}
+.terminal-book-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: hsl(var(--card));
+  box-shadow: inset 0 -1px hsl(var(--border));
+  font-size: .75rem;
+  padding-block: .625rem;
+}
+.terminal-book-scroll td { line-height: 1.45; }
+.terminal-positions tr[aria-current="true"] td:first-child {
+  box-shadow: inset 3px 0 hsl(var(--primary));
+}
+.terminal-positions :is(th, td):nth-child(n+2):nth-child(-n+5) { text-align: right; }
+.terminal-positions tr:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+
+.dark[data-theme="v4"] {
+  & [data-testid="v3-sidebar"] > a:first-child { padding-block: .875rem; }
+  & [data-testid="v3-sidebar"] nav a { min-height: 2.45rem; border-radius: .5rem; }
+  & nav a[aria-current="page"] { color: hsl(var(--primary)); background: hsl(var(--primary) / .1); }
+  & [data-testid="desk"], & [data-testid="overlay-trade"] { border-color: hsl(var(--border)); }
+  & [data-testid="desk"] { border-radius: .8rem; }
+  & [data-testid="text-terminal-last"] { padding-inline: .75rem; border-inline: 1px solid hsl(var(--border)); }
+}
+
+/* V5 keeps the user's palette, including custom gain and loss colours. */
+[data-layout="focus"] {
+  & > header { background: hsl(var(--background)); }
+  & > header > div:first-child { min-height: 3.5rem; }
+  & > aside { background: hsl(var(--card)); }
+  & > aside nav a {
+    min-height: 2.25rem;
+    border-radius: .5rem;
+  }
+  & > aside nav a[aria-current="page"] {
+    background: hsl(var(--primary) / .11);
+    box-shadow: inset 3px 0 hsl(var(--primary));
+  }
+  & main :is(button, a, summary, [role="button"]):focus-visible {
+    outline-offset: -2px;
+    outline: 2px solid hsl(var(--ring));
+  }
+  @media (hover: hover) {
+    & main :is(button[aria-expanded], [role="button"], summary, button[aria-pressed="false"]):not(:disabled, [class*="bg-primary"]):hover {
+      background-color: hsl(var(--primary) / .10);
+      color: hsl(var(--foreground));
+    }
+    & main a:hover { text-decoration: underline; text-underline-offset: 3px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & main :is(button[aria-expanded], button[aria-pressed], [role="button"], summary) {
+      transition: background-color 120ms, color 120ms, box-shadow 120ms;
+    }
+  }
+  & main h1 { font-size: 1.5rem; line-height: 2rem; letter-spacing: -.035em; }
+  & main a.text-sky-400, & main button.text-sky-400 { color: hsl(var(--primary)); }
+  & :is(button, a, summary):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  & [data-testid="page-today"] h2 {
+    font-size: .9375rem;
+    letter-spacing: -.015em;
+    text-transform: none;
+    color: hsl(var(--foreground));
+  }
+  & [data-testid="journal-list"] {
+    min-width: 0;
+    border: 1px solid hsl(var(--card-border));
+    background: hsl(var(--card));
+    border-radius: .75rem;
+    padding: .75rem;
+  }
+  & [data-testid="journal-list"] > div:first-child {
+    border-bottom: 1px solid hsl(var(--border));
+    padding-bottom: .75rem;
+  }
+  & [data-testid="journal-pane"] { min-width: 0; }
+  & .journal-workspace { display: grid; gap: 1rem; align-items: start; }
+  @media (min-width: 1280px) {
+    & .journal-workspace {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    }
+    & .journal-workspace > [data-testid="journal-list"] {
+      position: sticky;
+      top: 7rem;
+      max-height: calc(100dvh - 8rem);
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
+  }
+}
+
+.dark[data-theme='lagoon'], .dark[data-theme='iris'] {
+  --base-hue: 200;
+  --background: var(--base-hue) 28% 7%;
+  --card: var(--base-hue) 25% 10%;
+  --popover: var(--base-hue) 23% 12%;
+  --secondary: var(--base-hue) 22% 17%;
+  --muted: var(--base-hue) 20% 15%;
+  --muted-foreground: var(--base-hue) 15% 69%;
+  --accent: var(--base-hue) 23% 17%;
+  --border: var(--base-hue) 20% 21%;
+  --popover-border: var(--border);
+  --card-border: var(--border);
+  --input: var(--base-hue) 18% 25%;
+  --primary: 175 63% 56%;
+  --primary-foreground: var(--background);
+  --ring: var(--primary);
+  --ambient: none;
+}
+.dark[data-theme='iris'] {
+  --base-hue: 252;
+  --primary: 252 96% 81%;
+}
+
+[data-layout="focus"]:has([data-testid="terminal-fullscreen"][aria-pressed="true"]) [data-testid="chat-open"] { display: none; }
+
+.dark[data-theme='chart'] [data-layout="focus"] {
+  --background: 225 28% 8%;
+  --card: 224 28% 10.4%;
+  --foreground: 225 16% 87%;
+  --muted-foreground: 225 9% 69%;
+  --secondary: 225 25% 16%;
+  --primary: 224 100% 58%;
+  --ring: 224 100% 58%;
+  & > header [aria-current="page"] { box-shadow: inset 0 -2px hsl(var(--primary)); }
 }

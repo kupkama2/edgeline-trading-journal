@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
+import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -36,6 +36,36 @@ describe("pilot: what it takes", () => {
   });
   it("ignores what the reader moved on his own chart", () => {
     expect(pilotPlan(trade({ own: { stop: 99 } }))?.stop).toBe(95);
+  });
+});
+
+describe("pilot: a size for each coach", () => {
+  const take = (t: CoachTrade, pos: PilotPos | null, bars: PilotBar[], full: number) => stepPilot(pos ?? newPosition(t, s(0), s(0)), t, bars, FROM, NOW, undefined, [], full)!;
+  it("is the owner's for that coach, the usual one for the rest and for anything that is no amount", () => {
+    const sizes = { "coach-a": 500, "coach-b": "500", "coach-c": -5, "coach-d": 1e9, "coach-e": NaN };
+    expect(coachRisk(sizes, "coach-a")).toBe(500);
+    for (const id of ["coach-b", "coach-c", "coach-d", "coach-e", "coach-f", "constructor"]) expect(coachRisk(sizes, id)).toBe(PILOT_RISK);
+    expect(coachRisk(null, "coach-a")).toBe(PILOT_RISK);
+    expect([9, 10, 1000, 1001].map((x) => coachRisk({ "coach-a": x }, "coach-a"))).toEqual([PILOT_RISK, 10, 1000, PILOT_RISK]);
+  });
+  it("records what a trade really risks when its stop is too close for the coach's whole size", () => {
+    // 20 times the account is $200,000: 2,000 at 100, and with a stop 0.1 away that is $200.
+    const p = take(trade({ stop: 99.9 }), null, [bar(5, 101, 101, 99.95, 100)], 500);
+    expect(p.state).toBe("open");
+    expect(p.qty).toBeCloseTo(2000);
+    expect(p.risk).toBeCloseTo(200);
+  });
+  it("sizes a trade taken from here on, half of it when something was inferred, the same in R", () => {
+    const bars = [bar(5, 101, 101, 99, 100), bar(10, 100, 116, 100, 115)];
+    expect(take(trade(), null, bars, 500)).toMatchObject({ risk: 500, qty: 100, realised: 1500, r: 2.99 });
+    expect(take(trade({ inferred: ["stop"] }), null, bars, 500)).toMatchObject({ risk: 250, qty: 50 });
+  });
+  it("is given to an order still waiting when it changes, never to a trade that is on", () => {
+    const waiting = take(trade(), null, [bar(5, 104, 105, 102, 103)], 100);
+    expect(waiting).toMatchObject({ state: "waiting", risk: 100 });
+    const on = take(trade(), waiting, [bar(10, 103, 103, 99, 100)], 500);
+    expect(on).toMatchObject({ state: "open", risk: 500, qty: 100 });
+    expect(take(trade(), on, [bar(15, 100, 101, 99, 100)], 50)).toMatchObject({ state: "open", risk: 500, qty: 100 });
   });
 });
 
