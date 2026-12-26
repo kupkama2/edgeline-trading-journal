@@ -1146,6 +1146,9 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         expect(await read(api)).toEqual([0, 38, 40]);
         // Propr changes an order that had ended, against all it says: the next whole read has it.
         fake.orders = fake.orders.map((o) => (o.orderId === "h20" ? { ...o, cumulativeQuantity: "7" } : o));
+        // Reads of a few pages in between do not put that off.
+        ahead = 20 * 60_000;
+        await api.propr.orders("acc");
         ahead = 27 * 60_000;
         fake.log = [];
         const got = await api.propr.orders("acc");
