@@ -8,6 +8,9 @@ import { boxFrom } from "@shared/call-sheet-trades";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import { useTheme } from "@/lib/theme";
 import { copyText } from "@/lib/copy-text";
+import { keptDateFormat } from "@shared/kept-format";
+
+const updatedText = keptDateFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
 /** The clock the times are drawn in: this device's own, named, so a chart opened elsewhere says so. */
 const ZONE = (() => {
@@ -824,7 +827,7 @@ function CallChartNow({
   const upd = doc ? (doc.updatedAt ?? doc.t[doc.t.length - 1] + doc.tf) : null;
   const said = doc
     ? [
-        `${TF_NAME[tf]} ${doc.line ? "closes" : "candles"}${upd ? ` to ${new Date(upd * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : ""}${doc.tf >= 86400 ? "" : `, ${ZONE}`}.`,
+        `${TF_NAME[tf]} ${doc.line ? "closes" : "candles"}${upd ? ` to ${updatedText(new Date(upd * 1000))}` : ""}${doc.tf >= 86400 ? "" : `, ${ZONE}`}.`,
         partial ? "Built from the 15-minute data, so it covers about the last 10 days." : "",
         note ?? candles?.note ?? "",
       ]

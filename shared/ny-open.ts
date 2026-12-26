@@ -8,10 +8,12 @@ const OPEN_MIN = 9 * 60 + 30;
 const CLOSE_MIN = 16 * 60;
 export const WARN_MS = 5 * 60_000;
 
+let nyFormat: Intl.DateTimeFormat | null = null;
 /** New York wall-clock parts for an instant. */
 export function nyParts(ms: number): { day: string; weekday: number; minutes: number; seconds: number; hh: string; mm: string } {
-  const f = new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "short", hour12: false });
-  const get = (t: string) => f.formatToParts(new Date(ms)).find((p) => p.type === t)?.value ?? "00";
+  // The header's chip asks twice a second, on every page: the formatter is built once, and the instant read once.
+  const parts = (nyFormat ??= new Intl.DateTimeFormat("en-US", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", weekday: "short", hour12: false })).formatToParts(new Date(ms));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "00";
   const hh = String(Number(get("hour")) % 24).padStart(2, "0");
   const mm = get("minute");
   const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));

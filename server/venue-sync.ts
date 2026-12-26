@@ -25,6 +25,7 @@ import { parseTerminalRef } from "@shared/terminal";
 import { entryTypeOf } from "@shared/entry-type";
 import type { HlTrade, MarketSeen } from "@shared/hyperliquid";
 import type { InsertTrade, TradeWithTags } from "@shared/schema";
+import { finished, lastWords } from "./last-words";
 import type { storageFor } from "./storage";
 import { exitReasonOf, extraTargetsOf, formatOrderStory, stopMovesOf, type OrderStory } from "@shared/order-story";
 import { formatStopMoves } from "@shared/stops";
@@ -162,6 +163,9 @@ export function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   });
   return mine;
 }
+// A server on its way out finishes these first: a terminal order cut off halfway is an entry without its stop, or one
+// the journal never hears of.
+lastWords.push(() => finished(running.values()));
 
 function storyOnInsert(t: HlTrade, levels: Levels): Record<string, unknown> {
   const f = storyFields(t, levels);

@@ -13,7 +13,7 @@ import CallChart from "./call-chart";
 import { coachColor } from "@/lib/call-sheet";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
-import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWeekday, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { chartable } from "@shared/plan-links";
@@ -74,7 +74,6 @@ const msOf = (iso: string | null | undefined): number | null => {
 };
 /** "Tue 14:05", or the day alone when only that is known. */
 const whenText = (iso: string | null, date: string | null): string => (msOf(iso) != null ? fmtWhen(msOf(iso)!) : date ? fmtDay(date) : "");
-const weekday = (d: string): string => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short" });
 const OLDER_KEY = "edgeline.calls.coach-older";
 const NewDot = () => <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="New" />;
 const BIAS_WORD: Record<string, string> = { bullish: "bullish", bearish: "bearish", "two-sided": "two-sided", mixed: "two-sided" };
@@ -167,7 +166,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
       chartLevels(
         ctx,
         k,
-        priced.map((l) => ({ ...l, label: l.from ? `${shortLabel(l.label).slice(0, 17)} · ${weekday(l.from)}` : l.label, lvStale: l.confidence === "check" || l.inferred === true })),
+        priced.map((l) => ({ ...l, label: l.from ? `${shortLabel(l.label).slice(0, 17)} · ${fmtWeekday(l.from)}` : l.label, lvStale: l.confidence === "check" || l.inferred === true })),
         { single: true, callAt: inst.at, callDate: inst.date },
       ),
     [ctx, k, inst],

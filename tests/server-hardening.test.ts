@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { trade } from "./helpers";
 import { claimPatch, closingPatch, oneAtATime } from "../server/venue-sync";
 import { loggableError } from "../server/errors";
+import { lastWords } from "../server/last-words";
 
 /**
  * The server's own housekeeping, where it was wrong.
@@ -72,6 +73,20 @@ describe("two syncs at once", () => {
     expect(await other).toBe("c");
     expect(order.indexOf("b:start")).toBeGreaterThan(order.indexOf("a:end"));
     expect(order.indexOf("c:start")).toBeLessThan(order.indexOf("a:end"));
+  });
+
+  it("is finished before a server that is being stopped leaves", async () => {
+    let sent = false;
+    let free = () => {};
+    const order = oneAtATime("terminal:1", () => new Promise<void>((r) => (free = r)).then(() => void (sent = true)));
+    let gone = false;
+    const leaving = Promise.allSettled(lastWords.map((say) => say())).then(() => void (gone = true));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(gone).toBe(false);
+    free();
+    await leaving;
+    expect(sent).toBe(true);
+    await order;
   });
 });
 

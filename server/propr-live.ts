@@ -32,7 +32,7 @@ import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
 import { tellPropr as tell } from "./propr-told";
-import { lastWords } from "./last-words";
+import { finished, lastWords } from "./last-words";
 import type { PxFill } from "@shared/propr-live";
 
 const LOCK = 7_205_512;
@@ -58,12 +58,25 @@ export async function readLive(fresh = false): Promise<ProprLive | null> {
 }
 const save = (d: ProprLive) => callSheetStore.set("meta", "proprLive", JSON.stringify(d), new Date().toISOString());
 
-/** Run `fn` as the only server doing so; null when another holds the lock. It goes with the connection, so a server that dies lets go. */
+/** This server is on its way out: it starts no more work on the account. */
+let leaving = false;
+/** What this server is doing under the lock, or asking for it: a pass, a press of the owner's. */
+const working = new Set<Promise<unknown>>();
+/**
+ * Run `fn` as the only server doing so; null when another holds the lock, or when this one is on its way out. The lock
+ * goes with the connection, so a server that dies lets go.
+ */
 export async function alone<T>(fn: () => Promise<T>): Promise<T | null> {
-  return (await sql.begin(async (tx) => {
+  const work = sql.begin(async (tx) => {
     const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
-    return row?.got ? await fn() : null;
-  })) as T | null;
+    return row?.got && !leaving ? await fn() : null;
+  }) as Promise<T | null>;
+  working.add(work);
+  try {
+    return await work;
+  } finally {
+    working.delete(work);
+  }
 }
 
 export const idOf = (account: string, ms: number, id: string, part: string) => ulidOf(ms, createHash("sha256").update(`${account}:${id}:${part}`).digest());
@@ -259,6 +272,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       // One of them may still show, and is taken back then: the trade is not let go of before.
       if (s.do === "ended" && looking) break;
       if (s.do === "cancel") {
+        // Taken back only to go out again as it stands now: the pass that sends it is not left to the loop, an interval away.
+        if (s.why && t.how !== s.why && t.state === "resting" && RESENT.includes(s.why)) resend = true;
         if (s.why) t.how = s.why;
         // Parts of a zone taken back for room alone are remembered, before they are: they go out again once there is some.
         if (off === FULL && t.state === "open") {
@@ -495,6 +510,13 @@ const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
 const ACCOUNT_GONE_PASSES = 5;
 let accountGone = 0;
+/**
+ * Of those, the ones that go straight out again, at the price or the size of now: the coach got in while ours waited, an
+ * order at the price did not fill, another size or stop. Until the next pass nothing of the call is on the book.
+ */
+const RESENT = [AGAIN[1], AGAIN[4], AGAIN[6], AGAIN[7], AGAIN[8]];
+/** A pass took such an order back: one more is asked for when it ends. Once for each order, not again while its cancel is still to show. */
+let resend = false;
 /** In place of a met condition's wording: the coach changed it, and only this record's own check may mark it met again. */
 const ANEW = "anew";
 /** Orders for one breakout that may go unfilled before it is put aside. */
@@ -541,8 +563,6 @@ const BOOT = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
 let before: string | null | undefined;
 /** That server has said it left, and that no server before it was still about. */
 let beforeLeft = false;
-/** This server is on its way out: it makes no more passes. */
-let leaving = false;
 const serverWord = async (id: string): Promise<{ boot?: string; settled?: boolean; at?: number } | null> => {
   const [row] = await sql<{ body: string }[]>`SELECT body FROM call_sheet_docs WHERE collection = 'server' AND id = ${id}`;
   try {
@@ -574,12 +594,15 @@ async function whoElse(now: number): Promise<void> {
   if (left?.boot === before && left.settled === true && Number(left.at) > began) beforeLeft = true;
 }
 /**
- * This server's last word, on SIGTERM: no more passes from here on (one under way holds the lock until it or this server
- * ends, and its orders are saved before they are sent), then its name, for the server that replaces it. Nothing is said by one that never made a pass.
+ * This server's last word, on SIGTERM: no new pass or press from here on, and what is under way is finished: an order cut
+ * off while Propr answers would be sent again by the next server, and a press cut off between two steps left half done.
+ * Then its name, for the server that replaces it. Nothing is said by one that never made a pass, nor by one whose work
+ * will not end (the next server waits its three minutes then).
  */
-export async function sayLeft(now = Date.now()): Promise<void> {
+export async function sayLeft(now = Date.now(), ms?: number): Promise<void> {
   leaving = true;
   stopProprLive();
+  if (!(await finished(working, ms))) return;
   if (before === undefined) return;
   await sayWord("proprLeft", { boot: BOOT, settled: oldGone(now), at: now });
   console.log("[propr-live] said that this server left");
@@ -1002,11 +1025,16 @@ export async function proprLiveTick(now = Date.now(), woken = false): Promise<bo
   busy = true;
   try {
     counts = !woken;
-    return !(await enabled()) || (await alone(async () => (leaving ? undefined : await pass(now), true))) === true;
+    return !(await enabled()) || (await alone(async () => (await pass(now), true))) === true;
   } finally {
     counts = true;
     busy = false;
     endedAt = Date.now();
+    // Woken as a write to the sheet is: no sooner than a moment after this pass, and within the same few a minute.
+    if (resend) {
+      resend = false;
+      wakeProprLive();
+    }
   }
 }
 let failing = 0;
