@@ -281,6 +281,12 @@ const ladders = (t: CoachTrade): boolean => (t.status === "planned" || t.status 
 /** Where the stop on the book sits when the coach gets out on a candle's close: this many of his risk from his entry, to three figures (865 for 822.5 and 846, as the owner put it). */
 export const CLOSE_STOP_R = 1.8;
 const CLOSE_TF: Record<string, CloseTf> = { h1: "1h", h2: "2h", h4: "4h", d1: "1d", "1h": "1h", "2h": "2h", "4h": "4h", "1d": "1d" };
+/** "H4 close above 846", and nothing else on the line. */
+const closeLine = (text: unknown): { tf: CloseTf; price: number; dir: "above" | "below" } | null => {
+  const said = /^\s*(H1|H2|H4|D1|1h|2h|4h|1d)\s+close\s+(above|below)\s+\$?(\d[\d,]*(?:\.\d+)?)\s*$/i.exec(String(text ?? ""));
+  const price = said ? Number(said[3].replace(/,/g, "")) : 0;
+  return said && price > 0 ? { tf: CLOSE_TF[said[1].toLowerCase()], price, dir: said[2].toLowerCase() as "above" | "below" } : null;
+};
 /**
  * That coach's stop where it is a candle closing beyond a price, said in one plain line ("H4 close above 846") that
  * names his stop: he is out on that close, and the stop resting on the book is a wider one for a price that runs
@@ -288,19 +294,46 @@ const CLOSE_TF: Record<string, CloseTf> = { h1: "1h", h2: "2h", h4: "4h", d1: "1
  */
 export function closeStop(t: CoachTrade): { tf: CloseTf; price: number; dir: "above" | "below"; hard: number } | null {
   if (!hisWay(t) || (t.side !== "long" && t.side !== "short") || typeof t.entry !== "number") return null;
-  const said = /^\s*(H1|H2|H4|D1|1h|2h|4h|1d)\s+close\s+(above|below)\s+\$?(\d[\d,]*(?:\.\d+)?)\s*$/i.exec(String((t as { invalidation?: unknown }).invalidation ?? ""));
+  const said = closeLine((t as { invalidation?: unknown }).invalidation);
   const stop = initialStop(t);
   if (!said || stop == null) return null;
-  const price = Number(said[3].replace(/,/g, ""));
-  const dir = said[2].toLowerCase() as "above" | "below";
-  if (!(price > 0) || Math.abs(price - stop) > stop * 1e-9 || dir !== (t.side === "short" ? "above" : "below")) return null;
+  const { tf, price, dir } = said;
+  if (Math.abs(price - stop) > stop * 1e-9 || dir !== (t.side === "short" ? "above" : "below")) return null;
   const per = Math.abs(stop - t.entry);
   if (!(per > 0) || (t.side === "short" ? stop <= t.entry : stop >= t.entry)) return null;
   // To three figures (865, not 864.8) where that stays between 1.5 and 2.2 of his risk from his entry; as reckoned otherwise.
   const exact = t.entry + (t.side === "short" ? 1 : -1) * CLOSE_STOP_R * per;
   const round = Number(exact.toPrecision(3));
   const far = Math.abs(round - t.entry) / per;
-  return { tf: CLOSE_TF[said[1].toLowerCase()], price, dir, hard: far >= 1.5 && far <= 2.2 ? round : exact };
+  return { tf, price, dir, hard: far >= 1.5 && far <= 2.2 ? round : exact };
+}
+/** His close rule as a running trade holds it: the candle, the price, the stop on the book, and once he moved it, from when (ms). */
+export type SoftStop = { tf: string; price: number; hard: number; from?: number };
+/**
+ * The same rule after he moved his stop and gave the new one as a candle's close too: his last move, its text one
+ * plain line that names its price. The book's stop keeps its distance beyond the close (0.8 of his first risk), and
+ * is never farther than the one held (`held`: on the book now). A move said any other way is a price, as ever: null.
+ */
+export function movedClose(t: CoachTrade, soft: SoftStop, held: number | null, nowMs: number): SoftStop | null {
+  if (!hisWay(t) || t.stopBy === "you" || typeof t.entry !== "number") return null;
+  const last = tradeEvents(t).filter((e) => e.kind === "stop" && Date.parse(e.at) <= nowMs).at(-1);
+  const said = last ? closeLine(last.text) : null;
+  const first = initialStop(t);
+  const short = t.side === "short";
+  if (!last || !said || first == null || Math.abs(said.price - last.price!) > said.price * 1e-9 || said.dir !== (short ? "above" : "below")) return null;
+  const from = Date.parse(last.at);
+  // The rule it already holds: taken before, or said again. Nothing has moved.
+  if (Math.abs(soft.price - said.price) <= said.price * 1e-9 && soft.tf === said.tf) return null;
+  const beyond = (a: number, b: number) => (short ? a > b : a < b);
+  // Past the stop on the book it would never be reached: that one stands.
+  if (!beyond(soft.hard, said.price)) return null;
+  const per = Math.abs(first - t.entry);
+  const exact = said.price + (short ? 1 : -1) * (CLOSE_STOP_R - 1) * per;
+  const round = Number(exact.toPrecision(3));
+  const far = (Math.abs(round - said.price) / per) * (beyond(round, said.price) ? 1 : -1);
+  let hard = far >= 0.5 && far <= 1.2 ? round : exact;
+  for (const x of [soft.hard, held]) if (x != null && beyond(hard, x)) hard = x;
+  return { tf: said.tf, price: said.price, hard, from };
 }
 /**
  * The zone such a call is entered across: `near` is the edge price reaches first, `far` the one toward the stop.

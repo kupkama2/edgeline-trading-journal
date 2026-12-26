@@ -21,7 +21,7 @@ import { ownOf, postedAtSec } from "@shared/call-sheet-trades";
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
-import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
+import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
@@ -643,10 +643,14 @@ async function pass(now: number): Promise<void> {
         if (Math.abs(t.stop - hlPrice(wide.price, (t.sz ??= (await hlMarket(t.ticket.coin)).szDecimals))) <= wide.price * 1e-6) t.stop = wide.hard;
       }
       const widen = wide && t.state === "resting" ? AGAIN[8] : null;
+      // Moved by him since to another candle's close: that one is watched from his post on, and the book's stop comes nearer with it.
+      // One still waiting too: it may fill in this very pass, and its stop is then put where he has it now.
+      const moved = t.soft && call ? movedClose(call, t.soft, t.mine?.stop == null ? t.stop : null, now) : null;
+      if (moved) t.soft = { ...moved, hard: hlPrice(moved.hard, (t.sz ??= (await hlMarket(t.ticket.coin)).szDecimals)) };
       if (t.soft && t.state === "open" && !t.how && t.mine?.stop == null) {
         const long = t.ticket.side === "long";
         const last = (await closesOf(t.ticket.coin, t.soft.tf as CloseTf, 1, now)).at(-1);
-        if (last != null && closedSince(t.ticket.coin, t.soft.tf as CloseTf, 1, t.filledAt ?? now) >= 1 && (long ? last < t.soft.price : last > t.soft.price)) t.how = `${t.soft.tf} close ${long ? "below" : "above"} ${hlWire(t.soft.price)}`;
+        if (last != null && closedSince(t.ticket.coin, t.soft.tf as CloseTf, 1, Math.max(t.filledAt ?? now, t.soft.from ?? 0)) >= 1 && (long ? last < t.soft.price : last > t.soft.price)) t.how = `${t.soft.tf} close ${long ? "below" : "above"} ${hlWire(t.soft.price)}`;
       }
       // A price that cannot be read is not known, and nothing is done on it: the order is still taken back when it
       // is to be, and a fill still gets its stop.
@@ -953,7 +957,9 @@ export async function stopWithout(t: LiveTrade): Promise<number> {
   const szDecimals = t.sz ?? (await hlMarket(t.ticket.coin)).szDecimals;
   const call = c ? proprCall(c) : null;
   // Not on the record yet for one that has had his own stop since: the next pass would put it there.
-  const soft = t.soft ?? wideStop(call, t.ticket, t.gap, szDecimals) ?? undefined;
+  const first = t.soft ?? wideStop(call, t.ticket, t.gap, szDecimals) ?? undefined;
+  const moved = first && call ? movedClose(call, first, null, Date.now()) : null;
+  const soft = moved ? { ...moved, hard: hlPrice(moved.hard, szDecimals) } : first;
   return wantedStop({ ...t, soft, mine: undefined, stop: soft?.hard ?? t.ticket.stop }, call ? shiftCall(call, t.gap ?? 0) : null, Math.floor(Date.now() / 1000), szDecimals);
 }
 
