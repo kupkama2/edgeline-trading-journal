@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fmtAmount, fmtFees, fmtMoney } from "@shared/metrics";
 import { EquityCurve } from "@/components/equity-curve";
 import { coachIds, coachName } from "@shared/call-sheet-view";
+import { amountsHidden } from "@shared/redact";
 import { parseTypedNumber } from "@shared/loose-number";
 import { COACH_RISK_MAX, COACH_RISK_MIN, LEVEL_CONFIDENCE, callConfidence, coachRisk, inView, netOf, openNet, pilotReasons, tally, wasFilled, wayOf, type PilotBook, type PilotDoc, type PilotPos, type PilotTally, type PilotView, type PilotWay } from "@shared/pilot";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
@@ -82,7 +83,7 @@ function CoachSize({ id, now }: { id: string; now: number }) {
   };
   return (
     <form onSubmit={save} className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="pilot-size">
-      <label className="flex items-center gap-1.5" title="Paper. Half when part of the setup was worked out. Trades already on keep their size.">
+      <label className="flex items-center gap-1.5" title="Paper. Half when part of the setup was worked out. Trades already on keep their size. One position is at most 20× the $10,000 account, so a very close stop risks less.">
         Risk per trade $
         <input value={text ?? String(now)} onChange={(e) => (setText(e.target.value), setErr(null))} inputMode="decimal" className="w-20 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground" data-testid="pilot-size-input" />
       </label>
@@ -156,7 +157,8 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
     setSaveErr(false);
     saveCallDoc("meta", "pilotView", { book: next.book ?? null, off: next.off ?? [] }).catch(() => setSaveErr(true));
   };
-  const idle = coachIds(ctx).filter((id) => !doc.positions.some((p) => p.source === id));
+  // Those the market chosen has nothing of stay in reach: the way to a coach's size is his row.
+  const idle = Array.from(new Set([...coachIds(ctx), ...doc.positions.map((p) => p.source)])).filter((id) => !figures.coaches.some((c) => c.id === id));
   const coachRow = ({ id, s }: { id: string; s: PilotTally | null }) => (
     <button key={id} type="button" onClick={() => go("pilot", id)} title={off.includes(id) ? "Not counted in the total" : undefined} className={`flex w-full items-center gap-3 border-b border-border/50 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50 ${off.includes(id) ? "opacity-40" : ""}`} data-testid={`pilot-coach-${id}`}>
       <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(ctx, id) }} />
@@ -245,7 +247,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
         </div>
         {arg && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <CoachSize key={arg} id={arg} now={coachRisk(sizes, arg)} />
+            {!amountsHidden() && <CoachSize key={arg} id={arg} now={coachRisk(sizes, arg)} />}
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <input type="checkbox" checked={!off.includes(arg)} onChange={(e) => look({ ...view, off: e.target.checked ? off.filter((x) => x !== arg) : [...off, arg] })} data-testid="pilot-counted" />
               Counted in the total
@@ -281,7 +283,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
           <div>{figures.coaches.map(coachRow)}</div>
           {idle.length > 0 && (
             <details>
-              <summary className={`${label} cursor-pointer`}>No trades yet <span className="font-normal">{idle.length}</span></summary>
+              <summary className={`${label} cursor-pointer`}>No trades <span className="font-normal">{idle.length}</span></summary>
               <div>{idle.map((id) => coachRow({ id, s: null }))}</div>
             </details>
           )}

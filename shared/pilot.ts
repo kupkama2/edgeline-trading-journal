@@ -30,7 +30,7 @@ export const PILOT_RISK = 100;
 export const PILOT_RISK_INFERRED = 50;
 /** What one coach's trades may be set to risk, in dollars, on the paper account. */
 export const COACH_RISK_MIN = 10;
-export const COACH_RISK_MAX = 10_000;
+export const COACH_RISK_MAX = 1_000;
 /** The owner's own size per coach (`meta/pilotRisk`: a coach's id and dollars), or the usual one. Anything that is no such amount is not one. */
 export function coachRisk(sizes: Record<string, unknown> | null | undefined, source: string): number {
   const x = sizes && Object.prototype.hasOwnProperty.call(sizes, source) ? sizes[source] : null;
