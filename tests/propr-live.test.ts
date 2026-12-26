@@ -2254,7 +2254,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const second = await server();
     await second.proprLiveTick(now() + 2000);
     const third = await server();
-    await second.sayLeft();
+    await second.sayLeft(now() + 1000);
     await put(fresh({ id: "t2", instrument: "ETH" }));
     await third.proprLiveTick(now() + 2000);
     await third.proprLiveTick(now() + 22_000);

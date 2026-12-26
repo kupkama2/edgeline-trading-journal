@@ -565,8 +565,8 @@ async function whoElse(now: number): Promise<void> {
   if (left?.boot === before && left.settled === true && Number(left.at) > began) beforeLeft = true;
 }
 /**
- * This server's last word, on SIGTERM: no more passes from here on (one under way ends under the lock, which the
- * next server waits for), then its name, for the server that replaces it. Nothing is said by one that never made a pass.
+ * This server's last word, on SIGTERM: no more passes from here on (one under way holds the lock until it or this server
+ * ends, and its orders are saved before they are sent), then its name, for the server that replaces it. Nothing is said by one that never made a pass.
  */
 export async function sayLeft(now = Date.now()): Promise<void> {
   leaving = true;
