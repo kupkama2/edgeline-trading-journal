@@ -542,9 +542,11 @@ export function registerCallSheetRoutes(app: Express): void {
   /** The "Levels" indicator built from the sheet as it is now, to paste into TradingView's Pine editor. */
   app.get("/api/call-sheet/pine", async (_req: Request, res: Response) => sendPine(res));
 
+  // The page asks for every symbol it holds, in the order of the alphabet: one past the end would have no price now and no word that it has none.
+  const LIVE_SYMBOLS = 1000;
   /** The price now of the symbols asked for, where it can be had cheaply: laid over the last candle by the page between price runs. */
   app.get("/api/call-sheet/last", async (req: Request, res: Response) => {
-    const symbols = Array.from(new Set(String(req.query.symbols ?? "").toUpperCase().split(","))).filter((k) => /^[A-Z0-9]{1,12}$/.test(k)).slice(0, 120);
+    const symbols = Array.from(new Set(String(req.query.symbols ?? "").toUpperCase().split(","))).filter((k) => /^[A-Z0-9]{1,12}$/.test(k)).slice(0, LIVE_SYMBOLS);
     res.setHeader("Cache-Control", "private, no-store");
     if (typeof req.query.coins === "string") {
       res.json(await orderMids(req.query.coins.split(",").slice(0, 120)));

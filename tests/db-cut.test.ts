@@ -66,6 +66,8 @@ describe("the driver's own question on a new connection", () => {
     expect(isTypesFetchCut(Object.assign(new Error("permission denied"), { query, name: "PostgresError" }))).toBe(false);
     expect(isTypesFetchCut(Object.assign(new Error("read ECONNRESET"), { query: "SELECT * FROM trades" }))).toBe(false);
     expect(isTypesFetchCut(new Error("read ECONNRESET"))).toBe(false);
+    // A reconnect refused after a cut carries the same text, and is the failure of whoever waited for it.
+    expect(isTypesFetchCut(Object.assign(new Error("connect ECONNREFUSED"), { query, syscall: "connect" }))).toBe(false);
     expect(isTypesFetchCut(null)).toBe(false);
   });
 });
