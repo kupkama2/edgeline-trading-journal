@@ -1,3 +1,7 @@
+import { Link } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import type { SessionResponse } from "@/components/login-gate";
+import { useIsDemo } from "@/components/admin-only";
 import { useLayout } from "@/lib/layout";
 import { useEffect, useRef, useState } from "react";
 import { ColorType, createChart, CrosshairMode, LineSeries, LineStyle, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
@@ -95,6 +99,16 @@ export function SpaghettiChart({
   const focus = useLayout().version === "v5";
   const [labelsVisible, setLabelsVisible] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
+  const viewOnly = useIsDemo();
+  const { data: session } = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
+  const [pin, setPin] = useState<string | null>(null);
+  const selected = focus && pin && order.includes(pin) ? pin : null;
+  const active = hover ?? selected;
+  useEffect(() => { setPin(null); setHover(null); }, [resetKey, focus]);
+  useEffect(() => {
+    if (pin && !order.includes(pin)) setPin(null);
+    if (hover && !order.includes(hover)) setHover(null);
+  }, [order, pin, hover]);
   const palette_ = colors ?? order;
   const colorOf = (coin: string) => HUES[Math.max(0, palette_.indexOf(coin)) % HUES.length];
 
@@ -201,14 +215,26 @@ export function SpaghettiChart({
     if (resetKey) chartRef.current?.timeScale().fitContent();
   }, [resetKey]);
 
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!focus || !chart) return;
+    const pick: Parameters<IChartApi["subscribeClick"]>[0] = event => {
+      const coin = Array.from(seriesRef.current).find(([, s]) => s === event.hoveredSeries)?.[0];
+      setPin(old => coin && old !== coin ? coin : null);
+      setHover(null);
+    };
+    chart.subscribeClick(pick);
+    return () => chart.unsubscribeClick(pick);
+  }, [focus]);
+
   // Hover: the one line forward, the rest faded; colours by the stable order.
   useEffect(() => {
     for (const [coin, s] of Array.from(seriesRef.current)) {
       const c = colorOf(coin);
-      s.applyOptions(hover == null ? { color: c, lineWidth: 2 } : hover === coin ? { color: c, lineWidth: 4 } : { color: withAlpha(c, 0.18), lineWidth: 1 });
+      s.applyOptions(active == null ? { color: c, lineWidth: 2 } : active === coin ? { color: c, lineWidth: 4 } : { color: withAlpha(c, 0.18), lineWidth: 1 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hover, palette_, lines]);
+  }, [active, palette_, lines]);
 
   const last = (coin: string) => {
     const pts = lines[coin];
@@ -226,11 +252,16 @@ export function SpaghettiChart({
           <button
             key={coin}
             type="button"
-            className={`inline-flex touch-manipulation items-center gap-1 rounded px-0.5 py-0.5 transition-opacity ${hover && hover !== coin ? "opacity-40" : ""}`}
+            className={`inline-flex touch-manipulation items-center gap-1 rounded px-0.5 py-0.5 transition-opacity ${active && active !== coin ? "opacity-40" : ""}`}
             onMouseEnter={() => setHover(coin)}
             onMouseLeave={() => setHover(null)}
-            title="Click to hide this line; double-click to keep only it"
-            {...clicks(coin, () => onHide?.(coin), () => onSolo?.(coin))}
+            title={focus ? "Pin line and show actions" : "Click to hide this line; double-click to keep only it"}
+            {...(focus ? {
+              "aria-pressed": selected === coin,
+              onFocus: () => setHover(coin),
+              onBlur: () => setHover(null),
+              onClick: () => { setPin(selected === coin ? null : coin); setHover(null); },
+            } : clicks(coin, () => onHide?.(coin), () => onSolo?.(coin)))}
             data-testid={`screener-legend-${coin}`}
           >
             <span className="inline-block h-0.5 w-3" style={{ background: colorOf(coin) }} />
@@ -241,6 +272,13 @@ export function SpaghettiChart({
         {loading && <span className="text-muted-foreground">loading…</span>}
         {!loading && order.length === 0 && <span className="text-muted-foreground">Nothing on the chart. Click a coin's name in the table to add it.</span>}
       </div>
+      {selected && <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border pt-2 text-xs [&_button]:rounded-md [&_button]:bg-secondary [&_button]:px-3">
+        <b>{selected} {fmtPct(last(selected))}</b>
+        {onSolo && <button type="button" onClick={() => onSolo(selected)}>Solo</button>}
+        {onHide && <button type="button" onClick={() => onHide(selected)}>Hide</button>}
+        <button type="button" onClick={() => setPin(null)}>Unpin</button>
+        {!viewOnly && session?.admin && session.terminal && <Link className="ml-auto text-primary" href={`/terminal/${encodeURIComponent(selected)}`}>Terminal ↗</Link>}
+      </div>}
     </div>
   );
 }

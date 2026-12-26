@@ -1215,10 +1215,27 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const listOpenRow = useSteady((m: ListMarket) => setSymbol(m.charted));
   const listFold = useSteady(() => foldList(false));
   const listUnfold = useSteady(() => foldList(true));
+  const [readOpen, setReadOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const defaultButton = <button
+    type="button"
+    onClick={toDefault}
+    aria-pressed={isDefault}
+    title="The default setup: band, volume, MAs, volume profile, daily levels, VWAP, ATR and the Market Read"
+    className={`rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${isDefault ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+    data-testid="terminal-indicators-default"
+  >
+    Default
+  </button>;
+  const quoteStats = tk && <>
+    <Tick k="Mark" v={tk.mark != null ? num(tk.mark) : "—"} />
+    <Tick k="24h change" v={tk.changePct != null ? `${tk.change != null ? num(tk.change) : ""} ${tk.changePct >= 0 ? "+" : ""}${tk.changePct.toFixed(2)}%` : "—"} tone={tk.changePct == null ? "" : up ? UP : DOWN} />
+    <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} />
+  </>;
   const newsClose = useSteady(() => setPicked(null));
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk">
+    <div className="overflow-hidden rounded-lg border border-border/60 bg-border/50" data-testid="desk" data-read-open={focusLayout ? readOpen : undefined}>
       {switching && <QuickSwitch current={charted ?? symbol} open={switchOpen} all={switchAll} onPick={switchTo} onClose={() => setSwitching(false)} />}
       <div className={`grid gap-px ${chartOnly || hlSymbol || (compact && !ticketToo) ? "" : "xl:grid-cols-[minmax(0,1fr)_360px]"}`}>
         {/* ------------------------------ left: ticker, chart, panel ------------------------------ */}
@@ -1227,6 +1244,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           {/* The Call Sheet's markets to walk through: BTC, ES and NQ first, then the latest posted on. */}
           {(focusLayout || stripTickers.length > 0) && (
             <div className="flex min-w-0 items-center gap-1 overflow-x-auto bg-card px-3 py-1" role="group" aria-label="Pinned and Call Sheet markets" data-testid="terminal-sheet-tickers">
+              {focusLayout && <div className="flex shrink-0 items-center gap-1 border-r border-border pr-1 text-xs sm:hidden">
+                <button type="button" aria-pressed={toolsOpen} onClick={() => setToolsOpen(!toolsOpen)}>Tools</button>
+                {ind.read && candles.length > 0 && <button type="button" aria-pressed={readOpen} onClick={() => setReadOpen(!readOpen)}>Read</button>}
+                {coach.said.length > 0 && <button type="button" aria-expanded={newsOpen} onClick={() => setNewsOpen(!newsOpen)}>News</button>}
+                {hlSymbol && <button type="button" aria-expanded={tradesOpen} onClick={() => setTradesOpen(!tradesOpen)}>Trades</button>}
+              </div>}
               {focusLayout && (
                 <div role="group" aria-label="Market tabs" className="flex shrink-0 items-center gap-1">
                   {full && account && <span className={`mr-2 text-xs font-medium ${env === "live" ? "text-amber-500" : "text-muted-foreground"}`}>{account} · {env === "live" ? "LIVE" : "Testnet"}</span>}
@@ -1327,16 +1350,17 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             )}
             {tk && (
               <>
-                <Tick k="Mark" v={tk.mark != null ? num(tk.mark) : "—"} />
-                <Tick k="24h change" v={tk.changePct != null ? `${tk.change != null ? num(tk.change) : ""} ${tk.changePct >= 0 ? "+" : ""}${tk.changePct.toFixed(2)}%` : "—"} tone={tk.changePct == null ? "" : up ? UP : DOWN} />
+                {!focusLayout && quoteStats}
                 {focusLayout ? (
                   <Popover>
                     <PopoverTrigger asChild>
-                      <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="24h range and volume">
-                        24h range<span className="hidden sm:inline"> &amp; volume</span>
+                      <button type="button" className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Market details">
+                        <span className="sm:hidden">Details</span><span className="hidden sm:inline">Market details</span>
                       </button>
                     </PopoverTrigger>
-                    <PopoverContent className="flex w-auto flex-wrap gap-5 p-3" align="start">
+                    <PopoverContent className="grid w-72 grid-cols-2 gap-3 p-3" align="start">
+                      {quoteStats}
+                      {free != null && <div className="sm:hidden"><Tick k={`Free (${quote})`} v={num(free)} /></div>}
                       <Tick k="High" v={tk.high != null ? num(tk.high) : "—"} />
                       <Tick k="Low" v={tk.low != null ? num(tk.low) : "—"} />
                       <Tick k={`Volume (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
@@ -1349,7 +1373,6 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 <Tick k={`24h vol (${quote})`} v={tk.quoteVolume != null ? fmtAmount(tk.quoteVolume, 0) : "—"} />
                   </>
                 )}
-                <Tick k="Funding / countdown" v={`${tk.fundingRate != null ? `${(tk.fundingRate * 100).toFixed(4)}%` : "—"}${fundingIn != null ? ` / ${hhmmss(fundingIn)}` : ""}`} />
               </>
             )}
             {hlSymbol && <span className="text-[12px] text-muted-foreground" data-testid="text-terminal-chart-only">{chartOnly ? "Hyperliquid" : "Hyperliquid · chart only"}</span>}
@@ -1444,16 +1467,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 </Popover>
               </div>
               <div className="ml-2 flex items-center gap-0.5" role="group" aria-label="Indicators" data-testid="terminal-indicators">
-                <button
-                  type="button"
-                  onClick={toDefault}
-                  aria-pressed={isDefault}
-                  title="The default setup: band, volume, MAs, volume profile, daily levels, VWAP, ATR and the Market Read"
-                  className={`rounded px-1.5 py-0.5 text-[12px] leading-5 transition-colors ${isDefault ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"}`}
-                  data-testid="terminal-indicators-default"
-                >
-                  Default
-                </button>
+                {!focusLayout && defaultButton}
                 <Popover>
                   <PopoverTrigger asChild>
                     <button type="button" className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[12px] leading-5 text-muted-foreground transition-colors hover:text-foreground" title="Every indicator, and how they are drawn" data-testid="terminal-indicator-settings">
@@ -1462,6 +1476,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     </button>
                   </PopoverTrigger>
                   <PopoverContent align="start" className="max-h-[70vh] w-72 space-y-3 overflow-y-auto p-3 text-[12px]">
+                    {focusLayout && defaultButton}
                     <div>
                       {shownIndicators.map(([k, label, title]) => (
                         <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground" title={title}>
@@ -1601,7 +1616,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                             <span key={c.id} className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: c.color }} />
                           ))}
                       </span>
-                      Coaches <span className="tabular-nums text-muted-foreground/70">{coach.all.filter((c) => c.on).length}/{coach.all.length}</span>
+                      <span className={focusLayout ? "max-sm:sr-only" : ""}>Coaches</span> <span className="tabular-nums text-muted-foreground/70">{coach.all.filter((c) => c.on).length}/{coach.all.length}</span>
                       <ChevronDown className="h-3 w-3" />
                     </button>
                   </PopoverTrigger>
@@ -1662,7 +1677,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               )}
               {live && (
                 <p className="ml-2 text-[12px] text-sky-400/90" data-testid="text-terminal-managing">
-                  {focusLayout ? (ticketToo ? "Drawing a new order" : "Click to edit · drag to send") : <>Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}</>}
+                  {focusLayout ? (ticketToo ? "Drawing a new order" : <><span className="sm:hidden">Tap to edit · drag to send</span><span className="hidden sm:inline">Click to edit · drag to send</span></>) : <>Managing #{live.t.id}{ticketToo ? " — drawing a new order beside it" : ` — drag the ${live.t.status === "pending" ? "entry, " : ""}stop or target to move the resting order`}</>}
                   {live.ref.unprotected && live.t.status === "open" && <span className="ml-2 font-semibold text-loss">No stop is resting on this position.</span>}
                 </p>
               )}
@@ -1673,7 +1688,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               )}
             </div>
             <div className="relative flex min-w-0 gap-px bg-border/40">
-            <div className={panesShown ? `grid min-w-0 flex-1 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0 flex-1"} data-testid="terminal-charts">
+            <div className={panesShown ? `grid min-w-0 flex-1 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0 flex-1"} data-testid="terminal-charts" data-tools-open={focusLayout ? toolsOpen : undefined}>
             <div ref={chartBox} className="relative min-w-0 overflow-hidden bg-card p-1.5">
               {/* Candles on their way: a new market, a new timeframe, or the first load. */}
               <LoadBar loading={candlesQ.isFetching && (candlesQ.isLoading || candlesQ.isPlaceholderData)} className="absolute inset-x-0 top-0 z-20" />
@@ -1722,6 +1737,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 <ErrorBoundary resetKey={`${charted}|${interval}|${look.candleStyle}`} what="The chart" note="Your drawings, orders and ticket are untouched.">
                 <Suspense fallback={<div className="h-[500px] animate-pulse rounded-md bg-secondary/30" />}>
                   <Candles
+                    axisGap={focusLayout ? 24 : 15}
                     keys={{ timeframes: tfs.all, onTimeframe: setInterval_, onLetter: () => {
                       symbolInput.current?.focus();
                       symbolInput.current?.select();

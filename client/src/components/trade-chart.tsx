@@ -521,6 +521,7 @@ export function Candles({
   events,
   fills,
   drawingsKey,
+  axisGap = 15,
   drawingsBar = true,
   endAt,
   context: contextIn,
@@ -668,6 +669,7 @@ export function Candles({
   /** Ms, with startAt: the view opens closed in on startAt..endAt (a trade from its entry to its exit), a few bars either side. */
   endAt?: number | null;
   /** With drawingsKey: false shows the drawings without the tool column beside the chart. */
+  axisGap?: number;
   drawingsBar?: boolean;
   /** The session VWAP (UTC day), dotted blue as on his TradingView; below the daily chart only. */
   vwap?: boolean;
@@ -2591,7 +2593,7 @@ export function Candles({
     if (!a) return;
     const y = (p: number) => a.series.priceToCoordinate(p);
     const kept: number[] = [];
-    const room = (v: number | null) => v == null || !kept.some((k) => Math.abs(k - v) < 15);
+    const room = (v: number | null) => v == null || !kept.some((k) => Math.abs(k - v) < axisGap);
     levels.forEach((l, i) => {
       const v = l.faint ? null : y(l.price);
       if (v != null && a.lines[i]) kept.push(v);
