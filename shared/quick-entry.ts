@@ -14,16 +14,15 @@
  */
 import { contractFor, looksLikeFuturesContract } from "./symbols";
 import { conflictWarning, directionWarning, readDirection } from "./direction";
+import { parseLooseNumber } from "./loose-number";
 import { missingRisk } from "./trade-helpers";
 
 export type SizeUnit = "base" | "quote";
 
 /** An empty or half-typed box is not a price: Number("") is 0, and a zero is a level. */
 export const priceOrNull = (v: unknown): number | null => {
-  const t = String(v ?? "").trim().replace(/,/g, "");
-  if (t === "") return null;
-  const n = Number(t);
-  return isFinite(n) ? n : null;
+  if (typeof v === "number") return isFinite(v) ? v : null;
+  return parseLooseNumber(String(v ?? ""));
 };
 
 export interface UnitRead {

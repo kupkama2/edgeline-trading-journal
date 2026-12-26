@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanNumberText, parseLooseNumber } from "../shared/loose-number";
+import { cleanNumberText, levelEdit, parseLooseNumber } from "../shared/loose-number";
 
 /** A number as it was copied, read as the number that was meant. */
 describe("a copied number", () => {
@@ -41,5 +41,27 @@ describe("a quantity typed with a decimal comma", () => {
     expect(parseLooseNumber("0,5")).toBe(0.5);
     expect(parseLooseNumber("1,25")).toBe(1.25);
     expect(parseLooseNumber("")).toBeNull();
+  });
+});
+
+describe("a level's box, sent only when it was changed", () => {
+  it("reads a decimal comma and thousands as the price meant", () => {
+    expect(levelEdit("79,5", 80, undefined)).toBe(79.5);
+    expect(levelEdit("79,582.3", 80_000, undefined)).toBe(79582.3);
+    expect(levelEdit("80,0", 80, 80)).toBeUndefined();
+  });
+
+  it("never turns text that is no price into 'take mine away'", () => {
+    for (const t of ["abc", "0", "-5", ",", "1e5"]) {
+      expect(levelEdit(t, 80, 80), t).toBeNaN();
+      expect(levelEdit(t, null, undefined), t).toBeNaN();
+    }
+  });
+
+  it("takes the owner's own away only for an emptied box, and leaves an untouched one alone", () => {
+    expect(levelEdit(" ", 80, 80)).toBeNull();
+    expect(levelEdit("", 80, undefined)).toBeUndefined();
+    expect(levelEdit("80", 80, 80)).toBeUndefined();
+    expect(levelEdit("1e-7", 1e-7, 1e-7)).toBeUndefined();
   });
 });

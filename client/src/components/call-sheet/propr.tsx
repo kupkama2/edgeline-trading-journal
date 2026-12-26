@@ -4,6 +4,7 @@
  */
 import { Suspense, lazy, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { levelEdit } from "@shared/loose-number";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
@@ -147,8 +148,8 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
   const quit = () => send({ do: "close" });
   /** Only what was changed is sent; an emptied field takes the owner's own away. */
   const edit = () => {
-    const one = (text: string, was: number | null | undefined, own: number | undefined) => (text.trim() === "" ? (own == null ? undefined : null) : Number(text) === was ? undefined : Number(text));
-    const body = { stop: one(stop, stopNow, t.mine?.stop), target: one(target, targetNow, t.mine?.target) };
+    const body = { stop: levelEdit(stop, stopNow, t.mine?.stop), target: levelEdit(target, targetNow, t.mine?.target) };
+    if (Number.isNaN(body.stop) || Number.isNaN(body.target)) return setErr(`${Number.isNaN(body.stop) ? "Stop" : "Target"} is not a price.`);
     if (body.stop !== undefined || body.target !== undefined) void send({ do: "edit", ...body });
   };
   const field = "w-24 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground";

@@ -53,3 +53,17 @@ export function cleanNumberText(raw: string | null | undefined): string {
   if (!/^\d*\.?\d*$/.test(out) || out === "." || out === "") return "";
   return (negative ? "-" : "") + out;
 }
+
+/**
+ * What a level's box asks for: undefined when nothing changed, null when it was emptied (the owner's own goes, if he had
+ * one), the new price, or NaN for text that is no price, which the caller must refuse rather than send: as JSON it would
+ * be null, and take his level away.
+ */
+export function levelEdit(text: string, was: number | null | undefined, own: number | null | undefined): number | null | undefined {
+  const t = text.trim();
+  if (t === "") return own == null ? undefined : null;
+  if (was != null && t === String(was)) return undefined;
+  const n = parseLooseNumber(t);
+  if (n == null || n <= 0) return NaN;
+  return n === was ? undefined : n;
+}

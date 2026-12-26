@@ -182,8 +182,8 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
   });
   const [firstPct, setFirstPct] = useState(() => readKept(FIRST_KEY, ""));
   const firstShare = (() => {
-    const x = Number(firstPct.replace("%", "").trim());
-    return firstPct.trim() && Number.isFinite(x) && x > 0 ? Math.min(95, x) / 100 : null;
+    const x = num(firstPct);
+    return x != null ? Math.min(95, x) / 100 : null;
   })();
   const n = zone ? bits : 1;
   const base = t && coin && num(lo) && num(stop) ? { coin, long: t.side === "long", lo: num(lo)!, hi: num(hi) ?? num(lo)!, stop: num(stop)!, target: num(target), bits: n, mode: skew > 1 ? ("skewed" as const) : ("equal" as const), ratio: skew, first: n > 1 ? firstShare : null } : null;

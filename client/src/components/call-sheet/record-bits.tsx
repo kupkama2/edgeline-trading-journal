@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { parseLooseNumber } from "@shared/loose-number";
 import { fmtR } from "@shared/metrics";
 import { biasText, coachName, isUntracked, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { closeDefault, closePatch, livePnl, winNeeds } from "@shared/call-sheet-trades";
@@ -106,7 +107,7 @@ export function CloseControl({ t }: { t: CoachTrade }) {
   );
   if (asking) {
     const what = winNeeds(t) === "r" ? "R won" : "Target price";
-    const n = Number(typed.replace(/,/g, ""));
+    const n = parseLooseNumber(typed) ?? NaN;
     return (
       <form className="inline-flex flex-wrap items-center gap-1" onSubmit={(e) => (e.preventDefault(), n > 0 && close("win", n))} data-testid={`form-win-${t.id}`}>
         <input autoFocus inputMode="decimal" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={what} aria-label={what} className="w-28 rounded-md border border-border bg-background px-2 py-1 text-xs tabular-nums" data-testid={`input-win-${t.id}`} />
