@@ -362,6 +362,30 @@ describe.skipIf(!DB)("terminal rules against a stub venue", () => {
     await rules.stopRule(userId, fib.id);
   });
 
+  it("does not set off an alert added to a held Fib on price from before it", async () => {
+    const T = start + 60 * M;
+    vi.useFakeTimers({ toFake: ["Date"], now: T });
+    try {
+      mid = 100_000;
+      const fib = await rules.createRule(userId, { kind: "fib", coin: "BTC", a: { t: T - 60 * M, p: 90_000 }, b: { t: T - M, p: 100_000 }, follow: false, until: 0.786, alerts: [], confirm: true });
+      // Two minutes on price is at the level (0.382: 96,180) and back; half an hour on he adds the alert there.
+      tape.set(T + 2 * M, { h: 100_000, l: 95_000 });
+      vi.setSystemTime(T + 30 * M + 5_000);
+      const alert = await rules.createRule(userId, { kind: "fib_alert", fibId: fib.id, from: 0.382, to: 0.382, text: "", confirm: true });
+      const status = async () => (await rules.listRules(userId)).find((x) => x.id === alert.id)!.status;
+      await rules.checkRules(T + 30 * M + 15_000);
+      expect(await status()).toBe("live");
+      tape.set(T + 31 * M, { h: 100_000, l: 96_000 });
+      await rules.checkRules(T + 32 * M);
+      expect(await status()).toBe("done");
+      await rules.stopRule(userId, fib.id);
+    } finally {
+      tape.delete(T + 2 * M);
+      tape.delete(T + 31 * M);
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses a plan that cannot be armed before a single order goes out", async () => {
     const before = book.length;
     const sent = exchanged.length;

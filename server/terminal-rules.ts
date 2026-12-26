@@ -262,7 +262,7 @@ async function stepOneFib(f: Rule, rules: Rule[], mid: number | null, now: numbe
   const out = stepFib(
     s,
     p,
-    alerts.map((a) => ({ id: a.id, from: (a.params as FibAlertParams).from, to: (a.params as FibAlertParams).to })),
+    alerts.map((a) => ({ id: a.id, from: (a.params as FibAlertParams).from, to: (a.params as FibAlertParams).to, armedAt: Date.parse(a.armedAt) })),
     bars,
     now,
   );

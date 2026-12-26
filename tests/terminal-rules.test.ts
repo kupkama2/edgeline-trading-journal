@@ -54,6 +54,20 @@ describe("a Fib that follows the high", () => {
     expect(state.retraced?.t).toBe(T0);
   });
 
+  it("does not set an alert off on a bar from before it was armed", () => {
+    // 0.618 of 100 → 200 is 138.2. The Fib was last read long ago; price has been there since, before the alert.
+    const old = { ...up(), following: false };
+    const alert = { id: 7, from: 0.618, to: 0.618, armedAt: T0 + 5 * M + 20_000 };
+    const before = [bar(1, 200, 130), bar(5, 190, 130)];
+    const first = stepFib(old, { follow: false, until: 0.382 }, [alert], [...before, bar(6, 190, 180)], T0 + 7 * M);
+    expect(first.events.filter((e) => e.kind === "alert")).toEqual([]);
+    const then = stepFib(old, { follow: false, until: 0.382 }, [alert], [...before, bar(6, 190, 138)], T0 + 7 * M);
+    expect(then.events.filter((e) => e.kind === "alert")).toEqual([{ kind: "alert", id: 7, at: T0 + 6 * M, price: 138.2 }]);
+    // The price now, in the minute it was armed, counts.
+    const now = T0 + 5 * M + 40_000;
+    expect(stepFib(old, { follow: false, until: 0.382 }, [alert], [...before, { t: now, h: 138, l: 138 }], now).events.some((e) => e.kind === "alert")).toBe(true);
+  });
+
   it("does not follow when not set to, but its alerts still fire", () => {
     const { state, events } = stepFib(up(), { follow: false, until: 0.618 }, [{ id: 7, from: 0.618, to: 0.66 }], [bar(0, 250, 200), bar(1, 200, 138)], T0 + 10 * M);
     expect(state.b.p).toBe(200);
