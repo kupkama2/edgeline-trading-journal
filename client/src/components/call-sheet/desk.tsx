@@ -1,3 +1,5 @@
+import { SymbolIcon } from "@/components/symbol-icon";
+import { TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
@@ -64,12 +66,13 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex flex-wrap items-center gap-x-2 text-left hover:opacity-80">
         {isNew && <span className="h-1.5 w-1.5 rounded-full bg-primary" title="New" />}
         <CoachTag ctx={ctx} id={t.source} short />
-        <b className="text-sm">{k || "Trade"}</b>
+        <b className="text-sm">{focus && <SymbolIcon symbol={k} size={18} />}{k || "Trade"}</b>
         <SideBadge side={t.side} />
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
         {rr ? <b className="text-xs tabular-nums">{rr.toFixed(1)}R</b> : null}
+        {focus && !open && <span className="mt-2 basis-full"><TradeRange order={t.entry} mark={px} stop={t.stop} target={t.target} short={t.side === "short"} /></span>}
       </button>
-      {(!focus || !open) && (
+      {!focus && (
         <>
           <LeadLine t={t} className="text-[13px] font-medium" />
           <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
@@ -86,6 +89,8 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
   // Trades still waiting for their fill: a limit the coach set. Filled ones are the running trades above.
   const cards = sig.cards.filter((t) => t.status === "planned");
   const thin = sig.thin.filter((t) => t.status === "planned");
+  const focus = useLayout().version === "v5";
+  if (focus && !cards.length && !thin.length) return null;
   const N = 6;
   const shown = all ? cards : cards.slice(0, N);
   return (

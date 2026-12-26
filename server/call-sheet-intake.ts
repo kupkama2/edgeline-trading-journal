@@ -278,7 +278,9 @@ async function historyFor(post: StoredPost, coach: string, ctx: ReadCtx, nowMs: 
     const r = await keptCandles(inst, "1h", nowMs).catch(() => null);
     const d = r?.doc;
     if (!d?.t?.length) continue;
-    const said = priceSince(d.t.map((t, i) => ({ t, h: d.h?.[i] ?? d.c[i], l: d.l?.[i] ?? d.c[i], c: d.c[i] })).filter((b) => Number.isFinite(b.c)), h.since[inst]);
+    // A delayed or replayed post must not see the rest of its candle or later prices.
+    const lastClosedStart = Date.parse(post.postedAt) / 1000 - d.tf;
+    const said = priceSince(d.t.map((t, i) => ({ t, h: d.h?.[i] ?? d.c[i], l: d.l?.[i] ?? d.c[i], c: d.c[i] })).filter((b) => Number.isFinite(b.c)), h.since[inst], lastClosedStart);
     if (said) prices[inst] = said;
   }
   return h.text(prices).slice(0, 6000);

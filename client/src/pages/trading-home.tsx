@@ -1,3 +1,5 @@
+import { currentStop } from "@shared/stops";
+import { positionLedger } from "@shared/fills";
 import { lazy, Suspense, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -8,7 +10,8 @@ import { useTerminalStatus, useTerminalTrades, type Book } from "@/lib/terminal"
 import { usePublicMode } from "@/lib/public-mode";
 import { statTrades } from "@/lib/stat-trades";
 import { aggregate, fmtMoney, fmtR } from "@shared/metrics";
-import { priceRange } from "@/lib/price-range";
+import { TradeRange } from "@/components/trade-range";
+import { distance } from "@/lib/price-range";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { standingOf } from "@shared/marks";
 import { downColor, upColor } from "@/lib/chart-theme";
@@ -19,7 +22,7 @@ import { PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import type { LiveData } from "@/components/call-sheet/propr";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
-type Row = { entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
+type Row = { short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
 const number = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? "—" : v.toLocaleString("en-US", { maximumSignificantDigits: 8 });
 const tone = (v?: number | null) => !v ? "" : v > 0 ? "text-gain" : "text-loss";
 const marketLink = (symbol: string, account: string, side: string) =>
@@ -28,48 +31,15 @@ const panel = "min-w-0 overflow-hidden rounded-xl border border-card-border bg-c
 const title = "px-4 py-3 text-sm font-semibold";
 const link = "inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-secondary";
 
-function Range({ row, order }: { row: Row; order: boolean }) {
-  const entry = order ? row.entry : row.price;
-  const levels = { entry, mark: row.mark, stop: row.stop, target: row.target, order: order ? row.price : null };
-  const ys = priceRange(levels);
-  const description = Object.entries(levels).filter(([,v]) => v != null).map(([k,v]) => k + " " + number(v)).join(" · ");
-  if (!ys) return <span className="text-center text-xs text-muted-foreground" title="Waiting for a second price">—</span>;
-  const y = (v: number) => 6 + v * 42;
-  const ends = [
-    {label:"TP", val:row.target, at:ys.target, color:"text-gain"},
-    {label:"SL", val:row.stop, at:ys.stop, color:"text-loss"},
-  ].filter((p) => p.at != null).sort((a,b) => a.at! - b.at!);
-  return (
-    <span role="img" aria-label={description} title={description} className="flex items-center justify-center gap-2">
-      <svg width="26" height="54" viewBox="0 0 26 54" className="shrink-0" aria-hidden>
-        <path d="M13 6V48" stroke="currentColor" strokeOpacity=".25" strokeWidth="2"/>
-        {ends.map((p) => (
-          <g key={p.label} className={p.color} stroke="currentColor">
-            {ys.entry != null && <line x1="13" x2="13" y1={y(ys.entry)} y2={y(p.at!)} strokeOpacity=".72" strokeWidth="4"/>}
-            <line x1="8" x2="18" y1={y(p.at!)} y2={y(p.at!)} strokeWidth="2"/>
-          </g>
-        ))}
-        {ys.entry != null && <path d={`M2 ${y(ys.entry)}h22`} stroke="currentColor" strokeWidth="1.5"/>}
-        {ys.order != null && <path d={`M0 ${y(ys.order)-4}l6 4 -6 4Z`} fill="currentColor"/>}
-        {ys.mark != null && <circle cx="13" cy={y(ys.mark)} r="4.25" fill="currentColor" stroke="hsl(var(--card))" strokeWidth="1.5"/>}
-      </svg>
-      <span className="hidden w-24 flex-col gap-1 text-left text-[11px] leading-tight md:flex">
-        {ends.map((p) => <span key={p.label} className={p.color}>{p.label} {number(p.val)}</span>)}
-        {!ends.length && row.mark != null && <span>Mark {number(row.mark)}</span>}
-      </span>
-    </span>
-  );
-}
-
 function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: boolean; loading: boolean; partial: boolean }) {
   const name = orders ? "Open orders" : "Open positions";
   const [picked, setPicked] = useState<string>();
-  const layout = "grid w-full grid-cols-[minmax(0,1.65fr)_28px_1fr_1fr] items-center gap-1 px-2 text-right sm:grid-cols-[minmax(0,1.45fr)_1fr_1.3fr_1fr_1fr] sm:px-5";
+  const layout = "grid w-full grid-cols-[minmax(0,1.65fr)_1fr_1fr] items-center gap-1 px-2 text-right sm:grid-cols-[minmax(0,1.4fr)_2fr_1fr_.85fr] sm:px-5";
   return (
     <section className={panel} aria-label={name}>
       <div className="flex items-center justify-between">
         <h2 className={title}>{name} <span className="ml-1 font-normal text-muted-foreground">{loading ? "…" : rows.length}</span></h2>
-        {!!rows.length && <span className="mr-5 hidden text-[11px] text-muted-foreground sm:inline">● Mark　─ Entry{orders && "　▸ Order"}</span>}
+        {!!rows.length && <span className="mr-5 hidden text-[11px] text-muted-foreground sm:inline">● Now　│ Entry{orders && "　▼ Order"}</span>}
       </div>
       {!rows.length ? (
         <p className="border-t border-border px-4 py-4 text-sm text-muted-foreground">
@@ -79,9 +49,9 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
         <>
           <div className={`${layout} bg-secondary/40 py-2 text-xs text-muted-foreground`}>
             <span className="text-left">Market</span>
-            <span className="max-sm:hidden">{orders ? "Side" : "Entry"}</span>
-            <span className="text-center" title="Dot = current mark. Tick = entry. Arrow = order."><span className="max-sm:hidden">Range</span></span>
-            <span>{orders ? "Price" : "Open P&L"}</span>
+
+            <span className="text-center max-sm:hidden" title="Dot = current mark. Tick = entry. Arrow = order."><span className="max-sm:hidden">Range</span></span>
+            <span>{orders ? "Distance" : "Open P&L"}</span>
             <span title={orders ? undefined : "Open result relative to the original risk"}>{orders ? "Order" : "R"}</span>
           </div>
           <div className="divide-y divide-border/60">
@@ -90,24 +60,25 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
               return (
                 <div key={r.key}>
                   <button type="button" aria-expanded={active} onClick={() => setPicked(active ? undefined : r.key)}
-                    className={`${layout} py-1.5 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
+                    className={`${layout} py-2.5 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
                     <span className="flex items-center gap-1 text-left">
                       <SymbolIcon symbol={r.market} size={25}/>
                       <span className="min-w-0">
                         <span className="flex flex-wrap items-center gap-x-2">
                           <b className="truncate">{r.market}</b>
-                          {!orders && <span className={`text-xs capitalize ${r.side === "long" ? "text-gain" : "text-loss"}`}>{r.side}</span>}
+                          <span className={`text-xs capitalize ${r.side === "long" || r.side === "buy" ? "text-gain" : "text-loss"}`}>{r.side}</span>
                           <ChartCandlestick size={14} className="hidden text-muted-foreground sm:block"/>
                         </span>
                         <span className="text-[11px] text-muted-foreground">
                           {r.source.startsWith("Propr") ? <><span className="sm:hidden">Propr</span><span className="max-sm:hidden">{r.source}</span></> : r.source.endsWith("Testnet") ? "Testnet" : "Personal"}
-                          <span className="sm:hidden"> · {orders ? r.side : number(r.price)}</span>
                         </span>
                       </span>
                     </span>
-                    <span className="capitalize max-sm:hidden">{orders ? r.side : number(r.price)}</span>
-                    <Range row={r} order={!!orders}/>
-                    {orders ? <><span>{number(r.price)}</span><span className="text-xs capitalize">{r.kind}</span></> : (
+                    <span className="min-w-0 max-sm:order-last max-sm:col-span-full">
+                      <TradeRange entry={orders ? r.entry : r.price} mark={r.mark} stop={r.stop} target={r.target}
+                        order={orders ? r.price : null} short={r.short ?? r.side === "short"} />
+                    </span>
+                    {orders ? <><span>{distance(r.price, r.mark) ?? "—"}</span><span className="text-xs capitalize">{r.kind}</span></> : (
                       <>
                         <b className={tone(r.pnl)}>{r.pnl == null ? "—" : fmtMoney(r.pnl)}</b>
                         <span className={`justify-self-end rounded-md px-2 py-1 font-semibold ${tone(r.r)} ${!r.r ? "" : r.r > 0 ? "bg-gain/10" : "bg-loss/10"}`}>{r.r == null ? "—" : fmtR(r.r)}</span>
@@ -129,7 +100,6 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
                       <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                         <span>{r.source}</span>
                         {r.size != null && <span>Size {number(r.size)}</span>}
-                        {r.mark != null && <span>Mark {number(r.mark)}</span>}
                         <Link className={`${link} ml-auto text-foreground`} href={r.href}>
                           {r.href.startsWith("/terminal") ? "Open Terminal" : r.href === "/calls/propr" ? "Open Propr" : "View trade"} <ArrowUpRight size={14}/>
                         </Link>
@@ -206,6 +176,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       const armed = pending && parseTerminalRef(pending.terminal)?.armOnFill;
       orders.push({ entry:pending?.entryPrice ?? pos?.price, mark:pos?.mark, stop:pending ? Number(armed?.stop.stopPrice) || pending.initialStop : pos?.stop, target:pending ? Number(armed?.targets[0]?.stopPrice) || pending.initialTarget : pos?.target,
         key:JSON.stringify([a.name,o.symbol,o.orderId]), market:o.symbol, source, href:marketLink(o.symbol, a.name, o.positionSide),
+        short:pos ? pos.side === "short" : o.positionSide === "SHORT" || (o.positionSide === "BOTH" && o.side === "SELL"),
         side:o.side.toLowerCase(), kind:o.type.toLowerCase().replaceAll("_"," "), price:o.stopPrice || o.price, size:o.closePosition ? null : o.origQty - o.executedQty });
     }
   });
@@ -217,8 +188,8 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
     if (ref?.venue === "binance" && ready.has(ref.account)) continue;
     const mark = marks.data?.[t.id];
     const value = t.status === "open" && mark ? standingOf(t,mark.price) : null;
-    (t.status === "open" ? positions : orders).push({ entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:mark?.price, stop:t.initialStop, target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
-      price:t.entryPrice, size:t.size, href:"/trade/" + t.id, kind:"Entry" });
+    (t.status === "open" ? positions : orders).push({ entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
+      price:t.status === "open" && t.fills?.length ? positionLedger(t).avgEntry : t.entryPrice, size:t.size, href:"/trade/" + t.id, kind:"Entry" });
   }
   const personalOpen = positions.length;
   const personalOrders = orders.length;
@@ -237,14 +208,14 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       const pending = o.kind === "entry";
       orders.push({ key:"o-"+o.id, href, market:o.coin, side:o.side, source:sourceOf(o.trade), price:o.price, size:o.qty, kind:o.kind,
         entry:pending ? o.price : pos?.entry, mark:pos?.mark,
-        stop:pending ? t?.stop : pos?.stop, target:pending ? t?.noTarget ? null : t?.mine?.target ?? t?.ticket.target : pos?.target });
+        stop:pending ? t?.mine?.stop ?? t?.stop : pos?.stop, target:pending ? t?.noTarget ? null : t?.mine?.target ?? t?.ticket.target : pos?.target });
     }
   } else if (live) {
     for (const t of live.trades) {
       if (t.state === "done") continue;
       const p = live.positions.find((x) => x.id === t.positionId);
       (t.state === "open" ? positions : orders).push({ key:"p-"+t.id, href, market:t.instrument, side:t.ticket.side, source:sourceOf(t.id),
-        entry:t.fill ?? t.ticket.entry, r:p && t.ticket.risk > 0 ? p.pnl / t.ticket.risk : null, stop:t.stop, target:t.noTarget ? null : t.mine?.target ?? t.ticket.target, price:t.fill ?? t.ticket.entry, size:p?.qty ?? t.ticket.size, pnl:p?.pnl, mark:p?.mark, kind:"Entry" });
+        entry:t.fill ?? t.ticket.entry, r:p && t.ticket.risk > 0 ? p.pnl / t.ticket.risk : null, stop:t.mine?.stop ?? t.stop, target:t.noTarget ? null : t.mine?.target ?? t.ticket.target, price:t.fill ?? t.ticket.entry, size:p?.qty ?? t.ticket.size, pnl:p?.pnl, mark:p?.mark, kind:"Entry" });
     }
   }
   const visible = (rows: Row[], n: number) => filter === "Personal" ? rows.slice(0,n) : filter === "Propr" ? rows.slice(n) : rows;

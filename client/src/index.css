@@ -578,3 +578,14 @@ html[data-scoped] body::after {
 }
 
 [data-layout="focus"]:has([data-testid="terminal-fullscreen"][aria-pressed="true"]) [data-testid="chat-open"] { display: none; }
+
+.dark[data-theme='chart'] [data-layout="focus"] {
+  --background: 225 28% 8%;
+  --card: 224 28% 10.4%;
+  --foreground: 225 16% 87%;
+  --muted-foreground: 225 9% 69%;
+  --secondary: 225 25% 16%;
+  --primary: 224 100% 58%;
+  --ring: 224 100% 58%;
+  & > header [aria-current="page"] { box-shadow: inset 0 -2px hsl(var(--primary)); }
+}

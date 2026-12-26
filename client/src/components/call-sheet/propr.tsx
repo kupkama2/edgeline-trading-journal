@@ -1,3 +1,4 @@
+import { TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 /**
  * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
@@ -322,7 +323,7 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
       {focus && t.state !== "done" && (
         <div className="flex flex-wrap items-center gap-2 bg-secondary/30 px-2 py-2 text-xs">
           <span className="mr-auto flex flex-wrap items-center gap-2 text-muted-foreground">
-            {fillLine}
+            {t.fill != null && t.fill !== requested && <span>Fill impact {rText(-(fillCost(t) ?? 0))}</span>}
             {t.quit ? "Closing…" : !managing && cutWaits(t) ? "Partial close pending" : null}
           </span>
           <button type="button" className="rounded-md border border-border bg-card px-3 py-2 font-medium hover:bg-secondary" aria-expanded={managing} onClick={() => setManaging(!managing)} data-testid={`propr-manage-${t.id}`}>
@@ -374,17 +375,20 @@ export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go
   );
   return (
     <div className="border-b border-border/50">
-      <button type="button" onClick={() => { setManaging(false); setShown((x) => !x); }} aria-expanded={shown} className="flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
+      <button type="button" onClick={() => { setManaging(false); setShown((x) => !x); }} aria-expanded={shown} className={`flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50 ${focus && t.state !== "done" ? "max-sm:flex-wrap" : ""}`} data-testid={`propr-row-${t.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
         <span className="w-28 truncate text-muted-foreground max-sm:hidden">{hand ? "You" : coachName(sheet.ctx, t.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
         <ConfMark c={conf} className="w-16 max-sm:hidden" />
+        {focus && t.state !== "done" && <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
+          <TradeRange entry={t.fill} order={t.state === "open" ? null : t.ticket.entry} stop={stopNow} target={targetNow} mark={pos?.mark} short={t.ticket.side === "short"} />
+        </span>}
         <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
           {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
         </span>
         <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
-        {!focus && <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>}
+        <span className={`w-16 text-right ${tone(pnl)} ${focus ? "max-lg:hidden" : ""}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
       </button>
       {!focus && controls}
@@ -478,9 +482,10 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             <span className="w-24">Market</span>
             <span className="w-12">Side</span>
             <span className="w-16 max-sm:hidden">Confidence</span>
+            {focus && list[0]?.state !== "done" && <span className="flex-1 text-center max-sm:hidden">Range</span>}
             <span className="w-16 text-right sm:w-24">Risk</span>
             <span className="w-24 text-right">P&amp;L</span>
-            {!focus && <span className="w-16 text-right">R</span>}
+            <span className={`w-16 text-right ${focus ? "max-lg:hidden" : ""}`}>R</span>
             <span className="ml-auto max-sm:hidden">Time</span>
           </div>
         )}

@@ -17,8 +17,8 @@ export interface HistoryBar {
   c: number;
 }
 /** What price did from a time on: where it was, how low and how high it went (and in which order), where it is. */
-export function priceSince(bars: HistoryBar[], sinceSec: number): string {
-  const after = bars.filter((b) => b.t >= sinceSec);
+export function priceSince(bars: HistoryBar[], sinceSec: number, lastBarStartSec = Infinity): string {
+  const after = bars.filter((b) => b.t >= sinceSec && b.t <= lastBarStartSec);
   if (after.length < 2) return "";
   let lo = after[0];
   let hi = after[0];

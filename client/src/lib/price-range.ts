@@ -6,12 +6,18 @@ export interface PriceRange {
   order?: number | null;
 }
 
-/** High prices stay at the top even on a short. Include moves beyond a bracket. */
-export function priceRange(levels: PriceRange) {
+/** Favourable moves go right for either side. Include moves beyond a bracket. */
+export function priceRange(levels: PriceRange, short = false) {
   const values = Object.values(levels).filter((v): v is number => v != null && Number.isFinite(v));
   const high = Math.max(...values);
   const low = Math.min(...values);
   if (!(high > low)) return null;
-  const y = (price?: number | null) => price == null || !Number.isFinite(price) ? null : (high - price) / (high - low);
-  return { entry:y(levels.entry), stop:y(levels.stop), target:y(levels.target), mark:y(levels.mark), order:y(levels.order) };
+  const x = (price?: number | null) => price == null || !Number.isFinite(price) ? null : (short ? high - price : price - low) / (high - low);
+  return { entry:x(levels.entry), stop:x(levels.stop), target:x(levels.target), mark:x(levels.mark), order:x(levels.order) };
+}
+
+export function distance(level?: number | null, mark?: number | null) {
+  if (level == null || mark == null || mark <= 0 || !Number.isFinite(level + mark)) return null;
+  const pct = Math.abs(level - mark) / mark * 100;
+  return pct > 0 && pct < 0.01 ? "<0.01%" : pct.toFixed(2) + "%";
 }
