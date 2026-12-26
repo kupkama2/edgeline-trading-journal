@@ -86,6 +86,8 @@ describe("a Call Sheet chart asking for its symbol's quarter hours", () => {
   });
 
   it("leaves the other timeframes to their own clock", async () => {
+    // The quarter hours are kept too, and are not the answer to another timeframe.
+    keep(480);
     kept.set("ETH@1h", JSON.stringify({ instrument: "ETH", tf: 3600, src: "hyperliquid", fetchedAt: NOW / 1000 - 1000, t: [bar], o: [1], h: [1], l: [1], c: [1] }));
     await prices.pageCandles("ETH", "1h", NOW);
     expect(asked).toEqual(["ETH@1h"]);
