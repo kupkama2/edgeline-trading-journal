@@ -134,6 +134,9 @@ export interface LiveTrade {
   /** What those still resting would lose at the stop in force, and how many have filled. */
   rest?: number;
   added?: number;
+  /** Of `rungs`, the ids taken back only because too much was on: sent again once there is room. `again` counts the times. */
+  room?: string[];
+  again?: number;
   /** A woken pass saw it filled. */
   filledWoken?: true;
   /** When an order that takes all of it off last went out (ms), and whether a woken pass sent it. */
@@ -397,6 +400,35 @@ export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, s
   return t.ticket.side === "long" ? Math.max(t.stop, px) : Math.min(t.stop, px);
 }
 
+/** Nothing is added to a zone once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off. */
+const worked = (t: LiveTrade, c: CoachTrade | null, stop: number, szDecimals: number): boolean =>
+  !!(c && tradeEvents(c).some((e) => e.kind === "tp")) || !!t.cuts?.length || !!t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS;
+
+/** How many times the parts of a zone go out again after being taken back for want of room. */
+export const ROOM_TRIES = 5;
+/** What part `i` of a zone would lose, stopped where the stop is now, fees included. */
+export const partRisk = (t: LiveTrade, i: number): number => t.ticket.rungs![i].size * (Math.abs(t.ticket.rungs![i].entry - t.stop) + t.ticket.rungs![i].entry * 2 * PROPR_FEE);
+/**
+ * Which parts of a zone, taken back only because too much was on, may go out again, by their place in `rungs`: the
+ * trade is on and stands as it did, and price has not passed them (sent then, they would fill at once). Whether there
+ * is room is the caller's to say. A part is one of them only when Propr lists its order as gone with nothing filled.
+ */
+export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number): number[] {
+  const { rungs, side } = t.ticket;
+  if (!t.room?.length || !t.rungs || !rungs || t.state !== "open" || !pos || t.how || t.quit || t.noMore || t.sends.length || (t.again ?? 0) >= ROOM_TRIES) return [];
+  if (!c || (c.status !== "open" && c.status !== "planned") || pilotPlan(c)?.side !== side || nowMs - t.posted > PROPR_LIMITS.staleWaitMs || expired(c, nowMs)) return [];
+  if (tradeEvents(c).some((e) => e.kind === "close") || worked(t, c, wantedStop(t, c, Math.floor(nowMs / 1000), szDecimals), szDecimals)) return [];
+  // Less on than was filled: a fill the position does not show yet, whose risk is counted nowhere, or some taken off on Propr itself.
+  const filled = num(entry?.cumulativeQuantity) + t.rungs.reduce((x, r) => x + num(orders.find((o) => o.intentId === r.id)?.cumulativeQuantity), 0);
+  if (num(pos.quantity) < Math.max(filled, t.qty ?? 0) * (1 - EPS)) return [];
+  const dir = side === "long" ? 1 : -1;
+  const mark = num(pos.markPrice);
+  return t.rungs.flatMap((r, i) => {
+    const o = orders.find((x) => x.intentId === r.id);
+    return t.room!.includes(r.id) && o && !isLive(o) && !(num(o.cumulativeQuantity) > 0) && mark > 0 && dir * (mark - rungs[i].entry) > 0 ? [i] : [];
+  });
+}
+
 /**
  * What one trade needs now. `entry` is the order it began with, `orders` every order of its coin, `off` a reason to
  * take nothing new (switched off, or a loss limit). Steps are carried out in order; the next pass reads again.
@@ -462,8 +494,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     out.push(...pull, { do: "close", why: "price is past the stop", positionId, qty });
     return out;
   }
-  // Nor once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off: the zone has been worked.
-  if ((c && tradeEvents(c).some((e) => e.kind === "tp")) || t.cuts?.length || t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS) out.push(...pull);
+  if (worked(t, c, stop, szDecimals)) out.push(...pull);
   // Told by what they do, not by how Propr names them: an order that takes the position off at a trigger price.
   const exits = mine.filter((o) => o !== entry && !theirs.has(o.intentId) && o.side === (long ? "sell" : "buy") && num(o.triggerPrice) > 0);
   // By its name where Propr gives one: a target the price has just reached must not read as a spare stop. Otherwise a target waits past the price, a stop behind it.
