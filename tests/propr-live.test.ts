@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, results, scaleWanted, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, results, scaleWanted, stopRisk, wantedStop, zoneWorked, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -1806,6 +1806,54 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on).toEqual([]);
     expect(Number(fake.positions[0].quantity)).toBe(0);
     expect((await doc()).trades[0]).toMatchObject({ id: "lz", state: "done" });
+  });
+  it("does not work a zone a second time for the plan told twice, but takes one posted after, or the owner's word", async () => {
+    await begin();
+    const zone = (x: object = {}) => fresh({ id: "z1", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
+    const again = zone({ id: "z2", entry: 97, entryZone: [95, 99], stop: 91 });
+    const sent = async () => (await doc()).trades.map((t) => [t.id, t.state]);
+    await put(zone());
+    await tick();
+    await put(again);
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    expect(await sent()).toEqual([["z1", "open"]]);
+    // He is out of the first: the one he had told again stays back.
+    await put(zone({ status: "win" }));
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 60_000 + i * 20_000);
+    expect(await sent()).toEqual([["z1", "done"]]);
+    const d = await doc();
+    expect(d.waiting?.map((w) => [w.id, w.cond])).toEqual([["z2", "held: this zone was worked already"]]);
+    expect(d.decisions.map((x) => x.id)).toEqual(["z1"]);
+    expect(fake.on).toEqual([]);
+    // Another zone of his, and one posted after the first was over, are new plans.
+    const ended = d.trades[0].closedAt!;
+    const as = { id: "z2", source: "haven-loma", posted: ended - 1, coin: "ABC", side: "long", zone: { near: 99, far: 95 } };
+    const on = () => true;
+    expect(zoneWorked(d, as, on)).toBe(true);
+    for (const x of [{ posted: ended + 1 }, { source: "coach-a" }, { id: "z1" }, { side: "short" }, { coin: "BTC" }, { zone: { near: 90, far: 88 } }]) expect(zoneWorked(d, { ...as, ...x }, on)).toBe(false);
+    // One that never filled: over where the plan was, not where its order failed or its call was replaced.
+    const not = (x: object) => ({ ...d, trades: [{ ...d.trades[0], filledAt: undefined, ...x }] });
+    for (const x of [{ how: "the coach is out" }, { how: "not filled in time" }, { how: "cancelled", quit: true as const }, { state: "resting" as const, closedAt: undefined }]) expect(zoneWorked(not(x), as, on)).toBe(true);
+    for (const how of ["refused: no margin", "never reached Propr", "cancelled"]) expect(zoneWorked(not({ how }), as, on)).toBe(false);
+    expect(zoneWorked(not({ how: "the coach is out" }), as, () => false)).toBe(false);
+    // The owner lets it go.
+    await put({ ...again, own: { hold: false } } as never);
+    await m.proprLiveTick(now() + 300_000);
+    expect((await sent())[0]).toEqual(["z2", "resting"]);
+  });
+  it("works a zone whose call was replaced by another before anything filled", async () => {
+    await begin();
+    const zone = (id: string) => fresh({ id, source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115 } as never);
+    await put(zone("z1"));
+    await tick();
+    await tick();
+    await put(zone("z2"));
+    await store.remove("trades", "z1");
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 20_000 + i * 20_000);
+    expect((await doc()).trades.map((t) => [t.id, t.state])).toEqual([["z2", "resting"], ["z1", "done"]]);
   });
   it("keeps a part of a zone that fills while the first order is gone, and takes the rest back when the coach takes profit", async () => {
     await begin();

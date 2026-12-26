@@ -277,6 +277,22 @@ export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: numb
   }
   return out;
 }
+/**
+ * Whether a zone about to be worked in parts was worked already: a trade of the same coach, coin and side that met it
+ * was on when the call was posted, so it is that plan told again (or saved twice), not a new one after it ended. One
+ * that never filled counts where the plan itself was over (the coach out, its time up, the owner's word), not where
+ * its order failed or its call was replaced by another on the sheet.
+ */
+export function zoneWorked(doc: ProprLive, c: { id: string; source: string; posted: number; coin: string; side: string; zone: { near: number; far: number } }, onSheet: (id: string) => boolean): boolean {
+  const [lo, hi] = [Math.min(c.zone.near, c.zone.far), Math.max(c.zone.near, c.zone.far)];
+  return doc.trades.some((t) => {
+    if (t.id === c.id || t.source !== c.source || t.ticket.coin !== c.coin || t.ticket.side !== c.side || !t.ticket.rungs) return false;
+    if (t.state === "done" && !t.filledAt && !t.quit && !(onSheet(t.id) && ["the coach is out", "not filled in time"].includes(t.how ?? ""))) return false;
+    const at = [t.ticket.entry, ...t.ticket.rungs.map((r) => r.entry)];
+    return Math.min(...at) <= hi && Math.max(...at) >= lo && c.posted <= (t.closedAt ?? Infinity);
+  });
+}
+
 export const emptyLive = (size: number): ProprLive => ({ on: false, account: null, size, from: 0, trades: [], decisions: [] });
 
 export const num = (v: unknown): number => {
