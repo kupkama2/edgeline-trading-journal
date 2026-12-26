@@ -245,6 +245,7 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect(await status()).toBe(304);
       // Another server's numbering, as after a restart.
       callSheetGen.docs += 1_000_000;
+      callSheetGen.page += 1_000_000;
       expect(await status()).toBe(304);
       // What stands beside the documents counts too.
       process.env.CALL_SHEET_TOKEN = "a-long-personal-token-for-the-test";

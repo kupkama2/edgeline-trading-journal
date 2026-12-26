@@ -28,7 +28,7 @@ import { bearerMatches, bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
-import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from "./storage";
+import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter, SHEET_META_OUT as META_OUT, SHEET_META_SLOW } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
 import { cutDoc, lastBarOf, type CandleDelta } from "@shared/candle-delta";
@@ -160,7 +160,7 @@ function tellPage(prices: boolean): void {
       const p = pending?.prices;
       pending = null;
       // The number the sheet is at: a page that already has it (its own save) need not fetch anything.
-      notifyAll(p ? "callsheetprices" : "callsheet", () => ({ gen: callSheetGen.docs }));
+      notifyAll(p ? "callsheetprices" : "callsheet", () => ({ gen: callSheetGen.page }));
     }, 400),
   };
 }
@@ -258,8 +258,6 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 
 /* ------------------------------ built once per change ----------------------------- */
 
-/** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive", "gapsDone"];
 const fingerprint = (text: string) => createHash("sha1").update(text).digest("base64url");
 /** `hash` is taken from the text itself: the same documents have the same one after a restart. */
 type SheetBuilt = { gen: number; json: string; hash: string; copy: Record<string, unknown> };
@@ -268,7 +266,8 @@ let sheetBuilding: Promise<SheetBuilt> | null = null;
 let sheetBuildingGen = 0;
 /** The page's documents as one JSON fragment, rebuilt only when a write moved the number. Two asks at once share one build. */
 async function sheetDocs(): Promise<SheetBuilt> {
-  const gen = callSheetGen.docs;
+  // The page's own number: a write to a document that is not in this answer leaves what was built standing.
+  const gen = callSheetGen.page;
   if (sheetBuilt?.gen === gen) return sheetBuilt;
   if (sheetBuilding && sheetBuildingGen === gen) return sheetBuilding;
   sheetBuildingGen = gen;
@@ -283,10 +282,15 @@ async function sheetDocs(): Promise<SheetBuilt> {
     const copy = { lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null };
     const daysOut: Record<string, unknown> = {};
     days.forEach((d) => (daysOut[d.id] = parse(d.body)));
-    const json = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades))},"videos":${JSON.stringify(docs(videos))},"meta":${JSON.stringify(metaOut)}`;
+    const head = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades))},"videos":${JSON.stringify(docs(videos))},"meta":`;
+    const json = head + JSON.stringify(metaOut);
+    // The intake's heartbeat is not what the tag names: it moves every few minutes with nothing else changed, and a
+    // tag that moved with it had every tab download the whole sheet again. The page reads it on its own.
+    const { [SHEET_META_SLOW]: _beat, ...named } = metaOut;
+    const hash = createHash("sha1").update(head).update(JSON.stringify(named)).digest("base64url");
     // A write that landed while this was read moves the number again, so the next ask builds afresh.
-    const built = { gen, json, hash: fingerprint(json), copy };
-    if (callSheetGen.docs === gen) sheetBuilt = built;
+    const built = { gen, json, hash, copy };
+    if (callSheetGen.page === gen) sheetBuilt = built;
     return built;
   })().finally(() => {
     sheetBuilding = null;
@@ -334,7 +338,7 @@ async function sendBuilt(req: Request, res: Response, name: string, tag: string,
 type Ahead = "docs" | "candles";
 const ahead: Record<Ahead, { stamp: string; left: number; look: Promise<boolean> | null } | null> = { docs: null, candles: null };
 const SHEET_STAMP = ["calls", "days", "trades", "videos", "meta"];
-const stampOf = (what: Ahead) => (what === "docs" ? callSheetStore.stamp(SHEET_STAMP, META_OUT.filter((id) => id !== "artifactSync")) : callSheetStore.seeCandles());
+const stampOf = (what: Ahead) => (what === "docs" ? callSheetStore.stamp(SHEET_STAMP, [...META_OUT.filter((id) => id !== "artifactSync"), SHEET_META_SLOW]) : callSheetStore.seeCandles());
 /**
  * True when the documents are not the ones last looked at: what was read and built is let go. For the sheet a write
  * of this server's own counts too. For the candles only another server's does, and the store lets go of those
@@ -534,6 +538,17 @@ export function registerCallSheetRoutes(app: Express): void {
   });
 
   /**
+   * The intake's heartbeat (when each channel last posted, when each reader's tab last said it was open, how many
+   * posts wait), a kilobyte or two. It is rewritten every few minutes, so the page reads it here and the sheet's
+   * tag and number stand still for it.
+   */
+  app.get("/api/call-sheet/intake-meta", async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const d = await callSheetStore.get("meta", SHEET_META_SLOW);
+    res.json({ intake: d ? parse(d.body) : null });
+  });
+
+  /**
    * The Trade Ticket add-on's newest version, kept in the sheet's meta ("addon": {version, zip as base64}) by a push
    * with the code token. Its code holds the owner's own rules, so it lives here and not in the repository. The
    * page compares it with the add-on that said hello and offers the download.
@@ -635,7 +650,7 @@ export function registerCallSheetRoutes(app: Express): void {
     if (!body?.data || typeof body.data !== "object" || Array.isArray(body.data)) return res.status(400).json({ message: "Send {data: {...}}." });
     try {
       const [w] = await applyCallWrites([{ op: body.merge ? "update" : "set", collection, id, data: body.data as Record<string, unknown> }]);
-      res.json({ ...w, gen: callSheetGen.docs });
+      res.json({ ...w, gen: callSheetGen.page });
     } catch (err) {
       fail(res, err);
     }

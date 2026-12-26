@@ -410,7 +410,22 @@ export const chartStateStore = {
  * still current while it holds the same number, so the server can answer from what it built last time. It starts
  * at the clock, so a restart never matches a number an old page holds.
  */
-export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date.now() };
+export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date.now(), page: Date.now() };
+/**
+ * `page` is the number the open tabs hold, and moves only with a document that is in the page's answer
+ * (GET /api/call-sheet). A tab that hears of a change downloads the whole sheet again unless it holds the number
+ * it is told, so a write that is not in that answer must not move it: a note pushed to the brain, a task's working
+ * document, and above all the intake's heartbeat (meta/intake, rewritten every few minutes by each reader's tab
+ * and by the Discord poll), which sent every tab the whole sheet again at the next write of anything.
+ */
+const PAGE_COLLECTIONS = new Set(["calls", "days", "trades", "videos", "meta"]);
+/** Working documents under "meta" the tasks read with the token and the page's answer leaves out (but for when the copy last ran, from artifactSync). */
+export const SHEET_META_OUT: readonly string[] = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive", "gapsDone"];
+/** The intake's heartbeat: in the page's answer as it stood at the last change, read by the page on its own (GET /api/call-sheet/intake-meta). */
+export const SHEET_META_SLOW = "intake";
+/** Whether a tab's copy of the sheet is out of date once this document is written. Without a name: the whole collection. */
+export const onSheetPage = (collection: string, id?: string): boolean =>
+  PAGE_COLLECTIONS.has(collection) && !(collection === "meta" && id != null && (id === SHEET_META_SLOW || (id !== "artifactSync" && SHEET_META_OUT.includes(id))));
 /**
  * Written by the server on its own clock and held by no page: the live Propr record is saved on every pass while a
  * position is on (its price moves), three times a minute. It is read by name, never through the number, so it
@@ -423,7 +438,10 @@ const bumpGen = (collection: string, id?: string) => {
   if (collection === "candles") callSheetGen.candles++;
   // The posts waiting to be read are not on the page: storing one leaves what the page holds current.
   else if (collection === "posts") callSheetGen.posts++;
-  else callSheetGen.docs++;
+  else {
+    callSheetGen.docs++;
+    if (onSheetPage(collection, id)) callSheetGen.page++;
+  }
 };
 /**
  * Documents read over and over between writes, kept here: the settings under "meta" (asked for with every live
@@ -664,7 +682,11 @@ export const callSheetStore = {
    * as after a write of its own. The number moves, so a read under way is not kept either.
    */
   reread(what: "docs" | "candles"): void {
-    if (what === "docs") return void callSheetGen.docs++;
+    if (what === "docs") {
+      callSheetGen.docs++;
+      callSheetGen.page++;
+      return;
+    }
     callSheetGen.candles++;
     Array.from(keptDocs.keys()).forEach((key) => key.startsWith("candles/") && dropDoc(key));
     forgetChanges();
@@ -680,7 +702,7 @@ export const callSheetStore = {
     keptDocs.clear();
     keptBytes = 0;
     bumpGen("posts");
-    bumpGen("docs");
+    bumpGen("meta");
     bumpGen("candles");
     forgetChanges();
     candleRows.clear();

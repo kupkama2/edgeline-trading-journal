@@ -3,7 +3,7 @@ import { CallAlertsSwitch } from "@/components/call-alerts";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { API_BASE, apiRequest } from "@/lib/queryClient";
-import { invalidateCallSheet, useCallSheet, type CallSheetData } from "@/lib/call-sheet";
+import { invalidateCallSheet, useCallSheet, useIntakeMeta, type CallSheetData } from "@/lib/call-sheet";
 import DeskSection from "@/components/call-sheet/desk";
 import SymbolsSection from "@/components/call-sheet/symbols";
 import CoachesSection from "@/components/call-sheet/coaches";
@@ -213,7 +213,7 @@ export default function CallSheetPage() {
   }, [navigate]);
   // The hourly reading should never be more than a couple of hours old: past that, say so plainly.
   // Intake timestamps also advance on idle polls and reader heartbeats.
-  const intake = sheet.data?.meta.intake as IntakeMeta | undefined;
+  const intake = useIntakeMeta<IntakeMeta>(sheet.data);
   const discord = Object.values(intake?.channels ?? {})
     .filter(c => c.source === "discord-bot" || c.source === "userscript")
     .map(c => Date.parse(c.lastAt)).filter(Number.isFinite);

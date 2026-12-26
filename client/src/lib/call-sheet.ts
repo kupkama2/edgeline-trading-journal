@@ -47,6 +47,17 @@ const CANDLES = ["/api/call-sheet/candles"] as const;
 const LAST_BARS = ["/api/call-sheet/candles?bars=last"] as const;
 const NO_BARS = ["/api/call-sheet/candles?bars=none"] as const;
 const NO_DOCS: Record<string, CandleDoc> = {};
+/** The intake's heartbeat, a small answer of its own: it moves every few minutes and is not a reason to read the sheet again. */
+const INTAKE = ["/api/call-sheet/intake-meta"] as const;
+/**
+ * When the channels last posted and the reader's tabs last said they were open. Read again at every word from the
+ * server (a write, a price run, the line coming back). Until it is in, or from a server that has no such answer
+ * yet, what the sheet itself held when it was last read.
+ */
+export function useIntakeMeta<T>(sheet: CallSheetData | null | undefined): T | undefined {
+  const own = useQuery<{ intake: T | null }>({ queryKey: INTAKE, staleTime: 60_000 });
+  return own.data ? (own.data.intake ?? undefined) : (sheet?.meta.intake as T | undefined);
+}
 const readLastBars = async (): Promise<CandlesData> => (await apiRequest("GET", LAST_BARS[0])).json();
 /**
  * The candles: all of them the first time, then only what changed since the ones held. The server answers with all
@@ -72,6 +83,7 @@ const knowGen = (g: unknown) => {
  * as an event too). A price run refetches the quarter-hour candles alone: the other timeframes keep their own clock.
  */
 export const invalidateCallSheet = (withPrices = true, gen?: number) => {
+  void queryClient.invalidateQueries({ queryKey: INTAKE, exact: true });
   if (withPrices) {
     void queryClient.invalidateQueries({ queryKey: CANDLES, exact: true });
     void queryClient.invalidateQueries({ queryKey: LAST_BARS, exact: true });
