@@ -1,3 +1,4 @@
+import { positionFeed, positionTimeframe } from "@/lib/position-bars";
 /**
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
  * chart without the order form, for reading a Call Sheet post where it was clicked.
@@ -19,7 +20,7 @@ import { candlesQuery } from "@/lib/terminal";
 import { readChartLook, readIndicators } from "@/lib/chart-setup";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { h4Structure } from "@shared/indicators";
-import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
+import { SHEET_FUTURES, fetchTerminalPage, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 export { SHEET_FUTURES };
@@ -36,13 +37,13 @@ type Tf = (typeof TFS)[number];
  */
 function useSheetBars(sym: string, tf: Tf, binancePair = false) {
   const names = useHlSymbols(true);
-  const at = binancePair ? {feed:"binance" as const, symbol:sym} : sheetFeed(sym, names.data, names.isLoading);
+  const at = positionFeed(sym, binancePair, names.data, names.isLoading);
   const first: Feed = at?.feed ?? "binance";
   const asked = at?.symbol ?? null;
-  const q1 = useTerminalCandles(asked, tf, first);
+  const q1 = useTerminalCandles(asked, tf, first, 60_000, "market", 60_000);
   // Not there at the first answer is enough to look at the other source: no waiting for the tries after it.
   const none = !binancePair && first === "binance" && (q1.isError || (q1.failureCount > 0 && !q1.data) || (q1.isSuccess && !q1.data?.candles?.length));
-  const q2 = useTerminalCandles(none ? sym : null, tf, "sheet");
+  const q2 = useTerminalCandles(none ? sym : null, tf, "sheet", 60_000, "market", 60_000);
   const feed: Feed = none ? "sheet" : first;
   const charted = none ? sym : asked;
   const q = none ? q2 : q1;
@@ -367,12 +368,6 @@ export default function CoachChart({
   );
 }
 
-/** The timeframe a trade opens on: the finest whose first page of bars still reaches back to where it began. */
-const tfFor = (fromMs: number | null): Tf => {
-  if (fromMs == null) return "15m";
-  const days = (Date.now() - fromMs) / 86_400_000;
-  return days < 5 ? "15m" : days < 20 ? "1h" : days < 80 ? "4h" : "1d";
-};
 const FIELD: Record<string, LevelField> = { stop: "initialStop", target: "initialTarget" };
 const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTarget: "target" };
 
@@ -415,7 +410,7 @@ export function TradeTerminalChart({
 }) {
   const sym = symbol.toUpperCase();
   const fromMs = from != null ? from * 1000 : null;
-  const [tf, setTf] = useState<Tf>(() => tfFor(fromMs));
+  const [tf, setTf] = useState<Tf>(() => positionTimeframe(fromMs));
   const { charted, feed, candles, held, loading } = useSheetBars(sym, tf, binancePair);
   const setup = useChartSetup(charted, tf, feed, personal);
   // A line being dragged: the box follows it before it is saved.

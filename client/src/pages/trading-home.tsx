@@ -11,6 +11,7 @@ import { tickerUrl, type Ticker, useTerminalStatus, useTerminalTrades, type Book
 import { usePublicMode } from "@/lib/public-mode";
 import { statTrades } from "@/lib/stat-trades";
 import { aggregate, fmtMoney, fmtR } from "@shared/metrics";
+import { usePositionBars, warmRow } from "@/lib/position-bars";
 import { homePosition } from "@/lib/home-position";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { distance } from "@/lib/price-range";
@@ -62,7 +63,7 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
               const box = active ? homePosition(r, !!orders) : null;
               return (
                 <div key={r.key}>
-                  <button type="button" aria-expanded={active} onClick={() => setPicked(active ? undefined : r.key)}
+                  <button type="button" onPointerEnter={() => warmRow(r)} onFocus={() => warmRow(r)} aria-expanded={active} onClick={() => setPicked(active ? undefined : r.key)}
                     className={`${layout} py-2.5 text-xs tabular-nums hover:bg-secondary/40 sm:text-sm ${active ? "bg-secondary/50" : ""}`}>
                     <span className="flex items-center gap-1 text-left">
                       <SymbolIcon symbol={r.market} size={25}/>
@@ -226,6 +227,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
         pending:t.state === "resting", coin:t.state === "resting" ? t.ticket.coin : undefined, entry:t.fill ?? t.ticket.entry, r:p && t.ticket.risk > 0 ? p.pnl / t.ticket.risk : null, stop:t.mine?.stop ?? t.stop, target:t.noTarget ? null : t.mine?.target ?? t.ticket.target, price:t.fill ?? t.ticket.entry, size:p?.qty ?? t.ticket.size, pnl:p?.pnl, mark:p?.mark, kind:"Entry" });
     }
   }
+  usePositionBars(terminal && !isPublic, positions, orders);
   const mids = useOrderMids(isPublic ? [] : orders.flatMap(r => r.coin ? [r.coin] : []));
   const tickers = isPublic ? [] : [...new Set(orders.flatMap(r => r.ticker ? [r.ticker] : []))];
   const quotes = useQueries({ queries: tickers.map(url => ({
