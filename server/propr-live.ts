@@ -245,7 +245,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   // An order still on its way is waited for before another is thought of.
   if (t.sends.every(unwanted)) {
     const looking = t.sends.length > 0;
-    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off)) {
+    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off, propr.leaving())) {
       const id = () => idOf(account, t.at, t.id, `more${++t.n}`);
       // One of them may still show, and is taken back then: the trade is not let go of before.
       if (s.do === "ended" && looking) break;

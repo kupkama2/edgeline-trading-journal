@@ -2402,6 +2402,60 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Never without one on the way.
     expect(fake.orders.filter((o) => o.type === "stop_market").every((o) => o.status !== "open" || o.triggerPrice === "98")).toBe(true);
   });
+  it("never leaves him without a stop when he goes back to the one before, however late Propr's list is", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    vi.useFakeTimers({ toFake: ["Date"], now: now() });
+    const answer = fake.handle;
+    try {
+      const pass = (ms: number, woken = false) => {
+        vi.setSystemTime(Date.now() + ms);
+        return m.proprLiveTick(Date.now(), woken);
+      };
+      await pass(20_000);
+      fake.fill(fake.entries[0]);
+      for (const ms of [20_000, 20_000, 200_000]) await pass(ms);
+      const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice);
+      expect(stops()).toEqual(["95"]);
+      for (const late of [10_000, 20_000, 40_000, 60_000]) {
+        // From here its lists show the orders as they were a while ago.
+        const was: { at: number; orders: typeof fake.orders }[] = [];
+        const keep = () => was.push({ at: Date.now(), orders: structuredClone(fake.orders) });
+        keep();
+        fake.handle = function (this: typeof fake, url: string, method: string, body: unknown) {
+          if (method === "GET" && /\/orders\?/.test(url)) {
+            const real = this.orders;
+            this.orders = (was.filter((w) => w.at <= Date.now() - late).at(-1) ?? was[0]).orders;
+            try {
+              return answer.call(this, url, method, body);
+            } finally {
+              this.orders = real;
+            }
+          }
+          const got = answer.call(this, url, method, body);
+          keep();
+          return got;
+        } as typeof fake.handle;
+        for (const stop of [97, 95.5, 97, 95.5]) {
+          expect((await press("edit", "a", { stop })).status).toBe(200);
+          await pass(1_000, true);
+          for (let i = 0; i < 4; i++) {
+            await pass(20_000);
+            expect(stops().length, `${late / 1000} s late, back to ${stop}`).toBeGreaterThan(0);
+          }
+        }
+        for (let i = 0; i < 25; i++) {
+          await pass(20_000);
+          expect(stops().length).toBeGreaterThan(0);
+        }
+        expect(stops()).toEqual(["95.5"]);
+        fake.handle = answer;
+      }
+    } finally {
+      fake.handle = answer;
+      vi.useRealTimers();
+    }
+  });
   /** A loss booked today, beside the trades here. */
   const lossOf = (usd: number) => fake.fills.push({ tradeId: `L${usd}`, positionId: "x", base: "ZZZ", realizedPnl: String(-usd), fee: "0", executedAt: iso(now()) } as never);
   it("keeps what rests however much is filled, and pulls it once it could end the day past its limit", async () => {
