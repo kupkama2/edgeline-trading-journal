@@ -8,6 +8,7 @@ import type {
 } from "@shared/schema";
 import { and, eq, desc, inArray } from "drizzle-orm";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { createHash } from "node:crypto";
 import { sql, db } from "./db";
 import { WHOLE, changedFrom, changedSince, noteChange, type Changes } from "@shared/candle-delta";
 
@@ -416,8 +417,115 @@ const bumpGen = (collection: string, id?: string) => {
   if (collection === "candles") callSheetGen.candles++;
   // The posts waiting to be read are not on the page: storing one leaves what the page holds current.
   else if (collection === "posts") callSheetGen.posts++;
-  else callSheetGen.docs++;
+  else {
+    callSheetGen.docs++;
+    noteDoc(collection, id);
+  }
 };
+/**
+ * Which of the page's documents were written or deleted, by the number of the write: what lets a tab that holds an
+ * older number be sent those documents alone and not the whole sheet. Names only. Known from `docsKnownFrom` on: a
+ * number from before this process started, or before the list was let go, is answered with everything.
+ */
+const docChanges = new Map<string, number>();
+let docsKnownFrom = callSheetGen.docs;
+/** The sheet's number as this log last saw it: see `movedWithoutWrite`. */
+let docsGenSeen = callSheetGen.docs;
+/** The log let go: a number from before now is answered with the whole sheet. */
+const forgetDocs = () => {
+  docChanges.clear();
+  docsKnownFrom = docsGenSeen = callSheetGen.docs;
+};
+/** Past this many names the log starts again. */
+const DOC_CHANGES = 2000;
+function noteDoc(collection: string, id?: string): void {
+  // A write that names no document (the store emptied), or too many to keep: every page reads the whole sheet again.
+  if (id == null || docChanges.size >= DOC_CHANGES) return forgetDocs();
+  docChanges.set(`${collection}/${id}`, (docsGenSeen = callSheetGen.docs));
+}
+/**
+ * The log above knows only this process's writes. Another one (the old server still running through a deploy, a
+ * change made in the database) writes without it, and a tab sent "what changed" would keep a document that is no
+ * longer true. So the documents are stamped: one number for which documents there are and at which version each
+ * is (every write here adds one to it), worked out by the database without reading a document, kept in step with
+ * each write here and compared with the database before the log is believed. A difference with no write of ours
+ * under way is someone else's: the log is let go and the number moved, so every tab, and what is built once per
+ * change, reads the database again.
+ *
+ * The number is the sum over the documents of a 60-bit hash of collection, id and version. A sum, so one write
+ * changes it by what that write took away and put in, without reading the rest; of hashes, so no other set of
+ * documents and versions adds up to the same (a count and a sum of versions did: one document deleted and another
+ * written, both at version 1). A change made in the database that leaves a version as it was is not seen by it.
+ */
+const PAGE_DOCS = ["calls", "days", "trades", "videos", "meta"];
+let docsStamp: bigint | null = null;
+let docWrites = 0;
+const docHash = (collection: string, id: string, version: number): bigint => BigInt(`0x${createHash("md5").update(`${collection}/${id}:${version}`).digest("hex").slice(0, 15)}`);
+const readDocsStamp = async (): Promise<bigint> => {
+  const rows = await sql<{ h: string }[]>`SELECT coalesce(sum(('x' || substr(md5(collection || '/' || id || ':' || version), 1, 15))::bit(60)::bigint), 0)::text AS h
+    FROM call_sheet_docs WHERE collection IN ${sql(PAGE_DOCS)}`;
+  return BigInt(rows[0]?.h ?? "0");
+};
+/** Around a write of one of the page's documents: `done` is called with the versions it took away and the ones it put in. */
+const docWrite = (collection: string, id: string) => {
+  const ours = PAGE_DOCS.includes(collection);
+  if (ours) docWrites++;
+  return (gone: number[], put: number[], failed = false) => {
+    if (!ours) return;
+    docWrites--;
+    // A write that failed may or may not have landed: the next ask stamps afresh.
+    if (failed) docsStamp = null;
+    else if (docsStamp != null) docsStamp += put.reduce((a, v) => a + docHash(collection, id, v), 0n) - gone.reduce((a, v) => a + docHash(collection, id, v), 0n);
+  };
+};
+/**
+ * The number moved and no write of a document moved it: what this server read was let go because another one wrote
+ * (`reread`, after a deploy). The log is then not the whole story, and the stamp is taken afresh.
+ */
+const movedWithoutWrite = () => {
+  if (callSheetGen.docs === docsGenSeen) return;
+  docsStamp = null;
+  forgetDocs();
+};
+/**
+ * The log starts here if it has not started: called before the sheet is read for building, so whoever holds what is
+ * built can be sent what changed after it. The number stays: nothing built is thrown away for it.
+ */
+export async function docsKnownFromNow(): Promise<void> {
+  movedWithoutWrite();
+  if (docsStamp != null) return;
+  const gen = callSheetGen.docs;
+  const busy = docWrites > 0;
+  const now = await readDocsStamp();
+  // Stamped while a write of ours was under way, it may or may not have that write: left for the first ask.
+  if (docsStamp != null || busy || docWrites > 0 || callSheetGen.docs !== gen) return;
+  docsStamp = now;
+  forgetDocs();
+}
+/** The documents written or deleted after a number, as [collection, id]; null when that is not known and the whole sheet is to be read. */
+export async function docsChangedAfter(since: number): Promise<[string, string][] | null> {
+  movedWithoutWrite();
+  const gen = callSheetGen.docs;
+  const busy = docWrites > 0;
+  const now = await readDocsStamp();
+  const quiet = !busy && docWrites === 0 && callSheetGen.docs === gen;
+  if (docsStamp == null || now !== docsStamp) {
+    // Stamped while a write of ours was under way, the difference may be that write: the whole sheet this once.
+    if (!quiet) return null;
+    // Not ours, or the first stamp since the start: from here on the log is the whole story again.
+    docsStamp = now;
+    callSheetGen.docs++;
+    forgetDocs();
+    return null;
+  }
+  if (since < docsKnownFrom || since > callSheetGen.docs) return null;
+  const out: [string, string][] = [];
+  docChanges.forEach((at, key) => {
+    const cut = key.indexOf("/");
+    if (at > since) out.push([key.slice(0, cut), key.slice(cut + 1)]);
+  });
+  return out;
+}
 /**
  * Documents read over and over between writes, kept here: the settings under "meta" (asked for with every live
  * price) and the candle documents (read back before each one is extended). A write goes through to what is kept.
@@ -525,24 +633,71 @@ export const callSheetStore = {
       : await sql<{ id: string; body: string; version: number; updated_at: string }[]>`SELECT id, body, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} ORDER BY id`;
     return rows.map((r) => ({ id: r.id, body: r.body, version: r.version, updatedAt: r.updated_at }));
   },
+  /** These documents of a collection as the database has them now, in its order, each with the id of the one before it there. */
+  async withNeighbours(collection: string, ids: string[]): Promise<{ id: string; body: string; prev: string | null }[]> {
+    if (!ids.length) return [];
+    return sql<{ id: string; body: string; prev: string | null }[]>`SELECT d.id, d.body, (SELECT max(p.id) FROM call_sheet_docs p WHERE p.collection = d.collection AND p.id < d.id) AS prev
+      FROM call_sheet_docs d WHERE d.collection = ${collection} AND d.id IN ${sql(ids)} ORDER BY d.id`;
+  },
+  /** How many documents each of these collections holds, the meta documents named apart. */
+  async counts(collections: readonly string[], metaOut: readonly string[]): Promise<Record<string, number>> {
+    const rows = await sql<{ collection: string; n: number }[]>`SELECT collection, count(*)::int AS n FROM call_sheet_docs
+      WHERE collection IN ${sql(collections)} AND NOT (collection = 'meta' AND id IN ${sql(metaOut)}) GROUP BY collection`;
+    const out: Record<string, number> = {};
+    collections.forEach((c) => (out[c] = 0));
+    rows.forEach((r) => (out[r.collection] = r.n));
+    return out;
+  },
   async ids(collection: string): Promise<{ id: string; version: number; updatedAt: string }[]> {
     const rows = await sql<{ id: string; version: number; updated_at: string }[]>`SELECT id, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} ORDER BY id`;
     return rows.map((r) => ({ id: r.id, version: r.version, updatedAt: r.updated_at }));
   },
   async set(collection: string, id: string, body: string, updatedAt: string): Promise<number> {
+    const done = docWrite(collection, id);
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
-      ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
+      ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`.catch((err) => {
+      done([], [], true);
+      throw err;
+    });
+    // The version it has now in place of the one before, if there was one.
+    const version = Number(rows[0]?.version ?? 1);
+    done(version > 1 ? [version - 1] : [], [version]);
     bumpGen(collection, id);
     if (collection === "candles") noteCandles(id, body);
     if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0]?.version ?? 1, updatedAt });
     return rows[0]?.version ?? 1;
   },
   async remove(collection: string, id: string): Promise<boolean> {
-    const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
+    const done = docWrite(collection, id);
+    const rows = await sql<{ version: number }[]>`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING version`.catch((err) => {
+      done([], [], true);
+      throw err;
+    });
+    done(rows.map((r) => Number(r.version)), []);
     bumpGen(collection, id);
     if (collection === "candles") noteCandles(id, null);
     dropDoc(`${collection}/${id}`);
     return rows.length > 0;
+  },
+  /**
+   * What these collections hold, without reading a document: every name with its version and time, as one short
+   * hash. Two that are equal are the same documents: every write moves a version, a delete takes a name away.
+   * `exceptMeta` are settings left out of it.
+   */
+  async stamp(collections: string[], exceptMeta: string[] = []): Promise<string> {
+    const rows = await sql<{ h: string }[]>`SELECT md5(coalesce(string_agg(collection || '/' || id || ':' || version || ':' || updated_at, ',' ORDER BY collection, id), '')) AS h
+      FROM call_sheet_docs WHERE collection IN ${sql(collections)} AND NOT (collection = 'meta' AND id IN ${sql(["", ...exceptMeta])})`;
+    return rows[0]?.h ?? "";
+  },
+  /**
+   * Another server wrote to the database (the one a deploy is replacing): what this one read and built is let go,
+   * as after a write of its own. The number moves, so a read under way is not kept either.
+   */
+  reread(what: "docs" | "candles"): void {
+    if (what === "docs") return void callSheetGen.docs++;
+    callSheetGen.candles++;
+    Array.from(keptDocs.keys()).forEach((key) => key.startsWith("candles/") && dropDoc(key));
+    forgetChanges();
   },
   async count(): Promise<Record<string, number>> {
     const rows = await sql<{ collection: string; n: number }[]>`SELECT collection, count(*)::int AS n FROM call_sheet_docs GROUP BY collection`;
@@ -554,6 +709,7 @@ export const callSheetStore = {
     await sql`TRUNCATE call_sheet_docs`;
     keptDocs.clear();
     keptBytes = 0;
+    docsStamp = null;
     bumpGen("posts");
     bumpGen("docs");
     bumpGen("candles");

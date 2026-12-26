@@ -5,6 +5,7 @@ import { apiRequest, queryClient } from "./queryClient";
 import type { CandleDoc } from "@shared/call-sheet";
 import { mergeCandles, type CandleDelta } from "@shared/candle-delta";
 import { withLivePrice } from "@shared/call-sheet-live";
+import { isSheetDelta, mergeSheet, type HeldSheet } from "@shared/sheet-delta";
 import { coachColorIndex, type CallCtx, type CallDoc, type CoachSource, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 
 /** A coach's video, as the hourly reading files it. */
@@ -57,6 +58,60 @@ export async function readCandles(held = queryClient.getQueryData<CandlesData>(C
   // The number of a full answer is in its tag.
   return { ...body, gen: Number(/"cc-(\d+)-/.exec(res.headers.get("etag") ?? "")?.[1]) || undefined };
 }
+/**
+ * What changed is put into what the tab holds, so it is only as true as that. Whatever may have left the tab
+ * holding something the server does not have raises `doubts`, and the next read is then the whole sheet, which
+ * owes nothing to what is held: a save that failed (two at once roll back onto each other's unsaved value, and a
+ * read under way was put into the unsaved value), and the event line coming back (asleep, offline, a deploy).
+ * `settled` is how many of them a whole read has answered for.
+ */
+let doubts = 0;
+let settled = 0;
+/** The doubts a whole read that has come back answers for, until the cache has taken it: one let go on the way (a newer read began) answers for none. */
+let returned: number | null = null;
+queryClient.getQueryCache().subscribe((e) => {
+  if (e.type !== "updated" || e.action.type !== "success" || e.action.manual || e.query.queryKey.length !== 1 || e.query.queryKey[0] !== SHEET[0] || returned == null) return;
+  settled = returned;
+  returned = null;
+});
+/** The next read of the sheet is the whole of it. */
+export const doubtSheet = () => void doubts++;
+/**
+ * And the whole sheet again once the last one is this old, at the next change: a document changed in the database
+ * by hand, without its version raised, is seen by nothing else.
+ */
+const WHOLE_EVERY_MS = 60 * 60_000;
+let wholeAt = 0;
+/** Reads that came back: a save that was on its way meanwhile may have been written over by one. */
+let reads = 0;
+/**
+ * The sheet: all of it the first time, then only the documents written or deleted since the number held, put into
+ * what is held (shared/sheet-delta.ts). The whole sheet is read whenever that cannot be done safely: the server does
+ * not know the number (it restarted, or is an older one), what it sent does not fit what is held, or what is held
+ * is in doubt.
+ */
+export async function readSheet(held: CallSheetData | null | undefined = queryClient.getQueryData<CallSheetData>(SHEET)): Promise<CallSheetData> {
+  const mark = doubts;
+  const whole = (sheet: CallSheetData): CallSheetData => {
+    // Doubts raised while it was read are answered for by the next one.
+    returned = mark;
+    wholeAt = Date.now();
+    reads++;
+    return sheet;
+  };
+  const since = (held as { gen?: unknown } | null | undefined)?.gen;
+  if (mark === settled && Date.now() - wholeAt < WHOLE_EVERY_MS && held && typeof since === "number" && since > 0) {
+    const body = (await (await apiRequest("GET", `${SHEET[0]}?since=${since}`)).json()) as unknown;
+    // A doubt raised while this was on its way is about the very sheet it would be put into.
+    const merged = doubts === mark && isSheetDelta(body) ? mergeSheet(held as unknown as HeldSheet, body) : null;
+    if (merged) return (returned = null), reads++, merged as unknown as CallSheetData;
+    // An older server answers `?since=` with the sheet itself.
+    if (body && typeof body === "object" && Array.isArray((body as CallSheetData).calls)) return whole(body as CallSheetData);
+  }
+  return whole((await (await apiRequest("GET", SHEET[0])).json()) as CallSheetData);
+}
+// Every reader of the sheet (this page, the alerts, the levels on a chart) reads it this way.
+queryClient.setQueryDefaults(SHEET, { queryFn: () => readSheet() });
 /** The highest number of the sheet this page holds: from its last read, or from its own last save. */
 let knownGen = 0;
 const knowGen = (g: unknown) => {
@@ -199,9 +254,21 @@ export function useCallSheet(): CallSheet {
   };
 }
 
-/** Write one of the page's own documents, showing the change at once and taking it back if the server refuses. */
+/** Saves on their way, and whether the sheet is to be read again when the last of them is done. */
+let saving = 0;
+let recheck = false;
+/**
+ * Write one of the page's own documents, showing the change at once and taking it back if the server refuses.
+ *
+ * What is shown at once is this tab's guess, and nothing later reads the whole sheet to put a wrong guess right,
+ * so each way it can end up wrong is read again here: a save that failed (the whole sheet, see `doubts`), saves
+ * that were on their way together (the server may have taken them in another order), and a read that came back
+ * meanwhile (it may have written the guess over, from before the server had it).
+ */
 export async function saveCallDoc(collection: "meta" | "videos" | "trades", id: string, data: Record<string, unknown>, merge = false): Promise<void> {
   const before = queryClient.getQueryData<CallSheetData>(SHEET);
+  const readsBefore = reads;
+  if (saving++ > 0) recheck = true;
   queryClient.setQueryData<CallSheetData>(SHEET, (old) => {
     if (!old) return old;
     if (collection === "meta") return { ...old, meta: { ...old.meta, [id]: merge ? { ...old.meta[id], ...data } : data } };
@@ -214,7 +281,15 @@ export async function saveCallDoc(collection: "meta" | "videos" | "trades", id: 
     knowGen(((await res.json().catch(() => null)) as { gen?: number } | null)?.gen);
   } catch (err) {
     if (before) queryClient.setQueryData(SHEET, before);
+    doubtSheet();
+    recheck = true;
     throw err;
+  } finally {
+    if (reads !== readsBefore) recheck = true;
+    if (--saving === 0 && recheck) {
+      recheck = false;
+      void queryClient.invalidateQueries({ queryKey: SHEET, exact: true });
+    }
   }
 }
 export const setCoachTier = (ctx: CallCtx, ids: string | string[], tier: Tier): Promise<void> => {

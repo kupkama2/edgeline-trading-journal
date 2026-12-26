@@ -3,7 +3,7 @@ import { apiRequest, queryClient } from "./queryClient";
 import { invalidateTrades } from "./data";
 import { invalidateScreener } from "./screener";
 import { invalidateFollowed } from "./sigil";
-import { invalidateCallSheet } from "./call-sheet";
+import { doubtSheet, invalidateCallSheet } from "./call-sheet";
 import { keepEventLine } from "./event-line";
 import { patchTradeList, readTradesWord } from "@shared/trade-patch";
 import type { TradeWithTags } from "@shared/schema";
@@ -95,6 +95,8 @@ export function useLiveUpdates(): void {
         settings();
         invalidateScreener();
         invalidateFollowed();
+        // Whatever was said while the line was down was not heard: the whole sheet, not what changed since.
+        doubtSheet();
         invalidateCallSheet(false);
         invalidateCallSheet(true);
       },

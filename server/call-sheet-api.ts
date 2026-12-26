@@ -25,7 +25,8 @@ import { bearerMatches, bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
-import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from "./storage";
+import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter, docsChangedAfter, docsKnownFromNow } from "./storage";
+import { SHEET_LISTS, SHEET_MAPS, type SheetDelta } from "@shared/sheet-delta";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
 import { cutDoc, type CandleDelta } from "@shared/candle-delta";
@@ -260,6 +261,9 @@ async function sheetDocs(): Promise<SheetBuilt> {
   if (sheetBuilding && sheetBuildingGen === gen) return sheetBuilding;
   sheetBuildingGen = gen;
   sheetBuilding = (async () => {
+    // What a tab is sent as "what changed" is known from before the documents are read, so a tab that holds this
+    // answer can be sent what changed after it (and the first tab to ask need not start it, moving the number).
+    await docsKnownFromNow();
     const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
     const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
     const metaOut: Record<string, unknown> = {};
@@ -267,7 +271,7 @@ async function sheetDocs(): Promise<SheetBuilt> {
     // The copy task's bookkeeping: only when it last ran and copied, not its list of hashes.
     const sync = meta.find((d) => d.id === "artifactSync");
     const s = sync ? parse(sync.body) : {};
-    const copy = { lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null };
+    const copy = copyOf(s);
     const daysOut: Record<string, unknown> = {};
     days.forEach((d) => (daysOut[d.id] = parse(d.body)));
     const json = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades))},"videos":${JSON.stringify(docs(videos))},"meta":${JSON.stringify(metaOut)}`;
@@ -281,17 +285,45 @@ async function sheetDocs(): Promise<SheetBuilt> {
   return sheetBuilding;
 }
 
+/** Past this many documents the whole sheet, built and compressed once for every page, is the better answer. */
+const DELTA_DOCS = 300;
+/** The copy task's bookkeeping as the page is told it: only when it last ran and copied, not its list of hashes. */
+const copyOf = (s: Record<string, unknown>) => ({ lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null });
+const sheetRest = (copy: Record<string, unknown>) => ({ copy: { ...copyStatus(), ...copy }, tokenSet: (process.env.CALL_SHEET_TOKEN ?? "").length >= 24 });
+/**
+ * The page's documents written or deleted after the number a page holds, read from the database now; null when that
+ * is not known or too much, and the page reads the whole sheet. The number is taken before the read: a write that
+ * lands meanwhile may be in the answer already, and is sent again next time.
+ */
+export async function sheetDelta(since: number): Promise<SheetDelta | null> {
+  const gen = callSheetGen.docs;
+  const changed = await docsChangedAfter(since);
+  if (!changed || changed.length > DELTA_DOCS) return null;
+  const names = [...SHEET_LISTS, ...SHEET_MAPS];
+  const ids = (c: string) => changed.filter(([col, id]) => col === c && !(c === "meta" && META_OUT.includes(id))).map(([, id]) => id);
+  const [rows, count, sync] = await Promise.all([
+    Promise.all(names.map((c) => callSheetStore.withNeighbours(c, ids(c)))),
+    callSheetStore.counts(names, META_OUT),
+    // Read here and not kept: a copy kept from this read could be older than one a write has just put there.
+    callSheetStore.withNeighbours("meta", ["artifactSync"]),
+  ]);
+  const out = { delta: true, gen, lists: {}, maps: {}, count, ...sheetRest(copyOf(sync[0] ? parse(sync[0].body) : {})) } as SheetDelta;
+  names.forEach((c, i) => {
+    const found = new Set(rows[i].map((r) => r.id));
+    const removed = ids(c).filter((id) => !found.has(id));
+    if ((SHEET_LISTS as readonly string[]).includes(c)) out.lists[c as keyof SheetDelta["lists"]] = { changed: rows[i].map((r) => ({ doc: { ...parse(r.body), id: r.id }, prev: r.prev })), removed };
+    else out.maps[c as keyof SheetDelta["maps"]] = { changed: Object.fromEntries(rows[i].map((r) => [r.id, parse(r.body)])), removed };
+  });
+  return out;
+}
+
 /**
  * A built answer compressed once and handed to every page that asks for that state. The sheet is over two megabytes
  * of text, most of the time it takes to answer is compressing it, and two open pages ask in the same moment.
  */
 const brotli = promisify(zlib.brotliCompress);
 const packed = new Map<string, { tag: string; body: Promise<Buffer> }>();
-async function sendBuilt(req: Request, res: Response, name: string, tag: string, json: string): Promise<void> {
-  res.setHeader("ETag", tag);
-  res.type("application/json");
-  res.vary("Accept-Encoding");
-  if (!acceptsBrotli(req.headers["accept-encoding"])) return void res.send(json);
+function packBuilt(name: string, tag: string, json: string): Promise<Buffer> {
   let kept = packed.get(name);
   if (kept?.tag !== tag) {
     const text = Buffer.from(json);
@@ -301,10 +333,98 @@ async function sendBuilt(req: Request, res: Response, name: string, tag: string,
     made.body.catch(() => packed.get(name) === made && packed.delete(name));
     kept = made;
   }
-  const body = await kept.body;
+  return kept.body;
+}
+async function sendBuilt(req: Request, res: Response, name: string, tag: string, json: string): Promise<void> {
+  res.setHeader("ETag", tag);
+  res.type("application/json");
+  res.vary("Accept-Encoding");
+  if (!acceptsBrotli(req.headers["accept-encoding"])) return void res.send(json);
+  const body = await packBuilt(name, tag, json);
   // Set after the wait: the compression layer leaves an answer that already names its encoding alone.
   res.setHeader("Content-Encoding", "br");
   res.end(body);
+}
+
+/**
+ * Built ahead of the first page (warmCallSheet), and what the documents were just before. The server a deploy is
+ * replacing goes on writing for a while after this one is up, and this one does not hear of it. So while that may
+ * be (`left` without end) every ask first looks at the documents' versions again, one small query, and what was
+ * built is used only when nothing was written since; otherwise it is let go and built now, as it always was. When
+ * that time is over the server looks itself, whether or not a page asked, and tells the open pages if it found
+ * something; the first ask after that looks once more, and then no more. Asks that come together share the look.
+ */
+type Ahead = "docs" | "candles";
+const ahead: Record<Ahead, { stamp: string; left: number; look: Promise<boolean> | null } | null> = { docs: null, candles: null };
+const SHEET_STAMP = ["calls", "days", "trades", "videos", "meta"];
+const stampOf = (what: Ahead) => (what === "docs" ? callSheetStore.stamp(SHEET_STAMP, META_OUT.filter((id) => id !== "artifactSync")) : callSheetStore.stamp(["candles"]));
+/** True when the documents are not the ones last looked at (a write of this server's own counts too): what was read and built is let go. */
+function look(what: Ahead): Promise<boolean> {
+  const a = ahead[what]!;
+  a.look ??= stampOf(what)
+    .catch(() => null)
+    .then((now) => {
+      a.look = null;
+      if (now === a.stamp) return false;
+      // Taken before whatever is read next, so a write in between shows at the next look. A look that failed keeps the old one.
+      a.stamp = now ?? a.stamp;
+      callSheetStore.reread(what);
+      return true;
+    });
+  return a.look;
+}
+function proven(what: Ahead): Promise<boolean> | void {
+  const a = ahead[what];
+  if (!a) return;
+  if (a.look) return a.look;
+  if (a.left < 1) return;
+  a.left--;
+  return look(what);
+}
+
+/** The page's answer as it stands: what its tag is, and its text. */
+const sheetAnswerOf = (docs: SheetBuilt): { tag: string; json: string } => {
+  const rest = `"copy":${JSON.stringify({ ...copyStatus(), ...docs.copy })},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24}`;
+  return { tag: `W/"cs-${fingerprint(docs.hash + rest)}"`, json: `{${docs.json},${rest},"gen":${docs.gen}}` };
+};
+const candlesTag = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
+const candlesAnswerOf = (built: { gen: number; json: string }): { tag: string; json: string } => ({ tag: candlesTag(built.gen), json: `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}` });
+async function sheetAnswer(): Promise<{ tag: string; json: string }> {
+  await proven("docs");
+  return sheetAnswerOf(await sheetDocs());
+}
+async function candlesAnswer(): Promise<{ tag: string; json: string }> {
+  await proven("candles");
+  return candlesAnswerOf(await candlesJson());
+}
+
+/**
+ * The two big answers every page asks for first (the sheet and every symbol's candles), built and compressed once
+ * the server is up rather than by whoever comes first after a deploy: on half a core that was a second or two of
+ * waiting, and the rest of that page load waited behind it. The sheet first, it is the smaller; a page that asks
+ * meanwhile shares the build under way. Nothing is built that the first page would not build anyway.
+ */
+export async function warmCallSheet(proveAfterMs = 90_000): Promise<void> {
+  try {
+    for (const what of ["docs", "candles"] as const) {
+      // Taken before the documents are read: a write in between then shows as a change, never as nothing.
+      const stamp = await stampOf(what);
+      const built = what === "docs" ? await sheetDocs().then(sheetAnswerOf) : await candlesJson().then(candlesAnswerOf);
+      await packBuilt(what === "docs" ? "sheet" : "candles", built.tag, built.json);
+      ahead[what] = { stamp, left: Infinity, look: null };
+    }
+  } finally {
+    // The replaced server is gone by now, and the first price run, which extends the candles kept here, is still to come.
+    setTimeout(async () => {
+      for (const what of ["docs", "candles"] as const) {
+        const a = ahead[what];
+        if (!a) continue;
+        a.left = 1;
+        // A page that asked before holds what was true then, and nothing else would tell it.
+        if (await look(what)) tellPage(what === "candles");
+      }
+    }, proveAfterMs).unref();
+  }
 }
 
 let candlesBuilt: { gen: number; json: string } | null = null;
@@ -382,12 +502,17 @@ export function registerCallSheetRoutes(app: Express): void {
     // built: a restart, or a write that left the page's documents as they were, is a 304 and not the sheet again.
     // `gen` is this server's own count and stays out of the tag, so after a 304 the page may hold an older one
     // (client/src/lib/call-sheet.ts allows for it). When prices last ran is said with the candles.
+    // `?since=` a number: what changed after it (shared/sheet-delta.ts), not kept by the browser. A number this server
+    // cannot answer for is told so in a few bytes, and the page asks without one: that read can still be a 304.
+    if (req.query.since != null) {
+      res.setHeader("Cache-Control", "private, no-store");
+      const since = /^\d{1,15}$/.test(String(req.query.since)) ? Number(req.query.since) : null;
+      return void res.json((since != null && (await sheetDelta(since))) || { delta: false });
+    }
     res.setHeader("Cache-Control", "private, no-cache");
-    const docs = await sheetDocs();
-    const rest = `"copy":${JSON.stringify({ ...copyStatus(), ...docs.copy })},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24}`;
-    const tag = `W/"cs-${fingerprint(docs.hash + rest)}"`;
+    const { tag, json } = await sheetAnswer();
     if (req.headers["if-none-match"] === tag) return void res.status(304).end();
-    await sendBuilt(req, res, "sheet", tag, `{${docs.json},${rest},"gen":${docs.gen}}`);
+    await sendBuilt(req, res, "sheet", tag, json);
   });
 
   /**
@@ -430,7 +555,6 @@ export function registerCallSheetRoutes(app: Express): void {
       const r = await keptCandles(symbol, tf as "5m" | "15m" | "1h" | "1d");
       return res.json({ symbol, tf, candles: r.doc, error: r.error });
     }
-    const tagOf = (gen: number) => `W/"cc-${gen}-${lastPriceRun?.at ?? 0}"`;
     res.setHeader("Cache-Control", "private, no-cache");
     const since = /^\d{1,15}$/.test(String(req.query.since ?? "")) ? Number(req.query.since) : null;
     if (since != null) {
@@ -438,9 +562,9 @@ export function registerCallSheetRoutes(app: Express): void {
       const delta = await candlesDelta(since, gen);
       if (delta) return void (await sendBuilt(req, res, "candles-delta", `W/"cd-${since}-${gen}-${lastPriceRun?.at ?? 0}"`, `{${delta},"prices":${JSON.stringify(lastPriceRun)}}`));
     }
-    if (req.headers["if-none-match"] === tagOf(callSheetGen.candles)) return res.status(304).end();
-    const built = await candlesJson();
-    await sendBuilt(req, res, "candles", tagOf(built.gen), `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`);
+    if (req.headers["if-none-match"] === candlesTag(callSheetGen.candles)) return res.status(304).end();
+    const { tag, json } = await candlesAnswer();
+    await sendBuilt(req, res, "candles", tag, json);
   });
 
   /** Read the prices now. Answered when the run is done. */
