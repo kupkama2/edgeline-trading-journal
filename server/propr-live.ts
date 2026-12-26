@@ -58,12 +58,25 @@ export async function readLive(fresh = false): Promise<ProprLive | null> {
 }
 const save = (d: ProprLive) => callSheetStore.set("meta", "proprLive", JSON.stringify(d), new Date().toISOString());
 
-/** Run `fn` as the only server doing so; null when another holds the lock. It goes with the connection, so a server that dies lets go. */
+/** This server is on its way out: it starts no more work on the account. */
+let leaving = false;
+/** What this server is doing under the lock, or asking for it: a pass, a press of the owner's. */
+const working = new Set<Promise<unknown>>();
+/**
+ * Run `fn` as the only server doing so; null when another holds the lock, or when this one is on its way out. The lock
+ * goes with the connection, so a server that dies lets go.
+ */
 export async function alone<T>(fn: () => Promise<T>): Promise<T | null> {
-  return (await sql.begin(async (tx) => {
+  const work = sql.begin(async (tx) => {
     const [row] = await tx<{ got: boolean }[]>`SELECT pg_try_advisory_xact_lock(${LOCK}) AS got`;
-    return row?.got ? await fn() : null;
-  })) as T | null;
+    return row?.got && !leaving ? await fn() : null;
+  }) as Promise<T | null>;
+  working.add(work);
+  try {
+    return await work;
+  } finally {
+    working.delete(work);
+  }
 }
 
 export const idOf = (account: string, ms: number, id: string, part: string) => ulidOf(ms, createHash("sha256").update(`${account}:${id}:${part}`).digest());
@@ -550,8 +563,6 @@ const BOOT = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
 let before: string | null | undefined;
 /** That server has said it left, and that no server before it was still about. */
 let beforeLeft = false;
-/** This server is on its way out: it makes no more passes. */
-let leaving = false;
 const serverWord = async (id: string): Promise<{ boot?: string; settled?: boolean; at?: number } | null> => {
   const [row] = await sql<{ body: string }[]>`SELECT body FROM call_sheet_docs WHERE collection = 'server' AND id = ${id}`;
   try {
@@ -583,12 +594,21 @@ async function whoElse(now: number): Promise<void> {
   if (left?.boot === before && left.settled === true && Number(left.at) > began) beforeLeft = true;
 }
 /**
- * This server's last word, on SIGTERM: no more passes from here on (one under way holds the lock until it or this server
- * ends, and its orders are saved before they are sent), then its name, for the server that replaces it. Nothing is said by one that never made a pass.
+ * How long a server on its way out waits for what it is doing on the account (ms): an order cut off while Propr answers
+ * is sent again by the next server, and a press of the owner's cut off between two steps is left half done.
+ */
+const FINISH_MS = 20_000;
+/**
+ * This server's last word, on SIGTERM: nothing new from here on, what is under way is finished (past `FINISH_MS` it holds
+ * the lock until it or this server ends, and its orders are saved before they are sent), then its name, for the server
+ * that replaces it. Nothing is said by one that never made a pass.
  */
 export async function sayLeft(now = Date.now()): Promise<void> {
   leaving = true;
   stopProprLive();
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([Promise.allSettled(Array.from(working)), new Promise((r) => (timer = setTimeout(r, FINISH_MS)))]);
+  clearTimeout(timer);
   if (before === undefined) return;
   await sayWord("proprLeft", { boot: BOOT, settled: oldGone(now), at: now });
   console.log("[propr-live] said that this server left");
@@ -1011,7 +1031,7 @@ export async function proprLiveTick(now = Date.now(), woken = false): Promise<bo
   busy = true;
   try {
     counts = !woken;
-    return !(await enabled()) || (await alone(async () => (leaving ? undefined : await pass(now), true))) === true;
+    return !(await enabled()) || (await alone(async () => (await pass(now), true))) === true;
   } finally {
     counts = true;
     busy = false;

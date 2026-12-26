@@ -2614,6 +2614,44 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await fourth.proprLiveTick(now() + 200_000);
     expect(fake.entries.some((o) => o.base === "SOL")).toBe(true);
   });
+  it("finishes the order it is sending before it leaves, and starts nothing new", async () => {
+    await begin();
+    await tick();
+    const old = m;
+    await put(fresh());
+    const word = async () => (await store.get("server", "proprLeft", true))?.body;
+    const before = await word();
+    fake.held = 0;
+    let free = () => {};
+    fake.hold = new Promise<void>((r) => (free = r));
+    fake.holdOnly = (method) => method === "POST";
+    try {
+      const pass = old.proprLiveTick(now());
+      await vi.waitFor(() => expect(fake.held).toBeGreaterThan(0));
+      // Render stops the server while Propr is still answering the order.
+      let left = false;
+      const leaving = old.sayLeft().then(() => void (left = true));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(left).toBe(false);
+      expect(await word()).toBe(before);
+      // A press that comes now is not begun, to be cut off halfway.
+      let begun = false;
+      expect(await old.alone(async () => (begun = true))).toBeNull();
+      expect(begun).toBe(false);
+      free();
+      await leaving;
+      await pass;
+    } finally {
+      fake.hold = null;
+      fake.holdOnly = null;
+      free();
+    }
+    // Sent once and written down as sent, so the next server has nothing to send again.
+    expect(fake.entries).toHaveLength(1);
+    expect((await doc()).trades[0].sends.every((s) => s.sent === 1)).toBe(true);
+    expect(await word()).toMatch(/boot/);
+    expect(await word()).not.toBe(before);
+  });
   it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
     await begin();
     await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
