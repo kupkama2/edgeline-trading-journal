@@ -227,6 +227,11 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
                   <Menu className="h-4 w-4" />
                 </button>
               )}
+              {!dock && (
+                <Link href="/" aria-label="Edgeline home" className="mr-1 shrink-0 text-primary">
+                  <Logo className="h-6 w-6" />
+                </Link>
+              )}
               {trading && (
                 <nav aria-label="Trading" className="hidden items-center gap-1 lg:flex">
                   {groups[0].places.map((p) => <PlaceLink key={p.href} p={p} wide active={active === p.href} />)}
@@ -358,8 +363,8 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
         data-open={shown ? "1" : "0"}
       >
         <Link href="/" className="flex shrink-0 items-center gap-2 px-2.5 pt-1.5" tabIndex={shown ? 0 : -1}>
-          <Logo className="h-5 w-5 text-primary" />
-          <span className="text-sm font-bold tracking-tight">Edgeline</span>
+          <Logo className="h-7 w-7 text-primary" />
+          <span className="text-xl font-bold tracking-tight">Edgeline</span>
         </Link>
         <nav aria-label="All pages" className="flex flex-col">
           {groups.map((g, gi) => (

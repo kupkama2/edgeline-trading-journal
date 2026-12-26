@@ -1,3 +1,4 @@
+import { CallLevels } from "./call-levels";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
@@ -51,8 +52,8 @@ function Form({ p }: { p: CoachPerf }) {
 /** One reading on the trade's strip: small, as the chart beside it carries the prices. */
 function Stat({ big, what, sub, cls = "", big2 }: { big: React.ReactNode; what: string; sub?: React.ReactNode; cls?: string; big2?: boolean }) {
   return (
-    <div className="flex min-w-[96px] flex-col">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{what}</span>
+    <div className={big2 ? "flex min-w-0 flex-col gap-0.5" : "flex min-w-[96px] flex-col"}>
+      <span className="text-xs font-medium text-muted-foreground">{what}</span>
       <span className={`${big2 ? "text-xl" : "text-sm"} font-semibold tabular-nums ${cls}`}>{big}</span>
       {sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}
     </div>
@@ -541,8 +542,8 @@ function TradeSheet({ onClose, children }: { onClose: () => void; children: Reac
       onClick={(e) => e.target === e.currentTarget && downOutside.current && onClose()}
       data-testid="trade-sheet"
     >
-      <div className="relative mx-auto max-w-6xl rounded-lg border border-border bg-background p-4 shadow-2xl sm:p-5">
-        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 rounded px-2 py-0.5 text-lg leading-none text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="button-trade-close">
+      <div role="dialog" aria-label="Trade details" className="relative mx-auto max-w-6xl rounded-xl border border-border bg-background p-2 shadow-2xl sm:p-5">
+        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-md text-xl leading-none text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="button-trade-close">
           ×
         </button>
         {children}
@@ -807,7 +808,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
 
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
-      <nav className={bare ? "hidden" : "flex flex-wrap items-center gap-1.5"}>
+      <nav className={bare ? "hidden" : "flex min-h-9 flex-wrap items-center gap-1.5 pr-10"}>
         <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
           ← {coachName(ctx, t.source)}'s record
         </button>
@@ -826,7 +827,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
             <ConfMark c={callConfidence(t)} />
             <CoachTag ctx={ctx} id={t.source} className="text-sm" />
             <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
-            <span className="ml-auto flex flex-wrap items-center gap-1.5">{actions}</span>
+            <span className="flex w-full flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">{actions}</span>
           </div>
         )}
         {/* Under a row that names the trade: what the coach said, in his words, then the chart with what can be done on its bar. */}
@@ -841,28 +842,27 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
             )}
           </div>
         )}
-        {/* Read top down: the conclusion first; the prices are on the chart, the coach's context after it. */}
         {!bare && <TradeLeadCard t={t} />}
-        {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
-        <div className={bare ? "hidden" : "flex flex-wrap items-start gap-x-8 gap-y-2"} data-testid="trade-strip">
+        <CallLevels trade={t} ours={ours} last={p?.px} />
+        <div className={bare || (t.status === "planned" && !ex && !partials.length && !num(t.r)) ? "hidden" : "grid grid-cols-2 gap-3 sm:grid-cols-3"} data-testid="trade-strip">
           <Stat
             big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
             cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
-            what={partials.length ? "whole trade" : open ? "R now" : "result"}
+            what={partials.length ? "whole trade" : open ? (p && p.R == null ? "Price change" : "R now") : "result"}
             sub={partials.length && blend ? `${fmtR(blend.banked)} banked · ${blend.openPct}% open` : !open && t.status !== "planned" ? `${stLbl}${mine ? " · by you" : ""}` : undefined}
             big2
           />
           <Stat
             big={ex ? (ex.adv > 0 ? (risk ? `−${(ex.adv / risk).toFixed(2)}R` : `−${fmtCallDist(ex.adv, k)}`) : "0R") : "–"}
             cls={ex && ex.adv > 0 ? "text-loss" : ""}
-            what="worst"
+            what="Worst (MAE)"
             sub={ex?.advAt && ex.adv > 0 ? when(ex.advAt * 1000) : undefined}
             big2
           />
           <Stat
             big={ex ? (ex.fav > 0 ? (risk ? `+${(ex.fav / risk).toFixed(2)}R` : `+${fmtCallDist(ex.fav, k)}`) : "0R") : "–"}
             cls={ex && ex.fav > 0 ? "text-gain" : ""}
-            what="best"
+            what="Best (MFE)"
             sub={ex?.favAt && ex.fav > 0 ? when(ex.favAt * 1000) : undefined}
             big2
           />

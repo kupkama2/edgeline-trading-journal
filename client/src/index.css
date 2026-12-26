@@ -333,9 +333,8 @@
     radial-gradient(700px 340px at 8% 108%, hsl(258 80% 60% / 0.05), transparent 60%);
 }
 
-/* Chart — the default dark, TradingView's navy with a blue accent — gets its
-   glow here rather than in .dark, so the base block stays a pure palette. */
-.dark:not([data-theme='terminal']):not([data-theme='midnight']):not([data-theme='ember']) {
+/* Keep the blue glow exclusive to Chart. */
+.dark[data-theme='chart'] {
   --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(224 100% 58% / 0.05), transparent 65%);
 }
 
@@ -500,6 +499,55 @@ html[data-scoped] body::after {
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
+}
+
+/* Shared between the journal dialog, inline trades and coach sheets. */
+.trade-levels {
+  padding: .75rem;
+  background: hsl(var(--secondary) / .42);
+  border: 1px solid hsl(var(--border) / .8);
+  border-radius: .625rem;
+  font-variant-numeric: tabular-nums;
+}
+.trade-levels > div, [data-testid="trade-strip"] > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-testid="trade-strip"] > div:first-child {
+  grid-column: 1 / -1;
+}
+@media (min-width: 640px) {
+  [data-testid="trade-strip"] > div:first-child { grid-column: auto; }
+}
+[data-testid="card-terminal-manage"] :is(dd, [data-testid="text-manage-position"] > div),
+[data-testid="text-terminal-sized"] > span { overflow-wrap: anywhere; }
+.terminal-book-scroll {
+  max-height: 48dvh;
+  scrollbar-width: thin;
+}
+.terminal-book-scroll th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: hsl(var(--card));
+  box-shadow: inset 0 -1px hsl(var(--border));
+  font-size: .75rem;
+  padding-block: .625rem;
+}
+.terminal-book-scroll td { line-height: 1.45; }
+.terminal-positions tr[aria-current="true"] td:first-child {
+  box-shadow: inset 3px 0 hsl(var(--primary));
+}
+.terminal-positions :is(th, td):nth-child(n+2):nth-child(-n+5) { text-align: right; }
+.terminal-positions tr:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+
+.dark[data-theme="v4"] {
+  & [data-testid="v3-sidebar"] > a:first-child { padding-block: .875rem; }
+  & [data-testid="v3-sidebar"] nav a { min-height: 2.45rem; border-radius: .5rem; }
+  & nav a[aria-current="page"] { color: hsl(var(--primary)); background: hsl(var(--primary) / .1); }
+  & [data-testid="desk"], & [data-testid="overlay-trade"] { border-color: hsl(var(--border)); }
+  & [data-testid="desk"] { border-radius: .8rem; }
+  & [data-testid="text-terminal-last"] { padding-inline: .75rem; border-inline: 1px solid hsl(var(--border)); }
 }
 
 /* V5 keeps the user's palette, including custom gain and loss colours. */
