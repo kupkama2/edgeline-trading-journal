@@ -79,6 +79,18 @@ describe("propr live: what a trade needs", () => {
     const t = live({ qty: 2, cuts: [{ at: "mine", pct: 50 }], took: ["mine"] });
     expect(steps(t, c, filled, [filled, stopAt(95)], pos({ quantity: "1" }))).toEqual([{ do: "reduce", at, positionId: "p1", qty: 0.5 }]);
   });
+  it("holds the wider stop while the coach's is a candle close, follows him nearer, and never backs out again", () => {
+    const t = { ticket: { side: "short", stop: 846 }, stop: 846, soft: { tf: "4h", price: 846, hard: 865 } } as LiveTrade;
+    const c = (stop: number) => ({ id: "z", side: "short", entry: 822.5, stop: 846, stopInitial: 846, stopNow: stop, events: stop === 846 ? [] : [{ at: "2026-12-26T02:00:00Z", kind: "stop", price: stop }] }) as never;
+    const at = Date.parse("2026-12-26T03:00:00Z") / 1000;
+    expect(wantedStop(t, c(846), at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865 }, c(846), at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865 }, c(830), at, 2)).toBe(830);
+    // Brought nearer and his stop then written as 846 again: it stays where it is.
+    expect(wantedStop({ ...t, stop: 830 }, c(846), at, 2)).toBe(830);
+    expect(wantedStop({ ...t, stop: 865 }, null, at, 2)).toBe(865);
+    expect(wantedStop({ ...t, stop: 865, mine: { stop: 840 } }, c(846), at, 2)).toBe(840);
+  });
   it("knows its stop however Propr names it, waits for one just sent, and clears the copies", () => {
     // Listed under another type and with no position side: still an order that sells at 95.
     const odd = stopAt(95, { type: "stop", positionSide: "" });
@@ -289,6 +301,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await store.clear();
     m = await import("../server/propr-live");
     m.setTestWait(1);
+    m.setBegan(0);
     const posts: Record<string, (req: unknown, res: unknown) => Promise<void>> = {};
     m.registerProprLiveRoutes({ get() {}, post: (p: string, h: (typeof posts)[string]) => (posts[p.split("/").pop()!] = h) } as never);
     const to = (path: string) => async (body: unknown) => {
@@ -378,6 +391,36 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await Promise.all([tick(), tick()]);
     expect(fake.entries).toHaveLength(1);
     expect((await doc()).trades[0].sends).toEqual([]);
+  });
+  it("acts on the record as the database has it, not as this server remembers it, when another server wrote it", async () => {
+    // A deploy: the old server and the new one take turns at the lock for a minute. Each kept its own copy of the record.
+    const { sql } = await import("../server/db");
+    const inDb = async () => JSON.parse((await sql<{ body: string }[]>`SELECT body FROM call_sheet_docs WHERE collection = 'meta' AND id = 'proprLive'`)[0].body);
+    const byOther = (d: object) => sql`UPDATE call_sheet_docs SET body = ${JSON.stringify(d)}, version = version + 1 WHERE collection = 'meta' AND id = 'proprLive'`;
+    await begin();
+    await put(fresh());
+    await tick();
+    const taken = await inDb();
+    const first = fake.entries[0].intentId;
+    expect(taken.trades).toHaveLength(1);
+    // This server remembers the record from before the call was taken; the other one took it, and Propr's list does not show the order yet.
+    await store.set("meta", "proprLive", JSON.stringify({ ...taken, trades: [], decisions: [] }), iso(now()));
+    await byOther(taken);
+    fake.orders = [];
+    await tick();
+    // The same order again under the same id, which Propr takes as one: not a second order for the call.
+    expect(fake.entries.map((o) => o.intentId)).toEqual([first]);
+    expect((await inDb()).trades.map((t: LiveTrade) => [t.id, t.at])).toEqual([[taken.trades[0].id, taken.trades[0].at]]);
+    // The owner's Stop, answered by the other server: this one does not write it back to on, nor trade on.
+    await byOther({ ...(await inDb()), on: false });
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    expect((await inDb()).on).toBe(false);
+    expect(fake.entries.some((o) => o.base === "ETH")).toBe(false);
+    // And a button pressed on this server changes the record as it is, not as it was remembered.
+    await byOther({ ...(await inDb()), size: 4321 });
+    expect((await press("stop")).status).toBe(200);
+    expect((await inDb()).size).toBe(4321);
   });
   it("reads the account's lists once a pass, however many trades run", async () => {
     await begin();
@@ -1081,6 +1124,150 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // The filled part's own target, and the one left by the order cancelled by hand.
     expect(fake.on.filter((o) => o.type === "take_profit_limit")).toHaveLength(2);
     expect((await doc()).trades[0].rest).toBe(0);
+  });
+  it("does not let go of an order Propr has not listed yet when it is no longer wanted: it is taken back once it shows", async () => {
+    await begin();
+    await put(fresh({ id: "nl", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.entries).toHaveLength(1);
+    // Propr has it, its list does not show it yet, and the call is held meanwhile.
+    const there = fake.orders;
+    fake.orders = [];
+    await put(fresh({ id: "nl", entry: 100, stop: 95, own: { hold: true } } as never));
+    await m.proprLiveTick(now() + 22_000);
+    expect((await doc()).trades.find((t) => t.id === "nl")).toMatchObject({ state: "resting" });
+    // Not sent a second time while it is waited for.
+    expect(fake.orders).toEqual([]);
+    fake.orders = there;
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 42_000 + i * 20_000);
+    expect(fake.on.filter((o) => o.base === "ABC")).toEqual([]);
+    expect((await doc()).trades.find((t) => t.id === "nl")).toBeUndefined();
+    // One that never shows is let go of after a minute.
+    await put(fresh({ id: "nv", instrument: "BTC", entry: 100, stop: 95 }));
+    await m.proprLiveTick(now() + 120_000);
+    fake.orders = fake.orders.filter((o) => o.base !== "BTC");
+    await put(fresh({ id: "nv", instrument: "BTC", entry: 100, stop: 95, own: { hold: true } } as never));
+    await m.proprLiveTick(now() + 140_000);
+    expect((await doc()).trades.find((t) => t.id === "nv")).toBeDefined();
+    await m.proprLiveTick(now() + 200_000);
+    expect((await doc()).trades.find((t) => t.id === "nv")).toBeUndefined();
+  });
+  it("takes back an order of its own that no trade follows, and leaves alone anyone else's and a position's", async () => {
+    await begin();
+    await put(fresh({ id: "st", entry: 100, stop: 95, target: 115 }));
+    await put(fresh({ id: "sp", instrument: "BTC", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ABC")).toHaveLength(3);
+    // The record of both is lost, and both calls are held so that nothing is sent anew. One has filled meanwhile.
+    fake.fill(fake.entries.find((o) => o.base === "BTC"));
+    const d = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: [], decisions: [] }), iso(Date.now()));
+    await put(fresh({ id: "st", entry: 100, stop: 95, target: 115, own: { hold: true } } as never));
+    await put(fresh({ id: "sp", instrument: "BTC", entry: 100, stop: 95, own: { hold: true } } as never));
+    // Somebody else's order on a coin of its own.
+    fake.orders.push({ ...fake.orders[0], orderId: "X1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", base: "SOL", status: "open" });
+    // One just sent is left alone: at a deploy the other server may be the one that follows it.
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
+    await m.proprLiveTick(now() + 200_000);
+    // Only the entry is cancelled here: on Propr its stop and target go with it.
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toEqual([]);
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "stop_market")).toHaveLength(1);
+    expect(fake.on.filter((o) => o.base === "SOL")).toHaveLength(1);
+    // The position keeps its stop.
+    expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market")).toHaveLength(1);
+  });
+  it("sends nothing new in a server's first minutes, and follows what is on meanwhile", async () => {
+    await begin();
+    await put(fresh({ id: "s1", entry: 100, stop: 95 }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    m.setBegan(now());
+    await put(fresh({ id: "s2", instrument: "BTC", entry: 100, stop: 95 }));
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 20_000 + i * 20_000);
+    expect((await doc()).trades).toMatchObject([{ id: "s1", state: "open" }]);
+    expect(fake.entries.some((o) => o.base === "BTC")).toBe(false);
+    await m.proprLiveTick(now() + 200_000);
+    expect(fake.entries.filter((o) => o.base === "BTC")).toHaveLength(1);
+    m.setBegan(0);
+  });
+  it("sends the ladder a deploy took back once more, only once the older server is gone, and never twice", async () => {
+    await begin();
+    const id = "2026-12-25-loma-zec-1";
+    await put(fresh({ id, source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    await tick();
+    const lose = async (at: number) => {
+      const d = await doc();
+      for (const o of fake.orders) o.status = "cancelled";
+      await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: d.trades.map((t) => ({ ...t, state: "done", how: "cancelled", sends: [], at })) }), iso(Date.now()));
+    };
+    await lose(1798246185198);
+    m.setBegan(now());
+    await m.proprLiveTick(now() + 300_000);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 400_000 + i * 20_000);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(4);
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["87.2", "87.2", "87.2", "87.2"]);
+    m.setBegan(0);
+    // Cancelled again, by hand say: that one stays off.
+    await lose((await doc()).trades[0].at);
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 600_000 + i * 20_000);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+  });
+  it("is out on the coach's candle close, with a wider stop on the book meanwhile, and keeps working his zone", async () => {
+    await begin();
+    await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    // Every part goes out with the wider stop (1.8 of his risk from his entry, to three figures), never his price.
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["87.2", "87.2", "87.2", "87.2"]);
+    expect((await doc()).trades[0]).toMatchObject({ state: "resting", stop: 87.2, soft: { tf: "4h", price: 92, hard: 87.2 } });
+    // One sent before this was built, still resting whole with his price as its stop, is taken back and sent again.
+    const old = await doc();
+    const was = fake.entries.map((o) => o.intentId);
+    await store.set("meta", "proprLive", JSON.stringify({ ...old, trades: old.trades.map(({ soft: _s, ...t }) => ({ ...t, stop: 92, ticket: { ...t.ticket, risk: 20 } })) }), iso(Date.now()));
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 400_000 + i * 20_000);
+    const again = fake.on.filter((o) => !o.reduceOnly);
+    expect(again).toHaveLength(4);
+    expect(again.some((o) => was.includes(o.intentId))).toBe(false);
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["87.2", "87.2", "87.2", "87.2"]);
+    // What it may lose is counted to the wider stop from the start: every part filled, stopped at 87.2.
+    const k = (await doc()).trades[0].ticket;
+    expect(k.risk).toBeCloseTo([{ entry: k.entry, size: k.size }, ...k.rungs!].reduce((x, r) => x + r.size * (r.entry - 87.2 + r.entry * 0.0015), 0), 1);
+    fake.fill(again.find((o) => Number(o.price) === k.entry)!);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 600_000 + i * 20_000);
+    // On: the position's stop is the wider one, and the parts still resting stay.
+    const d = await doc();
+    expect(d.trades[0]).toMatchObject({ id: "cs", state: "open", stop: 87.2, soft: { tf: "4h", price: 92 } });
+    const qty = Number(fake.positions[0].quantity);
+    expect(fake.on.filter((o) => o.type === "stop_market" && Number(o.quantity) >= qty - 1e-9).map((o) => o.triggerPrice)).toEqual(["87.2"]);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(3);
+    // A candle that closed below his price before the fill is not the one; one that closes there after it is.
+    const H4 = 14_400_000;
+    const end = Math.floor((now() + 5 * 3_600_000) / H4) * H4;
+    bars.ABC = [{ t: end - 4 * H4, c: 91 }, { t: end - 3 * H4, c: 91 }];
+    await m.proprLiveTick(now() + 700_000);
+    expect((await doc()).trades[0].how).toBeUndefined();
+    bars.ABC.push({ t: end - H4, c: 91.5 });
+    for (let i = 0; i < 6; i++) await m.proprLiveTick(end + 60_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "cs", state: "done", how: "4h close below 92" });
+    expect(fake.on).toEqual([]);
+    expect(Number(fake.positions[0].quantity)).toBe(0);
+    delete bars.ABC;
+  });
+  it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
+    await begin();
+    await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    const old = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...old, trades: old.trades.map(({ soft: _s, ...t }) => ({ ...t, stop: 92 })) }), iso(Date.now()));
+    fake.fill(fake.on.find((o) => !o.reduceOnly && Number(o.price) === old.trades[0].ticket.entry)!);
+    for (let i = 0; i < 16; i++) await m.proprLiveTick(now() + 400_000 + i * 30_000);
+    const t = (await doc()).trades.filter((x) => x.id === "cs");
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ state: "open", stop: 87.2, soft: { price: 92 } });
+    const qty = Number(fake.positions[0].quantity);
+    expect(qty).toBeGreaterThan(0);
+    expect(fake.on.some((o) => o.type === "stop_market" && o.triggerPrice === "87.2" && Number(o.quantity) >= qty - 1e-9)).toBe(true);
   });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
