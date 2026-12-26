@@ -375,6 +375,9 @@ export const accounts = {
   },
 };
 
+/** Up to this many trades, what hangs under them is asked for with one parameter an id; past it, with all the ids as one. */
+const IDS_AS_LIST = 500;
+
 export interface IStorage {
   seed(): Promise<void>;
 
@@ -616,7 +619,8 @@ export class DatabaseStorage implements IStorage {
     const rows = await db
       .select()
       .from(tradeMistakes)
-      .where(eq(tradeMistakes.tradeId, tradeId));
+      .where(eq(tradeMistakes.tradeId, tradeId))
+      .orderBy(tradeMistakes.id);
     return rows.map((r) => r.mistakeTagId);
   }
 
@@ -726,17 +730,23 @@ export class DatabaseStorage implements IStorage {
     const rows = await on.select().from(trades).where(where).orderBy(desc(trades.entryTime));
     if (rows.length === 0) return [];
     const ids = rows.map((t) => t.id);
+    // Past a few hundred trades their ids go as one parameter, an array, not one each: ten thousand ids were three
+    // statements of ten thousand parameters each, slow to write out, and none can pass 65,535. They are still the ids
+    // of the rows just read, so a trade that leaves `where` between the two reads keeps what hangs under it.
+    const under = (tradeId: AnyPgColumn) => (ids.length > IDS_AS_LIST ? sqlx`${tradeId} = ANY(${`{${ids.join(",")}}`}::int[])` : inArray(tradeId, ids));
 
-    // The tags, the image counts and the fills at once: three round trips for the price of one.
+    // The tags, the image counts and the fills at once: three round trips for the price of one. Each in a set order
+    // (fills by time, then as they were added), the one `tagIdsFor` and `fillsFor` give for a trade read alone: the
+    // ledger walks the fills in turn, and an add and a partial of the same moment are not the same either way round.
     const [links, counts, allFills] = await Promise.all([
-      on.select().from(tradeMistakes).where(inArray(tradeMistakes.tradeId, ids)),
+      on.select().from(tradeMistakes).where(under(tradeMistakes.tradeId)).orderBy(tradeMistakes.id),
       // Counts only — the payloads stay in trade_images until a detail view asks.
       on
         .select({ tradeId: tradeImages.tradeId, n: sqlx<number>`count(*)::int` })
         .from(tradeImages)
-        .where(inArray(tradeImages.tradeId, ids))
+        .where(under(tradeImages.tradeId))
         .groupBy(tradeImages.tradeId),
-      on.select().from(tradeFills).where(inArray(tradeFills.tradeId, ids)).orderBy(tradeFills.time),
+      on.select().from(tradeFills).where(under(tradeFills.tradeId)).orderBy(tradeFills.time, tradeFills.id),
     ]);
     const countFor = new Map(counts.map((c) => [c.tradeId, c.n]));
     // Grouped once. Filtering the whole tag and fill lists per trade was
@@ -910,7 +920,7 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(tradeFills)
       .where(eq(tradeFills.tradeId, tradeId))
-      .orderBy(tradeFills.time);
+      .orderBy(tradeFills.time, tradeFills.id);
   }
 
   async addFill(
