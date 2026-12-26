@@ -1,3 +1,4 @@
+import { weeklyFocus } from "@/lib/practice";
 import { useLayout } from "@/lib/layout";
 import { useMemo } from "react";
 import { useLocation, useRoute } from "wouter";
@@ -48,6 +49,7 @@ export default function Review() {
   const week = useMemo(() => parseWeek(params?.week), [params?.week]);
   const p = useMemo(() => reviewProgress(focus ? (trades ?? []).filter((t) => t.status === "closed" && !t.paper) : trades ?? [], week), [focus, trades, week]);
 
+  const drill = useMemo(() => focus ? weeklyFocus(p.trades) : null, [focus,p.trades]);
   const go = (d: Date) => navigate(`/review/${weekKey(d)}`);
   const thisWeek = weekKey(new Date());
 
@@ -97,6 +99,14 @@ export default function Review() {
         </div>
       </div>
 
+      {drill && <section className="rounded-xl border border-card-border bg-card p-4" aria-label="Weekly focus">
+        <div className="flex flex-wrap items-baseline gap-2 text-sm">
+          <strong>Weekly focus</strong>
+          <span className="text-muted-foreground capitalize">{drill.axis} · {drill.label}</span>
+          <span className="ml-auto text-xs text-muted-foreground">{drill.count} of {drill.graded} graded</span>
+        </div>
+        <p className="mt-1 text-sm">{drill.prompt}</p>
+      </section>}
       <Card className="border-card-border bg-card p-4" data-testid="card-review-progress" data-tour="review-progress">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <CalendarRange className="h-4 w-4 shrink-0 text-muted-foreground" />

@@ -16,6 +16,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
  * The page exists only for the emails the server lists. Everyone else sees
  * one line saying so, and the API behind it answers 404.
  */
+import { queryClient } from "@/lib/queryClient";
 import { useChartHabits } from "@/lib/chart-habits";
 import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
@@ -90,6 +91,7 @@ import {
   useReduce, useTradesSending,
   useSendPlan,
   useTerminalBook,
+  candlesQuery,
   useTerminalCandles,
   useTerminalLog,
   useTerminalStatus,
@@ -383,6 +385,19 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const [, fromBook] = useRoute("/terminal/:symbol/:account/:side");
   const focusLayout = useLayout().version === "v5";
   const tabKey = scopedKey("edgeline.marketTabs." + account);
+  const zooms = useRef(new Map<string,number>());
+  const hoverTimer = useRef<number>();
+  const cancelWarm = () => window.clearTimeout(hoverTimer.current);
+  useEffect(() => cancelWarm, []);
+  function prepareTab(m: ReturnType<typeof readMarketTabs>[number]) {
+    cancelWarm();
+    if (m.symbol === charted && feed === m.feed) return;
+    hoverTimer.current = window.setTimeout(() => {
+      if (!document.hidden) void queryClient.prefetchQuery({
+        ...candlesQuery(m.symbol,baseOf(m.interval) ?? "15m",m.feed), staleTime:55_000, retry:false,
+      });
+    },120);
+  }
   const [markets, setMarkets] = useState(() => focusLayout ? readMarketTabs(tabKey) : []);
   const [, initialMarket] = useRoute("/terminal/:symbol");
   const [resume] = useState(() => !initialMarket && !fromBook && !was ? lastTab(tabKey, markets) : undefined);
@@ -1298,7 +1313,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     return (
                       <div key={m.feed + m.symbol} className={`flex items-center rounded-md text-xs ${active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/60"}`}>
                         <button type="button" className="px-2 py-1.5 font-semibold" aria-pressed={active} title={m.feed + " · " + m.symbol}
-                          onClick={() => switchTo({...m, why:"recent"})}>{m.symbol} <span className="ml-1 font-normal text-muted-foreground">{m.interval}</span></button>
+                          onPointerEnter={() => prepareTab(m)} onPointerLeave={cancelWarm}
+                          onFocus={() => prepareTab(m)} onBlur={cancelWarm}
+                          onClick={() => {cancelWarm(); switchTo({...m, why:"recent"});}}>{m.symbol} <span className="ml-1 font-normal text-muted-foreground">{m.interval}</span></button>
                         {!active && <button type="button" aria-label={`Remove ${m.symbol} tab`} onClick={() => setMarkets((ms) => ms.filter((x) => x !== m))} className="px-1.5 py-1 hover:text-foreground">×</button>}
                       </div>
                     );
@@ -1782,6 +1799,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                       symbolInput.current?.select();
                     } }}
                     seriesKey={charted ?? symbol}
+                    zoomMemory={focusLayout ? zooms.current : undefined}
+                    zoomKey={charted && !candlesQ.isPlaceholderData ? JSON.stringify([tabKey,feed,charted,interval,look.candleStyle]) : undefined}
                     interval={interval}
                     held={candlesQ.isPlaceholderData}
                     candles={chartCandles}

@@ -515,6 +515,7 @@ export function Candles({
   exitMs,
   loadPage,
   seriesKey,
+  zoomKey, zoomMemory,
   held = false,
   height = HEIGHT,
   entryActions,
@@ -584,6 +585,8 @@ export function Candles({
   loadPage?: (before: number) => Promise<{ candles?: Candle[] }>;
   /** What "a new set of bars" means when there is no trade id: the symbol. */
   seriesKey?: string;
+  zoomKey?: string;
+  zoomMemory?: Map<string,number>;
   /** The bars are still the ones shown before (another market's or timeframe's), kept up until the asked ones are in. */
   held?: boolean;
   height?: number;
@@ -778,6 +781,20 @@ export function Candles({
   const exhaustedRef = useRef(false);
   /** Charts already replaced, not yet taken apart. */
   const gone = useRef<IChartApi[]>([]);
+  // Remember horizontal scale only. Reopen on the latest candle, never an old trade or price range.
+  useEffect(() => {
+    if (!zoomKey || !zoomMemory) return;
+    const chart = api.current?.chart;
+    return () => {
+      if (!chart || api.current?.chart !== chart) return;
+      const spacing = chart.timeScale().options().barSpacing;
+      if (spacing > 0 && Number.isFinite(spacing)) {
+        zoomMemory.delete(zoomKey);
+        zoomMemory.set(zoomKey, spacing);
+        if (zoomMemory.size > 48) zoomMemory.delete(zoomMemory.keys().next().value!);
+      }
+    };
+  }, [zoomKey,zoomMemory]);
   const api = useRef<{
     chart: IChartApi;
     series: ISeriesApi<"Candlestick">;
@@ -2546,7 +2563,11 @@ export function Candles({
       } else if (from != null) {
         const i = candles.findIndex((k) => k.t >= from);
         if (i > 12) a.chart.timeScale().setVisibleLogicalRange({ from: i - 12, to: candles.length + 3 + aheadRef.current });
-      } else showLatest(a.chart, candles.length);
+      } else {
+        const spacing = zoomKey && zoomMemory?.get(zoomKey);
+        showLatest(a.chart, candles.length);
+        if (spacing) a.chart.timeScale().applyOptions({barSpacing:spacing});
+      }
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills, candleStyle]);
 
