@@ -32,8 +32,8 @@ interface ProprData {
   size: number;
   decisions: ProprDecision[];
 }
-export type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; day: number | null; total: number | null; at: number | null; positions: LivePosition[]; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]>; scale?: Record<string, number>; paper?: Record<string, PaperTrade> };
-type Press = "test" | "testOther" | "start" | "stop";
+export type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean; halted: string | null; size: number; test: LiveTest | null; testOther: LiveTest | null; testBoth?: LiveTest | null; day: number | null; total: number | null; at: number | null; positions: LivePosition[]; trades: LiveTrade[]; decisions: ProprDecision[]; waiting: NonNullable<ProprLive["waiting"]>; scale?: Record<string, number>; paper?: Record<string, PaperTrade> };
+type Press = "test" | "testOther" | "testBoth" | "start" | "stop";
 type Waiting = NonNullable<ProprLive["waiting"]>[number];
 const SHOWN = 20;
 const LIVE = PROPR_LIVE;
@@ -452,7 +452,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
     </button>
   );
   const ready = d.test?.state === "passed";
-  const bad = [d.test, d.testOther].find((t) => t?.state === "failed");
+  const bad = [d.test, d.testOther, d.testBoth].find((t) => t?.state === "failed");
   const failed = bad ? bad.steps.filter((s) => !s.ok).map((s) => (s.note ? `${s.what}: ${s.note}` : s.what)).join(", ") : null;
   const posOf = (t: LiveTrade) => d.positions.find((p) => p.id === t.positionId) ?? d.positions.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side);
   const open = d.trades.filter((t) => t.state === "open");
@@ -511,6 +511,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
         <span className="ml-auto flex flex-wrap justify-end gap-2">
           {d.on && <button type="button" aria-expanded={adding} onClick={() => setAdding((x) => !x)} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-secondary" data-testid="propr-new-open">New trade</button>}
           {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
+          {ready && d.testBoth?.state !== "passed" && button("testBoth", "Test long + short", false)}
           {d.on ? button("stop", "Stop automation", false) : (
             <>
               {!running && button("test", "Test", !ready)}
