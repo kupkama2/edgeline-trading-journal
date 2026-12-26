@@ -48,12 +48,12 @@ export function StatsFilters({ count }: { count: number }) {
   const tilt = trades.filter(t => t.tilt).length;
   const labels = [
     ...scope.styleIds.map(id => styles.find(s => s.id === id)?.name ?? "Style " + id),
-    ...scope.accounts, ...scope.sources.map(s => s === OWN_IDEA ? "My own" : s),
+    ...scope.accounts, ...scope.sources.map(s => s === OWN_IDEA ? "No source" : s),
     ...(book === "both" ? [] : [book === "plan" ? "Plan only" : "Tilt only"]),
   ];
   const reset = () => { clearStyles(); clearAccounts(); clearSources(); setBook("both"); };
   const names = (values: string[], selected: string[], toggle: (name: string) => void) =>
-    values.map(name => ({ name: name === OWN_IDEA ? "My own" : name, selected: selected.some(x => sameAccount(x, name)), toggle: () => toggle(name) }));
+    values.map(name => ({ name: name === OWN_IDEA ? "No source" : name, selected: selected.some(x => sameAccount(x, name)), toggle: () => toggle(name) }));
   if (!labels.length && !styles.length && accounts.length < 2 && !evaluationAccounts.length && !sources.length && !tilt) return null;
   return (
     <div className="flex min-w-0 items-center gap-1">

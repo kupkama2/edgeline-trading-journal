@@ -258,7 +258,7 @@ function ValueChart({ history }: { history: Page["history"] }) {
     return () => cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme]);
-  if (history.length < 2) return <p className="py-6 text-center text-xs text-muted-foreground">The value over time builds from an hourly snapshot; it shows once there are two.</p>;
+  if (history.length < 2) return <p className="py-6 text-center text-xs text-muted-foreground">Chart available after two hourly snapshots.</p>;
   return <div ref={host} className="h-44 w-full" data-testid="portfolio-chart" />;
 }
 
@@ -507,7 +507,7 @@ export default function PortfolioPage() {
           <div className="mt-1.5 flex gap-1" role="tablist" aria-label="Portfolio">
             {(
               [
-                ["money", "My money", "/portfolio"],
+                ["money", "Holdings", "/portfolio"],
                 ["following", "Following", "/portfolio/following"],
               ] as const
             ).map(([id, label, href]) => (
@@ -523,7 +523,7 @@ export default function PortfolioPage() {
               </Link>
             ))}
           </div>
-          <p className="mt-1 text-[12px] text-muted-foreground">{tab === "following" ? "Sigil Core and Astekz: what they are building and leaving, by amount held" : d ? `Read ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Hyperliquid vaults and accounts, EVM and Solana wallets · read-only` : page.isLoading ? "Reading…" : ""}</p>
+          <p className="mt-1 text-[12px] text-muted-foreground">{tab === "following" ? "Changes in reported holdings" : d ? `Updated ${new Date(d.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · Read-only` : page.isLoading ? "Reading…" : ""}</p>
         </div>
         <div className={`flex items-center gap-2 ${tab === "following" ? "hidden" : ""}`}>
           {(counts.hidden > 0 || counts.dust > 0) && (
@@ -564,17 +564,17 @@ export default function PortfolioPage() {
       {/* Every part of the page folds under its name and can be moved: the order is the reader's. */}
       {tab === "money" && (
       <Sections id="portfolio">
-        <Section id="networth" title="Net worth" hint="everything on this page as one figure">
+        <Section id="networth" title="Net worth" hint="All tracked assets">
           <NetWorthSection />
         </Section>
       {/* ------------------------------ the totals ------------------------------ */}
       {d && d.addresses.length > 0 && (
-        <Section id="totals" title="Totals" hint="value, P&L and the value chart">
+        <Section id="totals" title="Wallets and Hyperliquid" hint="Value and 24h change">
         <Card className="border-card-border bg-card p-4" data-testid="portfolio-totals">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-[1fr_1fr_1.2fr_1.5fr]">
             <div>
               <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Value</p>
-              <p className="font-mono text-2xl font-bold" data-testid="portfolio-value">{usd(d.totals.value)}</p>
+              <p className="tabular-nums text-lg sm:text-2xl font-bold" data-testid="portfolio-value">{usd(d.totals.value)}</p>
               <p className={`font-mono text-[12px] ${change24 != null ? tone(change24) : "text-muted-foreground"}`} data-testid="portfolio-change24">
                 {change24 != null ? `${usd(change24, true)} 24h` : (d.change24Why ?? "24h change once a day of snapshots exists")}
               </p>
@@ -587,23 +587,22 @@ export default function PortfolioPage() {
                 </button>
               </p>
               {pnlOff ? (
-                <p className="font-mono text-2xl font-bold text-muted-foreground" data-testid="portfolio-pnl">
+                <p className="tabular-nums text-lg sm:text-2xl font-bold text-muted-foreground" data-testid="portfolio-pnl">
                   hidden
                 </p>
               ) : (
                 <>
-                  <p className={`font-mono text-2xl font-bold ${tone(d.totals.pnl)}`} data-testid="portfolio-pnl">{usd(d.totals.pnl, true)}</p>
-                  <p className="text-[12px] text-muted-foreground">on {usd(d.totals.valueWithCost)} with a known cost or your own P&L, plus open perps. {narrow ? "Tap" : "Click"} a row's P&L to rewrite it.</p>
+                  <p className={`tabular-nums text-lg sm:text-2xl font-bold ${tone(d.totals.pnl)}`} data-testid="portfolio-pnl">{usd(d.totals.pnl, true)}</p>
+                  <p className="text-[12px] text-muted-foreground">{usd(d.totals.valueWithCost)} with cost or manual P&L, plus open perps.</p>
                 </>
               )}
             </div>
-            <div>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Vaults · HL accounts</p>
-              <p className="font-mono text-sm">{usd(d.totals.byKind.vaults)} · {usd(d.totals.byKind.hlAccounts)}</p>
-              <p className="text-[11px] uppercase tracking-wider text-muted-foreground mt-1">HL spot · wallets</p>
-              <p className="font-mono text-sm">{usd(d.totals.byKind.hlSpot)} · {usd(d.totals.byKind.wallets)}</p>
-            </div>
-            <div className="col-span-2 sm:col-span-1">
+            <dl className="col-span-2 space-y-1 text-xs tabular-nums sm:col-span-1">
+              {([["Vaults","vaults"],["Perp accounts","hlAccounts"],["Spot","hlSpot"],["Wallets","wallets"]] as const).map(([label,key]) => (
+                <div className="flex justify-between gap-2" key={key}><dt className="text-muted-foreground">{label}</dt><dd>{usd(d.totals.byKind[key])}</dd></div>
+              ))}
+            </dl>
+            <div className="col-span-2 min-w-0 sm:col-span-1">
               <ValueChart history={d.history} />
             </div>
           </div>
@@ -717,15 +716,15 @@ export default function PortfolioPage() {
             {!showHidden && wallets.out > 0 && <span className="text-[12px] text-muted-foreground">{wallets.out} out of view: dust or hidden</span>}
           </div>
           <HoldingsTable rows={wallets.shown} onCost={(key, cost) => saveCost.mutate({ key, cost })} onPnl={onPnl} onHide={onHide} shadeOf={shadeOf} testId="portfolio-wallet-table" showChain narrow={narrow} />
-          <p className="mt-2 text-[12px] text-muted-foreground">A wallet token's cost is not on chain in a form a read can trust — a transfer in is not a purchase — so type what you paid and its P&L appears.</p>
+          <p className="mt-2 text-[12px] text-muted-foreground">Enter cost to calculate wallet P&L. Transfers don’t establish purchase price.</p>
         </Card>
         </Section>
       )}
 
       {/* ------------------------------ the addresses ------------------------------ */}
-      <Section id="addresses" title="Addresses followed" hint="the accounts and wallets being read">
+      <Section id="addresses" title="Tracked addresses" defaultOpen={!d?.addresses.length || !!d?.errors.length} hint="the accounts and wallets being read">
       <Card className="border-card-border bg-card p-4" data-testid="portfolio-addresses">
-        <p className="text-[12px] text-muted-foreground">Read-only: nothing here can move funds. A Hyperliquid address brings its perps, spot and every vault it is in.</p>
+        <p className="text-[12px] text-muted-foreground">Read-only access to wallets, spot, perps and vaults.</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <Select value={kind} onValueChange={(v) => setKind(v as AddressKind)}>
             <SelectTrigger className="h-8 w-36 text-xs" data-testid="portfolio-kind">

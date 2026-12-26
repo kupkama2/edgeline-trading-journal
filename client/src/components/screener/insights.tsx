@@ -355,7 +355,7 @@ export function ScreenerInsights({ run, onOpen, viewOnly = false }: { run: NonNu
 
       {status?.enabled && (
         <div className="mt-3 border-t border-border/50 pt-2">
-          <Fold id="screener.aiTrack" title="Were the AI's past calls right?" hint="how its long, short and avoid calls did afterwards" defaultOpen={false}>
+          <Fold id="screener.aiTrack" title="AI signal history" hint="Long, short and avoid outcomes" defaultOpen={false}>
             <TrackRecord onOpen={onOpen} />
           </Fold>
         </div>

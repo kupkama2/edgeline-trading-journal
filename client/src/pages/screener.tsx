@@ -414,11 +414,11 @@ export default function ScreenerPage() {
                     <span className="block text-[11px] text-muted-foreground">The 800 largest accounts' positions, read every run: about 10 GB a month of downloads.</span>
                   </span>
                 </label>
-                <p className="text-[11px] text-muted-foreground">The volume lines apply on the next update.</p>
+                <p className="text-[11px] text-muted-foreground">Volume filters apply on the next update.</p>
                 <div data-testid="screener-pinned">
                   <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Pinned coins</span>
                   {settings.pinned.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground">None. Search for a coin under the volume line to add it.</p>
+                    <p className="text-[11px] text-muted-foreground">Search below the volume threshold to add a market.</p>
                   ) : (
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       {settings.pinned.map((c) => (

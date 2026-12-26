@@ -1581,7 +1581,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                         ))}
                       </span>
                     </div>
-                    <p className="-mt-2 text-[11px] text-muted-foreground">From any bar: the anchor tool in the drawing bar.</p>
+                    <p className="-mt-2 text-[11px] text-muted-foreground">Use the anchor tool to select a candle.</p>
                     <label className="flex cursor-pointer items-center gap-2 text-muted-foreground hover:text-foreground" title="Name every level on the price scale, the far and faint ones too. Off, the faintest keep only their line.">
                       <input type="checkbox" checked={look.labelAll} onChange={(e) => setLook({ labelAll: e.target.checked })} data-testid="check-label-all" />
                       Label every level at the right edge
