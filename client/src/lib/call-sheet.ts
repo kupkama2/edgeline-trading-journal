@@ -43,6 +43,11 @@ interface CandlesData {
 
 const SHEET = ["/api/call-sheet"] as const;
 const CANDLES = ["/api/call-sheet/candles"] as const;
+/** Each symbol's last bar alone: where price is, for a reader that draws no chart. */
+const LAST_BARS = ["/api/call-sheet/candles?bars=last"] as const;
+const NO_BARS = ["/api/call-sheet/candles?bars=none"] as const;
+const NO_DOCS: Record<string, CandleDoc> = {};
+const readLastBars = async (): Promise<CandlesData> => (await apiRequest("GET", LAST_BARS[0])).json();
 /**
  * The candles: all of them the first time, then only what changed since the ones held. The server answers with all
  * of them when it cannot tell (it restarted, or is an older one), and they are asked for when the change does not fit.
@@ -67,7 +72,10 @@ const knowGen = (g: unknown) => {
  * as an event too). A price run refetches the quarter-hour candles alone: the other timeframes keep their own clock.
  */
 export const invalidateCallSheet = (withPrices = true, gen?: number) => {
-  if (withPrices) void queryClient.invalidateQueries({ queryKey: CANDLES, exact: true });
+  if (withPrices) {
+    void queryClient.invalidateQueries({ queryKey: CANDLES, exact: true });
+    void queryClient.invalidateQueries({ queryKey: LAST_BARS, exact: true });
+  }
   // A burst of writes is one word: a trade and its first prices can arrive as a price word, so the
   // documents are read again whenever the server is past what the page holds, whatever the word.
   if (typeof gen === "number" ? gen <= knownGen : withPrices) return;
@@ -131,11 +139,32 @@ export interface CallSheet {
   empty: boolean;
 }
 
-/** The Call Sheet's documents and prices, and the reading context the shared code works from. */
-export function useCallSheet(): CallSheet {
+/**
+ * The Call Sheet's documents and prices, and the reading context the shared code works from.
+ *
+ * `bars` is how much of the candles the reader needs, megabytes when it is all of them: "all" for charts and
+ * anything worked out from past bars; "last" for where price is now and no more (never handed to a chart: it
+ * would draw one bar); "none" when it shows nothing of them yet.
+ */
+export function useCallSheet(bars: "all" | "last" | "none" = "all"): CallSheet {
   const sheet = useQuery<CallSheetData>({ queryKey: SHEET, staleTime: 60_000 });
   knowGen((sheet.data as { gen?: number } | undefined)?.gen);
-  const candles = useQuery<CandlesData>({ queryKey: CANDLES, queryFn: () => readCandles(), staleTime: 60_000 });
+  // One reading under the name of what was asked for: a reader of less never holds on to (or reads from) all of them
+  // left behind by another, which nobody keeps current once that one is gone.
+  const candles = useQuery<CandlesData>({
+    queryKey: bars === "all" ? CANDLES : bars === "last" ? LAST_BARS : NO_BARS,
+    queryFn: bars === "all" ? () => readCandles() : readLastBars,
+    staleTime: 60_000,
+    enabled: bars !== "none",
+    // All of them stay for the tab's life once read, as they always did: coming back asks only for what changed.
+    gcTime: bars === "all" ? Infinity : undefined,
+  });
+  // No reader may have been there to keep them current (the alerts read the last bars alone). Candles read before
+  // this reader came, and written to since (a price word, or a lost line, marks them), are not shown while the
+  // ones of now are on their way.
+  const since = useRef(Date.now());
+  const waiting = bars === "all" && candles.isFetching && candles.dataUpdatedAt < since.current && queryClient.getQueryState(CANDLES)?.isInvalidated === true;
+  const candleDocs = waiting ? undefined : candles.data?.candles;
   const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
   // The page's clock, a minute at a time: a refetch that brings nothing new keeps the same data (TanStack shares it), so nothing recomputes for it.
   const [minute, setMinute] = useState(() => Math.floor(Date.now() / 60_000));
@@ -145,7 +174,7 @@ export function useCallSheet(): CallSheet {
   }, []);
   // The price now, asked every fifteen seconds while the tab is in front, laid over each symbol's last candle:
   // the charts, the R figures and the alerts move between the server's price runs.
-  const symbols = useMemo(() => Object.keys(candles.data?.candles ?? {}).sort().join(","), [candles.data]);
+  const symbols = useMemo(() => Object.keys(candleDocs ?? {}).sort().join(","), [candleDocs]);
   const live = useQuery<{ at: number; last: Record<string, number> }>({
     queryKey: ["/api/call-sheet/last", symbols],
     queryFn: async () => (await apiRequest("GET", `/api/call-sheet/last?symbols=${encodeURIComponent(symbols)}`)).json(),
@@ -158,7 +187,7 @@ export function useCallSheet(): CallSheet {
   // Each tick is folded into the last one's documents, so a forming bar keeps what it has shown.
   const liveRef = useRef<Record<string, CandleDoc>>({});
   const liveCandles = useMemo(() => {
-    const docs = candles.data?.candles ?? {};
+    const docs = candleDocs ?? NO_DOCS;
     const last = live.data?.last;
     if (!last) return docs;
     const nowSec = (live.data?.at ?? Date.now()) / 1000;
@@ -171,7 +200,7 @@ export function useCallSheet(): CallSheet {
     }
     liveRef.current = out;
     return changed ? out : docs;
-  }, [candles.data, live.data]);
+  }, [candleDocs, live.data]);
   // The reader's own levels laid over every trade once per change of the trades, not once a minute.
   const trades = useMemo(() => (sheet.data?.trades ?? []).map(withOwn), [sheet.data?.trades]);
   const ctx = useMemo<CallCtx>(() => {
