@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
 import { coachRoles, deskAhead, deskDaily, deskSignals, postedRR, tradingViewSymbol, type AheadBlock } from "@shared/call-sheet-desk";
-import { postedMark, tradeStart } from "@shared/call-sheet-trades";
+import { entryAway, entryRange, postedMark, tradeStart } from "@shared/call-sheet-trades";
 import { type CallSheet } from "@/lib/call-sheet";
 import CallChart, { type ChartLevel, type ChartMark } from "./call-chart";
 import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LeadLine, LevelLadder, MINI, Plan, ResultR, SideBadge, StatusBadge, chartLevels, fmtDay, fmtWhen, triggerLevel } from "./bits";
@@ -39,7 +39,9 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
   const rr = postedRR(t);
   const px = lastPrice(ctx.candles, k);
   // How far price is from the limit, as one number.
-  const away = px != null && isNum(t.entry) ? `${((Math.abs(px - t.entry) / t.entry) * 100).toFixed(1)}% away` : "";
+  const range = entryRange(t);
+  const off = px != null ? entryAway(t, px) : null;
+  const away = off == null ? "" : range && off === 0 ? "in range" : `${(off * 100).toFixed(1)}% away`;
   const lines = useMemo<ChartLevel[]>(
     () =>
       (
@@ -50,10 +52,10 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         ] as [string, unknown, string, boolean][]
       )
         .filter((x): x is [string, number, string, boolean] => isNum(x[1]))
-        .map(([title, price, color, dashed]): ChartLevel => ({ title, price, color, dashed, strong: !dashed }))
+        .map(([title, price, color, dashed]): ChartLevel => (title === "Entry" && range ? { title, price: range.lo, priceHigh: range.hi, color, fill: "zone" } : { title, price, color, dashed, strong: !dashed }))
         .concat(triggerLevel(t) ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t.entry, t.stop, t.target, t.triggerPrice, t.triggerDir, t.targets],
+    [t.entry, range?.lo, range?.hi, t.stop, t.target, t.triggerPrice, t.triggerDir, t.targets],
   );
   return (
     <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>

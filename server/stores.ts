@@ -476,8 +476,9 @@ export const candlesChangedAfter = (since: number): string[] | null =>
 export const candleFrom = (id: string, since: number): number | null => changedSince(candleChanges.get(id) ?? [], since);
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
-  async get(collection: string, id: string): Promise<{ body: string; version: number; updatedAt: string } | null> {
-    const kept = KEPT(collection) ? keptDocs.get(`${collection}/${id}`) : undefined;
+  /** `fresh` asks the database itself, not what this server kept: for a document another server may have written since. */
+  async get(collection: string, id: string, fresh = false): Promise<{ body: string; version: number; updatedAt: string } | null> {
+    const kept = !fresh && KEPT(collection) ? keptDocs.get(`${collection}/${id}`) : undefined;
     if (kept && (collection === "candles" || Date.now() - kept.at < 60_000)) return kept.doc;
     const gen = callSheetGen.candles;
     const rows = await sql<{ body: string; version: number; updated_at: string }[]>`SELECT body, version, updated_at FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id}`;

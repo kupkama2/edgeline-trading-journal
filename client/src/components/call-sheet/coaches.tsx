@@ -6,7 +6,7 @@ import { ArrowUpRight } from "lucide-react";
 import { setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { CARRY_DAYS, INST_NAME, coachName, fmtCallPrice, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { feedKey, newsItems, shortLabel } from "@shared/call-sheet-desk";
-import { livePnl } from "@shared/call-sheet-trades";
+import { entryAway, entryRange, livePnl } from "@shared/call-sheet-trades";
 import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
@@ -138,7 +138,8 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
     if (p?.R != null) figure = { text: fmtR(p.R, 1), tone: p.R >= 0 ? "text-gain" : "text-loss" };
   } else if (t.status === "planned") {
     const px = lastPrice(ctx.candles, t.instrument);
-    if (px != null && typeof t.entry === "number" && t.entry) figure = { text: `${((Math.abs(px - t.entry) / t.entry) * 100).toFixed(2)}% to entry`, tone: "text-muted-foreground" };
+    const off = px != null ? entryAway(t, px) : null;
+    if (off != null) figure = { text: off === 0 && entryRange(t) ? "in range" : `${(off * 100).toFixed(2)}% to entry`, tone: "text-muted-foreground" };
   } else if (typeof t.r === "number") figure = { text: fmtR(t.r, 1), tone: t.r >= 0 ? "text-gain" : "text-loss" };
   const word = t.status === "open" ? "Open" : t.status === "planned" ? "Limit" : "Closed";
   return (
