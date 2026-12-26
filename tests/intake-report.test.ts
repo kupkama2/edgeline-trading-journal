@@ -1,0 +1,41 @@
+import { it, expect, vi } from "vitest";
+import type { StoredPost } from "../shared/call-sheet-intake";
+import { estimate } from "../shared/intake-report";
+const create = vi.hoisted(() => vi.fn());
+vi.mock("@anthropic-ai/sdk", () => ({default: class { messages = {create}; }}));
+vi.mock("../server/storage", () => ({callSheetStore: new Proxy({}, {get(){throw Error("replay accessed storage")}})}));
+import { compare, report } from "../server/intake-report";
+
+const now = Date.parse("2026-03-10T00:00:00Z");
+const at = (delta:number) => new Date(now+delta).toISOString();
+const post: StoredPost = { source:"userscript", messageId:"a", channelId:"1", coach:"alba", author:"coach", text:"BTC stop now 105",
+  postedAt:at(-5000), receivedAt:at(-4000), finishedAt:at(-1000), links:[], imageUrls:["https://example.com/chart.png"],
+  status:"noise", result:{kind:"noise",writes:0}, model:"old" };
+const row = {id:"discord__a",post};
+it("sends a saved noise post directly to Opus with the image and only earlier same-coach evidence", async () => {
+  create.mockResolvedValue({stop_reason:"end_turn",usage:{input_tokens:3000,output_tokens:300},content:[{type:"text",text:JSON.stringify({
+    kind:"trade",trades:[{instrument:"BTC",side:"long",status:"open",stop:105}]
+  })}]});
+  const old = {...post,postedAt:at(-10000),receivedAt:at(-9000),text:"previous idea"};
+  const file = (coach:string,text:string,delta:number) => ({id:text,updatedAt:at(delta),version:1,body:JSON.stringify({coach,text})});
+  const result = await compare(row,[row,{id:"b",post:old},{id:"c",post:{...old,coach:"other",text:"other idea"}},
+    {id:"d",post:{...old,receivedAt:at(-50),text:"late idea"}}],
+    [file("alba","known lesson",-8000),file("alba","future lesson",-10),file("other","foreign lesson",-8000)],{alba:{name:"Alba"}});
+  expect(create).toHaveBeenCalledTimes(1);
+  const [arg, options] = create.mock.calls[0];
+  expect(options).toMatchObject({maxRetries:0});
+  expect(arg.model).toBe("claude-opus-5-5");
+  const content = arg.messages[0].content;
+  expect(content[1].source.url).toBe(post.imageUrls[0]);
+  expect(content[0].text).toContain("known lesson");
+  expect(content[0].text).toContain("previous idea");
+  expect(content[0].text).not.toMatch(/future lesson|foreign lesson|other idea|late idea/);
+  expect(result.changes).toContain("classification");
+  expect(result.changes).toContain("stop");
+  expect(result.cost).toBeCloseTo(0.018);
+});
+it("excludes edited originals from replay, counts measured posts separately and uses completion time", () => {
+  expect(report([row,{id:"b",post:{...post,reworded:at(-1000),usage:[{model:"other",input:10,output:20}]}}],now))
+    .toMatchObject({posts:2,words:8,measured:1,delivery:[1000,1000],completion:[3000,3000],tokens:30,cost:null,candidates:[row.id]});
+  expect(estimate([])).toBeNull();
+});
