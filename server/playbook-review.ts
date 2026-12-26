@@ -49,7 +49,8 @@ async function context(ref: Ref) {
   const setup = Object.entries(input).filter(([,v])=>v != null).map(([k,v])=>k+" "+(typeof v === "string" ? v : JSON.stringify(v))).join("\n").slice(0,3000)
     + (post?.text ? "\nOriginal post\n"+post.text.slice(0,3000) : "");
   // What can be quoted as his: words, not our field names, and no level that was worked out for him.
-  const { inferred: _, instrument: __, side: ___, ...given } = input as Record<string, unknown>;
+  const { inferred: _, instrument: __, side: ___, bias: ____, ...given } = input as Record<string, unknown>;
+  if (item?.levels) given.levels = item.levels.map(l => l.label);
   if (trade) for (const k of ["entry","stop","target"] as const) if (isInferred(trade,k)) delete given[k];
   const said = [...strings(given), post?.text?.slice(0,3000) ?? ""].filter(Boolean);
   const key = reviewKey(kind,id,instrument,source,item?.postId ?? item?.at);

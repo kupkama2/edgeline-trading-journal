@@ -85,7 +85,7 @@ import {
   usePlanAlerts,
   notificationsAllowed,
   useReconcile,
-  useReduce,
+  useReduce, useTradeSending,
   useSendPlan,
   useTerminalBook,
   useTerminalCandles,
@@ -408,8 +408,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const took = useRef<string | null>(was ? `${asked}|${rules.length}` : null);
   useEffect(() => {
     if (!asked || took.current === `${asked}|${rules.length}`) return;
+    // The list of markets came later: only the name asked for is made whole, not a market picked since.
+    const seen = took.current?.startsWith(`${asked}|`);
     took.current = `${asked}|${rules.length}`;
+    if (seen && symbol !== asked) return;
     setSymbol(!chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked, rules, chartOnly]);
   // The level clicked on the chart: what it is and what its coach said, under the chart.
   const [picked, setPickedLevel] = useState<ContextLevel | null>(null);
@@ -1831,7 +1835,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               <b>{account} · {env === "live" ? "Live" : "Testnet"}</b> Hide panel ×
             </button>
           )}
-          {/* Hidden, never taken away: it knows what is still being sent, so the same order cannot go twice. */}
+          {/* Hidden, not taken away. */}
           {live && <ManagePanel action={action} setAction={setAction} key={live.t.id} live={live} book={book.data} rule={rule} last={last} account={account} onNewOrder={() => setTicketToo((v) => !v)} ticketOpen={ticketToo} />}
           {(!live || ticketToo) && (
             <div className="bg-card" data-testid="card-terminal-ticket">
@@ -2118,7 +2122,7 @@ function ManagePanel({
   const cancelOrder = useCancelOrder();
   const close = useCloseTerminalTrade();
   const cancel = useCancelTerminalTrade();
-  const busy = move.isPending || moveEntry.isPending || reduce.isPending || add.isPending || takeAt.isPending || close.isPending || cancel.isPending;
+  const busy = useTradeSending(t.id);
   // The original risk, for the one-click stops: breakeven and a locked R.
   const idea = ref.idea;
   const risk0 = (idea?.stop ?? t.initialStop) != null ? Math.abs(t.entryPrice - (idea?.stop ?? t.initialStop)!) : null;

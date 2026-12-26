@@ -81,14 +81,30 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
     await read(post(), long({ stop: 95 }));
     await read(post({ messageId: "m2", postedAt: at(30), text: "BTC in, stop to 100" }), long({ status: "open", stop: 100 }));
     await read(post({ imageUrls: IMAGE }), long({ instrument: "ETH", entry: 10, stop: 9 }), long({ stop: 95 }));
-    const btc = (await trades()).filter((t) => t.instrument === "BTC");
-    expect(btc).toMatchObject([{ status: "open", stop: 100 }]);
+    const now = async () => (await trades()).map((t) => [t.instrument, t.status, t.stop]).sort();
+    expect(await now()).toEqual([["BTC", "open", 100], ["ETH", "planned", 9]]);
+    // And read once more, the market found later keeps its one trade.
+    await read(post({ imageUrls: [...IMAGE, "https://cdn.example.com/2.png"] }), long({ instrument: "ETH", entry: 10, stop: 8 }), long({ stop: 95 }));
+    expect(await now()).toEqual([["BTC", "open", 100], ["ETH", "planned", 8]]);
   });
   it("lets a later post move the stop and then close the trade", async () => {
     await read(post(), long({ status: "open", stop: 95 }));
     await read(post({ messageId: "m2", postedAt: at(30), text: "stop to entry" }), long({ status: "open", entry: null, stop: 100 }));
     await read(post({ messageId: "m3", postedAt: at(40), text: "out, full target" }), long({ status: "win", entry: null, r: 4 }));
     expect(await trades()).toMatchObject([{ status: "win", stop: 100, r: 4, lastPostId: "discord__m3" }]);
+  });
+  it("closes another post's trade when the chart shows this post was the exit", async () => {
+    await read(post(), long({ status: "open", stop: 95 }));
+    await read(post({ messageId: "m2", postedAt: at(30) }), long());
+    await read(post({ messageId: "m2", postedAt: at(30), imageUrls: IMAGE }), long({ status: "win", r: 4 }));
+    expect((await trades())[0]).toMatchObject({ status: "win", r: 4 });
+  });
+  it("does not open a closed trade again when a follow-up in the middle is read again", async () => {
+    await read(post(), long({ status: "open", stop: 95 }));
+    await read(post({ messageId: "m2", postedAt: at(30), text: "stop to entry" }), long({ status: "open", entry: null, stop: 100 }));
+    await read(post({ messageId: "m3", postedAt: at(40), text: "out" }), long({ status: "win", entry: null }));
+    await read(post({ messageId: "m2", postedAt: at(30), text: "stop to entry", imageUrls: IMAGE }), long({ status: "open", entry: null, stop: 100 }));
+    expect(await trades()).toMatchObject([{ status: "win", stop: 100 }]);
   });
   it("counts the day's reviews to the limit and no further, however many ask at once", async () => {
     const took = await Promise.all(Array.from({ length: 12 }, () => store.reserveReview("2026-03-10", 5)));

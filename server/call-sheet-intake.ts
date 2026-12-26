@@ -308,6 +308,32 @@ async function historyFor(post: StoredPost, coach: string, ctx: ReadCtx, nowMs: 
   return h.text(prices).slice(0, 6000);
 }
 
+/**
+ * A post read again (its chart drawn later) corrects what it said, but does not undo what a later post said since:
+ * not the trade that one moved, nor by a second trade beside it.
+ */
+function keepFollowUps(writes: CallWrite[], trades: Record<string, unknown>[], coach: string, id: string): CallWrite[] {
+  const spoken = (t: Record<string, unknown>) => !!t.lastPostId && t.lastPostId !== id;
+  const touched = (t: Record<string, unknown>) => t.postId === id || (Array.isArray(t.sourcePosts) && t.sourcePosts.includes(id));
+  const taken = new Set([...trades, ...writes].map((t) => String(t.id)));
+  return writes.flatMap((w) => {
+    if (w.collection !== "trades") return [w];
+    const prior = trades.find((t) => t.id === w.id);
+    if (w.op !== "set") return prior && touched(prior) && spoken(prior) ? [] : [w];
+    const same = trades.filter((t) => t.source === coach && touched(t) && t.instrument === w.data?.instrument && t.side === w.data?.side);
+    if (same.some(spoken)) return [];
+    if (!prior || !spoken(prior)) return [w];
+    // Its place is held by another market's trade that has moved on: the one this post already has there, or a free place.
+    const mine = same.find((t) => t.postId === id);
+    if (mine) return [{ ...w, id: String(mine.id) }];
+    const stem = w.id.replace(/\d+$/, "");
+    let n = 1;
+    while (taken.has(stem + n)) n++;
+    taken.add(stem + n);
+    return [{ ...w, id: stem + n }];
+  });
+}
+
 /** Read one post and write what it says, before the post is marked as read: a restart in between reads it again rather than losing it. */
 async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number): Promise<void> {
   const now = new Date(nowMs).toISOString();
@@ -351,22 +377,7 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
     }
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
-    const before = [...ctx.trades];
-    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach).sort((a, b) => Number(b.postId === id) - Number(a.postId === id)))
-      // A late attachment to an earlier message cannot undo a follow-up.
-      .filter(w => {
-        if (w.collection !== "trades") return true;
-        const prior = before.find(t => t.id === w.id);
-        const spoken = (t: Record<string, unknown>) => !!t.lastPostId && t.lastPostId !== id;
-        const of = prior ?? w.data ?? {};
-        // This post's own trades on that market and side, from an earlier reading of it.
-        const own = before.filter(t => t.source === coach && t.postId === id && t.instrument === of.instrument && t.side === of.side);
-        // One of them has moved on since: the same call in another place in the reading is not a second trade.
-        if (!prior) return !own.some(spoken);
-        if (prior.postId === id) return !spoken(prior);
-        if (own.length) return false;
-        return !spoken(prior) || !(Array.isArray(prior.sourcePosts) && prior.sourcePosts.includes(id));
-      })
+    const writes = keepFollowUps(writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach)), ctx.trades, coach, id)
       .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
       .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
     // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
