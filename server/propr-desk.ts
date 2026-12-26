@@ -13,7 +13,7 @@ import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
 import { PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, isLive, liveBook, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
+import { dayHolds, isLive, liveBook, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
 import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
@@ -104,8 +104,8 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
   if (a.target != null && (long ? a.target <= entry : a.target >= entry)) no(`The target is on the wrong side of the entry for a ${a.side}.`);
   // At the price now, it is read as a trade that is on already: that is how the rules take one in at the market.
   const call: CoachTrade = { id, source: "you", instrument: shortCoin(market.coin), status: a.entry == null ? "open" : "planned", side: a.side, entry, stop: a.stop, ...(a.target == null ? {} : { target: a.target }), postedAt: new Date(now).toISOString() };
-  const day = results(await propr.fills(account), n.positions, now).day;
-  const book = liveBook(doc, n.positions, n.orders, day);
+  const { day, total } = results(await propr.fills(account), n.positions, now);
+  const book = liveBook(doc, n.positions, n.orders, day, total);
   // What is on by hand and not followed takes its room too: its margin, and what it still loses from here to its stop.
   for (const p of n.positions) {
     if (tradeOf(n, p)) continue;
@@ -173,9 +173,8 @@ function mayProtect(n: Now, p: PxPosition, a: Extract<DeskAct, { do: "protect" }
   const had = deskOf([p], n.orders, () => null, () => null).positions[0].stop;
   if (a.stop != null && had != null && dir * (had - a.stop) > 0) {
     // Farther than the one on the book: it may not put the day at risk. The day counts it from the price now.
-    const day = num(n.doc.day);
     const loses = dir * (mark - a.stop) * num(p.quantity);
-    if (Math.min(0, day) - liveBook(n.doc, n.positions, n.orders, day).openRisk - loses < -LIVE_LIMITS.dayWorst * n.doc.size) no("Stopped there, the day's limit could be passed.");
+    if (!dayHolds(n.doc.size, liveBook(n.doc, n.positions, n.orders, num(n.doc.day), num(n.doc.total)), loses)) no("Stopped there, the day's limit could be passed.");
   }
 }
 

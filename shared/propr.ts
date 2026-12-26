@@ -17,8 +17,6 @@ import { OTHER } from "./propr-other";
 export const PROPR_LIMITS = {
   /** Of the account's size, on one trade. Half when something in the call was inferred. */
   risk: 0.004,
-  /** On everything that is filled, to the stops in force. Orders still resting are pulled when a fill takes it there. */
-  openRisk: 0.015,
   /** Lost since midnight UTC, when Propr's day starts: nothing new until the next. */
   dayLoss: 0.02,
   /** Of the account's size, held as margin by everything at once. */
@@ -105,6 +103,9 @@ export interface ProprBook {
   margin: number;
   /** Dollars made (or lost, negative) by trades closed since midnight UTC. */
   day: number;
+  /** Of today's result and of the one in all, the loss (zero or negative) that `openRisk` does not hold already: what is closed, and what nobody follows. */
+  lost?: number;
+  lostAll?: number;
   /** The side each coin is taken on. */
   sides: Map<string, "long" | "short">;
 }
@@ -365,7 +366,7 @@ export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 
@@ -442,7 +443,6 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
-  if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(now ? { market: true as const } : {}) }, why: null };
 }
@@ -488,7 +488,6 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const every = [{ entry: z.entry, size: z.size }, ...rungs];
   const loss = every.reduce((x, r) => x + r.size * (Math.abs(r.entry - z.stop) + r.entry * 2 * PROPR_FEE), 0);
   const notional = every.reduce((x, r) => x + r.size * r.entry, 0);
-  if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(inside ? { market: true as const } : {}), rungs }, why: null };
 }
