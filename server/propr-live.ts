@@ -229,6 +229,14 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.rungs.length + 1} parts in`, t);
     t.added = Math.max(t.added ?? 0, added);
   }
+  if (!k.rungs) {
+    // One order, filled in part: what is left of it rests on, to the stop in force. Counted with what is on, as the
+    // parts of a zone are, and nothing to lose once the stop is past its entry: left out, a call was taken, or an order kept, beside it that the day had no room for.
+    const left = entry && isLive(entry) && num(entry.cumulativeQuantity) > 0 ? Math.max(0, num(entry.quantity) - num(entry.cumulativeQuantity)) : 0;
+    const rest = Math.round(left * (Math.max(0, (k.side === "long" ? 1 : -1) * (k.entry - t.stop)) + k.entry * 2 * PROPR_FEE) * 100) / 100;
+    if (rest > 0) t.rest = rest;
+    else delete t.rest;
+  }
   // How finely its size and prices are cut, kept on the trade once read: a market's does not change, and Hyperliquid's
   // list is not always to be had (too many requests just after a start) while the trade needs its stop, or closing.
   const szDecimals = (t.sz ??= (await hlMarket(k.coin)).szDecimals);
@@ -276,6 +284,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         const was = t.stop;
         t.stop = s.price;
         t.stopSent = now;
+        t.stopQty = s.qty;
         queue(t, { orders: [stopOrder(account, k.coin, k.side, s.positionId, s.qty, s.price, id())], was, bare: s.bare });
       } else if (s.do === "target") {
         if ((t.bad ?? 0) >= 3) {
@@ -1278,7 +1287,8 @@ export function registerProprLiveRoutes(app: Express): void {
             // a zone filling, the coach's move, his own a moment ago). The one before stays until the new one shows.
             if (t.state === "open" && typeof want.data.stop === "number" && want.data.stop !== t.mine?.stop) delete t.stopSent;
             // A new target of his is not given up for refusals of what went before it: his stops, each tried at once, count there too.
-            if (want.data.target != null && want.data.target !== t.mine?.target) delete t.bad;
+            // Nor is the coach's, put back when he takes his away: given up unsent, his own stayed on the book and he was told Propr had refused it.
+            if (want.data.target !== undefined && want.data.target !== t.mine?.target) delete t.bad;
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
             // Remembered for an order sent again; not where what it goes back to is his own, nor once he gives one here.
