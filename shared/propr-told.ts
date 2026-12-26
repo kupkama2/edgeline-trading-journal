@@ -3,7 +3,7 @@
  * Pure, so the wording is tested. The texts are Telegram's HTML: whatever comes from outside goes through `esc`.
  */
 import { MINUS, fmtFees, fmtMoney } from "./metrics";
-import { PROPR_RULES, stopRisk, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
+import { PROPR_RULES, livePart, stopRisk, type LivePosition, type LiveTrade, type ProprLive } from "./propr-live";
 
 export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const px = (x: number): string => String(Number(x.toPrecision(6)));
@@ -36,7 +36,7 @@ export const targetOf = (t: LiveTrade): number | null => t.mine?.target ?? (t.no
 export const stopOf = (t: LiveTrade): number => (t.state === "resting" ? t.mine?.stop ?? t.stop : t.stop);
 
 /** The account's position a trade is, as the page tells them apart. */
-export const positionOf = (d: ProprLive, t: LiveTrade): LivePosition | null => (t.state !== "open" ? null : d.positions?.find((p) => p.id === t.positionId) ?? d.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side) ?? null);
+export const positionOf = (d: ProprLive, t: LiveTrade): LivePosition | null => (t.state !== "open" ? null : livePart(t, d.positions?.find((p) => p.id === t.positionId) ?? d.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)));
 /** Dollars: as it stands for one that is on, the result for one that ended, null where there is none. */
 export const pnlOf = (d: ProprLive, t: LiveTrade): number | null => (t.state === "open" ? positionOf(d, t)?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null);
 const inR = (t: LiveTrade, pnl: number): string => (t.ticket.risk > 0 ? ` · ${r1(pnl / t.ticket.risk)}` : "");

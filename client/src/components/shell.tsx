@@ -310,7 +310,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         docked={version === "v4" || version === "v5"}
         focus={version === "v5"}
         session={session.data}
-        notices={version === "v5" && <><ChapterChip /><PublicChip /></>}
+        notices={version === "v5" && <>
+          {!["/stats", "/analysis", "/dashboard"].includes(location) && <ChapterChip />}
+          <PublicChip />
+        </>}
         strip={
           <>
             <NyOpenChip />

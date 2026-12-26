@@ -110,6 +110,10 @@ export interface ProprBook {
   sides: Map<string, Set<"long" | "short">>;
   /** The account was seen to hold a long and a short of one coin apart: a trade is then only kept out by one on its own side. */
   both?: boolean;
+  /** Where another trade may join those on: "BTC long". Only ones followed here are on there, and what each holds is known. */
+  joins?: Set<string>;
+  /** The plans being worked, to tell a coach's plan told again from another one. */
+  plans?: { source: string; coin: string; side: string; entry: number; stop: number }[];
 }
 export const takeSide = (book: Pick<ProprBook, "sides">, coin: string, side: "long" | "short"): void => {
   const on = book.sides.get(coin);
@@ -117,9 +121,11 @@ export const takeSide = (book: Pick<ProprBook, "sides">, coin: string, side: "lo
   else book.sides.set(coin, new Set([side]));
 };
 /** What is on or rests on the coin that keeps a trade out, or null. */
-function sideTaken(book: ProprBook, coin: string, side: "long" | "short"): string | null {
+function sideTaken(book: ProprBook, coin: string, side: "long" | "short", t: CoachTrade, plan: { entry: number; stop: number }): string | null {
   const on = book.sides.get(coin);
-  if (on?.has(side)) return `already ${side} ${coin}`;
+  // A coach's levels stay one order a market. The same coach with the same prices, or nearly, is his plan told again.
+  const again = book.plans?.some((p) => p.coin === coin && p.side === side && p.source !== "you" && p.source === t.source && Math.abs(p.entry - plan.entry) <= Math.abs(plan.entry - plan.stop) / 4 && Math.abs(p.stop - plan.stop) <= Math.abs(plan.entry - plan.stop) / 4);
+  if (on?.has(side) && (!book.joins?.has(`${coin} ${side}`) || t.id.startsWith("lv:") || again)) return `already ${side} ${coin}`;
   return on?.size && !book.both ? `opposes the ${side === "long" ? "short" : "long"} on ${coin}` : null;
 }
 
@@ -398,6 +404,8 @@ export const SCALE_MAX = 2;
 export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
+/** The reason of a call that says too little to be traded: it lapses once the call says enough. */
+export const NO_PLAN = "no usable entry and stop";
 
 /**
  * Whether a waiting call is entered as price goes through its entry, not on a pullback to it, as the paper pilot
@@ -417,7 +425,7 @@ export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: n
  */
 export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
-  if (!plan) return no("no usable entry and stop");
+  if (!plan) return no(NO_PLAN);
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
   if (!(m.mid > 0)) return no("no live price");
   if (Array.isArray(t.inferred) && t.inferred.includes("setup")) return no("not a call he made");
@@ -461,7 +469,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
     if (away / entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
   }
 
-  const taken = sideTaken(book, m.coin, plan.side);
+  const taken = sideTaken(book, m.coin, plan.side, t, plan);
   if (taken) return no(taken);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
@@ -499,7 +507,7 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const start = inside ? m.mid : near;
   const first = inside ? m.mid * (1 + dir * PROPR_LIMITS.cross) : near;
 
-  const taken = sideTaken(book, m.coin, plan.side);
+  const taken = sideTaken(book, m.coin, plan.side, t, plan);
   if (taken) return no(taken);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
