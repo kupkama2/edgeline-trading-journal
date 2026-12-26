@@ -258,7 +258,7 @@ export function ScreenerTable({
             const drawn = (
               <tr
                 key={sizer ? `sizer:${r.coin}` : r.coin}
-                className={`cursor-pointer border-t border-border/40 transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:outline-none ${f.candidate ? "bg-gain/5" : ""}`}
+                className={`cursor-pointer border-t border-border/40 transition-colors hover:bg-secondary/40 focus-visible:bg-secondary/40 focus-visible:outline-none ${f.candidate ? "bg-gain/5" : ""} ${sizer ? SIZER : ""}`}
                 {...(sizer
                   ? { "aria-hidden": true, inert: "", style: { visibility: "collapse" as const } }
                   : {
@@ -420,6 +420,13 @@ export function ScreenerTable({
     </div>
   );
 }
+
+/**
+ * A sizer row is collapsed, and flattened as well: a browser that only hides
+ * a collapsed row (Safari has) would leave it its height at the foot of the
+ * table. Nothing here changes a cell's width.
+ */
+const SIZER = "[&_*]:!h-0 [&_*]:!min-h-0 [&_*]:!border-y-0 [&_*]:!py-0 [&_*]:!leading-[0]";
 
 /** The table's columns: the dot, the coin, the timeframes and the twelve after them. */
 const COLUMNS = 2 + TIMEFRAMES.length + 11;
