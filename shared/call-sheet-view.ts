@@ -281,6 +281,17 @@ const r3 = (x: number) => Math.round(x * 1e3) / 1e3;
  */
 /** Scores already worked out, by the candles they were read from: the same level on the same bars is not scored twice. */
 const scored = new WeakMap<CandleDoc, Map<string, LevelOutcome | null>>();
+/** Whether a document's bars are in order of time, looked at once for each. */
+const ordered = new WeakMap<CandleDoc, boolean>();
+function inOrder(cd: CandleDoc): boolean {
+  let ok = ordered.get(cd);
+  if (ok === undefined) {
+    ok = true;
+    for (let i = 1; i < cd.t.length && ok; i++) ok = cd.t[i] >= cd.t[i - 1];
+    ordered.set(cd, ok);
+  }
+  return ok;
+}
 export function scoreLevel(lv: CallLevel, at: number | null, cd: CandleDoc | null | undefined, inst: string): LevelOutcome | null {
   if (typeof lv.price !== "number" || lv.score === false || !cd || cd.line || !cd.t?.length || !cd.o || !cd.h || !cd.l || !at) return null;
   let had = scored.get(cd);
@@ -305,29 +316,42 @@ function scoreFresh(lv: CallLevel, at: number, cd: CandleDoc, inst: string): Lev
     if (t[m] + tf > at) b = m;
     else a = m + 1;
   }
-  const idx: number[] = [];
-  for (let i = a; i < t.length; i++) idx.push(i);
-  if (!idx.length) return { status: "waiting" };
-  const p0 = o[idx[0]];
+  const n = t.length;
+  if (a >= n) return { status: "waiting" };
+  const p0 = o[a];
   let side = lo <= p0 && p0 <= hi ? "inside" : p0 < lo ? "below" : "above";
   const end = at + (lv.horizon === "swing" ? SWING_W : DAY_W);
-  const dataEnd = t[t.length - 1] + tf;
+  const dataEnd = t[n - 1] + tf;
   const complete = dataEnd >= end;
   let near = side === "below" ? lo : hi;
   let far = side === "below" ? hi : lo;
   const out: LevelOutcome = { side, refPrice: p0, threshold: r4(T) };
-  let touch: number | null = null;
-  for (const i of idx) {
+  // The bars of its window, walked once: the first that reaches the level, and until then how close price came.
+  let touch = -1;
+  let closest = Infinity;
+  let seen = false;
+  let i = a;
+  for (; i < n; i++) {
     if (t[i] >= end) break;
     if (side === "inside" || (side === "below" && h[i] >= near) || (side === "above" && l[i] <= near)) {
       touch = i;
       break;
     }
+    if (t[i] < end) {
+      seen = true;
+      closest = Math.min(closest, Math.abs((side === "below" ? h[i] : l[i]) - near));
+    }
   }
-  if (touch == null) {
+  if (touch < 0) {
+    // Bars in order of time have none of the window left past its end; bars out of order are read to the last, as they always were.
+    if (!inOrder(cd))
+      for (i++; i < n; i++)
+        if (t[i] < end) {
+          seen = true;
+          closest = Math.min(closest, Math.abs((side === "below" ? h[i] : l[i]) - near));
+        }
     out.status = complete ? "not_reached" : "waiting";
-    const seg = idx.filter((i) => t[i] < end);
-    out.closest = seg.length ? r4(Math.min(...seg.map((i) => Math.abs((side === "below" ? h[i] : l[i]) - near)))) : null;
+    out.closest = seen ? r4(closest) : null;
     return out;
   }
   if (side === "inside") {

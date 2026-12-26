@@ -1041,7 +1041,9 @@ export default function TradersSection({ sheet, arg, go }: SectionProps) {
   const shown = arg?.startsWith("trade:") ? ctx.trades.find((x) => x.id === arg.slice(6)) : undefined;
   const onTrade = !!shown;
   const closeTrade = () => (hashMoves > 0 ? window.history.back() : go("desk"));
-  const rows0 = useMemo(() => (onTrade ? [] : scoredLevels(ctx)), [ctx, onTrade]);
+  // Scored again when what the scores are read from changes, not for the clock or a trade.
+  const { calls, candles, hidden, tiers } = ctx;
+  const rows0 = useMemo(() => (onTrade ? [] : scoredLevels({ calls, candles, hidden, tiers })), [calls, candles, hidden, tiers, onTrade]);
   const fresh = useMemo(() => newTradeIds(sheet.data?.meta.feed as CallFeed | undefined, new Set<string>(sheet.data?.meta.dismissed?.keys ?? [])), [sheet.data]);
 
   if (shown)
