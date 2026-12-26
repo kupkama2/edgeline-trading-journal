@@ -684,12 +684,15 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
                 ))}
               </select>
             </div>
+            {/* Stop and Send are one button to the browser, and a click can turn one into the other before it is over: Stop
+                must not go on to submit, the second click of a double click is not one on the button now there, and a key held
+                down presses once. */}
             {answering ? (
-              <Button type="button" size="sm" variant="outline" className="h-8" onClick={() => stop.current?.abort()} data-testid="chat-stop">
+              <Button type="button" size="sm" variant="outline" className="h-8" onClick={(e) => { e.preventDefault(); if (e.detail !== 2) stop.current?.abort(); }} onKeyDown={once} data-testid="chat-stop">
                 <Square className="mr-1 h-3 w-3" /> Stop
               </Button>
             ) : (
-              <Button type="submit" size="sm" className="h-8" disabled={!draft.trim() || !chosen || home.data?.enabled === false} data-testid="chat-send">
+              <Button type="submit" size="sm" className="h-8" onClick={(e) => { if (e.detail > 1) e.preventDefault(); }} onKeyDown={once} disabled={!draft.trim() || !chosen || home.data?.enabled === false} data-testid="chat-send">
                 <ArrowUp className="mr-1 h-3.5 w-3.5" /> Send
               </Button>
             )}
@@ -699,6 +702,11 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
     </div>
   );
 }
+
+/** A key held down repeats: only its first press counts. */
+const once = (e: { repeat: boolean; preventDefault(): void }) => {
+  if (e.repeat) e.preventDefault();
+};
 
 type Pic = { media: "image/jpeg"; data: string; url: string };
 
