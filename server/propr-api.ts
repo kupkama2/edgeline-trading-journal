@@ -6,8 +6,11 @@ import { open, seal } from "./secrets";
 
 /** Propr answered no: the request did nothing. */
 export class ProprRefused extends Error {}
-/** No clear answer: it may have been carried out. */
-export class ProprNoAnswer extends Error {}
+/** No clear answer: it may have been carried out. `slow` when Propr asked for fewer requests, `endless` when a list had more pages than are walked. */
+export class ProprNoAnswer extends Error {
+  slow?: boolean;
+  endless?: boolean;
+}
 
 const BASE = () => (process.env.PROPR_BASE || "https://api.propr.xyz/v1").replace(/\/+$/, "");
 let saved: string | null | undefined;
@@ -26,8 +29,27 @@ export async function saveProprKey(key: string): Promise<void> {
   saved = key;
 }
 
+let writes = 0;
+/** How many orders have been sent or cancelled: a list read before one of them may be out of date. */
+export const proprWrites = (): number => writes;
+/** A read that got no answer quickly (a cut line, a server's own fault) is asked once more: reading twice changes nothing. Not one that timed out, nor one told to slow down. */
+const AGAIN_WITHIN_MS = 3_000;
 async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, key?: string): Promise<T> {
   key ??= await proprKey();
+  if (method !== "GET") {
+    // An order sent or cancelled. Setting the leverage changes no list.
+    if (method === "POST") writes++;
+    return once<T>(method, path, body, key);
+  }
+  const began = Date.now();
+  try {
+    return await once<T>(method, path, body, key);
+  } catch (err) {
+    if (!(err instanceof ProprNoAnswer) || err.slow || Date.now() - began > AGAIN_WITHIN_MS) throw err;
+    return once<T>(method, path, body, key);
+  }
+}
+async function once<T>(method: "GET" | "POST" | "PUT", path: string, body: unknown, key: string): Promise<T> {
   let res: Response;
   let text: string;
   try {
@@ -48,7 +70,7 @@ async function call<T>(method: "GET" | "POST" | "PUT", path: string, body?: unkn
     /* said below */
   }
   // Too many requests, a server's own fault, or an answer that cannot be read say nothing about the order behind them.
-  if (res.status === 429 || res.status >= 500 || (res.ok && json == null)) throw new ProprNoAnswer(`Propr answered HTTP ${res.status}`);
+  if (res.status === 429 || res.status >= 500 || (res.ok && json == null)) throw Object.assign(new ProprNoAnswer(`Propr answered HTTP ${res.status}`), { slow: res.status === 429 });
   if (!res.ok) throw new ProprRefused(`${json?.code ? `${json.code} ` : ""}${String(json?.message ?? `HTTP ${res.status}`)}`.slice(0, 200));
   return json as T;
 }
@@ -64,7 +86,7 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
     for (const x of data) got.set(idOf(x), x);
     if (got.size === before) return Array.from(got.values());
   }
-  throw new ProprNoAnswer("Propr's list does not end");
+  throw Object.assign(new ProprNoAnswer("Propr's list does not end"), { endless: true });
 }
 
 interface MarginConfig {
