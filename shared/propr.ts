@@ -11,7 +11,7 @@ import { HL_TRADFI } from "./call-sheet";
 import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { HL_MIN_NOTIONAL, hlPrice, hlSize, hlWire, sizeHlPlan } from "./hl-orders";
-import { pilotPlan, type PilotPos } from "./pilot";
+import { firstOf, pilotPlan, type PilotPos } from "./pilot";
 import { OTHER } from "./propr-other";
 
 export const PROPR_LIMITS = {
@@ -61,6 +61,8 @@ export interface ProprTicket {
   size: number;
   /** Dollars lost at the stop, fees in and out included. */
   risk: number;
+  /** The part of the usual risk its coach is set to that this one was sized at (1 left out). */
+  share?: number;
   /** The coach was already in: taken at the price then, not at his entry. */
   market?: true;
   /**
@@ -399,6 +401,17 @@ export function clearCall(t: CoachTrade): boolean {
 /** How far the owner may scale one call's risk, down and up. */
 export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
+/** How far the owner may set one coach's risk per trade from the usual one, down and up. */
+export const COACH_MIN = 0.25;
+export const COACH_MAX = 2.5;
+/** Both of the owner's words on a size, the one on the call and the one on its coach: together no more than a coach may be set to. */
+const times = (scale: number, share: number): number => Math.min(COACH_MAX, Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale)) * share);
+/** The owner's dollars for a coach on an account of `size`, against the usual risk. 1 for a coach he set nothing for. */
+export function coachShare(sizes: Record<string, number> | undefined, source: string, size: number): number {
+  const usd = sizes && Object.prototype.hasOwnProperty.call(sizes, source) ? sizes[source] : null;
+  if (typeof usd !== "number" || !(usd > 0) || !(size > 0)) return 1;
+  return Math.min(COACH_MAX, Math.max(COACH_MIN, usd / (size * PROPR_LIMITS.risk)));
+}
 
 /** A reason that passes: the call is looked at again, not put aside. */
 export const proprLater = (why: string | null): boolean => !!why && /^(no live price|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
@@ -406,24 +419,34 @@ export const proprLater = (why: string | null): boolean => !!why && /^(no live p
 const no = (why: string) => ({ ticket: null, why });
 /** The reason of a call that says too little to be traded: it lapses once the call says enough. */
 export const NO_PLAN = "no usable entry and stop";
+/** The reason of a waiting call with price at its target: the move may be over, unless price was there when he said it. */
+export const RAN = "price got to the target first";
+/** How long a scalp the coach is in can still be joined. */
+const SCALP_MS = 24 * 3600_000;
 
 /**
  * Whether a waiting call is entered as price goes through its entry, not on a pullback to it, as the paper pilot
  * does: one that was seen with price still short of its entry (`broke`), or one whose own condition sits at or
- * short of the entry, so that the condition being met is the breakout.
+ * short of the entry, so that the condition being met is the breakout. Or one with a first step on the far side of
+ * its entry: price comes from there through the entry.
  */
 export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: number }, broke: boolean): boolean {
   // A level is a limit only.
   if (t.status !== "planned" || t.id.startsWith("lv:")) return false;
   const g = triggerOf(t);
+  const f = firstOf(t);
+  if (f && !g && (plan.side === "long" ? f.price <= plan.entry : f.price >= plan.entry)) return true;
   return broke || (!!g && (plan.side === "long" ? plan.entry >= g.price : plan.entry <= g.price));
 }
 
 /**
  * A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. `broke`: the
- * call was seen waiting for price to break its entry.
+ * call was seen waiting for price to break its entry. `share`: the coach's own size (`coachShare`). `beyond`: price was
+ * past its target already when he said it, so that he waits for it to come back. `inAt`: when he got in (ms), where
+ * that was after he gave the plan. `through`: price has been through its entry since his first step, so that a move
+ * back past the stop is the end of it, as for any other call.
  */
-export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false): { ticket: ProprTicket | null; why: string | null } {
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, share = 1, { beyond = false, inAt, through = false }: { beyond?: boolean; inAt?: number; through?: boolean } = {}): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no(NO_PLAN);
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
@@ -436,18 +459,23 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
   if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
+  if (!waiting && nowMs - Math.max(posted * 1000, inAt ?? 0) > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");
+
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
   const per = Math.abs(plan.entry - plan.stop);
+  // On its way from his first step through the entry: until then it may stand anywhere, past the stop too.
+  const f = waiting && !through && breaksIn(t, plan, false) ? firstOf(t) : null;
+  if (f && dir * (m.mid - plan.entry) <= 0) return no("waits for a breakout");
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
-  if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
+  if (plan.target != null && dir * (m.mid - plan.target) >= 0 && !(waiting && beyond)) return no(waiting ? RAN : "price is past the target");
   const zone = m.other ? null : ladderZone(t);
   // His own entry outside the zone is one price of his: a plain order there, as any call he corrected.
   const his = ownOf(t).at?.entry && typeof ownOf(t).entry === "number" ? ownOf(t).entry! : null;
   if (zone && (his == null || (dir * (his - zone.near) <= 0 && dir * (his - zone.far) > 0))) {
     // The coach is in and has taken some off or moved his stop: what is left is not the trade he entered.
     if (!waiting && touched(t, nowMs)) return no("he has changed it since");
-    return laddered(t, plan, { near: his ?? zone.near, far: zone.far }, m, size, book, scale);
+    return laddered(t, plan, { near: his ?? zone.near, far: zone.far }, m, size, book, scale, share);
   }
   if (!waiting && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price has left the entry");
   // A limit on the far side of price fills at once, before the breakout the coach is waiting for: it waits for price to get there.
@@ -475,19 +503,23 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
 
   // Half when a price was worked out, or the condition it waits for was: the scan lists what it inferred.
   const inferred = workedOut(t);
-  const sized = (rate: number) => {
+  const sized = (rate: number, of: number) => {
     // The owner's own word on this call's size, within what the limits below still allow.
-    const risk = size * rate * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+    const risk = size * rate * (inferred ? 0.5 : 1) * times(scale, of);
     return sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry, stop: plan.stop, target: plan.target, risk: (risk * away) / (away + entry * 2 * fee) });
   };
   const roomy = (notional: number) => book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) <= PROPR_LIMITS.margin * size;
-  let z = sized(!m.other || clearCall(t) ? PROPR_LIMITS.risk : OTHER.risk);
+  const rate = !m.other || clearCall(t) ? PROPR_LIMITS.risk : OTHER.risk;
+  let of = share;
+  let z = sized(rate, of);
+  // A coach set above the usual size, and no margin for that: the usual size, as he had before, not none.
+  if (share > 1 && !z.problems.length && !roomy(z.notional)) z = sized(rate, (of = 1));
   // A near stop on a market with little leverage can need more margin than there is: the small size then, not none.
-  if (m.other && clearCall(t) && !z.problems.length && !roomy(z.notional)) z = sized(OTHER.risk);
+  if (m.other && clearCall(t) && !z.problems.length && !roomy(z.notional)) z = sized(OTHER.risk, of);
   if (z.problems.length) return no(z.problems[0]);
   const loss = z.loss + z.notional * 2 * fee;
   if (!roomy(z.notional)) return no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(now ? { market: true as const } : {}) }, why: null };
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(of === 1 ? {} : { share: of }), ...(now ? { market: true as const } : {}) }, why: null };
 }
 
 /**
@@ -496,7 +528,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
  * the whole of it filled loses what one trade may. `zone.near` is the owner's own entry where he gave one inside it. Price beyond the
  * zone, between it and the stop, waits for price to come back into it.
  */
-function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; stop: number; target: number | null }, zone: { near: number; far: number }, m: ProprMarket, size: number, book: ProprBook, scale: number): { ticket: ProprTicket | null; why: string | null } {
+function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; stop: number; target: number | null }, zone: { near: number; far: number }, m: ProprMarket, size: number, book: ProprBook, scale: number, share: number): { ticket: ProprTicket | null; why: string | null } {
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
   if (dir * (m.mid - zone.far) < 0) return no("price is past his zone");
@@ -513,7 +545,7 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
 
   // The zone is his own: the one price written down for it is not what is traded, so it does not halve the size.
   const inferred = isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
-  const risk = size * PROPR_LIMITS.risk * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+  const risk = size * PROPR_LIMITS.risk * (inferred ? 0.5 : 1) * times(scale, share);
   const stop = hlPrice(plan.stop, m.szDecimals);
   const rest = (1 - LADDER_PARTS.first) / LADDER_PARTS.at.length;
   const parts = [{ px: hlPrice(first, m.szDecimals), w: LADDER_PARTS.first }, ...LADDER_PARTS.at.map((f) => ({ px: hlPrice(start + f * (zone.far - start), m.szDecimals), w: rest }))];
@@ -531,8 +563,8 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const every = [{ entry: z.entry, size: z.size }, ...rungs];
   const loss = every.reduce((x, r) => x + r.size * (Math.abs(r.entry - z.stop) + r.entry * 2 * PROPR_FEE), 0);
   const notional = every.reduce((x, r) => x + r.size * r.entry, 0);
-  if (book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
-  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(inside ? { market: true as const } : {}), rungs }, why: null };
+  if (book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return share > 1 ? laddered(t, plan, zone, m, size, book, scale, 1) : no("needs too much margin");
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(share === 1 ? {} : { share }), ...(inside ? { market: true as const } : {}), rungs }, why: null };
 }
 
 /* -------------------------------- the orders ------------------------------- */

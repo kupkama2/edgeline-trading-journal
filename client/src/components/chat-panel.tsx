@@ -398,7 +398,7 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
         } else if (e.t === "tool_done") {
           // Alerts the chat set or removed: their dotted lines on the chart follow at once.
           // A call the chat corrected: the Call Sheet reads it again.
-          if (e.name === "edit_coach_trade") void queryClient.invalidateQueries({ queryKey: ["/api/call-sheet"] });
+          if (e.name === "edit_coach_trade" || e.name === "coach_sizes") void queryClient.invalidateQueries({ queryKey: ["/api/call-sheet"] });
           if (e.name === "set_alerts" || e.name === "remove_alerts") void queryClient.invalidateQueries({ queryKey: ["/api/terminal/alerts"] });
           if (e.name === "draw_on_chart") {
             const input = toDraw.shift();

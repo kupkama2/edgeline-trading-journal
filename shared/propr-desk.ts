@@ -19,6 +19,8 @@ export const deskAct = z.discriminatedUnion("do", [
   z.object({ do: z.literal("protect"), position: id, stop: price.optional(), target: price.optional() }).strict(),
   /** What the page does with a trade Edgeline follows. */
   z.object({ do: z.literal("trade"), id, act: z.enum(["close", "cut", "edit", "scale"]), pct: z.number().min(5).max(95).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), stop: price.nullish(), target: price.nullish() }).strict(),
+  /** One coach's risk per trade, in dollars, from here on. */
+  z.object({ do: z.literal("coach"), id, risk: price }).strict(),
   /** A trade of the owner's own. Without an entry, in at the price now. */
   z.object({ do: z.literal("open"), market: z.string().regex(/^[A-Za-z0-9:]{1,24}$/), side: z.enum(["long", "short"]), entry: price.optional(), stop: price, target: price.optional(), risk: price.optional() }).strict(),
 ]);
@@ -30,7 +32,7 @@ export const deskNonce = z.string().regex(/^\d{13}-[a-z0-9]{6,20}$/);
 export interface DeskCheck {
   line: string;
   button: string;
-  live?: { do: "close" | "cut" | "edit" | "scale"; id: string; was?: "resting" | "open"; pct?: number; x?: number; stop?: number | null; target?: number | null; back?: { stop?: number | null; target?: number | null } };
+  live?: { do: "close" | "cut" | "edit" | "scale" | "coach"; id: string; risk?: number; was?: "resting" | "open"; pct?: number; x?: number; stop?: number | null; target?: number | null; back?: { stop?: number | null; target?: number | null } };
   /** A trade at the market: the price it was worked out at. A press much later, at another price, is asked anew. */
   at?: number;
 }
