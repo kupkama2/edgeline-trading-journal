@@ -1133,6 +1133,21 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(Number(fake.positions[0].quantity)).toBe(0);
     delete bars.ABC;
   });
+  it("keeps a part that fills while an older ladder is taken back for its wider stop", async () => {
+    await begin();
+    await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    const old = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...old, trades: old.trades.map(({ soft: _s, ...t }) => ({ ...t, stop: 92 })) }), iso(Date.now()));
+    fake.fill(fake.on.find((o) => !o.reduceOnly && Number(o.price) === old.trades[0].ticket.entry)!);
+    for (let i = 0; i < 16; i++) await m.proprLiveTick(now() + 400_000 + i * 30_000);
+    const t = (await doc()).trades.filter((x) => x.id === "cs");
+    expect(t).toHaveLength(1);
+    expect(t[0]).toMatchObject({ state: "open", stop: 87.2, soft: { price: 92 } });
+    const qty = Number(fake.positions[0].quantity);
+    expect(qty).toBeGreaterThan(0);
+    expect(fake.on.some((o) => o.type === "stop_market" && o.triggerPrice === "87.2" && Number(o.quantity) >= qty - 1e-9)).toBe(true);
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";

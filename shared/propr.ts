@@ -296,7 +296,11 @@ export function closeStop(t: CoachTrade): { tf: CloseTf; price: number; dir: "ab
   if (!(price > 0) || Math.abs(price - stop) > stop * 1e-9 || dir !== (t.side === "short" ? "above" : "below")) return null;
   const per = Math.abs(stop - t.entry);
   if (!(per > 0) || (t.side === "short" ? stop <= t.entry : stop >= t.entry)) return null;
-  return { tf: CLOSE_TF[said[1].toLowerCase()], price, dir, hard: Number((t.entry + (t.side === "short" ? 1 : -1) * CLOSE_STOP_R * per).toPrecision(3)) };
+  // To three figures (865, not 864.8) where that stays between 1.5 and 2.2 of his risk from his entry; as reckoned otherwise.
+  const exact = t.entry + (t.side === "short" ? 1 : -1) * CLOSE_STOP_R * per;
+  const round = Number(exact.toPrecision(3));
+  const far = Math.abs(round - t.entry) / per;
+  return { tf: CLOSE_TF[said[1].toLowerCase()], price, dir, hard: far >= 1.5 && far <= 2.2 ? round : exact };
 }
 /**
  * The zone such a call is entered across: `near` is the edge price reaches first, `far` the one toward the stop.

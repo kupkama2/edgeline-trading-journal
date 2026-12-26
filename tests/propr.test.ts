@@ -172,6 +172,10 @@ describe("propr: which calls it takes", () => {
     const zec = (x: object = {}) => trade({ source: "haven-loma", side: "short", entry: 822.5, stop: 846, target: 735, postedAt: "2026-12-25T23:20:00Z", invalidation: "H4 close above 846", ...x } as never);
     expect(closeStop(zec())).toEqual({ tf: "4h", price: 846, dir: "above", hard: 865 });
     expect(closeStop(zec({ invalidation: "D1 close above $846.00" }))?.tf).toBe("1d");
+    // Rounding never brings it onto his price or far past twice his risk: such a one stays as reckoned.
+    expect(closeStop(zec({ entry: 1046, stop: 1050, invalidation: "H4 close above 1050" }))?.hard).toBeCloseTo(1053.2, 6);
+    expect(closeStop(zec({ entry: 1047, stop: 1052, invalidation: "H4 close above 1052" }))?.hard).toBeCloseTo(1056, 6);
+    expect(closeStop(zec({ entry: 92400, stop: 94000, invalidation: "H4 close above 94,000" }))?.hard).toBe(95300);
     expect(closeStop(zec({ side: "long", entry: 100, stop: 92, invalidation: "2h close below 92" }))).toMatchObject({ tf: "2h", dir: "below", hard: expect.closeTo(85.6, 5) });
     // Anything else leaves his stop a price: another price, the wrong way, more words, no line, another coach, an older call.
     for (const x of [{ invalidation: "H4 close above 850" }, { invalidation: "H4 close below 846" }, { invalidation: "H4 close above the previous H4 candle" }, { invalidation: "two H4 closes above 846" }, { invalidation: undefined }, { source: "coach-a" }, { postedAt: "2026-12-24T17:55:01Z" }, { stop: 800, entry: 822.5 }]) expect(closeStop(zec(x))).toBeNull();

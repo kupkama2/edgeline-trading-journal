@@ -281,7 +281,8 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
       book.sides.set(k.coin, k.side);
       continue;
     }
-    const fees = Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
+    // With the wider stop its risk was reckoned to that stop, so the fees are taken on their own.
+    const fees = t.soft ? k.size * k.entry * 2 * PROPR_FEE : Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
     const risk = Math.max(0, dir * (k.entry - t.stop)) * left + fees * (left / k.size);
     book.openRisk += risk;
     if (t.state === "open") book.filled! += risk;

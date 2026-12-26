@@ -375,9 +375,9 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
-const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill", "the coach changed it"];
+const AGAIN = [AWAY, "the coach is in", "waits for his trigger", "too much is on", "resized", "the day's loss limit is reached", "did not fill", "the coach changed it", "sent again with its wider stop"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
-const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill"];
+const KEEP_IF_FILLED = [AWAY, "the coach is in", "resized", "did not fill", "sent again with its wider stop"];
 /** How many times an order is sent before it is no longer waited for (a pass every 20 s). */
 const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
@@ -541,8 +541,12 @@ async function pass(now: number): Promise<void> {
       // one and his rule is watched here, on candles that ended after the fill. The owner's own stop stands over it.
       const wide = !level && !t.soft && t.mine?.stop == null ? wideStop(call, t.ticket, t.gap, (await hlMarket(t.ticket.coin)).szDecimals) : null;
       // One on before this was built takes the wider stop now; one still resting whole is sent again with it.
-      if (wide && t.state === "open") t.soft = wide;
-      const widen = wide && t.state === "resting" ? AGAIN[7] : null;
+      if (wide && t.state === "open") {
+        t.soft = wide;
+        // Counted to there from now; a stop already brought nearer than his price stays where it is.
+        if (Math.abs(t.stop - hlPrice(wide.price, (await hlMarket(t.ticket.coin)).szDecimals)) <= wide.price * 1e-6) t.stop = wide.hard;
+      }
+      const widen = wide && t.state === "resting" ? AGAIN[8] : null;
       if (t.soft && t.state === "open" && !t.how && t.mine?.stop == null) {
         const long = t.ticket.side === "long";
         const last = (await closesOf(t.ticket.coin, t.soft.tf as CloseTf, 1, now)).at(-1);
@@ -652,6 +656,8 @@ async function pass(now: number): Promise<void> {
         // is counted to there from the start.
         const wide = ticket && market && !market.other ? wideStop(c, ticket, gap, market.szDecimals) : null;
         if (ticket && wide) ticket = { ...ticket, risk: Math.round([{ entry: ticket.entry, size: ticket.size }, ...(ticket.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - wide.hard) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100 };
+        // The cap on what is filled holds for the wider figure too, the same one the running trade is held to.
+        if (ticket && wide && (book.filled ?? book.openRisk) + ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9)) [ticket, why] = [null, "too much is at risk already"];
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.
