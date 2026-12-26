@@ -31,7 +31,7 @@ import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from ".
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
 import { cutDoc, type CandleDelta } from "@shared/candle-delta";
-import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices } from "./call-sheet-prices";
+import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices, orderMids } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
 import { coachPine, isCoachId } from "./coach-pine";
@@ -510,6 +510,10 @@ export function registerCallSheetRoutes(app: Express): void {
   app.get("/api/call-sheet/last", async (req: Request, res: Response) => {
     const symbols = Array.from(new Set(String(req.query.symbols ?? "").toUpperCase().split(","))).filter((k) => /^[A-Z0-9]{1,12}$/.test(k)).slice(0, 120);
     res.setHeader("Cache-Control", "private, no-store");
+    if (typeof req.query.coins === "string") {
+      res.json(await orderMids(req.query.coins.split(",").slice(0, 120)));
+      return;
+    }
     res.json(symbols.length ? await livePrices(symbols).catch(() => ({ at: Date.now(), last: {} })) : { at: Date.now(), last: {} });
   });
 

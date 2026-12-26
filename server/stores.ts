@@ -7,7 +7,8 @@ import type {
   BinanceSymbolRow,
 } from "@shared/schema";
 import { and, eq, desc, inArray } from "drizzle-orm";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gunzipSync, gzip, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
 import { sql, db } from "./db";
 import { WHOLE, changedFrom, changedSince, noteChange, type Changes } from "@shared/candle-delta";
 
@@ -38,6 +39,12 @@ import { WHOLE, changedFrom, changedSince, noteChange, type Changes } from "@sha
  * before this keep their text, and a read takes whichever is there.
  */
 const pack = (json: string): Buffer => gzipSync(Buffer.from(json, "utf8"));
+/**
+ * A run's own body, megabytes of it, packed off the server's thread: packed in place, every request waited behind
+ * it (50 ms and more on half a core). The bytes are the same.
+ */
+const gzipOffThread = promisify(gzip);
+const packAside = (json: string): Promise<Buffer> => gzipOffThread(Buffer.from(json, "utf8"));
 const unpack = (gz: Buffer | Uint8Array | null | undefined, text: string | null | undefined): string | null => {
   if (gz && gz.length) return gunzipSync(Buffer.from(gz)).toString("utf8");
   return text && text.length ? text : null;
@@ -86,7 +93,7 @@ export const screenerStore = {
   },
   async saveRun(r: { at: string; tookMs: number; body: string; errors: number; universe: number; settings: string }): Promise<number> {
     const rows = await sql<{ id: number }[]>`INSERT INTO screener_runs (at, took_ms, body, body_gz, errors, universe, settings)
-      VALUES (${r.at}, ${r.tookMs}, ${""}, ${pack(r.body)}, ${r.errors}, ${r.universe}, ${r.settings}) RETURNING id`;
+      VALUES (${r.at}, ${r.tookMs}, ${""}, ${await packAside(r.body)}, ${r.errors}, ${r.universe}, ${r.settings}) RETURNING id`;
     return rows[0].id;
   },
   /** The whole snapshot in one statement: a few hundred rows is one round trip, not a few hundred. */
@@ -545,10 +552,12 @@ export const callSheetStore = {
   async set(collection: string, id: string, body: string, updatedAt: string): Promise<number> {
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
       ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
+    // Written, it always says its version. Asked in the moment the connections drop, it can come back with nothing though it never ran.
+    if (!rows[0]) throw new Error(`${collection}/${id} was not saved`);
     bumpGen(collection, id);
     if (collection === "candles") noteCandles(id, body);
-    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0]?.version ?? 1, updatedAt });
-    return rows[0]?.version ?? 1;
+    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt });
+    return rows[0].version;
   },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;

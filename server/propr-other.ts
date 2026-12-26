@@ -60,15 +60,15 @@ async function recentLevels(now: number): Promise<PilotLevel[]> {
 const asKept = (t: LiveTrade, now: number): CoachTrade => ({ id: t.id, source: t.source, instrument: t.instrument, side: t.ticket.side, status: now - t.posted > (LEVEL_LIFE_S + LEVEL_HOLD_S) * 1000 ? "closed" : t.state === "open" ? "open" : "planned", entry: t.plan.entry, stop: t.stop, stopInitial: t.plan.stop, openedAt: new Date(t.posted).toISOString(), postedAt: new Date(t.posted).toISOString() });
 
 /**
- * The coaches' levels as calls: every one with a trade running, and, when `take`, those to send now. Keeps in
- * `doc.levels` when each was first seen.
+ * The coaches' levels as calls: every one with a trade running, and, when `take`, those to send now, the
+ * nearest to price first: a market takes one order. Keeps in `doc.levels` when each was first seen.
  */
 export async function levelCalls(doc: ProprLive, take: boolean, now: number, read: OtherReader): Promise<{ running: Map<string, CoachTrade>; fresh: CoachTrade[] }> {
   const running = new Map<string, CoachTrade>();
-  const fresh: CoachTrade[] = [];
+  const fresh: { c: CoachTrade; off: number }[] = [];
   const on = new Map(doc.trades.filter((t) => t.state !== "done" && t.id.startsWith("lv:")).map((t) => [t.id, t]));
   for (const [id, t] of on) running.set(id, asKept(t, now));
-  if (!take && !on.size) return { running, fresh };
+  if (!take && !on.size) return { running, fresh: [] };
   const seen = (doc.levels ??= {});
   const sec = now / 1000;
   for (const [id, s] of Object.entries(seen)) if (sec - s.at > LEVEL_LIFE_S + LEVEL_HOLD_S + 3600) delete seen[id];
@@ -91,8 +91,8 @@ export async function levelCalls(doc: ProprLive, take: boolean, now: number, rea
       const c = levelCall(id, s, l, from.gap, bars, from.at, mid, now, !!t);
       if (t) {
         if (c) running.set(id, c);
-      } else if (c && gap != null) fresh.push(c);
+      } else if (c && gap != null) fresh.push({ c, off: Math.abs(c.entry! - mid) / mid });
     }
   }
-  return { running, fresh };
+  return { running, fresh: fresh.sort((a, b) => a.off - b.off).map((x) => x.c) };
 }

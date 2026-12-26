@@ -604,9 +604,12 @@ export interface Ticker {
   nextFundingTime: number | null;
 }
 
+export const tickerUrl = (account: string, symbol: string) =>
+  `/api/terminal/ticker?account=${encodeURIComponent(account)}&symbol=${encodeURIComponent(symbol)}`;
+
 export function useTicker(account: string | null, symbol: string | null) {
   return useQuery<Ticker>({
-    queryKey: [`/api/terminal/ticker?account=${encodeURIComponent(account ?? "")}&symbol=${encodeURIComponent(symbol ?? "")}`],
+    queryKey: [tickerUrl(account ?? "", symbol ?? "")],
     enabled: !!account && !!symbol,
     refetchInterval: 5_000,
     retry: false,
