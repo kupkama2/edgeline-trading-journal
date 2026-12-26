@@ -1269,7 +1269,8 @@ export function registerProprLiveRoutes(app: Express): void {
             // a zone filling, the coach's move, his own a moment ago). The one before stays until the new one shows.
             if (t.state === "open" && typeof want.data.stop === "number" && want.data.stop !== t.mine?.stop) delete t.stopSent;
             // A new target of his is not given up for refusals of what went before it: his stops, each tried at once, count there too.
-            if (want.data.target != null && want.data.target !== t.mine?.target) delete t.bad;
+            // Nor is the coach's, put back when he takes his away: given up unsent, his own stayed on the book and he was told Propr had refused it.
+            if (want.data.target !== undefined && want.data.target !== t.mine?.target) delete t.bad;
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
             // Remembered for an order sent again; not where what it goes back to is his own, nor once he gives one here.

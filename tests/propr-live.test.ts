@@ -2642,6 +2642,33 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Never without one on the way.
     expect(fake.orders.filter((o) => o.type === "stop_market").every((o) => o.status !== "open" || o.triggerPrice === "98")).toBe(true);
   });
+  it("puts the coach's target back when he takes his own away after Propr refused some of his stops", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    expect((await press("edit", "a", { target: 118 })).status).toBe(200);
+    await tick();
+    await tick();
+    await tick();
+    const targets = () => fake.on.filter((o) => o.type === "take_profit_limit").map((o) => o.triggerPrice);
+    expect(targets()).toEqual(["118"]);
+    fake.refuse = (o) => o.type === "stop_market";
+    for (const stop of [96, 97, 98, 96, 97]) {
+      expect((await press("edit", "a", { stop })).status).toBe(200);
+      await tick();
+      await tick();
+    }
+    fake.told.length = 0;
+    expect((await press("edit", "a", { target: null })).status).toBe(200);
+    await tick();
+    await tick();
+    await tick();
+    expect(targets()).toEqual(["115"]);
+    expect(fake.told.filter((x) => /refused your target/.test(x))).toEqual([]);
+  });
   it("still tries his target after Propr refused some of his stops", async () => {
     await begin();
     await put(fresh({ id: "a" }));
