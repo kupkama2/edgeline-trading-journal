@@ -1241,6 +1241,36 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await new Promise((r) => setTimeout(r, 400));
     expect(fake.entries).toHaveLength(4);
   });
+  it("sends an order it took back to send again in a moment, not at the loop's next pass", async () => {
+    await begin();
+    // The loop's own passes an hour apart: the pass that sends the order again is one that was asked for.
+    m.startProprLive(3_600_000);
+    m.setWakeGap(0);
+    const { applyCallWrites } = await import("../server/call-sheet-api");
+    const seen = async (what: () => boolean) => {
+      for (let i = 0; i < 300 && !what(); i++) await new Promise((r) => setTimeout(r, 10));
+      return what();
+    };
+    await applyCallWrites([{ op: "set", collection: "trades", id: "t1", data: fresh({ postedAt: iso(now() - 1000) }) }]);
+    expect(await seen(() => fake.entries.length === 1)).toBe(true);
+    const first = Number(fake.entries[0].quantity);
+    // Half the size by the owner's word: the order comes back, and the smaller one goes out without waiting for the loop.
+    expect((await press("scale", "t1", { x: 0.5 })).status).toBe(200);
+    expect(await seen(() => fake.entries[0].status === "cancelled")).toBe(true);
+    expect(await seen(() => fake.entries.length === 2)).toBe(true);
+    expect(Number(fake.entries[1].quantity)).toBeCloseTo(first / 2, 1);
+    // One pass more and no other: nothing is sent twice, and one order rests.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(fake.entries).toHaveLength(2);
+    expect(fake.on.filter((o) => o.type === "limit")).toHaveLength(1);
+    // Taken back because price went away, it waits: no pass is asked for.
+    const passes = fake.passes;
+    mids.ABC = "200";
+    await m.proprLiveTick(now() + 2000);
+    expect(fake.entries[1].status).toBe("cancelled");
+    await new Promise((r) => setTimeout(r, 400));
+    expect(fake.passes).toBe(passes + 1);
+  });
   it("counts only the loop's own passes toward a position being gone, not the ones woken in between", async () => {
     await begin();
     await put(fresh());

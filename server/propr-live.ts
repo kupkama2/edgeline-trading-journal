@@ -272,6 +272,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       // One of them may still show, and is taken back then: the trade is not let go of before.
       if (s.do === "ended" && looking) break;
       if (s.do === "cancel") {
+        // Taken back only to go out again as it stands now: the pass that sends it is not left to the loop, an interval away.
+        if (s.why && t.how !== s.why && t.state === "resting" && RESENT.includes(s.why)) resend = true;
         if (s.why) t.how = s.why;
         // Parts of a zone taken back for room alone are remembered, before they are: they go out again once there is some.
         if (off === FULL && t.state === "open") {
@@ -508,6 +510,13 @@ const STALE_SENDS = 4;
 /** Passes in a row the account must be missing from Propr's list before the challenge is taken as ended. */
 const ACCOUNT_GONE_PASSES = 5;
 let accountGone = 0;
+/**
+ * Of those, the ones that go straight out again, at the price or the size of now: the coach got in while ours waited, an
+ * order at the price did not fill, another size or stop. Until the next pass nothing of the call is on the book.
+ */
+const RESENT = [AGAIN[1], AGAIN[4], AGAIN[6], AGAIN[7], AGAIN[8]];
+/** A pass took such an order back: one more is asked for when it ends. Once for each order, not again while its cancel is still to show. */
+let resend = false;
 /** In place of a met condition's wording: the coach changed it, and only this record's own check may mark it met again. */
 const ANEW = "anew";
 /** Orders for one breakout that may go unfilled before it is put aside. */
@@ -1027,6 +1036,11 @@ export async function proprLiveTick(now = Date.now(), woken = false): Promise<bo
     counts = true;
     busy = false;
     endedAt = Date.now();
+    // Woken as a write to the sheet is: no sooner than a moment after this pass, and within the same few a minute.
+    if (resend) {
+      resend = false;
+      wakeProprLive();
+    }
   }
 }
 let failing = 0;
