@@ -1,4 +1,5 @@
-import { AuditButton } from "./audit";
+import { tradeReading } from "@shared/trade-reading";
+import { RecentResults, SetupReading } from "./trade-reading";
 import { useLayout } from "@/lib/layout";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -293,7 +294,6 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
             <CoachTag ctx={ctx} id={p.id} />
           </h2>
           <BiasBadge bias={VERDICT_BIAS[v.cls]} text={v.txt} />
-          <Form p={p} />
           <button type="button" className={`${miniButton} ml-auto`} onClick={() => go("coaches", p.id)}>
             Latest call →
           </button>
@@ -324,6 +324,7 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
             </div>
           </div>
         )}
+        <RecentResults trades={p.tr} coach={p.id} open={id => go("traders", "trade:" + id)} />
         {thin && <p className="text-xs text-muted-foreground">Small sample: treat this as a first read, not a ranking.</p>}
       </Card>
       {open.length > 0 && (
@@ -632,7 +633,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
   );
   const t0 = tradeStart(t);
   const t1 = open ? ctx.now : tradeTime(t);
-  const note = typeof t.note === "string" ? t.note : "";
+  const note = !tradeReading(t).inferred.length && typeof t.note === "string" ? t.note : "";
   const found = tradeCall(t, ctx.calls);
   const stLbl = TRADE_STATUS_WORD[t.status] ?? t.status;
   const mine = !!t.closedBy;
@@ -867,7 +868,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
         )}
         {focus && chart}
         {belowChart}
-        <AuditButton id={t.id} instrument={k} />
+        <SetupReading t={t} />
         {focus && !bare && (
           <div className="flex flex-wrap items-center justify-between gap-2">
             {navigation}
@@ -885,7 +886,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
             )}
           </div>
         )}
-        {!bare && <TradeLeadCard t={t} />}
+        {!bare && (!focus || lead.given || lead.invalidation) && <TradeLeadCard t={t} />}
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
         {!focus && !bare && (
           <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">

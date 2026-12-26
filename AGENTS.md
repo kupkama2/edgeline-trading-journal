@@ -14,3 +14,7 @@ explain any section that does not apply.
 Keep the description current as the diff, risks, checks or merge order change.
 Preserve other contributors' context. Before handing off, verify the published
 description against the latest diff and flag anything still unverified.
+
+## Product context
+
+Read [EDGELINE.md](EDGELINE.md) for the shared product brief and Trading Brain access notes before changing these flows.

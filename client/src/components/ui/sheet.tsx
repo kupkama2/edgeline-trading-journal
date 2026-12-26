@@ -36,6 +36,7 @@ const sheetVariants = cva(
   {
     variants: {
       side: {
+        center: "inset-0 m-auto h-dvh w-full border sm:h-fit sm:max-h-[92dvh] sm:rounded-xl data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:duration-150 data-[state=closed]:duration-100 motion-reduce:animate-none",
         top: "inset-x-0 top-0 border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top",
         bottom:
           "inset-x-0 bottom-0 border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
