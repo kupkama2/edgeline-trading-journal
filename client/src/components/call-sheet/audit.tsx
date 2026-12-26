@@ -60,7 +60,7 @@ function Message({ post: p }: { post: SourcePost }) {
       {p.editedAt && <p className="text-xs text-muted-foreground">Already edited when captured · {when(p.editedAt)}</p>}
       {p.edits.length > 0 && <div className="space-y-2 rounded-md border border-amber-500/40 p-3">
         <p className="text-xs font-medium text-amber-500">Message changed · review before acting</p>
-        <p className="text-xs">These revisions were saved for comparison. They did not send instructions to Pilot or Propr.</p>
+        <p className="text-xs">Saved for comparison. What was decided is under Pilot and Propr.</p>
         {p.edits.map((e, i) => <details key={e.at} open={i === p.edits.length - 1}>
           <summary className="cursor-pointer text-xs text-muted-foreground">{when(e.at)}{e.images ? " · " + e.images + " image(s)" : ""}</summary>
           <p className="max-h-44 overflow-y-auto whitespace-pre-wrap pt-1 text-sm">{e.text ? <Edited before={p.edits[i-1]?.text ?? p.text} after={e.text} /> : "No text"}</p>
