@@ -53,6 +53,14 @@ describe("propr live: what a trade needs", () => {
     const short = live({ ticket: { coin: "ABC", side: "short", entry: 100, stop: 105, target: 85, size: 2, risk: 10.3 }, stop: 105 });
     expect(mineProblem(short, { stop: 106 }, 98)).toMatch(/nearer/);
     expect(mineProblem(short, { stop: 101, target: 90 }, 98)).toBeNull();
+    // While its order waits, the stop stays behind the entry; once it is on, past the entry is locking in profit.
+    const waits = live({ state: "resting" });
+    for (const stop of [100, 103]) expect(mineProblem(waits, { stop }, null)).toMatch(/behind the entry/);
+    expect(mineProblem(waits, { stop: 99 }, null)).toBeNull();
+    expect(mineProblem(live(), { stop: 100.5 }, 102)).toBeNull();
+    const shortWaits = { ...short, state: "resting" as const };
+    expect(mineProblem(shortWaits, { stop: 99 }, null)).toMatch(/behind the entry/);
+    expect(mineProblem(shortWaits, { stop: 101 }, null)).toBeNull();
   });
   it("keeps the stop through one read that misses the position, and a target the price has reached is not a spare stop", () => {
     const tp = (px: number) => order({ orderId: `t${px}`, intentId: `t${px}`, type: "take_profit_limit", side: "sell", triggerPrice: String(px) });
