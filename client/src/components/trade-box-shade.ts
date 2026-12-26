@@ -398,7 +398,7 @@ export class TradeBoxShade {
       line(yLo, LINE, 1);
     } else line(yE, LINE, 1);
     // Just the box until the pointer is on it (or it is the one being set up): then the tool's labels.
-    const yAll = [yE, yS, ...(yT != null ? [yT] : [])];
+    const yAll = [yE, yS, ...[yT, yHi, yLo].filter((y) => y != null)];
     this.rects.push({ id: b.id, x0: x0 / hr, x1: x1 / hr, top: Math.min(...yAll), bottom: Math.max(...yAll) });
     const h = this.hoverAt;
     const over = !!h && h.x * hr >= x0 && h.x * hr <= x1 && h.y >= Math.min(...yAll) - 4 && h.y <= Math.max(...yAll) + 4;

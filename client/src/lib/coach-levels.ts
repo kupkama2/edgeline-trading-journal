@@ -237,8 +237,10 @@ export function useCoachLevels(symbol: string | null, last: number | null, feed:
             const fromPlan = read.levels.filter((l) => l.src === only && l.trade === t.side && /\b(entry|stop|target)$/.test(l.about?.label ?? ""));
             const has = (price: unknown) => typeof price === "number" && fromPlan.some((l) => Math.abs(l.price - price) <= Math.abs(price) * 1e-4 || (l.priceHigh != null && price >= Math.min(l.price, l.priceHigh) && price <= Math.max(l.price, l.priceHigh)));
             const planEntry = fromPlan.some((l) => /entry$/.test(l.about?.label ?? ""));
+            // His range stands unless the plan draws all of it; that its middle was worked out says nothing against its edges.
+            const planRange = range && fromPlan.some((l) => l.priceHigh != null && Math.min(l.price, l.priceHigh) <= range.lo * 1.0001 && Math.max(l.price, l.priceHigh) >= range.hi * 0.9999);
             return [
-              ...(has(t.entry) || (planEntry && isInferred(t, "entry")) ? [] : line(range?.lo ?? t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")).map((l) => (range ? { ...l, priceHigh: range.hi, zone: true } : l))),
+              ...((range ? planRange : has(t.entry) || (planEntry && isInferred(t, "entry"))) ? [] : line(range?.lo ?? t.entry, wait ? "limit" : "entry", coachColor(ctx, only), wait || isInferred(t, "entry")).map((l) => (range ? { ...l, priceHigh: range.hi, zone: true } : l))),
               ...(has(t.stop) ? [] : line(t.stop, "stop", "#ef4444", true)),
               ...(has(t.target) ? [] : line(t.target, "target", "#22c55e", true)),
             ];

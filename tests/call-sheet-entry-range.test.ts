@@ -57,7 +57,10 @@ describe("a coach's entry range", () => {
     expect(b.past.map((x) => [x.entry, x.range])).toEqual([[817, { lo: 815, hi: 830 }]]);
     // The box draws the range, so the "limit" zone is not drawn again under it.
     expect(drawnByBox({ price: 815, src: "c-one", about: { label: "short limit" } }, [b.waiting[0]])).toBe(true);
+    expect(drawnByBox({ price: 830, src: "c-one", about: { label: "short entry" } }, [b.waiting[0]])).toBe(true);
     expect(drawnByBox({ price: 815, src: "c-one", about: { label: "short limit" } }, [b.waiting[1]])).toBe(false);
+    // Another trade's target at the range's edge stays.
+    expect(drawnByBox({ price: 815, src: "c-one", about: { label: "long target" } }, [b.waiting[0]])).toBe(false);
   });
 
   it("opens the waiting box from the edge on each price's side, and a filled one from the fill", () => {
