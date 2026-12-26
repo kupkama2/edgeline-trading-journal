@@ -187,7 +187,7 @@ class FakePropr {
       if (this.orders.some((x) => x.intentId === o.intentId)) continue;
       if (this.swallow?.(o)) continue;
       if (!this.attach && o.type === "stop_market" && body.orders.length > 1) continue;
-      const row = { ...order(), triggerPrice: null, ...o, orderId: `O${++this.n}`, status: "open", cumulativeQuantity: "0" };
+      const row = { ...order(), triggerPrice: null, ...o, orderId: `O${++this.n}`, orderGroupId: body.orderGroupId ?? null, status: "open", cumulativeQuantity: "0" };
       this.orders.push(row);
       if (o.type === "market" || (o.type === "limit" && Number(o.price) >= this.mark)) this.fill(row);
     }
@@ -1296,5 +1296,185 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   it("is not a document a task may write", async () => {
     const { applyCallWrites } = await import("../server/call-sheet-api");
     await expect(applyCallWrites([{ op: "set", collection: "meta", id: "proprLive", data: { on: true } }] as never)).rejects.toThrow(/cannot be written/);
+  });
+
+  describe("the owner's hand on the account", () => {
+    let desk: typeof import("../server/propr-desk");
+    let n = 0;
+    const nonce = () => `${Date.now()}-press${String(++n).padStart(4, "0")}`;
+    beforeEach(async () => {
+      desk = await import("../server/propr-desk");
+    });
+    /** An entry with its stop and target that no trade here follows, as one left behind. */
+    const stray = (price: number, x: object = {}) => {
+      const common = { base: "ABC", positionSide: "long", quantity: "2", orderGroupId: "g1", cumulativeQuantity: "0", positionId: null };
+      fake.orders.push(
+        { ...order(), ...common, orderId: "E", intentId: "e", type: "limit", side: "buy", price: String(price), reduceOnly: false, ...x },
+        { ...order(), ...common, orderId: "S", intentId: "s", type: "stop_market", side: "sell", triggerPrice: "90", reduceOnly: true },
+        { ...order(), ...common, orderId: "T", intentId: "t", type: "take_profit_limit", side: "sell", triggerPrice: "120", reduceOnly: true },
+      );
+    };
+    const handPos = (x: object = {}) => fake.positions.push(pos({ positionId: "H", markPrice: "101", ...x }));
+
+    it("shows every order and position, and which trade each belongs to", async () => {
+      await begin();
+      await put(fresh({ entry: 100 }));
+      await tick();
+      stray(99, { base: "ABC" });
+      handPos({ base: "ETH" });
+      const d = await desk.readDesk();
+      const entries = d.orders.filter((o) => o.kind === "entry");
+      expect(entries).toEqual([expect.objectContaining({ trade: "t1", price: 100 }), expect.objectContaining({ id: "E", trade: null, price: 99 })]);
+      expect(d.positions).toEqual([expect.objectContaining({ id: "H", coin: "ETH", stop: null, trade: null })]);
+    });
+
+    it("cancels an order nobody follows, with the stop and target that came with it, and nothing else", async () => {
+      await begin();
+      stray(99);
+      fake.orders.push({ ...order(), orderId: "X", intentId: "x", base: "ETH", type: "limit", price: "50" } as never);
+      expect(await desk.deskCheck({ do: "cancel", order: "E" })).toEqual({ line: "Cancel ABC long 2 @ 99", button: "Cancel order" });
+      expect(fake.on).toHaveLength(4);
+      expect(await desk.deskDo({ do: "cancel", order: "E" }, nonce())).toBe("Cancelled.");
+      expect(fake.on.map((o) => o.orderId)).toEqual(["X"]);
+      await expect(desk.deskDo({ do: "cancel", order: "E" }, nonce())).rejects.toThrow(/no longer on Propr/);
+    });
+
+    it("leaves the stop on when the order filled before the cancel arrived", async () => {
+      await begin();
+      stray(99);
+      const handle = fake.handle.bind(fake);
+      fake.handle = (url, method, body) => {
+        if (/orders\/E\/cancel$/.test(url)) fake.fill(fake.orders.find((o) => o.orderId === "E"));
+        return handle(url, method, body);
+      };
+      expect(await desk.deskDo({ do: "cancel", order: "E" }, nonce())).toMatch(/filled first/);
+      expect(fake.on.map((o) => o.orderId)).toEqual(["S", "T"]);
+    });
+
+    it("never takes the only stop off a position", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }));
+      await expect(desk.deskDo({ do: "cancel", order: "s95" }, nonce())).rejects.toThrow(/only stop/);
+      // One that covers a part of it is no replacement.
+      fake.orders.push(stopAt(96, { positionId: "H", quantity: "1" }));
+      await expect(desk.deskDo({ do: "cancel", order: "s95" }, nonce())).rejects.toThrow(/only stop/);
+      expect(await desk.deskDo({ do: "cancel", order: "s96" }, nonce())).toBe("Cancelled.");
+    });
+
+    it("moves the stop of a position nobody follows: the old one goes only once the new one is on", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }));
+      await expect(desk.deskDo({ do: "protect", position: "H", stop: 102 }, nonce())).rejects.toThrow(/past the price/);
+      fake.swallow = (o) => o.type === "stop_market";
+      await expect(desk.deskDo({ do: "protect", position: "H", stop: 98 }, nonce())).rejects.toThrow(/old one stays/);
+      expect(fake.on.map((o) => o.orderId)).toEqual(["s95"]);
+      fake.swallow = null;
+      expect(await desk.deskDo({ do: "protect", position: "H", stop: 98 }, nonce())).toBe("Set.");
+      expect(fake.on.map((o) => o.triggerPrice)).toEqual(["98"]);
+      // Farther is his to choose, but not past what the day may lose.
+      await expect(desk.deskDo({ do: "protect", position: "H", stop: 1 }, nonce())).rejects.toThrow(/day's limit/);
+    });
+
+    it("closes a position nobody follows, or a part of it, and the same press twice is one order", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }));
+      const press1 = nonce();
+      expect(await desk.deskDo({ do: "close", position: "H", pct: 50 }, press1)).toBe("Taken off.");
+      expect(fake.positions[0].quantity).toBe("1");
+      const sent = fake.orders.length;
+      await desk.deskDo({ do: "close", position: "H", pct: 50 }, press1).catch(() => null);
+      expect(fake.positions[0].quantity).toBe("1");
+      expect(fake.orders).toHaveLength(sent);
+      expect(await desk.deskDo({ do: "close", position: "H" }, nonce())).toBe("Closed.");
+      expect(fake.on).toEqual([]);
+    });
+
+    it("points at the trade's own control for what is followed", async () => {
+      await begin();
+      await put(fresh({ entry: 100 }));
+      await tick();
+      const e = fake.entries[0];
+      expect(await desk.deskCheck({ do: "cancel", order: e.orderId })).toMatchObject({ button: "Cancel order", live: { do: "close", id: "t1" } });
+      await expect(desk.deskDo({ do: "cancel", order: e.orderId }, nonce())).rejects.toThrow(/follows that trade/);
+      fake.fill(e);
+      await tick();
+      const p = (await desk.readDesk()).positions[0];
+      expect(p).toMatchObject({ trade: "t1", stop: 95 });
+      expect(await desk.deskCheck({ do: "close", position: p.id })).toMatchObject({ live: { do: "close", id: "t1" } });
+      expect(await desk.deskCheck({ do: "protect", position: p.id, stop: 98 })).toMatchObject({ live: { do: "edit", id: "t1", stop: 98 } });
+      await expect(desk.deskCheck({ do: "protect", position: p.id, stop: 90 })).rejects.toThrow(/nearer/);
+      const stop = fake.on.find((o) => o.type === "stop_market")!;
+      await expect(desk.deskCheck({ do: "cancel", order: stop.orderId })).rejects.toThrow(/belongs to/);
+    });
+
+    it("opens the owner's trade within the limits, follows it, and does not send a press twice", async () => {
+      await begin();
+      const act = { do: "open", market: "abc", side: "long", entry: 99, stop: 95, target: 110 } as const;
+      expect((await desk.deskCheck(act)).line).toMatch(/^ABC long [\d.]+ @ 99 · stop 95 · target 110 · risk \$(19\.\d\d|20\.00)$/);
+      expect(fake.orders).toEqual([]);
+      const one = nonce();
+      expect(await desk.deskDo(act, one)).toBe("Sent.");
+      expect(await desk.deskDo(act, one)).toBe("Already sent.");
+      expect(fake.entries).toHaveLength(1);
+      await expect(desk.deskDo(act, nonce())).rejects.toThrow(/already long ABC/);
+      // Price runs far off: a coach's order would be taken back, his waits where he put it.
+      mids.ABC = "130";
+      await tick();
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ id: `me:${one}`, state: "resting" });
+      expect(fake.on).toHaveLength(3);
+      fake.fill(fake.entries[0]);
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: "open", stop: 95 });
+      expect((await press("edit", `me:${one}`, { stop: 97 })).status).toBe(200);
+      await tick();
+      await tick();
+      expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["97"]);
+      expect((await press("close", `me:${one}`)).status).toBe(200);
+      await tick();
+      for (let i = 0; i < 4; i++) await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "closed by you" });
+      expect(fake.on).toEqual([]);
+    });
+
+    it("goes in at the market with its stop, and refuses what the rules refuse", async () => {
+      await begin();
+      const at = (x: object) => desk.deskCheck({ do: "open", market: "ABC", side: "long", stop: 95, ...x } as never);
+      expect((await at({ risk: 10 })).line).toMatch(/at the market · stop 95 · risk \$(9\.\d\d|10\.00)$/);
+      await expect(at({ risk: 500 })).rejects.toThrow(/risk can be/);
+      await expect(at({ stop: 105 })).rejects.toThrow(/wrong side/);
+      await expect(at({ entry: 103 })).rejects.toThrow(/already past/);
+      await expect(at({ market: "NOPE" })).rejects.toThrow(/does not list/);
+      expect(fake.leverage.ABC).toBeUndefined();
+      expect(await desk.deskDo({ do: "open", market: "ABC", side: "long", stop: 95 }, nonce())).toBe("Sent.");
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ source: "you", state: "open" });
+      await press("stop");
+      await expect(desk.deskDo({ do: "open", market: "ETH", side: "long", stop: 95 }, nonce())).rejects.toThrow(/Propr is off/);
+    });
+
+    it("keeps an order whose answer was lost, and one the switch-off takes back is not sent again", async () => {
+      await begin();
+      fake.loseNext = true;
+      expect(await desk.deskDo({ do: "open", market: "ABC", side: "long", entry: 99, stop: 95 }, nonce())).toBe("Sent.");
+      await tick();
+      expect(fake.entries).toHaveLength(1);
+      await press("stop");
+      await tick();
+      await tick();
+      expect(fake.on).toEqual([]);
+      expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "switched off" });
+      await press("start");
+      await tick();
+      expect(fake.on).toEqual([]);
+    });
+
+    it("takes no press whose time is far from now", async () => {
+      await begin();
+      await expect(desk.deskDo({ do: "open", market: "ABC", side: "long", stop: 95 }, `${Date.now() - 3600_000}-abcdefgh`)).rejects.toThrow(/too old/);
+    });
   });
 });

@@ -50,6 +50,8 @@ export interface ChatBubble {
   setups?: ChatSetup[];
   /** Orders and rules this answer set up (propose_orders), for him to arm. Known for answers of this visit. */
   proposals?: import("@shared/terminal-proposal").Proposal[];
+  /** What this answer would do on the Propr account (propr_act), each with its button. Known for answers of this visit. */
+  desk?: import("@shared/propr-desk").DeskAct[];
   at: string;
   model?: string;
   usage?: { input: number; output: number; cached: number };
@@ -160,6 +162,10 @@ export const TOOL_LABEL: Record<string, string> = {
   suggest_setup: "Drawing its version on the chart",
   draw_on_chart: "Drawing on your chart",
   propose_orders: "Setting up the orders for you to arm",
+  coach_trade: "Reading the coach's call",
+  edit_coach_trade: "Saving your correction",
+  propr_account: "Reading the Propr account",
+  propr_act: "Setting it up on Propr for you to press",
   web_search: "Searching the web",
   trading_brain_search: "Searching the trading brain",
   trading_brain_read: "Reading the trading brain",

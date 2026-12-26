@@ -7,8 +7,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
-import type { ProprDecision } from "@shared/propr";
+import { PROPR_LIMITS, type ProprDecision } from "@shared/propr";
 import { PROPR_RULES, fillCost, fillTally, liveCurve, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
+import { hlWire } from "@shared/hl-orders";
+import { PROPR_DESK, PROPR_LIVE, ProprAct, plain, useProprSend } from "@/components/propr-act";
+import { parseLooseNumber } from "@shared/loose-number";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
@@ -28,13 +32,7 @@ type LiveData = { enabled: false; key: boolean } | { enabled: true; on: boolean;
 type Press = "test" | "testOther" | "start" | "stop";
 type Waiting = NonNullable<ProprLive["waiting"]>[number];
 const SHOWN = 20;
-const LIVE = ["/api/call-sheet/propr/live"];
-
-/** The server's own words out of a failed request. */
-const plain = (e: unknown): string => {
-  const raw = String((e as Error)?.message ?? e).replace(/^\d+: /, "");
-  return raw.match(/"message":"([^"]+)"/)?.[1] ?? raw;
-};
+const LIVE = PROPR_LIVE;
 
 const Row = ({ id, instrument, side, at, cls = "", children }: { id: string; instrument: string; side: string; at: string | number; cls?: string; children: React.ReactNode }) => (
   <div className="flex items-center gap-3 px-1 py-1.5 text-sm tabular-nums" data-testid={`propr-row-${id}`}>
@@ -119,6 +117,101 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
   );
 }
 
+const field = "w-24 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground";
+const plainButton = "rounded border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-50";
+const mainButton = "rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50";
+
+/** A line of the account nobody follows: placed by hand, or left behind. Its controls a click away. */
+function HandRow({ id, coin, side, what, pnl, children }: { id: string; coin: string; side: string; what: string; pnl?: number; children: React.ReactNode }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div className="border-b border-border/50">
+      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" title="Not followed by Edgeline" data-testid={`propr-other-${id}`}>
+        <span className="h-4 w-0.5 shrink-0 rounded bg-border" />
+        <span className="w-28 truncate text-muted-foreground max-sm:hidden">By hand</span>
+        <b className="w-24 truncate"><SymbolIcon symbol={shortCoin(coin)} size={14} />{shortCoin(coin)}</b>
+        <span className="w-12"><SideWord side={side} /></span>
+        {pnl != null && <b className={`w-24 text-right ${tone(pnl)}`}>{fmtMoney(pnl)}</b>}
+        <span className="ml-auto text-muted-foreground">{what}</span>
+      </button>
+      {shown && <div className="flex flex-wrap items-center justify-end gap-2 px-1 py-2 text-xs text-muted-foreground">{children}</div>}
+    </div>
+  );
+}
+const Said = ({ s }: { s: { done: string | null; error: string | null } }) => ((s.error ?? s.done) ? <span className={`mr-auto ${s.error ? "text-loss" : ""}`}>{s.error ?? s.done}</span> : null);
+
+function HandOrder({ o }: { o: DeskOrder }) {
+  const s = useProprSend();
+  return (
+    <HandRow id={o.id} coin={o.coin} side={o.side} what={`${o.kind === "entry" ? "" : `${o.kind} `}${hlWire(o.qty)} @ ${o.price > 0 ? hlWire(o.price) : "market"}`}>
+      <Said s={s} />
+      <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "cancel", order: o.id })} className={plainButton} data-testid={`propr-cancel-${o.id}`}>{s.busy ? "Cancelling…" : "Cancel order"}</button>
+    </HandRow>
+  );
+}
+function HandPosition({ p }: { p: DeskPosition }) {
+  const s = useProprSend();
+  const [stop, setStop] = useState(p.stop == null ? "" : String(p.stop));
+  const [target, setTarget] = useState(p.target == null ? "" : String(p.target));
+  const changed = (text: string, was: number | null) => {
+    const n = parseLooseNumber(text);
+    return n != null && n > 0 && n !== was ? n : undefined;
+  };
+  const act = { do: "protect" as const, position: p.id, stop: changed(stop, p.stop), target: changed(target, p.target) };
+  return (
+    <HandRow id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what={p.stop == null ? "no stop" : ""}>
+      <Said s={s} />
+      <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "close", position: p.id, pct: 50 })} className={plainButton}>Take half off</button>
+      <label className="flex items-center gap-1.5">Stop <input value={stop} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={field} data-testid={`propr-hand-stop-${p.id}`} /></label>
+      <label className="flex items-center gap-1.5">Target <input value={target} onChange={(e) => setTarget(e.target.value)} inputMode="decimal" className={field} /></label>
+      <button type="button" disabled={s.busy || (act.stop == null && act.target == null)} onClick={() => void s.send(act)} className={mainButton}>Set</button>
+      <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "close", position: p.id })} className={plainButton} title="Close the position at the market" data-testid={`propr-hand-close-${p.id}`}>Close</button>
+    </HandRow>
+  );
+}
+
+/** A trade of the owner's own: the numbers, then the line the server makes of them, with its button. */
+function NewTrade({ size }: { size: number }) {
+  const [market, setMarket] = useState("");
+  const [side, setSide] = useState<"long" | "short">("long");
+  const [px, setPx] = useState({ entry: "", stop: "", target: "", risk: "" });
+  const [act, setAct] = useState<{ act: DeskAct; n: number } | null>(null);
+  const one = (text: string) => {
+    const n = parseLooseNumber(text);
+    return n != null && n > 0 ? n : undefined;
+  };
+  const stop = one(px.stop);
+  // Something typed that is no price is not the same as nothing typed.
+  const wrong = Object.values(px).some((x) => x.trim() !== "" && one(x) == null);
+  const change = (k: keyof typeof px, v: string) => (setPx((x) => ({ ...x, [k]: v })), setAct(null));
+  const input = (k: keyof typeof px, name: string, hint: string) => (
+    <label key={k} className="flex items-center gap-1.5">{name} <input value={px[k]} onChange={(e) => change(k, e.target.value)} placeholder={hint} inputMode="decimal" className={field} data-testid={`propr-new-${k}`} /></label>
+  );
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (stop && market.trim()) setAct((a) => ({ n: (a?.n ?? 0) + 1, act: { do: "open", market: market.trim(), side, entry: one(px.entry), stop, target: one(px.target), risk: one(px.risk) } }));
+      }}
+      className="space-y-2 text-xs text-muted-foreground"
+      data-testid="propr-new"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <input value={market} onChange={(e) => (setMarket(e.target.value), setAct(null))} placeholder="BTC" aria-label="Market" className={`${field} text-left`} data-testid="propr-new-market" />
+        {(["long", "short"] as const).map((x) => (
+          <button key={x} type="button" aria-pressed={side === x} onClick={() => (setSide(x), setAct(null))} className={`rounded border px-2 py-1 ${side === x ? "border-primary bg-secondary" : "border-border"}`} data-testid={`propr-new-${x}`}><SideWord side={x} /></button>
+        ))}
+        {input("entry", "Entry", "market")}
+        {input("stop", "Stop", "")}
+        {input("target", "Target", "none")}
+        {input("risk", "Risk", size > 0 ? fmtFees(size * PROPR_LIMITS.risk) : "")}
+        <button type="submit" disabled={!stop || !market.trim() || wrong} className={plainButton} data-testid="propr-new-review">Review</button>
+      </div>
+      {act && <ProprAct key={act.n} act={act.act} />}
+    </form>
+  );
+}
+
 /** A trade's rating as it stands now, the owner's review counted; as it was when taken for a call no longer on the sheet. */
 const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
   const call = sheet.ctx.trades.find((x) => x.id === t.id);
@@ -151,13 +244,13 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
     const body = { stop: one(stop, stopNow, t.mine?.stop), target: one(target, targetNow, t.mine?.target) };
     if (body.stop !== undefined || body.target !== undefined) void send({ do: "edit", ...body });
   };
-  const field = "w-24 rounded border border-border bg-background px-2 py-1 text-right text-xs tabular-nums text-foreground";
+  const hand = isHand(t.id);
   const call = t.id.startsWith("lv:") ? undefined : sheet.ctx.trades.find((x) => x.id === t.id);
   const conf = call ? callConfidence(call) : t.conf;
   const from = (t.filledAt ?? t.at) / 1000;
   const fillLine = t.fill != null && (
-            <span className="mr-auto tabular-nums" title="Where it was filled, against the coach's entry (in this market's prices) and the paper pilot's" data-testid={`propr-fill-${t.id}`}>
-              Fill {t.fill} · coach {Number((t.plan.entry - gap).toPrecision(6))} · <b className={tone(-(fillCost(t) ?? 0))}>{rText(-(fillCost(t) ?? 0))}</b>
+            <span className="mr-auto tabular-nums" title="Where it was filled, against the entry asked for (in this market's prices) and the paper pilot's" data-testid={`propr-fill-${t.id}`}>
+              Fill {t.fill} · {hand ? "asked" : "coach"} {Number((t.plan.entry - gap).toPrecision(6))} · <b className={tone(-(fillCost(t) ?? 0))}>{rText(-(fillCost(t) ?? 0))}</b>
               {paper ? ` · paper ${Number((paper.entry - gap).toPrecision(6))}${paper.r != null ? ` (${rText(paper.r)})` : ""}` : ""}
             </span>
   );
@@ -165,7 +258,7 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
     <div className="border-b border-border/50">
       <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-row-${t.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
-        <span className="w-28 truncate text-muted-foreground max-sm:hidden">{coachName(sheet.ctx, t.source)}</span>
+        <span className="w-28 truncate text-muted-foreground max-sm:hidden">{hand ? "You" : coachName(sheet.ctx, t.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
         <ConfMark c={conf} className="w-14 max-sm:hidden" />
@@ -181,7 +274,7 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
         <p className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
           {err && <span className="mr-auto text-loss">{err}</span>}
           {!err && fillLine}
-          {!t.quit && t.state === "resting" && (
+          {!t.quit && !hand && t.state === "resting" && (
             <span className="flex items-center gap-1" title="This order's risk, against the usual size. It is sent again at that size, within the limits.">
               Risk
               {[0.5, 1, 2].map((x) => (
@@ -230,9 +323,9 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
           </Suspense>
           <p className="flex justify-between px-1 text-xs text-muted-foreground">
             <span>{[t.state === "done" ? t.how : "", conf ? confidenceSays(conf) : ""].filter(Boolean).join(" · ")}</span>
-            <button type="button" onClick={() => (t.id.startsWith("lv:") ? go("symbols", t.instrument) : go("traders", `trade:${t.id}`))} className="text-sky-400 underline-offset-2 hover:underline">
+            {!hand && <button type="button" onClick={() => (t.id.startsWith("lv:") ? go("symbols", t.instrument) : go("traders", `trade:${t.id}`))} className="text-sky-400 underline-offset-2 hover:underline">
               {t.id.startsWith("lv:") ? "The level's market →" : "The coach's trade →"}
-            </button>
+            </button>}
           </p>
         </div>
       )}
@@ -269,7 +362,12 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
   const resting = d.trades.filter((t) => t.state === "resting");
   const done = d.trades.filter((t) => t.state === "done" && t.filledAt);
   const mine = new Set(open.map((t) => posOf(t)?.id));
-  const others = d.positions.filter((p) => !mine.has(p.id));
+  // The whole account, as Propr has it: what no trade here follows is shown beside those that are.
+  const { data: desk } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
+  const [adding, setAdding] = useState(false);
+  const others = (desk?.positions ?? []).filter((p) => !p.trade && !mine.has(p.id));
+  // A stop or target of a position shown is the position's own, not a line beside it.
+  const loose = (desk?.orders ?? []).filter((o) => !o.trade && (o.kind === "entry" || !desk!.positions.some((p) => p.coin === o.coin && p.side === o.side)));
   const wins = done.filter((t) => (t.pnl ?? 0) > 0).length;
   const fills = fillTally(d.trades, d.paper ?? {});
   const curve = liveCurve(d.trades);
@@ -295,6 +393,7 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
         <h3 className={title}>Propr <span className="font-normal normal-case tracking-normal">{d.size > 0 ? `${fmtFees(d.size)} · ` : ""}{d.on ? "on" : "off"}</span></h3>
         {old && <span className="text-xs text-amber-500">read {fmtCallTime(d.at! / 1000)}</span>}
         <span className="ml-auto flex gap-2">
+          {d.on && <button type="button" aria-expanded={adding} onClick={() => setAdding((x) => !x)} className="rounded border border-border px-2.5 py-1 text-xs font-medium hover:bg-secondary" data-testid="propr-new-open">New trade</button>}
           {ready && d.testOther?.state !== "passed" && button("testOther", "Test other markets", false)}
           {d.on ? button("stop", "Stop", false) : (
             <>
@@ -304,6 +403,7 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
           )}
         </span>
       </div>
+      {d.on && adding && <NewTrade size={d.size} />}
       {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
       {d.size > 0 && d.total != null && (
         <div className="space-y-3">
@@ -337,16 +437,8 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
           )}
         </div>
       )}
-      {group("Open", open, others.length > 0 && others.map((p) => (
-        <div key={p.id} className="flex items-center gap-3 border-b border-border/50 px-1 py-1.5 text-sm tabular-nums" title="Not opened by Edgeline" data-testid={`propr-other-${p.id}`}>
-          <span className="h-4 w-0.5 shrink-0 rounded bg-border" />
-          <span className="w-28 truncate text-muted-foreground max-sm:hidden">By hand</span>
-          <b className="w-24 truncate"><SymbolIcon symbol={p.coin.replace(/^xyz:/, "")} size={14} />{p.coin.replace(/^xyz:/, "")}</b>
-          <span className="w-12"><SideWord side={p.side} /></span>
-          <b className={`w-24 text-right ${tone(p.pnl)}`}>{fmtMoney(p.pnl)}</b>
-        </div>
-      )))}
-      {group("Orders", resting)}
+      {group("Open", open, others.length > 0 && others.map((p) => <HandPosition key={`${p.id} ${p.stop} ${p.target}`} p={p} />))}
+      {group("Orders", resting, loose.length > 0 && loose.map((o) => <HandOrder key={o.id} o={o} />))}
       {group("Closed", done)}
       {d.waiting.length > 0 && (
         <details>

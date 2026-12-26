@@ -13,6 +13,8 @@ import { parseLooseNumber } from "@shared/loose-number";
 import { setUpTrade } from "@/lib/trade-setup";
 import { useLocation } from "wouter";
 import { addChatDrawings } from "@/lib/chat-drawings";
+import { deskAct, type DeskAct } from "@shared/propr-desk";
+import { ProprAct } from "@/components/propr-act";
 import { checkProposal, proposalLines, proposalRequests, type Proposal } from "@shared/terminal-proposal";
 import { apiRequest } from "@/lib/queryClient";
 import { fmtAmount } from "@shared/metrics";
@@ -126,6 +128,7 @@ function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) =>
       <Markdown text={b.text} />
       {b.setups?.map((s, i) => <SetUpRow key={i} s={s} />)}
       {b.proposals?.map((p, i) => <ProposalRow key={i} p={p} />)}
+      {b.desk?.map((a, i) => <ProprAct key={i} act={a} quiet />)}
       {b.usage && (
         <p className="text-[11px] text-muted-foreground" title="Tokens read (of which served from the cache) and written, across every step of this answer">
           {modelLabel(b.model)} · {k(b.usage.input + b.usage.cached)} read{b.usage.cached ? ` (${k(b.usage.cached)} cached)` : ""} · {k(b.usage.output)} written
@@ -323,6 +326,8 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
     const setups: ChatSetup[] = [];
     const proposals: Proposal[] = [];
     const toPropose: unknown[] = [];
+    const desk: DeskAct[] = [];
+    const toDesk: unknown[] = [];
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
     try {
@@ -349,6 +354,7 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
           // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
           if (e.name === "draw_on_chart") toDraw.push(e.input);
           if (e.name === "propose_orders") toPropose.push(e.input);
+          if (e.name === "propr_act") toDesk.push(e.input);
           const chart = chartOf(e.name, e.input);
           if (chart) drawn.push(chart);
           setLive((l) => (l ? { ...l, tools: [...l.tools, { name: e.name, done: false, ok: true }], charts: chart ? [...l.charts, chart] : l.charts } : l));
@@ -367,6 +373,11 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
             const made: Proposal | null = input?.coin ? { coin: String(input.coin), orders: input.orders ?? [], rules: input.rules ?? [], ...(input.peg ? { peg: input.peg } : {}) } : null;
             if (e.ok && made && !checkProposal(made).length) proposals.push(made);
           }
+          // Shown when the server took it as something it can do; the card asks again what it would do as it opens.
+          if (e.name === "propr_act") {
+            const act = deskAct.safeParse(toDesk.shift());
+            if (e.ok && act.success) desk.push(act.data);
+          }
           setLive((l) => {
             if (!l) return l;
             // The first of that name still running: calls of one round finish in the order they were made.
@@ -375,7 +386,7 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
           });
         }
         else if (e.t === "error") failed = e.message;
-        else if (e.t === "done") finished = { role: "assistant", text: answer.trim() + (e.note ? `\n\n_${e.note}_` : ""), tools: used, charts: drawn, setups, proposals, at: new Date().toISOString(), model: e.model, usage: e.usage };
+        else if (e.t === "done") finished = { role: "assistant", text: answer.trim() + (e.note ? `\n\n_${e.note}_` : ""), tools: used, charts: drawn, setups, proposals, desk, at: new Date().toISOString(), model: e.model, usage: e.usage };
       }, ctl.signal);
     } catch (err: any) {
       if (!ctl.signal.aborted) failed = String(err?.message ?? err);
