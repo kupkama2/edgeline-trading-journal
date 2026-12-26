@@ -18,15 +18,19 @@ let saved: string | null | undefined;
 /** The key in use, "" for none. The saved one is read from the database once. */
 export async function proprKey(): Promise<string> {
   if (saved === undefined) {
-    const [row] = await sql<{ sealed: string }[]>`SELECT sealed FROM server_secrets WHERE name = 'propr'`;
-    saved = open(row?.sealed);
+    // Always one row, with nothing in it when no key is saved: no row at all is a question that never ran, as when the
+    // connections drop, and is not kept as "no key" until the next restart.
+    const [row] = await sql<{ sealed: string | null }[]>`SELECT (SELECT sealed FROM server_secrets WHERE name = 'propr') AS sealed`;
+    if (!row) throw new Error("the Propr key could not be read");
+    saved = open(row.sealed);
   }
   return saved || process.env.PROPR_API_KEY?.trim() || "";
 }
 export async function saveProprKey(key: string): Promise<void> {
   const at = new Date().toISOString();
-  await sql`INSERT INTO server_secrets (name, sealed, updated_at) VALUES ('propr', ${seal(key)}, ${at})
-    ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = EXCLUDED.updated_at`;
+  const [row] = await sql`INSERT INTO server_secrets (name, sealed, updated_at) VALUES ('propr', ${seal(key)}, ${at})
+    ON CONFLICT (name) DO UPDATE SET sealed = EXCLUDED.sealed, updated_at = EXCLUDED.updated_at RETURNING name`;
+  if (!row) throw new Error("the Propr key was not saved");
   saved = key;
 }
 

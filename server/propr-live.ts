@@ -44,13 +44,23 @@ const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 2
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 
 /**
+ * Asked when a read came back with no rows: a question put in the moment the database's connections drop can end as a
+ * success with none, though it never ran. This one always has a row to answer with, and only its word is taken: a
+ * press starts a new record over a missing one, and a pass takes back the orders of calls that are gone.
+ */
+async function reallyNone(collection: string, id?: string): Promise<null> {
+  const [says] = await sql<{ there: boolean }[]>`SELECT EXISTS (SELECT 1 FROM call_sheet_docs WHERE collection = ${collection} ${id ? sql`AND id = ${id}` : sql``}) AS there`;
+  if (says?.there !== false) throw new Error(`${collection}${id ? `/${id}` : ""} could not be read`);
+  return null;
+}
+/**
  * The record. `fresh` reads it from the database, not from what this server kept of it for up to a minute: during a
  * deploy two servers take turns at the lock, and the one that acted on its own copy wrote over what the other had
  * just saved (a Stop, a trade taken). Whoever holds the lock reads it fresh; the page's own read does not need to.
  */
 export async function readLive(fresh = false): Promise<ProprLive | null> {
   const row = await callSheetStore.get("meta", "proprLive", fresh);
-  if (!row) return null;
+  if (!row) return reallyNone("meta", "proprLive");
   // Left to throw: a record of real orders that cannot be read must not be started over.
   const d = JSON.parse(row.body) as ProprLive;
   if (!Array.isArray(d.trades) || !Array.isArray(d.decisions)) throw new Error("meta/proprLive is not readable");
@@ -694,7 +704,9 @@ async function pass(now: number): Promise<void> {
     return;
   }
   const calls = new Map<string, CoachTrade>();
-  for (const r of await callSheetStore.list("trades")) {
+  const sheet = await callSheetStore.list("trades");
+  if (!sheet.length) await reallyNone("trades");
+  for (const r of sheet) {
     const c = coachTrade(r.body, r.id);
     // Traded as the owner set it, where he corrected a price or said what it waits for.
     if (c) calls.set(r.id, proprCall(untargeted(doc, c)));
