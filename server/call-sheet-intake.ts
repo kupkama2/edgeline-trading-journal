@@ -224,7 +224,13 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
       const reads = group.map(({post}) => prepare(post, ctx, now).catch(error => ({ error })));
       for (const [i, {id, post, version}] of group.entries()) {
         const read = await reads[i];
-        if ((await callSheetStore.get("posts", id, true))?.version !== version) continue;
+        const kept = await callSheetStore.get("posts", id, true);
+        if (kept?.version !== version) {
+          // A fuller copy came in while this one was read: read that now, not at the next minute's tick.
+          const fuller = kept ? (parse(kept.body) as unknown as StoredPost) : null;
+          if (kept && fuller?.status === "new" && spent.n < dailyMax()) waiting.unshift({ id, version: kept.version, post: fuller });
+          continue;
+        }
         await readOne(id, version, post, ctx, now, read);
       }
     }

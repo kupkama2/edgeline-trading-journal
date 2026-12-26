@@ -53,7 +53,9 @@ export async function compare(row: Row, rows: Row[], files: Awaited<ReturnType<t
     .flatMap(d => d.passages.slice(0,1)).slice(0,2) : [];
   const usage: Usage[] = [];
   const start = Date.now();
-  const opus = await readWith(model,post,coach,true,[],history,usage,passages.join("\n"));
+  const opus = await readWith(model,post,coach,true,[],history,usage,passages.join("\n"),
+    // One attempt is one paid request, and a hanging one does not hold the button for half an hour.
+    { maxRetries: 0, timeout: 120000 });
   return { id, coach, text:post.text, postedAt:post.postedAt,
     original:{ model:post.model ?? "Saved", kind:post.result!.kind, reading:post.status === "noise" ? undefined : post.reading },
     opus, changes:differences(post,opus), elapsed:Date.now()-start, passages:passages.length, cost:estimate(usage) };

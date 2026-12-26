@@ -31,9 +31,10 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           const res = await apiRequest("POST","/api/call-sheet/intake-replay",{id,confirm:true});
           const row: Comparison = await res.json();
           setResults(old => [...old,row]);
-        } catch {
+        } catch (err) {
+          // Busy, or the day's limit: stop here. One post that fails (an expired picture) does not end the rest.
+          if (String((err as Error)?.message).startsWith("429")) break;
           setFailed(old => [...old,id]);
-          break;
         }
       }
     } finally { setRunning(false); void refetch(); }

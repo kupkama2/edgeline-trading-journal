@@ -4,10 +4,15 @@ import type { IntakePost } from "../shared/call-sheet-intake";
 // A message read once and seen again (its embed or chart drawn later), through the real store
 // with the model stood in for. What comes out is what Pilot and Propr trade.
 const answers: object[][] = [];
+/** Runs once while the model is reading. */
+let during: (() => Promise<unknown>) | undefined;
 vi.mock("@anthropic-ai/sdk", () => ({
   default: class {
     messages = {
       create: async () => {
+        const meanwhile = during;
+        during = undefined;
+        await meanwhile?.();
         const trades = answers.shift();
         if (!trades) throw new Error("read more often than expected");
         return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ kind: "trade", confidence: 0.95, coach: null, headline: "", items: [], video: null, trades }) }] };
@@ -335,6 +340,22 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
       expect(await store.postCounts()).toEqual({parsed:26});
     } finally { vi.unstubAllEnvs(); }
   });
+  it("reads one bounded batch at a time while continuous reading is not switched on", async () => {
+    for (let i = 0; i < 26; i++) await intake.ingestPost(post({ messageId: "batch-" + i, postedAt: at(i) }));
+    answers.push(...Array.from({ length: 26 }, () => []));
+    await intake.runIntake();
+    expect(answers).toHaveLength(1);
+    expect(await store.postCounts()).toEqual({ parsed: 25, new: 1 });
+  });
+  it("reads the fuller copy at once when a chart is drawn while the message is being read", async () => {
+    await intake.ingestPost(post());
+    during = () => intake.ingestPost(post({ imageUrls: IMAGE }));
+    answers.push([long()], [long({ stop: 95 })]);
+    await intake.parsePending(25, Date.parse(at(1)));
+    expect(answers).toHaveLength(0);
+    expect(await trades()).toMatchObject([{ entry: 100, stop: 95 }]);
+    expect(await store.postCounts()).toEqual({ parsed: 1 });
+  });
   it("keeps a fuller message queued when an older read finishes late", async () => {
     const {id} = await intake.ingestPost(post());
     const row = (await store.get("posts", id))!;
@@ -373,6 +394,11 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
       expect(await (await replay(true,true)).json()).toMatchObject({original:{kind:"noise"},opus:{kind:"trade"}});
       expect(await stamp()).toBe(before);
       expect(answers).toHaveLength(0);
+      // Failed attempts count toward the day's hundred too, and past it nothing reaches the model.
+      for (let i = 1; i < 100; i++) expect((await replay(true, true)).status).toBe(502);
+      answers.push([long()]);
+      expect((await replay(true, true)).status).toBe(429);
+      expect(answers).toHaveLength(1);
     } finally { server.close(); }
   });
 });
