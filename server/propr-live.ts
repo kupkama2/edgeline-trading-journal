@@ -136,7 +136,9 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       return;
     }
   }
-  if (t.state === "resting" && !entry && t.sends.length && t.sends[0].sent && (off || now - t.at > 5 * 60_000)) {
+  // An order that was sent may be on Propr before its list shows it: it is given a minute to show, so that it can be
+  // taken back there, before the record lets go of it. Let go of at once, it stayed on the book with nobody following it.
+  if (t.state === "resting" && !entry && t.sends.length && t.sends[0].sent && now - t.at > (off ? 60_000 : 5 * 60_000)) {
     // Never arrived and no longer wanted. It is not in the list, so there is nothing to cancel.
     t.sends = [];
     Object.assign(t, { state: "done", how: off ?? "never reached Propr", closedAt: now, pnl: 0 });
@@ -231,7 +233,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
   if (!t.sends.length) return;
   await save(doc);
-  for (const s of t.sends) if (!s.refused) await deliver(account, s);
+  // An entry no longer wanted is not sent a second time while it is waited for.
+  for (const s of t.sends) if (!s.refused && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first)) await deliver(account, s);
 }
 
 /** The market of a call as Hyperliquid and Propr list it, or null when either does not. `fee` is set for one beside crypto. */

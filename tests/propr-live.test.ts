@@ -1032,6 +1032,33 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on.filter((o) => o.type === "take_profit_limit")).toHaveLength(2);
     expect((await doc()).trades[0].rest).toBe(0);
   });
+  it("does not let go of an order Propr has not listed yet when it is no longer wanted: it is taken back once it shows", async () => {
+    await begin();
+    await put(fresh({ id: "nl", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.entries).toHaveLength(1);
+    // Propr has it, its list does not show it yet, and the call is held meanwhile.
+    const there = fake.orders;
+    fake.orders = [];
+    await put(fresh({ id: "nl", entry: 100, stop: 95, own: { hold: true } } as never));
+    await m.proprLiveTick(now() + 22_000);
+    expect((await doc()).trades.find((t) => t.id === "nl")).toMatchObject({ state: "resting" });
+    // Not sent a second time while it is waited for.
+    expect(fake.orders).toEqual([]);
+    fake.orders = there;
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 42_000 + i * 20_000);
+    expect(fake.on.filter((o) => o.base === "ABC")).toEqual([]);
+    expect((await doc()).trades.find((t) => t.id === "nl")).toBeUndefined();
+    // One that never shows is let go of after a minute.
+    await put(fresh({ id: "nv", instrument: "BTC", entry: 100, stop: 95 }));
+    await m.proprLiveTick(now() + 120_000);
+    fake.orders = fake.orders.filter((o) => o.base !== "BTC");
+    await put(fresh({ id: "nv", instrument: "BTC", entry: 100, stop: 95, own: { hold: true } } as never));
+    await m.proprLiveTick(now() + 140_000);
+    expect((await doc()).trades.find((t) => t.id === "nv")).toBeDefined();
+    await m.proprLiveTick(now() + 200_000);
+    expect((await doc()).trades.find((t) => t.id === "nv")).toBeUndefined();
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";
