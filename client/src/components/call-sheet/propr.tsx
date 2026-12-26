@@ -167,10 +167,13 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
       cutKey.current = null;
       cutLost.current = false;
     } catch (e) {
-      // A plain no ends it, unless an earlier try got no answer. Silence, or a server's own fault, does not: the half may be in the record.
-      if (!/^4\d\d: /.test(String((e as Error)?.message))) cutLost.current = true;
-      else if (!cutLost.current) cutKey.current = null;
-      setErr(plain(e));
+      // The page saw the half in the record while its answer was still out: nothing is left to say, and the next press is another.
+      if (cutKey.current) {
+        // A plain no ends it, unless an earlier try got no answer. Silence, or a server's own fault, does not: the half may be in the record.
+        if (!/^4\d\d: /.test(String((e as Error)?.message))) cutLost.current = true;
+        else if (!cutLost.current) cutKey.current = null;
+        setErr(plain(e));
+      }
     }
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);

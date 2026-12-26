@@ -60,6 +60,10 @@ export interface LiveSend {
   orderGroupId?: string;
   orders: LiveOrder[];
   sent: number;
+  /** The first of those was by a pass that was woken, between two of the loop's. */
+  woken?: boolean;
+  /** When the first of those had been answered, or had not (ms, the server's clock). Not in records kept before it was. */
+  at?: number;
   /** Propr said no. Believed only once the order is not in its list. */
   refused?: string;
   /** For a stop: the one in force before it, put back in the record when this one is refused. */
@@ -94,6 +98,8 @@ export interface LiveTrade {
   filledAt?: number;
   /** The coach's profit-takes already sent, by their time. */
   took: string[];
+  /** When the last of those parts went out (ms). */
+  tookAt?: number;
   sends: LiveSend[];
   /** Counts the orders sent after the first, so each has an id of its own. */
   n: number;
@@ -124,6 +130,10 @@ export interface LiveTrade {
   /** What those still resting would lose at the stop in force, and how many have filled. */
   rest?: number;
   added?: number;
+  /** A woken pass saw it filled. */
+  filledWoken?: true;
+  /** When an order that takes all of it off last went out (ms), and whether a woken pass sent it. */
+  closeSent?: { at: number; woken?: true };
   /** The owner asked for it to be closed. */
   quit?: true;
   /** Why it is being closed or cancelled, and in the end why it ended. */
