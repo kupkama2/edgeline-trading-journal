@@ -177,7 +177,9 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.rungs.length + 1} parts in`);
     t.added = Math.max(t.added ?? 0, added);
   }
-  const { szDecimals } = await hlMarket(k.coin);
+  // How finely its size and prices are cut, kept on the trade once read: a market's does not change, and Hyperliquid's
+  // list is not always to be had (too many requests just after a start) while the trade needs its stop, or closing.
+  const szDecimals = (t.sz ??= (await hlMarket(k.coin)).szDecimals);
   // An order still on its way is waited for before another is thought of.
   if (!t.sends.length) {
     for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off)) {
@@ -516,6 +518,8 @@ async function pass(now: number): Promise<void> {
   const onNow = liveBook(doc, positions, [], day).filled ?? 0;
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
+  /** A resting order's price could not be read. */
+  const blind = { is: false };
   for (const t of running()) {
     if (out && t.state === "open") t.how ??= "loss limit";
     if (t.quit && t.state === "open") t.how ??= QUIT;
@@ -524,7 +528,9 @@ async function pass(now: number): Promise<void> {
     if (level && !levels && !t.how) continue;
     const call = level ? levels?.running.get(t.id) : calls.get(t.id);
     try {
-      const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin);
+      // A price that cannot be read is not known, and nothing is done on it: the order is still taken back when it
+      // is to be, and a fill still gets its stop.
+      const px = t.state !== "resting" || level ? 0 : await (t.ticket.coin.includes(":") ? read.mid : mid)(t.ticket.coin).catch(() => ((blind.is = true), 0));
       const away = px > 0 && !t.ticket.market && Math.abs(px - t.ticket.entry) > PROPR_LIMITS.leave * px ? AWAY : null;
       // The coach got in while ours waited, or an order at the price did not fill: looked at again, at the price now.
       // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
@@ -546,6 +552,10 @@ async function pass(now: number): Promise<void> {
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);
     }
   }
+
+  // Hyperliquid's prices could not be read: no new call can be looked at, and the pass ends on that below. What was
+  // done for the running trades is saved first, so that the next pass does not find and tell the same fill again.
+  if (blind.is && JSON.stringify(doc) !== before) await save(doc);
 
   const today = new Date(now).toISOString().slice(0, 10);
   if (doc.reported !== today) {
@@ -623,7 +633,7 @@ async function pass(now: number): Promise<void> {
         if (!ticket || !market) continue;
         const plan = pilotPlan(c)!;
         const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, now, c.id, part));
-        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+        const t: LiveTrade = { id: c.id, source: String(c.source ?? ""), instrument: c.instrument, ticket, leverage: market.leverage ?? 1, sz: market.szDecimals, ...(gap ? { gap } : {}), at: now, posted: posted * 1000, plan: { entry: plan.entry, stop: plan.stop }, conf: callConfidence(c), ...(doc.scale?.[his.id] ? { scale: doc.scale[his.id] } : {}), state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
         // Sent with the owner's own stop or target: they stand, as ones set on the trade do, when the coach gets in.
         const mine = { ...(his.stopBy === "you" ? { stop: ticket.stop } : {}), ...(his.targetBy === "you" && ticket.target != null ? { target: ticket.target } : {}) };
         if (Object.keys(mine).length) t.mine = mine;

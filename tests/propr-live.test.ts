@@ -202,6 +202,8 @@ class FakePropr {
 }
 
 const mids: Record<string, string> = {};
+/** Hyperliquid answering "too many requests": to its prices, to its lists of markets. */
+const venueDown = { mids: false, markets: false };
 /** Candles by coin, as Hyperliquid sends them. */
 const bars: Record<string, { t: number; c: number }[]> = {};
 /** Hyperliquid, its own book and the one with stocks, metals and indices. */
@@ -255,6 +257,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
     fake = new FakePropr();
     Object.assign(mids, { ABC: "101", BTC: "101", ETH: "101", SOL: "101", XRP: "101" });
+    Object.assign(venueDown, { mids: false, markets: false });
     const answer = async (url: unknown, init?: any) => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
@@ -274,7 +277,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
           fake.loseRead = false;
           throw new TypeError("fetch failed");
         }
-      } else out = { status: 200, json: venue(body) };
+      } else out = (body.type === "allMids" ? venueDown.mids : venueDown.markets && body.type !== "candleSnapshot") ? { status: 429, json: null } : { status: 200, json: venue(body) };
       return new Response(JSON.stringify(out.json), { status: out.status, headers: { "content-type": "application/json" } });
     };
     vi.resetModules();
@@ -587,6 +590,53 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     } finally {
       at.mockRestore();
     }
+  });
+  it("takes a resting order back on Stop, and gives a fill its stop, while Hyperliquid's prices cannot be read", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    expect(fake.on).toHaveLength(3);
+    venueDown.mids = true;
+    await press("stop");
+    await tick();
+    await tick();
+    expect(fake.on).toHaveLength(0);
+    // On again: an order rests, Propr does not attach its stop, and it fills while the prices are away. Another call waits.
+    venueDown.mids = false;
+    expect((await press("start")).status).toBe(200);
+    fake.attach = false;
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    venueDown.mids = true;
+    fake.fill(fake.entries.find((o) => o.base === "ETH"));
+    await put(fresh({ id: "t3", instrument: "SOL" }));
+    // The pass still fails, as the new call cannot be looked at; the trade that is on was seen to first, and that is kept.
+    await expect(tick()).rejects.toThrow();
+    expect(fake.on.filter((o) => o.base === "ETH" && o.type === "stop_market")).toHaveLength(1);
+    expect((await doc()).trades.find((t) => t.id === "t2")).toMatchObject({ state: "open" });
+    expect(fake.entries.some((o) => o.base === "SOL")).toBe(false);
+    // Price goes through the stop meanwhile and Propr's own did not fire: closed on Propr's mark, as ever.
+    fake.positions[0].markPrice = "90";
+    await tick().catch(() => undefined);
+    await tick().catch(() => undefined);
+    expect(fake.positions[0].quantity).toBe("0");
+  });
+  it("closes a trade after a restart while Hyperliquid's list of markets cannot be read", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ state: "open" });
+    await press("close", "t1");
+    // A new server: nothing is remembered of Hyperliquid's markets, and it answers "too many requests", as just after a deploy.
+    await (await import("../server/db")).sql.end({ timeout: 2 });
+    vi.resetModules();
+    const again = await import("../server/propr-live");
+    venueDown.markets = true;
+    await again.proprLiveTick(now() + 2000);
+    expect(fake.positions[0].quantity).toBe("0");
+    expect((await again.readLive())!.trades[0].sz).toBe(3);
   });
   it("puts back a stop that went missing", async () => {
     await begin();
