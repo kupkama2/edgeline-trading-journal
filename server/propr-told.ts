@@ -9,7 +9,7 @@ import { hlMarket } from "./hl-trade";
 import { readHlCandles } from "./hyperliquid";
 import { callSheetStore } from "./storage";
 import { sendTelegram, telegramForm, type Buttons } from "./telegram";
-import { endedOf, nameOf, pnlOf, positionOf, tradeText, type Names } from "@shared/propr-told";
+import { endedOf, isOld, nameOf, pnlOf, tradeText, type Names } from "@shared/propr-told";
 import { fmtMoney } from "@shared/metrics";
 import type { LiveTrade, ProprLive } from "@shared/propr-live";
 
@@ -41,19 +41,21 @@ export function linesOf(t: LiveTrade): { lines: PngLine[]; boxes: PngBox[] } {
   const entry = t.fill ?? k.entry;
   const target = t.mine?.target ?? k.target;
   const lines: PngLine[] = [{ price: entry, color: "#e5e7eb", label: t.state === "resting" ? "ORDER" : "ENTRY" }];
-  if (t.state !== "done") for (const r of (k.rungs ?? []).slice(t.state === "open" ? t.added ?? 0 : 0)) lines.push({ price: r.entry, color: "#9ca3af", label: "ORDER", dashed: true });
+  // The parts of a zone still out: none once what rests of it is nothing, filled or taken back.
+  if (t.state === "resting" || (t.state === "open" && t.rest)) for (const r of (k.rungs ?? []).slice(t.state === "open" ? t.added ?? 0 : 0)) lines.push({ price: r.entry, color: "#9ca3af", label: "ORDER", dashed: true });
   lines.push({ price: t.stop, color: "#2962ff", label: "STOP" });
   if (t.soft && t.mine?.stop == null && t.soft.price !== t.stop && t.state !== "done") lines.push({ price: t.soft.price, color: "#2962ff", label: `${t.soft.tf} CLOSE`, dashed: true });
   if (target != null) lines.push({ price: target, color: "#f5c542", label: "TARGET" });
   return { lines, boxes: [{ from: t.filledAt ?? t.at, to: t.state === "done" ? t.closedAt ?? null : null, entry, stop: t.stop, target: target ?? null, waiting: t.state === "resting" }] };
 }
 /** Read behind what trades wait for. Null when there are no candles: a picture of no prices says nothing. */
-export async function tradePng(d: ProprLive | null, t: LiveTrade, now = Date.now()): Promise<{ png: Buffer; last: number } | null> {
+export async function tradePng(d: ProprLive | null, t: LiveTrade, now = Date.now(), old = false): Promise<{ png: Buffer; last: number } | null> {
   const { tf, from, to } = windowOf(t, now);
   const { coin } = await hlMarket(t.ticket.coin);
   const { candles } = await readHlCandles(coin, tf, from, to, BARS + 10, "chart");
   if (!candles.length) return null;
-  const pnl = d ? pnlOf(d, t) : t.state === "done" ? t.pnl ?? null : null;
+  // A result that is no longer read is not put on a chart of prices that are.
+  const pnl = old && t.state !== "done" ? null : d ? pnlOf(d, t) : t.state === "done" ? t.pnl ?? null : null;
   const title = `${nameOf(t)} ${t.ticket.side} · ${tf}${pnl == null ? "" : ` · ${fmtMoney(pnl)}`}`;
   return { png: tradeChartPng({ title, candles, ...linesOf(t), entryAt: t.filledAt ?? null }), last: candles[candles.length - 1].c };
 }
@@ -69,9 +71,9 @@ export const MENU: Buttons = [
 const failed = (err: unknown) => console.error("[propr-told]", String((err as Error)?.message ?? err).slice(0, 200));
 
 /** One trade: its chart with the details under it, or the details alone when there is no chart to be had. */
-export async function sendTrade(d: ProprLive, t: LiveTrade, now = Date.now()): Promise<void> {
-  const [names, pic] = await Promise.all([coachNames(), tradePng(d, t, now).catch((err) => (failed(err), null))]);
-  const text = tradeText(d, t, names, now, t.state === "done" ? undefined : positionOf(d, t)?.mark || pic?.last);
+export async function sendTrade(d: ProprLive, t: LiveTrade, readAt: number, now = Date.now()): Promise<void> {
+  const [names, pic] = await Promise.all([coachNames(), tradePng(d, t, now, isOld(readAt, now)).catch((err) => (failed(err), null))]);
+  const text = tradeText(d, t, names, now, t.state === "done" ? undefined : pic?.last, undefined, readAt);
   if (pic) {
     try {
       await telegramForm("sendPhoto", { caption: text, parse_mode: "HTML", reply_markup: { inline_keyboard: MENU } }, { photo: pic.png });

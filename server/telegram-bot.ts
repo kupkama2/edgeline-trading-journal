@@ -23,7 +23,7 @@ import { waitingSets } from "@shared/trade-sets";
 import { telegramForm, telegramOn, type Buttons } from "./telegram";
 import { MENU, coachNames, resultPng, sendTrade, tradeKey } from "./propr-told";
 import { proprReadAt, readLive } from "./propr-live";
-import { endedOf, HISTORY, historyText, nameOf, openOf, ordersText, performanceText, positionsText, restingOf, tradesNamed } from "@shared/propr-told";
+import { cut, endedOf, HISTORY, historyText, nameOf, nearestFirst, openOf, ordersText, performanceText, positionsText, restingOf, tradesNamed } from "@shared/propr-told";
 import type { LiveTrade, ProprLive } from "@shared/propr-live";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
@@ -41,7 +41,7 @@ async function api(method: string, body: object, timeoutMs = 10_000): Promise<an
   return json.result;
 }
 const say = (text: string, keyboard?: Buttons, html = false) =>
-  api("sendMessage", { chat_id: CHAT, text: html ? text : text.slice(0, 3500), disable_web_page_preview: true, ...(html ? { parse_mode: "HTML" } : {}), ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}) });
+  api("sendMessage", { chat_id: CHAT, text: html ? cut(text) : text.slice(0, 3500), disable_web_page_preview: true, ...(html ? { parse_mode: "HTML" } : {}), ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}) });
 
 /* ---------------------------------- reading --------------------------------- */
 
@@ -155,7 +155,7 @@ async function sendChart(tradeId: number): Promise<void> {
   const caption = [
     `${t.direction === "short" ? "▼" : "▲"} ${t.symbol} ${t.direction}${r != null ? ` · ${fmtR(r)}` : ""}`,
     `Entry ${fmtPx(t.entryPrice)}${mid != null ? ` · ${ended == null ? "now" : "exit"} ${fmtPx(mid)}` : ""}`,
-    [stop != null ? `stop ${fmtPx(stop)}` : "", t.initialTarget != null ? `target ${fmtPx(t.initialTarget)}` : ""].filter(Boolean).join(" · "),
+    [stop != null ? `Stop ${fmtPx(stop)}` : "", t.initialTarget != null ? `${stop != null ? "target" : "Target"} ${fmtPx(t.initialTarget)}` : ""].filter(Boolean).join(" · "),
     t.account ?? "",
   ].filter(Boolean).join("\n");
   await telegramForm("sendPhoto", { caption }, { photo: png }).catch((err) => (console.error("[telegram-bot]", String(err?.message ?? err).slice(0, 200)), say(caption)));
@@ -211,7 +211,7 @@ async function sendProprOrders(): Promise<void> {
   if (!d) return;
   const orders = restingOf(d);
   const [names, mids] = await Promise.all([coachNames(), orders.length ? midsFor(orders.map((t) => t.ticket.coin)) : {}]);
-  await say(ordersText(d, names, mids, proprReadAt(), Date.now()), picks(orders, 12), true);
+  await say(ordersText(d, names, mids, proprReadAt(), Date.now()), picks(nearestFirst(d, mids), 12), true);
 }
 async function sendPerformance(): Promise<void> {
   const d = await proprNow();
@@ -237,26 +237,32 @@ async function sendProprTrade(key: string): Promise<void> {
   const d = await proprNow();
   if (!d) return;
   const t = d.trades.find((x) => tradeKey(x) === key);
-  await (t ? sendTrade(d, t) : say("That trade is no longer in the record.", MENU));
+  await (t ? sendTrade(d, t, proprReadAt()) : say("That trade is no longer in the record.", MENU));
 }
 /** What a button of the Propr messages asks for. */
 const PROPR = { pp: sendPropr, po: sendProprOrders, pf: sendPerformance, ph: sendHistory };
 
+/** A market by its coin: "btc" of "BTC", "xyz:BTC", "BTCUSDT" and "BTC-USD". */
+const bare = (s: string): string => {
+  const x = s.split(":").pop()!.toLowerCase().replace(/\.p$/, "");
+  return x.replace(/[-/_]?(usdt|usdc|usd|perp)$/, "") || x;
+};
 /** "BTC" or "trade BTC": the trades there, Propr's first, then the owner's own. False when the text names none. */
 async function sendNamed(text: string): Promise<boolean> {
   const word = /^(?:trade\s+|chart\s+)?\$?([a-z0-9]{1,15})$/.exec(text)?.[1];
   if (!word) return false;
-  const d = await readLive().catch(() => null);
+  const d = await readLive().catch((err) => (console.error("[telegram-bot] propr:", String(err?.message ?? err).slice(0, 200)), undefined));
+  if (d === undefined) await say("The Propr record could not be read. Try again.");
   const there = d ? tradesNamed(d, word) : [];
   const mine = await ownerTrades();
-  const own = [...(mine?.open ?? []), ...(mine?.waiting ?? [])].filter((t) => t.symbol.split(":").pop()!.toLowerCase() === word);
+  const own = [...(mine?.open ?? []), ...(mine?.waiting ?? [])].filter((t) => [t.symbol, coinOf(t)].some((s) => bare(s) === bare(word)));
   // A waiting ladder is one chart, not one for each of its limits.
   const sets = new Set<string>();
   const one = own.filter((t) => !t.setId || (!sets.has(t.setId) && sets.add(t.setId))).slice(0, 3);
   // Ended on Propr says less than one that is on.
-  for (const t of there.filter((x) => x.state !== "done" || !one.length)) await sendTrade(d!, t);
+  for (const t of there.filter((x) => x.state !== "done" || !one.length)) await sendTrade(d!, t, proprReadAt());
   for (const t of one) await sendChart(t.id);
-  if (!there.length && !one.length) await say(`No trade on ${word.toUpperCase()}.`, MENU);
+  if (d !== undefined && !there.length && !one.length) await say(`No trade on ${word.toUpperCase()}.`, MENU);
   return true;
 }
 

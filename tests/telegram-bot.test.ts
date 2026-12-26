@@ -15,6 +15,30 @@ describe("a trade's chart for Telegram", () => {
     const len = png.readUInt32BE(idat - 4);
     expect(inflateSync(png.subarray(idat + 4, idat + 4 + len)).length).toBe((400 * 3 + 1) * 300);
   });
+  it("puts the box on the bars the trade was on for: one just filled is a bar wide, not the whole chart", () => {
+    const bar = 9e5;
+    const candles = Array.from({ length: 40 }, (_, i) => ({ t: i * bar, o: 100, c: 100, h: 100.1, l: 99.9 }));
+    /** How far along the picture the box's colour is, just under the entry line. */
+    const span = (from: number, to: number | null) => {
+      const box = { from, to, entry: 100, stop: 90, target: 110 };
+      const raw = (boxes: (typeof box)[]) => {
+        const png = tradeChartPng({ title: "", candles, lines: [{ price: 90, color: "#000000", label: "" }, { price: 110, color: "#000000", label: "" }], boxes, width: 400, height: 300 });
+        const idat = png.indexOf("IDAT");
+        return inflateSync(png.subarray(idat + 4, idat + 4 + png.readUInt32BE(idat - 4)));
+      };
+      const [a, b] = [raw([box]), raw([])];
+      const row = 220 * (400 * 3 + 1) + 1;
+      const xs = Array.from({ length: 400 }, (_, x) => x).filter((x) => a[row + x * 3 + 2] !== b[row + x * 3 + 2]);
+      return [xs[0], xs[xs.length - 1]];
+    };
+    const slot = (400 - 118 - 10 - 6) / 40;
+    const near = (got: number[], want: number[]) => got.forEach((x, i) => expect(Math.abs(x - want[i])).toBeLessThanOrEqual(2));
+    // Filled three seconds into the bar that is still forming.
+    near(span(39 * bar + 3000, null), [10 + 39 * slot, 400 - 118]);
+    near(span(39 * bar + 3000, 39 * bar + 9000), [10 + 39 * slot, 10 + 40 * slot]);
+    near(span(10 * bar + 3000, 20 * bar + 3000), [10 + 10 * slot, 10 + 21 * slot]);
+    near(span(-bar, 20 * bar), [10, 10 + 21 * slot]);
+  });
   it("draws an open trade's entry, its stop as it stands, its targets and the limits still waiting with it", () => {
     const t: any = { id: 1, status: "open", direction: "short", entryPrice: 41, initialStop: 43.5, initialTarget: 36, extraTargets: "[34]", stopMoves: null, setId: "set:a", entryTime: "2026-12-14T08:00:00Z" };
     const { lines, boxes } = tradeLines(t, [{ id: 2, status: "pending", entryPrice: 42, size: 1, setId: "set:a", entryTime: "2026-12-14T07:00:00Z" } as any, { id: 3, status: "pending", entryPrice: 50, size: 1, setId: "set:b", entryTime: "2026-12-14T07:00:00Z" } as any]);

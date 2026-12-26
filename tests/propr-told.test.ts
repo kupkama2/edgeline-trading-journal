@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveTrade, ProprLive } from "../shared/propr-live";
-import { historyText, lasted, ordersText, performanceText, positionsText, tradeText, tradesNamed } from "../shared/propr-told";
+import { cut, historyText, lasted, ordersText, performanceText, positionsText, tradeText, tradesNamed } from "../shared/propr-told";
 
 // Made-up coaches, coins and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -22,11 +22,24 @@ describe("the Propr account in words", () => {
   });
   it("says of a trade what its state calls for", () => {
     const d = doc({ trades: [trade()] });
-    expect(tradeText(d, trade({ soft: { tf: "4h", price: 96, hard: 95 } }), names, NOW).split("\n")).toEqual(["<b>▲ ABC long</b> · Ann &lt;A&amp;B&gt;", "<b>+$40.00 · +0.4R</b>", "Fill 100.1 · now 102", "stop 95 · target 115", "At risk $100.00", "Out on a 4h close below 96", "On for 2h 1m"]);
-    expect(tradeText(d, short(), names, NOW, 49).split("\n")).toEqual(["<b>▼ XYZ short</b> · Ben", "Waiting at 50 · 2.0% away", "stop 55", "Risk $50.00"]);
-    expect(tradeText(d, ended("e", -50, H), names, NOW).split("\n")).toEqual(["<b>▲ ABC long</b> · Ann &lt;A&amp;B&gt;", "<b>−$50.00 · −0.5R</b>", "Fill 100.1", "stop 95 · target 115", "2 Mar, 09:00, on for 1h", "Stopped"]);
+    expect(tradeText(d, trade({ soft: { tf: "4h", price: 96, hard: 95 } }), names, NOW).split("\n")).toEqual(["<b>▲ ABC long</b> · Ann &lt;A&amp;B&gt;", "<b>+$40.00 · +0.4R</b>", "Fill 100.1 · now 102", "Stop 95 · target 115", "At risk $100.00", "Out on a 4h close below 96", "On for 2h 1m"]);
+    expect(tradeText(d, short(), names, NOW, 49).split("\n")).toEqual(["<b>▼ XYZ short</b> · Ben", "Waiting at 50 · 2.0% away", "Stop 55", "Risk $50.00"]);
+    expect(tradeText(d, ended("e", -50, H), names, NOW).split("\n")).toEqual(["<b>▲ ABC long</b> · Ann &lt;A&amp;B&gt;", "<b>−$50.00 · −0.5R</b>", "Fill 100.1", "Stop 95 · target 115", "2 Mar, 09:00, on for 1h", "Stopped"]);
     // Under the news of it, what the news says is not said again.
     expect(tradeText(null, ended("e", 50, H), names, NOW, undefined, "Propr: ABC long target hit, $50.00").split("\n").slice(0, 3)).toEqual(["<b>Propr: ABC long target hit, $50.00</b>", "Ann &lt;A&amp;B&gt; · +0.5R", "Fill 100.1"]);
+  });
+  it("says when one trade's figures are old, and then takes the market's price over the record's", () => {
+    const text = tradeText(doc({ trades: [trade()] }), trade(), names, NOW, 97, undefined, NOW - 3 * H);
+    expect(text).toContain("now 97");
+    expect(text).toContain("⚠️ Last read 3h ago");
+    expect(tradeText(doc(), trade(), names, NOW, 97, undefined, 0)).toContain("not read since");
+    expect(ordersText(doc(), names, {}, NOW - 3 * H, NOW)).toContain("Last read 3h ago");
+    expect(performanceText(doc(), names, NOW - 3 * H, NOW)).toContain("Last read 3h ago");
+  });
+  it("cuts a long text between lines", () => {
+    const text = cut(Array.from({ length: 500 }, (_, i) => `<b>line ${i}</b>`).join("\n"));
+    expect(text.length).toBeLessThan(4096);
+    expect(text).toMatch(/<\/b>\n…$/);
   });
   it("lists orders nearest first, then the calls not sent", () => {
     const far = short({ id: "t3", instrument: "FAR", ticket: { ...short().ticket, coin: "FAR", entry: 10 } });
@@ -39,6 +52,7 @@ describe("the Propr account in words", () => {
     expect(text).toContain("Target +$313 of $2,500.00\nRoom today $700.00 · in all $1,500.00");
     expect(text).toContain("Closed +$150 · +1.5R · 3 trades\n7 days +$100 · +1.0R · 2 trades\nWon 67% · average win +1.3R · loss −1.0R");
     expect(text).toContain("<b>By coach</b>\nAnn &lt;A&amp;B&gt; +$100 · +1.0R · 2 trades\nBen +$50.00 · +0.5R · 1 trade");
+    expect(historyText(doc({ trades: [ended("z", -0.3, H)] }), names)).toContain("−$0.30 · 0.0R");
     expect(historyText(d, names).split("\n").slice(2).map((l) => l.split(" ")[2])).toEqual(["+$200", "−$100", "+$50.00"]);
     expect(performanceText(doc(), names, NOW, NOW)).toContain("Nothing closed yet.");
   });
@@ -55,6 +69,9 @@ describe("the chat asked about Propr", () => {
   const calls: { method: string; body: any }[] = [];
   let live: ProprLive | null;
   let candlesDown = false;
+  let readAt = 0;
+  let broken = false;
+  const mids: Record<string, number> = {};
   let refuse: string | null = null;
   let bot: typeof import("../server/telegram-bot");
   let told: typeof import("../server/propr-told");
@@ -62,6 +79,8 @@ describe("the chat asked about Propr", () => {
     calls.length = 0;
     candlesDown = false;
     refuse = null;
+    broken = false;
+    readAt = Date.now();
     live = doc({ trades: [trade(), short(), ended("a", 200, H), ended("b", -100, 2 * H)] });
     vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
     vi.stubEnv("TELEGRAM_CHAT_ID", "7");
@@ -77,11 +96,11 @@ describe("the chat asked about Propr", () => {
         return new Response(JSON.stringify({ ok: true, result: { message_id: 55 } }));
       },
     }));
-    vi.doMock("../server/propr-live", () => ({ readLive: async () => live, proprReadAt: () => Date.now() }));
+    vi.doMock("../server/propr-live", () => ({ readLive: async () => { if (broken) throw new Error("unreadable"); return live; }, proprReadAt: () => readAt }));
     vi.doMock("../server/hl-trade", () => ({ hlMarket: async (coin: string) => ({ coin, szDecimals: 2 }) }));
     vi.doMock("../server/hyperliquid", async (orig) => ({
       ...(await orig<typeof import("../server/hyperliquid")>()),
-      fetchAllMids: async () => ({}),
+      fetchAllMids: async () => mids,
       readHlCandles: async (_c: string, _tf: string, from: number) => {
         if (candlesDown) throw new Error("down");
         return { candles: Array.from({ length: 140 }, (_, i) => ({ t: from + i * 900_000, o: 100, h: 103, l: 99, c: 101 })), coveredTo: 0, source: "api" };
@@ -89,7 +108,14 @@ describe("the chat asked about Propr", () => {
     }));
     const storage = await import("../server/storage");
     vi.spyOn(storage.callSheetStore, "get").mockResolvedValue({ body: JSON.stringify({ sources: names }) } as never);
-    vi.spyOn(storage.accounts, "owner").mockResolvedValue(null as never);
+    vi.spyOn(storage.accounts, "owner").mockResolvedValue({ id: 1 } as never);
+    const at = new Date(Date.now() - 5 * H).toISOString();
+    const own = (x: object) => ({ id: 4, status: "open", symbol: "QQQUSDT", direction: "long", entryPrice: 100, initialStop: 95, initialTarget: 110, stopMoves: null, extraTargets: null, setId: null, account: "Main", entryTime: at, ...x });
+    vi.spyOn(storage, "storageFor").mockReturnValue({
+      listOnOrWaiting: async () => [own({})],
+      listAccountSettings: async () => [],
+      getTrade: async (id: number) => (id === 5 ? own({ id: 5, status: "closed", exitPrice: 104, exitTime: new Date(Date.now() - 3 * H).toISOString() }) : undefined),
+    } as never);
     bot = await import("../server/telegram-bot");
     told = await import("../server/propr-told");
   });
@@ -144,6 +170,45 @@ describe("the chat asked about Propr", () => {
     live = null;
     await write("/propr");
     expect(calls.at(-1)!.body.text).toBe("No Propr account is set up.");
+  });
+  it("shows a trade's old figures as old", async () => {
+    readAt = Date.now() - 3 * H;
+    await write("abc");
+    expect(calls[0].body.caption).toMatch(/now 101[\s\S]*Last read 3h ago/);
+  });
+  it("puts the buttons of the orders in the order of the lines", async () => {
+    live = doc({ trades: [short({ id: "f", instrument: "FAR", ticket: { ...short().ticket, coin: "FAR" } }), short({ id: "n", instrument: "NEAR", ticket: { ...short().ticket, coin: "NEAR" } })] });
+    Object.assign(mids, { FAR: 10, NEAR: 49 });
+    await write("/orders");
+    expect(buttons(calls[0].body).slice(0, 2).map((x: any) => x.text)).toEqual(["📈 NEAR", "📈 FAR"]);
+  });
+  it("finds the owner's own trade by its coin, and charts one that is closed", async () => {
+    await write("qqq");
+    expect(calls.at(-1)!.body.caption).toContain("QQQUSDT long");
+    calls.length = 0;
+    await tap("g:5");
+    expect(calls[1].body.caption).toBe("▲ QQQUSDT long · +0.8R\nEntry 100 · exit 104\nStop 95 · target 110\nMain");
+    await tap("g:6");
+    expect(calls.at(-1)!.body.text).toContain("no longer in the journal");
+  });
+  it("does not say there is no trade when the record cannot be read", async () => {
+    broken = true;
+    await write("abc");
+    expect(calls.map((c) => c.body.text)).toEqual(["The Propr record could not be read. Try again."]);
+  });
+  it("draws from before a trade to a little after its end", () => {
+    const now = Date.now();
+    const w = told.windowOf(trade({ state: "done", filledAt: now - 50 * H, closedAt: now - 48 * H }), now);
+    expect(w).toEqual({ tf: "15m", from: now - 48 * H + (15 - 140) * 900_000, to: now - 48 * H + 15 * 900_000 });
+    expect(told.windowOf(trade({ filledAt: now - 48 * H }), now)).toMatchObject({ tf: "1h", to: now });
+  });
+  it("draws the parts of a zone only while they are out", () => {
+    const zone = { ...trade().ticket, rungs: [{ entry: 99, size: 1 }, { entry: 98, size: 1 }] };
+    const orders = (x: Partial<LiveTrade>) => told.linesOf(trade({ ticket: zone, ...x })).lines.filter((l) => l.dashed).map((l) => l.price);
+    expect(orders({ state: "resting" })).toEqual([99, 98]);
+    expect(orders({ added: 1, rest: 12 })).toEqual([98]);
+    expect(orders({ added: 1, rest: 0 })).toEqual([]);
+    expect(orders({ state: "done", rest: 12 })).toEqual([]);
   });
   it("tells nothing to another chat", async () => {
     for (const x of ["/propr", "/orders", "/performance", "/history", "abc", "hello"]) await write(x, "8");

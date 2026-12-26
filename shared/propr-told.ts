@@ -7,7 +7,11 @@ import { PROPR_RULES, stopRisk, type LivePosition, type LiveTrade, type ProprLiv
 
 export const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const px = (x: number): string => String(Number(x.toPrecision(6)));
-const r1 = (x: number): string => `${x < 0 ? MINUS : "+"}${Math.abs(x).toFixed(1)}R`;
+/** "+0.4R"; what rounds to nothing has no sign. */
+const r1 = (x: number): string => {
+  const n = Math.abs(x).toFixed(1);
+  return `${n === "0.0" ? "" : x < 0 ? MINUS : "+"}${n}R`;
+};
 const arrow = (side: string): string => (side === "short" ? "▼" : "▲");
 /** "GOLD" of "xyz:GOLD". */
 export const shortOf = (coin: string): string => coin.split(":").pop()!;
@@ -40,7 +44,8 @@ export const endedOf = (d: ProprLive): LiveTrade[] => d.trades.filter((t) => t.s
 
 /** A record that is not being renewed is said to be old, never passed off as now. */
 const OLD_MS = 2 * 60_000;
-const age = (readAt: number, now: number): string[] => (!readAt ? ["⚠️ Propr not read since the server started"] : now - readAt > OLD_MS ? [`⚠️ Last read ${lasted(now - readAt)} ago`] : []);
+export const isOld = (readAt: number, now: number): boolean => !readAt || now - readAt > OLD_MS;
+const age = (readAt: number, now: number): string[] => (!readAt ? ["⚠️ Propr not read since the server started"] : isOld(readAt, now) ? [`⚠️ Last read ${lasted(now - readAt)} ago`] : []);
 const head = (d: ProprLive): string[] => [
   `<b>Propr ${d.total == null ? "" : fmtFees(d.size + d.total)}</b>`,
   ...(d.day == null || d.total == null ? [] : [`Today ${fmtMoney(d.day)} · in all ${fmtMoney(d.total)}`]),
@@ -77,10 +82,14 @@ const awayOf = (entry: number, mid: number | undefined): string => {
 };
 /** The most calls named that have no order out yet. */
 const CALLS_SHOWN = 12;
-/** The orders on the book, nearest first, and the calls whose order is not out yet. */
-export function ordersText(d: ProprLive, names: Names, mids: Record<string, number>, readAt: number, now: number): string {
+/** The orders on the book, the nearest to its price first. */
+export const nearestFirst = (d: ProprLive, mids: Record<string, number>): LiveTrade[] => {
   const gap = (t: LiveTrade) => (mids[t.ticket.coin] > 0 ? Math.abs(t.ticket.entry - mids[t.ticket.coin]) / mids[t.ticket.coin] : Infinity);
-  const orders = restingOf(d).sort((a, b) => (gap(a) === gap(b) ? 0 : gap(a) - gap(b)));
+  return restingOf(d).sort((a, b) => (gap(a) === gap(b) ? 0 : gap(a) - gap(b)));
+};
+/** Those orders, and the calls whose order is not out yet. */
+export function ordersText(d: ProprLive, names: Names, mids: Record<string, number>, readAt: number, now: number): string {
+  const orders = nearestFirst(d, mids);
   const calls = d.on ? d.waiting ?? [] : [];
   return joined([
     ["<b>Propr orders</b>", ...age(readAt, now)],
@@ -95,22 +104,25 @@ export function ordersText(d: ProprLive, names: Names, mids: Record<string, numb
   ]);
 }
 
-/** One trade in full. `told` is the news it goes under: the line that says the same is left out. */
-export function tradeText(d: Pick<ProprLive, "positions" | "scale"> | null, t: LiveTrade, names: Names, now: number, mid?: number, told?: string): string {
+/**
+ * One trade in full, `mid` the market's price where it was read. `told` is the news it goes under: the line that says
+ * the same is left out. `readAt` is when the record was: an old one is said to be, and its price is not used.
+ */
+export function tradeText(d: Pick<ProprLive, "positions" | "scale"> | null, t: LiveTrade, names: Names, now: number, mid?: number, told?: string, readAt = now): string {
   const k = t.ticket;
   const doc = { positions: d?.positions } as ProprLive;
   const pos = positionOf(doc, t);
   const pnl = pnlOf(doc, t);
   const target = t.mine?.target ?? k.target;
   const done = t.state === "done";
-  const levels = `stop ${px(t.stop)}${target == null ? "" : ` · target ${px(target)}`}`;
+  const levels = `Stop ${px(t.stop)}${target == null ? "" : ` · target ${px(target)}`}`;
   const lines = [told ? `<b>${esc(told)}</b>` : `<b>${arrow(k.side)} ${esc(nameOf(t))} ${k.side}</b> · ${coach(names, t.source)}`];
   if (told) lines.push(`${coach(names, t.source)}${done && pnl != null && t.ticket.risk > 0 ? ` · ${r1(pnl / t.ticket.risk)}` : ""}`);
   else if (pnl != null) lines.push(`<b>${money(t, pnl)}</b>`);
   if (t.state === "resting") {
     lines.push(`Waiting at ${[k.entry, ...(k.rungs ?? []).map((r) => r.entry)].map(px).join(", ")}${awayOf(k.entry, mid)}`, levels, `Risk ${fmtFees(k.risk)}`);
   } else {
-    const price = pos?.mark || mid;
+    const price = isOld(readAt, now) ? mid : pos?.mark || mid;
     lines.push(`${t.filledAt ? "Fill" : "Entry"} ${px(t.fill ?? k.entry)}${!done && price ? ` · now ${px(price)}` : ""}`, levels);
     if (!done) lines.push(`At risk ${fmtFees(stopRisk(t, pos?.qty))}${t.rungs?.length ? ` · ${(t.added ?? 0) + 1} of ${t.rungs.length + 1} parts in` : ""}`);
     if (!done && t.soft && t.mine?.stop == null) lines.push(`Out on a ${esc(t.soft.tf)} close ${k.side === "long" ? "below" : "above"} ${px(t.soft.price)}`);
@@ -119,6 +131,7 @@ export function tradeText(d: Pick<ProprLive, "positions" | "scale"> | null, t: L
   else if (!done && t.filledAt) lines.push(`On for ${lasted(now - t.filledAt)}`);
   if (done && !told && t.how) lines.push(esc(endSays(t)));
   if (t.quit && !done) lines.push("Closing");
+  if (!done) lines.push(...age(readAt, now));
   return lines.join("\n");
 }
 /** How it ended. Propr does not say which of the two orders did it: the result does. */
@@ -176,4 +189,10 @@ export function tradesNamed(d: ProprLive, word: string): LiveTrade[] {
   const is = (t: LiveTrade) => [nameOf(t), shortOf(t.ticket.coin)].some((x) => x.toUpperCase() === w);
   const on = d.trades.filter((t) => t.state !== "done" && is(t));
   return on.length ? on.slice(0, 3) : endedOf(d).filter(is).slice(0, 1);
+}
+
+/** Telegram's own end is 4,096. A long text is cut between two lines, where no tag of ours is open. */
+export function cut(text: string, most = 3900): string {
+  if (text.length <= most) return text;
+  return `${text.slice(0, Math.max(0, text.lastIndexOf("\n", most)))}\n…`;
 }

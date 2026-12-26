@@ -222,16 +222,18 @@ export function tradeChartPng(p: { title: string; candles: PngCandle[]; lines: P
   const slot = (right - left - 6) / n;
   const bodyW = Math.max(1, Math.floor(slot * 0.66));
   const xOf = (i: number) => left + slot * i + slot / 2;
+  /** The bar a moment falls in: the last one that had begun by then, -1 before the first. */
+  const barAt = (ms: number) => bars.reduce((at, b, i) => (b.t <= ms ? i : at), -1);
   if (p.entryAt != null && bars.length) {
-    const i = bars.findIndex((b) => b.t >= p.entryAt!);
+    const i = barAt(p.entryAt);
     if (i >= 0) for (let yy = top; yy < bottom; yy += 6) c.rect(xOf(i), yy, xOf(i), yy + 2, dim);
   }
   // The boxes behind the candles, from their bar to the right edge.
   for (const box of p.boxes ?? []) {
-    const i = bars.findIndex((b) => b.t >= box.from);
+    // Whole bars, the one it began in to the one it ended in: never less than one wide.
+    const i = barAt(box.from);
     const x0 = i >= 0 ? xOf(i) - slot / 2 : left;
-    const j = box.to == null ? -1 : bars.findIndex((b) => b.t > box.to!);
-    const x1 = Math.max(j >= 0 ? xOf(j) - slot / 2 : right, x0);
+    const x1 = box.to == null ? right : Math.max(xOf(barAt(box.to)) + slot / 2, x0);
     const a = box.waiting ? 0.1 : 0.16;
     if (box.stop != null) c.rect(x0, y(box.entry), x1, y(box.stop), rgb("#2962ff"), a);
     if (box.target != null) c.rect(x0, y(box.entry), x1, y(box.target), rgb("#f5c542"), a);

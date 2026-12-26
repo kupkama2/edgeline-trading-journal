@@ -11,6 +11,7 @@ import { z } from "zod";
 import { FormData, fetch as undiciFetch } from "undici";
 import { priceAlerts, trades } from "@shared/schema";
 import { TF_MS, alertHit, alertSide, alertText, closeHit, closedText, openedText, type AlertCloseTf, type ToldTrade } from "@shared/telegram-text";
+import { cut } from "@shared/propr-told";
 import { accounts, db, onTradeTold } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 
@@ -34,7 +35,7 @@ const AGAIN_AFTER_MS = [500, 1_500, 3_000];
 export async function sendTelegram(text: string, more: { html?: boolean; buttons?: Buttons; sent?: (id: number) => void } = {}): Promise<boolean> {
   if (!telegramOn()) return false;
   const until = Date.now() + SEND_WITHIN_MS;
-  const body = JSON.stringify({ chat_id: CHAT, text: text.slice(0, 3500), disable_web_page_preview: true, ...(more.html ? { parse_mode: "HTML" } : {}), ...(more.buttons ? { reply_markup: { inline_keyboard: more.buttons } } : {}) });
+  const body = JSON.stringify({ chat_id: CHAT, text: more.html ? cut(text) : text.slice(0, 3500), disable_web_page_preview: true, ...(more.html ? { parse_mode: "HTML" } : {}), ...(more.buttons ? { reply_markup: { inline_keyboard: more.buttons } } : {}) });
   for (let tries = 0; ; tries++) {
     try {
       const res = await undiciFetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
