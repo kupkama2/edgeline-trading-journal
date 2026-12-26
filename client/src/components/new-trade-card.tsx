@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { readNewTradeDraft, writeNewTradeDraft } from "@/lib/new-trade-draft";
 import { useAccountBalances } from "@/lib/data";
 import { usePrefs } from "@/lib/prefs";
@@ -142,6 +143,7 @@ export function NewTradeCard({
    * single line and opens on demand: a click, or a chart pasted anywhere on
    * the page, which is how a trade usually starts anyway.
    */
+  const focus = useLayout().version === "v5";
   const [expanded, setExpanded] = useState(defaultExpanded);
   /*
    * The gate: the form is under it until the answers are confirmed. One
@@ -1270,7 +1272,7 @@ export function NewTradeCard({
                         title={`Read from your ${levelRead.from.join(" and ")}`}
                         data-testid="text-direction-auto"
                       >
-                        from the {levelRead.from.join(" + ")}
+                        {focus ? "Auto" : "from the " + levelRead.from.join(" + ")}
                       </span>
                     )}
                   </div>
@@ -1542,8 +1544,8 @@ export function NewTradeCard({
                       {sizeReadout ? (maskAmount() ?? sizeReadout.replace(/ at entry$/, "")) : `risk ${fmtAmount(preview.riskDollars, 0)}`}
                     </span>
                     <span className="truncate text-[11px] text-muted-foreground">
-                      {sizeReadout ? `risk ${fmtAmount(preview.riskDollars, 0)}` : ""}
-                      {spec && <>{sizeReadout ? " · " : ""}{spec.label}</>}
+                      {!focus && sizeReadout ? `risk ${fmtAmount(preview.riskDollars, 0)}` : ""}
+                      {spec && <>{!focus && sizeReadout ? " · " : ""}{spec.label}</>}
                     </span>
                   </>
                 ) : sizeReadout ? (
@@ -1635,8 +1637,8 @@ export function NewTradeCard({
                     onChange={field.onChange}
                     onBlur={field.onBlur}
                     name={field.name}
-                    placeholder={"Why you are taking it — the level, the read, the trigger.\nKeep adding as you manage and close it."}
-                    hint="Start with the why, then keep adding as you manage and close it. Tags, source and grades are read from it."
+                    placeholder={focus ? "Why did you take this trade?" : "Why you are taking it — the level, the read, the trigger.\nKeep adding as you manage and close it."}
+                    hint={focus ? "Tags, source and grades are read from your note." : "Start with the why, then keep adding as you manage and close it. Tags, source and grades are read from it."}
                     minHeight="min-h-[88px]"
                     testId="input-rationale"
                   />
@@ -1752,7 +1754,7 @@ export function NewTradeCard({
               reward is visible before the act completes — the goal-gradient
               effect — and it doubles as a definition of "complete entry" that
               never needs a manual. All process; none of it reads the P&L. */}
-          {(() => {
+          {!focus && (() => {
             const hasNum = (x: unknown) => x !== "" && isFinite(Number(x));
             const parts = [
               { label: "the why", pts: 10, on: Boolean(v.rationale?.trim()) },

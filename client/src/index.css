@@ -335,7 +335,7 @@
 
 /* Chart — the default dark, TradingView's navy with a blue accent — gets its
    glow here rather than in .dark, so the base block stays a pure palette. */
-.dark:not([data-theme='terminal']):not([data-theme='midnight']):not([data-theme='ember']) {
+.dark[data-theme='chart'] {
   --ambient: radial-gradient(1100px 460px at 70% -12%, hsl(224 100% 58% / 0.05), transparent 65%);
 }
 
@@ -501,3 +501,80 @@ html[data-scoped] body::after {
     padding-right: env(safe-area-inset-right);
   }
 }
+
+/* V5 keeps the user's palette, including custom gain and loss colours. */
+[data-layout="focus"] {
+  & > header { background: hsl(var(--background)); }
+  & > header > div:first-child { min-height: 3.5rem; }
+  & > aside { background: hsl(var(--card)); }
+  & > aside nav a {
+    min-height: 2.25rem;
+    border-radius: .5rem;
+  }
+  & > aside nav a[aria-current="page"] {
+    background: hsl(var(--primary) / .11);
+    box-shadow: inset 3px 0 hsl(var(--primary));
+  }
+  & main h1 { font-size: 1.5rem; line-height: 2rem; letter-spacing: -.035em; }
+  & main a.text-sky-400, & main button.text-sky-400 { color: hsl(var(--primary)); }
+  & :is(button, a, summary):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+  & [data-testid="page-today"] h2 {
+    font-size: .9375rem;
+    letter-spacing: -.015em;
+    text-transform: none;
+    color: hsl(var(--foreground));
+  }
+  & [data-testid="journal-list"] {
+    min-width: 0;
+    border: 1px solid hsl(var(--card-border));
+    background: hsl(var(--card));
+    border-radius: .75rem;
+    padding: .75rem;
+  }
+  & [data-testid="journal-list"] > div:first-child {
+    border-bottom: 1px solid hsl(var(--border));
+    padding-bottom: .75rem;
+  }
+  & [data-testid="journal-pane"] { min-width: 0; }
+  & .journal-workspace { display: grid; gap: 1rem; align-items: start; }
+  @media (min-width: 1280px) {
+    & .journal-workspace {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    }
+    & .journal-workspace > [data-testid="journal-list"] {
+      position: sticky;
+      top: 7rem;
+      max-height: calc(100dvh - 8rem);
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
+  }
+}
+
+.dark[data-theme='lagoon'], .dark[data-theme='iris'] {
+  --base-hue: 200;
+  --background: var(--base-hue) 28% 7%;
+  --card: var(--base-hue) 25% 10%;
+  --popover: var(--base-hue) 23% 12%;
+  --secondary: var(--base-hue) 22% 17%;
+  --muted: var(--base-hue) 20% 15%;
+  --muted-foreground: var(--base-hue) 15% 69%;
+  --accent: var(--base-hue) 23% 17%;
+  --border: var(--base-hue) 20% 21%;
+  --popover-border: var(--border);
+  --card-border: var(--border);
+  --input: var(--base-hue) 18% 25%;
+  --primary: 175 63% 56%;
+  --primary-foreground: var(--background);
+  --ring: var(--primary);
+  --ambient: none;
+}
+.dark[data-theme='iris'] {
+  --base-hue: 252;
+  --primary: 252 96% 81%;
+}
+
+[data-layout="focus"]:has([data-testid="terminal-fullscreen"][aria-pressed="true"]) [data-testid="chat-open"] { display: none; }

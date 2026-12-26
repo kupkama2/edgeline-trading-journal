@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
@@ -563,16 +564,19 @@ export interface OurTrade {
  * One trade unfolded under the row it was clicked on: the same detail as its own page, in place. With `ours`, under a row that already names it: the chart first, with our own
  * trade as the box, and nothing the row has said.
  */
-export function TradeUnfold({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: OurTrade | true }) {
+export function TradeUnfold({ ctx, t, go, ours, belowChart }: { belowChart?: ReactNode; ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: OurTrade | true }) {
+  const focus = useLayout().version === "v5";
   return (
-    <div className="col-span-full my-1.5 rounded-md border border-border/60 bg-background p-3 sm:p-4" data-testid={`trade-unfold-${t.id}`}>
-      <TradeDetail ctx={ctx} t={t} go={go} ours={ours} />
+    <div className={focus ? "col-span-full my-2" : "col-span-full my-1.5 rounded-md border border-border/60 bg-background p-3 sm:p-4"} data-testid={`trade-unfold-${t.id}`}>
+      <TradeDetail inline ctx={ctx} t={t} go={go} ours={ours} belowChart={belowChart} />
     </div>
   );
 }
 
-function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: OurTrade | true }) {
+function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolean; belowChart?: ReactNode; ctx: CallCtx; t: CoachTrade; go: SectionProps["go"]; ours?: OurTrade | true }) {
   const bare = !!ours;
+  const focus = useLayout().version === "v5";
+  const compact = focus && bare;
   const got = ours && ours !== true ? ours : null;
   const k = t.instrument || "";
   const num = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
@@ -700,7 +704,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
   const position = useMemo(() => {
     if (!num(t.entry) || !dir) return null;
     // Our own trade of it: from our fill, at our price, to the stop and target on our book.
-    if (got) return { whole: true, from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: num(got.target) ? got.target : num(t.target) ? t.target : null };
+    if (got) return { whole: true, from: Math.floor(got.from / 1000), to: null, entry: got.entry, stop: num(got.stop) ? got.stop : num(t.stop) ? t.stop : null, target: got.target === null ? null : num(got.target) ? got.target : num(t.target) ? t.target : null };
     // Still waiting: the box it would be, ahead of price.
     if (t.status === "planned") return num(t.stop) || num(t.target) || range ? { from: Math.floor(t0 / 1000), entry: t.entry, range, stop: num(t.stop) ? t.stop : null, target: num(t.target) ? t.target : null, ahead: true } : null;
     const ends = [open ? null : Math.floor(t1 / 1000), ex?.stopHit ?? null, ex?.tgtHit ?? null].filter((x): x is number => x != null);
@@ -723,15 +727,15 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
       open || t.status === "planned"
         ? {
             lines: [
-              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: stopInferred ? "stop (inferred)" : stopMoved ? "new stop" : "stop", place: "Place stop", removable: num(own.stop), dashed: stopInferred, bare: boxed },
-              { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: targetInferred ? "target (inferred)" : "target", place: "Place target", removable: num(own.target), dashed: targetInferred, bare: boxed },
+              { id: "stop", price: num(t.stop) ? t.stop : null, color: downColor(), title: compact ? "coach stop" : stopInferred ? "stop (inferred)" : stopMoved ? "new stop" : "stop", place: compact ? "Place coach stop" : "Place stop", removable: num(own.stop), dashed: stopInferred, bare: boxed },
+              { id: "target", price: num(t.target) ? t.target : null, color: upColor(), title: compact ? "coach target" : targetInferred ? "target (inferred)" : "target", place: compact ? "Place coach target" : "Place target", removable: num(own.target), dashed: targetInferred, bare: boxed },
             ],
             onSet: setOwn,
           }
         : undefined,
     // The lines change only with the prices; the save goes through the latest trade.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [boxed, open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null), stopMoved],
+    [compact, boxed, open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null), stopMoved],
   );
   // What the coach drew on the chart he posted, from the trade and from his call that day on this symbol.
   const drawings = useMemo(() => toChartDrawings([...parseDrawings(t.drawings), ...parseDrawings(found?.item.drawings)], coachColor(ctx, t.source), upColor(), downColor()), [t.drawings, found?.item.drawings, t.source, ctx.sources]);
@@ -799,26 +803,56 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
       extra={
         <>
           <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />
-          {bare && actions}
+          {bare && !compact && actions}
         </>
       }
     />
   ) : null;
 
+  const navigation = !bare && (
+    <nav className="flex flex-wrap items-center gap-1.5">
+      <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
+        ← {coachName(ctx, t.source)}'s record
+      </button>
+      {k && (
+        <button type="button" className={miniButton} onClick={() => go("symbols", k)}>
+          Open {k} (all calls)
+        </button>
+      )}
+    </nav>
+  );
+  const chart = k && (
+    <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
+      {terminal ? (
+        <TradeTerminalChart
+          symbol={k}
+          levels={levels}
+          marks={marks}
+          height={bare ? 460 : 560}
+          from={Math.floor(t0 / 1000)}
+          testId="chart-coach-trade"
+          edit={edit}
+          pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
+          position={position}
+          drawings={drawings}
+          extra={
+            <>
+              <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />
+              {bare && !compact && actions}
+            </>
+          }
+          fallback={sheetChart}
+        />
+      ) : (
+        sheetChart
+      )}
+    </Suspense>
+  );
   return (
     <div className="space-y-4" data-testid={`view-coach-trade-${t.id}`}>
-      <nav className={bare ? "hidden" : "flex flex-wrap items-center gap-1.5"}>
-        <button type="button" className={miniButton} onClick={() => go("traders", t.source)} data-testid="button-trade-back">
-          ← {coachName(ctx, t.source)}'s record
-        </button>
-        {k && (
-          <button type="button" className={miniButton} onClick={() => go("symbols", k)}>
-            Open {k} (all calls)
-          </button>
-        )}
-      </nav>
-      <Card className={bare ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-4"}>
-        {!bare && (
+      {!focus && navigation}
+      <Card className={bare || (focus && inline) ? "space-y-3 border-0 bg-transparent p-0 shadow-none" : "space-y-3 p-4"}>
+        {!bare && !(focus && inline) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="text-lg font-semibold">{k || "Trade"}</h2>
             <SideWord side={t.side} />
@@ -826,47 +860,55 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
             <ConfMark c={callConfidence(t)} />
             <CoachTag ctx={ctx} id={t.source} className="text-sm" />
             <span className="text-xs text-muted-foreground">{fmtCallDate(t.date)}</span>
-            <span className="ml-auto flex flex-wrap items-center gap-1.5">{actions}</span>
+            {!focus && <span className="ml-auto flex flex-wrap items-center gap-1.5">{actions}</span>}
           </div>
         )}
-        {/* Under a row that names the trade: what the coach said, in his words, then the chart with what can be done on its bar. */}
+        {focus && chart}
+        {belowChart}
+        {focus && !bare && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {navigation}
+            <div className="flex flex-wrap items-center gap-1.5">{actions}</div>
+          </div>
+        )}
         {bare && (lead.given || lead.invalidation || note) && (
           <div className="flex flex-col gap-0.5 border-l-2 pl-3" style={{ borderColor: coachColor(ctx, t.source) }} data-testid="text-trade-context">
             {lead.given && <p className="text-sm font-medium leading-snug">{lead.text}</p>}
             {lead.invalidation && <p className="text-xs text-muted-foreground">Off if {lead.invalidation}</p>}
-            {note && (
+            {note && (!lead.given || note.trim() !== lead.text.trim()) && (
               <div className="text-xs text-muted-foreground">
                 <NoteFold text={note} max={220} />
               </div>
             )}
           </div>
         )}
-        {/* Read top down: the conclusion first; the prices are on the chart, the coach's context after it. */}
         {!bare && <TradeLeadCard t={t} />}
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
-        <div className={bare ? "hidden" : "flex flex-wrap items-start gap-x-8 gap-y-2"} data-testid="trade-strip">
-          <Stat
-            big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
-            cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
-            what={partials.length ? "whole trade" : open ? "R now" : "result"}
-            sub={partials.length && blend ? `${fmtR(blend.banked)} banked · ${blend.openPct}% open` : !open && t.status !== "planned" ? `${stLbl}${mine ? " · by you" : ""}` : undefined}
-            big2
-          />
-          <Stat
-            big={ex ? (ex.adv > 0 ? (risk ? `−${(ex.adv / risk).toFixed(2)}R` : `−${fmtCallDist(ex.adv, k)}`) : "0R") : "–"}
-            cls={ex && ex.adv > 0 ? "text-loss" : ""}
-            what="worst"
-            sub={ex?.advAt && ex.adv > 0 ? when(ex.advAt * 1000) : undefined}
-            big2
-          />
-          <Stat
-            big={ex ? (ex.fav > 0 ? (risk ? `+${(ex.fav / risk).toFixed(2)}R` : `+${fmtCallDist(ex.fav, k)}`) : "0R") : "–"}
-            cls={ex && ex.fav > 0 ? "text-gain" : ""}
-            what="best"
-            sub={ex?.favAt && ex.fav > 0 ? when(ex.favAt * 1000) : undefined}
-            big2
-          />
-        </div>
+        {!focus && !bare && (
+          <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">
+            <Stat
+              big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
+              cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
+              what={partials.length ? "whole trade" : open ? "R now" : "result"}
+              sub={partials.length && blend ? `${fmtR(blend.banked)} banked · ${blend.openPct}% open` : !open && t.status !== "planned" ? `${stLbl}${mine ? " · by you" : ""}` : undefined}
+              big2
+            />
+            <Stat
+              big={ex ? (ex.adv > 0 ? (risk ? `−${(ex.adv / risk).toFixed(2)}R` : `−${fmtCallDist(ex.adv, k)}`) : "0R") : "–"}
+              cls={ex && ex.adv > 0 ? "text-loss" : ""}
+              what="worst"
+              sub={ex?.advAt && ex.adv > 0 ? when(ex.advAt * 1000) : undefined}
+              big2
+            />
+            <Stat
+              big={ex ? (ex.fav > 0 ? (risk ? `+${(ex.fav / risk).toFixed(2)}R` : `+${fmtCallDist(ex.fav, k)}`) : "0R") : "–"}
+              cls={ex && ex.fav > 0 ? "text-gain" : ""}
+              what="best"
+              sub={ex?.favAt && ex.fav > 0 ? when(ex.favAt * 1000) : undefined}
+              big2
+            />
+          </div>
+        )}
         {ex?.stopHit ? (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
             Price traded through the stop at {when(ex.stopHit * 1000)}. Results come from what the trader reports, so this stays {stLbl} until you mark it.
@@ -876,33 +918,7 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
             Price reached the target at {when(ex.tgtHit * 1000)}. This stays {stLbl} until the trader reports it or you mark it.
           </p>
         ) : null}
-        {k && (
-          <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
-            {terminal ? (
-              <TradeTerminalChart
-                symbol={k}
-                levels={levels}
-                marks={marks}
-                height={bare ? 460 : 560}
-                from={Math.floor(t0 / 1000)}
-                testId="chart-coach-trade"
-                edit={edit}
-                pick={{ active: picking, onPick: (time, price) => (setPicking(false), setDraft({ at: new Date(time * 1000).toISOString(), price, pct: draft?.pct ?? "" })) }}
-                position={position}
-                drawings={drawings}
-                extra={
-                  <>
-                    <CopyForTv ctx={ctx} symbol={k} levels={tvLevels} trades={[t]} title={coachName(ctx, t.source)} />
-                    {bare && actions}
-                  </>
-                }
-                fallback={sheetChart}
-              />
-            ) : (
-              sheetChart
-            )}
-          </Suspense>
-        )}
+        {!focus && chart}
         {note && !bare && (
           <div className="border-l-2 border-border pl-3" data-testid="text-trade-note">
             <span className={`${LABEL_SM} mr-1`}>Context</span>
@@ -1025,7 +1041,13 @@ function TradeDetail({ ctx, t, go, ours }: { ctx: CallCtx; t: CoachTrade; go: Se
           )}
         </Card>
       )}
-      <ReviewForm key={JSON.stringify(ownOf(t))} t={t} />
+      {compact ? (
+        <details className="border-t border-border/60 pt-2">
+          <summary className="cursor-pointer py-1 text-xs font-medium text-muted-foreground hover:text-foreground">Coach record and review</summary>
+          <div className="my-3 flex flex-wrap items-center gap-2">{actions}</div>
+          <ReviewForm key={JSON.stringify(ownOf(t))} t={t} />
+        </details>
+      ) : <ReviewForm key={JSON.stringify(ownOf(t))} t={t} />}
       {!bare && <ResultForm t={t} risk={risk} />}
     </div>
   );

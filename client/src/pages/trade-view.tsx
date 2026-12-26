@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { ConfirmButton } from "@/components/confirm-button";
 import { OrderStoryList } from "@/components/order-story";
@@ -736,6 +737,7 @@ export function TradeBody({
    */
   onDismiss?: () => void;
 }) {
+  const chartFirst = useLayout().version === "v5";
   const { toast } = useToast();
   const deleteFill = useDeleteFill();
   const deleteTrade = useDeleteTrade();
@@ -922,6 +924,45 @@ export function TradeBody({
       ? Math.abs(trade.initialTarget - trade.entryPrice) /
         Math.abs(trade.entryPrice - trade.initialStop)
       : null;
+
+  const chart = (
+    <>
+      <PairPicker trade={trade} />
+
+      <Suspense fallback={null}>
+        <TradeChart
+          trade={trade}
+          draft={preview}
+          /*
+           * Drag a level, and it is written when you let go.
+           *
+           * Only on release: every figure on this page is derived from these
+           * four numbers, and writing on each pixel of the drag would be a
+           * hundred saves for one decision. The line follows the pointer
+           * regardless — the chart moves it locally — so the gesture looks
+           * live while only its outcome is recorded.
+           */
+          onLevel={(field, price, done) => {
+            // A closed trade is a record: its lines are corrected in the
+            // editor, never by a drag here (chart-levels.ts).
+            if (!done || trade.status === "closed") return;
+            updateTrade
+              .mutateAsync({ id: trade.id, trade: { [field]: price } as any })
+              .catch((err: any) =>
+                /* Said out loud, for the same reason an inline edit says it:
+                   the line springs back on the next read and a silent snap is
+                   indistinguishable from the drag never having worked. */
+                toast({
+                  title: "That didn't save",
+                  description: String(err?.message ?? err).slice(0, 160),
+                  variant: "destructive",
+                }),
+              );
+          }}
+        />
+      </Suspense>
+    </>
+  );
 
   return (
     <div className="space-y-4" data-testid={`page-trade-${trade.id}`}>
@@ -1221,6 +1262,7 @@ export function TradeBody({
         </div>
       </div>
 
+      {chartFirst && chart}
       {/* ------------------------------ result ------------------------------ */}
       <Card className="border-card-border bg-card p-4">
         {/*
@@ -1566,40 +1608,7 @@ export function TradeBody({
 
       {/* Above the chart, because it is the reason there is no chart. A trade
           nothing can be read for says so once, here, with the fix attached. */}
-      <PairPicker trade={trade} />
-
-      <Suspense fallback={null}>
-        <TradeChart
-          trade={trade}
-          draft={preview}
-          /*
-           * Drag a level, and it is written when you let go.
-           *
-           * Only on release: every figure on this page is derived from these
-           * four numbers, and writing on each pixel of the drag would be a
-           * hundred saves for one decision. The line follows the pointer
-           * regardless — the chart moves it locally — so the gesture looks
-           * live while only its outcome is recorded.
-           */
-          onLevel={(field, price, done) => {
-            // A closed trade is a record: its lines are corrected in the
-            // editor, never by a drag here (chart-levels.ts).
-            if (!done || trade.status === "closed") return;
-            updateTrade
-              .mutateAsync({ id: trade.id, trade: { [field]: price } as any })
-              .catch((err: any) =>
-                /* Said out loud, for the same reason an inline edit says it:
-                   the line springs back on the next read and a silent snap is
-                   indistinguishable from the drag never having worked. */
-                toast({
-                  title: "That didn't save",
-                  description: String(err?.message ?? err).slice(0, 160),
-                  variant: "destructive",
-                }),
-              );
-          }}
-        />
-      </Suspense>
+      {!chartFirst && chart}
 
       {/* The question a finished trade is most often missing, asked where its
           answer is on screen. Gone once answered. */}

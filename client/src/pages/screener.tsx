@@ -463,7 +463,7 @@ export default function ScreenerPage() {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold">Relative strength vs {yardstick} · {span === "auto" ? tf : CHART_SPANS.find((x) => x.id === span)!.label}{shownUniverse !== "all" ? ` · ${ASSET_CLASS_LABEL[shownUniverse]}` : ""}</h2>
           <div className="ml-auto flex items-center gap-2">
-          <Segmented value={span} onChange={pickSpan} options={[{ id: "auto" as const, label: tf }, ...CHART_SPANS.map((x) => ({ id: x.id, label: x.label }))]} size="sm" ariaLabel="Chart span" testId="screener-chart-span" />
+          <Segmented value={span} onChange={pickSpan} options={[{ id: "auto" as const, label: "Auto" }, ...CHART_SPANS.map((x) => ({ id: x.id, label: x.label }))]} size="sm" ariaLabel="Chart span" testId="screener-chart-span" />
           <Button size="sm" variant="outline" className="h-7 px-2.5 text-[12px]" onClick={resetChart} title="Back to the top 8 and bottom 3, zoomed to fit" data-testid="screener-chart-reset">
             <RefreshCw className="mr-1 h-3 w-3" /> Reset
           </Button>
@@ -532,9 +532,12 @@ export default function ScreenerPage() {
             ))}
           </div>
         )}
-        <p className="mt-1.5 text-[12px] text-muted-foreground">
+        <details className="mt-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer hover:text-foreground">Ranking guide and chart controls</summary>
+          <p className="mt-2 max-w-prose leading-relaxed">
           RS change is the alt-over-BTC ratio's move over the timeframe; the arrow says whether the last period beat the mean of the ones before. <b>Candidate</b> = top 10% and accelerating, RVOL ≥ {settings?.rvolMin ?? 1.5}, not leverage-driven. <b>Rtg</b> is the 1–99 rank over 1D, 1W and 1M; <b>Alpha</b> the move with BTC's beta taken out; <b>Hold</b> what it keeps on BTC's red hours. Click a row for the coin. Its name puts it on the chart or takes it off; a double click keeps only it.
-        </p>
+          </p>
+        </details>
         <div className="mt-2">
           <ScreenerTable followed={followed} rows={rows} tf={tf} filter={filter} search={search} sector={sector} flowNote={flowNote} rvolMin={settings?.rvolMin ?? 1.5} charted={charted} onToggleChart={toggle} onSolo={solo} onOpen={setOpen} />
           {q && matches === 0 && (

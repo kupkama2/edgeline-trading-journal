@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { CARRY_DAYS, INST_NAME, biasText, coachName, coachShort, lastPrice, type CallCtx, type CoachTrade } from "@shared/call-sheet-view";
@@ -35,6 +36,7 @@ function TradingViewLink({ k, src }: { k: string; src?: string }) {
 
 /** A coach's live trade to copy: entry, stop and target exactly as posted, drawn on the price they belong to. */
 function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTrade; isNew: boolean; open: boolean; onToggle: () => void }) {
+  const focus = useLayout().version === "v5";
   const k = t.instrument || "";
   const rr = postedRR(t);
   const px = lastPrice(ctx.candles, k);
@@ -67,8 +69,12 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
         {rr ? <b className="text-xs tabular-nums">{rr.toFixed(1)}R</b> : null}
       </button>
-      <LeadLine t={t} className="text-[13px] font-medium" />
-      <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+      {(!focus || !open) && (
+        <>
+          <LeadLine t={t} className="text-[13px] font-medium" />
+          <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={200} from={tradeStart(t) / 1000} slot="signal" note="" testId={`call-chart-signal-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+        </>
+      )}
     </article>
   );
 }

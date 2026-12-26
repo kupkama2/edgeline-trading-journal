@@ -53,10 +53,12 @@ const TradeChart = lazy(() =>
 export function ReviewRow({
   trade: t,
   chartOpen = false,
+  embedded = false,
 }: {
   trade: TradeWithTags;
   /** Whether the chart starts up. A day says yes; a week says no. */
   chartOpen?: boolean;
+  embedded?: boolean;
 }) {
   const m = computeMetrics(t);
   const update = useUpdateTrade();
@@ -219,13 +221,13 @@ export function ReviewRow({
 
   return (
     <Card
-      className={`border-card-border bg-card p-3.5 transition-colors ${
+      className={embedded ? "border-0 bg-transparent p-0 shadow-none" : `border-card-border bg-card p-3.5 transition-colors ${
         done ? "border-gain/30" : ""
       }`}
       data-testid={`card-review-${t.id}`}
       data-reviewed={done ? "true" : "false"}
     >
-      <div className="flex flex-wrap items-center gap-2">
+      {!embedded && <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => navigate(`/trade/${t.id}`)}
@@ -277,7 +279,7 @@ export function ReviewRow({
             </>
           )}
         </span>
-      </div>
+      </div>}
 
       {/* A miss carries its screenshot; that IS the record for one. */}
       {shot && (

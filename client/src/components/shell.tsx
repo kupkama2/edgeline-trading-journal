@@ -186,10 +186,11 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },
     { id: "v4", title: "The sidebar stays, in the V4 colours" },
+    { id: "v5", title: "Focus · trading workspace and split journal" },
   ];
   return (
     <div
-      className={`${always ? "flex" : "hidden sm:flex"} items-center rounded-md border border-border/70 p-0.5`}
+      className={`${always ? "flex" : "hidden sm:flex"} items-center rounded-lg border border-border bg-background p-0.5`}
       role="group"
       aria-label="Layout"
       data-testid="layout-switch"
@@ -202,9 +203,9 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
           aria-pressed={version === o.id}
           title={o.title}
           data-testid={`button-layout-${o.id}`}
-          className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold uppercase tracking-wide transition-colors ${
+          className={`rounded-md px-1 py-1 sm:px-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide transition-colors ${
             version === o.id
-              ? "bg-secondary text-foreground"
+              ? "bg-secondary text-foreground ring-1 ring-inset ring-foreground/10"
               : "text-muted-foreground hover:text-foreground"
           }`}
         >
@@ -270,14 +271,14 @@ function ChapterChip() {
 
 function DemoBanner() {
   return (
-        <div className="border-b border-sky-500/30 bg-sky-500/10 px-4 py-1.5 text-center text-[12px] text-sky-300" data-testid="demo-banner">
-          You are looking at a demo journal: sample trades on real prices. Nothing you change is saved.{" "}
-          <button type="button" className="font-semibold underline underline-offset-2 hover:text-sky-200" onClick={startTour} data-testid="demo-tour">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 border-b border-border bg-muted/60 px-4 py-2 text-center text-xs text-muted-foreground" data-testid="demo-banner">
+          <span><strong className="text-foreground">Demo journal</strong> · Sample trades on real prices. Changes aren’t saved.</span>
+          <button type="button" className="font-semibold text-foreground underline underline-offset-4 hover:text-primary" onClick={startTour} data-testid="demo-tour">
             Tour
           </button>{" "}
           <button
             type="button"
-            className="font-semibold underline underline-offset-2 hover:text-sky-200"
+            className="font-semibold text-foreground underline underline-offset-4 hover:text-primary"
             onClick={() => (forgetKeptQueries(), void fetch("/api/logout", { method: "POST", credentials: "include" }).then(() => window.location.assign("/")))}
             data-testid="demo-leave"
           >
@@ -301,26 +302,30 @@ export function Shell({ children }: { children: React.ReactNode }) {
   if (version !== "v2")
     return (
       <ShellV3
-        docked={version === "v4"}
+        key={version === "v5" && session.data?.admin ? "owner-v5" : "standard"}
+        docked={version === "v4" || version === "v5"}
+        focus={version === "v5"}
         session={session.data}
+        notices={version === "v5" && <><ChapterChip /><PublicChip /></>}
         strip={
           <>
             <NyOpenChip />
             <EventsChip />
-            <StripFigures />
+            {version === "v5" ? <><EdgeScoreChip /><XpChip /></> : <StripFigures />}
             <span className="ml-auto flex items-center gap-1.5">
               <FollowedChip />
-              <ChapterChip />
-              <PublicChip />
+              {version !== "v5" && <><ChapterChip /><PublicChip /></>}
             </span>
           </>
         }
         foot={
           <>
-            <div className="flex items-center gap-1.5">
-              <EdgeScoreChip />
-              <XpChip />
-            </div>
+            {version !== "v5" && (
+              <div className="flex items-center gap-1.5">
+                <EdgeScoreChip />
+                <XpChip />
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <LayoutSwitch always />
               <ThemePicker />
@@ -329,7 +334,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </>
         }
       >
-        {session.data?.demo && <DemoBanner />}
+        {session.data?.demo && <div className="mb-5 overflow-hidden rounded-lg border-x border-t border-border"><DemoBanner /></div>}
         {session.data?.guest && <GuestBanner wallet={session.data.guest.wallet} until={session.data.guest.until} />}
         <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>
         {(session.data?.chat ?? session.data?.admin) && <ChatDock />}
@@ -370,15 +375,16 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   data-testid={`link-${label.toLowerCase()}`}
                   title={label}
                   aria-label={label}
+                  aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs xl:px-2.5 font-medium transition-colors whitespace-nowrap ${
                     active
-                      ? "bg-secondary text-foreground"
+                      ? "bg-secondary text-foreground ring-1 ring-inset ring-foreground/10"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
                   {/* The open tab keeps its name from md; the others are icons with a tooltip, named only when few enough to fit. */}
-                  <span className={active ? "hidden md:inline" : roomy ? "hidden xl:inline" : "hidden"}>{label}</span>
+                  <span className={active ? "hidden md:inline" : roomy ? "hidden sm:inline lg:hidden xl:inline" : "hidden md:inline lg:hidden"}>{label}</span>
                   {href === "/review" && <ReviewTabBadge />}
                 </Link>
               );
@@ -394,7 +400,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <PublicChip />
             <EdgeScoreChip />
             <XpChip />
-            <LayoutSwitch />
+            <LayoutSwitch always />
             <ThemePicker />
             <AccountMenu />
           </div>

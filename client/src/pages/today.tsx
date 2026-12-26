@@ -61,11 +61,11 @@ const H2 = ({ children }: { children: React.ReactNode }) => <h2 className="text-
 
 function Tile({ label, value, sub, cls = "" }: { label: string; value: string; sub: string; cls?: string }) {
   return (
-    <Card className="border-card-border bg-card px-3 py-2.5">
+    <div className="min-w-0 bg-card px-3 py-3 last:col-span-2 sm:last:col-span-1 sm:px-4">
       <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className={`font-mono text-xl font-semibold leading-tight ${cls}`}>{value}</p>
-      <p className="text-[12px] text-muted-foreground">{sub}</p>
-    </Card>
+      <p className={`my-1 font-mono text-xl font-semibold leading-tight tabular-nums ${cls}`}>{value}</p>
+      <p className="text-xs text-muted-foreground">{sub}</p>
+    </div>
   );
 }
 const tally = (t: Tally) => ({ value: t.trades ? fmtR(t.r, 1) : "0R", sub: `${t.trades ? `${fmtMoney(t.usd)} · ` : ""}${t.trades} ${t.trades === 1 ? "trade" : "trades"}`, cls: t.trades ? tone(t.r) : "text-muted-foreground" });
@@ -327,7 +327,8 @@ export default function TodayPage() {
   const { data: accountSettings = [] } = useAccountSettings();
   const { data: notes } = useDailyNotes();
   const admin = Boolean(session.data?.admin);
-  const scoreFirst = useLayout().version === "v4";
+  const { version } = useLayout();
+  const scoreFirst = version === "v4";
   const moves = useQuery<{ events: MoveEvent[] }>({ queryKey: ["/api/followed/moves"], retry: false, staleTime: 10 * 60_000, enabled: admin });
   // Only the latest export's day is needed here, not the whole Sigil record.
   const sigilDay = useQuery<{ day: string | null }>({ queryKey: ["/api/sigil/latest-day"], retry: false, staleTime: 10 * 60_000, enabled: admin });
@@ -494,7 +495,7 @@ export default function TodayPage() {
 
   // V4 leads with the score; V3 ends on it.
   const scoreTiles = b && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5" data-testid="today-score">
+        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-card-border bg-card-border shadow-sm sm:grid-cols-5" data-testid="today-score">
           <Tile label="Today" {...tally(b.today)} />
           <Tile label="This week" {...tally(b.week)} />
           <Tile label="This month" {...tally(b.month)} />
@@ -690,7 +691,7 @@ export default function TodayPage() {
       {/* --------------------------- plan and events -------------------------- */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="space-y-2.5 border-card-border bg-card p-4">
-          <H2>Today's plan</H2>
+          <H2>Plan</H2>
           <Plan day={day} />
           {score?.weakest && score.weakest.score != null && score.weakest.score < 90 && (
             <p className="rounded-md bg-secondary/40 px-2.5 py-2 text-xs" data-testid="today-fix">
@@ -699,7 +700,7 @@ export default function TodayPage() {
           )}
         </Card>
         <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-events">
-          <H2>Events today</H2>
+          <H2>Events</H2>
           {cal.isLoading && <p className="text-xs text-muted-foreground">Reading the calendar…</p>}
           {!cal.isLoading && events.length === 0 && <p className="text-sm text-muted-foreground">Nothing on the calendar today.</p>}
           <ul className="space-y-1.5">
@@ -721,7 +722,12 @@ export default function TodayPage() {
         </Card>
       </div>
 
-      {!scoreFirst && scoreTiles}
+      {version === "v5" && scoreTiles ? (
+        <details className="group rounded-xl border border-card-border bg-card">
+          <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">Performance</summary>
+          {scoreTiles}
+        </details>
+      ) : !scoreFirst && scoreTiles}
 
       {session.data?.admin && <Round day={day} />}
 

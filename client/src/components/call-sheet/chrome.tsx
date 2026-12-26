@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
@@ -523,6 +524,7 @@ const writeFolded = (f: ReadonlySet<string>) => {
 const ROWS = "mt-1 grid grid-flow-row-dense gap-x-8 pr-5 lg:grid-cols-2 rounded-md bg-secondary/20 px-1 [&>*:last-child]:border-b-0 lg:[&>*:nth-last-child(2)]:border-b-0";
 
 export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
+  const focus = useLayout().version === "v5";
   const { ctx } = sheet;
   const run = useMemo(() => runningTrades(ctx), [ctx]);
   // A click unfolds the trade under its row, a second click folds it back: the list stays where it is.
@@ -654,12 +656,16 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       .filter((x): x is [string, number, string, boolean] => typeof x[1] === "number" && Number.isFinite(x[1]))
       .map(([title, price, color, dashed]) => ({ title, price, color, dashed, strong: !dashed }));
     return (
-      <article key={t.id} className="flex min-w-0 flex-col gap-2 rounded-md border border-border/60 p-3" data-testid={`row-running-${t.id}`}>
+      <article key={t.id} className={focus && u.id === t.id ? "col-span-full min-w-0" : "flex min-w-0 flex-col gap-2 rounded-md border border-border/60 p-3"} data-testid={`row-running-${t.id}`}>
         <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
           {head(t)}
         </button>
-        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
-        {bar(t)}
+        {(!focus || u.id !== t.id) && (
+          <>
+            <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+            {bar(t)}
+          </>
+        )}
       </article>
     );
   };

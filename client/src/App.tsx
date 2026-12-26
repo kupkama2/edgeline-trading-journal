@@ -17,7 +17,8 @@ import { DenomProvider } from "@/lib/denom";
 import { LayoutProvider, useLayout } from "@/lib/layout";
 import { PublicModeProvider } from "@/lib/public-mode";
 import { ChapterProvider } from "@/lib/chapters";
-import { LoginGate } from "@/components/login-gate";
+import { useQuery } from "@tanstack/react-query";
+import { LoginGate, type SessionResponse } from "@/components/login-gate";
 import NotFound from "@/pages/not-found";
 import { adminOnly, adminOrDemo } from "@/components/admin-only";
 import Journal from "@/pages/journal";
@@ -56,9 +57,12 @@ const Portfolio = adminOnly(PortfolioPageLazy, NotFound);
 const Vaults = adminOnly(lazy(() => import("@/pages/vaults")), NotFound);
 const CallSheet = adminOnly(lazy(() => import("@/pages/call-sheet")), NotFound);
 
+const TradingHome = lazy(() => import("@/pages/trading-home"));
 const Today = lazy(() => import("@/pages/today"));
 function Home() {
   const { version } = useLayout();
+  const session = useQuery<SessionResponse>({ queryKey: ["/api/session"] });
+  if (version === "v5" && session.data?.admin) return <TradingHome terminal={!!session.data.terminal} />;
   return version !== "v2" ? <Today /> : <Journal />;
 }
 
@@ -106,7 +110,10 @@ function AppRouter() {
       <Switch location={onTrade ? lastPage.current : location}>
         {/* Home is the journal under V2 and the Today page under V3; the journal keeps an address of its own either way. */}
         <Route path="/" component={Home} />
+        <Route path="/today" component={Today} />
         <Route path="/journal" component={Journal} />
+        <Route path="/journal/log" component={Journal} />
+        <Route path="/journal/review" component={Journal} />
         <Route path="/calendar" component={Daily} />
         {/* The old address, kept working: it is in bookmarks and in every
             "open that day" handoff written before the rename. */}
@@ -122,6 +129,7 @@ function AppRouter() {
         <Route path="/terminal" component={Terminal} />
         {/* Opened on a market from the Call Sheet: /terminal/BTC. */}
         <Route path="/terminal/:symbol" component={Terminal} />
+        <Route path="/terminal/:symbol/:account/:side" component={Terminal} />
         <Route path="/screener" component={Screener} />
         <Route path="/paper" component={Paper} />
         <Route path="/portfolio" component={Portfolio} />
