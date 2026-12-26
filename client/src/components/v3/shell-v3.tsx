@@ -458,7 +458,7 @@ export function ShellV3({ session, strip, foot, docked = false, focus = false, n
         </div>
       </aside>
 
-      <main className={terminal ? "p-2 max-sm:pb-24 md:px-4" : `mx-auto ${focus ? "max-w-[1560px]" : dock ? "max-w-6xl" : "max-w-5xl"} px-3 py-5 max-sm:pb-24 md:px-6 md:py-6`}>{children}</main>
+      <main className={terminal ? "p-2 max-sm:pb-24 md:px-4" : `mx-auto ${focus ? "max-w-[1240px]" : dock ? "max-w-6xl" : "max-w-5xl"} px-3 py-5 max-sm:pb-24 md:px-6 md:py-6`}>{children}</main>
 
       {/* The jump list and its search library load on the first Ctrl K, not with every page. */}
       {jump && (

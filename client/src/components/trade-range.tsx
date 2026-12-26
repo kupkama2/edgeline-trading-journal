@@ -1,4 +1,4 @@
-import { priceRange, distance, type PriceRange } from "@/lib/price-range";
+import { priceRange, entryGap, distance, type PriceRange } from "@/lib/price-range";
 
 export function TradeRange({ short, ...levels }: PriceRange & { short?: boolean }) {
   const x = priceRange(levels, short);
@@ -32,4 +32,9 @@ export function TradeRange({ short, ...levels }: PriceRange & { short?: boolean 
       {x.target != null && <span className="text-gain">TP</span>}
     </span>
   );
+}
+
+export function EntryGap({ entry, mark, zone }: Pick<PriceRange, "entry" | "mark"> & { zone?: { lo: number; hi: number } | null }) {
+  const gap = entryGap(entry, mark, zone);
+  return <span className="whitespace-nowrap text-xs font-medium tabular-nums text-foreground" title={gap.title} aria-label={gap.title}>{gap.text}</span>;
 }

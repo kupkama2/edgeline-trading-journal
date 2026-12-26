@@ -354,7 +354,7 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
     return (
       <div key={k} className={`rounded-md border px-2 py-1.5 ${isOpen ? "border-primary/50" : "border-border"}`}>
       <div className="flex items-center gap-2">
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-x-3 text-left" onClick={() => u.toggle(k)} disabled={!g.source} aria-expanded={isOpen} data-testid={`button-news-${g.source}-${g.instruments[0] ?? ""}`}>
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-x-3 rounded px-2 py-1 text-left" onClick={() => u.toggle(k)} disabled={!g.source} aria-expanded={isOpen} data-testid={`button-news-${g.source}-${g.instruments[0] ?? ""}`}>
           <span className="w-36 shrink-0 truncate">{g.source ? <CoachTag ctx={ctx} id={g.source} /> : <span className={LABEL}>Update</span>}</span>
           <span className="min-w-0 flex-1 truncate text-xs font-semibold">
             {g.instruments.join(" ")}

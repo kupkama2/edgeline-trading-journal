@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coachRail, coachView, newsByThing, nextCoach, unseenMarks } from "../shared/call-sheet-coach";
+import { coachRail, coachView, postContext, newsByThing, nextCoach, unseenMarks } from "../shared/call-sheet-coach";
 import type { CallCtx, CallDoc, CoachTrade } from "../shared/call-sheet-view";
 
 const base = (calls: CallDoc[], trades: CoachTrade[] = [], extra: Partial<CallCtx> = {}): CallCtx => ({
@@ -235,4 +235,19 @@ describe("what is new in a group of lines", () => {
     ];
     expect(unseenMarks(items)).toEqual({ instruments: new Set(["ES", "NQ"]), trades: new Set(["t9"]) });
   });
+});
+
+it("isolates the selected item even with same-day posts, other coaches and trades on that market", () => {
+  const selected = { instrument: "BTC", levels: [{ label: "Hold", price: 99 }] };
+  const ctx = base([
+    { id: "earlier", date: DAY, at: DAY + "T08:00:00Z", source: "c-one", items: [{ instrument: "BTC", levels: [{ price: 88 }] }] },
+    { id: "latest", date: DAY, at: DAY + "T10:00:00Z", source: "c-one", items: [selected, { instrument: "ETH" }] },
+    { id: "other", date: DAY, source: "c-two", items: [{ instrument: "BTC" }] },
+  ], [{ id: "old", source: "c-one", instrument: "BTC", status: "open", date: DAY }]);
+  const btc = coachView(ctx, "c-one", DAY).instruments.find(i => i.instrument === "BTC")!;
+  const post = postContext(ctx, btc);
+  expect(post.calls).toEqual([{ ...ctx.calls[1], items: [selected] }]);
+  expect(post.trades).toEqual([]);
+  expect(postContext(ctx, { ...btc, item: null }).calls).toEqual([]);
+  expect(ctx.trades).toHaveLength(1);
 });

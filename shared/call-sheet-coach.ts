@@ -70,6 +70,12 @@ export interface CoachInstrument {
   /** Open or planned trades of this coach on it. */
   trades: number;
 }
+/** A post chart must not inherit other posts, symbol-wide positions or personal levels. */
+export function postContext(ctx: CallCtx, inst: CoachInstrument): CallCtx {
+  const { call, item } = inst;
+  return { ...ctx, calls: call && item ? [{ ...call, items: [item] }] : [], trades: [] };
+}
+
 export interface CoachTrades {
   open: CoachTrade[];
   planned: CoachTrade[];

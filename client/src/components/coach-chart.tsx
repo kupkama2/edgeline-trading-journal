@@ -5,7 +5,7 @@
 import { memo, Suspense, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useLocation } from "wouter";
 import { Activity, History, Maximize2 } from "lucide-react";
-import { biasText, fmtCallPrice } from "@shared/call-sheet-view";
+import { type CallCtx, biasText, fmtCallPrice } from "@shared/call-sheet-view";
 import type { ContextLevel } from "@shared/terminal-levels";
 import type { ChartDrawing } from "@shared/call-sheet-drawings";
 import type { ChartEdit, ChartLevel, ChartMark, ChartPosition } from "@/components/call-sheet/call-chart";
@@ -213,6 +213,7 @@ export function useMaValues(symbol: string | null, feed: Feed, lines: string[]) 
 export default function CoachChart({
   instrument,
   coach,
+  post,
   height = 420,
   lines,
   focus = null,
@@ -222,6 +223,7 @@ export default function CoachChart({
   instrument: string;
   /** One coach alone, or null for every coach switched on. */
   coach: string | null;
+  post?: CallCtx;
   height?: number;
   /** His notes' lines: one that names prices or moving averages is tied to the chart. */
   lines?: string[];
@@ -236,7 +238,7 @@ export default function CoachChart({
   const [tf, setTf] = useState<Tf>("15m");
   const { charted, feed, candles, held, loading } = useSheetBars(sym, tf);
   const last = candles.length ? candles[candles.length - 1].c : null;
-  const levels = useCoachLevels(charted, last, feed, coach);
+  const levels = useCoachLevels(charted, last, feed, coach, post);
   const [picked, setPicked] = useState<ContextLevel | null>(null);
   // The coaches' levels and trades alone by default; the owner's own indicators are one click, the Terminal another.
   const [mine, setMine] = useState(() => {
@@ -247,7 +249,7 @@ export default function CoachChart({
     }
   });
   const [, navigate] = useLocation();
-  const setup = useChartSetup(charted, tf, feed, mine);
+  const setup = useChartSetup(charted, tf, feed, !post && mine);
   // Only the levels he trades from (his longs and shorts, his boxes), or every level he marked.
   const [tradesOnly, setTradesOnly] = useState(() => {
     try {
@@ -265,7 +267,7 @@ export default function CoachChart({
   const unboxed = useMemo(() => levels.levels.filter((l) => !(l.trade && drawnByBox(l, [...boxes.waiting, ...boxes.past]))), [levels.levels, boxes]);
   const trading = useMemo(() => unboxed.filter((l) => l.trade).map((l) => ({ ...l, fade: Math.max(l.fade, 0.8) })), [unboxed]);
   const anyBox = boxes.waiting.length + boxes.past.length > 0;
-  const shown = tradesOnly && (trading.length || anyBox) ? trading : unboxed;
+  const shown = !post && tradesOnly && (trading.length || anyBox) ? trading : unboxed;
   // His lines read as prices: the averages at their value now, each "this, then that" as an arrow.
   const noLines = useMemo<string[]>(() => [], []);
   const noLevels = useMemo<ContextLevel[]>(() => [], []);
@@ -281,10 +283,10 @@ export default function CoachChart({
       return true;
     }
   });
-  const earlier = earlierOn ? levels.earlier : noLevels;
+  const earlier = !post && earlierOn ? levels.earlier : noLevels;
   const plain = useMemo(() => (earlier.length ? [...shown, ...earlier] : shown), [shown, earlier]);
   const onChart = !read ? plain : pinned ? [...levels.levels, ...earlier].filter(inFocus).map((l) => ({ ...l, fade: 1 })) : [...unboxed, ...earlier].map((l) => (inFocus(l) ? { ...l, fade: 1 } : { ...l, fade: Math.min(l.fade, 0.15) }));
-  const ifThen = reads.flatMap((r, i) => (r.link && (focus == null || i === focus || !pinned) ? [{ ...r.link, dim: focus != null && i !== focus, focus: i === focus }] : []));
+  const ifThen = reads.flatMap((r, i) => (r.link && (!post || i === focus) && (focus == null || i === focus || !pinned) ? [{ ...r.link, dim: focus != null && i !== focus, focus: i === focus }] : []));
   const flip = () => {
     const next = !tradesOnly;
     setTradesOnly(next);
@@ -297,7 +299,7 @@ export default function CoachChart({
   return (
     <div className="min-w-0 rounded-md border border-border" data-testid={`coach-chart-${sym}`}>
       <TfBar tf={tf} setTf={setTf}>
-        {(trading.length > 0 || anyBox) && trading.length < unboxed.length && (
+        {!post && (trading.length > 0 || anyBox) && trading.length < unboxed.length && (
           <button
             type="button"
             onClick={flip}
@@ -309,7 +311,7 @@ export default function CoachChart({
             {tradesOnly ? `Trades only · ${trading.length}` : `All levels · ${unboxed.length}`}
           </button>
         )}
-        {levels.earlier.length > 0 && (
+        {!post && levels.earlier.length > 0 && (
           <button
             type="button"
             onClick={() => {
@@ -328,7 +330,7 @@ export default function CoachChart({
             <History className="h-3.5 w-3.5" />
           </button>
         )}
-        <button
+        {!post && <button
           type="button"
           onClick={() => {
             setMine(!mine);
@@ -344,7 +346,7 @@ export default function CoachChart({
           data-testid="button-coach-chart-mine"
         >
           <Activity className="h-3.5 w-3.5" />
-        </button>
+        </button>}
         <button type="button" onClick={() => navigate(`/terminal/${encodeURIComponent(sym)}`)} title="Full screen: open on the Terminal" className="rounded p-1 text-muted-foreground hover:text-foreground" data-testid="button-coach-chart-full">
           <Maximize2 className="h-3.5 w-3.5" />
         </button>
@@ -356,7 +358,7 @@ export default function CoachChart({
           </p>
         ) : (
           <Suspense fallback={<div style={{ height }} className="animate-pulse rounded-md bg-secondary/30" />}>
-            <Candles keys={{ timeframes: TFS, onTimeframe: (f) => setTf(f as Tf) }} seriesKey={charted ?? sym} interval={tf} held={held} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={sym} context={onChart} ifThen={ifThen} ifThenMarks={read?.marks} onContextHover={onHoverLine ? (l) => { const i = l ? reads.findIndex((r) => r.prices.some((p) => linkNames({ text: "", ifPrice: p, cond: "above", word: "", targets: [] }, l.price, l.priceHigh))) : -1; onHoverLine(i < 0 ? null : i); } : undefined} contextMarks={levels.marks} days={levels.days} onContextPick={setPicked} {...setup.props} coachDrawings={levels.drawings} keptBoxes={waiting} keptFull positions={past} sourceName={(src) => levels.all.find((c) => c.id === src)?.name ?? src} />
+            <Candles keys={{ timeframes: TFS, onTimeframe: (f) => setTf(f as Tf) }} seriesKey={post ? JSON.stringify(["post", post.calls[0]?.id, sym]) : charted ?? sym} fitContext={!!post} interval={tf} held={held} candles={candles} levels={[]} loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)} height={height + setup.tall} drawingsKey={post ? undefined : sym} context={onChart} ifThen={ifThen} ifThenMarks={read?.marks} onContextHover={onHoverLine ? (l) => { const i = l ? reads.findIndex((r) => r.prices.some((p) => linkNames({ text: "", ifPrice: p, cond: "above", word: "", targets: [] }, l.price, l.priceHigh))) : -1; onHoverLine(i < 0 ? null : i); } : undefined} contextMarks={levels.marks} days={post ? undefined : levels.days} onContextPick={setPicked} {...setup.props} coachDrawings={post && pinned ? undefined : levels.drawings} keptBoxes={waiting} keptFull positions={past} sourceName={(src) => levels.all.find((c) => c.id === src)?.name ?? src} />
           </Suspense>
         )}
       </div>
@@ -381,6 +383,7 @@ const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTa
  */
 export function TradeTerminalChart({
   symbol,
+  personal = false,
   binancePair = false,
   levels,
   marks,
@@ -395,6 +398,7 @@ export function TradeTerminalChart({
   testId,
 }: {
   symbol: string;
+  personal?: boolean;
   binancePair?: boolean;
   levels: ChartLevel[];
   marks?: ChartMark[];
@@ -413,7 +417,7 @@ export function TradeTerminalChart({
   const fromMs = from != null ? from * 1000 : null;
   const [tf, setTf] = useState<Tf>(() => tfFor(fromMs));
   const { charted, feed, candles, held, loading } = useSheetBars(sym, tf, binancePair);
-  const setup = useChartSetup(charted, tf, feed);
+  const setup = useChartSetup(charted, tf, feed, personal);
   // A line being dragged: the box follows it before it is saved.
   const [drag, setDrag] = useState<{ id: string; price: number } | null>(null);
   const at = (id: string, saved: number | null | undefined) => (drag?.id === id ? drag.price : saved);
@@ -519,7 +523,7 @@ export function TradeTerminalChart({
               entryActions={edit && entry != null ? { price: entry, hasTp: typeof line("target")?.price === "number" || !line("target"), hasSl: typeof line("stop")?.price === "number" || !line("stop"), onTp: () => place("target"), onSl: () => place("stop") } : null}
               loadPage={(before) => fetchTerminalPage(charted ?? sym, tf, before, feed)}
               height={height + setup.tall}
-              drawingsKey={sym}
+              drawingsKey={personal ? sym : undefined}
               context={behind}
               contextMarks={arrows}
               {...setup.props}

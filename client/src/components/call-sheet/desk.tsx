@@ -1,6 +1,6 @@
 import { AuditButton } from "./audit";
 import { SymbolIcon } from "@/components/symbol-icon";
-import { TradeRange } from "@/components/trade-range";
+import { EntryGap, TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 import { Fragment, useMemo, useState } from "react";
 import { downColor, upColor } from "@/lib/chart-theme";
@@ -64,14 +64,14 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
   );
   return (
     <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex flex-wrap items-center gap-x-2 text-left hover:opacity-80">
+      <button type="button" onClick={onToggle} aria-expanded={open} className="flex flex-wrap items-center gap-x-2 rounded text-left hover:bg-secondary/50">
         {isNew && <span className="h-1.5 w-1.5 rounded-full bg-primary" title="New" />}
         <CoachTag ctx={ctx} id={t.source} short />
         <b className="text-sm">{focus && <SymbolIcon symbol={k} size={18} />}{k || "Trade"}</b>
         <SideBadge side={t.side} />
-        <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
+        <span className="ml-auto text-xs tabular-nums text-muted-foreground">{focus ? <EntryGap entry={t.entry} mark={px} zone={range} /> : away}</span>
         {rr ? <b className="text-xs tabular-nums">{rr.toFixed(1)}R</b> : null}
-        {focus && !open && <span className="mt-2 basis-full"><TradeRange order={t.entry} mark={px} stop={t.stop} target={t.target} short={t.side === "short"} /></span>}
+        {focus && !open && <span className="mt-2 basis-full"><TradeRange order={range && px != null ? Math.min(range.hi, Math.max(range.lo, px)) : t.entry} mark={px} stop={t.stop} target={t.target} short={t.side === "short"} /></span>}
       </button>
       {!focus && (
         <>
