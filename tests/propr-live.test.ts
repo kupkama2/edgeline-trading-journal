@@ -330,6 +330,38 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
     expect((await press("start")).status).toBe(409);
   });
+  it("saves its record on every pass with a position on, and the sheet does not count as changed by it", async () => {
+    const { callSheetGen } = await import("../server/storage");
+    await begin();
+    // Levels are worked too, as on an account whose other markets passed their test: they are read from the calls.
+    await store.set("meta", "pilotPrefs", JSON.stringify({ levelSources: ["coach-a"], instruments: ["NQ"] }), iso(NOW));
+    await store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), testOther: { at: iso(NOW), state: "passed", steps: [], fee: 0.00015 } }), iso(NOW));
+    await put(fresh());
+    await tick();
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    expect((await doc()).trades[0].state).toBe("open");
+    const listed: string[] = [];
+    const list = store.list.bind(store);
+    store.list = (c: string, since?: string) => (listed.push(c), list(c, since));
+    const gen = callSheetGen.docs;
+    const version = (await store.get("meta", "proprLive"))!.version;
+    for (let i = 1; i <= 3; i++) {
+      // The price moves between passes: the record holds it, so it is written again.
+      Object.assign(fake.positions[0], { markPrice: String(101 + i), unrealizedPnl: String(2 * i) });
+      await m.proprLiveTick(now() + 2000 + i * 20_000);
+    }
+    expect((await store.get("meta", "proprLive"))!.version).toBe(version + 3);
+    expect((await doc()).positions?.[0]).toMatchObject({ mark: 104, pnl: 6 });
+    // Nothing built once per change was thrown away: only the calls themselves were read, once a pass.
+    expect(callSheetGen.docs).toBe(gen);
+    expect(listed).toEqual(["trades", "trades", "trades"]);
+    // A call that is saved still counts.
+    await put(fresh({ id: "t2", instrument: "XRP" }));
+    expect(callSheetGen.docs).toBe(gen + 1);
+  });
   it("sends a call once, follows it in and out, and records the result", async () => {
     await begin();
     await put(fresh());
