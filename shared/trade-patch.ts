@@ -95,20 +95,48 @@ export const HOLD_MS = 20_000;
  * every few seconds. So they are held, and put on together: once there are HOLD_REPLAYS of them, or the oldest has
  * waited HOLD_MS, or the server has no more to do, or the page asks (it is being left). `put` takes them to the
  * list; `readWhole` reads the list again, for an answer that does not say what it wrote.
+ *
+ * Others replay the same trades: the server's own clock (server/chart-warm.ts) and a second tab. What they wrote is in
+ * no answer to this page. So when the server says nothing is left and the page still counts trades waiting, the whole
+ * list is read, once for each such trade: one that still waits after that read is not read for again.
  */
 export function replayHold(put: (replays: Replayed[]) => void, readWhole: () => void, now: () => number = Date.now) {
   let held: Replayed[] = [];
   let since = 0;
+  /** The trades the page still counts as waiting, and those the whole list has already been read for. */
+  let waiting: number[] = [];
+  const readFor = new Set<number>();
+  /** Waiting on the page, not held, and not yet read for: replayed by somebody else, or not at all. */
+  const unknown = () => {
+    const have = new Set(held.map((r) => r.id));
+    return waiting.filter((id) => !have.has(id) && !readFor.has(id));
+  };
   const flush = () => {
     const got = held;
     held = [];
     if (got.length) put(got);
   };
   return {
-    /** A sweep's answer. True when the next few may be asked for with these still held; otherwise all held are on the list, or the list is being read. */
+    /** The trades the page shows, each time they change. One seen with its replay on may be read for again, should it lose it. */
+    list(rows: { id: number; replay?: string | null }[]): void {
+      waiting = rows.filter((t) => !t.replay).map((t) => t.id);
+      for (const t of rows) if (t.replay) readFor.delete(t.id);
+    },
+    /**
+     * A sweep's answer. True when the next few are to be asked for whether or not the page's list changed: more is left
+     * to do, though what was just put on may all belong to trades the page does not show.
+     */
     take(answer: unknown): boolean {
       const a = answer as { done?: number; pending?: number } | null;
-      if (!a?.done) return flush(), false;
+      if (!a?.done) {
+        const missed = a?.done === 0 && a.pending === 0 ? unknown() : [];
+        if (!missed.length) return flush(), false;
+        for (const id of missed) readFor.add(id);
+        // It brings what is held too.
+        held = [];
+        readWhole();
+        return false;
+      }
       const replays = readReplays(a);
       if (!replays) {
         // The whole read that follows was asked for after everything held was written: it brings those too.
@@ -118,8 +146,11 @@ export function replayHold(put: (replays: Replayed[]) => void, readWhole: () => 
       }
       if (!held.length) since = now();
       held.push(...replays);
-      if ((a.pending ?? 0) > 0 && held.length < HOLD_REPLAYS && now() - since < HOLD_MS) return true;
-      return flush(), false;
+      const left = (a.pending ?? 0) > 0;
+      if (left && held.length < HOLD_REPLAYS && now() - since < HOLD_MS) return true;
+      const more = left || unknown().length > 0;
+      flush();
+      return more;
     },
     flush,
     /** Whether a trade's replay is held: done on the server, not yet on the list. */

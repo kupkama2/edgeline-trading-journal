@@ -13,7 +13,7 @@ import type { Express, Request, Response } from "express";
 import type { PairRef } from "@shared/binance";
 import { pairForTradeWithFallback } from "@shared/binance";
 import { venueOfAccount } from "@shared/hyperliquid";
-import { REPLAY_BEFORE_MS, REPLAY_VERSION, parseReplay, replayPlan, replayTrade } from "@shared/placement";
+import { REPLAY_BEFORE_MS, REPLAY_VERSION, parseReplay, replayPlan, replayTrade, replayable } from "@shared/placement";
 import type { Replayed } from "@shared/trade-patch";
 import type { TradeWithTags } from "@shared/schema";
 import { BAR_MS, type Interval } from "./binance";
@@ -26,7 +26,7 @@ const DAY = 86_400_000;
 const RETRY_MS = DAY;
 
 export const wanted = (t: TradeWithTags, now: number): boolean => {
-  if (t.status !== "closed" || t.paper || t.exitPrice == null || t.initialStop == null || !(t.entryPrice > 0) || t.contract?.trim()) return false;
+  if (!replayable(t)) return false;
   if (parseReplay(t.replay)) return false;
   // Asked before and no venue had the bars: not again for a day.
   try {

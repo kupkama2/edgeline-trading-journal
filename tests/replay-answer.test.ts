@@ -42,6 +42,8 @@ describe("replays put onto a list", () => {
     const next = withReplays(edited, [late, of(list[0], '{"v":1,"held":1}')]);
     expect(next[0].replay).toBe('{"v":1,"held":1}');
     expect(next[1]).toBe(edited[1]);
+    // The fields by name: one dropped from the list would let an old replay onto a changed plan, and keep it on the server.
+    expect([...REPLAY_PLAN].sort()).toEqual(["account", "direction", "entryPrice", "entryTime", "exitTime", "initialStop", "initialTarget", "pricePair"]);
     // Every field a replay is made from counts, and a field that is not there reads as an empty one.
     for (const k of REPLAY_PLAN) expect(replayPlan({ ...list[1], [k]: "other" })).not.toBe(late.plan);
     expect(replayPlan({ ...list[1], pricePair: undefined })).toBe(late.plan);
@@ -94,8 +96,8 @@ describe("replays held by the page before they go on the list", () => {
     const { hold, put } = make();
     let asked = 0;
     for (let i = 0; i < HOLD_REPLAYS / 5; i++) asked += hold.take(answer([1, 2, 3, 4, 5].map((n) => n + i * 5), 500)) ? 1 : 0;
-    // Every answer but the one that filled the hold asked for more with the list untouched.
-    expect(asked).toBe(HOLD_REPLAYS / 5 - 1);
+    // Every one asks for more, the one that filled the hold too: the trades put on may all be outside the page's chapter.
+    expect(asked).toBe(HOLD_REPLAYS / 5);
     expect(put).toHaveLength(1);
     expect(put[0]).toHaveLength(HOLD_REPLAYS);
     expect(hold.size).toBe(0);
@@ -107,7 +109,7 @@ describe("replays held by the page before they go on the list", () => {
     clock.t += HOLD_MS - 1;
     expect(hold.take(answer([2], 99))).toBe(true);
     clock.t += 1;
-    expect(hold.take(answer([3], 98))).toBe(false);
+    expect(hold.take(answer([3], 98))).toBe(true);
     expect(put).toEqual([[1, 2, 3]]);
     // The next hold counts its own time.
     clock.t += 5;
@@ -143,6 +145,141 @@ describe("replays held by the page before they go on the list", () => {
     hold.take(answer([3], 50));
     expect(hold.take(null)).toBe(false);
     expect(put).toEqual([[3]]);
+  });
+});
+
+/** A server with trades to replay, and pages that ask it the way the Placement card does, to the end. */
+describe("replays written by somebody else", () => {
+  const server = (ids: number[], cannot: number[] = []) => {
+    const db = new Map([...ids, ...cannot].map((id) => [id, null as string | null]));
+    const sweep = (max: number) => {
+      const due = Array.from(db.keys()).filter((id) => !db.get(id) && !cannot.includes(id));
+      const now = due.slice(0, max);
+      for (const id of now) db.set(id, `{"r":${id}}`);
+      return { done: now.length, pending: due.length - now.length, replays: now.map((id) => ({ id, replay: `{"r":${id}}`, plan: "p" })) };
+    };
+    return { db, sweep, rows: () => Array.from(db, ([id, replay]) => ({ id, replay })) };
+  };
+  const page = (s: ReturnType<typeof server>, shows: (id: number) => boolean = () => true) => {
+    let rows = s.rows();
+    const count = { whole: 0, asks: 0 };
+    const seen = () => rows.filter((t) => shows(t.id));
+    const list = (next: typeof rows) => {
+      rows = next;
+      hold.list(seen());
+    };
+    const hold = replayHold(
+      (rs) => list(rows.map((t) => ({ ...t, replay: rs.find((r) => r.id === t.id)?.replay ?? t.replay }))),
+      () => {
+        count.whole++;
+        list(s.rows());
+      },
+      () => 0,
+    );
+    hold.list(seen());
+    const waiting = () => seen().filter((t) => !t.replay).length;
+    /** One ask; whether the page would ask again: told to, or its count moved. */
+    const ask = () => {
+      const before = waiting();
+      if (!before) return false;
+      count.asks++;
+      return hold.take(s.sweep(5)) || waiting() !== before;
+    };
+    const run = (between: () => void = () => {}) => {
+      for (let i = 0; ask(); i++) {
+        if (i > 1000) throw new Error("the page never stops asking");
+        between();
+      }
+    };
+    return { hold, ask, run, waiting, count, list: () => list(s.rows()) };
+  };
+  const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => i + from);
+
+  it("reads the list once at the end when the server swept some between two asks", () => {
+    const s = server(ids(60));
+    const p = page(s);
+    p.run(() => s.sweep(2));
+    expect(p.waiting()).toBe(0);
+    expect(p.count.whole).toBe(1);
+  });
+
+  it("reads it once when the server had done them all before the first ask", () => {
+    const s = server(ids(3));
+    const p = page(s);
+    s.sweep(3);
+    p.run();
+    expect(p.waiting()).toBe(0);
+    expect(p.count).toEqual({ whole: 1, asks: 1 });
+  });
+
+  it("brings two tabs to the end, each reading at most once", () => {
+    const s = server(ids(120));
+    const a = page(s);
+    const b = page(s);
+    for (let on = true, i = 0; on; i++) {
+      if (i > 1000) throw new Error("never ends");
+      const x = a.ask();
+      on = b.ask() || x;
+    }
+    expect([a.waiting(), b.waiting()]).toEqual([0, 0]);
+    expect([a.count.whole, b.count.whole]).toEqual([1, 1]);
+  });
+
+  it("reads nothing when nobody else swept", () => {
+    for (const n of [1, 3, 5, 40, 63]) {
+      const p = page(server(ids(n)));
+      p.run();
+      expect(p.waiting()).toBe(0);
+      expect(p.count).toEqual({ whole: 0, asks: Math.ceil(n / 5) });
+    }
+  });
+
+  it("does not read again for a trade the server will not replay, on this visit or the next", () => {
+    const s = server(ids(3), [90, 91]);
+    const p = page(s);
+    p.run();
+    expect(p.waiting()).toBe(2);
+    expect(p.count.whole).toBe(1);
+    p.hold.list([]);
+    for (let i = 0; i < 5; i++) {
+      p.list();
+      p.run();
+    }
+    expect(p.count.whole).toBe(1);
+    // One more trade swept by somebody else is read for, once.
+    s.db.set(7, null);
+    p.list();
+    s.sweep(5);
+    p.run();
+    expect(p.waiting()).toBe(2);
+    expect(p.count.whole).toBe(2);
+  });
+
+  it("reads again for a trade that had its replay and lost it", () => {
+    const s = server(ids(1));
+    const p = page(s);
+    for (let i = 1; i <= 2; i++) {
+      s.sweep(1);
+      p.run();
+      expect(p.waiting()).toBe(0);
+      expect(p.count.whole).toBe(i);
+      s.db.set(1, null);
+      p.list();
+    }
+  });
+
+  it("goes on when what was put on the list is all outside the chapter on show", () => {
+    // The sweep starts with the newest; the page shows only the last 5 of 100.
+    const p = page(server(ids(100)), (id) => id > 95);
+    p.run();
+    expect(p.waiting()).toBe(0);
+    expect(p.count.whole).toBe(0);
+  });
+
+  it("leaves the list alone for a failed ask, or one the server had more to do after", () => {
+    const p = page(server(ids(3)));
+    for (const a of [null, {}, { done: 0, pending: 4, replays: [] }]) expect(p.hold.take(a)).toBe(false);
+    expect(p.count.whole).toBe(0);
   });
 });
 

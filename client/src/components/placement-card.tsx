@@ -3,8 +3,8 @@ import { Card } from "@/components/ui/card";
 import { apiRequest } from "@/lib/queryClient";
 import { applyReplays, invalidateTrades } from "@/lib/data";
 import { replayHold } from "@shared/trade-patch";
-import { closedTrades, computeMetrics, fmtR } from "@shared/metrics";
-import { BREAKEVEN_AT, STOP_WIDTHS, parseReplay, placement, type Bucket } from "@shared/placement";
+import { computeMetrics, fmtR } from "@shared/metrics";
+import { BREAKEVEN_AT, STOP_WIDTHS, parseReplay, placement, replayable, type Bucket } from "@shared/placement";
 import type { TradeWithTags } from "@shared/schema";
 
 const tone = (x: number) => (x > 0.05 ? "text-gain" : x < -0.05 ? "text-loss" : "text-muted-foreground");
@@ -54,13 +54,16 @@ const Fact = ({ n, what }: { n: string | number; what: string }) => (
   </span>
 );
 
+/** One for as long as the tab is open: which trades the list was already read for must outlive a visit to the page. */
+const hold = replayHold(applyReplays, invalidateTrades);
+
 /**
  * Where the stops, targets and entries have been paying or costing: every closed trade played again on the candles
  * by the server (shared/placement.ts) and read here for whatever chapter and style the page is on. Trades not yet
  * replayed are asked for a few at a time while the card is open.
  */
 export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
-  const closed = useMemo(() => closedTrades(trades).filter((t) => !t.paper && t.initialStop != null && t.exitPrice != null && !t.contract?.trim()), [trades]);
+  const closed = useMemo(() => trades.filter(replayable), [trades]);
   const rows = useMemo(
     () =>
       closed.flatMap((t) => {
@@ -82,11 +85,11 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
    * nothing is read again; and it is put on the list every few answers, not each one, so the page is worked out
    * again a few times a minute at most. The count below moves with every answer all the same.
    */
-  const [hold] = useState(() => replayHold(applyReplays, invalidateTrades));
-  // One more than the answers held: asks for the next few without the list having changed.
+  // Moved on to ask for the next few without the list having changed.
   const [round, setRound] = useState(0);
   const busy = useRef(false);
   const shown = useRef(true);
+  useEffect(() => hold.list(closed), [closed]);
   useEffect(() => {
     if (!pending || busy.current) return;
     busy.current = true;
@@ -96,20 +99,22 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
       .catch(() => false)
       .then((more) => {
         busy.current = false;
-        // The list changing asks for the next few on its own; while answers are held, the round does.
+        // After a list just changed has been drawn, which asks on its own: the count would jump back for a moment.
         // Answered after the page was left: nothing will ask again, so what is held goes on now.
-        if (more && shown.current) setRound((n) => n + 1);
+        if (more && shown.current) setTimeout(() => setRound((n) => n + 1), 0);
         else hold.flush();
       });
-  }, [pending, round, hold]);
+  }, [pending, round]);
   // Leaving the page with answers held: they go onto the list, or it would say "to go" for trades already done.
   useEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;
       hold.flush();
+      // Not on show: nothing to read the list for.
+      hold.list([]);
     };
-  }, [hold]);
+  }, []);
   const waiting = hold.size ? closed.filter((t) => !t.replay && !hold.has(t.id)).length : pending;
 
   if (!p && !pending) return null;

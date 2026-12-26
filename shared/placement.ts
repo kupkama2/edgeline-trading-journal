@@ -163,6 +163,11 @@ export function replayPlan(t: { [K in (typeof REPLAY_PLAN)[number]]?: unknown })
   return JSON.stringify(REPLAY_PLAN.map((k) => t[k] ?? null));
 }
 
+/** Whether a trade can be replayed at all: the server replays these and no others, and the page counts only these as still to do. */
+export function replayable(t: { status: string; paper?: boolean | null; exitPrice: number | null; initialStop: number | null; entryPrice: number; contract?: string | null }): boolean {
+  return t.status === "closed" && !t.paper && t.exitPrice != null && t.initialStop != null && t.entryPrice > 0 && !t.contract?.trim();
+}
+
 export function parseReplay(raw: unknown): ReplayFacts | null {
   if (typeof raw !== "string" || !raw) return null;
   try {
