@@ -1,5 +1,5 @@
 import { TradeDrawer } from "@/components/trade-drawer";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLayout } from "@/lib/layout";
 import { Link, useLocation } from "wouter";
 import { ClipboardPaste, EyeOff, SlidersHorizontal } from "lucide-react";
@@ -24,7 +24,7 @@ import { AttentionRow } from "@/pages/journal-v2";
 import { FillDialog, ImportTradesDialog } from "@/lib/lazy-parts";
 import { useOutcomeWatch } from "@/lib/outcome-watch";
 import type { TradeWithTags } from "@shared/schema";
-import { fmtMoney, fmtR } from "@shared/metrics";
+import { computeMetrics, fmtMoney, fmtR } from "@shared/metrics";
 import { dayLabel, groupByDay } from "@shared/verdict";
 import { openRisk } from "@shared/exposure";
 import { splitOpen } from "@shared/managed";
@@ -49,6 +49,17 @@ const TradeChart = lazy(() => import("@/components/trade-chart").then((m) => ({ 
  */
 const DAY_PREVIEW = 5;
 type Show = "all" | "open" | "unreviewed";
+
+/** What a closed trade came to, in the drawer's heading: the drawer lies over its row. */
+function DrawerResult({ t }: { t: TradeWithTags }) {
+  const m = computeMetrics(t);
+  const tone = (n: number) => n > 0 ? "text-gain" : n < 0 ? "text-loss" : "";
+  return <>
+    {m.actualPnL != null && <b className={tone(m.actualPnL)}>{fmtMoney(m.actualPnL)}</b>}
+    {m.actualR != null && <b className={tone(m.actualR)}>{fmtR(m.actualR)}</b>}
+    <span className="text-xs text-muted-foreground">{t.exitTime ? new Date(t.exitTime).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""}</span>
+  </>;
+}
 
 export default function JournalV3() {
   const { data: trades, isLoading, isError, error, refetch } = useTrades();
@@ -126,6 +137,17 @@ export default function JournalV3() {
   const selectedTrade = selected == null ? null : (scoped.find((t) => t.id === selected) ?? null);
   const unreviewedIds = useMemo(() => new Set(unreviewed.map((t) => t.id)), [unreviewed]);
   const next = nextUnreviewed(order, selected, unreviewedIds);
+  // Gone over from the drawer, a trade leaves the list of those to review: the one after it takes its place.
+  const listed = useRef(order);
+  useLayoutEffect(() => {
+    const was = listed.current;
+    listed.current = order;
+    if (!focus || show !== "unreviewed" || picked == null || order.includes(picked)) return;
+    const at = was.indexOf(picked);
+    const left = scoped.find((t) => t.id === picked);
+    if (at < 0 || !left || !isReviewed(left)) return;
+    setPicked(was.slice(at + 1).find((id) => order.includes(id)) ?? order[0] ?? null);
+  }, [order, focus, show, picked, scoped]);
   const goNext = () => {
     if (next == null) return;
     setPicked(next);
@@ -351,7 +373,7 @@ export default function JournalV3() {
 
       {/* ---------------------------- the selected trade ---------------------------- */}
       {selectedTrade && (
-        <TradeDrawer symbol={selectedTrade.symbol} side={selectedTrade.direction} source="Journal" onClose={() => setPicked(null)}>
+        <TradeDrawer symbol={selectedTrade.symbol} side={selectedTrade.direction} source="Journal" facts={selectedTrade.status === "closed" && <DrawerResult t={selectedTrade} />} onClose={() => setPicked(null)}>
         <Card className={focus ? "space-y-3 border-0 bg-transparent shadow-none" : "space-y-3 border-card-border bg-card p-3 sm:p-4"} data-testid="journal-pane">
           {!focus && journalActions}
           {!focus && selectedTrade.pairId && <PairSection trade={selectedTrade} />}

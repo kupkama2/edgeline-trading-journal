@@ -1,6 +1,8 @@
 import { marketTab } from "./view-presets";
 import type { Feed } from "./terminal";
 
+/** Sent by the search with a market's name, for a Terminal already open. */
+export const PICK_MARKET = "edgeline.pick-market";
 export type MarketTab = { symbol: string; interval: string; feed: Feed };
 
 // Only chart state survives navigation. Draft orders stay in the active ticket.

@@ -658,7 +658,8 @@ html[data-scoped] body::after {
   }
   @media (max-width: 639px) {
     & :is([data-testid="chat-open"], [data-testid="dock-terminal-news-open"], [data-testid="dock-terminal-trades-open"]),
-    & [data-tools-open=false] [data-testid="drawing-bar"] { display: none; }
+    & [data-tools-open=false] [data-testid="drawing-bar"] > :not([data-testid="drawing-settings"]) { display: none; }
+    & [data-tools-open=false] [data-testid="drawing-bar"] { width: 0; }
     & [data-testid="screener-legend"] {
       flex-wrap: nowrap;
       overflow-x: auto;

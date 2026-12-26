@@ -34,6 +34,9 @@ const TradeChart = lazy(() =>
   import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })),
 );
 
+/** Notes typed and not saved yet, by trade: a row closed and opened again still has them. */
+const drafts = new Map<number, string>();
+
 /**
  * One trade, being judged after the fact.
  *
@@ -65,7 +68,7 @@ export function ReviewRow({
   const { data: demons = [] } = useMistakeTags();
   const { toast } = useToast();
   // The trade's one note (shared/notes.ts): the second look is added to it.
-  const [note, setNote] = useState(t.notes ?? "");
+  const [note, setNote] = useState(drafts.get(t.id) ?? t.notes ?? "");
   /*
    * Whether the box holds something typed here and not yet saved. Until it
    * does, the box follows the trade: the day's debrief files a note onto
@@ -73,12 +76,16 @@ export function ReviewRow({
    * the note it was opened with would send that stale one back with the
    * next verdict pressed and wipe the newer note out.
    */
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(drafts.has(t.id));
   useEffect(() => {
     // Exactly equal, not equal once trimmed: a space typed after a save is the start of the next word, not nothing.
     if (!dirty) setNote(t.notes ?? "");
     else if (note === (t.notes ?? "")) setDirty(false);
   }, [t.notes, dirty, note]);
+  useEffect(() => {
+    if (dirty) drafts.set(t.id, note);
+    else drafts.delete(t.id);
+  }, [t.id, dirty, note]);
   const [reading, setReading] = useState(false);
   const [read, setRead] = useState<string | null>(null);
   const [showChart, setShowChart] = useState(chartOpen);

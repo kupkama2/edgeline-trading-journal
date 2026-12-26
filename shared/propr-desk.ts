@@ -46,6 +46,8 @@ export interface DeskOrder {
   at: string | null;
   /** The trade Edgeline follows that it belongs to. */
   trade: string | null;
+  /** The position an exit is on now: none for one that came with an entry still waiting. */
+  position?: string;
 }
 export interface DeskPosition {
   id: string;
@@ -116,13 +118,14 @@ const nearest = (side: "long" | "short", px: number[], stop: boolean): number | 
 /** The account as it is. `ownerOf` names the followed trade an order belongs to. */
 export function deskOf(positions: PxPosition[], orders: DeskPx[], ownerOf: (o: DeskPx) => string | null, tradeOf: (p: PxPosition) => string | null): Desk {
   const markOf = (o: PxOrder) => num(positions.find((p) => p.base === o.base && sideOf(p) === sideOf(o))?.markPrice);
+  const guards = new Map(positions.flatMap((p) => exitsOf(p, orders).map((o) => [o.orderId, p.positionId] as const)));
   return {
     positions: positions.map((p) => {
       const side = sideOf(p);
       const px = (kind: DeskOrder["kind"]) => exitsOf(p, orders).filter((o) => kindOf(o, num(p.markPrice)) === kind).map((o) => num(o.triggerPrice));
       return { id: p.positionId, coin: p.base, side, qty: num(p.quantity), entry: num(p.entryPrice), mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100, stop: nearest(side, px("stop"), true), target: nearest(side, px("target"), false), trade: tradeOf(p), waiting: waitingOn(p, orders).length };
     }),
-    orders: orders.filter(isLive).map((o) => ({ id: o.orderId, coin: o.base, side: sideOf(o), kind: kindOf(o, markOf(o)), price: num(o.triggerPrice) || num(o.price), qty: Math.max(0, num(o.quantity) - num(o.cumulativeQuantity)), at: o.createdAt ?? null, trade: ownerOf(o) })),
+    orders: orders.filter(isLive).map((o) => ({ id: o.orderId, coin: o.base, side: sideOf(o), kind: kindOf(o, markOf(o)), price: num(o.triggerPrice) || num(o.price), qty: Math.max(0, num(o.quantity) - num(o.cumulativeQuantity)), at: o.createdAt ?? null, trade: ownerOf(o), ...(guards.has(o.orderId) ? { position: guards.get(o.orderId) } : {}) })),
   };
 }
 

@@ -158,7 +158,7 @@ function HandRow({ id, coin, side, what, pnl, children, position, order }: { pos
         <span className="ml-auto text-muted-foreground">{what}</span>
         </>}
       </button>
-      {shown && <TradeDrawer symbol={shortCoin(coin)} side={side} source="Propr · By hand" onClose={() => setShown(false)}>
+      {shown && <TradeDrawer symbol={shortCoin(coin)} side={side} source="Propr · By hand" facts={pnl != null && <b className={tone(pnl)}>{fmtMoney(pnl)}</b>} onClose={() => setShown(false)}>
         {focus && (position || order) && <Suspense fallback={<div className="h-96 animate-pulse bg-secondary" />}>
           <TradeTerminalChart symbol={coin} height={420} testId="propr-manual-chart"
             levels={[
@@ -435,6 +435,12 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
       </button>
       {!focus && controls}
       {shown && <TradeDrawer symbol={t.instrument} side={t.ticket.side} source={`Propr · ${hand ? "You" : coachName(sheet.ctx, t.source)}`}
+        facts={<>
+          {pnl != null && <b className={tone(pnl)}>{fmtMoney(pnl)}</b>}
+          {t.state !== "resting" && pnl != null && t.ticket.risk > 0 && <b className={tone(pnl)}>{rText(pnl / t.ticket.risk)}</b>}
+          <span className="text-xs text-muted-foreground">Risk {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}</span>
+          <span className="text-xs text-muted-foreground">Entry {hlWire(t.fill ?? t.ticket.entry)}</span>
+        </>}
         onClose={() => {setManaging(false); setShown(false);}}>
       {call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
       {!call && (

@@ -19,7 +19,7 @@ import { SymbolIcon } from "@/components/symbol-icon";
 import { useChartHabits } from "@/lib/chart-habits";
 import { useTakenIn } from "@/lib/kept";
 import { SCAN_KEY, marketKey, noteLook, readRecent, readScanAdded, scanNames, toggleScanAdded, type SwitchRow } from "@/lib/chart-recent";
-import { lastTab, readMarketTabs, visitMarket } from "@/lib/market-tabs";
+import { PICK_MARKET, lastTab, readMarketTabs, visitMarket } from "@/lib/market-tabs";
 import { QuickSwitch } from "@/components/terminal/quick-switch";
 import { type ListMarket, changeRows, currentList, listed, marketsOf, resolveMarket, toggleMarket, useWatchlists } from "@/lib/watchlists";
 import { useAllTrades } from "@/lib/data";
@@ -410,6 +410,8 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const asked = routed?.symbol ? decodeURIComponent(routed.symbol).toUpperCase() : null;
   const took = useRef<string | null>(was ? `${asked}|${rules.length}` : null);
   useEffect(() => {
+    // Back at the plain address: the same market asked for again is news.
+    if (!asked) took.current = null;
     if (!asked || took.current === `${asked}|${rules.length}`) return;
     // The list of markets came later: only the name asked for is made whole, not a market picked since.
     const seen = took.current?.startsWith(`${asked}|`);
@@ -418,6 +420,15 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     setSymbol(!chartOnly && rules.some((r) => r.symbol === `${asked}USDT`) ? `${asked}USDT` : asked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked, rules, chartOnly]);
+  // Picked in the search while its address is already open: the address does not change, the market does.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const name = (e as CustomEvent<string>).detail;
+      setSymbol(rules.some((r) => r.symbol === `${name}USDT`) ? `${name}USDT` : name);
+    };
+    window.addEventListener(PICK_MARKET, on);
+    return () => window.removeEventListener(PICK_MARKET, on);
+  }, [rules]);
   // The level clicked on the chart: what it is and what its coach said, under the chart.
   const [picked, setPickedLevel] = useState<ContextLevel | null>(null);
   // Where the level was clicked, inside the chart's box: the card opens beside it.
@@ -1856,13 +1867,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           {hlSymbol && (
             <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
               <div className="grid min-w-0" data-testid="terminal-hl-below">
-                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
+                <HlDesk otherMarkets={<OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />} ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
                       if (n > 0) setTradesOpen(true);
                     }} />
                 <TerminalRules coin={hlSymbol} />
                 <SetupWatches coin={hlSymbol} bars={candles} />
               </div>
-              <OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />
             </BottomDock>
           )}
           {coach.said.length > 0 && (

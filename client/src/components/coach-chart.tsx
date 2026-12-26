@@ -531,6 +531,7 @@ export function TradeTerminalChart({
               position={box}
               onPick={pick?.active ? pick.onPick : null}
               startAt={fromMs}
+              endAt={box?.whole ? box.to ?? null : undefined}
             />
           </Suspense>
         )}
