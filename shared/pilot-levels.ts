@@ -125,15 +125,16 @@ function planOf(s: LevelStrategy, l: PilotLevel, bars: PilotBar[], since: number
 /**
  * One level traded one way, from the bars alone. Null while there is nothing to hold: no confirmation yet, or a
  * level this way does not trade. `since` is when it began to be worked (seconds).
+ * `risked`: dollars. Worked out anew from the first bar each time, so a trade that is on is given the size it has.
  */
-export function runLevel(s: LevelStrategy, l: PilotLevel, bars: PilotBar[], since: number, nowMs: number): PilotPos | null {
+export function runLevel(s: LevelStrategy, l: PilotLevel, bars: PilotBar[], since: number, nowMs: number, risked = PILOT_RISK_INFERRED): PilotPos | null {
   const plan = planOf(s, l, bars, since);
   if (!plan || plan === "none") return null;
   const long = plan.side === "long";
   const per = Math.abs(plan.entry - plan.stop);
   if (!(per > 0)) return null;
   const last = bars.length ? bars[bars.length - 1].t : since;
-  const pos: PilotPos = { id: levelPosId(s, l), source: l.source, instrument: l.instrument, market: marketOf(l.instrument), side: plan.side, tier: 2, risk: PILOT_RISK_INFERRED, entry: plan.entry, want: plan.entry, stop0: plan.stop, stop: plan.stop, target: null, qty: PILOT_RISK_INFERRED / per, state: "waiting", seenAt: since, checkedTo: last, left: 1, realised: 0, took: [], strategy: s };
+  const pos: PilotPos = { id: levelPosId(s, l), source: l.source, instrument: l.instrument, market: marketOf(l.instrument), side: plan.side, tier: 2, risk: risked, entry: plan.entry, want: plan.entry, stop0: plan.stop, stop: plan.stop, target: null, qty: risked / per, state: "waiting", seenAt: since, checkedTo: last, left: 1, realised: 0, took: [], strategy: s };
   let filled = -1;
   for (let i = plan.fromIdx; i <= plan.toIdx && i < bars.length; i++) {
     const b = bars[i];
