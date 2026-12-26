@@ -411,6 +411,15 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** How often an order nobody follows was asked to be cancelled, by its id. */
 const strayTries = new Map<string, number>();
+/** How old an order must be before it counts as one nobody follows. */
+const STRAY_AGE_MS = 3 * 60_000;
+/** When this server began (ms). For its first minutes the one it replaces may still be making passes. */
+const BEGAN = Date.now();
+/**
+ * Trades whose resting order the server being replaced at a deploy took back by mistake (26 Dec 2026), by the call
+ * and the moment it was sent: sent again, once, when that server is surely gone.
+ */
+const LOST: Record<string, number> = { "2026-12-25-loma-zec-1": 1798246185198 };
 /** When the account was last read (ms). */
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
@@ -589,7 +598,8 @@ async function pass(now: number): Promise<void> {
   const strays = (calls.size ? await listed.all().catch(() => [] as PxOrder[]) : []).filter((o) => isLive(o) && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && !(num(o.cumulativeQuantity) > 0) && !followed.has(o.base) && !followed.has(short(o.asset)) && !positions.some((p) => short(p.base) === short(o.base)) && (strayTries.get(o.orderId) ?? 0) < 3);
   for (const o of strays) {
     const ms = ulidMs(o.intentId);
-    if (ms == null || now - ms > PROPR_LIMITS.staleWaitMs) continue;
+    // One just sent may be followed by the other server of a deploy, whose record is newer: left alone at first.
+    if (ms == null || now - ms < STRAY_AGE_MS || now - ms > PROPR_LIMITS.staleWaitMs) continue;
     if (!Array.from(calls.keys()).some((id) => ["entry", "entry2", "entry3", "entry4"].some((part) => idOf(account, ms, id, part) === o.intentId))) continue;
     strayTries.set(o.orderId, (strayTries.get(o.orderId) ?? 0) + 1);
     try {
@@ -610,6 +620,7 @@ async function pass(now: number): Promise<void> {
   }
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit).map((t) => t.id));
+  if (now - BEGAN > STRAY_AGE_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
