@@ -115,6 +115,14 @@ class FakePropr {
   posts = 0;
   /** Take the next order in, then drop the line. */
   loseNext = false;
+  /** Lists begun (their first page), by name: "orders", "positions", "trades". */
+  reads: string[] = [];
+  /** Drop the line on the next read of a list. */
+  loseRead = false;
+  /** Every request made of Propr, whether it got an answer or not. */
+  log: { method: string; path: string; q: URLSearchParams }[] = [];
+  /** Answer a request badly before it gets anywhere: "cut" drops the line, a number is the status sent back. */
+  fail: ((method: string, path: string, q: URLSearchParams) => "cut" | number | null | undefined) | null = null;
   refuse: ((o: any) => boolean) | null = null;
   /** Say yes to an order and never list it. */
   swallow: ((o: any) => boolean) | null = null;
@@ -149,7 +157,10 @@ class FakePropr {
     const path = u.pathname.replace(/^\/v1/, "");
     // Pages of two, whatever is asked for: the reader must not trust the page size.
     const short = (x: any) => (this.shortNames && String(x.base).includes(":") ? { ...x, asset: x.base, base: x.base.split(":")[1] } : x);
-    const page = (list: unknown[]) => ({ status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } });
+    const page = (list: unknown[]) => {
+      if (method === "GET" && !Number(u.searchParams.get("offset"))) this.reads.push(path.split("/").pop()!);
+      return { status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } };
+    };
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
     if (path === "/challenge-attempts/att") return { status: 200, json: { attemptId: "att", accountId: "acc", ...this.phase } };
     if (path.includes("/margin-config/")) {
@@ -248,9 +259,19 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       let out: { status: number; json: unknown };
       if (String(url).includes("propr.xyz")) {
+        const u = new URL(String(url));
+        const asked = { method: String(init?.method ?? "GET"), path: u.pathname.replace(/^\/v1/, ""), q: u.searchParams };
+        fake.log.push(asked);
+        const bad = fake.fail?.(asked.method, asked.path, asked.q);
+        if (bad === "cut") throw new TypeError("fetch failed");
+        if (bad) return new Response(JSON.stringify({ message: "no" }), { status: bad, headers: { "content-type": "application/json" } });
         out = fake.keys.includes(init?.headers?.["X-API-Key"]) ? fake.handle(String(url), init?.method ?? "GET", body) : { status: 401, json: { message: "unknown key" } };
         if (fake.loseNext && init?.method === "POST") {
           fake.loseNext = false;
+          throw new TypeError("fetch failed");
+        }
+        if (fake.loseRead && (init?.method ?? "GET") === "GET" && /\/(orders|positions|trades)\?/.test(String(url))) {
+          fake.loseRead = false;
           throw new TypeError("fetch failed");
         }
       } else out = { status: 200, json: venue(body) };
@@ -276,7 +297,9 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     press = (what, id, more) => to("live")({ do: what, id, ...more });
     saveKey = (key) => to("key")({ key });
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // Every test loads the server anew, with a connection pool of its own: closed, or the database runs out of them.
+    await (await import("../server/db")).sql.end({ timeout: 2 });
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.doUnmock("undici");
@@ -352,6 +375,218 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await Promise.all([tick(), tick()]);
     expect(fake.entries).toHaveLength(1);
     expect((await doc()).trades[0].sends).toEqual([]);
+  });
+  it("reads the account's lists once a pass, however many trades run", async () => {
+    await begin();
+    for (const [id, instrument] of [["t1", "ABC"], ["t2", "ETH"], ["t3", "SOL"]]) await put(fresh({ id, instrument }));
+    // A fourth on a coin already taken: kept out for now, and looked at again on every pass.
+    await put(fresh({ id: "t4", instrument: "ABC", entry: 99 }));
+    await tick();
+    await tick();
+    expect(fake.entries).toHaveLength(3);
+    fake.reads = [];
+    await tick();
+    expect(fake.reads.sort()).toEqual(["orders", "positions", "trades"]);
+    // And still each trade's own orders: one filled is seen as on, the others left resting.
+    fake.fill(fake.entries[1]);
+    await tick();
+    expect((await doc()).trades.map((t) => t.state).sort()).toEqual(["open", "resting", "resting"]);
+  });
+  it("asks once more for a list whose answer was lost", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    fake.loseRead = true;
+    await tick();
+    expect(fake.loseRead).toBe(false);
+    expect((await doc()).trades[0].state).toBe("open");
+  });
+  it("still manages a coin's trade when the account's whole order list is too long to read", async () => {
+    await begin();
+    await put(fresh());
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    for (const o of fake.entries) fake.fill(o);
+    await tick();
+    expect((await doc()).trades.map((t) => t.state)).toEqual(["open", "open"]);
+    // Ninety finished orders of another coin, two to a page: more than the forty pages the reader walks.
+    for (let i = 0; i < 90; i++) fake.orders.push(order({ orderId: `old${i}`, intentId: `old${i}`, base: "XRP", status: "filled" }));
+    expect((await press("close", "t1")).status).toBe(200);
+    fake.log = [];
+    await m.proprLiveTick(now() + 10_000);
+    // The whole list is walked once in a pass, not once more for every trade: it is no shorter the second time.
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !r.q.get("base")).length).toBeLessThanOrEqual(40);
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 10_000);
+    expect(fake.positions.map((p) => [p.base, Number(p.quantity) > 0])).toEqual([["ABC", false], ["ETH", true]]);
+    expect((await doc()).trades.map((t) => [t.id, t.state, t.how])).toEqual([["t2", "open", undefined], ["t1", "done", "closed by you"]]);
+    // The other one keeps its stop.
+    expect(fake.on.filter((o) => o.base === "ETH" && o.type === "stop_market")).toHaveLength(1);
+  });
+  it("counts a pass in which no running trade's orders could be read as one that failed", async () => {
+    await begin();
+    await put(fresh());
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    await tick();
+    expect(fake.on).toHaveLength(6);
+    // One coin's orders still read: the pass did its work.
+    fake.fail = (method, path, q) => (method === "GET" && path.endsWith("/orders") && q.get("base") !== "ETH" ? 500 : null);
+    await expect(tick()).resolves.toBeUndefined();
+    // None read: the pass failed, and nothing was touched.
+    fake.fail = (method, path) => (method === "GET" && path.endsWith("/orders") ? 500 : null);
+    await expect(tick()).rejects.toThrow(/orders could not be read/);
+    expect(fake.on).toHaveLength(6);
+    expect((await doc()).trades.map((t) => t.state)).toEqual(["resting", "resting"]);
+    fake.fail = null;
+    await expect(tick()).resolves.toBeUndefined();
+  });
+  it("tells the owner once after five minutes of passes that could read no running trade's orders", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    await tick();
+    const told = vi.spyOn(await import("../server/telegram"), "sendTelegram").mockResolvedValue(true);
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failed = () => said.mock.calls.filter((c) => /^\[propr-live\] (?!ABC)/.test(String(c[0]))).length;
+    const alerts = () => told.mock.calls.filter((c) => /cannot be read for five minutes/.test(String(c[0]))).length;
+    fake.fail = (method, path) => (method === "GET" && path.endsWith("/orders") ? 500 : null);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      m.startProprLive(20_000);
+      for (let i = 1; i <= 16; i++) {
+        vi.advanceTimersByTime(20_000);
+        // The pass runs on the real clock: waited for until it has been written down as failed.
+        for (let waited = 0; failed() < i && waited < 400; waited++) await new Promise((r) => setTimeout(r, 5));
+        expect(failed()).toBe(i);
+        expect(alerts()).toBe(i < 15 ? 0 : 1);
+      }
+    } finally {
+      vi.useRealTimers();
+      said.mockRestore();
+      told.mockRestore();
+    }
+    expect(fake.on).toHaveLength(3);
+  });
+  it("reads the orders again for the next trade once the pass has cancelled or sent one", async () => {
+    await begin();
+    await put(fresh());
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    await tick();
+    const [first, second] = (await doc()).trades;
+    expect([first.state, second.state]).toEqual(["resting", "resting"]);
+    expect((await press("close", first.id)).status).toBe(200);
+    // While the first one's order is being cancelled, the second one's fills at Propr.
+    let cancels = 0;
+    fake.fail = (method, path) => {
+      if (method === "POST" && path.endsWith("/cancel") && !cancels++) fake.fill(fake.entries.find((o) => o.base === second.ticket.coin));
+      return null;
+    };
+    fake.log = [];
+    await m.proprLiveTick(now() + 10_000);
+    expect(cancels).toBeGreaterThan(0);
+    // The list was read before the cancel and again after it, and the second trade was looked at on the later one.
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !Number(r.q.get("offset"))).length).toBeGreaterThanOrEqual(2);
+    expect((await doc()).trades.find((t) => t.id === second.id)!.state).toBe("open");
+  });
+  it("looks at each trade with its own coin's orders only: another coin's stop does not count as this one's", async () => {
+    await begin();
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ETH" && o.type === "stop_market")).toHaveLength(1);
+    // A second trade whose stop Propr keeps refusing, while the first one's stop is on the book.
+    fake.attach = false;
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries.find((o) => o.base === "ABC"));
+    fake.refuse = (o) => o.type === "stop_market" && o.base === "ABC";
+    for (let i = 0; i < 9; i++) await tick();
+    expect(fake.positions.map((p) => [p.base, Number(p.quantity) > 0])).toEqual([["ETH", true], ["ABC", false]]);
+  });
+  it("does not keep a read of the whole list that failed: the next trade asks again", async () => {
+    await begin();
+    // A market beside crypto has no read of its own, only the whole list.
+    fake.mark = 3000;
+    fake.shortNames = true;
+    expect((await press("testOther")).status).toBe(200);
+    fake.orders = [];
+    await put(fresh({ id: "g1", instrument: "XAU", entry: 2990, stop: 2960, target: 3100 }));
+    await tick();
+    await tick();
+    await put(fresh());
+    await tick();
+    await tick();
+    // The newest is looked at first: the coin, then gold.
+    expect((await doc()).trades.map((t) => [t.ticket.coin, t.state])).toEqual([["ABC", "resting"], ["xyz:GOLD", "resting"]]);
+    fake.fill(fake.entries.find((o) => o.base === "xyz:GOLD"));
+    // Every read of the whole list is lost until the coin's trade has given up on it and asked for its own.
+    const own = () => fake.log.some((r) => r.q.get("base") === "ABC");
+    fake.log = [];
+    fake.fail = (method, path, q) => (method === "GET" && path.endsWith("/orders") && !q.get("base") && !own() ? "cut" : null);
+    await tick();
+    // The coin's trade fell back on its own read, once; gold asked for the whole list again and was seen filled.
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && r.q.get("base") && !Number(r.q.get("offset"))).map((r) => r.q.get("base"))).toEqual(["ABC"]);
+    expect((await doc()).trades.map((t) => [t.ticket.coin, t.state])).toEqual([["ABC", "resting"], ["xyz:GOLD", "open"]]);
+  });
+  it("never sends an order, a cancel or a leverage change a second time when it got no answer", async () => {
+    await begin();
+    const api = await import("../server/propr-api");
+    const sent = () => fake.log.filter((r) => r.method !== "GET").map((r) => `${r.method} ${r.path.replace("/accounts/acc", "")}`);
+    for (const bad of ["cut", 500] as const) {
+      fake.fail = (method) => (method === "GET" ? null : bad);
+      fake.log = [];
+      await expect(api.propr.send("acc", [])).rejects.toBeInstanceOf(api.ProprNoAnswer);
+      await expect(api.propr.cancel("acc", "o1")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+      // The leverage that is on is the one counted with.
+      expect(await api.propr.leverage("acc", "ABC", 5)).toBe(1);
+      expect(sent()).toEqual(["POST /orders", "POST /orders/o1/cancel", "PUT /margin-config/urn%3Acfg"]);
+    }
+    // And in the loop: an order Propr took before the line dropped went out once in that pass. The stand-in would
+    // not list a second one, so it is the requests that are counted.
+    fake.fail = null;
+    fake.loseNext = true;
+    await put(fresh());
+    fake.log = [];
+    await tick();
+    expect(fake.loseNext).toBe(false);
+    expect(sent().filter((x) => x.startsWith("POST"))).toEqual(["POST /orders"]);
+    expect(fake.entries).toHaveLength(1);
+  });
+  it("does not ask again for a read Propr answered with too many requests", async () => {
+    await begin();
+    const api = await import("../server/propr-api");
+    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).length;
+    fake.fail = (_, path) => (path.endsWith("/trades") ? 429 : null);
+    fake.log = [];
+    await expect(api.propr.fills("acc")).rejects.toMatchObject({ slow: true });
+    expect(asked()).toBe(1);
+    // A server's own fault is asked once more, and no more than that.
+    fake.fail = (_, path) => (path.endsWith("/trades") ? 503 : null);
+    fake.log = [];
+    await expect(api.propr.fills("acc")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+    expect(asked()).toBe(2);
+  });
+  it("does not ask again for a read that took more than three seconds to fail", async () => {
+    await begin();
+    const api = await import("../server/propr-api");
+    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).length;
+    const clock = Date.now.bind(Date);
+    let passed = 0;
+    const at = vi.spyOn(Date, "now").mockImplementation(() => clock() + passed);
+    try {
+      for (const [took, times] of [[3_001, 1], [2_500, 2]]) {
+        // The line drops, that long after the request went out.
+        fake.fail = (_, path) => (path.endsWith("/trades") ? ((passed += took), "cut") : null);
+        fake.log = [];
+        await expect(api.propr.fills("acc")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+        expect(asked()).toBe(times);
+      }
+    } finally {
+      at.mockRestore();
+    }
   });
   it("puts back a stop that went missing", async () => {
     await begin();
@@ -705,6 +940,146 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 140_000 + i * 20_000);
     expect((await doc()).trades.find((t) => t.id === "ns")).toMatchObject({ state: "open", stop: 96 });
     expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market").map((o) => o.triggerPrice)).toEqual(["96"]);
+  });
+  it("holds a call back until the owner lets it go, and takes back an order resting for it", async () => {
+    await begin();
+    // Saved with a hold, and a new call of the coach who ladders his bids: neither goes out, waiting or with the coach in.
+    await put(fresh({ id: "h1", entry: 100, stop: 95, hold: true } as never));
+    await put(fresh({ id: "h2", instrument: "BTC", source: "haven-loma", entry: 100, stop: 95, status: "open" }));
+    await tick();
+    await tick();
+    expect(fake.entries).toEqual([]);
+    expect((await doc()).waiting?.map((w) => w.cond)).toEqual(["held for your plan", "held for your plan"]);
+    expect((await doc()).decisions).toEqual([]);
+    // He lets one go: it is sent as any call.
+    await put(fresh({ id: "h1", entry: 100, stop: 95, hold: true, own: { hold: false } } as never));
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
+    // And holds it again: the order is taken back.
+    await put(fresh({ id: "h1", entry: 100, stop: 95, own: { hold: true } } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.on.filter((o) => o.base === "ABC")).toEqual([]);
+  });
+  it("works a zone in parts: the rest goes out once the first order is seen, one stop covers what is on, and nothing rests once it is over", async () => {
+    await begin();
+    const zone = (x: object = {}) => fresh({ id: "lz", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
+    await put(zone());
+    await tick();
+    // Only the first until Propr lists it: refused, nothing else would be left behind.
+    expect(fake.entries.map((o) => o.price)).toEqual(["100"]);
+    await tick();
+    await tick();
+    expect(fake.entries.map((o) => o.price)).toEqual(["100", "99", "98", "97"]);
+    const stops = () => fake.on.filter((o) => o.type === "stop_market");
+    expect(stops()).toHaveLength(4);
+    expect((await doc()).trades[0]).toMatchObject({ id: "lz", state: "resting" });
+    // The coach getting in does not take it back to be sent again.
+    await put(zone({ status: "open" }));
+    await m.proprLiveTick(now() + 90_000);
+    await m.proprLiveTick(now() + 110_000);
+    expect(fake.entries.filter((o) => o.status === "open")).toHaveLength(4);
+    // The first fills: its own stop covers it, and the ones that come with the resting parts are left alone.
+    fake.fill(fake.entries[0]);
+    await m.proprLiveTick(now() + 130_000);
+    await m.proprLiveTick(now() + 150_000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open" });
+    expect(stops()).toHaveLength(4);
+    expect(fake.posts).toBe(4);
+    // A part fills: one stop for all that is on, the two it replaces cleared, the resting parts' own still there.
+    fake.fill(fake.entries[1]);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 170_000 + i * 20_000);
+    const qty = Number(fake.positions[0].quantity);
+    expect(qty).toBeCloseTo(Number(fake.entries[0].quantity) + Number(fake.entries[1].quantity), 6);
+    const mine = stops().filter((o) => Number(o.quantity) >= qty - 1e-9);
+    expect(mine).toHaveLength(1);
+    expect(mine[0].triggerPrice).toBe("92");
+    expect(stops()).toHaveLength(3);
+    const d = await doc();
+    expect(d.trades[0].added).toBe(1);
+    expect(d.trades[0].rest).toBeGreaterThan(0);
+    // He is out: what rests is taken back, the position closed, and nothing of it stays on the book.
+    await put(zone({ status: "win" }));
+    for (let i = 0; i < 6; i++) await m.proprLiveTick(now() + 260_000 + i * 20_000);
+    expect(fake.on).toEqual([]);
+    expect(Number(fake.positions[0].quantity)).toBe(0);
+    expect((await doc()).trades[0]).toMatchObject({ id: "lz", state: "done" });
+  });
+  it("keeps a part of a zone that fills while the first order is gone, and takes the rest back when the coach takes profit", async () => {
+    await begin();
+    const zone = (x: object = {}) => fresh({ id: "lz", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, ...x } as never);
+    await put(zone());
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.entries).toHaveLength(4);
+    // The first is cancelled by hand, a part beyond it fills, and one read of the positions misses it.
+    fake.entries[0].status = "cancelled";
+    fake.fill(fake.entries[1]);
+    const held = fake.positions;
+    fake.positions = [];
+    await m.proprLiveTick(now() + 30_000);
+    expect(fake.on.filter((o) => o.type === "stop_market").length).toBeGreaterThan(0);
+    expect((await doc()).trades[0].state).not.toBe("done");
+    fake.positions = held;
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 50_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "lz", state: "open" });
+    const qty = Number(fake.positions[0].quantity);
+    expect(fake.on.some((o) => o.type === "stop_market" && Number(o.quantity) >= qty - 1e-9 && o.triggerPrice === "92")).toBe(true);
+    // He takes some off: nothing more is added, and the stops and targets of what rested go with it.
+    await put(zone({ status: "open", events: [{ at: iso(now() + 100_000), kind: "tp", pct: 50, price: 105 }] }));
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 120_000 + i * 20_000);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+    expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
+    // The filled part's own target, and the one left by the order cancelled by hand.
+    expect(fake.on.filter((o) => o.type === "take_profit_limit")).toHaveLength(2);
+    expect((await doc()).trades[0].rest).toBe(0);
+  });
+  it("does not let go of an order Propr has not listed yet when it is no longer wanted: it is taken back once it shows", async () => {
+    await begin();
+    await put(fresh({ id: "nl", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.entries).toHaveLength(1);
+    // Propr has it, its list does not show it yet, and the call is held meanwhile.
+    const there = fake.orders;
+    fake.orders = [];
+    await put(fresh({ id: "nl", entry: 100, stop: 95, own: { hold: true } } as never));
+    await m.proprLiveTick(now() + 22_000);
+    expect((await doc()).trades.find((t) => t.id === "nl")).toMatchObject({ state: "resting" });
+    // Not sent a second time while it is waited for.
+    expect(fake.orders).toEqual([]);
+    fake.orders = there;
+    for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 42_000 + i * 20_000);
+    expect(fake.on.filter((o) => o.base === "ABC")).toEqual([]);
+    expect((await doc()).trades.find((t) => t.id === "nl")).toBeUndefined();
+    // One that never shows is let go of after a minute.
+    await put(fresh({ id: "nv", instrument: "BTC", entry: 100, stop: 95 }));
+    await m.proprLiveTick(now() + 120_000);
+    fake.orders = fake.orders.filter((o) => o.base !== "BTC");
+    await put(fresh({ id: "nv", instrument: "BTC", entry: 100, stop: 95, own: { hold: true } } as never));
+    await m.proprLiveTick(now() + 140_000);
+    expect((await doc()).trades.find((t) => t.id === "nv")).toBeDefined();
+    await m.proprLiveTick(now() + 200_000);
+    expect((await doc()).trades.find((t) => t.id === "nv")).toBeUndefined();
+  });
+  it("takes back an order of its own that no trade follows, and leaves alone anyone else's and a position's", async () => {
+    await begin();
+    await put(fresh({ id: "st", entry: 100, stop: 95, target: 115 }));
+    await put(fresh({ id: "sp", instrument: "BTC", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.on.filter((o) => o.base === "ABC")).toHaveLength(3);
+    // The record of both is lost, and both calls are held so that nothing is sent anew. One has filled meanwhile.
+    fake.fill(fake.entries.find((o) => o.base === "BTC"));
+    const d = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...d, trades: [], decisions: [] }), iso(Date.now()));
+    await put(fresh({ id: "st", entry: 100, stop: 95, target: 115, own: { hold: true } } as never));
+    await put(fresh({ id: "sp", instrument: "BTC", entry: 100, stop: 95, own: { hold: true } } as never));
+    // Somebody else's order on a coin of its own.
+    fake.orders.push({ ...fake.orders[0], orderId: "X1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", base: "SOL", status: "open" });
+    await tick();
+    // Only the entry is cancelled here: on Propr its stop and target go with it.
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toEqual([]);
+    expect(fake.on.filter((o) => o.base === "ABC" && o.type === "stop_market")).toHaveLength(1);
+    expect(fake.on.filter((o) => o.base === "SOL")).toHaveLength(1);
+    // The position keeps its stop.
+    expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market")).toHaveLength(1);
   });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
