@@ -141,6 +141,23 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect((await (await pull("collection=calls&since=2999-01-01T00:00:00.000Z")).json()).docs).toHaveLength(0);
       expect((await (await pull("collection=meta&ids=1")).json()).docs.map((d: any) => d.id).sort()).toEqual(["feed", "pinegen"]);
 
+      {
+        // A position's value moves with its price every five minutes and no page shows it: the page's copy stays good.
+        const page = (tag?: string) => fetch(`${base}/api/call-sheet`, { headers: { ...owner, ...(tag ? { "If-None-Match": tag } : {}) } });
+        const wallet = (data: object) => push([{ op: "update", collection: "trades", id: "t1", data }], TOKEN);
+        await wallet({ unrealizedUsd: 10, positionUsd: 1000 });
+        const seen = await page();
+        expect((await seen.json()).trades[0]).toEqual({ id: "t1", source: "coach-a", instrument: "SOL", status: "open", entry: 100 });
+        await wallet({ unrealizedUsd: 25, positionUsd: 1015 });
+        expect((await page(seen.headers.get("etag")!)).status).toBe(304);
+        // It is still kept for the tasks, and anything the page does show is a new sheet.
+        expect((await (await pull("collection=trades&id=t1")).json()).data).toMatchObject({ unrealizedUsd: 25, positionUsd: 1015 });
+        await wallet({ unrealizedUsd: 30, sizeUsd: 2000 });
+        const next = await page(seen.headers.get("etag")!);
+        expect([next.status, (await next.json()).trades[0].sizeUsd]).toEqual([200, 2000]);
+        await wallet({ unrealizedUsd: null, positionUsd: null, sizeUsd: null });
+      }
+
       // What the reading left undone, for the task alone, until it is settled.
       const gaps = (token = TOKEN) => fetch(`${base}/api/call-sheet/gaps`, { headers: { Authorization: `Bearer ${token}` } });
       expect((await gaps("wrong")).status).toBe(401);
