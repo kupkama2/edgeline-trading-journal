@@ -255,6 +255,27 @@ function cachedStore<S extends session.Store>(store: S): S {
   return store;
 }
 
+/**
+ * The session table's store, with one fault of the library's taken out: it looks once for its table, on the first
+ * session it reads, and keeps the promise of that look for good. When the database could not be reached at that
+ * moment the kept promise is a failed one, and every later read of a session fails with it: every page answers 500
+ * until the server is restarted, with the database long back. Here a failed look is forgotten, so the next request
+ * looks again; a look that worked is kept as before.
+ */
+export function sessionStoreClass(PgStore: ReturnType<typeof connectPgSimple>) {
+  type Inner = { _rawEnsureSessionStoreTable(): Promise<void> };
+  return class SessionStore extends PgStore {
+    #table: Promise<void> | undefined;
+    _ensureSessionStoreTable(noTableCreation?: boolean): Promise<void> {
+      if (noTableCreation) return Promise.resolve();
+      return (this.#table ??= (this as unknown as Inner)._rawEnsureSessionStoreTable().catch((err) => {
+        this.#table = undefined;
+        throw err;
+      }));
+    }
+  };
+}
+
 export function setupAuth(app: Express) {
   const misconfigured = authConfigError(process.env);
   if (misconfigured) throw new Error(`[auth] ${misconfigured}`);
@@ -264,7 +285,7 @@ export function setupAuth(app: Express) {
 
   // Sessions live in Postgres, not memory: Render's free tier spins the service
   // down when idle, and an in-memory store would log you out on every wake.
-  const PgStore = connectPgSimple(session);
+  const PgStore = sessionStoreClass(connectPgSimple(session));
   const sessions = session({
     name: "edgeline.sid",
     secret: process.env.SESSION_SECRET || randomBytes(32).toString("hex"),
