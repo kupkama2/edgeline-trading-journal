@@ -1,3 +1,6 @@
+import { positionLedger } from "@shared/fills";
+import { TradeRange } from "@/components/trade-range";
+import { useLayout } from "@/lib/layout";
 /**
  * The quiet rows.
  *
@@ -31,7 +34,7 @@ import {
 import { useUpdateTrade, useTrades, prefetchTradeCandles } from "@/lib/data";
 import { tiltFromHere } from "@shared/tilt";
 import { markNote, standingOf, type Mark } from "@shared/marks";
-import { lockedIn, riskLeft, stopWasMoved } from "@shared/stops";
+import { currentStop, lockedIn, riskLeft, stopWasMoved } from "@shared/stops";
 import type { TradeWithTags } from "@shared/schema";
 import { computeMetrics, fmtAmount, fmtFees, fmtMoney, fmtR } from "@shared/metrics";
 import { tradeVerdict, isWin, type Verdict } from "@shared/verdict";
@@ -396,6 +399,7 @@ export function OpenTradeRowV2({
   onAdd: () => void;
   onTake: () => void;
 }) {
+  const focus = useLayout().version === "v5";
   const standing = mark ? standingOf(t, mark.price) : null;
   const note = mark ? markNote(mark, markWhen(mark.at)) : null;
   const long = t.direction === "long";
@@ -452,13 +456,16 @@ export function OpenTradeRowV2({
         {long ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
       </span>
       <span className="inline-flex min-w-[3.25rem] shrink-0 items-center gap-1.5 font-mono text-sm font-semibold"><SymbolIcon symbol={t.symbol} size={16} />{t.symbol}</span>
+      {focus ? <span className="order-last basis-full">
+        <TradeRange entry={t.fills?.length ? positionLedger(t).avgEntry : t.entryPrice} stop={currentStop(t)} target={t.initialTarget} mark={mark?.price} short={!long} />
+      </span> : (
       <span
         className="font-mono text-[12px] text-muted-foreground max-sm:hidden"
         data-testid={`row-v2-size-${t.id}`}
       >
         {maskIfQuote(t.sizeUnit, num(t.size))}
         {t.sizeUnit === "quote" ? " USD" : ""}
-      </span>
+      </span>)}
       <span
         className={`font-mono text-[12px] ${
           locked != null ? "text-gain/90" : "text-muted-foreground"

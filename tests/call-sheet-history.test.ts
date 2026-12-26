@@ -32,6 +32,8 @@ describe("price since a call", () => {
     const t = Date.parse("2026-03-08T10:00:00Z") / 1000;
     const bars = [{ t, h: 122, l: 120, c: 121 }, { t: t + 3600, h: 121, l: 117, c: 118 }, { t: t + 7200, h: 133, l: 118, c: 132 }];
     expect(priceSince(bars, t)).toBe("from 121: low 117 (03-08 11:00) then high 133 (03-08 12:00), now 132");
+    expect(priceSince(bars, t, t + 3600)).toContain("now 118");
+    expect(priceSince(bars, t, t + 3599)).toBe("");
     expect(priceSince(bars, t + 7200)).toBe("");
   });
 });

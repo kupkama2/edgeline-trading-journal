@@ -9,6 +9,8 @@ import { hexToHsl } from "@/lib/chart-theme";
  */
 export const THEMES = [
   { id: "chart", name: "Chart", dark: true, swatch: "hsl(224 100% 58%)" },
+  { id: "lagoon", name: "Lagoon", dark: true, swatch: "#48d6ca" },
+  { id: "iris", name: "Iris", dark: true, swatch: "#b3a0ff" },
   { id: "ember", name: "Ember", dark: true, swatch: "hsl(6 85% 57%)" },
   { id: "terminal", name: "Terminal", dark: true, swatch: "hsl(145 75% 44%)" },
   { id: "midnight", name: "Midnight", dark: true, swatch: "hsl(213 95% 60%)" },
