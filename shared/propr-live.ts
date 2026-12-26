@@ -87,6 +87,8 @@ export interface LiveTrade {
   at: number;
   /** When the coach posted it (ms). */
   posted: number;
+  /** On a market beside crypto: the call was clear enough for a crypto trade's risk when it was sent. */
+  clear?: boolean;
   /** How much of the call was the coach's own when it was taken. */
   conf?: CallConfidence;
   /** The coach's own numbers, to notice him changing them. */
@@ -127,11 +129,13 @@ export interface LiveTrade {
   cuts?: { at: string; pct: number; key?: string }[];
   /** When a stop was last sent for the position (ms). */
   stopSent?: number;
+  /** How much of it that stop was for. */
+  stopQty?: number;
   /** A zone worked in parts: the orders resting beyond the first, once sent, each with the stop and target that come with it. */
   rungs?: { id: string; stop: string; target?: string }[];
   /** The coach is out on a candle closing beyond `price`: the stop on the book is the wider `hard`, for a price that runs before the candle ends. */
   soft?: SoftStop;
-  /** What those still resting would lose at the stop in force, and how many have filled. */
+  /** What those still resting would lose at the stop in force, and how many have filled. Without a zone: what is left of its one order, filled in part. */
   rest?: number;
   added?: number;
   /** Of `rungs`, the ids taken back only because too much was on: sent again once there is room. `again` counts the times. */
@@ -254,7 +258,9 @@ export const scaleWanted = (t: LiveTrade, asked: Record<string, number> | undefi
 /** Whether something the owner pressed has not been carried out yet: a close, a part off, another size, his stop, orders to take back after Stop. */
 export function livePending(d: { on: boolean; trades: LiveTrade[]; scale?: Record<string, number> }): boolean {
   return d.trades.some((t) => {
-    if (t.state === "done") return false;
+    // Taken back to go out again at the size he asked for: the pass saves that before it sends the new order, and
+    // read just then the page saw nothing left to wait for and looked again only fifteen seconds later.
+    if (t.state === "done") return t.how === "resized" && !t.filledAt && !t.quit;
     if (t.quit || t.sends.length > 0 || cutWaits(t)) return true;
     if (t.state === "resting") return !d.on || scaleWanted(t, d.scale) !== (t.scale ?? 1);
     // The one in force is rounded to the market's steps.
@@ -325,9 +331,12 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
   return { day, total };
 }
 
-/** Where the account stands for the next call: its own trades, and anything else found on it. */
-export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], day: number): ProprBook {
+/** Where the account stands for the next call: its own trades, and anything else found on it. `fills` as Propr lists them, for what is booked already. */
+export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], fills: PxFill[], nowMs: number): ProprBook {
+  const { day, total } = results(fills, positions, nowMs);
   const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map() };
+  // What the followed trades stand at now is in both results: taken out, as their risk is counted whole, from the entry.
+  let now = 0;
   for (const p of positions) book.sides.set(p.base, p.positionSide === "short" ? "short" : "long");
   for (const o of orders) if (isLive(o)) book.sides.set(o.base, o.positionSide === "short" ? "short" : "long");
   for (const t of doc.trades) {
@@ -335,12 +344,19 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     const k = t.ticket;
     const pos = positions.find((p) => p.positionId === t.positionId);
     const left = t.state === "open" && pos ? num(pos.quantity) : k.size;
+    // Price through the stop before it is out: it has lost more than its risk.
+    const down = t.state === "open" && pos ? -num(pos.unrealizedPnl) : 0;
+    now -= down;
+    // Gone from the list with a result booked: closed, though the record waits a few passes to call it so. Its loss is in the day.
+    const gone = t.state === "open" && !pos && !!t.positionId && fills.some((f) => f.positionId === t.positionId && num(f.realizedPnl) !== 0);
+    // Out of what was filled, the fee of the way in is in the day too.
+    const paid = t.state === "open" ? 1 : 2;
     const dir = k.side === "long" ? 1 : -1;
     if (k.rungs) {
       // In parts: what is on, from where it was filled, and what still rests. Before any is sent, the whole of it.
       const all = k.size + k.rungs.reduce((x, r) => x + r.size, 0);
       const fill = pos && num(pos.entryPrice) > 0 ? num(pos.entryPrice) : k.entry;
-      const on = t.state === "open" ? Math.max(0, dir * (fill - t.stop)) * left * (1 + (2 * PROPR_FEE * fill) / Math.max(Math.abs(fill - t.stop), fill * 1e-6)) : 0;
+      const on = t.state === "open" && !gone ? Math.max(down, Math.max(0, dir * (fill - t.stop)) * left * (1 + (paid * PROPR_FEE * fill) / Math.max(Math.abs(fill - t.stop), fill * 1e-6))) : 0;
       book.openRisk += t.state === "open" ? on + (t.rest ?? 0) : k.risk;
       book.filled! += on;
       book.margin += (Math.max(left, all) * k.entry) / (t.leverage || proprLeverage(k.coin));
@@ -349,16 +365,37 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     }
     // With the wider stop its risk was reckoned to that stop, so the fees are taken on their own.
     const fees = t.soft ? k.size * k.entry * 2 * PROPR_FEE : Math.max(0, k.risk - k.size * Math.abs(k.entry - k.stop));
-    const risk = Math.max(0, dir * (k.entry - t.stop)) * left + fees * (left / k.size);
-    book.openRisk += risk;
+    const risk = gone ? 0 : Math.max(down, Math.max(0, dir * (k.entry - t.stop)) * left + (fees / 2) * paid * (left / k.size));
+    // An order that filled in part still rests for what is left: that may fill too, and is counted beside what is on.
+    book.openRisk += risk + (t.state === "open" ? t.rest ?? 0 : 0);
     if (t.state === "open") book.filled! += risk;
     book.margin += (left * k.entry) / (t.leverage || proprLeverage(k.coin));
     book.sides.set(k.coin, k.side);
   }
+  book.lost = Math.min(0, day - now);
+  book.lostAll = Math.min(0, total - now);
   return book;
 }
-/** Whether one more trade of `risk` dollars could, with everything else going wrong too, end the day past the limit. */
-export const dayHolds = (size: number, book: ProprBook, risk: number): boolean => Math.min(0, book.day) - book.openRisk - risk >= -LIVE_LIMITS.dayWorst * size;
+/**
+ * The trades whose resting orders no longer fit beside what is on, by id: those out longest are kept first, and each
+ * one kept takes its room.
+ */
+export function noRoom(size: number, book: ProprBook, trades: LiveTrade[]): Set<string> {
+  const out = new Set<string>();
+  const now = { ...book, openRisk: book.filled ?? 0 };
+  for (const t of [...trades].sort((a, b) => a.at - b.at)) {
+    const rests = t.state === "resting" ? t.ticket.risk : t.state === "open" ? t.rest ?? 0 : 0;
+    if (!(rests > 0)) continue;
+    if (dayHolds(size, now, rests)) now.openRisk += rests;
+    else out.add(t.id);
+  }
+  return out;
+}
+/** Whether `risk` dollars more, with everything else going wrong too, still end the day and the account short of their limits. */
+export const dayHolds = (size: number, book: ProprBook, risk: number): boolean => {
+  const worst = book.openRisk + risk;
+  return (book.lost ?? Math.min(0, book.day)) - worst >= -LIVE_LIMITS.dayWorst * size && (book.lostAll ?? 0) - worst >= -LIVE_LIMITS.totalOut * size;
+};
 
 export type LiveStep =
   | { do: "cancel"; orders: string[]; why?: string }
@@ -431,9 +468,10 @@ export function partsAgain(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | 
 
 /**
  * What one trade needs now. `entry` is the order it began with, `orders` every order of its coin, `off` a reason to
- * take nothing new (switched off, or a loss limit). Steps are carried out in order; the next pass reads again.
+ * take nothing new (switched off, or a loss limit). `leaving` are orders cancelled a moment ago, which the list may
+ * still show. Steps are carried out in order; the next pass reads again.
  */
-export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null): LiveStep[] {
+export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null, leaving: Set<string> = new Set()): LiveStep[] {
   const out: LiveStep[] = [];
   const mine = orders.filter((o) => o.base === t.ticket.coin && isLive(o));
   // Any part of it: one beyond the first may fill while the first is being taken back.
@@ -500,15 +538,20 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   // By its name where Propr gives one: a target the price has just reached must not read as a spare stop. Otherwise a target waits past the price, a stop behind it.
   const isTarget = (o: PxOrder) => (/take/i.test(o.type) ? true : /stop/i.test(o.type) ? false : mark > 0 && (long ? num(o.triggerPrice) > mark : num(o.triggerPrice) < mark));
   const stops = exits.filter((o) => !isTarget(o));
-  const good = stops.find((o) => Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
+  // One he goes back to, cancelled a moment ago when he moved on from it, may be listed and gone: the stop that is there would be cleared for it.
+  const good = stops.find((o) => !leaving.has(o.orderId) && Math.abs(num(o.triggerPrice) - stop) <= stop * EPS && num(o.quantity) >= qty * (1 - EPS));
+  // More is on than the last stop was sent for, and than every stop on the book together: an order that had filled in
+  // part filled further after its own stop gave way to a moved one. What was added has no stop at all, and is not left
+  // without one for the wait below.
+  const grown = t.stopQty != null && qty > t.stopQty * (1 + EPS) && stops.reduce((x, o) => x + (leaving.has(o.orderId) ? 0 : num(o.quantity)), 0) < qty * (1 - EPS);
   // One at a time: a stop sent a moment ago is given time to show before another is thought of.
-  if (!good && nowMs - (t.stopSent ?? 0) > STOP_EVERY_MS) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
+  if (!good && (grown || nowMs - (t.stopSent ?? 0) > STOP_EVERY_MS)) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
   else if (good && stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });
   // The owner's target: put on, and the old one cleared only once it is.
   if (t.mine?.target != null) {
     const want = hlPrice(t.mine.target, szDecimals);
     const tps = exits.filter(isTarget);
-    const there = tps.find((o) => Math.abs(num(o.triggerPrice) - want) <= want * EPS && num(o.quantity) >= qty * (1 - EPS));
+    const there = tps.find((o) => !leaving.has(o.orderId) && Math.abs(num(o.triggerPrice) - want) <= want * EPS && num(o.quantity) >= qty * (1 - EPS));
     if (!there) {
       if (nowMs - (t.targetSent ?? 0) > STOP_EVERY_MS) out.push({ do: "target", price: want, positionId, qty });
     }
