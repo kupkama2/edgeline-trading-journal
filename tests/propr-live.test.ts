@@ -988,6 +988,11 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
         expect(offsets()).toEqual([...Array.from({ length: 11 }, (_, i) => i * 3), 31]);
         expect((await held(() => api.propr.orders("acc"), 8)).atOnce).toBe(8);
         expect(await held(() => api.propr.fills("acc"), 3)).toMatchObject({ atOnce: 3, rows: { length: 5 } });
+        // Said to another request only, the pages beside it having taken the room: the lists are read apart all the same.
+        fake.fail = (_m, path) => (path.endsWith("/orders") || path.endsWith("/trades") ? null : 429);
+        await expect(api.propr.accounts()).rejects.toMatchObject({ slow: true });
+        fake.fail = null;
+        expect((await held(() => api.propr.orders("acc"))).atOnce).toBe(1);
       } finally {
         at.mockRestore();
       }

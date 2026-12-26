@@ -70,6 +70,7 @@ async function once<T>(method: "GET" | "POST" | "PUT", path: string, body: unkno
   } catch {
     /* said below */
   }
+  if (res.status === 429) slowDown();
   // Too many requests, a server's own fault, or an answer that cannot be read say nothing about the order behind them.
   if (res.status === 429 || res.status >= 500 || (res.ok && json == null)) throw Object.assign(new ProprNoAnswer(`Propr answered HTTP ${res.status}`), { slow: res.status === 429 });
   if (!res.ok) throw new ProprRefused(`${json?.code ? `${json.code} ` : ""}${String(json?.message ?? `HTTP ${res.status}`)}`.slice(0, 200));
@@ -99,6 +100,16 @@ const walked = new Map<string, { rows: number; page: number }>();
 let apart = { until: 0, ms: 0 };
 const APART_MS = 10 * 60_000;
 const APART_MOST_MS = 24 * 3_600_000;
+/**
+ * Told to slow down: a page after the other for a while, longer each time it happens. Whichever request it was said to:
+ * the pages take the room of what is asked beside them. The requests of one pass are told so together: that is once.
+ * After a day without it, it starts over.
+ */
+function slowDown(): void {
+  if (Date.now() < apart.until) return;
+  const ms = Date.now() - apart.until > APART_MOST_MS ? APART_MS : Math.min(Math.max(APART_MS, apart.ms * 2), APART_MOST_MS);
+  apart = { until: Date.now() + ms, ms };
+}
 /** `fn` over `xs`, several at a time, the answers in the order of `xs`. The first failure is the whole's. */
 async function sideBySide<A, B>(xs: A[], fn: (x: A) => Promise<B>): Promise<B[]> {
   const got = new Array<B>(xs.length);
@@ -160,12 +171,6 @@ async function all<T>(path: string, params: Record<string, string>, idOf: (x: T)
       pages = await sideBySide(offsets, page);
     } catch (err) {
       walked.delete(key);
-      // Told to slow down: a page after the other for a while, longer each time it happens.
-      // The lists of one pass are read together, and told so together: that is once. After a day without it, it starts over.
-      if (err instanceof ProprNoAnswer && err.slow && Date.now() >= apart.until) {
-        const ms = Date.now() - apart.until > APART_MOST_MS ? APART_MS : Math.min(Math.max(APART_MS, apart.ms * 2), APART_MOST_MS);
-        apart = { until: Date.now() + ms, ms };
-      }
       throw err;
     }
     // Each page reaches the one after it, and the row they share is the same one: none was left unread between them.
