@@ -13,13 +13,13 @@ import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
 import { COACH_MAX, COACH_MIN, PROPR_FEE, PROPR_LIMITS, coachShare, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { dayHolds, isLive, liveBook, mineProblem, num, outOrder, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
+import { dayHolds, isLive, liveBook, markShared, mineProblem, num, outOrder, sideOn, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
 import { cameWith, waitingOn, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr } from "./propr-api";
-import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, oldGone, stopWithout, targetWithout, until } from "./propr-live";
+import { alone, bookOf, deliver, idOf, idsOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, oldGone, stopWithout, targetWithout, until } from "./propr-live";
 import { coachesKnown } from "./coach-size-chat";
 
 /** It cannot be done, and nothing was: said to the owner. */
@@ -58,7 +58,7 @@ const tradeOf = (n: Now, p: PxPosition): LiveTrade | null => running(n.doc).find
 function ownerOf(n: Now, o: DeskPx): LiveTrade | null {
   for (const t of running(n.doc)) {
     if (t.ticket.coin !== o.base || t.ticket.side !== sideOf(o)) continue;
-    if (!opens(o)) return t;
+    if (t.shared ? idsOf(n.account, t).has(o.intentId) : !opens(o)) return t;
     if (o.intentId === idOf(n.account, t.at, t.id, "entry") || t.rungs?.some((r) => r.id === o.intentId)) return t;
   }
   return null;
@@ -105,7 +105,7 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
   if (a.target != null && (long ? a.target <= entry : a.target >= entry)) no(`The target is on the wrong side of the entry for a ${a.side}.`);
   // At the price now, it is read as a trade that is on already: that is how the rules take one in at the market.
   const call: CoachTrade = { id, source: "you", instrument: shortCoin(market.coin), status: a.entry == null ? "open" : "planned", side: a.side, entry, stop: a.stop, ...(a.target == null ? {} : { target: a.target }), postedAt: new Date(now).toISOString() };
-  const book = liveBook(doc, n.positions, n.orders, await propr.fills(account), now);
+  const book = bookOf(doc, n.positions, n.orders, await propr.fills(account), now);
   // What is on by hand and not followed takes its room too: its margin, and what it still loses from here to its stop.
   for (const p of n.positions) {
     if (tradeOf(n, p)) continue;
@@ -186,7 +186,8 @@ async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise
   const name = t ? `${shortCoin(t.ticket.coin)} ${t.ticket.side}` : `${w!.instrument} ${w!.side}`;
   if (a.act === "close") {
     // By the account as it is now: the record is a pass behind it.
-    const on = n.positions.some((x) => x.base === t!.ticket.coin && sideOf(x) === t!.ticket.side) || n.orders.some((o) => num(o.cumulativeQuantity) > 0 && o.intentId === idOf(n.account, t!.at, t!.id, "entry"));
+    // Another trade may be what holds the position it shares.
+    const on = (!t!.shared && n.positions.some((x) => x.base === t!.ticket.coin && sideOf(x) === t!.ticket.side)) || n.orders.some((o) => num(o.cumulativeQuantity) > 0 && o.intentId === idOf(n.account, t!.at, t!.id, "entry"));
     const rest = t!.state === "resting" && !on;
     return { line: rest ? `Cancel ${name} @ ${hlWire(t!.ticket.entry)}${t!.ticket.rungs?.length ? " and the rest of its zone" : ""}` : `Close ${name} at the market`, button: rest ? "Cancel order" : "Close", live: { do: "close", id: a.id, was: rest ? "resting" : "open" } };
   }
@@ -243,6 +244,7 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
   }
   const p = positionAt(n, a.position);
   const t = tradeOf(n, p);
+  if (sideOn(n.doc.trades, p.base, sideOf(p)).filter((x) => x.state === "open").length > 1) no(`Several trades share the ${shortCoin(p.base)} ${sideOf(p)}. Change or close each of them by itself.`);
   if (a.do === "close") {
     if (t) return checkTrade(n, a.pct == null ? { do: "trade", id: t.id, act: "close" } : { do: "trade", id: t.id, act: "cut", pct: a.pct });
     return { line: a.pct == null ? `Close ${posSays(p)} at the market${waitingOn(p, n.orders).map((o) => ` and cancel ${orderSays(asDesk(n, o))}`).join("")}` : `Take ${a.pct}% off ${posSays(p)} at the market`, button: a.pct == null ? "Close" : "Take off" };
@@ -341,6 +343,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, sent, id, part));
     const t: LiveTrade = { id, source: "you", instrument: call.instrument, ticket, leverage, sz, at: sent, posted: sent, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0, woken: true }], n: 0 };
     doc.trades = [t, ...doc.trades];
+    markShared(doc);
     // Kept before it is sent: whatever comes back, the sender follows it from here.
     await saveLive(doc);
     await deliver(account, t.sends[0]);
