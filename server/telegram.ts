@@ -8,15 +8,19 @@
 import type { Express, Request, Response } from "express";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { fetch as undiciFetch } from "undici";
+import { FormData, fetch as undiciFetch } from "undici";
 import { priceAlerts, trades } from "@shared/schema";
 import { TF_MS, alertHit, alertSide, alertText, closeHit, closedText, openedText, type AlertCloseTf, type ToldTrade } from "@shared/telegram-text";
+import { cut } from "@shared/propr-told";
 import { accounts, db, onTradeTold } from "./storage";
 import { fetchAllMids, readHlCandles } from "./hyperliquid";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
 const CHAT = process.env.TELEGRAM_CHAT_ID?.trim() || "";
 export const telegramOn = (): boolean => !!TOKEN && !!CHAT;
+
+/** Rows of buttons under a message; a button says `callback_data` back when it is pressed. */
+export type Buttons = { text: string; callback_data: string }[][];
 
 /** Everything one message may take, tries and pauses together: the stop guard and the rules wait for it. */
 const SEND_WITHIN_MS = 8_000;
@@ -26,20 +30,26 @@ const AGAIN_AFTER_MS = [500, 1_500, 3_000];
 /**
  * Sends one message. A connection that failed is tried again within the same eight seconds; an answer from
  * Telegram, whatever it says, is final. A connection lost after Telegram took the message sends it twice, which
- * is better than a stop or a fill never told.
+ * is better than a stop or a fill never told. `sent` is given the message's number, to add to it later.
  */
-export async function sendTelegram(text: string): Promise<boolean> {
+export async function sendTelegram(text: string, more: { html?: boolean; buttons?: Buttons; sent?: (id: number) => void } = {}): Promise<boolean> {
   if (!telegramOn()) return false;
   const until = Date.now() + SEND_WITHIN_MS;
+  const body = JSON.stringify({ chat_id: CHAT, text: more.html ? cut(text) : text.slice(0, 3500), disable_web_page_preview: true, ...(more.html ? { parse_mode: "HTML" } : {}), ...(more.buttons ? { reply_markup: { inline_keyboard: more.buttons } } : {}) });
   for (let tries = 0; ; tries++) {
     try {
       const res = await undiciFetch(`https://api.telegram.org/bot${TOKEN}/sendMessage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: CHAT, text: text.slice(0, 3500), disable_web_page_preview: true }),
+        body,
         signal: AbortSignal.timeout(Math.max(1, until - Date.now())),
       });
       if (!res.ok) console.error(`[telegram] HTTP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+      if (res.ok && more.sent) {
+        // It is sent whatever becomes of this: an answer cut short only means nothing is added to it.
+        const id = Number(((await res.json().catch(() => null)) as any)?.result?.message_id);
+        if (id > 0) more.sent(id);
+      }
       return res.ok;
     } catch (err: any) {
       const pause = AGAIN_AFTER_MS[tries];
@@ -52,6 +62,16 @@ export async function sendTelegram(text: string): Promise<boolean> {
       return false;
     }
   }
+}
+
+/** A request that carries pictures: the rest of its fields beside them, objects as JSON. Throws when Telegram says no. */
+export async function telegramForm(method: string, fields: Record<string, unknown>, files: Record<string, Buffer>): Promise<void> {
+  const form = new FormData();
+  form.set("chat_id", CHAT);
+  for (const [k, v] of Object.entries(fields)) form.set(k, typeof v === "string" ? v : JSON.stringify(v));
+  for (const [k, png] of Object.entries(files)) form.set(k, new Blob([png as Uint8Array<ArrayBuffer>], { type: "image/png" }), `${k}.png`);
+  const res = await undiciFetch(`https://api.telegram.org/bot${TOKEN}/${method}`, { method: "POST", body: form, signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`telegram ${method}: ${res.status} ${(await res.text().catch(() => "")).slice(0, 160)}`);
 }
 
 let owner: { at: number; id: number | null } | null = null;
@@ -73,10 +93,10 @@ export async function tellOwner(userId: number, text: string): Promise<boolean> 
 }
 
 /** A trade of the owner's that just opened or just ended. Called from the one place trades are written. */
-export function tellTrade(userId: number, what: "opened" | "closed", t: ToldTrade & { paper?: boolean | null }): void {
+export function tellTrade(userId: number, what: "opened" | "closed", t: ToldTrade & { id?: number; symbol: string; paper?: boolean | null }): void {
   if (!telegramOn() || t.paper) return;
   void ownerId().then((id) => {
-    if (id === userId) void sendTelegram(what === "opened" ? openedText(t) : closedText(t));
+    if (id === userId) void sendTelegram(what === "opened" ? openedText(t) : closedText(t), t.id ? { buttons: [[{ text: `📈 ${t.symbol}`, callback_data: `g:${t.id}` }]] } : {});
   });
 }
 

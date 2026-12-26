@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { PROPR_FEE, PROPR_LIMITS, expired, touched, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket } from "./propr";
+import { PROPR_FEE, PROPR_LIMITS, expired, touched, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -130,7 +130,7 @@ export interface LiveTrade {
   /** A zone worked in parts: the orders resting beyond the first, once sent, each with the stop and target that come with it. */
   rungs?: { id: string; stop: string; target?: string }[];
   /** The coach is out on a candle closing beyond `price`: the stop on the book is the wider `hard`, for a price that runs before the candle ends. */
-  soft?: { tf: string; price: number; hard: number };
+  soft?: SoftStop;
   /** What those still resting would lose at the stop in force, and how many have filled. */
   rest?: number;
   added?: number;
@@ -279,12 +279,15 @@ export function liveCurve(trades: LiveTrade[]): { day: string; cumulativeR: numb
 }
 /**
  * Whether a zone about to be worked in parts was worked already: a trade of the same coach, coin and side that met it
- * was on when the call was posted, so it is that plan told again (or saved twice), not a new one after it ended.
+ * was on when the call was posted, so it is that plan told again (or saved twice), not a new one after it ended. One
+ * that never filled counts where the plan itself was over (the coach out, its time up, the owner's word), not where
+ * its order failed or its call was replaced by another on the sheet.
  */
-export function zoneWorked(doc: ProprLive, c: { id: string; source: string; posted: number; coin: string; side: string; zone: { near: number; far: number } }): boolean {
+export function zoneWorked(doc: ProprLive, c: { id: string; source: string; posted: number; coin: string; side: string; zone: { near: number; far: number } }, onSheet: (id: string) => boolean): boolean {
   const [lo, hi] = [Math.min(c.zone.near, c.zone.far), Math.max(c.zone.near, c.zone.far)];
   return doc.trades.some((t) => {
     if (t.id === c.id || t.source !== c.source || t.ticket.coin !== c.coin || t.ticket.side !== c.side || !t.ticket.rungs) return false;
+    if (t.state === "done" && !t.filledAt && !t.quit && !(onSheet(t.id) && ["the coach is out", "not filled in time"].includes(t.how ?? ""))) return false;
     const at = [t.ticket.entry, ...t.ticket.rungs.map((r) => r.entry)];
     return Math.min(...at) <= hi && Math.max(...at) >= lo && c.posted <= (t.closedAt ?? Infinity);
   });
@@ -460,7 +463,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
     return out;
   }
   // Nor once the coach takes profit, the stop is moved by him or by the owner, or the owner takes some off: the zone has been worked.
-  if ((c && tradeEvents(c).some((e) => e.kind === "tp")) || t.cuts?.length || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS) out.push(...pull);
+  if ((c && tradeEvents(c).some((e) => e.kind === "tp")) || t.cuts?.length || t.soft?.from || Math.abs(stop - (t.soft ? hlPrice(t.soft.hard, szDecimals) : t.ticket.stop)) > t.ticket.stop * EPS) out.push(...pull);
   // Told by what they do, not by how Propr names them: an order that takes the position off at a trigger price.
   const exits = mine.filter((o) => o !== entry && !theirs.has(o.intentId) && o.side === (long ? "sell" : "buy") && num(o.triggerPrice) > 0);
   // By its name where Propr gives one: a target the price has just reached must not read as a spare stop. Otherwise a target waits past the price, a stop behind it.

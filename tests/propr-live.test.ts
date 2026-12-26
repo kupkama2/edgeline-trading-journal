@@ -1831,12 +1831,29 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Another zone of his, and one posted after the first was over, are new plans.
     const ended = d.trades[0].closedAt!;
     const as = { id: "z2", source: "haven-loma", posted: ended - 1, coin: "ABC", side: "long", zone: { near: 99, far: 95 } };
-    expect(zoneWorked(d, as)).toBe(true);
-    for (const x of [{ posted: ended + 1 }, { source: "coach-a" }, { id: "z1" }, { side: "short" }, { coin: "BTC" }, { zone: { near: 90, far: 88 } }]) expect(zoneWorked(d, { ...as, ...x })).toBe(false);
+    const on = () => true;
+    expect(zoneWorked(d, as, on)).toBe(true);
+    for (const x of [{ posted: ended + 1 }, { source: "coach-a" }, { id: "z1" }, { side: "short" }, { coin: "BTC" }, { zone: { near: 90, far: 88 } }]) expect(zoneWorked(d, { ...as, ...x }, on)).toBe(false);
+    // One that never filled: over where the plan was, not where its order failed or its call was replaced.
+    const not = (x: object) => ({ ...d, trades: [{ ...d.trades[0], filledAt: undefined, ...x }] });
+    for (const x of [{ how: "the coach is out" }, { how: "not filled in time" }, { how: "cancelled", quit: true as const }, { state: "resting" as const, closedAt: undefined }]) expect(zoneWorked(not(x), as, on)).toBe(true);
+    for (const how of ["refused: no margin", "never reached Propr", "cancelled"]) expect(zoneWorked(not({ how }), as, on)).toBe(false);
+    expect(zoneWorked(not({ how: "the coach is out" }), as, () => false)).toBe(false);
     // The owner lets it go.
     await put({ ...again, own: { hold: false } } as never);
     await m.proprLiveTick(now() + 300_000);
     expect((await sent())[0]).toEqual(["z2", "resting"]);
+  });
+  it("works a zone whose call was replaced by another before anything filled", async () => {
+    await begin();
+    const zone = (id: string) => fresh({ id, source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115 } as never);
+    await put(zone("z1"));
+    await tick();
+    await tick();
+    await put(zone("z2"));
+    await store.remove("trades", "z1");
+    for (let i = 0; i < 8; i++) await m.proprLiveTick(now() + 20_000 + i * 20_000);
+    expect((await doc()).trades.map((t) => [t.id, t.state])).toEqual([["z2", "resting"], ["z1", "done"]]);
   });
   it("keeps a part of a zone that fills while the first order is gone, and takes the rest back when the coach takes profit", async () => {
     await begin();
@@ -1935,6 +1952,56 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick(now() + 200_000);
     expect(fake.entries.filter((o) => o.base === "BTC")).toHaveLength(1);
     m.setBegan(0);
+  });
+  it("keeps to a candle's close when the coach moves his stop to another one", async () => {
+    await begin();
+    const his = { id: "mc", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" };
+    const c = fresh(his as never);
+    await put(c);
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.on.find((o) => !o.reduceOnly && Number(o.price) === 100)!);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", stop: 87.2 });
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(3);
+    const H4 = 14_400_000;
+    const end = Math.floor((now() + 9 * 3_600_000) / H4) * H4;
+    // The candle before his post closed below the new price: not the one he means.
+    bars.ABC = [{ t: end - 4 * H4, c: 98 }, { t: end - 2 * H4, c: 95 }];
+    const post = end - H4 + 60_000;
+    await put({ ...c, status: "open", stop: 96, stopInitial: 92, events: [{ at: iso(post), kind: "stop", price: 96, text: "H4 close below 96" }] } as never);
+    for (let i = 0; i < 6; i++) await m.proprLiveTick(post + 60_000 + i * 200_000);
+    const t = (await doc()).trades[0];
+    expect(t).toMatchObject({ state: "open", stop: 91.2, soft: { tf: "4h", price: 96, hard: 91.2, from: post } });
+    expect(t.how).toBeUndefined();
+    const qty = Number(fake.positions[0].quantity);
+    expect(fake.on.filter((o) => o.type === "stop_market").map((o) => [o.triggerPrice, Number(o.quantity) >= qty - 1e-9])).toEqual([["91.2", true]]);
+    // He has moved it: the parts of his zone still waiting are taken back.
+    expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+    bars.ABC.push({ t: end - H4, c: 95.5 });
+    for (let i = 0; i < 6; i++) await m.proprLiveTick(end + 60_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "4h close below 96" });
+    delete bars.ABC;
+  });
+  it("keeps the parts of a zone when the coach only says his stop again", async () => {
+    await begin();
+    const c = fresh({ id: "mf", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never);
+    await put(c);
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.on.find((o) => !o.reduceOnly && Number(o.price) === 100)!);
+    await put({ ...c, status: "open", stopInitial: 92, events: [{ at: iso(now() - 1000), kind: "stop", price: 92, text: "H4 close below 92" }] } as never);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", stop: 87.2 });
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(3);
+  });
+  it("puts the stop at the moved close when the fill and the coach's move come in one pass", async () => {
+    await begin();
+    const d = fresh({ id: "mg", instrument: "BTC", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never);
+    await put(d);
+    for (let i = 0; i < 3; i++) await tick();
+    fake.fill(fake.on.find((o) => o.base === "BTC" && !o.reduceOnly && Number(o.price) === 100)!);
+    await put({ ...d, status: "open", stop: 96, stopInitial: 92, events: [{ at: iso(now() - 1000), kind: "stop", price: 96, text: "H4 close below 96" }] } as never);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 200_000);
+    expect((await doc()).trades.find((t) => t.id === "mg")).toMatchObject({ state: "open", stop: 91.2, soft: { price: 96, hard: 91.2 } });
   });
   it("sends the ladder a deploy took back once more, only once the older server is gone, and never twice", async () => {
     await begin();
