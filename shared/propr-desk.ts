@@ -68,8 +68,10 @@ export interface Desk {
 export type DeskPx = PxOrder & { orderGroupId?: string | null; price?: string | null; createdAt?: string; reduceOnly?: boolean };
 /** Whether an order opens a position, rather than taking one off. Not told by its position side alone: Propr may leave that out. */
 export const opens = (o: DeskPx): boolean => {
-  if (o.reduceOnly === true || /stop|take/i.test(o.type)) return false;
-  return o.positionSide !== "long" && o.positionSide !== "short" ? true : (o.positionSide === "long") === (o.side === "buy");
+  if (o.reduceOnly === true) return false;
+  // By what it does, not by its name: a stop order can be one that gets in.
+  if (o.positionSide === "long" || o.positionSide === "short") return (o.positionSide === "long") === (o.side === "buy");
+  return o.reduceOnly === false || !/stop|take/i.test(o.type);
 };
 /** The side of the position an order opens or takes off, or a position's own. */
 export function sideOf(x: PxPosition | DeskPx): "long" | "short" {

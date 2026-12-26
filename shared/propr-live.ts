@@ -124,6 +124,8 @@ export interface LiveTrade {
   added?: number;
   /** The owner asked for it to be closed. */
   quit?: true;
+  /** He asked as the cancel of an order: if it turns out to have filled, it is kept, with its stop. */
+  cancelOnly?: true;
   /** Why it is being closed or cancelled, and in the end why it ended. */
   how?: string;
   /** Dollars, fees taken off, once done. */

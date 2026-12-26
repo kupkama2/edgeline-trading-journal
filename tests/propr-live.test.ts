@@ -1591,6 +1591,113 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "did not fill" });
     });
 
+    /** Half of an order nobody follows is on, the other half waits on the same stop. */
+    const half = () => {
+      stray(99, { cumulativeQuantity: "1", status: "partially_filled" });
+      handPos({ quantity: "1" });
+      for (const o of fake.orders) o.positionId = "H";
+      const handle = fake.handle.bind(fake);
+      // The stand-in cancels only what is "open".
+      fake.handle = (url, method, body) => {
+        if (/orders\/E\/cancel$/.test(url)) fake.orders.find((o) => o.orderId === "E").status = "open";
+        return handle(url, method, body);
+      };
+    };
+    it("does not swap away the stop an order still waits on, and closes the position with that order", async () => {
+      await begin();
+      half();
+      await expect(desk.deskDo({ do: "protect", position: "H", stop: 95 }, nonce())).rejects.toThrow(/still waits on that stop/);
+      expect(fake.on.map((o) => o.orderId)).toEqual(["S", "T"]);
+      expect(await desk.deskDo({ do: "close", position: "H" }, nonce())).toBe("Closed.");
+      expect(fake.orders.filter((o) => !["filled", "cancelled"].includes(o.status))).toEqual([]);
+    });
+    it("tells a stop order that gets in from the position's own stop", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }), { ...stopAt(110, { side: "buy" }), reduceOnly: false } as never);
+      expect((await desk.readDesk()).positions[0].stop).toBe(95);
+      await expect(desk.deskDo({ do: "cancel", order: "s95" }, nonce())).rejects.toThrow(/stop of an order|only stop/);
+    });
+    it("looks on when a read fails after a cancel, until the stop is back", async () => {
+      await begin();
+      stray(99);
+      const handle = fake.handle.bind(fake);
+      let bad = 0;
+      fake.handle = (url, method, body) => {
+        const out = handle(url, method, body);
+        if (/orders\/E\/cancel$/.test(url)) {
+          fake.orders.find((o) => o.orderId === "E").cumulativeQuantity = "1";
+          for (const o of fake.orders) if (o.orderId !== "E") o.status = "cancelled";
+          handPos({ quantity: "1" });
+          bad = 6;
+        }
+        return out;
+      };
+      fake.fail = (method) => (method === "GET" && bad-- > 0 ? 500 : null);
+      expect(await desk.deskDo({ do: "cancel", order: "E" }, nonce())).toMatch(/stop put back at 90/);
+    });
+    it("keeps a trade that filled before its cancel was carried out", async () => {
+      await begin();
+      await put(fresh({ entry: 100 }));
+      await tick();
+      const card = await desk.deskCheck({ do: "trade", id: "t1", act: "close" });
+      // Pressed, and filled before the next pass.
+      expect((await press("close", "t1", card.live)).status).toBe(200);
+      fake.fill(fake.entries[0]);
+      await tick();
+      await tick();
+      await tick();
+      expect((await doc()).trades[0]).toMatchObject({ state: "open" });
+      expect((await doc()).trades[0].quit).toBeUndefined();
+      expect(fake.on.map((o) => o.type).sort()).toEqual(["stop_market", "take_profit_limit"]);
+      // Asked for as a close, it is one.
+      expect((await desk.deskCheck({ do: "trade", id: "t1", act: "close" })).button).toBe("Close");
+      expect((await press("close", "t1", { was: "open" })).status).toBe(200);
+      await tick();
+      expect(fake.positions[0].quantity).toBe("0");
+    });
+    it("still cancels one that did not fill, and says Close for a fill the record has not seen", async () => {
+      await begin();
+      await put(fresh({ entry: 100 }));
+      await tick();
+      const c = await desk.deskCheck({ do: "trade", id: "t1", act: "close" });
+      fake.fill(fake.entries[0]);
+      expect((await desk.deskCheck({ do: "trade", id: "t1", act: "close" })).button).toBe("Close");
+      fake.positions = [];
+      Object.assign(fake.entries[0], { status: "open", cumulativeQuantity: "0" });
+      await press("close", "t1", c.live);
+      await tick();
+      await tick();
+      expect(fake.on).toEqual([]);
+      expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "closed by you" });
+    });
+    it("moves a stop and target back to the ones the trade began with", async () => {
+      await begin();
+      await put(fresh({ entry: 100 }));
+      await tick();
+      fake.fill(fake.entries[0]);
+      await tick();
+      await press("edit", "t1", { stop: 97, target: 120 });
+      await tick();
+      await tick();
+      const c = await desk.deskCheck({ do: "trade", id: "t1", act: "edit", stop: null, target: null });
+      expect(c.line).toBe("ABC long: stop 95, target 115");
+      expect((await press("edit", "t1", c.live)).status).toBe(200);
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 200_000 * (i + 1));
+      expect(fake.on.map((o) => o.triggerPrice).sort()).toEqual(["115", "95"]);
+    });
+    it("does not call a refused close undone, and opens nothing beside a waiting order without a stop", async () => {
+      await begin();
+      handPos();
+      fake.refuse = (o) => o.type === "market";
+      const err = await desk.deskDo({ do: "close", position: "H", pct: 50 }, nonce()).catch((e) => e);
+      expect(err.message).toMatch(/refused it.*Look at the account/);
+      expect(err).not.toBeInstanceOf(desk.DeskNo);
+      fake.positions = [];
+      fake.orders = [{ ...order(), orderId: "Z", intentId: "z", base: "ETH", price: "90" } as never];
+      await expect(desk.deskCheck({ do: "open", market: "ABC", side: "long", stop: 95 })).rejects.toThrow(/waiting ETH long 2 @ 90 .* no stop/);
+    });
+
     it("takes no press whose time is far from now", async () => {
       await begin();
       await expect(desk.deskDo({ do: "open", market: "ABC", side: "long", stop: 95 }, `${Date.now() - 3600_000}-abcdefgh`)).rejects.toThrow(/too old/);

@@ -150,6 +150,13 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   t.gone = pos || t.state !== "open" ? 0 : (t.gone ?? 0) + 1;
   // An order that filled while it was being taken back only to be sent again is a trade like any other: kept, with its stop.
   if (t.state === "resting" && pos && KEEP_IF_FILLED.includes(t.how ?? "")) delete t.how;
+  // Taken back too late: it is a trade now, not one he asked to sell. What still rests of it is taken back all the same.
+  if (t.cancelOnly && (pos || orders.some((o) => num(o.cumulativeQuantity) > 0 && (o === entry || t.rungs?.some((r) => r.id === o.intentId))))) {
+    delete t.cancelOnly;
+    delete t.quit;
+    if (t.how === QUIT) delete t.how;
+    tell(`${name} filled before it could be cancelled. It is on, with its stop.`);
+  }
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
   if (orders.some((o) => isLive(o) && !notYet.has(o.intentId) && o.side === (k.side === "long" ? "sell" : "buy") && num(o.triggerPrice) > 0 && /stop/i.test(o.type))) {
     t.badStop = 0;
@@ -905,8 +912,9 @@ export function registerProprLiveRoutes(app: Express): void {
             const t = doc.trades.find((x) => x.id === want.data.id && x.state !== "done");
             if (!t) return { message: "That trade is not running." };
             // Asked for as the cancel of an order: one that has filled since is not sold for it.
-            if (want.data.was && t.state !== want.data.was) return { message: t.state === "open" ? "It has filled since. Look again." : "It is not filled. Look again." };
+            if (want.data.was && t.state !== want.data.was) return { message: t.state === "open" ? "It has filled since. Look again." : "Its fill is just being read. Try again in a moment." };
             t.quit = true;
+            if (want.data.was === "resting") t.cancelOnly = true;
             await save(doc);
           } else if (want.data.do === "stop") {
             await save({ ...doc, on: false, halted: undefined });
