@@ -106,8 +106,21 @@ export interface ProprBook {
   /** Of today's result and of the one in all, the loss (zero or negative) that `openRisk` does not hold already: what is closed, and what nobody follows. */
   lost?: number;
   lostAll?: number;
-  /** The side each coin is taken on. */
-  sides: Map<string, "long" | "short">;
+  /** The sides each coin is taken on. */
+  sides: Map<string, Set<"long" | "short">>;
+  /** The account was seen to hold a long and a short of one coin apart: a trade is then only kept out by one on its own side. */
+  both?: boolean;
+}
+export const takeSide = (book: Pick<ProprBook, "sides">, coin: string, side: "long" | "short"): void => {
+  const on = book.sides.get(coin);
+  if (on) on.add(side);
+  else book.sides.set(coin, new Set([side]));
+};
+/** What is on or rests on the coin that keeps a trade out, or null. */
+function sideTaken(book: ProprBook, coin: string, side: "long" | "short"): string | null {
+  const on = book.sides.get(coin);
+  if (on?.has(side)) return `already ${side} ${coin}`;
+  return on?.size && !book.both ? `opposes the ${side === "long" ? "short" : "long"} on ${coin}` : null;
 }
 
 /**
@@ -131,7 +144,7 @@ export function proprBook(doc: ProprDoc, positions: PilotPos[], nowMs: number): 
     const still = p && per > 0 ? Math.max(0, ((p.side === "long" ? 1 : -1) * (p.entry - p.stop)) / per) * p.left : 1;
     book.openRisk += t.risk * still;
     book.margin += ((t.size * t.entry) / proprLeverage(t.coin)) * (p?.left ?? 1);
-    book.sides.set(t.coin, t.side);
+    takeSide(book, t.coin, t.side);
   }
   return book;
 }
@@ -448,8 +461,8 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
     if (away / entry > 0.8 / (m.leverage ?? 1)) return no("the stop is past where Propr closes it");
   }
 
-  const other = book.sides.get(m.coin);
-  if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
+  const taken = sideTaken(book, m.coin, plan.side);
+  if (taken) return no(taken);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   // Half when a price was worked out, or the condition it waits for was: the scan lists what it inferred.
@@ -486,8 +499,8 @@ function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; 
   const start = inside ? m.mid : near;
   const first = inside ? m.mid * (1 + dir * PROPR_LIMITS.cross) : near;
 
-  const other = book.sides.get(m.coin);
-  if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
+  const taken = sideTaken(book, m.coin, plan.side);
+  if (taken) return no(taken);
   if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
 
   // The zone is his own: the one price written down for it is not what is traded, so it does not halve the size.

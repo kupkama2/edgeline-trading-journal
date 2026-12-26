@@ -824,6 +824,100 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 9; i++) await tick();
     expect(fake.positions.map((p) => [p.base, Number(p.quantity) > 0])).toEqual([["ETH", true], ["ABC", false]]);
   });
+  it("tests that a long and a short of a coin are held apart, and two longs each with a stop, and leaves nothing behind", async () => {
+    expect((await press("testBoth")).body.message).toMatch(/first test has to pass/);
+    await begin();
+    // Not on a coin that has something on it.
+    fake.positions = [pos({ positionId: "P0", base: "SOL" })];
+    fake.fills = [];
+    expect((await press("testBoth")).status).toBe(200);
+    const t = (await doc()).testBoth!;
+    expect([t.state, t.coin]).toEqual(["passed", "XRP"]);
+    expect(t.steps.map((s) => s.what)).toEqual(["A coin is free", "Price read", "Long filled", "Short held beside the long", "Each has its stop", "Second long added", "Three stops, each for its own size", "Position read", "One long closed, the rest untouched", "The others keep their stops", "Nothing left"]);
+    expect(fake.on).toEqual([]);
+    expect(fake.positions.filter((p) => p.quantity !== "0").map((p) => p.base)).toEqual(["SOL"]);
+  });
+  it("fails that test, and closes what it opened, on an account that takes a short off the long", async () => {
+    await begin();
+    const fill = fake.fill.bind(fake);
+    fake.fill = (o: any) => {
+      const long = fake.positions.find((p) => p.base === o.base && p.positionSide === "long" && Number(p.quantity) > 0);
+      fill(o.positionSide === "short" && !o.reduceOnly && long ? { ...o, positionSide: "long", reduceOnly: true } : o);
+      o.status = "filled";
+    };
+    expect((await press("testBoth")).body.message).toBe("Test failed: Short held beside the long");
+    expect(fake.on).toEqual([]);
+    expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+    await put(fresh());
+    await put(fresh({ id: "t2", side: "short", entry: 104, stop: 109, target: 90 }));
+    await tick();
+    await tick();
+    expect((await doc()).trades).toHaveLength(1);
+    expect((await doc()).waiting!.map((w) => w.cond)).toEqual([expect.stringMatching(/^opposes the /)]);
+  });
+  it("clears the coin of that test when the server died in it", async () => {
+    await begin();
+    await store.set("meta", "proprLive", JSON.stringify({ ...(await doc()), testBoth: { at: iso(NOW), state: "running", steps: [], coin: "XRP" } }), iso(NOW));
+    fake.positions = [pos({ positionId: "P1", base: "XRP" }), pos({ positionId: "P2", base: "XRP", positionSide: "short" })];
+    await tick();
+    expect((await doc()).testBoth!.state).toBe("failed");
+    expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
+  });
+  describe("with a long and a short of one coin", () => {
+    /** ABC long from 100 (stop 95) and short from 104 (stop 109), both sent. */
+    const both = async () => {
+      await begin();
+      expect((await press("testBoth")).status).toBe(200);
+      fake.orders = [];
+      fake.positions = [];
+      fake.fills = [];
+      await put(fresh());
+      await put(fresh({ id: "t2", source: "coach-b", side: "short", entry: 104, stop: 109, target: 90 }));
+      await tick();
+      await tick();
+      return { long: fake.entries.find((o) => o.positionSide === "long")!, short: fake.entries.find((o) => o.positionSide === "short")! };
+    };
+    const states = async () => Object.fromEntries((await doc()).trades.map((t) => [t.id, t.state]));
+    const live = (side: string) => fake.on.filter((o) => o.positionSide === side).map((o) => [o.type, o.triggerPrice ?? o.price]);
+    it("ends one without touching the orders of the other", async () => {
+      const { long, short } = await both();
+      expect(long && short).toBeTruthy();
+      fake.fill(long);
+      await tick();
+      expect(await states()).toEqual({ t1: "open", t2: "resting" });
+      const waiting = live("short");
+      expect(waiting).toHaveLength(3);
+      // The first coach is out: his is closed, its stop and target go, the other's order rests on with its own.
+      await put(fresh({ status: "win" }));
+      for (let i = 0; i < 6; i++) await tick();
+      expect(await states()).toEqual({ t1: "done", t2: "resting" });
+      expect(live("long")).toEqual([]);
+      expect(live("short")).toEqual(waiting);
+      fake.fill(short);
+      await tick();
+      await tick();
+      expect(await states()).toEqual({ t1: "done", t2: "open" });
+      expect(live("short").some(([type, px]) => type === "stop_market" && Number(px) === 109)).toBe(true);
+    });
+    it("takes one back whole while the other is on, and moves only its own stop", async () => {
+      const { long } = await both();
+      fake.fill(long);
+      await tick();
+      await put(fresh({ id: "t2", source: "coach-b", side: "short", entry: 104, stop: 109, target: 90, status: "closed" }));
+      await put(fresh({ status: "open", events: [{ at: iso(now() + 1800), kind: "stop", price: 98 }] as never }));
+      for (let i = 0; i < 5; i++) await tick();
+      expect(await states()).toEqual({ t1: "open", t2: "done" });
+      expect(live("short")).toEqual([]);
+      expect(live("long").filter(([type]) => type === "stop_market")).toEqual([["stop_market", "98"]]);
+    });
+    it("counts the risk of both", async () => {
+      await both();
+      const d = await doc();
+      const book = liveBook(d, [], [], [], now());
+      expect(book.openRisk).toBeCloseTo(d.trades.reduce((x, t) => x + t.ticket.risk, 0), 6);
+      expect(Array.from(book.sides.get("ABC")!).sort()).toEqual(["long", "short"]);
+    });
+  });
   it("does not keep a read of the whole list that failed: the next trade asks again", async () => {
     await begin();
     // A market beside crypto has no read of its own, only the whole list.
