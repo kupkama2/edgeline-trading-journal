@@ -849,10 +849,10 @@ async function pass(now: number): Promise<void> {
       sight.read++;
       // A level's order is taken back to go out again only once Propr lists it: before that there is nothing to cancel.
       // Not one the owner gave a stop or target of his own, which a new order would lose, nor beside an order not ours.
-      const entryId = idOf(account, t.at, t.id, "entry");
-      const swaps = t.state === "resting" && t.id.startsWith("lv:limit:") && !t.mine && orders.some((o) => o.intentId === entryId && isLive(o));
+      const swaps = t.state === "resting" && t.id.startsWith("lv:limit:") && !t.mine && orders.some((o) => o.intentId === idOf(account, t.at, t.id, "entry") && isLive(o));
       const left = swaps && px > 0 && Math.abs(t.plan.entry - px) / px > OTHER.leave ? AWAY : null;
-      const alone = !orders.some((o) => o.intentId !== entryId && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && isLive(o));
+      const ours = ["entry", "stop", "target"].map((x) => idOf(account, t.at, t.id, x));
+      const alone = !orders.some((o) => isLive(o) && !ours.includes(o.intentId));
       const nearer = swaps && alone && !left && !t.quit && (await nearerLevel(t)) ? AGAIN[9] : null;
       const his = call ? shiftCall(call, t.gap ?? 0) : null;
       const why = (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? left ?? full ?? nearer;

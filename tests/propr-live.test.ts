@@ -2332,7 +2332,28 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       fake.orders.push({ ...fake.on.find((o) => !o.reduceOnly)!, orderId: "H1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", orderGroupId: "H", price: "6900" });
       await pass(4);
       expect(resting()).toEqual([6985, 6900]);
+      // Nor beside one that waits for its trigger.
+      Object.assign(fake.orders.find((o) => o.orderId === "H1")!, { type: "stop_market", price: null, triggerPrice: "7100" });
+      await pass(4);
+      expect(resting()).toEqual([6985]);
+      expect(fake.on.some((o) => o.orderId === "H1")).toBe(true);
       fake.orders = fake.orders.filter((o) => o.orderId !== "H1");
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+    });
+    it("a pullback after a confirmation neither makes room nor is taken back for its distance", async () => {
+      await boxes(6985, 7018);
+      await pass(17);
+      expect(resting()).toEqual([7013]);
+      const live = await doc();
+      const id = live.trades[0].id.replace("lv:limit:", "lv:confirm:");
+      // The same order, as one sent for a confirmed level: its ids on Propr are made of the call's.
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, trades: [{ ...live.trades[0], id }] }), iso(at));
+      for (const o of fake.orders) for (const part of ["entry", "stop"]) if (o.intentId === m.idOf("acc", live.trades[0].at, live.trades[0].id, part)) o.intentId = m.idOf("acc", live.trades[0].at, id, part);
+      price = 6990;
+      await pass(4);
+      expect(resting()).toEqual([7013]);
+      price = 6930;
       await pass(4);
       expect(resting()).toEqual([7013]);
     });
