@@ -8,11 +8,17 @@
  * volume line) is asked of the venue directly, daily bars only, and kept
  * for a quarter of an hour. So the panel does not depend on the screener's
  * settings, and opening the page does not start a run.
+ *
+ * Whoever asks says where those reads wait in the venue's queue. A page
+ * someone has open reads beside the charts: behind a run, which keeps the
+ * background's share of the minute full, the panel waited the best part of
+ * a minute for each market.
  */
 import { dailyBias, type DailyBias } from "@shared/bias";
 import { parseScreenerCandles, type ScreenerCandle } from "@shared/screener";
 import { benchmarkLabel, isMetal, pickIndexBenchmarks } from "@shared/sectors";
-import { hlInfo } from "./hyperliquid";
+import { hlInfo, type Lane } from "./hyperliquid";
+import { Turn } from "./read-turn";
 import { latestScreenerRun, measuredSeries, storedSeries } from "./screener";
 
 const DAY_MS = 86400_000;
@@ -37,8 +43,9 @@ export interface BiasBoard {
 }
 
 const asked = new Map<string, { at: number; daily: ScreenerCandle[] }>();
+const asking = new Map<string, { read: Promise<ScreenerCandle[]>; turn: Turn }>();
 
-async function dailyOf(coin: string, to: number, askVenue: boolean): Promise<ScreenerCandle[]> {
+async function dailyOf(coin: string, to: number, askVenue: boolean, lane: Lane): Promise<ScreenerCandle[]> {
   const raw = await storedSeries(coin);
   const days = measuredSeries(raw, to)["1d"];
   // Only what this hour's update read, and only once it holds a bar of today: the last bar is read as today's, and
@@ -51,11 +58,23 @@ async function dailyOf(coin: string, to: number, askVenue: boolean): Promise<Scr
     if (hit && sameDay(hit.at, to)) return hit.daily;
     throw new Error("Not read today");
   }
+  // One read of a market for all who wait for it, where the most urgent of them would: the page open twice does not ask twice.
+  const turn = new Turn(lane);
+  const flying = asking.get(coin);
+  if (flying) {
+    flying.turn.join(turn);
+    return flying.read;
+  }
   const now = Date.now();
-  const read = await hlInfo({ type: "candleSnapshot", req: { coin, interval: "1d", startTime: now - 120 * DAY_MS, endTime: now } }, 20_000, { lane: "background" });
-  const daily = parseScreenerCandles(read);
-  asked.set(coin, { at: now, daily });
-  return daily;
+  const read = hlInfo({ type: "candleSnapshot", req: { coin, interval: "1d", startTime: now - 120 * DAY_MS, endTime: now } }, 20_000, { lane: turn })
+    .then((raw) => {
+      const daily = parseScreenerCandles(raw);
+      asked.set(coin, { at: now, daily });
+      return daily;
+    })
+    .finally(() => asking.delete(coin));
+  asking.set(coin, { read, turn });
+  return read;
 }
 
 const metalName = (coin: string) => {
@@ -65,8 +84,10 @@ const metalName = (coin: string) => {
 
 let board: { at: number; runId: number | null; value: BiasBoard } | null = null;
 
-export async function biasBoard(opts: { askVenue?: boolean } = {}): Promise<BiasBoard> {
+/** `lane`: where the reads asked of the venue wait. Behind everything unless the caller is a page someone is looking at. */
+export async function biasBoard(opts: { askVenue?: boolean; lane?: Lane } = {}): Promise<BiasBoard> {
   const askVenue = opts.askVenue !== false;
+  const lane = opts.lane ?? "background";
   const run = await latestScreenerRun();
   if (board && Date.now() - board.at < KEEP_MS && sameDay(board.at, Date.now()) && board.runId === (run?.id ?? null)) return board.value;
   // A visitor sees the owner's last full board of the day, whichever run it was read beside.
@@ -90,7 +111,7 @@ export async function biasBoard(opts: { askVenue?: boolean } = {}): Promise<Bias
   // One after another: the ones asked of the venue share its request allowance with everything else.
   for (const m of list) {
     try {
-      const daily = await dailyOf(m.coin, to, askVenue);
+      const daily = await dailyOf(m.coin, to, askVenue, lane);
       const bias = dailyBias(daily);
       markets.push({ ...m, bias, error: bias ? null : "Too few daily candles to read a bias from" });
     } catch (err: any) {

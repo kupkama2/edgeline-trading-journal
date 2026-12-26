@@ -88,7 +88,7 @@ const host = () => new URL(BASE).hostname;
  * POST to /info with a `type`, and this is the only place the request is
  * written.
  */
-export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, opts: { lane?: Lane } = {}): Promise<unknown> {
+export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, opts: { lane?: Lane | Turn } = {}): Promise<unknown> {
   return info(body, timeoutMs, opts.lane ?? "now");
 }
 
@@ -108,7 +108,7 @@ export async function hlInfo(body: Record<string, unknown>, timeoutMs = 12_000, 
  * urgent always finds room. "now" may use all of it: accounts, positions,
  * orders, rules, and whatever does not say otherwise. "chart" is the chart on
  * screen. "beside" is what a page reads beside it: the market's other
- * timeframes and its history. "ahead" is charts nobody has opened yet. These
+ * timeframes and its history, the day's bias. "ahead" is charts nobody has opened yet. These
  * two move up a lane for each minute they wait, as far as "chart".
  * "background" is the screener, the liquidation map and snapshots. After a
  * 429 the background lane stands back for a while, and the others wait a beat
