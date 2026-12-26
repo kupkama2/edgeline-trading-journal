@@ -785,16 +785,18 @@ export function Candles({
   useEffect(() => {
     const host = hostRef.current;
     if (!zoomKey || !zoomMemory || !host) return;
-    let zoomed = false;
-    const mark = () => void (zoomed = true);
+    const now = () => api.current?.chart.timeScale().options().barSpacing;
+    let before: number | undefined;
+    const mark = () => void (before ??= now());
     // The wheel, a pinch, or a pull on the time axis.
     const by = ["wheel", "pointerdown"] as const;
     for (const e of by) host.addEventListener(e, mark, { capture: true, passive: true });
     return () => {
       for (const e of by) host.removeEventListener(e, mark, { capture: true });
       // The chart as it is on leaving: the one of the first market is made after this effect has run.
-      const spacing = zoomed && api.current?.chart.timeScale().options().barSpacing;
-      if (!spacing || !Number.isFinite(spacing)) return;
+      const spacing = now();
+      // A click, a pan or a dragged line leaves the scale as it was.
+      if (before == null || !spacing || !Number.isFinite(spacing) || spacing === before) return;
       zoomMemory.delete(zoomKey);
       zoomMemory.set(zoomKey, spacing);
       if (zoomMemory.size > 48) zoomMemory.delete(zoomMemory.keys().next().value!);
