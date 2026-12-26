@@ -16,3 +16,7 @@ it("gives every trade's exit to the position they share, and none to the other s
   const cover = order("cover", { type: "stop_market", side: "buy", triggerPrice: "3100", reduceOnly: true });
   expect(guards([stop("a", "2900", null, "0.4"), stop("b", "2850", null, "0.6"), cover], [position(), short])).toEqual({ a: "p1", b: "p1", cover: "p2" });
 });
+it("preserves the venue bracket for a waiting entry with no tracked trade", () => {
+  const orders = [order("a", {orderGroupId:"g"}), stop("s","90","g")];
+  expect(deskOf([],orders,() => null,() => null).orders.map(o => o.groupId)).toEqual(["g","g"]);
+});

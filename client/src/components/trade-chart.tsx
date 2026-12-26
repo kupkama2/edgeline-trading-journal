@@ -1,3 +1,4 @@
+import { openingRange, positionScale } from "@/lib/position-frame";
 import { useLayout } from "@/lib/layout";
 import { afterMove, chartMoved } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
@@ -1182,6 +1183,14 @@ export function Candles({
            of them, so a far stop or target cannot squash the bars into a line while the chart is scrolled. One with
            a change waiting counts wherever it is, or it could not be picked up again. */
         const { minValue: lo, maxValue: hi } = info.priceRange;
+        if (box?.frame) {
+          const range = positionScale(lo, hi, box, box.frame === "full");
+          for (const l of levelsRef.current) if (l.changed || (box.ahead && l.label.startsWith("Entry "))) {
+            range.minValue = Math.min(range.minValue, l.price);
+            range.maxValue = Math.max(range.maxValue, l.price);
+          }
+          return { ...info, priceRange: range };
+        }
         const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
         // Our own trade is seen whole: its stop and target are in view however far they are.
         const whole = box?.whole ? [box.entry, box.stop, box.target].filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
@@ -1549,6 +1558,12 @@ export function Candles({
   }, [coachDrawKey, epoch, interval, candles.length, candles[0]?.t, olderN, visibleUntil]);
 
   /* The trade's box, behind the candles. Redrawn when it changes or a bar is added. */
+  // Only an explicit change of framing restores auto scale. Price ticks preserve manual zoom.
+  useEffect(() => {
+    if (!position?.frame) return;
+    api.current?.series.priceScale().setAutoScale(true);
+    setFreeScale(null);
+  }, [position?.frame]);
   const positionKey = JSON.stringify(position ?? null);
   // A trade still on, or still waiting, reaches past the last candle: the view opens with room for it there.
   const aheadRef = useRef(0);
@@ -2524,7 +2539,11 @@ export function Candles({
       // A trade's chart opens on the trade: from a few bars before it began to now.
       const from = startAtRef.current;
       const until = endAtRef.current;
-      if (positionRef.current?.latest || positionRef.current?.ahead) {
+      const plan = positionRef.current;
+      if (plan?.frame) {
+        const ts = a.chart.timeScale();
+        ts.setVisibleLogicalRange(openingRange(candles, ts.width(), plan, plan.ahead ? null : from ?? null, aheadRef.current + 1));
+      } else if (positionRef.current?.latest || positionRef.current?.ahead) {
         // fitContent/showLatest would crop the projected box against the price axis.
         a.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, candles.length - 85), to: candles.length + 3 + aheadRef.current});
       } else if (from != null && until !== undefined) {

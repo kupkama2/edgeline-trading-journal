@@ -1,0 +1,40 @@
+import { expect, it } from "vitest";
+import { waitingPlans, stopRisk } from "../client/src/lib/waiting-plans";
+import { homePosition } from "../client/src/lib/home-position";
+import { priceRange } from "../client/src/lib/price-range";
+
+const entry = {key:"a", price:100, mark:110, tradeId:"t", groupId:"a", pending:true, side:"long", market:"BTC", source:"Propr", size:1};
+const lower = {...entry, price:96, key:"b", groupId:"b", size:3};
+const stop = {...entry, key:"sl", kind:"stop", price:95, pending:false, tradeId:undefined};
+const tp = {...stop, key:"tp", kind:"target", price:120};
+it("keeps all rungs with their exits and uses the nearest gap but weighted box", () => {
+  const {plans, unmatched} = waitingPlans([lower,stop,entry,tp,{...stop,key:"sl2",groupId:"b",size:3}]);
+  expect(unmatched).toEqual([]);
+  expect(plans).toHaveLength(1);
+  expect(plans[0]).toMatchObject({price:100,stop:95,target:120});
+  expect(homePosition(plans[0],true)?.entry).toBe(97);
+  expect(stopRisk(plans[0])).toBe(8);
+  expect(priceRange({mark:110,entry:100},false,[96,100])?.entries).toEqual([0,4/14]);
+  expect(waitingPlans([lower,entry].map(e => ({...e,mark:95}))).plans[0].price).toBe(96);
+});
+it("does not borrow a bracket by market, conflict, side or a live position's parent", () => {
+  const other = {...entry,key:"c",tradeId:"other"};
+  const {plans,unmatched} = waitingPlans([entry,other,stop,{...tp,parent:"position"}, {...entry,key:"short",side:"short"}]);
+  expect(plans).toHaveLength(3);
+  expect(unmatched).toHaveLength(2);
+  expect(plans.every(p => p.stop == null && p.target == null)).toBe(true);
+});
+it("keeps manual venue groups intact and untagged entries independent", () => {
+  const manual = {...entry,tradeId:undefined};
+  const {plans} = waitingPlans([manual,stop,tp,{...manual,key:"x",groupId:undefined}]);
+  expect(plans).toHaveLength(2);
+  expect(stopRisk(plans[0])).toBe(5);
+  expect(stopRisk(plans[1])).toBeNull();
+});
+it("uses remaining size, side and multiplier and flags incomplete or split protection", () => {
+  expect(stopRisk({...entry,side:"short",stop:105,size:2,multiplier:50})).toBe(500);
+  expect(stopRisk({...entry,stop:102})).toBe(-2);
+  expect(stopRisk({...entry,stop:100})).toBe(0);
+  expect(stopRisk({...entry,stop:95,exits:[{...stop,size:.5}]})).toBeNull();
+  expect(stopRisk({...entry,stop:95,exits:[stop,{...stop,price:90}]})).toBeNull();
+});

@@ -131,12 +131,13 @@ export const candlesKey = (symbol: string | null, interval: string, feed: Feed) 
  * `every`: how often the bars are read again. Once a minute by default: the forming bar comes from the venue's
  * stream in between, and the delayed futures source moves only every quarter hour.
  */
-export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 60_000, keep: "always" | "market" = "market") {
+export function useTerminalCandles(symbol: string | null, interval: string, feed: Feed = "binance", every = 60_000, keep: "always" | "market" = "market", staleTime = Infinity) {
   const query = candlesQuery(symbol, interval, feed);
   const market = marketPart(query.queryKey[0]);
   return useQuery<{ pair: string; interval: string; candles: Candle[] }>({
     // Let go when the last part of the page showing it goes: a market walked past is not read to the end.
     ...query,
+    staleTime,
     enabled: !!symbol,
     ...drawn,
     refetchInterval: (q) => (q.state.status === "error" && !q.state.data ? Math.min(every, 10_000) : every),

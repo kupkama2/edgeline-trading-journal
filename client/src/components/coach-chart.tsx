@@ -1,3 +1,5 @@
+import { distantTarget, openingInterval } from "@/lib/position-frame";
+import { positionFeed } from "@/lib/position-bars";
 /**
  * The coaches' words beside a chart, and a chart of one market with one coach's levels on it: the Terminal's
  * chart without the order form, for reading a Call Sheet post where it was clicked.
@@ -19,7 +21,7 @@ import { candlesQuery } from "@/lib/terminal";
 import { readChartLook, readIndicators } from "@/lib/chart-setup";
 import { useLiveLiquidations, useTerminalFlow } from "@/lib/terminal-flow";
 import { h4Structure } from "@shared/indicators";
-import { SHEET_FUTURES, fetchTerminalPage, sheetFeed, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
+import { SHEET_FUTURES, fetchTerminalPage, useHlSymbols, useLiveKlines, useTerminalCandles, type Feed } from "@/lib/terminal";
 
 const Candles = lazy(() => import("@/components/trade-chart").then((m) => ({ default: m.Candles })));
 export { SHEET_FUTURES };
@@ -36,13 +38,13 @@ type Tf = (typeof TFS)[number];
  */
 function useSheetBars(sym: string, tf: Tf, binancePair = false) {
   const names = useHlSymbols(true);
-  const at = binancePair ? {feed:"binance" as const, symbol:sym} : sheetFeed(sym, names.data, names.isLoading);
+  const at = positionFeed(sym, binancePair, names.data, names.isLoading);
   const first: Feed = at?.feed ?? "binance";
   const asked = at?.symbol ?? null;
-  const q1 = useTerminalCandles(asked, tf, first);
+  const q1 = useTerminalCandles(asked, tf, first, 60_000, "market", 60_000);
   // Not there at the first answer is enough to look at the other source: no waiting for the tries after it.
   const none = !binancePair && first === "binance" && (q1.isError || (q1.failureCount > 0 && !q1.data) || (q1.isSuccess && !q1.data?.candles?.length));
-  const q2 = useTerminalCandles(none ? sym : null, tf, "sheet");
+  const q2 = useTerminalCandles(none ? sym : null, tf, "sheet", 60_000, "market", 60_000);
   const feed: Feed = none ? "sheet" : first;
   const charted = none ? sym : asked;
   const q = none ? q2 : q1;
@@ -367,12 +369,6 @@ export default function CoachChart({
   );
 }
 
-/** The timeframe a trade opens on: the finest whose first page of bars still reaches back to where it began. */
-const tfFor = (fromMs: number | null): Tf => {
-  if (fromMs == null) return "15m";
-  const days = (Date.now() - fromMs) / 86_400_000;
-  return days < 5 ? "15m" : days < 20 ? "1h" : days < 80 ? "4h" : "1d";
-};
 const FIELD: Record<string, LevelField> = { stop: "initialStop", target: "initialTarget" };
 const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTarget: "target" };
 
@@ -415,7 +411,13 @@ export function TradeTerminalChart({
 }) {
   const sym = symbol.toUpperCase();
   const fromMs = from != null ? from * 1000 : null;
-  const [tf, setTf] = useState<Tf>(() => tfFor(fromMs));
+  const active = position && position.to == null ? position : null;
+  const [full, setFull] = useState(false);
+  const [tf, setTf] = useState<Tf>(() => {
+    if (active) return openingInterval(active.ahead ? null : fromMs, active);
+    const days = fromMs == null ? 0 : (Date.now() - fromMs) / 86_400_000;
+    return days < 5 ? "15m" : days < 20 ? "1h" : days < 80 ? "4h" : "1d";
+  });
   const { charted, feed, candles, held, loading } = useSheetBars(sym, tf, binancePair);
   const setup = useChartSetup(charted, tf, feed, personal);
   // A line being dragged: the box follows it before it is saved.
@@ -467,7 +469,9 @@ export function TradeTerminalChart({
       }),
     [marks, candles],
   );
-  const box = position ? { ...position, stop: at("stop", position.stop), target: at("target", position.target), stops: drag?.id === "stop" ? undefined : position.stops } : null;
+  const fitTarget = !!active && distantTarget(active);
+  const frame: ChartPosition["frame"] = active ? full && fitTarget ? "full" : "risk" : undefined;
+  const box = position ? { ...position, frame, stop: at("stop", position.stop), target: at("target", position.target), stops: drag?.id === "stop" ? undefined : position.stops } : null;
   const entry = position?.entry ?? null;
   const line = (id: string) => edit?.lines.find((l) => l.id === id);
   // A stop or target not there yet is put a little off the entry, on its own side, and dragged from there.
@@ -485,6 +489,13 @@ export function TradeTerminalChart({
     <div className="min-w-0 rounded-md border border-border" data-testid={testId}>
       <TfBar tf={tf} setTf={setTf}>
         {extra}
+        {fitTarget && active?.target != null && (
+          <button type="button" aria-pressed={full} onClick={() => setFull(v => !v)}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+            title={`Fit target at ${fmtCallPrice(active.target, sym)}`} data-testid="fit-position-target">
+            {full ? "Focus SL" : "Fit TP"}{!full && (active.target > active.entry ? " ↑" : " ↓")}
+          </button>
+        )}
         {(edit?.lines ?? [])
           .filter((l) => l.removable && typeof l.price === "number")
           .map((l) => (

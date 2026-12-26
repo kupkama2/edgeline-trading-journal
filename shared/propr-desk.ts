@@ -48,6 +48,7 @@ export interface DeskOrder {
   trade: string | null;
   /** The position an exit is on now: none for one that came with an entry still waiting. */
   position?: string;
+  groupId?: string;
 }
 export interface DeskPosition {
   id: string;
@@ -125,7 +126,7 @@ export function deskOf(positions: PxPosition[], orders: DeskPx[], ownerOf: (o: D
       const px = (kind: DeskOrder["kind"]) => exitsOf(p, orders).filter((o) => kindOf(o, num(p.markPrice)) === kind).map((o) => num(o.triggerPrice));
       return { id: p.positionId, coin: p.base, side, qty: num(p.quantity), entry: num(p.entryPrice), mark: num(p.markPrice), pnl: Math.round(num(p.unrealizedPnl) * 100) / 100, stop: nearest(side, px("stop"), true), target: nearest(side, px("target"), false), trade: tradeOf(p), waiting: waitingOn(p, orders).length };
     }),
-    orders: orders.filter(isLive).map((o) => ({ id: o.orderId, coin: o.base, side: sideOf(o), kind: kindOf(o, markOf(o)), price: num(o.triggerPrice) || num(o.price), qty: Math.max(0, num(o.quantity) - num(o.cumulativeQuantity)), at: o.createdAt ?? null, trade: ownerOf(o), ...(guards.has(o.orderId) ? { position: guards.get(o.orderId) } : {}) })),
+    orders: orders.filter(isLive).map((o) => ({ id: o.orderId, coin: o.base, side: sideOf(o), kind: kindOf(o, markOf(o)), price: num(o.triggerPrice) || num(o.price), qty: Math.max(0, num(o.quantity) - num(o.cumulativeQuantity)), at: o.createdAt ?? null, trade: ownerOf(o), ...(o.orderGroupId ? { groupId: o.orderGroupId } : {}), ...(guards.has(o.orderId) ? { position: guards.get(o.orderId) } : {}) })),
   };
 }
 
