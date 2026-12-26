@@ -385,11 +385,16 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
 }
 
 const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>();
-/** The closes of a market's finished candles, oldest first, read at most once a minute. Empty when they cannot be read: nothing is met by them. */
+/**
+ * The closes of a market's finished candles, oldest first, read at most once a minute, and again on the first pass
+ * after one of its candles has ended: what was read up to a minute before that does not have the close a trade is out
+ * on, or goes in on, and it was acted on that much later. Empty when they cannot be read: nothing is met by them.
+ */
 async function closesOf(coin: string, tf: CloseTf, n: number, now: number): Promise<number[]> {
   const key = `${coin} ${tf} ${n}`;
   const had = closes.get(key);
-  if (had && now >= had.at && now - had.at < 60_000) return had.bars;
+  const step = CLOSE_MS[CLOSE_FROM[tf] ?? tf];
+  if (had && now >= had.at && now - had.at < 60_000 && Math.floor(now / step) === Math.floor(had.at / step)) return had.bars;
   let bars: number[] = [];
   let ends: number[] = [];
   try {
