@@ -386,8 +386,8 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
 
 /** A candle's close is taken for final this long after it ended: a read made in the same moment may have a trade less in it. */
 const FINAL_MS = 2_000;
-/** A candle that has just ended may be missing from the list for a moment: until this long after, the next pass reads it again. */
-const FRESH_MS = 20_000;
+/** A candle that has just ended may be missing from the list for a moment: until this long after, two passes at least, the next one reads it again. */
+const FRESH_MS = 45_000;
 const closes = new Map<string, { at: number; bars: number[]; ends: number[] }>();
 /**
  * The closes of a market's finished candles, oldest first, read at most once a minute, and again on the first pass

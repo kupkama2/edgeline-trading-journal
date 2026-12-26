@@ -2209,8 +2209,12 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       bars.ABC[2].c = 92.5;
       await m.proprLiveTick(end + 5_000, true);
       expect((await doc()).trades[0].how).toBeUndefined();
-      bars.ABC[2].c = 91.5;
-      await m.proprLiveTick(end + 20_300);
+      // The list may be without it for longer than a pass takes to come round: that is not held for a minute either.
+      bars.ABC.pop();
+      await m.proprLiveTick(end + 21_500);
+      expect((await doc()).trades[0].how).toBeUndefined();
+      bars.ABC.push({ t: end - H4, c: 91.5 });
+      await m.proprLiveTick(end + 41_500);
       expect((await doc()).trades[0].how).toBe("4h close below 92");
       expect(Number(fake.positions[0].quantity)).toBe(0);
     } finally {
