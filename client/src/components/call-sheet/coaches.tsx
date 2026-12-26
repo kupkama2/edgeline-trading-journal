@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { RecentResults } from "./trade-reading";
 import { tradeReading } from "@shared/trade-reading";
 import { AuditButton, BrainIndex } from "./audit";
@@ -16,7 +17,7 @@ import CallChart from "./call-chart";
 import { coachColor } from "@/lib/call-sheet";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
-import { BiasBadge, CopyForTv, LABEL, TerminalLink, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWeekday, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWeekday, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { chartable } from "@shared/plan-links";
@@ -143,15 +144,14 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
     const off = px != null ? entryAway(t, px) : null;
     if (off != null) figure = { text: off === 0 && entryRange(t) ? "in range" : `${(off * 100).toFixed(2)}% to entry`, tone: "text-muted-foreground" };
   } else if (typeof t.r === "number") figure = { text: fmtR(t.r, 1), tone: t.r >= 0 ? "text-gain" : "text-loss" };
-  const reading = tradeReading(t);
-  const word = t.status === "open" ? "Open" : t.status === "planned" ? reading.conditional ? "Trigger" : "Limit" : "Closed";
+  const word = t.status === "open" ? "Open" : t.status === "planned" ? tradeReading(t).conditional ? "Trigger" : "Limit" : "Closed";
   return (
     <button type="button" onClick={onToggle} aria-expanded={open} className={`flex w-full items-center gap-3 rounded px-2 py-1.5 text-left hover:bg-secondary/60 ${open ? "bg-secondary/60" : ""}`} data-testid={`row-coach-trade-${t.id}`}>
       <span className={`h-4 w-0.5 shrink-0 rounded ${side === "long" ? "bg-bull" : side === "short" ? "bg-bear" : "bg-border"}`} aria-hidden />
       <span className="w-12 shrink-0 text-[11px] text-muted-foreground">{word}</span>
       <span className="text-sm font-semibold"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</span>
       {side && side !== "unknown" && <span className={`text-[11px] font-semibold uppercase ${side === "long" ? "text-bull" : "text-bear"}`}>{side}</span>}
-      <span className="min-w-0 truncate text-xs text-muted-foreground" title={reading.label}>{reading.label}</span>
+      <LeadLine t={t} />
       {isNew && <NewDot />}
       <span className={`ml-auto text-sm font-semibold tabular-nums ${figure?.tone ?? ""}`}>{figure?.text ?? ""}</span>
     </button>
@@ -386,6 +386,7 @@ export function CoachCalls({ ctx, id, instruments, tradeIds, go }: { ctx: CallCt
 
 /** Coach by coach: everything one coach said lately in one screen, one coach after another. */
 export default function CoachesSection({ sheet, arg, go, day: chosen, page }: SectionProps) {
+  const focus = useLayout().version === "v5";
   const u = useUnfold();
   const ctx = sheet.ctx;
   const day = chosen || new Date(ctx.now).toISOString().slice(0, 10);
@@ -503,7 +504,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
           <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={cur} day={day} isNew={marks.current.instruments.has(inst.instrument)} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} />
         ))}
         {!view.instruments.length && !trades.length && <p className="text-sm text-muted-foreground">No call or trade in the last {CARRY_DAYS} days.</p>}
-        <RecentResults trades={chosen ? ctx.trades.filter(t => (t.closedAt || t.date || "9999").slice(0, 10) <= day) : ctx.trades} coach={cur} open={id => go("traders", "trade:" + id)} />
+        {focus && <RecentResults trades={chosen ? ctx.trades.filter(t => (t.closedAt || t.date || "9999").slice(0, 10) <= day) : ctx.trades} coach={cur} open={id => go("traders", "trade:" + id)} />}
         <Timeline list={view.timeline} />
         {muted.length > 0 && (
           <details className="text-[11px] text-muted-foreground" data-testid="card-coaches-muted">

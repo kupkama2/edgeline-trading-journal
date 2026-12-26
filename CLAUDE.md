@@ -66,7 +66,3 @@ The owner's standing rules for every screen:
 - A wait ends at the first failed check, not when every check is done.
 - Independent checks (types, tests, build) go in one command side by side. When
   several agents share the machine, only one measures speed at a time.
-
-## Product context
-
-Read [EDGELINE.md](EDGELINE.md) for the shared product brief and Trading Brain access notes before changing these flows.

@@ -1,3 +1,4 @@
+import { AuditButton } from "./audit";
 import { tradeReading } from "@shared/trade-reading";
 import { RecentResults, SetupReading } from "./trade-reading";
 import { useLayout } from "@/lib/layout";
@@ -272,6 +273,7 @@ function LevelLog({ ctx, rows, go }: { ctx: CallCtx; rows: ScoredLevel[]; go: Se
 }
 
 function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; who: string[]; fresh: ReadonlySet<string>; go: SectionProps["go"] }) {
+  const focus = useLayout().version === "v5";
   const v = coachVerdict(p);
   const sorted = p.tr.slice().sort((x, y) => String(y.date).localeCompare(String(x.date)));
   const open = sorted.filter((t) => t.status === "open");
@@ -294,6 +296,7 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
             <CoachTag ctx={ctx} id={p.id} />
           </h2>
           <BiasBadge bias={VERDICT_BIAS[v.cls]} text={v.txt} />
+          {!focus && <Form p={p} />}
           <button type="button" className={`${miniButton} ml-auto`} onClick={() => go("coaches", p.id)}>
             Latest call →
           </button>
@@ -324,7 +327,7 @@ function CoachRecord({ ctx, p, who, fresh, go }: { ctx: CallCtx; p: CoachPerf; w
             </div>
           </div>
         )}
-        <RecentResults trades={p.tr} coach={p.id} open={id => go("traders", "trade:" + id)} />
+        {focus && <RecentResults trades={p.tr} coach={p.id} open={id => go("traders", "trade:" + id)} />}
         {thin && <p className="text-xs text-muted-foreground">Small sample: treat this as a first read, not a ranking.</p>}
       </Card>
       {open.length > 0 && (
@@ -388,7 +391,7 @@ function ReviewForm({ t }: { t: CoachTrade }) {
   const changed = condChanged || entry.trim() !== (own.entry != null ? String(own.entry) : "") || comment.trim() !== (own.comment ?? "");
   const coach = typeof t.coachEntry === "number" ? t.coachEntry : t.entry;
   const conf = callConfidence(t);
-  const rule = triggerOf(t);
+  const reading = tradeReading(t);
   return (
     <Card className="space-y-3 p-4" data-testid="card-trade-review">
       <div className="flex flex-wrap items-center gap-3">
@@ -405,8 +408,8 @@ function ReviewForm({ t }: { t: CoachTrade }) {
         </button>
         <span className="order-last w-full text-xs text-muted-foreground" data-testid="text-review-parts">
           {confidenceSays(conf)}
-          {t.status === "planned" && typeof t.trigger === "string" && t.trigger ? ` · Waits for: ${t.trigger}` : ""}
-          {t.status === "planned" && rule ? ` · Checked as: ${rule.close ? reclaimSays(rule.close, String(rule.price), rule.dir) : `${rule.dir} ${rule.price}`}` : ""}
+          {reading.trigger ? ` · Waits for: ${reading.trigger}` : ""}
+          {reading.check ? ` · Checked as: ${reading.check}${reading.fallback ? " (usual timeframe)" : ""}` : reading.trigger && !reading.conditional ? " · Not checked: no price to check" : ""}
         </span>
       </div>
       <textarea className={`${input} min-h-[4rem] w-full font-sans`} placeholder="Comment" value={comment} onChange={(e) => setComment(e.target.value)} data-testid="input-review-comment" />
@@ -633,7 +636,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
   );
   const t0 = tradeStart(t);
   const t1 = open ? ctx.now : tradeTime(t);
-  const note = !tradeReading(t).inferred.length && typeof t.note === "string" ? t.note : "";
+  const note = typeof t.note === "string" ? t.note : "";
   const found = tradeCall(t, ctx.calls);
   const stLbl = TRADE_STATUS_WORD[t.status] ?? t.status;
   const mine = !!t.closedBy;
@@ -868,7 +871,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
         )}
         {focus && chart}
         {belowChart}
-        <SetupReading t={t} />
+        {focus ? <SetupReading t={t} /> : <AuditButton id={t.id} instrument={k} />}
         {focus && !bare && (
           <div className="flex flex-wrap items-center justify-between gap-2">
             {navigation}
@@ -886,7 +889,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
             )}
           </div>
         )}
-        {!bare && (!focus || lead.given || lead.invalidation) && <TradeLeadCard t={t} />}
+        {!bare && <TradeLeadCard t={t} />}
         {/* Three numbers: where it stands and how far it went each way. The prices are on the chart. */}
         {!focus && !bare && (
           <div className="flex flex-wrap items-start gap-x-8 gap-y-2" data-testid="trade-strip">

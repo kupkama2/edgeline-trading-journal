@@ -490,7 +490,7 @@ export const MarketRead = memo(function MarketRead({
                 e.stopPropagation();
                 onInterval(iv);
               }}
-              onFocus={() => setHover(tf)}
+              onFocus={(e) => e.currentTarget.matches(":focus-visible") && setHover(tf)}
               onBlur={() => setHover(null)}
               onMouseEnter={() => setHover(tf)}
               title={read ? `ADX ${Math.round(read.adx)} · RSI ${Math.round(read.rsi)} · band ${read.width.toFixed(1)} ATR${ranging ? ` · ${Math.round(read.rpos * 100)}% of the range` : ""}` : "Not enough candles yet"}
