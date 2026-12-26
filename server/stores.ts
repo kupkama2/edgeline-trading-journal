@@ -640,6 +640,26 @@ export const callSheetStore = {
     dropDoc(`${collection}/${id}`);
     return rows.length > 0;
   },
+  /**
+   * What these collections hold, without reading a document: every name with its version and time, as one short
+   * hash. Two that are equal are the same documents: every write moves a version, a delete takes a name away.
+   * `exceptMeta` are settings left out of it.
+   */
+  async stamp(collections: string[], exceptMeta: string[] = []): Promise<string> {
+    const rows = await sql<{ h: string }[]>`SELECT md5(coalesce(string_agg(collection || '/' || id || ':' || version || ':' || updated_at, ',' ORDER BY collection, id), '')) AS h
+      FROM call_sheet_docs WHERE collection IN ${sql(collections)} AND NOT (collection = 'meta' AND id IN ${sql(["", ...exceptMeta])})`;
+    return rows[0]?.h ?? "";
+  },
+  /**
+   * Another server wrote to the database (the one a deploy is replacing): what this one read and built is let go,
+   * as after a write of its own. The number moves, so a read under way is not kept either.
+   */
+  reread(what: "docs" | "candles"): void {
+    if (what === "docs") return void callSheetGen.docs++;
+    callSheetGen.candles++;
+    Array.from(keptDocs.keys()).forEach((key) => key.startsWith("candles/") && dropDoc(key));
+    forgetChanges();
+  },
   async count(): Promise<Record<string, number>> {
     const rows = await sql<{ collection: string; n: number }[]>`SELECT collection, count(*)::int AS n FROM call_sheet_docs GROUP BY collection`;
     const out: Record<string, number> = {};
