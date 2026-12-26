@@ -75,6 +75,8 @@ describe("what the bar shows and hands on", () => {
   it("treats an empty box as no price, and reads a comma as a thousands mark", () => {
     expect(priceOrNull("")).toBeNull();
     expect(priceOrNull("97,240")).toBe(97240);
+    expect(priceOrNull("97,24")).toBe(97.24);
+    expect(priceOrNull("1e-7")).toBe(1e-7);
     expect(priceOrNull("abc")).toBeNull();
   });
   it("hands the full form what was typed, the unit included", () => {

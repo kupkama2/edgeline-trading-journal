@@ -22,7 +22,10 @@ export type SizeUnit = "base" | "quote";
 /** An empty or half-typed box is not a price: Number("") is 0, and a zero is a level. */
 export const priceOrNull = (v: unknown): number | null => {
   if (typeof v === "number") return isFinite(v) ? v : null;
-  return parseLooseNumber(String(v ?? ""));
+  const t = String(v ?? "").trim();
+  // As a number prints itself when it is very small: "1e-7".
+  if (/^\d+(\.\d+)?e-\d+$/i.test(t)) return Number(t);
+  return parseLooseNumber(t);
 };
 
 export interface UnitRead {
