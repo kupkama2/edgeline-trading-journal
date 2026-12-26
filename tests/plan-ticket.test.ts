@@ -28,4 +28,8 @@ describe("a price or a risk typed into the ticket", () => {
   it("is nothing for what is no amount", () => {
     expect(["", "0", "-50", "abc", ","].map(num)).toEqual([null, null, null, null, null]);
   });
+
+  it("is nothing for a doubled mark, never ten times the risk", () => {
+    expect(["12.5.", "12,5,", "79..5", "1.2.3"].map(num)).toEqual([null, null, null, null]);
+  });
 });

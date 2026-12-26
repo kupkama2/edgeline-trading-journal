@@ -14,7 +14,7 @@
  */
 import { contractFor, looksLikeFuturesContract } from "./symbols";
 import { conflictWarning, directionWarning, readDirection } from "./direction";
-import { parseLooseNumber } from "./loose-number";
+import { parseTypedNumber } from "./loose-number";
 import { missingRisk } from "./trade-helpers";
 
 export type SizeUnit = "base" | "quote";
@@ -22,10 +22,7 @@ export type SizeUnit = "base" | "quote";
 /** An empty or half-typed box is not a price: Number("") is 0, and a zero is a level. */
 export const priceOrNull = (v: unknown): number | null => {
   if (typeof v === "number") return isFinite(v) ? v : null;
-  const t = String(v ?? "").trim();
-  // As a number prints itself when it is very small: "1e-7".
-  if (/^\d+(\.\d+)?e-\d+$/i.test(t)) return Number(t);
-  return parseLooseNumber(t);
+  return parseTypedNumber(String(v ?? ""));
 };
 
 export interface UnitRead {

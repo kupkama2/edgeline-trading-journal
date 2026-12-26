@@ -11,7 +11,7 @@ import { sheetFeed, useHlSymbols } from "@/lib/terminal";
 import { useAddAlert, useHlStatus } from "@/lib/terminal-hl";
 import { sendOwnitTicket, useOwnitBridge } from "@/lib/ownit-bridge";
 import { VENUE_NAME, readRisk, readTicks, saveRisk, saveTicks, type VenueId } from "@/lib/venues";
-import { parseLooseNumber } from "@shared/loose-number";
+import { parseTypedNumber } from "@shared/loose-number";
 import { ladder, LADDER_MAX_BITS, LADDER_MAX_RATIO } from "@shared/ladder";
 import type { PlanTrade } from "@shared/terminal-levels";
 import { fmtMoney } from "@shared/metrics";
@@ -82,7 +82,7 @@ interface LadderPreview {
 
 /** A price or a risk as typed, read as the Terminal's ticket reads it: "12,5" is twelve and a half, "1,500" fifteen hundred. */
 export const num = (s: string) => {
-  const x = parseLooseNumber(s);
+  const x = parseTypedNumber(s);
   return x != null && x > 0 ? x : null;
 };
 const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 2 : x >= 1 ? 4 : 6 });
