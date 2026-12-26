@@ -5,6 +5,7 @@ import { ErrorBoundary, QueryError } from "@/components/error-boundary";
 import { said } from "@/lib/format";
 import { fmtWindow } from "@/lib/format";
 import { useAccountBalances } from "@/lib/data";
+import { waitingForTrade } from "@/lib/trade-wait";
 import { CheckPreview, type CheckPreviewData } from "@/components/check-preview";
 import { NoteReadChips } from "@/components/note-read-chips";
 import { MajorityOutButton } from "@/components/majority-out";
@@ -625,7 +626,7 @@ export default function TradeView({ under = "/" }: { under?: string }) {
               onOrdersDetected={() => {}}
               onCreated={(newId) => navigate(`/trade/${newId}`, { replace: true })}
             />
-          ) : isLoading || (!listed && single.isLoading) ? (
+          ) : waitingForTrade({ hasTrade: !!trade, listLoading: isLoading, listed: !!listed, singleLoading: single.isLoading }) ? (
             <div className="space-y-4">
               <Skeleton className="h-8 w-40" />
               <Skeleton className="h-64 w-full" />
