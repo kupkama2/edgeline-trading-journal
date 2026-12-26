@@ -158,12 +158,14 @@ export function useCallSheet(bars: "all" | "last" | "none" = "all"): CallSheet {
     enabled: bars !== "none",
     // All of them stay for the tab's life once read, as they always did: coming back asks only for what changed.
     gcTime: bars === "all" ? Infinity : undefined,
+    // One lost request would otherwise leave the page without candles until the next price word.
+    retry: 2,
   });
   // No reader may have been there to keep them current (the alerts read the last bars alone). Candles read before
-  // this reader came, and written to since (a price word, or a lost line, marks them), are not shown while the
-  // ones of now are on their way.
+  // this reader came, and written to since (a price word, or a lost line, marks them), are not shown until
+  // the ones of now are in: a request that failed does not make the old ones current.
   const since = useRef(Date.now());
-  const waiting = bars === "all" && candles.isFetching && candles.dataUpdatedAt < since.current && queryClient.getQueryState(CANDLES)?.isInvalidated === true;
+  const waiting = bars === "all" && candles.dataUpdatedAt < since.current && queryClient.getQueryState(CANDLES)?.isInvalidated === true;
   const candleDocs = waiting ? undefined : candles.data?.candles;
   const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
   // The page's clock, a minute at a time: a refetch that brings nothing new keeps the same data (TanStack shares it), so nothing recomputes for it.

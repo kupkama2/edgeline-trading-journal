@@ -1,3 +1,5 @@
+import { useLayout } from "@/lib/layout";
+import { TradeRange } from "@/components/trade-range";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { Input } from "@/components/ui/input";
@@ -28,6 +30,7 @@ const EMPTY: QuickInput = { symbol: "", direction: "long", directionPicked: fals
 const BOX = "h-10 font-mono text-sm";
 
 export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void }) {
+  const focus = useLayout().version === "v5";
   const [v, setV] = useState<QuickInput>(EMPTY);
   const [said, setSaid] = useState<string | null>(null);
   const set = (patch: Partial<QuickInput>) => {
@@ -86,7 +89,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
     if (a.kind === "handoff") return toFullForm();
     try {
       const made = await create.mutateAsync({ trade: a.trade as any, mistakeTagIds: [] });
-      toast({ title: "Trade open", description: `${a.trade.symbol} logged.` });
+      toast({ title: focus ? "Saved to journal" : "Trade open", description: `${a.trade.symbol} logged.` });
       setV(EMPTY);
       setSaid(null);
       symbolRef.current?.focus();
@@ -125,7 +128,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
           <Input ref={symbolRef} value={v.symbol} onChange={(e) => set({ symbol: e.target.value.toUpperCase() })} autoComplete="off" spellCheck={false} className={BOX} data-testid="quick-symbol" />
         </label>
         <div className="flex min-w-[8rem] flex-1 flex-col gap-1 text-[11px] text-muted-foreground">
-          <span>Side{!v.directionPicked && preview ? " · read off the levels" : ""}</span>
+          <span>Side{!v.directionPicked && preview ? focus ? " · auto" : " · read off the levels" : ""}</span>
           <div className="flex gap-1" role="group" aria-label="Side">
             {(["long", "short"] as const).map((d) => (
               <button key={d} type="button" aria-pressed={side === d} onClick={() => set({ direction: d, directionPicked: true })} className={pill(side === d)} data-testid={`quick-side-${d}`}>
@@ -138,7 +141,7 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
         {field("Stop", "stop", "quick-stop")}
         {field("Target", "target", "quick-target")}
         <div className="flex min-w-[10rem] flex-[1.4] flex-col gap-1 text-[11px] text-muted-foreground">
-          <label htmlFor="quick-size-box">Size, in {unit.label(unitNow)}</label>
+          <label htmlFor="quick-size-box">{focus ? "Size" : "Size, in " + unit.label(unitNow)}</label>
           <div className="flex gap-1">
             <Input id="quick-size-box" value={v.size} onChange={(e) => set({ size: e.target.value })} inputMode="decimal" autoComplete="off" className={`${BOX} min-w-0 flex-1`} data-testid="quick-size" />
             {/* The unit is never a guess left unsaid: it is on the button, and one press away from the other. */}
@@ -173,6 +176,11 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
             <span className="text-amber-500">{said}</span>
           ) : answer.kind === "handoff" && typedAnything ? (
             <span className="text-muted-foreground">{answer.reason}</span>
+          ) : focus && answer.kind === "save" && preview?.rr != null ? (
+            <span className="flex items-center gap-2">
+              <TradeRange entry={answer.trade.entryPrice} stop={answer.trade.initialStop} target={answer.trade.initialTarget} short={side === "short"} />
+              <b className="tabular-nums text-gain">{preview.rr.toFixed(1)}R</b>
+            </span>
           ) : preview ? (
             <span className="font-mono text-muted-foreground">
               risks <span className="font-semibold text-foreground">1R</span>
@@ -184,14 +192,14 @@ export function QuickEntryBar({ onLogged }: { onLogged?: (id: number) => void })
               )}
             </span>
           ) : (
-            <span className="text-muted-foreground">Tab between the boxes; Ctrl+Enter logs it.</span>
+            <span className="text-muted-foreground">{focus ? "Record a filled trade. No order is sent." : "Tab between the boxes; Ctrl+Enter logs it."}</span>
           )}
         </span>
-        <button type="button" onClick={toFullForm} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="quick-full">
+        {!(focus && answer.kind === "handoff" && typedAnything) && <button type="button" onClick={toFullForm} className="text-xs text-sky-400 underline-offset-2 hover:underline" data-testid="quick-full">
           Full form
-        </button>
+        </button>}
         <Button type="submit" size="sm" className="h-9" disabled={create.isPending} data-testid="quick-log">
-          {create.isPending ? "Logging…" : answer.kind === "handoff" && typedAnything ? "Continue in the full form" : "Log trade"}
+          {create.isPending ? "Logging…" : answer.kind === "handoff" && typedAnything ? "Continue in the full form" : focus ? "Save to journal" : "Log trade"}
         </Button>
       </div>
     </form>

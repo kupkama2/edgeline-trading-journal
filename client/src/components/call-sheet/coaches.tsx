@@ -1,3 +1,4 @@
+import { AuditButton, BrainIndex } from "./audit";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -7,7 +8,7 @@ import { setCoachTier, type CallSheet } from "@/lib/call-sheet";
 import { CARRY_DAYS, INST_NAME, coachName, fmtCallPrice, lastPrice, tierOf, type CallCtx, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 import { feedKey, newsItems, shortLabel } from "@shared/call-sheet-desk";
 import { entryAway, entryRange, livePnl } from "@shared/call-sheet-trades";
-import { coachRail, coachView, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
+import { coachRail, coachView, postContext, nextCoach, unseenCounts, unseenMarks, type CoachInstrument, type CoachUpdate } from "@shared/call-sheet-coach";
 import { fmtR } from "@shared/metrics";
 import CallChart from "./call-chart";
 import { coachColor } from "@/lib/call-sheet";
@@ -157,9 +158,13 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
 /** Everything the coach said on one symbol: bias, the trades he is looking for, his levels on the chart, then the context. */
 function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; trades: CoachTrade[]; go: SectionProps["go"]; /** The Terminal's chart in place of the sheet's own: levels from where they were posted, clickable. */ terminalChart?: boolean }) {
   const k = inst.instrument;
+  const origin = inst.call;
+  const post = useMemo(() => postContext(ctx, inst), [ctx, inst]);
   const cd = ctx.candles[k];
   const last = lastPrice(ctx.candles, k);
-  const priced = inst.levels.filter((l) => typeof l.price === "number");
+  const priced: CoachInstrument["levels"] = (terminalChart != null ? (inst.item?.levels ?? []).map(l => ({
+    ...l, src: id, lvStale: false, lvDate: inst.date ?? "", from: null,
+  })) : inst.levels).filter((l) => typeof l.price === "number");
   // An older post's level says its day ("· Fri"); dashed is kept for a price to check, not for age.
   const drawn = useMemo(
     () =>
@@ -169,7 +174,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
         priced.map((l) => ({ ...l, label: l.from ? `${shortLabel(l.label).slice(0, 17)} · ${fmtWeekday(l.from)}` : l.label, lvStale: l.confidence === "check" || l.inferred === true })),
         { single: true, callAt: inst.at, callDate: inst.date },
       ),
-    [ctx, k, inst],
+    [ctx, k, inst, terminalChart],
   );
   // What he drew on the chart he posted with this call.
   const drawings = useMemo(() => toChartDrawings(parseDrawings(inst.item?.drawings), coachColor(ctx, id), upColor(), downColor()), [inst.item?.drawings, id, ctx.sources]);
@@ -189,6 +194,16 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
     if (!terminalChart || !chartable(text)) return {};
     const lit = pin === i || over === i || fromChart === i;
     return {
+      tabIndex: 0,
+      role: "button",
+      "aria-pressed": pin === i,
+      onFocus: () => setOver(i),
+      onBlur: () => setOver(null),
+      onKeyDown: (e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        setPin(x => x === i ? null : i);
+      },
       onMouseEnter: () => setOver(i),
       onMouseLeave: () => setOver((x) => (x === i ? null : x)),
       onClick: () => setPin((x) => (x === i ? null : i)),
@@ -204,6 +219,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
         <button type="button" onClick={() => go("symbols", k)} className="text-base font-semibold hover:underline" title={`Open ${k} with every coach`}>
           {INST_NAME[k] ?? k}
         </button>
+        {origin && <AuditButton call id={origin.id} instrument={k} />}
         {inst.bias && (
           <span className="text-sm font-bold">
             <BiasBadge bias={inst.bias} />
@@ -260,7 +276,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
       {terminalChart ? (
         <div className="flex min-w-0 flex-col gap-2">
           <Suspense fallback={<div className="h-[420px] animate-pulse rounded-md bg-secondary/30" />}>
-            <CoachChart instrument={k} coach={id} lines={lines} focus={pin ?? over} pinned={pin != null} onHoverLine={setFromChart} />
+            <CoachChart key={JSON.stringify([id, origin?.id, inst.at, k])} post={post} instrument={k} coach={id} lines={lines} focus={pin ?? over} pinned={pin != null} onHoverLine={setFromChart} />
           </Suspense>
           {priced.length > 0 && (
             <details className="text-xs">
@@ -353,7 +369,7 @@ export function CoachCalls({ ctx, id, instruments, tradeIds, go }: { ctx: CallCt
   return (
     <div className="flex flex-col gap-3 pt-2" data-testid={`news-unfold-${id}`}>
       {cards.map((inst) => (
-        <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={id} day={day} isNew={false} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} terminalChart={session.data?.terminal === true} />
+        <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={id} day={day} isNew={false} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} terminalChart={session.data?.terminal === true && !!inst.item} />
       ))}
       {loose.map((t) => (
         <TradeUnfold key={t.id} ctx={ctx} t={t} go={go} />
@@ -439,6 +455,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
       <div className="py-16 text-center">
         <h2 className="text-base font-medium">Nothing from the coaches around {fmtDay(day)}</h2>
         <p className="mt-1 text-sm text-muted-foreground">Calls and trades show up here after the next check.</p>
+        <BrainIndex />
       </div>
     );
   const trades = [...view.trades.open, ...view.trades.planned, ...view.trades.closed];
@@ -452,6 +469,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
           </h2>
           {view.lastAt && <span className="text-xs text-muted-foreground">{whenText(view.lastAt, view.lastAt.slice(0, 10))}</span>}
           <TierPicker ctx={ctx} id={cur} />
+          <BrainIndex />
           <span className="ml-auto flex items-center gap-2">
             {olderCount > 0 && (
               <button type="button" className={MINI} aria-pressed={older} onClick={() => setOlder(!older)} title="Levels from earlier days the coach did not post again, marked with their day" data-testid="button-coach-older">

@@ -69,7 +69,9 @@ describe.skipIf(!process.env.DATABASE_URL)("the last bars from the server", () =
       const r = await fetch(url + query, { headers: tag ? { "if-none-match": tag } : {} });
       return { status: r.status, tag: r.headers.get("etag"), text: await r.text() };
     };
-    return { ask, close: () => server.close() };
+    // Compressed, as a browser asks for it; fetch unpacks it.
+    const fetchText = async (query: string) => (await fetch(url + query, { headers: { "accept-encoding": "br" } })).text();
+    return { ask, fetchText, close: () => server.close() };
   };
 
   beforeEach(async () => {
@@ -84,13 +86,18 @@ describe.skipIf(!process.env.DATABASE_URL)("the last bars from the server", () =
 
   it("answers with the last bar of every symbol, and never an old one after a write", async () => {
     const s = await store();
-    const { ask, close } = await page();
+    const { ask, fetchText, close } = await page();
     try {
       const a = await ask();
       const all = JSON.parse((await ask("")).text) as { candles: Record<string, CandleDoc>; prices: unknown };
       expect(Object.keys(all.candles)).toEqual(["AAA", "BBB"]);
       expect(JSON.parse(a.text)).toEqual({ candles: { AAA: lastBarOf(all.candles.AAA), BBB: lastBarOf(all.candles.BBB) }, prices: all.prices });
       expect(a.text.length).toBeLessThan(JSON.stringify(all).length);
+      // The two answers never pass for each other, by tag or by the compressed copy kept.
+      expect((await ask("", a.tag!)).status).toBe(200);
+      expect(await fetchText("?bars=last")).toBe(a.text);
+      expect(JSON.parse(await fetchText(""))).toEqual(all);
+      expect(await fetchText("?bars=last")).toBe(a.text);
       // The same state again is not sent again.
       expect((await ask("?bars=last", a.tag!)).status).toBe(304);
       // A price run moves the last bar and adds one: the next answer has it, under another tag.

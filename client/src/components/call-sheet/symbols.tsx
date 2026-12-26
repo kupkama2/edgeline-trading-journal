@@ -1,3 +1,4 @@
+import { AuditButton } from "./audit";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 const CoachChart = lazy(() => import("@/components/coach-chart"));
@@ -141,6 +142,7 @@ function CoachBrief({ ctx, row, videos, levels }: { ctx: CallSheet["ctx"]; row: 
       </div>
       {typeof call.headline === "string" && call.headline && <p className="text-sm font-medium leading-snug">{call.headline}</p>}
       <Plan context={it.context} plan={plan} lead={it.lead} />
+      <AuditButton call id={call.id} instrument={it.instrument} />
       {tldr && (
         <p className="text-xs leading-relaxed">
           <span className={`${LABEL} mr-1`}>Video</span>
@@ -282,6 +284,7 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
                     {r.stale && <span className="text-[11px] text-muted-foreground">{fmtDay(r.call.date)}</span>}
                   </div>
                   {(long || ctxText) && <Plan context={r.it.context} plan={r.it.plan} lead={r.it.lead} />}
+                  <AuditButton call id={r.call.id} instrument={r.it.instrument} />
                   <CallLink link={r.call.link} format={r.call.format} />
                 </div>
               );

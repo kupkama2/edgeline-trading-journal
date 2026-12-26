@@ -39,7 +39,7 @@ import { assetClassOf, benchmarkKindOf, pickIndexBenchmarks } from "@shared/sect
 import {
   PIN_LIMIT,
   annualizeFunding,
-  basketSeries,
+  basketSteps,
   breadthOf,
   coinMetrics,
   alphaOver,
@@ -50,7 +50,7 @@ import {
   priceReadings,
   ratioSeries,
   rsiExtremes,
-  tfMetrics,
+  rsOver,
   TF_SPEC,
   TIMEFRAMES,
   type Positioning,
@@ -62,6 +62,8 @@ import {
   emptyMetrics,
   exitPlan,
   flagRows,
+  flagSteps,
+  holdCloses,
   HOUR_MS,
   mergeBars,
   NOT_AN_ALT,
@@ -501,11 +503,15 @@ function measureRow(
     base.tf = coinMetrics(alt, yard, ctx.dayPartial);
     const peaks = {} as Record<Timeframe, number | null>;
     const troughs = {} as Record<Timeframe, number | null>;
+    // The ratio to ETH and to the basket is one series per base: made once, read on each of that base's timeframes.
+    type Ratio = ReturnType<typeof ratioSeries>;
+    const toEth: { "1h"?: Ratio; "1d"?: Ratio } = {};
+    const toBasket: { "1h"?: Ratio; "1d"?: Ratio } = {};
     for (const tf of TIMEFRAMES) {
       const b = TF_SPEC[tf].base;
       // Against ETH and the alt basket is a crypto reading: a stock has neither.
-      const vsEth = !ctx.bench && ctx.eth && c.coin !== "ETH" ? tfMetrics(ratioSeries(alt[b], ctx.eth[b]), tf).rs : null;
-      const vsBasket = !ctx.bench && ctx.basket[b].length ? tfMetrics(ratioSeries(alt[b], ctx.basket[b]), tf).rs : null;
+      const vsEth = !ctx.bench && ctx.eth && c.coin !== "ETH" ? rsOver((toEth[b] ??= ratioSeries(alt[b], ctx.eth[b])), tf) : null;
+      const vsBasket = !ctx.bench && ctx.basket[b].length ? rsOver((toBasket[b] ??= ratioSeries(alt[b], ctx.basket[b])), tf) : null;
       base.price[tf] = priceReadings(alt[b], tf, vsEth, vsBasket);
       const ex = rsiExtremes(alt[b], tf);
       peaks[tf] = ex.peak;
@@ -658,6 +664,37 @@ export function runScreener(opts: { force?: boolean; now?: () => number; markets
   return current;
 }
 
+/**
+ * A run's arithmetic gives everything else a turn after this many milliseconds of it. The run shares its process
+ * with the pages and with the loop that watches the live account's stops, and the basket, the breadth and the rows
+ * of five hundred markets made in one go held all of that up for as long as they took: seconds on half a core.
+ */
+let turnEveryMs = 8;
+/** For tests: 0 gives a turn at every step. */
+export const setScreenerTurnEvery = (ms: number): void => void (turnEveryMs = ms);
+/** A turn for whatever else is waiting (requests, answers, timers) once the arithmetic has gone on long enough; nothing to wait for otherwise. */
+function turns(): () => Promise<void> | undefined {
+  let since = performance.now();
+  return () => {
+    if (performance.now() - since < turnEveryMs) return undefined;
+    return new Promise<void>((resolve) =>
+      setImmediate(() => {
+        since = performance.now();
+        resolve();
+      }),
+    );
+  };
+}
+/** A calculation written in steps (shared/screener.ts), with a turn between steps when one is due. */
+async function inTurns<T>(steps: Generator<void, T>, turn: () => Promise<void> | undefined): Promise<T> {
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+    const wait = turn();
+    if (wait) await wait;
+  }
+}
+
 async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<ScreenerRun> {
   const t0 = nowFn();
   const now = t0;
@@ -723,15 +760,25 @@ async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<Scree
     const weightOf = new Map(alts.map((c) => [c.coin, c.dayNtlVlm ?? 0]));
     // The alt basket and the breadth of the tape are the crypto market's: a stock index is not an alt.
     const cryptoOnly = Array.from(measured).filter(([coin]) => assetClassOf(coin) === "crypto");
+    // The arithmetic below reads nothing another request can change while it has its turn: the bars are the shelf's,
+    // the yardsticks, snapshots, volumes and settings are this run's own. So the turns given change no number.
+    const turn = turns();
     const basket: Series = { "1h": [], "1d": [] };
     for (const base of ["1h", "1d"] as const) {
       // A coin's bars are made as the basket reads them, and let go once it has that coin's closes.
-      basket[base] = basketSeries(cryptoOnly.map(([coin, s]) => ({ get candles() { return shelf.get(s[base]); }, weight: weightOf.get(coin) ?? 0 })));
+      basket[base] = await inTurns(basketSteps(cryptoOnly.map(([coin, s]) => ({ get candles() { return shelf.get(s[base]); }, weight: weightOf.get(coin) ?? 0 }))), turn);
     }
     const ethAt = measured.get("ETH");
     const eth = ethAt ? shelf.getSeries(ethAt) : null;
+    // Every coin is read against these few series: their closes are looked up from one index each, not one made per coin and reading.
+    for (const yard of [btc, eth, basket]) if (yard) (["1h", "1d"] as const).forEach((base) => holdCloses(yard[base]));
     // The breadth reads a ratio's last 21 days and whether there are that many: only those are kept, a coin at a time.
-    const breadth = breadthOf(cryptoOnly.map(([, s]) => ratioSeries(shelf.get(s["1d"]), btc["1d"]).slice(-21)));
+    const lastDays: { t: number; r: number }[][] = [];
+    for (const [, s] of cryptoOnly) {
+      lastDays.push(ratioSeries(shelf.get(s["1d"]), btc["1d"]).slice(-21));
+      await turn();
+    }
+    const breadth = breadthOf(lastDays);
 
     const volume = await volumeCtx(ctxs, t0);
     // Stocks and indices are measured against the stock index this run read, not against BTC.
@@ -742,13 +789,20 @@ async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<Scree
       const b = benchmarkCoin(coin, picks);
       const at = b === "BTC" ? undefined : measured.get(b);
       if (!at) return null;
-      if (!benchSeries.has(b)) benchSeries.set(b, shelf.getSeries(at));
+      if (!benchSeries.has(b)) {
+        const series = shelf.getSeries(at);
+        holdCloses(series["1h"]);
+        holdCloses(series["1d"]);
+        benchSeries.set(b, series);
+      }
       return { coin: b, series: benchSeries.get(b)! };
     };
-    const rows: ScreenerRow[] = alts.map((c) => {
+    const rows: ScreenerRow[] = [];
+    for (const c of alts) {
       const at = measured.get(c.coin);
-      return measureRow(c, at && shelf.getSeries(at), { btc, bench: benchOf(c.coin), eth, basket, dayPartial, snaps: { h1: snap1h, h4: snap4h, d1: snap1d }, pinned: pinned.has(c.coin), error: failed.get(c.coin) ?? null, volume });
-    });
+      rows.push(measureRow(c, at && shelf.getSeries(at), { btc, bench: benchOf(c.coin), eth, basket, dayPartial, snaps: { h1: snap1h, h4: snap4h, d1: snap1d }, pinned: pinned.has(c.coin), error: failed.get(c.coin) ?? null, volume }));
+      await turn();
+    }
     // The rows are made: nothing below reads a series, and the passes that follow can take an hour.
     shelf.clear();
     measured.clear();
@@ -789,7 +843,7 @@ async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<Scree
       const top = liqPass.topByCoin.get(r.coin);
       r.top = top ? { ...top, netWas: topWas.get(r.coin) ?? null } : null;
     }
-    const flagged = flagRows(rows, settings);
+    const flagged = await inTurns(flagSteps(rows, settings), turn);
     const anomalies = findAnomalies(
       flagged.map((r) => ({ coin: r.coin, oi24hHl: r.positioning?.oi1d ?? null, px24h: r.positioning?.px1d ?? null, flow: r.flow ?? null, liq: r.liq ?? null, divergence: r.signals["1D"]?.divergence ?? null, spot: r.spot ?? null, top: r.top ?? null })),
     );
@@ -797,7 +851,15 @@ async function run(nowFn: () => number, markets: ScreenerMarkets): Promise<Scree
     const btcMove = { d1: btcD.length > 1 ? btcD[btcD.length - 1].c / btcD[btcD.length - 2].c - 1 : null, w1: btcD.length > 7 ? btcD[btcD.length - 1].c / btcD[btcD.length - 8].c - 1 : null };
     const tookMs = nowFn() - t0;
     const errors = flagged.filter((r) => r.error).length;
-    const id = await screenerStore.saveRun({ at, tookMs, body: JSON.stringify({ barsTo, fullReads, breadth, btc: btcMove, flowStatus: flowPass.status, liqStatus: liqPass.status, spotStatus: spotPass.status, anomalies, rows: flagged }), errors, universe: flagged.length, settings: JSON.stringify(settings) });
+    // The body a row at a time, the rows last as they always were: the same text as the whole written at once.
+    const rowTexts: string[] = [];
+    for (const r of flagged) {
+      rowTexts.push(JSON.stringify(r) ?? "null");
+      await turn();
+    }
+    const body = `${JSON.stringify({ barsTo, fullReads, breadth, btc: btcMove, flowStatus: flowPass.status, liqStatus: liqPass.status, spotStatus: spotPass.status, anomalies }).slice(0, -1)},"rows":[${rowTexts.join(",")}]}`;
+    rowTexts.length = 0;
+    const id = await screenerStore.saveRun({ at, tookMs, body, errors, universe: flagged.length, settings: JSON.stringify(settings) });
     // The coins strongest against BTC, for the TradingView task's RS watchlist. A failure here never fails the run.
     await import("./storage")
       .then(async ({ callSheetStore }) => {
@@ -1103,6 +1165,7 @@ export function startScreenerClock(everyMs = Number(process.env.SCREENER_CLOCK_M
     // The coaches' posts: the Discord bot and YouTube feeds polled, and anything waiting read into calls.
     // Not waited for: a batch of model reads must not hold up the snapshot. It keeps its own guard against running twice.
     void import("./call-sheet-intake").then((m) => m.intakeTick()).catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
+    void import("./playbook-review").then(m => m.playbookTick()).catch(() => console.error("[playbook] Review unavailable"));
     // While a run is on too: a long one would leave hours without a reading.
     await takeSnapshot().catch((err) => console.error(`[screener] snapshot: ${String(err?.message ?? err)}`));
   };

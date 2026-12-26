@@ -7,7 +7,8 @@ import type {
   BinanceSymbolRow,
 } from "@shared/schema";
 import { and, eq, desc, inArray } from "drizzle-orm";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gunzipSync, gzip, gzipSync } from "node:zlib";
+import { promisify } from "node:util";
 import { sql, db } from "./db";
 import { WHOLE, changedFrom, changedSince, noteChange, type Changes } from "@shared/candle-delta";
 
@@ -38,6 +39,12 @@ import { WHOLE, changedFrom, changedSince, noteChange, type Changes } from "@sha
  * before this keep their text, and a read takes whichever is there.
  */
 const pack = (json: string): Buffer => gzipSync(Buffer.from(json, "utf8"));
+/**
+ * A run's own body, megabytes of it, packed off the server's thread: packed in place, every request waited behind
+ * it (50 ms and more on half a core). The bytes are the same.
+ */
+const gzipOffThread = promisify(gzip);
+const packAside = (json: string): Promise<Buffer> => gzipOffThread(Buffer.from(json, "utf8"));
 const unpack = (gz: Buffer | Uint8Array | null | undefined, text: string | null | undefined): string | null => {
   if (gz && gz.length) return gunzipSync(Buffer.from(gz)).toString("utf8");
   return text && text.length ? text : null;
@@ -86,7 +93,7 @@ export const screenerStore = {
   },
   async saveRun(r: { at: string; tookMs: number; body: string; errors: number; universe: number; settings: string }): Promise<number> {
     const rows = await sql<{ id: number }[]>`INSERT INTO screener_runs (at, took_ms, body, body_gz, errors, universe, settings)
-      VALUES (${r.at}, ${r.tookMs}, ${""}, ${pack(r.body)}, ${r.errors}, ${r.universe}, ${r.settings}) RETURNING id`;
+      VALUES (${r.at}, ${r.tookMs}, ${""}, ${await packAside(r.body)}, ${r.errors}, ${r.universe}, ${r.settings}) RETURNING id`;
     return rows[0].id;
   },
   /** The whole snapshot in one statement: a few hundred rows is one round trip, not a few hundred. */
@@ -412,7 +419,7 @@ export const callSheetGen = { docs: Date.now(), candles: Date.now(), posts: Date
 const OFF_SHEET = new Set(["meta/proprLive"]);
 const bumpGen = (collection: string, id?: string) => {
   // The server's own saved bars are not the Call Sheet's: no page holds them.
-  if (collection === "bars" || OFF_SHEET.has(`${collection}/${id}`)) return;
+  if (collection.startsWith("playbook") || collection === "bars" || OFF_SHEET.has(`${collection}/${id}`)) return;
   if (collection === "candles") callSheetGen.candles++;
   // The posts waiting to be read are not on the page: storing one leaves what the page holds current.
   else if (collection === "posts") callSheetGen.posts++;
@@ -476,6 +483,19 @@ export const candlesChangedAfter = (since: number): string[] | null =>
 export const candleFrom = (id: string, since: number): number | null => changedSince(candleChanges.get(id) ?? [], since);
 /** The Call Sheet's documents. The owner's alone, like Sigil's: one set, no account column. */
 export const callSheetStore = {
+  // Advisory data stays outside the page generation and all trading collections.
+  async saveReviewOnce(key: string, body: string) {
+    await sql`INSERT INTO call_sheet_docs (collection,id,body,updated_at)
+      VALUES ('playbookReviews',${key},${body},${new Date().toISOString()})
+      ON CONFLICT (collection,id) DO NOTHING`;
+  },
+  async reserveReview(day: string, limit: number) {
+    const rows = await sql`INSERT INTO call_sheet_docs (collection,id,body,updated_at)
+      VALUES ('playbookUsage',${day},'{}',${new Date().toISOString()})
+      ON CONFLICT (collection,id) DO UPDATE SET version = call_sheet_docs.version + 1
+      WHERE call_sheet_docs.version < ${limit} RETURNING version`;
+    return rows.length > 0;
+  },
   /** `fresh` asks the database itself, not what this server kept: for a document another server may have written since. */
   async get(collection: string, id: string, fresh = false): Promise<{ body: string; version: number; updatedAt: string } | null> {
     const kept = !fresh && KEPT(collection) ? keptDocs.get(`${collection}/${id}`) : undefined;
@@ -532,10 +552,12 @@ export const callSheetStore = {
   async set(collection: string, id: string, body: string, updatedAt: string): Promise<number> {
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
       ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
+    // Written, it always says its version. Asked in the moment the connections drop, it can come back with nothing though it never ran.
+    if (!rows[0]) throw new Error(`${collection}/${id} was not saved`);
     bumpGen(collection, id);
     if (collection === "candles") noteCandles(id, body);
-    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0]?.version ?? 1, updatedAt });
-    return rows[0]?.version ?? 1;
+    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt });
+    return rows[0].version;
   },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
