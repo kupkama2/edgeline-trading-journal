@@ -326,7 +326,8 @@ export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, s
   if (his == null || !(his > 0)) return t.stop;
   const px = hlPrice(his, szDecimals);
   // His stop still where a close takes it out: the book holds the wider one. Moved by him since, his is a price again.
-  if (t.soft && Math.abs(px - hlPrice(t.soft.price, szDecimals)) <= px * EPS) return hlPrice(t.soft.hard, szDecimals);
+  // Never back out from a stop that has since been brought nearer than his price.
+  if (t.soft && Math.abs(px - hlPrice(t.soft.price, szDecimals)) <= px * EPS) return (t.ticket.side === "long" ? t.stop > px * (1 + EPS) : t.stop < px * (1 - EPS)) ? t.stop : hlPrice(t.soft.hard, szDecimals);
   return t.ticket.side === "long" ? Math.max(t.stop, px) : Math.min(t.stop, px);
 }
 

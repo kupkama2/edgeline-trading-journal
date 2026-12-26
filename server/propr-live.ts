@@ -638,6 +638,13 @@ async function pass(now: number): Promise<void> {
         seenNow ??= await listed.all();
         const book = liveBook(doc, positions, seenNow, day);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
+        // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
+        // is counted to there from the start.
+        const wide = ticket && market && !market.other && !gap && his.stopBy !== "you" ? closeStop(c) : null;
+        if (ticket && wide && Math.abs(wide.price - ticket.stop) <= wide.price * 1e-6) {
+          const hard = hlPrice(wide.hard, market!.szDecimals);
+          ticket = { ...ticket, risk: Math.round([{ entry: ticket.entry, size: ticket.size }, ...(ticket.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - hard) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100 };
+        }
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.

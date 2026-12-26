@@ -79,6 +79,18 @@ describe("propr live: what a trade needs", () => {
     const t = live({ qty: 2, cuts: [{ at: "mine", pct: 50 }], took: ["mine"] });
     expect(steps(t, c, filled, [filled, stopAt(95)], pos({ quantity: "1" }))).toEqual([{ do: "reduce", at, positionId: "p1", qty: 0.5 }]);
   });
+  it("holds the wider stop while the coach's is a candle close, follows him nearer, and never backs out again", () => {
+    const t = { ticket: { side: "short", stop: 846 }, stop: 846, soft: { tf: "4h", price: 846, hard: 864.8 } } as LiveTrade;
+    const c = (stop: number) => ({ id: "z", side: "short", entry: 822.5, stop: 846, stopInitial: 846, stopNow: stop, events: stop === 846 ? [] : [{ at: "2026-12-26T02:00:00Z", kind: "stop", price: stop }] }) as never;
+    const at = Date.parse("2026-12-26T03:00:00Z") / 1000;
+    expect(wantedStop(t, c(846), at, 2)).toBe(864.8);
+    expect(wantedStop({ ...t, stop: 864.8 }, c(846), at, 2)).toBe(864.8);
+    expect(wantedStop({ ...t, stop: 864.8 }, c(830), at, 2)).toBe(830);
+    // Brought nearer and his stop then written as 846 again: it stays where it is.
+    expect(wantedStop({ ...t, stop: 830 }, c(846), at, 2)).toBe(830);
+    expect(wantedStop({ ...t, stop: 864.8 }, null, at, 2)).toBe(864.8);
+    expect(wantedStop({ ...t, stop: 864.8, mine: { stop: 840 } }, c(846), at, 2)).toBe(840);
+  });
   it("knows its stop however Propr names it, waits for one just sent, and clears the copies", () => {
     // Listed under another type and with no position side: still an order that sells at 95.
     const odd = stopAt(95, { type: "stop", positionSide: "" });
@@ -1086,6 +1098,9 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
     for (let i = 0; i < 3; i++) await tick();
     expect(fake.on.filter((o) => o.type === "stop_market").every((o) => o.triggerPrice === "92")).toBe(true);
+    // What it may lose is counted to the wider stop from the start: every part filled, stopped at 87.2.
+    const k = (await doc()).trades[0].ticket;
+    expect(k.risk).toBeCloseTo([{ entry: k.entry, size: k.size }, ...k.rungs!].reduce((x, r) => x + r.size * (r.entry - 87.2 + r.entry * 0.0015), 0), 1);
     fake.fill(fake.entries[0]);
     for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 20_000);
     // On: the position's stop is the wider one (1.8 of his risk from his entry), and the parts still resting stay.
