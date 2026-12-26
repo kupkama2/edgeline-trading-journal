@@ -33,7 +33,7 @@ import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from ".
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
 import { cutDoc, lastBarOf, type CandleDelta } from "@shared/candle-delta";
-import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices, orderMids } from "./call-sheet-prices";
+import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, pageCandles, livePrices, orderMids } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
 import { coachPine, isCoachId } from "./coach-pine";
@@ -261,6 +261,11 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
 const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive", "gapsDone"];
+/**
+ * What the PC writes of a position's value as its price moves, every five minutes while a coach's wallet holds one.
+ * No page shows it, and left in it made every open tab download the whole sheet each time: the sheet's tag is its text.
+ */
+const TRADE_OUT = ["unrealizedUsd", "positionUsd"];
 const fingerprint = (text: string) => createHash("sha1").update(text).digest("base64url");
 /** `hash` is taken from the text itself: the same documents have the same one after a restart. */
 type SheetBuilt = { gen: number; json: string; hash: string; copy: Record<string, unknown> };
@@ -276,6 +281,7 @@ async function sheetDocs(): Promise<SheetBuilt> {
   sheetBuilding = (async () => {
     const [calls, days, trades, videos, meta] = await Promise.all(["calls", "days", "trades", "videos", "meta"].map((c) => callSheetStore.list(c)));
     const docs = (rows: { id: string; body: string }[]) => rows.map((d) => ({ ...parse(d.body), id: d.id }));
+    const forPage = (t: Record<string, unknown>) => (TRADE_OUT.forEach((k) => delete t[k]), t);
     const metaOut: Record<string, unknown> = {};
     meta.filter((d) => !META_OUT.includes(d.id)).forEach((d) => (metaOut[d.id] = parse(d.body)));
     // The copy task's bookkeeping: only when it last ran and copied, not its list of hashes.
@@ -284,7 +290,7 @@ async function sheetDocs(): Promise<SheetBuilt> {
     const copy = { lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null };
     const daysOut: Record<string, unknown> = {};
     days.forEach((d) => (daysOut[d.id] = parse(d.body)));
-    const json = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades))},"videos":${JSON.stringify(docs(videos))},"meta":${JSON.stringify(metaOut)}`;
+    const json = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades).map(forPage))},"videos":${JSON.stringify(docs(videos))},"meta":${JSON.stringify(metaOut)}`;
     // A write that landed while this was read moves the number again, so the next ask builds afresh.
     const built = { gen, json, hash: fingerprint(json), copy };
     if (callSheetGen.docs === gen) sheetBuilt = built;
@@ -581,7 +587,7 @@ export function registerCallSheetRoutes(app: Express): void {
     const tf = String(req.query.tf ?? "15m");
     if (symbol) {
       if (!/^[A-Z0-9]{1,12}$/.test(symbol) || !["5m", "15m", "1h", "1d"].includes(tf)) return res.status(400).json({ message: "Which symbol, at 5m, 15m, 1h or 1d?" });
-      const r = await keptCandles(symbol, tf as "5m" | "15m" | "1h" | "1d");
+      const r = await pageCandles(symbol, tf as "5m" | "15m" | "1h" | "1d");
       return res.json({ symbol, tf, candles: r.doc, error: r.error });
     }
     res.setHeader("Cache-Control", "private, no-cache");

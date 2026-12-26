@@ -144,6 +144,20 @@ export async function keptCandles(symbol: string, tf: Tf, now = Date.now()): Pro
   return { doc: r.doc ?? doc, error: r.doc ? null : r.error };
 }
 
+/**
+ * One symbol's candles for a Call Sheet chart. A chart asks for the quarter hours only when the page has none for
+ * its symbol, and on opening that is every chart at once: the page's own candles, these same documents, are still
+ * on their way. So the quarter hours the price run keeps are the answer as they are, with bars in them and no older
+ * than two runs; the venue is asked when there are none, when they have gone old, and for every other timeframe.
+ */
+export async function pageCandles(symbol: string, tf: Tf, now = Date.now()): Promise<{ doc: CandleDoc | null; error: string | null }> {
+  if (tf === "15m" && callSheetPricesEnabled()) {
+    const doc = parse<CandleDoc>((await callSheetStore.get("candles", symbol))?.body);
+    if (doc?.t?.length && now / 1000 - (doc.fetchedAt ?? 0) < (2 * EVERY_MS()) / 1000) return { doc, error: null };
+  }
+  return keptCandles(symbol, tf, now);
+}
+
 let running: { run: Promise<{ done: number; failed: string[] }>; turn: Turn } | null = null;
 /** The symbols worth pricing, worked out again only when a document, the day or the kept candles changed. */
 let wanted: { key: string; symbols: string[] } | null = null;
