@@ -1,3 +1,4 @@
+import { AuditButton, BrainIndex } from "./audit";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -158,6 +159,7 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
 /** Everything the coach said on one symbol: bias, the trades he is looking for, his levels on the chart, then the context. */
 function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; trades: CoachTrade[]; go: SectionProps["go"]; /** The Terminal's chart in place of the sheet's own: levels from where they were posted, clickable. */ terminalChart?: boolean }) {
   const k = inst.instrument;
+  const origin = ctx.calls.find(c => c.source === id && c.date === inst.date && c.items?.some(i => i.instrument === k));
   const cd = ctx.candles[k];
   const last = lastPrice(ctx.candles, k);
   const priced = inst.levels.filter((l) => typeof l.price === "number");
@@ -205,6 +207,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
         <button type="button" onClick={() => go("symbols", k)} className="text-base font-semibold hover:underline" title={`Open ${k} with every coach`}>
           {INST_NAME[k] ?? k}
         </button>
+        {origin && <AuditButton call id={origin.id} instrument={k} />}
         {inst.bias && (
           <span className="text-sm font-bold">
             <BiasBadge bias={inst.bias} />
@@ -440,6 +443,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
       <div className="py-16 text-center">
         <h2 className="text-base font-medium">Nothing from the coaches around {fmtDay(day)}</h2>
         <p className="mt-1 text-sm text-muted-foreground">Calls and trades show up here after the next check.</p>
+        <BrainIndex />
       </div>
     );
   const trades = [...view.trades.open, ...view.trades.planned, ...view.trades.closed];
@@ -453,6 +457,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
           </h2>
           {view.lastAt && <span className="text-xs text-muted-foreground">{whenText(view.lastAt, view.lastAt.slice(0, 10))}</span>}
           <TierPicker ctx={ctx} id={cur} />
+          <BrainIndex />
           <span className="ml-auto flex items-center gap-2">
             {olderCount > 0 && (
               <button type="button" className={MINI} aria-pressed={older} onClick={() => setOlder(!older)} title="Levels from earlier days the coach did not post again, marked with their day" data-testid="button-coach-older">

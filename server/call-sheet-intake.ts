@@ -1,3 +1,4 @@
+import type { Revision } from "@shared/call-audit";
 /**
  * The Call Sheet reads its coaches itself.
  *
@@ -82,8 +83,24 @@ export async function ingestPost(post: IntakePost, now = new Date()): Promise<{ 
   if (had) {
     // The same message again, but fuller (Discord drew its embed or image after the text): keep the fuller copy and read it again.
     const old = parse(had.body) as unknown as StoredPost;
+    // A replacement is evidence, not a fresh trading instruction. Keep it
+    // separate so a parser finishing concurrently cannot overwrite the edit.
+    const changed = post.text !== old.text;
+    if (post.editedAt && Date.parse(post.editedAt) <= Date.parse(old.editedAt ?? old.postedAt)) return { id, stored: false };
+    if (post.editedAt || (changed && post.source !== "youtube")) {
+      const row = await callSheetStore.get("postEdits", id, true);
+      const edits: Revision[] = row ? JSON.parse(row.body) : [];
+      const last = edits.at(-1);
+      const at = post.editedAt ?? now.toISOString();
+      if (last && (Date.parse(at) <= Date.parse(last.at) || (!post.editedAt && last.text === post.text))) return { id, stored: false };
+      edits.push({ at, text: post.text, images: post.imageUrls.length });
+      await callSheetStore.set("postEdits", id, JSON.stringify(edits.slice(-10)), now.toISOString());
+      return { id, stored: true };
+    }
+    if (old.editedAt) return { id, stored: false };
     const richer = post.text.length > (old.text ?? "").length + 20 || post.imageUrls.length > (old.imageUrls ?? []).length;
     if (!richer) return { id, stored: false };
+    if (await callSheetStore.get("postEdits", id)) return { id, stored: false };
     const again: StoredPost = { ...old, text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
     await callSheetStore.set("posts", id, JSON.stringify(again), now.toISOString());
     return { id, stored: true };
@@ -330,6 +347,17 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
     const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach))
+      // A late attachment to an earlier message cannot undo a follow-up.
+      .filter(w => {
+        if (w.collection !== "trades") return true;
+        const prior = ctx.trades.find(t => t.id === w.id);
+        if (!prior) return true;
+        const linked = ctx.trades.find(t => t.source === coach && t.postId === id && t.instrument === prior.instrument && t.side === prior.side);
+        if (linked && linked.id !== w.id) return false;
+        if (w.op === "set") return false;
+        return !prior.lastPostId || prior.lastPostId === id ||
+          (prior.postId !== id && !(Array.isArray(prior.sourcePosts) && prior.sourcePosts.includes(id)));
+      })
       .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
       .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
     // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
@@ -340,7 +368,12 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
       if (i >= 0) ctx.trades[i] = doc;
       else ctx.trades.push(doc);
     });
-    await save({ status: "parsed", parsedAt: now, model, coach, result: { kind: parsed.kind, confidence: parsed.confidence, writes: writes.length } });
+    await save({
+      status: "parsed", parsedAt: now, model, coach,
+      attribution: slot?.coach ? "stream schedule" : !shared ? "channel mapping" : hint ? "name in author or post" : "parser name match",
+      reading: { items: parsed.items, trades: parsed.trades, headline: parsed.headline },
+      result: { kind: parsed.kind, confidence: parsed.confidence, writes: writes.length },
+    });
   } catch (err: any) {
     const tries = (post.tries ?? 0) + 1;
     const permanent = err instanceof Permanent;
@@ -399,7 +432,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 function openTradesOf(trades: Record<string, unknown>[], coach: string): OpenTrade[] {
   return trades
     .filter((t) => t.source === coach && (t.status === "open" || t.status === "planned" || !t.status))
-    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}) }));
+    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(Array.isArray(t.sourcePosts) ? { sourcePosts: t.sourcePosts.filter(x => typeof x === "string") } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}) }));
 }
 
 /** A video write gets its tier at intake: what the rules say for its presenter, and whether a full read is wanted. */
@@ -426,6 +459,7 @@ interface DiscordMessage {
   channel_id: string;
   content: string;
   timestamp: string;
+  edited_timestamp?: string | null;
   author: { username: string; bot?: boolean };
   webhook_id?: string;
   attachments?: { url: string; content_type?: string }[];
@@ -455,6 +489,8 @@ export function postFromDiscord(m: DiscordMessage, localName?: string): IntakePo
     messageId: (crosspost && m.message_reference?.message_id) || m.id,
     author: followed ? `${followed.server} #${followed.channel}` : m.author.username,
     postedAt: m.timestamp,
+    ...(m.edited_timestamp ? { editedAt: m.edited_timestamp } : {}),
+    ...(process.env.DISCORD_GUILD_ID ? { url: `https://discord.com/channels/${process.env.DISCORD_GUILD_ID}/${m.channel_id}/${m.id}` } : {}),
     text: text.slice(0, 40_000),
     links: links.slice(0, 50),
     imageUrls: images.slice(0, 20),
@@ -472,6 +508,7 @@ export async function pollDiscord(): Promise<{ channels: number; posts: number }
   for (const c of chans) {
     // One channel the bot cannot read, or a rate limit, stops that channel, not the poll: the others are read and every place is kept.
     try {
+      const previous = seen[c.id];
       for (let page = 0; page < 5; page++) {
         const after = seen[c.id];
         const msgs = await discord<DiscordMessage[]>(`/channels/${c.id}/messages?limit=${after ? 100 : 20}${after ? `&after=${after}` : ""}`);
@@ -483,6 +520,18 @@ export async function pollDiscord(): Promise<{ channels: number; posts: number }
         }
         // A full page means more are waiting: read on, up to 500 a channel a poll.
         if (!after || msgs.length < 100) break;
+      }
+      // The forward cursor alone cannot see edits. Revisit recent messages
+      // without backfilling previously unseen historical calls into trading.
+      if (previous) {
+        const recent = await discord<DiscordMessage[]>(`/channels/${c.id}/messages?limit=20`);
+        for (const m of recent) {
+          if (!m.edited_timestamp || BigInt(m.id) > BigInt(previous)) continue;
+          const p = postFromDiscord(m, c.name);
+          if (!p) continue;
+          const row = await callSheetStore.get("posts", postDocId(p));
+          if (row && (await ingestPost(p)).stored) posts++;
+        }
       }
     } catch (err: any) {
       console.error(`[intake] discord #${c.name}: ${String(err?.message ?? err).slice(0, 200)}`);

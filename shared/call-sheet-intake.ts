@@ -21,6 +21,7 @@ export const intakePostSchema = z.object({
   channelId: z.string().min(1).max(64),
   messageId: z.string().min(1).max(128),
   author: z.string().max(200).default(""),
+  editedAt: z.string().refine(s => Number.isFinite(Date.parse(s))).optional(),
   postedAt: z.string().refine((s) => Number.isFinite(Date.parse(s)), "postedAt must be a date"),
   text: z.string().max(40_000).default(""),
   links: z.array(z.string().max(2_000)).max(50).default([]),
@@ -46,6 +47,8 @@ export type PostStatus = "new" | "parsed" | "noise" | "failed" | "unassigned";
 export interface StoredPost extends IntakePost {
   status: PostStatus;
   receivedAt: string;
+  attribution?: string;
+  reading?: Pick<ParsedPost, "items" | "trades" | "headline">;
   coach?: string | null;
   parsedAt?: string;
   model?: string;
@@ -275,6 +278,7 @@ export interface OpenTrade {
   /** The post that made it, and the last one that changed it. */
   postId?: string;
   lastPostId?: string;
+  sourcePosts?: string[];
 }
 const CLOSED = new Set(["win", "loss", "be", "closed"]);
 const levelKey = (l: { kind?: string; price?: unknown; priceHigh?: unknown }) => `${l.kind ?? "pivot"}|${Number(l.price)}|${l.priceHigh == null ? "" : Number(l.priceHigh)}`;
@@ -342,8 +346,8 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
       const again = match.postId === me && (!match.lastPostId || match.lastPostId === me);
       // Else a range told again is where he meant to enter: it does not move the entry of a trade he is in or out of.
       const keep = !again && range && match.entry != null && (closed || !match.planned);
-      // Nor does a later post change how a running trade's stop works: it could rest wider than the trade was sized for.
-      out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
+      const sourcePosts = [...new Set([...(match.sourcePosts ?? []), match.lastPostId, me].filter((x): x is string => !!x && x !== match.postId))].slice(-12);
+      out.push({ op: "update", collection: "trades", id: match.id, data: { ...(sourcePosts.length > 1 ? { sourcePosts } : {}), status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
       return;
     }
     out.push({

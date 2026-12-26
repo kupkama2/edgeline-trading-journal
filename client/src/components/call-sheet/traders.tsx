@@ -1,3 +1,4 @@
+import { AuditButton } from "./audit";
 import { useLayout } from "@/lib/layout";
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -865,6 +866,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
         )}
         {focus && chart}
         {belowChart}
+        <AuditButton id={t.id} instrument={k} />
         {focus && !bare && (
           <div className="flex flex-wrap items-center justify-between gap-2">
             {navigation}
