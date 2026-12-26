@@ -79,6 +79,8 @@ export interface LiveTrade {
   instrument: string;
   ticket: ProprTicket;
   leverage: number;
+  /** How many decimals the market's sizes have, as Hyperliquid lists it: kept so the trade is managed when that list cannot be read. */
+  sz?: number;
   /** What the coach's prices are above this market's: he quotes the future. */
   gap?: number;
   /** When it was sent (ms). */
