@@ -1378,6 +1378,81 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["done", "open"]);
       expect(could("stop_market", 92)).toBeCloseTo(b, 6);
     });
+    it("sends the close of one again without selling another that filled meanwhile", async () => {
+      await ready();
+      await put(fresh());
+      await tick();
+      await put(second());
+      await tick();
+      await tick();
+      fake.fill(entryAt("100"));
+      await tick();
+      await tick();
+      const b = Number(entryAt("98").quantity);
+      await put(fresh({ status: "closed" }));
+      let lost = 0;
+      fake.fail = (method, path) => (method === "POST" && path.endsWith("/orders") && lost++ < 1 ? "cut" : null);
+      await tick();
+      expect(lost).toBe(1);
+      fake.fill(entryAt("98"));
+      for (let i = 0; i < 5; i++) await tick();
+      expect(held()).toBeCloseTo(b, 6);
+      expect([(await of("t1")).state, (await of("t2")).state]).toEqual(["done", "open"]);
+    });
+    it("lets go of a trade only once Propr's own list has none of its stops", async () => {
+      const { b } = await two();
+      fake.fill(fake.on.find((o) => Number(o.triggerPrice) === 115));
+      let lost = 0;
+      fake.fail = (method, path) => (method === "POST" && path.endsWith("/cancel") && lost++ < 1 ? "cut" : null);
+      await tick();
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 2000, true);
+      for (let i = 0; i < 4; i++) await tick();
+      expect((await of("t1")).state).toBe("done");
+      expect(could("stop_market", 95)).toBe(0);
+      expect(could("stop_market", 92)).toBeCloseTo(b, 6);
+    });
+    it("puts no second stop beside one whose cancel was lost", async () => {
+      await two();
+      const a = Number(entryAt("100").quantity);
+      expect((await press("edit", "t1", { stop: 97 })).status).toBe(200);
+      let lost = 0;
+      fake.fail = (method, path) => (method === "POST" && path.endsWith("/cancel") && lost++ < 1 ? "cut" : null);
+      await tick();
+      for (let i = 0; i < 3; i++) {
+        await m.proprLiveTick(now() + 2000, true);
+        expect(could("stop_market", 95) + could("stop_market", 97)).toBeCloseTo(a, 6);
+      }
+    });
+    it("closes all at the loss limit at once, though the owner has sold some by hand", async () => {
+      await two();
+      fake.positions[0].quantity = String(held() - 0.2);
+      fake.positions[0].unrealizedPnl = "-150";
+      for (let i = 0; i < 3; i++) await tick();
+      expect(held()).toBe(0);
+      expect((await doc()).on).toBe(false);
+    });
+    it("tries a refused target again once more of its order has filled", async () => {
+      await ready();
+      await put(second());
+      await tick();
+      fake.fill(entryAt("98"));
+      await tick();
+      await put(fresh());
+      await tick();
+      await tick();
+      const e = entryAt("100");
+      const fillTo = (q: number) => {
+        fake.positions[0].quantity = String(held() + q - Number(e.cumulativeQuantity));
+        Object.assign(e, { status: q >= Number(e.quantity) ? "filled" : "partially_filled", cumulativeQuantity: String(q), averageFillPrice: "100" });
+      };
+      fake.refuse = (o) => /take/.test(o.type) && Number(o.quantity) < 0.1;
+      fillTo(0.05);
+      for (let i = 0; i < 8; i++) await tick();
+      expect(could("take_profit_limit", 115)).toBe(0);
+      fillTo(Number(e.quantity));
+      for (let i = 0; i < 3; i++) await tick();
+      expect(could("take_profit_limit", 115)).toBeCloseTo(Number(e.quantity), 6);
+    });
     it("charges no trade with a sale Propr lists late", async () => {
       const { a, b } = await two();
       // The fills are ahead of the orders: they say whose it was at once.

@@ -112,6 +112,8 @@ export interface LiveTrade {
   stopAs?: string;
   /** A stop Propr refused for it: the one before stands until another is wanted. */
   stopNo?: number;
+  /** A target Propr refused for it, as price and size. */
+  targetNo?: string;
   targetAs?: string;
   /** Of what it held, what went without an order of its own (sold in Propr's app, say), and the passes in a row that some is missing. */
   off?: number;
@@ -331,7 +333,7 @@ export function noteFills(t: LiveTrade, own: Set<string>, listing: PxOrder[], fi
 /** A sale of its own is out and Propr has yet to list it. */
 export const sellsOn = (t: LiveTrade): boolean => t.sends.some((s) => s.orders[0]?.type === "market");
 /** What an order has yet to fill. */
-const leftOf = (o: PxOrder): number => Math.max(0, num(o.quantity) - num(o.cumulativeQuantity));
+export const leftOf = (o: PxOrder): number => Math.max(0, num(o.quantity) - num(o.cumulativeQuantity));
 /** The trades on one side of a coin, those running. */
 export const sideOn = (trades: LiveTrade[], coin: string, side: string): LiveTrade[] => trades.filter((t) => t.state !== "done" && t.ticket.coin === coin && t.ticket.side === side);
 /** Two or more on one side of a coin: each goes by its own orders from now on. */
@@ -717,7 +719,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   // Sharing its position, a price Propr has refused is not tried again: the stop would be off the book for each try.
   const stop = t.shared && t.stopNo != null && Math.abs(asked - t.stopNo) <= asked * EPS ? t.stop : asked;
   const mark = num(pos.markPrice);
-  if (mark > 0 && (long ? mark <= stop : mark >= stop)) {
+  if (mark > 0 && (long ? mark <= asked : mark >= asked)) {
     out.push(...pull, { do: "close", why: "price is past the stop", positionId, qty });
     return out;
   }
@@ -776,6 +778,8 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
       const px = want ?? (t.noTarget === "clear" ? null : num(list[0].triggerPrice));
       const swap = wrong || over;
       const size = swap ? qty : tidy(qty - on);
+      // Refused at that price and size: tried again once it holds another.
+      if (px != null && what === "target" && !list.length && t.targetNo === `${hlWire(px)} ${hlWire(size)}`) return;
       // The same one sent a moment ago is given time to show.
       if (px != null && sent.as === `${hlWire(px)} ${hlWire(size)}` && nowMs - (sent.at ?? 0) <= STOP_EVERY_MS) return;
       steps.push({ do: "swap", what, orders: swap ? list.map((o) => o.orderId) : [], price: px, positionId, have: qty, qty: size, bare: what === "stop" && (swap || !list.length) });
