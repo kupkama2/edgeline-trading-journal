@@ -348,6 +348,10 @@ describe("propr live: the page's figures", () => {
     expect(livePending(d({ state: "resting" }, { on: false }))).toBe(true);
     // Finished trades never wait for anything.
     expect(livePending(d({ state: "done", quit: true }))).toBe(false);
+    // But one taken back for another size, for the moment before it is out again at it: the page keeps asking soon.
+    expect(livePending(d({ state: "done", how: "resized", filledAt: undefined }))).toBe(true);
+    expect(livePending(d({ state: "done", how: "resized" }))).toBe(false);
+    expect(livePending(d({ state: "done", how: "the coach is out", filledAt: undefined }))).toBe(false);
     const now = 1_000_000;
     expect(livePollMs(d({ quit: true }), now - 5_000, now)).toBe(LIVE_SOON_MS);
     expect(livePollMs(d({}), now - 5_000, now)).toBe(LIVE_POLL_MS);
@@ -689,6 +693,28 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       told.mockRestore();
     }
     expect(fake.on).toHaveLength(3);
+  });
+  it("does not read the fills a second time in the pass a trade ends in", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    // Stopped out on Propr: the position is gone, and after three passes without it the trade has ended.
+    const stop = fake.on.find((o) => o.type === "stop_market")!;
+    fake.fill({ ...stop, closePosition: true });
+    for (const o of fake.on) o.status = "cancelled";
+    fake.positions = [];
+    await tick();
+    await tick();
+    fake.reads = [];
+    await tick();
+    const t = (await doc()).trades[0];
+    expect(t).toMatchObject({ state: "done", how: "stop or target" });
+    // Its result is of its own fills, fees taken off: one closing fill of 3, two fees of 0.1.
+    expect(t.pnl).toBe(2.8);
+    expect(fake.reads.filter((r) => r === "trades")).toHaveLength(1);
   });
   it("reads the orders again for the next trade once the pass has cancelled or sent one", async () => {
     await begin();
