@@ -543,7 +543,7 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   // More is on than the last stop was sent for, and than every stop on the book together: an order that had filled in
   // part filled further after its own stop gave way to a moved one. What was added has no stop at all, and is not left
   // without one for the wait below.
-  const grown = t.stopQty != null && qty > t.stopQty * (1 + EPS) && stops.reduce((x, o) => x + num(o.quantity), 0) < qty * (1 - EPS);
+  const grown = t.stopQty != null && qty > t.stopQty * (1 + EPS) && stops.reduce((x, o) => x + (leaving.has(o.orderId) ? 0 : num(o.quantity)), 0) < qty * (1 - EPS);
   // One at a time: a stop sent a moment ago is given time to show before another is thought of.
   if (!good && (grown || nowMs - (t.stopSent ?? 0) > STOP_EVERY_MS)) out.push({ do: "stop", price: stop, positionId, qty, bare: !stops.length });
   else if (good && stops.length > 1) out.push({ do: "cancel", orders: stops.filter((o) => o !== good).map((o) => o.orderId) });

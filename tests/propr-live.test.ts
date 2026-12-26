@@ -63,6 +63,9 @@ describe("propr live: what a trade needs", () => {
     expect(steps(t({ stopQty: 2 }), call(), filled, [filled, half], pos())).toEqual([]);
     // Every part of it has a stop, if not one stop: no hurry.
     expect(steps(t(), call(), filled, [filled, half, stopAt(95, { quantity: "1" })], pos())).toEqual([]);
+    // One cancelled a moment ago covers nothing, listed or not.
+    const old = stopAt(95, { quantity: "2" });
+    expect(liveSteps(t(), call(), filled, [filled, half, old], pos(), 2, NOW + 60_000, null, new Set([old.orderId]))).toEqual([{ do: "stop", price: 97, positionId: "p1", qty: 2, bare: false }]);
     // A record from before the size was kept.
     expect(steps(t({ stopQty: undefined }), call(), filled, [filled, half], pos())).toEqual([]);
   });
@@ -2256,6 +2259,12 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     const book = liveBook(await doc(), fake.positions, [], [], Date.now());
     expect(book.openRisk).toBeGreaterThan(whole * 0.97);
     expect(book.filled).toBeLessThan(whole * 0.26);
+    // With the stop past its entry what is left has only its fees to lose.
+    const d0 = await doc();
+    expect((await press("edit", "a", { stop: d0.trades[0].ticket.entry + 0.5 })).status).toBe(200);
+    await tick();
+    await tick();
+    expect((await doc()).trades[0].rest).toBeLessThan(whole * 0.05);
     // All of it on: nothing rests.
     Object.assign(e, { status: "filled", cumulativeQuantity: e.quantity });
     fake.positions[0].quantity = e.quantity;

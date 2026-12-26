@@ -231,9 +231,9 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   }
   if (!k.rungs) {
     // One order, filled in part: what is left of it rests on, to the stop in force. Counted with what is on, as the
-    // parts of a zone are: left out, a call was taken, or an order kept, beside it that the day had no room for.
+    // parts of a zone are, and nothing to lose once the stop is past its entry: left out, a call was taken, or an order kept, beside it that the day had no room for.
     const left = entry && isLive(entry) && num(entry.cumulativeQuantity) > 0 ? Math.max(0, num(entry.quantity) - num(entry.cumulativeQuantity)) : 0;
-    const rest = Math.round(left * (Math.abs(k.entry - t.stop) + k.entry * 2 * PROPR_FEE) * 100) / 100;
+    const rest = Math.round(left * (Math.max(0, (k.side === "long" ? 1 : -1) * (k.entry - t.stop)) + k.entry * 2 * PROPR_FEE) * 100) / 100;
     if (rest > 0) t.rest = rest;
     else delete t.rest;
   }
