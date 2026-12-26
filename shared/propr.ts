@@ -468,6 +468,18 @@ export function ulidOf(ms: number, hash: Uint8Array): string {
   return out;
 }
 
+/** The time a ULID was made with (ms), or null when it is not one. */
+export function ulidMs(id: string): number | null {
+  if (typeof id !== "string" || id.length !== 26) return null;
+  let ms = 0;
+  for (const ch of id.slice(0, 10)) {
+    const v = B32.indexOf(ch);
+    if (v < 0) return null;
+    ms = ms * 32 + v;
+  }
+  return ms;
+}
+
 /** The entry with its stop and target in one group, so the position is never on without its stop. `id` names each part. */
 export function proprOrders(accountId: string, k: ProprTicket, id: (part: "group" | "entry" | "stop" | "target") => string): { orderGroupId: string; orders: ProprOrder[] } {
   const long = k.side === "long";
