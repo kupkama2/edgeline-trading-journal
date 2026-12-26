@@ -915,6 +915,35 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(again.rows.map((o) => o.orderId)).toEqual(fake.orders.map((o) => o.orderId));
       expect(offsets().sort((a, b) => a - b)).toEqual([0, 2, 4, 6]);
     });
+    it("asks for a list of one row and the page after it together, and reads on when it is no longer that row alone", async () => {
+      const api = await import("../server/propr-api");
+      const asked = () => fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/positions")).map((r) => Number(r.q.get("offset")));
+      const one = (id: string) => pos({ positionId: id, base: "ABC", positionSide: "long", quantity: "1", unrealizedPnl: "0", markPrice: "100" });
+      fake.positions = [one("P-a")];
+      fake.log = [];
+      expect(await api.propr.positions("acc")).toHaveLength(1);
+      expect(asked()).toEqual([0, 1]);
+      // Read again: both requests are out before either is answered, so the read is one answer long, not two.
+      fake.positions = [one("P-a")];
+      const again = await held(() => api.propr.positions("acc") as Promise<unknown[]>, 2);
+      expect(again.atOnce).toBe(2);
+      expect(again.rows).toHaveLength(1);
+      expect(asked().sort()).toEqual([0, 1]);
+      // A second position since: the page after the first row is not empty, and the list is read on to its end.
+      fake.positions = [one("P-a"), one("P-b"), one("P-c"), one("P-d")];
+      fake.log = [];
+      expect((await api.propr.positions("acc")).map((p) => p.positionId)).toEqual(["P-a", "P-b", "P-c", "P-d"]);
+      // Another row in its place, alone: not taken for the list as it was without the page after it.
+      fake.positions = [one("P-e")];
+      await api.propr.positions("acc");
+      fake.positions = [one("P-f")];
+      expect((await api.propr.positions("acc")).map((p) => p.positionId)).toEqual(["P-f"]);
+      // Gone: an empty list, and the next read begins as a first one.
+      fake.positions = [];
+      expect(await api.propr.positions("acc")).toHaveLength(0);
+      fake.positions = [one("P-g"), one("P-h")];
+      expect(await api.propr.positions("acc")).toHaveLength(2);
+    });
     it("loses no row when orders come in between two of its pages' answers", async () => {
       const api = await import("../server/propr-api");
       fake.pageRows = 4;
