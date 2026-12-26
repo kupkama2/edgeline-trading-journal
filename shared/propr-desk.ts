@@ -2,7 +2,7 @@
  * The owner's hand on the Propr account: every order and position on it, whoever put it there, and what may be done
  * with each. Nothing is read or sent here (server/propr-desk.ts does both).
  */
-import { z } from "zod";
+import * as z from "zod";
 import type { CoachTrade } from "./call-sheet-view";
 import { hlWire } from "./hl-orders";
 import { isLive, num, type LiveTrade, type PxOrder, type PxPosition } from "./propr-live";
