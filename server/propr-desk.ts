@@ -19,7 +19,7 @@ import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr } from "./propr-api";
-import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, settled, stopWithout, until } from "./propr-live";
+import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, oldGone, stopWithout, until } from "./propr-live";
 
 /** It cannot be done, and nothing was: said to the owner. */
 export class DeskNo extends Error {}
@@ -71,7 +71,7 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
   const { doc, account } = n;
   if (!doc.on) no(`Propr is off${doc.halted ? ` (${doc.halted})` : ""}. Press Start on its page first.`);
   // The server being replaced may not know this trade, and would take it back.
-  if (!settled(now)) no("Edgeline has just been updated. Try again in three minutes.");
+  if (!oldGone(now)) no("Edgeline has just been updated. Try again in three minutes.");
   const named = a.market.replace(/^xyz:/i, "");
   const plain = /^xyz:/i.test(a.market) ? null : a.market;
   const other = plain ? otherMarket(plain) : { coin: `xyz:${named.toUpperCase()}` };
@@ -329,8 +329,9 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     const plan = pilotPlan(call)!;
     // From now, not from the press: how long it is given to show on Propr is counted from here.
     const sent = Date.now();
+    // Sent between two of the loop's passes (`woken`): the next may come before Propr lists it.
     const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, sent, id, part));
-    const t: LiveTrade = { id, source: "you", instrument: call.instrument, ticket, leverage, at: sent, posted: sent, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+    const t: LiveTrade = { id, source: "you", instrument: call.instrument, ticket, leverage, at: sent, posted: sent, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0, woken: true }], n: 0 };
     doc.trades = [t, ...doc.trades];
     // Kept before it is sent: whatever comes back, the sender follows it from here.
     await saveLive(doc);

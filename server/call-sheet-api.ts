@@ -18,7 +18,7 @@ import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { registerPilotRoutes } from "./pilot";
 import { registerProprRoutes } from "./propr";
-import { registerProprLiveRoutes } from "./propr-live";
+import { registerProprLiveRoutes, wakeProprLive } from "./propr-live";
 import { registerProprDeskRoutes } from "./propr-desk";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { bearerMatches, bearerOnly } from "./bearer";
@@ -107,6 +107,8 @@ export async function applyCallWrites(writes: CallWrite[], now = new Date().toIS
     out.push({ collection: w.collection, id: w.id, op: w.op, version: await callSheetStore.set(w.collection, w.id, body, now) });
   }
   if (out.length) tellPage(writes.some((w) => w.collection === "candles"));
+  // A coach's trade came in or changed: the Propr sender looks now.
+  if (writes.some((w) => w.collection === "trades")) wakeProprLive();
   void fetchNewSymbols(writes);
   return out;
 }
