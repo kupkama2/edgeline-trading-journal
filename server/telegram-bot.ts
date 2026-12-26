@@ -52,7 +52,8 @@ async function ownerTrades(): Promise<{ userId: number; open: TradeWithTags[]; w
   const owner = await accounts.owner().catch(() => null);
   if (!owner) return null;
   const s = storageFor(owner.id);
-  const all = (await s.listTrades()).filter((t) => !t.paper);
+  // On or waiting only, asked for as that: the whole journal was read here on every press and thrown away.
+  const all = await s.listOnOrWaiting();
   const hlAccounts = new Set((await s.listAccountSettings()).filter((a) => a.wallet).map((a) => a.name));
   return { userId: owner.id, open: all.filter((t) => t.status === "open"), waiting: all.filter((t) => t.status === "pending"), hlAccounts };
 }
