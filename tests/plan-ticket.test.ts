@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planSides } from "../shared/terminal-levels";
-import { num, ticketTrades } from "../client/src/components/call-sheet/plan-ticket";
+import { num, ticketTrades, unreadBoxes } from "../client/src/components/call-sheet/plan-ticket";
 
 describe("a coach's trades ready to place from the Call Sheet", () => {
   it("takes his plan's whole trades, then his logged ones not already among them", () => {
@@ -31,5 +31,10 @@ describe("a price or a risk typed into the ticket", () => {
 
   it("is nothing for a doubled mark, never ten times the risk", () => {
     expect(["12.5.", "12,5,", "79..5", "1.2.3"].map(num)).toEqual([null, null, null, null]);
+  });
+
+  it("names a box whose text is no number, so it is never sent as an empty one", () => {
+    expect(unreadBoxes([["Entry to", "42"], ["Stop", "43,5"], ["Target", "79..5"], ["Risk", "abc"]])).toEqual(["Target is not a number", "Risk is not a number"]);
+    expect(unreadBoxes([["Target", " "]])).toEqual([]);
   });
 });

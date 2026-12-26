@@ -54,19 +54,19 @@ export function cleanNumberText(raw: string | null | undefined): string {
   return (negative ? "-" : "") + out;
 }
 
-/** More than one mark is a number only when the marks group by three, with at most one other mark for the decimals. */
-const GROUPED = /^\d{1,3}([.,])\d{3}(?:\1\d{3})*(?:(?!\1)[.,]\d*)?$/;
+/** One number as a hand types it: at most one mark, or thousands grouped by three with another mark for the decimals. */
+const TYPED = /^(?:\d+[.,]?\d*|[.,]\d+|[1-9]\d{0,2}([.,\s'’_])\d{3}(?:\1\d{3})*(?:(?!\1)[.,]\d+)?)$/;
 
 /**
  * A price or an amount typed by hand. As the loose reading, but a slip of the keys is no number: a paste may group
- * oddly, while "12.5." typed into a risk box is twelve and a half, and never 125.
+ * oddly, while "12.5." or "12 5" typed into a risk box is twelve and a half, and never 125.
  */
 export function parseTypedNumber(raw: string | null | undefined): number | null {
   const t = String(raw ?? "").trim();
   // As a number prints itself when it is very small: "1e-7".
   if (/^\d+(\.\d+)?e-\d+$/i.test(t)) return Number(t);
-  const marks = t.replace(/[^\d.,]/g, "");
-  if (marks.replace(/\d/g, "").length > 1 && !GROUPED.test(marks)) return null;
+  // Without its sign, currency and unit; the loose reading decides whether those are ones it knows.
+  if (!TYPED.test(t.replace(/^[^\d.,]+|[^\d.,]+$/g, ""))) return null;
   return parseLooseNumber(t);
 }
 

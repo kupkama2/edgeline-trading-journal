@@ -80,11 +80,13 @@ interface LadderPreview {
   avg: number | null;
 }
 
-/** A price or a risk as typed, read as the Terminal's ticket reads it: "12,5" is twelve and a half, "1,500" fifteen hundred. */
+/** A price or a risk as typed: "12,5" is twelve and a half, "1,500" fifteen hundred, and "12.5." nothing. */
 export const num = (s: string) => {
   const x = parseTypedNumber(s);
   return x != null && x > 0 ? x : null;
 };
+/** The boxes holding text that is no number, named: an unread target sent as none would be an order without one. */
+export const unreadBoxes = (boxes: [name: string, text: string][]) => boxes.filter(([, text]) => text.trim() !== "" && num(text) == null).map(([name]) => `${name} is not a number`);
 const fmt = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: x >= 1000 ? 2 : x >= 1 ? 4 : 6 });
 /** Signed dollars through the shared formatter, so a masked page masks them too. */
 const money = (x: number) => fmtMoney(Math.round(x));
@@ -207,7 +209,15 @@ export function PlanTicket({ instrument, trades, last, coach, onClose }: { instr
     return v === "hl" ? p.problems : [...p.problems.filter((x) => !/cap/.test(x)), ...(base && base.target == null ? ["Ownit needs a target"] : [])];
   };
   const going = (["hl", "ownit"] as const).filter((v) => on(v) && num(risks[v]) && pv[v]);
-  const problems = Array.from(new Set(going.flatMap(problemsOf)));
+  const unread = unreadBoxes([
+    ["Entry from", lo],
+    ["Entry to", hi],
+    ["Stop", stop],
+    ["Target", target],
+    ...(zone && bits > 1 && parseTypedNumber(firstPct) !== 0 ? [["1st %", firstPct] as [string, string]] : []),
+    ...(["hl", "ownit"] as const).filter(on).map((v): [string, string] => [`${VENUE_NAME[v]} risk`, risks[v]]),
+  ]);
+  const problems = Array.from(new Set([...unread, ...going.flatMap(problemsOf)]));
   const ready = going.length > 0 && !problems.length && going.every((v) => current[v]) && !hlQ.isFetching && !owQ.isFetching;
   const [armed, setArmed] = useState(false);
   useEffect(() => setArmed(false), [JSON.stringify(base), risks.hl, risks.ownit, ticks.hl, ticks.ownit]);

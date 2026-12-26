@@ -46,12 +46,12 @@ describe("a quantity typed with a decimal comma", () => {
 
 describe("a number typed by hand", () => {
   it("refuses a doubled or stray mark instead of reading ten times the amount", () => {
-    for (const t of ["12.5.", "12,5,", "79..5", "79,,5", "1.2.3", "12,5.", "12,500,5", "1.234.56"]) expect(parseTypedNumber(t), t).toBeNull();
+    for (const t of ["12.5.", "12,5,", "79..5", "79,,5", "1.2.3", "12,5.", "12,500,5", "1.234.56", "0.123,", "1.234,", "12.500,", "0.123,5", "0,123.", "0.123.456", "12 5", "12'5", "12_5", "7 9"]) expect(parseTypedNumber(t), t).toBeNull();
   });
 
   it("reads decimals, thousands and a number still being typed", () => {
-    const read = ["12,5", "12.", "1,500", "1,500.", "79,582.3", "79.582,3", "1,234,567.89", "79'582.3", "$79,582.30", "1e-7", "-1.5"].map(parseTypedNumber);
-    expect(read).toEqual([12.5, 12, 1500, 1500, 79582.3, 79582.3, 1234567.89, 79582.3, 79582.3, 1e-7, -1.5]);
+    const read = ["12,5", "12.", "1,500", "79 582.3", "79,582.3", "79.582,3", "1,234,567.89", "79'582.3", "$79,582.30", "1e-7", "-1.5"].map(parseTypedNumber);
+    expect(read).toEqual([12.5, 12, 1500, 79582.3, 79582.3, 79582.3, 1234567.89, 79582.3, 79582.3, 1e-7, -1.5]);
   });
 });
 
