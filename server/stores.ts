@@ -545,10 +545,12 @@ export const callSheetStore = {
   async set(collection: string, id: string, body: string, updatedAt: string): Promise<number> {
     const rows = await sql<{ version: number }[]>`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES (${collection}, ${id}, ${body}, 1, ${updatedAt})
       ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at RETURNING version`;
+    // Written, it always says its version. Asked in the moment the connections drop, it can come back with nothing though it never ran.
+    if (!rows[0]) throw new Error(`${collection}/${id} was not saved`);
     bumpGen(collection, id);
     if (collection === "candles") noteCandles(id, body);
-    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0]?.version ?? 1, updatedAt });
-    return rows[0]?.version ?? 1;
+    if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt });
+    return rows[0].version;
   },
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;

@@ -2435,6 +2435,29 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).trades[0]).toMatchObject({ id: "far", state: "resting" });
     expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
   });
+  it("does not take a list of calls that came back empty for every coach being out", async () => {
+    await begin();
+    await put(fresh({ id: "st", entry: 100, stop: 95 }));
+    await tick();
+    expect(fake.on.filter((o) => o.type === "limit")).toHaveLength(1);
+    // The connections drop as the calls are asked for: no rows, and no error.
+    const real = store.list;
+    let lost = 0;
+    store.list = async (collection, since) => (collection === "trades" ? (lost++, []) : real.call(store, collection, since));
+    try {
+      for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + i * 20_000).catch((err) => expect(String(err)).toContain("trades could not be read"));
+    } finally {
+      store.list = real;
+    }
+    expect(lost).toBe(3);
+    for (let i = 3; i < 6; i++) await m.proprLiveTick(now() + i * 20_000);
+    expect(fake.on.filter((o) => o.type === "limit")).toHaveLength(1);
+    expect((await doc()).trades).toMatchObject([{ id: "st", state: "resting" }]);
+    // The last call really deleted: its order is taken back.
+    await store.remove("trades", "st");
+    for (let i = 6; i < 9; i++) await m.proprLiveTick(now() + i * 20_000);
+    expect(fake.on).toEqual([]);
+  });
   it("shows what is on the account while switched off, its own trades or not", async () => {
     await begin();
     await press("stop");
