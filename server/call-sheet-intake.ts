@@ -105,7 +105,8 @@ export async function ingestPost(post: IntakePost, now = new Date(), lookedBack 
     if (lookedBack) return { id, stored: noted };
     const richer = post.text.length > (old.text ?? "").length + 20 || post.imageUrls.length > (old.imageUrls ?? []).length;
     if (!richer) return { id, stored: false };
-    const again: StoredPost = { ...old, text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
+    // Words he changed are said when he changed them; the same words with a picture drawn late are as old as the message.
+    const again: StoredPost = { ...old, ...(edited ? { reworded: post.editedAt } : {}), text: post.text, links: Array.from(new Set([...(old.links ?? []), ...post.links])), imageUrls: Array.from(new Set([...(old.imageUrls ?? []), ...post.imageUrls])), status: "new", tries: 0, permanent: false };
     await callSheetStore.set("posts", id, JSON.stringify(again), now.toISOString());
     return { id, stored: true };
   }
@@ -351,7 +352,8 @@ async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number
     }
     const day = new Date(Date.parse(post.postedAt)).toISOString().slice(0, 10);
     const existing = await callSheetStore.get("calls", `${day}__${coach}`);
-    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, openTradesOf(ctx.trades, coach))
+    const { open: running, told } = await tradesSince(id, post, parsed, ctx.trades, coach);
+    const writes = writesFor(parsed, post, coach, existing ? (parse(existing.body) as ExistingCall) : null, running, told)
       .map((w) => withVideoTier(w, ctx.rules, ctx.tiers))
       .map((w) => (w.collection === "videos" && parsed.kind === "video" && shared && ctx.schedule ? { ...w, data: { ...w.data, ...(slot ? { slot: { show: slot.show, time: slot.time, confirmed: slot.confirmed !== false, override: !!slot.override } } : { noSlot: true }) } } : w));
     // Written now, not at the end of the batch, so the next post of the same coach and day merges into this one.
@@ -423,10 +425,57 @@ async function fileSummary(id: string, post: StoredPost, parsed: ParsedPost, nam
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 /** A coach's trades still running, for the reader to match a close against. */
+const isRunning = (t: Record<string, unknown>) => t.status === "open" || t.status === "planned" || !t.status;
 function openTradesOf(trades: Record<string, unknown>[], coach: string): OpenTrade[] {
-  return trades
-    .filter((t) => t.source === coach && (t.status === "open" || t.status === "planned" || !t.status))
-    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(Array.isArray(t.sourcePosts) ? { sourcePosts: t.sourcePosts.filter(x => typeof x === "string") } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}) }));
+  return trades.filter((t) => t.source === coach && isRunning(t)).map(asOpenTrade);
+}
+const asOpenTrade = (t: Record<string, unknown>): OpenTrade => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(Array.isArray(t.sourcePosts) ? { sourcePosts: t.sourcePosts.filter(x => typeof x === "string") } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}) });
+
+/** When a post's words were said: as written, or as last changed after they were first read. */
+const saidAt = (p: StoredPost) => Math.max(Date.parse(p.postedAt), Date.parse(p.reworded ?? "") || 0);
+
+/**
+ * The coach's running trades, and those this post spoke of before, each with whether a post written after this one has
+ * had the last word on it. Posts are read out of order: a chart drawn late has an old post read again after newer ones.
+ */
+async function tradesSince(id: string, post: StoredPost, parsed: { trades: { instrument: string }[] }, trades: Record<string, unknown>[], coach: string): Promise<{ open: OpenTrade[]; told: OpenTrade[] }> {
+  const at = saidAt(post);
+  const markets = new Set(parsed.trades.map((t) => t.instrument.toUpperCase()));
+  const seen = new Map<string, StoredPost | null>();
+  const postOf = async (pid: string) => {
+    if (!seen.has(pid)) {
+      const row = await callSheetStore.get("posts", pid);
+      seen.set(pid, row ? (parse(row.body) as unknown as StoredPost) : null);
+    }
+    return seen.get(pid);
+  };
+  const open: OpenTrade[] = [];
+  const told: OpenTrade[] = [];
+  for (const t of trades) {
+    const mine = t.postId === id || t.lastPostId === id || (Array.isArray(t.sourcePosts) && t.sourcePosts.includes(id));
+    if (t.source !== coach || (!mine && !isRunning(t))) continue;
+    const o = asOpenTrade(t);
+    if (mine || markets.has(o.instrument)) {
+      const last = o.lastPostId ?? o.postId;
+      const word = last && last !== id ? await postOf(last) : null;
+      o.later = !!word && saidAt(word) > at;
+      if (o.later) {
+        // A newer message may have spoken of the trade and not of its stop: then the stop is still this one's to give.
+        const since = (await Promise.all([o.postId, ...(o.sourcePosts ?? []), last].filter((x): x is string => !!x && x !== id).map(postOf))).filter((p): p is StoredPost => !!p && saidAt(p) > at);
+        const gave = (level: "stop" | "target") => since.some((p) => !p.reading || p.reading.trades.some((x) => x.instrument.toUpperCase() === o.instrument && x.side === o.side && x[level] != null));
+        o.stopSince = gave("stop");
+        o.targetSince = gave("target");
+      }
+      const maker = !mine && o.postId ? await postOf(o.postId) : null;
+      o.newer = !!maker && Date.parse(maker.postedAt) > at;
+      if (typeof t.stop === "number") o.stop = t.stop;
+      if (typeof t.target === "number") o.target = t.target;
+      o.over = !isRunning(t);
+    }
+    if (isRunning(t)) open.push(o);
+    if (mine) told.push(o);
+  }
+  return { open, told };
 }
 
 /** A video write gets its tier at intake: what the rules say for its presenter, and whether a full read is wanted. */
