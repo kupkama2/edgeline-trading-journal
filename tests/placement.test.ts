@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STOP_WIDTHS, parseReplay, placement, replayTrade } from "@shared/placement";
+import { STOP_WIDTHS, exitsApart, parseReplay, placement, replayTrade } from "@shared/placement";
 import type { Candle } from "@shared/binance";
 
 const T0 = Date.parse("2026-03-10T12:00:00Z");
@@ -69,5 +69,20 @@ describe("placement over the replayed trades", () => {
     expect(p.managed).toMatchObject({ winnersHeld: 3, winnersActual: 1, cutEarly: 1, losersHeld: -1, losersActual: -1 });
     expect(p.side.map((b) => b.n)).toEqual([1, 1]);
     expect(placement([])).toBeNull();
+  });
+});
+
+describe("the exits to look at", () => {
+  const row = (how: "target" | "stop" | "open", held: number, actual: number) => ({ f: { how, held }, actual });
+  it("lists a stop moved or ignored, which cost the most, before one that did a little better", () => {
+    const rows = [row("stop", -1, -1.04), row("stop", -1, -0.4), row("stop", -1, -3), row("stop", -1, -2.5), row("target", 2, 1.2), row("open", 0.3, -1)];
+    const { list, better, worse } = exitsApart(rows, "stop");
+    expect(list.map((r) => r.actual)).toEqual([-3, -2.5, -0.4]);
+    expect([better, worse]).toEqual([1, 2]);
+  });
+  it("lists a target left early though more than half of it was made, and one held past it", () => {
+    const { list, better, worse } = exitsApart([row("target", 2, 1.3), row("target", 2, 1.95), row("target", 2, 3)], "target");
+    expect(list.map((r) => r.actual)).toEqual([3, 1.3]);
+    expect([better, worse]).toEqual([1, 1]);
   });
 });

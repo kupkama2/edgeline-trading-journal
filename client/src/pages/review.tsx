@@ -64,9 +64,9 @@ export default function Review() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight">The week in review</h1>
+          <h1 className="text-xl font-bold tracking-tight">Weekly review</h1>
           {!focus && <p className="mt-0.5 text-xs text-muted-foreground">
-            Read them in a row. Six trades together say things no one of them says.
+            Review closed trades together.
           </p>}
         </div>
         <div className="flex items-center gap-1">

@@ -104,7 +104,7 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
   return (
     <section id="d-signals" className="flex scroll-mt-4 flex-col gap-3" data-testid="calls-desk-signals">
       <div className="flex flex-wrap items-baseline gap-x-3">
-        <h2 className="text-base font-semibold">Waiting for fill</h2>
+        <h2 className="text-base font-semibold">Waiting to fill</h2>
         <p className="text-xs text-muted-foreground">{cards.length}</p>
       </div>
       {cards.length ? (
@@ -364,7 +364,7 @@ function VideosToWatch({ sheet, go }: { sheet: SectionProps["sheet"]; go: Sectio
 /* The desk's parts, in the reader's order: what is new first unless they moved it. Kept on this device. */
 const PARTS = ["news", "running", "closed", "signals", "videos", "near", "levels"] as const;
 type Part = (typeof PARTS)[number];
-const PART_NAME: Record<Part, string> = { news: "New", running: "Running trades", closed: "Just closed", signals: "Waiting for a fill", videos: "Videos", near: "Near a level", levels: "Levels" };
+const PART_NAME: Record<Part, string> = { news: "New", running: "Open trades", closed: "Just closed", signals: "Waiting to fill", videos: "Videos", near: "Near a level", levels: "Levels" };
 const ORDER_KEY = "edgeline.calls.desk-order";
 function readOrder(): Part[] {
   try {

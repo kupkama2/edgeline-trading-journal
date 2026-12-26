@@ -47,7 +47,7 @@ export function IntakeHealth({ beat }: {beat?: string}) {
         <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
           <strong className="text-foreground">Discord · 24h</strong>
           <span>{data.drain ? "Continuous" : "Batch"}</span>
-          <span>Last tab heartbeat · {beat ? new Date(beat).toLocaleString() : "—"}</span>
+          <span>{beat ? "Reader last seen " + new Date(beat).toLocaleString() : "No reader heartbeat recorded"}</span>
           <button type="button" className={button} onClick={() => void refetch()}>Refresh</button>
         </div>
         <dl className="grid grid-cols-2 gap-3 tabular-nums md:grid-cols-5">
@@ -61,10 +61,14 @@ export function IntakeHealth({ beat }: {beat?: string}) {
         </dl>
         <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
           <strong>Opus 5.5 replay</strong>
-          <span className="text-muted-foreground">Last 7 days · paid API · review only</span>
-          {running ? <button className={button} onClick={() => stop.current=true}>Stop after this post</button> :
-            <button type="button" className={button} disabled={!next.length} onClick={replay}>{next.length ? "Compare next " + next.length : !data.available ? "Replay unavailable or limit reached" : "No more eligible posts"}</button>}
+          <span className="text-muted-foreground">7 days · paid API · review only</span>
+          {data.week && <span className="text-muted-foreground">{data.week.saved} saved · {data.week.edited} edited · {data.week.eligible} eligible</span>}
+          {!!data.candidates.length && (running ? <button className={button} onClick={() => stop.current=true}>Stop after this post</button> :
+            <button type="button" className={button} disabled={!next.length} onClick={replay}>{next.length ? "Compare next " + next.length : !data.available ? "Replay unavailable or limit reached" : "Batch complete"}</button>)}
         </div>
+        {!data.candidates.length && <p role="status" className="text-amber-500">{data.week?.saved === 0
+          ? "No valid Discord posts in the last 7 days. Check the reader and channel mapping. Scheduled call summaries cannot be replayed."
+          : "No eligible posts. Replay requires an unedited Discord original with a saved call, trade or noise classification."}</p>}
         {failed.length > 0 && <p role="alert">{failed.length} failed · excluded from totals. Check API access and image expiry.</p>}
         {results.length > 0 && <>
           <p aria-live="polite">{results.length} compared · {results.filter(r => r.changes.length).length} with differences · {results.filter(r => r.passages).length} with coach lessons · {fmtAmount(results.reduce((n,r) => n+(r.cost ?? 0),0))} estimated</p>

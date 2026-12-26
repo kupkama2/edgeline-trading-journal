@@ -256,7 +256,7 @@ export default function JournalV3() {
       {(!focus || tools) && <AttentionRow closed={closed} scoped={scoped} feeAccounts={feeAccounts} onOpen={editTrade} />}
 
       <div hidden={focus && !logging}>
-        {focus && <p className="mb-2 text-xs text-muted-foreground">Record a fill in your journal. This form never sends an order.</p>}
+        {focus && <p className="mb-2 text-xs text-muted-foreground">Journal only · No order will be sent.</p>}
         <QuickEntryBar key={entryKey} onLogged={(id) => {
           if (focus) { setShow("all"); setLogging(false); }
           setPicked(id);
