@@ -559,12 +559,6 @@ export class DatabaseStorage implements IStorage {
     return Boolean(row);
   }
 
-  /** Our trade ids, for the child-table lookups that fan out from a list. */
-  private async myTradeIds(): Promise<number[]> {
-    const rows = await db.select({ id: trades.id }).from(trades).where(this.owns(trades));
-    return rows.map((r) => r.id);
-  }
-
   /* --------------------------- trading styles --------------------------- */
 
   async listTradingStyles(): Promise<TradingStyle[]> {
@@ -1263,21 +1257,27 @@ export class DatabaseStorage implements IStorage {
   }
 
   /**
-   * How much of the database YOUR screenshots occupy. length(data) counts the
-   * base64 characters, which IS the stored size for a text column — the
-   * honest number to hold against Neon's free-tier 512 MB. Scoped to this
-   * account: someone else's screenshots are not your storage problem.
+   * How much of the database YOUR screenshots occupy: the bytes of each one's
+   * text, which IS the stored size for a text column — the honest number to
+   * hold against Neon's free-tier 512 MB. Scoped to this account: someone
+   * else's screenshots are not your storage problem.
+   *
+   * octet_length, not length: Postgres keeps a long value's size beside it,
+   * so the bytes are known without reading the screenshot, while counting
+   * characters reads every screenshot whole, every time. A screenshot is a
+   * base64 data URL, one byte a character, so the two are the same number.
    */
   async imageUsage(): Promise<{ images: number; bytes: number }> {
-    const ids = await this.myTradeIds();
-    if (ids.length === 0) return { images: 0, bytes: 0 };
+    // Joined to the account's trades in the database. Reading every trade id and sending them back, one parameter
+    // each, grew with the journal and could not pass Postgres's 65,535 parameters: no answer past that many trades.
     const [row] = await db
       .select({
         images: sqlx<number>`count(*)::int`,
-        bytes: sqlx<number>`coalesce(sum(length(${tradeImages.data})), 0)::bigint`,
+        bytes: sqlx<number>`coalesce(sum(octet_length(${tradeImages.data})), 0)::bigint`,
       })
       .from(tradeImages)
-      .where(inArray(tradeImages.tradeId, ids));
+      .innerJoin(trades, eq(trades.id, tradeImages.tradeId))
+      .where(this.owns(trades));
     return { images: row?.images ?? 0, bytes: Number(row?.bytes ?? 0) };
   }
 
