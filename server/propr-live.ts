@@ -262,7 +262,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
           delete t.mine?.target;
           const there = orders.some((o) => isLive(o) && /take/i.test(o.type) && !t.rungs?.some((r) => r.target === o.intentId));
           // None on the book: the record does not go back to the one it was sent with.
-          if (!there) t.noTarget = true;
+          if (!there) t.noTarget = "none";
           tell(`${name}: Propr refused your target, ${there ? "the old one stays" : "it has none"}`);
         } else {
           t.targetSent = now;
@@ -1131,7 +1131,8 @@ export function registerProprLiveRoutes(app: Express): void {
               else if (v !== undefined) mine[k] = v;
             }
             // The target on the book is his: the coach's is put in its place, or none where he has none.
-            const back = want.data.target === null && t.mine?.target != null ? await targetWithout(t) : undefined;
+            const his = t.mine?.target;
+            const back = want.data.target === null && his != null ? await targetWithout(t) : undefined;
             const moved = { message: "The coach has changed it since. Look again." };
             // Only what the card said it would go back to.
             if (back !== undefined && want.data.back?.target !== undefined && want.data.back.target !== back) return moved;
@@ -1151,8 +1152,10 @@ export function registerProprLiveRoutes(app: Express): void {
             }
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
-            if (back !== undefined) doc.untarget = { ...doc.untarget, [t.id]: Date.now() };
-            if (back === null) t.noTarget = true;
+            // Remembered for an order sent again; not where what it goes back to is his own, nor once he gives one here.
+            if (back !== undefined && back !== his) doc.untarget = { ...doc.untarget, [t.id]: Date.now() };
+            else if (want.data.target != null) delete doc.untarget?.[t.id];
+            if (back === null) t.noTarget = "clear";
             else if (mine.target != null) delete t.noTarget;
             // A new target of his goes out on the next pass, not after the wait for the one before.
             if (want.data.target !== undefined) delete t.targetSent;

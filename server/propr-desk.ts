@@ -37,6 +37,8 @@ interface Now {
   doc: ProprLive;
   account: string;
   orders: DeskPx[];
+  /** The same as Propr gives it: one whose cancel got no answer a moment ago may be on it still. */
+  raw: DeskPx[];
   positions: PxPosition[];
 }
 /** `fresh` for whoever holds the lock and will save the record: read from the database, not from what this server kept of it. */
@@ -44,8 +46,8 @@ async function look(fresh = false): Promise<Now> {
   if (!(await proprLiveOn())) no("There is no Propr key on the server.");
   const doc = await readLive(fresh);
   if (!doc?.account) return no("The Propr account is not known yet. Run the test on the Propr page first.");
-  const [orders, positions] = await Promise.all([propr.orders(doc.account) as Promise<DeskPx[]>, propr.positions(doc.account)]);
-  return { doc, account: doc.account, orders, positions };
+  const [raw, positions] = await Promise.all([propr.orders(doc.account, undefined, true) as Promise<DeskPx[]>, propr.positions(doc.account)]);
+  return { doc, account: doc.account, orders: propr.believed(raw) as DeskPx[], raw, positions };
 }
 
 const running = (doc: ProprLive) => doc.trades.filter((t) => t.state !== "done");
@@ -381,9 +383,11 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
   for (const which of ["stop", "target"] as const) {
     if (a[which] == null) continue;
     const px = hlPrice(a[which]!, szDecimals);
-    const old = exitsOf(p, n.orders).filter((o) => kindOf(o, num(p.markPrice)) === which);
+    const of = (list: DeskPx[]) => exitsOf(p, list).filter((o) => kindOf(o, num(p.markPrice)) === which);
+    // The position's own as the press was checked: one that comes with an order filling meanwhile is not among them.
+    const old = of(n.raw);
     const same = (o: DeskPx) => Math.abs(num(o.triggerPrice) - px) <= px * 1e-9 && num(o.quantity) >= num(p.quantity) * (1 - 1e-9);
-    let keep = old.find(same)?.orderId;
+    let keep = of(n.orders).find(same)?.orderId;
     if (!keep) {
       const id = idOf(account, ms, p.positionId, `${which} ${px} ${nonce}`);
       await sendOnce(account, [(which === "stop" ? stopOrder : targetOrder)(account, p.base, side, p.positionId, num(p.quantity), px, id)]);
@@ -392,9 +396,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
       if (!on) return unsure(`Propr does not show the new ${which} yet. The old one stays.`);
       keep = on.orderId;
     }
-    // From Propr's own list: one whose cancel got no answer a moment ago may be on it still.
-    const all = (await propr.orders(account, undefined, true)) as DeskPx[];
-    for (const o of exitsOf(p, all)) if (o.orderId !== keep && kindOf(o, num(p.markPrice)) === which) await propr.cancel(account, o.orderId);
+    for (const o of old) if (o.orderId !== keep) await propr.cancel(account, o.orderId);
   }
   return "Set.";
 }

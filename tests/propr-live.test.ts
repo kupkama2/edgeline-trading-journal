@@ -2771,6 +2771,46 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       for (let i = 0; i < 4; i++) await tick();
       expect(targets()).toEqual(["125"]);
     });
+    it("keeps the target he gave on the call when he takes it away and puts it back", async () => {
+      await begin();
+      await put(fresh({ entry: 100, target: 115, own: { target: 130, at: { target: iso(now()) } } } as never));
+      await tick();
+      await press("edit", "t1", { target: null });
+      await press("edit", "t1", { target: 130 });
+      expect((await press("scale", "t1", { x: 0.5 })).status).toBe(200);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(targets()).toEqual(["130"]);
+    });
+    it("keeps his target through an order sent again where the card went back to his own", async () => {
+      await begin();
+      const at = iso(now());
+      await put(fresh({ entry: 100, stop: undefined, target: undefined, own: { stop: 95, target: 130, at: { stop: at, target: at } } } as never));
+      await tick();
+      const card = await desk.deskCheck({ do: "trade", id: "t1", act: "edit", target: null });
+      expect(card.line).toBe("ABC long: target back to 130");
+      expect((await press("edit", "t1", card.live)).status).toBe(200);
+      expect((await press("scale", "t1", { x: 0.5 })).status).toBe(200);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(targets()).toEqual(["130"]);
+    });
+    for (const part of ["2", "1"])
+      it(`leaves the stop of an order that fills (${part} of 2) while his own stop is being moved`, async () => {
+        await begin();
+        handPos();
+        fake.orders.push(stopAt(95, { positionId: "H" }));
+        stray(99);
+        const real = fake.handle.bind(fake);
+        fake.handle = (url, method, body) => {
+          const out = real(url, method, body);
+          if (method === "POST" && url.endsWith("/orders")) {
+            Object.assign(fake.orders.find((o) => o.orderId === "E")!, { cumulativeQuantity: part, status: part === "2" ? "filled" : "open" });
+            fake.positions[0].quantity = String(2 + Number(part));
+          }
+          return out;
+        };
+        expect(await desk.deskDo({ do: "protect", position: "H", stop: 97 }, nonce())).toBe("Set.");
+        expect(fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice).sort()).toEqual(["90", "97"]);
+      });
     it("goes back only to what the card said", async () => {
       await begin();
       const c = fresh({ entry: 100, target: 115 });
@@ -2798,7 +2838,11 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       for (let i = 0; i < 10; i++) await m.proprLiveTick(now() + 200_000 * (i + 1));
       const t = (await doc()).trades[0];
       expect(t.mine?.target).toBeUndefined();
-      expect(t.noTarget).toBe(true);
+      expect(t.noTarget).toBe("none");
+      // One he then puts on in Propr's own app is left alone.
+      fake.orders.push(order({ orderId: "app", intentId: "app", type: "take_profit_limit", side: "sell", triggerPrice: "124" }));
+      await m.proprLiveTick(now() + 200_000 * 12);
+      expect(targets()).toEqual(["124"]);
     });
     it("leaves no spare stop behind on a position it does not follow when a cancel was not carried out", async () => {
       await begin();

@@ -176,6 +176,8 @@ export const propr = {
     const rows = raw ? list : list.map(unpulled);
     return coin && !plain ? rows.filter((o) => o.base === coin) : rows;
   },
+  /** A raw list, with what was just cancelled read as such. */
+  believed: (rows: PxOrder[]): PxOrder[] => rows.map(unpulled),
   positions: async (account: string) => named(await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),
   fills: (account: string) => all<PxFill>(`${at(account)}/trades`, {}, (t) => t.tradeId),
   /** The leverage on a coin, raised to `want` when it is under it and Propr lets it be; null when Propr does not list the coin. */
