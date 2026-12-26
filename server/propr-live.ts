@@ -1130,7 +1130,8 @@ async function pass(now: number): Promise<void> {
     }
   }
   // Again with what filled in this pass, so that the next, which reads the lists anew, is the second to say so.
-  if (counts) tightBefore = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
+  // Not while the list lacks the position of a trade that is on: what filled of it in part would count beside its whole.
+  if (counts && doc.trades.every((t) => t.state !== "open" || positions.some((p) => p.positionId === t.positionId))) tightBefore = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
 
   const today = new Date(now).toISOString().slice(0, 10);
   if (doc.reported !== today) {

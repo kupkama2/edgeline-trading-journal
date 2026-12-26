@@ -4564,6 +4564,20 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(await risk("open")).toBeLessThanOrEqual(0.025 * (await doc()).size);
     expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
   });
+  it("pulls nothing over a part that filled while Propr's list lacks its position", async () => {
+    await begin();
+    for (const coin of ["ABC", "BTC", "ETH", "SOL"]) await put(fresh({ id: coin, instrument: coin }));
+    for (let i = 0; i < 2; i++) await tick();
+    const n = fake.entries.length;
+    for (const o of fake.entries.slice(0, 2)) fake.fill(o);
+    for (let i = 0; i < 3; i++) await tick();
+    // On 40, and 58 lost: 27 of room. A tenth of the third fills, and the list of positions is a pass late with it.
+    lossOf(58);
+    const third = fake.entries[2];
+    third.cumulativeQuantity = String(Number(third.quantity) / 10);
+    for (let i = 0; i < 2; i++) await tick();
+    expect(fake.entries.slice(2).map((o) => o.status)).toEqual(Array(n - 2).fill("open"));
+  });
   it("keeps what rests however much is filled, and pulls it once it could end the day past its limit", async () => {
     await begin();
     // Five calls of 20 each on an account of 5,000: the day's worst is 125.
