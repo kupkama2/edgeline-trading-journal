@@ -41,8 +41,13 @@ const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 2
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const tell = (text: string) => void sendTelegram(`Propr: ${text}`).catch(() => false);
 
-export async function readLive(): Promise<ProprLive | null> {
-  const row = await callSheetStore.get("meta", "proprLive");
+/**
+ * The record. `fresh` reads it from the database, not from what this server kept of it for up to a minute: during a
+ * deploy two servers take turns at the lock, and the one that acted on its own copy wrote over what the other had
+ * just saved (a Stop, a trade taken). Whoever holds the lock reads it fresh; the page's own read does not need to.
+ */
+export async function readLive(fresh = false): Promise<ProprLive | null> {
+  const row = await callSheetStore.get("meta", "proprLive", fresh);
   if (!row) return null;
   // Left to throw: a record of real orders that cannot be read must not be started over.
   const d = JSON.parse(row.body) as ProprLive;
@@ -410,7 +415,7 @@ const strayTries = new Map<string, number>();
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
 async function pass(now: number): Promise<void> {
-  const kept = await readLive();
+  const kept = await readLive(true);
   if (!kept) return;
   let doc = kept;
   if (doc.test?.state === "running") {
@@ -768,7 +773,7 @@ async function clear(account: string, coin: string): Promise<boolean> {
 /** The whole way of a trade on the smallest order there is: in with its stop and target, the stop moved, out. */
 async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
   const TEST = which === "test" ? TEST_COIN : TEST_OTHER;
-  const doc = (await readLive()) ?? emptyLive(SIZE());
+  const doc = (await readLive(true)) ?? emptyLive(SIZE());
   const test: LiveTest = { at: new Date().toISOString(), state: "running", steps: [] };
   const step = (what: string, ok: boolean, note?: string) => {
     test.steps.push({ what, ok, ...(note ? { note } : {}) });
@@ -864,7 +869,7 @@ export function registerProprLiveRoutes(app: Express): void {
     if (!want.success) return res.status(400).json({ message: "A Propr key starts with pk_." });
     try {
       const accounts = await propr.accounts(want.data.key);
-      const doc = await readLive();
+      const doc = await readLive(true);
       if (!accounts.length) return res.status(409).json({ message: "This key has no active challenge." });
       if (doc && (doc.on || doc.trades.some((t) => t.state !== "done")) && !accounts.some((a) => a.id === doc.account)) return res.status(409).json({ message: "This key is another account's. Stop first." });
       await saveProprKey(want.data.key);
@@ -880,7 +885,7 @@ export function registerProprLiveRoutes(app: Express): void {
     try {
       const done = await until(() =>
         alone(async () => {
-          const doc = (await readLive()) ?? emptyLive(SIZE());
+          const doc = (await readLive(true)) ?? emptyLive(SIZE());
           if (want.data.do === "scale") {
             // The risk of one call, for an order not filled yet or a call still waiting: the order is sent again at that size.
             const id = want.data.id ?? "";

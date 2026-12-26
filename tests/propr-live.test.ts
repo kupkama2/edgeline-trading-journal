@@ -388,6 +388,36 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.entries).toHaveLength(1);
     expect((await doc()).trades[0].sends).toEqual([]);
   });
+  it("acts on the record as the database has it, not as this server remembers it, when another server wrote it", async () => {
+    // A deploy: the old server and the new one take turns at the lock for a minute. Each kept its own copy of the record.
+    const { sql } = await import("../server/db");
+    const inDb = async () => JSON.parse((await sql<{ body: string }[]>`SELECT body FROM call_sheet_docs WHERE collection = 'meta' AND id = 'proprLive'`)[0].body);
+    const byOther = (d: object) => sql`UPDATE call_sheet_docs SET body = ${JSON.stringify(d)}, version = version + 1 WHERE collection = 'meta' AND id = 'proprLive'`;
+    await begin();
+    await put(fresh());
+    await tick();
+    const taken = await inDb();
+    const first = fake.entries[0].intentId;
+    expect(taken.trades).toHaveLength(1);
+    // This server remembers the record from before the call was taken; the other one took it, and Propr's list does not show the order yet.
+    await store.set("meta", "proprLive", JSON.stringify({ ...taken, trades: [], decisions: [] }), iso(now()));
+    await byOther(taken);
+    fake.orders = [];
+    await tick();
+    // The same order again under the same id, which Propr takes as one: not a second order for the call.
+    expect(fake.entries.map((o) => o.intentId)).toEqual([first]);
+    expect((await inDb()).trades.map((t: LiveTrade) => [t.id, t.at])).toEqual([[taken.trades[0].id, taken.trades[0].at]]);
+    // The owner's Stop, answered by the other server: this one does not write it back to on, nor trade on.
+    await byOther({ ...(await inDb()), on: false });
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await tick();
+    expect((await inDb()).on).toBe(false);
+    expect(fake.entries.some((o) => o.base === "ETH")).toBe(false);
+    // And a button pressed on this server changes the record as it is, not as it was remembered.
+    await byOther({ ...(await inDb()), size: 4321 });
+    expect((await press("stop")).status).toBe(200);
+    expect((await inDb()).size).toBe(4321);
+  });
   it("reads the account's lists once a pass, however many trades run", async () => {
     await begin();
     for (const [id, instrument] of [["t1", "ABC"], ["t2", "ETH"], ["t3", "SOL"]]) await put(fresh({ id, instrument }));
