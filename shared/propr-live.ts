@@ -167,6 +167,8 @@ export interface LiveTest {
   /** The coin it was made on, when it is not always the same one, and the moment its orders' ids are made of (ms). */
   coin?: string;
   ms?: number;
+  /** An order of it that filled after it had failed was told. */
+  told?: true;
 }
 export interface ProprLive {
   on: boolean;

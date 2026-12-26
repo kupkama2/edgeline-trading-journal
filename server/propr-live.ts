@@ -958,11 +958,13 @@ async function pass(now: number): Promise<void> {
   const tried = doc.testBoth;
   if (counts && tried?.state === "failed" && tried.coin && tried.ms && now - tried.ms < TEST_LATE_MS && !running().some((t) => t.ticket.coin === tried.coin)) {
     const its = new Set(["a", "b", "c"].map((n) => idOf(account, tried.ms!, TEST_BOTH_ID, `${n} entry`)));
-    // Those alone, and the position they are: anything else on the coin is the owner's.
+    // Taken back while it rests. One that has filled may share its position with something of the owner's: he is told, once.
     for (const o of (await listed.all().catch(() => [] as PxOrder[])).filter((x) => its.has(x.intentId))) {
-      const p = positions.find((x) => x.positionId === o.positionId && x.base === tried.coin);
-      const work = p ? propr.send(account, [outOrder(account, p.base, orderSide(o), p.positionId, num(p.quantity), true, idOf(account, now, p.positionId, "late"))]) : isLive(o) ? propr.cancel(account, o.orderId) : null;
-      await work?.catch((err) => console.error(`[propr-live] late test order: ${said(err)}`));
+      if (isLive(o)) await propr.cancel(account, o.orderId).catch((err) => console.error(`[propr-live] late test order: ${said(err)}`));
+      else if (!tried.told && num(o.cumulativeQuantity) > 0 && positions.some((x) => x.base === tried.coin && (o.positionId ? x.positionId === o.positionId : x.positionSide === orderSide(o)))) {
+        tried.told = true;
+        tell(`an order of the failed test filled late: ${hlWire(num(o.quantity))} ${tried.coin} ${orderSide(o)} is on, with its stop. Close it.`);
+      }
     }
   }
 

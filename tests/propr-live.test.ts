@@ -880,25 +880,26 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on).toEqual([]);
     expect(fake.positions.every((p) => p.quantity === "0")).toBe(true);
   });
-  it("clears an order of that test that shows only minutes after it failed, and nobody else's", async () => {
+  it("takes back an order of that test that shows only minutes after it failed, and says once that one has filled", async () => {
     await begin();
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "t");
     fake.swallow = () => true;
     expect((await press("testBoth")).body.message).toBe("Test failed: Long filled");
     fake.swallow = null;
     const t = (await doc()).testBoth!;
+    const at = (id: string, name: string, x: object = {}) => ({ ...order(), orderId: id, intentId: m.idOf("acc", t.ms!, "test both", `${name} entry`), base: t.coin!, price: "50", ...x });
     // Somebody's own order on that coin is not the test's.
-    const own = { ...order(), orderId: "X1", intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ", base: t.coin!, price: "50" };
-    fake.orders.push(own);
+    const own = at("X1", "a", { intentId: "01HZZZZZZZZZZZZZZZZZZZZZZZ" });
+    const late = at("L1", "a");
+    fake.orders.push(own, late);
     await tick();
-    expect(own.status).toBe("open");
-    fake.orders = [];
-    const late = { ...order(), orderId: "L1", intentId: m.idOf("acc", t.ms!, "test both", "a entry"), base: t.coin!, price: "101" };
-    fake.orders.push(late);
-    fake.fill(late);
-    // And one the owner has opened there himself since stays.
-    fake.positions.push(pos({ positionId: "H", base: t.coin!, positionSide: "short" }));
-    await tick();
-    expect(fake.positions.filter((p) => p.quantity !== "0").map((p) => p.positionId)).toEqual(["H"]);
+    expect([own.status, late.status]).toEqual(["open", "cancelled"]);
+    // Filled into the owner's own position: not sold for it.
+    fake.positions.push(pos({ positionId: "H", base: t.coin!, quantity: "5" }));
+    fake.orders.push(at("L2", "c", { status: "filled", cumulativeQuantity: "2", positionId: "H" }));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.positions[0].quantity).toBe("5");
+    expect((await doc()).testBoth!.told).toBe(true);
   });
   it("knows a trade's stop and target by what they do, whatever else Propr says of them", async () => {
     await begin();
