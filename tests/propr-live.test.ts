@@ -712,8 +712,10 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   });
   it("still manages a coin's trade when the account's whole order list is too long to read", async () => {
     await begin();
-    await put(fresh());
-    await put(fresh({ id: "t2", instrument: "ETH" }));
+    // Said at the same time: the newest is sent first, so a second ticking over between the two would swap them.
+    const postedAt = iso(now() + 1500);
+    await put(fresh({ postedAt }));
+    await put(fresh({ id: "t2", instrument: "ETH", postedAt }));
     await tick();
     for (const o of fake.entries) fake.fill(o);
     await tick();
