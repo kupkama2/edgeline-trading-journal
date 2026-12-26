@@ -348,8 +348,10 @@ const venueAsked: string[] = [];
 /** Candles by coin, as Hyperliquid sends them. */
 const bars: Record<string, { t: number; c: number }[]> = {};
 /** Hyperliquid, its own book and the one with stocks, metals and indices. */
+/** The index perp's price. */
+let index = "7000";
 const venue = (body: any) => {
-  const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": "7000" } : { ...mids };
+  const coins = body.dex === "xyz" ? { "xyz:GOLD": "3000", "xyz:SP500": index } : { ...mids };
   if (body.type === "allMids") return coins;
   if (body.type === "perpDexs") return [null, { name: "xyz" }];
   if (body.type === "candleSnapshot") return (bars[body.req.coin] ?? []).map((b) => ({ t: b.t, T: b.t + 14_399_999, s: body.req.coin, i: body.req.interval, o: String(b.c), h: String(b.c), l: String(b.c), c: String(b.c), v: "1", n: 1 }));
@@ -2193,6 +2195,84 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await m.proprLiveTick((at + 301) * 1000);
     expect(fake.entries.map((o) => o.price)).toEqual(["6990"]);
     expect((await doc()).trades[0]).toMatchObject({ id: expect.stringMatching(/^lv:limit:/), state: "resting" });
+  });
+  describe("a coach's levels", () => {
+    /** Finished bars and prices of the index perp and its future, and the coach's boxes; the clock is moved by hand. */
+    let at = 0;
+    let price = 7000;
+    /** The lowest of the last finished bar. */
+    let low = 6998;
+    const five = 300_000;
+    const bars = async () => {
+      const upTo = Math.floor(at / five) * 300;
+      const of = (src: string, add: number, end: number) => {
+        const t = Array.from({ length: 40 }, (_, i) => end - (40 - i) * 300);
+        const flat = (x: number) => t.map(() => 7000 + add + x);
+        return JSON.stringify({ instrument: "X", tf: 300, t, o: flat(0), h: flat(2), l: t.map((_, i) => (i === 39 ? low : 6998) + add), c: flat(0), updatedAt: upTo, fetchedAt: Math.floor(at / 1000) + 5, src });
+      };
+      await store.set("candles", "SPX@5m", of("hyperliquid-tradfi", 0, upTo), iso(at));
+      await store.set("candles", "ES@5m", of("yahoo", 15, upTo - 900), iso(at));
+    };
+    const box = (p: number) => ({ label: "Box", price: p + 10, priceHigh: p + 15, tradable: true });
+    /** Boxes given by the perp price their order rests at when bought. */
+    const boxes = (...ps: number[]) => store.set("calls", "c1", JSON.stringify({ id: "c1", source: "coach-a", date: iso(at).slice(0, 10), items: [{ instrument: "ES", at: iso(at), levels: ps.map(box) }] }), iso(at));
+    const pass = async (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        at += 20_000;
+        fake.mark = price;
+        index = String(price);
+        await bars();
+        await m.proprLiveTick(at);
+      }
+    };
+    const resting = () => fake.on.filter((o) => !o.reduceOnly && /^limit$/i.test(o.type)).map((o) => Number(o.price));
+    let clock: ReturnType<typeof vi.spyOn> | null = null;
+    beforeEach(async () => {
+      // A day no futures contract changes on.
+      at = Date.UTC(2027, 0, 13, 15, 0, 2);
+      clock = vi.spyOn(Date, "now").mockImplementation(() => at);
+      price = 7000;
+      low = 6998;
+      await begin();
+      await store.set("meta", "pilotPrefs", JSON.stringify({ levelSources: ["coach-a"], instruments: ["ES"] }), iso(at));
+      const live = await doc();
+      await store.set("meta", "proprLive", JSON.stringify({ ...live, testOther: { at: "", state: "passed", steps: [], fee: 0.0001 } }), iso(at));
+    });
+    afterEach(() => {
+      clock?.mockRestore();
+      index = "7000";
+    });
+
+    it("go out again when price comes back after it had left them", async () => {
+      await boxes(6985);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7065;
+      await pass(4);
+      expect(resting()).toEqual([]);
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([6985]);
+      // Not one that a finished bar has touched meanwhile, nor one whose day is over.
+      price = 7065;
+      await pass(4);
+      expect(resting()).toEqual([]);
+      low = 6984;
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([]);
+    });
+    it("do not go out again once a day has passed since they were seen", async () => {
+      await boxes(6985);
+      await pass(17);
+      expect(resting()).toEqual([6985]);
+      price = 7065;
+      await pass(4);
+      at += 24 * 3600_000;
+      price = 7000;
+      await pass(3);
+      expect(resting()).toEqual([]);
+    });
   });
   it("takes what the coaches already have on or waiting, when price is near, and gives it back when price leaves", async () => {
     await begin();
