@@ -1,3 +1,4 @@
+import { registerPlaybook } from "./playbook-review";
 import { brainIndex, callAudit } from "./call-audit";
 /**
  * The Call Sheet's documents: read by the page, written by the hourly task.
@@ -372,6 +373,7 @@ function candlesDelta(since: number, gen: number): Promise<string | null> {
 /** The page's door: the owner's, behind the wall. */
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
+  registerPlaybook(app);
   app.get("/api/call-sheet/audit", callAudit);
   app.get("/api/call-sheet/brain-index", brainIndex);
   registerPilotRoutes(app);

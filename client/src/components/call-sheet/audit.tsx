@@ -1,3 +1,4 @@
+import { PlaybookReview, ReviewResults } from "./playbook";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileSearch, ExternalLink } from "lucide-react";
@@ -108,6 +109,7 @@ export function AuditButton({ id, instrument, call = false }: { id: string; inst
         {result.isError ? <button onClick={() => result.refetch()}>Couldn’t load call history. Retry</button> : !data ? <p>Loading history…</p> : <>
           {data.posts.map((p,i) => <Message key={i} post={p}/>)}
           {!data.posts.length && <p className="text-sm text-muted-foreground">No original message linked to this record.</p>}
+          <PlaybookReview id={id} instrument={instrument} kind={call ? "call" : "trade"} />
           {data.records.map((r,i) => <section key={i} className="space-y-2">
             <h3 className="text-sm font-semibold">{data.records.length > 1 || !data.posts.some(p => p.reading?.trades.length) ? r.label : "Decisions"}</h3>
             {levels(r) && !data.posts.at(-1)?.reading?.trades.some(t => levels(t) === levels(r) && [t.instrument, t.side, t.status].join(" · ") === r.label) &&
@@ -131,6 +133,7 @@ type BrainFile = { id: string; path: string; title: string; type: string; coach:
 export function BrainIndex() {
   const { isPublic } = usePublicMode();
   const [open, setOpen] = useState(false);
+  const [results, setResults] = useState(false);
   const [query, setQuery] = useState("");
   const path = "/api/call-sheet/brain-index";
   const { data, isError } = useQuery<BrainFile[]>({
@@ -143,12 +146,16 @@ export function BrainIndex() {
     <DialogTrigger asChild>
       <button type="button" className="rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-secondary">Trading Brain</button>
     </DialogTrigger>
-    <DialogContent className="w-[94vw] max-w-2xl [overflow-wrap:anywhere]">
+    <DialogContent className="max-h-[88dvh] w-[94vw] max-w-2xl overflow-y-auto [overflow-wrap:anywhere]">
       <DialogHeader>
         <DialogTitle>Trading Brain</DialogTitle>
-        <DialogDescription>Files copied into Edgeline for owner chat. Pilot and Propr use separate trading rules.</DialogDescription>
+        <DialogDescription>Coach sources and advisory reviews. Pilot and Propr use separate trading rules.</DialogDescription>
       </DialogHeader>
-      {isError ? <p>Couldn’t load the index.</p> : !data ? <p>Loading files…</p> : !data.length ? <p>No files imported yet.</p> : <>
+      <div className="flex gap-2">
+        {["Files","Review results"].map((label,i)=><button type="button" key={label} aria-pressed={results===!!i} onClick={()=>setResults(!!i)}
+          className="rounded-md border border-border px-3 py-1.5 text-xs aria-pressed:border-primary aria-pressed:bg-primary/10">{label}</button>)}
+      </div>
+      {results ? <ReviewResults/> : isError ? <p>Couldn’t load the index.</p> : !data ? <p>Loading files…</p> : !data.length ? <p>No files imported yet.</p> : <>
         <input aria-label="Search Trading Brain" placeholder="Search by coach, title or path" value={query} onChange={e => setQuery(e.target.value)}
           className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" />
         <p className="text-xs text-muted-foreground">{files?.length} of {data.length} files · Latest write {when(data[0].updatedAt)}</p>
