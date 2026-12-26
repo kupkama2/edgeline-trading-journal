@@ -158,7 +158,7 @@ export default function JournalV3() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (e.ctrlKey || e.metaKey || e.altKey || !order.length) return;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest('[role="dialog"]:not([data-testid="trade-drawer"]),[role="menu"],[cmdk-root]'))) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable || el.closest?.('[role="dialog"]:not([data-testid="trade-drawer"]),[role="menu"],[cmdk-root]'))) return;
       const k = e.key.toLowerCase();
       if (k === "j" || k === "k") {
         const to = stepSelection(order, selected, k === "j" ? 1 : -1);

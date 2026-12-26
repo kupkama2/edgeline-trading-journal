@@ -1,7 +1,7 @@
 /**
  * The rules the server watches, every market: one line each (market, what, the one figure), the marker its side.
- * A click opens the rule: its settings, what it did, and the stop. Rules that ended in the last two days stay,
- * faint, with what happened.
+ * A click opens the rule: its settings, what it did, and the stop. A rule that ended in the last hour stays, faint,
+ * with what happened; older ones (two days) fold away.
  */
 import { useState } from "react";
 import { useRules, usePatchFib, useStopRule, type RuleView } from "@/lib/terminal-rules";
@@ -26,6 +26,8 @@ export function TerminalRules({ coin }: { coin: string }) {
   const rules = [...(q.data?.rules ?? [])].sort((a, b) => Number(b.status === "live") - Number(a.status === "live") || Number(b.coin === coin) - Number(a.coin === coin) || b.id - a.id);
   const [ended, setEnded] = useState(false);
   const live = rules.filter(r => r.status === "live");
+  // One that has just ended, or is open, does not vanish from under the reader.
+  const shown = ended ? rules : rules.filter((r) => r.status === "live" || r.id === open || Date.now() - Date.parse(r.endedAt ?? "") < 3_600_000);
   if (!rules.length) return null;
   return (
     <div className="border-t border-border/60 bg-card py-1.5" data-testid="terminal-rules">
@@ -39,7 +41,7 @@ export function TerminalRules({ coin }: { coin: string }) {
           server sleeps when idle
         </span>
       </div>
-      {(ended ? rules : live).map((r) => {
+      {shown.map((r) => {
         const side = sideOf(r);
         return (
           <div key={r.id}>
@@ -57,8 +59,8 @@ export function TerminalRules({ coin }: { coin: string }) {
           </div>
         );
       })}
-      {rules.length > live.length && <button type="button" className="w-full px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-secondary/60 hover:text-foreground" aria-expanded={ended} onClick={() => setEnded(!ended)}>
-        {ended ? "Hide" : "Show"} ended rules · {rules.length - live.length}
+      {(ended || rules.length > shown.length) && <button type="button" className="w-full px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-secondary/60 hover:text-foreground" aria-expanded={ended} onClick={() => setEnded(!ended)}>
+        {ended ? "Hide" : "Show"} ended rules · {ended ? rules.length - live.length : rules.length - shown.length}
       </button>}
     </div>
   );

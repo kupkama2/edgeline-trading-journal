@@ -79,8 +79,8 @@ function SendHistory({ log }: { log: SendLog[] }) {
     <details key={log[0].at} open={failed.length > 0} className="group/history border-t border-border/60 bg-card text-xs" data-testid="send-log">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 font-medium transition-colors hover:bg-secondary/60">
         <History size={14} className="text-muted-foreground" /> Send history
-        {failed.length > 0 && <span className="ml-auto flex items-center gap-1"><CircleAlert size={13} />Check {failed.map(r => r.venue).join(" + ")}</span>}
-        <ChevronDown size={14} className="ml-auto -rotate-90 text-muted-foreground transition-transform group-open/history:rotate-0" />
+        {failed.length > 0 && <span className="ml-auto flex items-center gap-1 text-loss"><CircleAlert size={13} />Check {failed.map(r => r.venue).join(" + ")}</span>}
+        <ChevronDown size={14} className={`${failed.length ? "" : "ml-auto"} -rotate-90 text-muted-foreground transition-transform group-open/history:rotate-0`} />
       </summary>
       {log.slice(0, 5).map((e, i) => (
         <details key={e.at} open={i === 0 && failed.length > 0} className="group/send" data-testid="send-log-row">
@@ -93,7 +93,7 @@ function SendHistory({ log }: { log: SendLog[] }) {
             </span>
             <span className="flex items-center gap-2 text-[11px]">{e.results.map(r => (
               <span key={r.venue} className="inline-flex items-center gap-1" title={r.text}>
-                {r.venue}{!r.ok ? <CircleAlert aria-label="Check result" size={13} /> : r.text.startsWith("form filled") ? "· draft" : <Check aria-label="Accepted" size={13} className="text-muted-foreground" />}
+                {r.venue}{!r.ok ? <CircleAlert aria-label="Check result" size={13} className="text-loss" /> : r.text.startsWith("form filled") ? " · draft" : <Check aria-label="Accepted" size={13} className="text-muted-foreground" />}
               </span>
             ))}</span>
             <ChevronDown size={13} className="-rotate-90 text-muted-foreground transition-transform group-open/send:rotate-0" />
@@ -102,7 +102,7 @@ function SendHistory({ log }: { log: SendLog[] }) {
             <div className="sm:hidden">{e.coin} · {e.long ? "Long" : "Short"} · {e.entry}</div>
             {e.results.map(r => <div key={r.venue} className="grid grid-cols-[44px_1fr] gap-1">
               <span className="text-muted-foreground">{r.venue}</span>
-              <span className="[overflow-wrap:anywhere]">{r.text}</span>
+              <span className={`[overflow-wrap:anywhere] ${r.ok ? "" : "text-loss"}`}>{r.text}</span>
             </div>)}
           </div>
         </details>
@@ -1064,8 +1064,8 @@ export const HlDesk = forwardRef<
           </button>
         </div>
       )}
-      {otherMarkets}
       {log.length > 0 && <SendHistory log={log} />}
+      {otherMarkets}
       {!acct.canTrade && open && !live && <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />}
     </div>
   );

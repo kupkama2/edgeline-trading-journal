@@ -2531,7 +2531,8 @@ export function Candles({
         // Closed in on the trade, as the Terminal opens: a few bars before the entry to a few after the exit (or
         // now), never fewer than 60 bars wide nor more than 250.
         const n = candles.length;
-        const i = Math.max(0, candles.findIndex((k) => k.t >= from));
+        const started = candles.findIndex((k) => k.t >= from);
+        const i = started < 0 ? n - 1 : started;
         const j = until == null ? n - 1 : (() => {
           const at = candles.findIndex((k) => k.t >= until);
           return at < 0 ? n - 1 : at;
