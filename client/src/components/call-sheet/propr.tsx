@@ -16,6 +16,7 @@ import { PROPR_DESK, PROPR_LIVE, ProprAct, lastPress, plain, useProprSend } from
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
+import { usePublicMode } from "@/lib/public-mode";
 import { apiRequest } from "@/lib/queryClient";
 import { ConfMark, SideWord, fmtCallTime, rText, tone } from "./record-bits";
 import { TradeUnfold, type SectionProps } from "./traders";
@@ -225,13 +226,15 @@ const confOf = (sheet: SectionProps["sheet"], t: LiveTrade) => {
   return call ? callConfidence(call) : t.conf;
 };
 
-/** One trade, its chart a click away. */
 /**
- * One trade. Drawn again only when something of it changed: the page asks for the record every 15 s (every 2 s after
- * a press), and each answer drew every row anew, the hundreds that are closed among them, each looking its call up in
- * the whole sheet. What is the same in a new answer is the same object as before, so a row that did not change is left.
+ * One trade, its chart a click away. A new answer to the record (every 15 s, every 2 s after a press) draws only the
+ * rows it changed: each drew every row anew, the hundreds that are closed among them, each looking its call up in the
+ * whole sheet. What is the same in a new answer is the same object as before. New prices for the calls, or a call that
+ * is saved, are a new sheet, and still draw them all.
  */
 export const TradeRow = memo(function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: LivePosition; paper?: PaperTrade; scale: number; sheet: SectionProps["sheet"]; go: SectionProps["go"] }) {
+  // A row left as it was would keep its amounts on show when they are to be hidden.
+  usePublicMode();
   const [shown, setShown] = useState(false);
   const pnl = t.state === "open" ? pos?.pnl ?? null : t.filledAt ? t.pnl ?? 0 : null;
   const gap = t.gap ?? 0;
