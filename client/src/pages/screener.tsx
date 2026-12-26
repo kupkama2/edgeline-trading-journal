@@ -1,3 +1,7 @@
+import { SavedViews } from "@/components/saved-views";
+import { comparison } from "@/lib/view-presets";
+import { scopedKey } from "@/lib/scoped-storage";
+import { useLayout } from "@/lib/layout";
 import { tickerOf, type FollowedMark } from "@shared/position-moves";
 import { useQuery } from "@tanstack/react-query";
 import { BiasBoard } from "@/components/screener/bias";
@@ -48,6 +52,7 @@ const ageLabel = (ms: number) => (ms < 48 * 3600_000 ? `${Math.floor(ms / 3600_0
 
 export default function ScreenerPage() {
   // The demo shows the owner's latest scan: nothing here refreshes it, changes its settings or asks the venue.
+  const focus = useLayout().version === "v5";
   const viewOnly = useIsDemo();
   const page = useScreener();
   const refresh = useScreenerRefresh();
@@ -277,11 +282,36 @@ export default function ScreenerPage() {
     return c;
   }, [rows, tf]);
 
+  const filters: [Filter, string][] = [
+    ["all", `All (${rows.length})`],
+    ["candidates", `Candidates only (${counts.candidates})`],
+    ["fast", `Moving fast (${counts.fast})`],
+    ["weakest", `Show weakest (${counts.weakest})`],
+    ["diverging", `Diverging (${counts.diverging})`],
+  ];
   return (
     <div className="space-y-4" data-testid="page-screener">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="text-xl font-bold tracking-tight">Screener</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-xl font-bold tracking-tight">Screener</h1>
+            {focus && <SavedViews label="Presets" storageKey={scopedKey("edgeline.screener.views")} schema={comparison}
+              current={run ? {tf, span, filter, search, sector, universe:shownUniverse, portfolio:followedOf, coins:order} : null}
+              restore={saved => {
+                setUniverse(saved.universe);
+                setFollowedOf(saved.portfolio);
+                setTf(saved.tf);
+                pickSpan(saved.span);
+                setFilter(saved.filter);
+                setSearch(saved.search);
+                setSector(saved.sector);
+                setExtra({tf:saved.tf, coins:[]});
+                setPickedFor(saved.tf);
+                setPicked(new Set(saved.coins));
+                setResetCount(n => n + 1);
+              }}
+            />}
+          </div>
           <p className="text-[12px] text-muted-foreground" data-testid="screener-asof">
             {run ? (
               <>
@@ -489,16 +519,19 @@ export default function ScreenerPage() {
               data-testid="screener-search"
             />
           </label>
+          {focus ? <div className="flex flex-wrap items-center gap-2 text-xs [&_select]:h-9 [&_select]:max-w-full [&_select]:rounded-md [&_select]:border [&_select]:border-border [&_select]:bg-card [&_select]:px-2">
+            <select aria-label="Signal" value={filter} onChange={e => setFilter(e.target.value as Filter)}>
+              {filters.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+            {(sectors.length > 0 || sector) && <select aria-label="Sector" value={sector ?? ""} onChange={e => setSector(e.target.value || null)}>
+              <option value="">All sectors</option>
+              {sector && !sectors.some(s => s.sector === sector) && <option value={sector}>{sector}</option>}
+              {sectors.map(s => <option key={s.sector} value={s.sector}>{s.sector} · {fmtPct(s.rs)}</option>)}
+            </select>}
+            {(sector || filter !== "all") && <button type="button" onClick={() => {setSector(null); setFilter("all");}}>Reset filters</button>}
+          </div> : (
           <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                ["all", `All (${rows.length})`],
-                ["candidates", `Candidates only (${counts.candidates})`],
-                ["fast", `Moving fast (${counts.fast})`],
-                ["weakest", `Show weakest (${counts.weakest})`],
-                ["diverging", `Diverging (${counts.diverging})`],
-              ] as [Filter, string][]
-            ).map(([id, label]) => (
+            {filters.map(([id, label]) => (
               <button
                 key={id}
                 type="button"
@@ -510,9 +543,9 @@ export default function ScreenerPage() {
                 {label}
               </button>
             ))}
-          </div>
+          </div>)}
         </div>
-        {sectors.length > 0 && (
+        {!focus && sectors.length > 0 && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="screener-sectors">
             <span className="text-[11px] uppercase tracking-wider text-muted-foreground" title={`Each group's median RS change on ${tf} and how many of its coins beat BTC, strongest first. Click one to see only its coins.`}>
               Sectors

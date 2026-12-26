@@ -338,6 +338,10 @@ function afterSave(res: any) {
   if (res?.noteReading) for (const ms of NOTE_READ_LOOKS_MS) setTimeout(invalidateTrades, ms);
 }
 
+/** A saved note onto the lists the page holds, at once: until they are read again a row would show the note from before the save. */
+export const noteOnLists = (id: number, notes: string | null) =>
+  queryClient.setQueriesData<TradeWithTags[]>({ queryKey: ["/api/trades"], exact: true }, (old) => old?.map((t) => (t.id === id ? { ...t, notes } : t)));
+
 export function useCreateTrade() {
   return useMutation({
     mutationFn: async (v: { trade: InsertTrade; mistakeTagIds?: number[] }) =>

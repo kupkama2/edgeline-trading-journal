@@ -1,3 +1,6 @@
+import { downColor, upColor } from "@/lib/chart-theme";
+import { TradeDrawer } from "@/components/trade-drawer";
+import { TradeLine, tradeButton, tradeGrid } from "@/components/trade-line";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 /**
@@ -124,7 +127,9 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
           {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}
         </span>}
       </button>
-      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />}
+      {shown && call && <TradeDrawer symbol={w.instrument} side={w.side} source="Propr · Waiting" onClose={() => setShown(false)}>
+        <TradeUnfold ctx={sheet.ctx} t={call} go={go} ours />
+      </TradeDrawer>}
     </div>
   );
 }
@@ -134,19 +139,39 @@ const plainButton = "rounded border border-border px-2.5 py-1 text-xs font-mediu
 const mainButton = "rounded border border-primary bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50";
 
 /** A line of the account nobody follows: placed by hand, or left behind. Its controls a click away. */
-function HandRow({ id, coin, side, what, pnl, children }: { id: string; coin: string; side: string; what: string; pnl?: number; children: React.ReactNode }) {
+function HandRow({ id, coin, side, what, pnl, children, position, order }: { position?: DeskPosition; order?: DeskOrder; id: string; coin: string; side: string; what: string; pnl?: number; children: React.ReactNode }) {
+  const focus = useLayout().version === "v5";
   const [shown, setShown] = useState(false);
   return (
     <div className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" title="Not followed by Edgeline" data-testid={`propr-other-${id}`}>
+      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className={focus ? tradeButton : "flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50"} title="Not followed by Edgeline" data-testid={`propr-other-${id}`}>
+        {focus ? <TradeLine symbol={shortCoin(coin)} side={side} source="By hand"
+          range={position && <TradeRange entry={position.entry} mark={position.mark} stop={position.stop} target={position.target} short={side === "short"} />}
+          amount={pnl != null ? <b className={tone(pnl)}>{fmtMoney(pnl)}</b> : "—"}
+          result={<span className={what === "no stop" ? "text-loss" : "text-xs text-muted-foreground"}>{what || "—"}</span>}
+        /> : <>
         <span className="h-4 w-0.5 shrink-0 rounded bg-border" />
         <span className="w-28 truncate text-muted-foreground max-sm:hidden">By hand</span>
         <b className="w-24 truncate"><SymbolIcon symbol={shortCoin(coin)} size={14} />{shortCoin(coin)}</b>
         <span className="w-12"><SideWord side={side} /></span>
         {pnl != null && <b className={`w-24 text-right ${tone(pnl)}`}>{fmtMoney(pnl)}</b>}
         <span className="ml-auto text-muted-foreground">{what}</span>
+        </>}
       </button>
-      {shown && <div className="flex flex-wrap items-center justify-end gap-2 px-1 py-2 text-xs text-muted-foreground">{children}</div>}
+      {shown && <TradeDrawer symbol={shortCoin(coin)} side={side} source="Propr · By hand" facts={pnl != null && <b className={tone(pnl)}>{fmtMoney(pnl)}</b>} onClose={() => setShown(false)}>
+        {focus && (position || order) && <Suspense fallback={<div className="h-96 animate-pulse bg-secondary" />}>
+          <TradeTerminalChart symbol={coin} height={420} testId="propr-manual-chart"
+            levels={[
+              ...(position ? [{price:position.entry, title:"Entry", color:"#94a3b8", keep:true}] : []),
+              ...(position?.stop ? [{price:position.stop, title:"Stop", color:downColor(), keep:true}] : []),
+              ...(position?.target ? [{price:position.target, title:"Target", color:upColor(), keep:true}] : []),
+              ...(order && order.price > 0 ? [{price:order.price, title:order.kind, color:"#94a3b8", keep:true}] : []),
+            ]}
+            fallback={<p className="p-3 text-xs text-muted-foreground">No chart available for this market.</p>} />
+        </Suspense>}
+        {focus && what && <p className={what === "no stop" ? "text-loss" : "text-muted-foreground"}>{what}</p>}
+        <div className="flex flex-wrap items-center justify-end gap-2 px-1 py-2 text-xs text-muted-foreground">{children}</div>
+      </TradeDrawer>}
     </div>
   );
 }
@@ -155,7 +180,7 @@ const Said = ({ s }: { s: { done: string | null; error: string | null } }) => ((
 function HandOrder({ o }: { o: DeskOrder }) {
   const s = useProprSend(`order ${o.id}`);
   return (
-    <HandRow id={o.id} coin={o.coin} side={o.side} what={`${o.kind === "entry" ? "" : `${o.kind} `}${hlWire(o.qty)} @ ${o.price > 0 ? hlWire(o.price) : "market"}`}>
+    <HandRow order={o} id={o.id} coin={o.coin} side={o.side} what={`${o.kind === "entry" ? "" : `${o.kind} `}${hlWire(o.qty)} @ ${o.price > 0 ? hlWire(o.price) : "market"}`}>
       <Said s={s} />
       <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "cancel", order: o.id })} className={plainButton} data-testid={`propr-cancel-${o.id}`}>{s.busy ? "Cancelling…" : "Cancel order"}</button>
     </HandRow>
@@ -178,7 +203,7 @@ function HandPosition({ p }: { p: DeskPosition }) {
     void s.send(act).then((ok) => ok && done());
   };
   return (
-    <HandRow id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what={p.stop == null ? "no stop" : ""}>
+    <HandRow position={p} id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what={p.stop == null ? "no stop" : ""}>
       <Said s={slip ? { done: null, error: slip } : s} />
       <button type="button" disabled={s.busy} onClick={() => void s.send({ do: "close", position: p.id, pct: 50 })} className={plainButton}>Take half off</button>
       <label className="flex items-center gap-1.5">Stop <input value={stop ?? (p.stop == null ? "" : String(p.stop))} onChange={(e) => setStop(e.target.value)} inputMode="decimal" className={field} data-testid={`propr-hand-stop-${p.id}`} /></label>
@@ -384,25 +409,41 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
   );
   return (
     <div className="border-b border-border/50">
-      <button type="button" onClick={() => { setManaging(false); setShown((x) => !x); }} aria-expanded={shown} className={`flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50 ${focus && t.state !== "done" ? "max-sm:flex-wrap" : ""}`} data-testid={`propr-row-${t.id}`}>
+      <button type="button" onClick={() => { setManaging(false); setShown((x) => !x); }} aria-expanded={shown} className={focus ? tradeButton : `flex w-full items-center gap-1.5 px-1 py-2 text-left text-xs sm:gap-3 sm:text-sm tabular-nums hover:bg-secondary/50`} data-testid={`propr-row-${t.id}`}>
+        {focus ? <TradeLine symbol={t.instrument} side={t.ticket.side}
+          source={<>{hand ? "You" : coachName(sheet.ctx, t.source)}<ConfMark c={conf} className="hidden sm:inline-flex" /></>}
+          range={t.state === "done" ? fmtCallTime((t.closedAt ?? t.at) / 1000) : <TradeRange entry={t.fill} order={t.state === "open" ? null : t.ticket.entry} stop={stopNow} target={targetNow} mark={pos?.mark ?? mid} short={t.ticket.side === "short"} />}
+          amount={t.state === "resting" ? <EntryGap entry={t.ticket.entry} mark={mid} /> : <b className={tone(pnl)}>{pnl == null ? "—" : fmtMoney(pnl)}</b>}
+          result={<>
+            {t.state !== "resting" && pnl != null && t.ticket.risk > 0 && <b className={tone(pnl)}>{rText(pnl / t.ticket.risk)}</b>}
+            <span className="block text-xs text-muted-foreground" data-testid={`propr-risk-${t.id}`}>Risk {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}</span>
+          </>}
+        /> : <>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, t.source) }} />
         <span className="w-28 truncate text-muted-foreground max-sm:hidden">{hand ? "You" : coachName(sheet.ctx, t.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={t.instrument} size={14} />{t.instrument}</b>
         <span className="w-12"><SideWord side={t.ticket.side} /></span>
         <ConfMark c={conf} className="w-16 max-sm:hidden" />
-        {focus && t.state !== "done" && <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
-          <TradeRange entry={t.fill} order={t.state === "open" ? null : t.ticket.entry} stop={stopNow} target={targetNow} mark={pos?.mark ?? mid} short={t.ticket.side === "short"} />
-        </span>}
+
         <span className="w-16 text-right text-muted-foreground sm:w-24" title={t.state === "done" ? "What it risked" : "At risk to the stop in force, fees included"} data-testid={`propr-risk-${t.id}`}>
           {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}
         </span>
-        <b className={`w-24 text-right ${tone(pnl)}`}>{focus && t.state === "resting" ? <EntryGap entry={t.ticket.entry} mark={mid} /> : pnl == null ? "–" : fmtMoney(pnl)}</b>
-        <span className={`w-16 text-right ${tone(pnl)} ${focus ? "max-lg:hidden" : ""}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
+        <b className={`w-24 text-right ${tone(pnl)}`}>{pnl == null ? "–" : fmtMoney(pnl)}</b>
+        <span className={`w-16 text-right ${tone(pnl)}`}>{pnl != null && t.ticket.risk > 0 ? rText(pnl / t.ticket.risk) : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime((t.closedAt ?? t.filledAt ?? t.at) / 1000)}</span>
+        </>}
       </button>
       {!focus && controls}
-      {shown && call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
-      {shown && !call && (
+      {shown && <TradeDrawer symbol={t.instrument} side={t.ticket.side} source={`Propr · ${hand ? "You" : coachName(sheet.ctx, t.source)}`}
+        facts={<>
+          {pnl != null && <b className={tone(pnl)}>{fmtMoney(pnl)}</b>}
+          {t.state !== "resting" && pnl != null && t.ticket.risk > 0 && <b className={tone(pnl)}>{rText(pnl / t.ticket.risk)}</b>}
+          <span className="text-xs text-muted-foreground">Risk {fmtFees(t.state === "open" ? stopRisk(t, pos?.qty) : t.ticket.risk)}</span>
+          <span className="text-xs text-muted-foreground">Entry {hlWire(t.fill ?? t.ticket.entry)}</span>
+        </>}
+        onClose={() => {setManaging(false); setShown(false);}}>
+      {call && <TradeUnfold ctx={sheet.ctx} t={call} go={go} belowChart={focus ? controls : null} ours={t.state === "open" && t.fill != null ? { from: t.filledAt ?? t.at, entry: t.fill + gap, stop: stopNow + gap, target: targetNow == null ? null : targetNow + gap } : true} />}
+      {!call && (
         <div className="space-y-2 pb-3">
           <Suspense fallback={<div style={{ height: 420 }} className="rounded-md border border-dashed border-border" />}>
             <TradeTerminalChart
@@ -424,6 +465,7 @@ export const TradeRow = memo(function TradeRow({ t, mid, pos, paper, scale, shee
           </p>
         </div>
       )}
+      </TradeDrawer>}
     </div>
   );
 });
@@ -481,24 +523,45 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
   }).filter((b) => b.n > 0);
   // Not fresh: the sender has not read the account for five minutes, or the page's last question got no answer.
   const old = d.at != null && (unread || Date.now() - d.at > 5 * 60_000);
+  const history = <>
+          {curve.length > 1 && <EquityCurve points={curve} />}
+          {bands.length > 0 && (
+            <div className="space-y-1" data-testid="propr-bands">
+              {bands.map((b) => (
+                <div key={b.name} className="flex items-baseline gap-4 text-sm tabular-nums">
+                  <span className={`${title} w-20`} title={`Closed trades with a confidence of ${b.from} or more when taken`}>{b.name}</span>
+                  <b className={`w-20 text-right ${tone(b.pnl)}`}>{fmtMoney(b.pnl)}</b>
+                  <span className={`w-16 text-right ${tone(b.r)}`}>{rText(b.r)}</span>
+                  <span className="w-12 text-right text-muted-foreground">{b.wins}/{b.n}</span>
+                </div>
+              ))}
+            </div>
+          )}
+  </>;
   const group = (name: string, list: LiveTrade[], extra?: React.ReactNode) =>
     (list.length > 0 || extra) && (
       <section className="space-y-1">
         <h3 className={title}>{name}</h3>
-        {list.length > 0 && (
+        {list.length > 0 && (focus ? (
+          <div className={tradeGrid + " border-b border-border py-2 text-xs text-muted-foreground"}>
+            <span className="text-left">Market</span>
+            <span className="text-center max-sm:hidden">{list[0].state === "done" ? "Closed" : "Range"}</span>
+            <span>{list[0].state === "resting" ? "To entry" : "P&L"}</span>
+            <span>{list[0].state === "resting" ? "Risk" : "R / risk"}</span>
+          </div>
+        ) : (
           <div className="flex items-center gap-1.5 border-b border-border/60 px-1 py-1 text-[11px] text-muted-foreground sm:gap-3">
             <span className="w-0.5 shrink-0" />
             <span className="w-28 max-sm:hidden">Source</span>
             <span className="w-24">Market</span>
             <span className="w-12">Side</span>
             <span className="w-16 max-sm:hidden">Confidence</span>
-            {focus && list[0]?.state !== "done" && <span className="flex-1 text-center max-sm:hidden">Range</span>}
             <span className="w-16 text-right sm:w-24">Risk</span>
-            <span className="w-24 text-right">{focus && list[0]?.state === "resting" ? "To entry" : "P&L"}</span>
+            <span className="w-24 text-right">P&L</span>
             <span className={`w-16 text-right ${focus ? "max-lg:hidden" : ""}`}>R</span>
             <span className="ml-auto max-sm:hidden">Time</span>
           </div>
-        )}
+        ))}
         <div>{list.map((t) => <TradeRow key={t.id} t={t} mid={t.state === "resting" ? mids[t.ticket.coin] : undefined} pos={t.state === "open" ? posOf(t) : undefined} paper={d.paper?.[t.id]} scale={scaleWanted(t, d.scale)} sheet={sheet} go={go} />)}</div>
         {extra}
       </section>
@@ -525,7 +588,7 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
       {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
       {d.size > 0 && d.total != null && (
         <div className="space-y-4 rounded-xl border border-card-border bg-card p-4 shadow-sm">
-          <div className="grid items-end gap-x-6 gap-y-4 md:grid-cols-[auto_repeat(3,minmax(0,1fr))]">
+          <div className={`grid items-end gap-x-6 gap-y-4 md:grid-cols-[auto_repeat(3,minmax(0,1fr))] ${focus ? "max-md:grid-cols-2" : ""}`}>
             <p className="flex flex-col">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Equity</span>
               <b className="text-2xl tracking-tight tabular-nums" data-testid="propr-equity">{fmtFees(d.size + d.total)}</b>
@@ -540,19 +603,9 @@ function Live({ d, unread, sheet, go }: { d: Extract<LiveData, { enabled: true }
             {fills.cost != null && <span title={`What the fills cost against the coaches' own entries, on average over ${fills.n} filled trades. Negative is a better price than his.`} data-testid="propr-fill-cost">Fills <b className="text-foreground">{rText(-fills.cost)}</b></span>}
             {fills.both > 0 && <span title={`The same ${fills.both} closed trades here and on the paper pilot`} data-testid="propr-vs-paper">Live <b className={tone(fills.live)}>{rText(fills.live)}</b> · paper <b className={tone(fills.paper)}>{rText(fills.paper)}</b></span>}
           </div>
-          {curve.length > 1 && <EquityCurve points={curve} />}
-          {bands.length > 0 && (
-            <div className="space-y-1" data-testid="propr-bands">
-              {bands.map((b) => (
-                <div key={b.name} className="flex items-baseline gap-4 text-sm tabular-nums">
-                  <span className={`${title} w-20`} title={`Closed trades with a confidence of ${b.from} or more when taken`}>{b.name}</span>
-                  <b className={`w-20 text-right ${tone(b.pnl)}`}>{fmtMoney(b.pnl)}</b>
-                  <span className={`w-16 text-right ${tone(b.r)}`}>{rText(b.r)}</span>
-                  <span className="w-12 text-right text-muted-foreground">{b.wins}/{b.n}</span>
-                </div>
-              ))}
-            </div>
-          )}
+          {focus && (curve.length > 1 || bands.length > 0) ? (
+            <details><summary className="cursor-pointer text-xs text-muted-foreground">Performance breakdown</summary>{history}</details>
+          ) : history}
         </div>
       )}
       {group("Open", open, others.length + seen.length > 0 && [...others.map((p) => <HandPosition key={p.id} p={p} />), ...seen.map((p) => <HandRow key={p.id} id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what="">Propr did not give its orders</HandRow>)])}

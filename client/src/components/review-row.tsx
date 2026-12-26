@@ -19,7 +19,7 @@ import {
   ThumbsDown,
   Zap,
 } from "lucide-react";
-import { useMistakeTags, useTradeImages, useUpdateTrade, readTradeNote } from "@/lib/data";
+import { useMistakeTags, useTradeImages, useUpdateTrade, readTradeNote, noteOnLists } from "@/lib/data";
 import { computeMetrics, fmtMoney, fmtR, EXIT_REASON_LABELS } from "@shared/metrics";
 import { closeReadSummary } from "@shared/close-read";
 import { exclusiveVerdict } from "@shared/well-traded";
@@ -29,6 +29,7 @@ import { ResolveTradeDialog } from "@/components/resolve-trade";
 import { useToast } from "@/hooks/use-toast";
 import type { TradeWithTags } from "@shared/schema";
 import { rewardToRisk } from "@shared/missed";
+import { draftOf, draftSaved, dropDraft, keepDraft } from "@/lib/note-drafts";
 
 const TradeChart = lazy(() =>
   import("@/components/trade-chart").then((m) => ({ default: m.TradeChart })),
@@ -65,7 +66,7 @@ export function ReviewRow({
   const { data: demons = [] } = useMistakeTags();
   const { toast } = useToast();
   // The trade's one note (shared/notes.ts): the second look is added to it.
-  const [note, setNote] = useState(t.notes ?? "");
+  const [note, setNote] = useState(() => draftOf(t.id, t.notes ?? "") ?? t.notes ?? "");
   /*
    * Whether the box holds something typed here and not yet saved. Until it
    * does, the box follows the trade: the day's debrief files a note onto
@@ -73,12 +74,16 @@ export function ReviewRow({
    * the note it was opened with would send that stale one back with the
    * next verdict pressed and wipe the newer note out.
    */
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(() => draftOf(t.id, t.notes ?? "") !== undefined);
   useEffect(() => {
     // Exactly equal, not equal once trimmed: a space typed after a save is the start of the next word, not nothing.
     if (!dirty) setNote(t.notes ?? "");
     else if (note === (t.notes ?? "")) setDirty(false);
   }, [t.notes, dirty, note]);
+  useEffect(() => {
+    if (dirty) keepDraft(t.id, note, t.notes ?? "");
+    else dropDraft(t.id);
+  }, [t.id, t.notes, dirty, note]);
   const [reading, setReading] = useState(false);
   const [read, setRead] = useState<string | null>(null);
   const [showChart, setShowChart] = useState(chartOpen);
@@ -118,7 +123,14 @@ export function ReviewRow({
     setSaving((n) => n + 1);
     return update
       .mutateAsync({ id: t.id, trade: patch as any })
-      .then((saved: any) => ({ reading: saved?.noteReading === true }))
+      .then((saved: any) => {
+        if ("notes" in patch) {
+          const kept = (saved?.notes ?? patch.notes ?? null) as string | null;
+          noteOnLists(t.id, kept);
+          draftSaved(t.id, String(patch.notes ?? ""), kept ?? "");
+        }
+        return { reading: saved?.noteReading === true };
+      })
       .catch((err: any) => {
         // What was shown ahead of the save did not happen: back to what the trade says.
         setAhead({});

@@ -82,8 +82,8 @@ export function OtherMarkets({ names }: { names: string[] }) {
   if (!rows.length) return null;
   return (
     <div className="border-t border-border/60 text-[12px]" data-testid="other-markets">
-      <button type="button" onClick={toggle} aria-expanded={shown} className="flex w-full items-center gap-2 px-3 py-1.5 text-left font-medium text-muted-foreground hover:text-foreground" data-testid="other-markets-toggle">
-        Other markets <span>{rows.length}</span>
+      <button type="button" onClick={toggle} aria-expanded={shown} className="flex w-full items-center gap-2 px-3 py-2.5 text-left font-medium hover:bg-secondary/60" data-testid="other-markets-toggle">
+        Other markets <span className="text-muted-foreground">{rows.length}</span>
         <ChevronDown className={`ml-auto h-3.5 w-3.5 transition-transform ${shown ? "" : "-rotate-90"}`} />
       </button>
       {shown && (
@@ -141,15 +141,13 @@ export function OtherMarkets({ names }: { names: string[] }) {
                 type="button"
                 onClick={() => navigate(`/terminal/${encodeURIComponent(marketOf(t))}`)}
                 title={`Open ${marketOf(t)}`}
-                className="grid w-full grid-cols-[6px_64px_44px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-1 text-left font-mono transition-colors hover:bg-secondary/60"
+                className="grid w-full grid-cols-[minmax(0,1fr)_48px_minmax(0,1fr)_54px] items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-secondary/60"
                 data-testid={`other-market-${t.id}`}
               >
-                {/* Filled: a position on; hollow: an order waiting. */}
-                <span className={`h-3.5 w-1.5 rounded-sm border ${long ? "border-gain" : "border-loss"} ${t.status === "open" ? (long ? "bg-gain" : "bg-loss") : ""}`} />
-                <span className="truncate"><SymbolIcon symbol={t.symbol} size={14} />{t.symbol}</span>
-                <span className={long ? "text-gain" : "text-loss"}>{t.direction}</span>
-                <span className="truncate">{t.entryPrice}</span>
-                <span className="text-muted-foreground">{t.status === "open" ? "on" : "waiting"}</span>
+                <span className="flex min-w-0 items-center gap-2"><SymbolIcon symbol={t.symbol} size={16} /><b className="truncate font-medium">{t.symbol}</b></span>
+                <span className={long ? "text-gain" : "text-loss"}>{long ? "↗ Long" : "↘ Short"}</span>
+                <span className="truncate text-right tabular-nums">{t.entryPrice}</span>
+                <span className="text-right text-muted-foreground">{t.status === "open" ? "Open" : "Waiting"}</span>
               </button>
             );
           })}

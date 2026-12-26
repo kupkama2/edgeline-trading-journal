@@ -1,3 +1,5 @@
+import { TradeDrawer } from "@/components/trade-drawer";
+import { TradeLine, tradeButton } from "@/components/trade-line";
 import { useLayout } from "@/lib/layout";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -207,6 +209,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
     </button>
   );
   const row = (p: PilotPos) => {
+    const net = p.state === "open" ? openNet(p, d.marks[p.instrument]) : p.state === "done" && wasFilled(p) ? netOf(p) : null;
     const waiting = focus && p.state === "waiting";
     const mark = waiting ? lastPrice(ctx.candles, p.instrument) ?? d.marks[p.instrument] : d.marks[p.instrument];
     const r = p.state === "done" ? (wasFilled(p) ? p.r ?? null : null) : p.state === "open" ? liveR(p, d.marks[p.instrument]) : null;
@@ -214,21 +217,27 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
     const call = ctx.trades.find((x) => x.id === p.id);
     return (
       <div key={p.id} className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className={`flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50 ${focus && p.state !== "done" ? "max-sm:flex-wrap" : ""}`} data-testid={`pilot-row-${p.id}`}>
+      <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className={focus ? tradeButton : `flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50`} data-testid={`pilot-row-${p.id}`}>
+        {focus ? <TradeLine symbol={p.instrument} side={p.side}
+          source={<>{coachName(ctx, p.source)}<span title={way[2]}>{way[1]}</span></>}
+          range={p.state === "done" ? HOW[p.how ?? ""] : <TradeRange entry={p.state === "open" ? p.entry : null} order={p.state === "open" ? null : p.want ?? p.entry} stop={p.stop} target={p.target} mark={mark} short={p.side === "short"} />}
+          amount={waiting ? <EntryGap entry={p.want ?? p.entry} mark={mark} /> : net == null ? "—" : <b className={tone(net)}>{fmtMoney(net)}</b>}
+          result={waiting ? "Waiting" : <b className={tone(r)}>{r != null ? rText(r) : "—"}</b>}
+        /> : <>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(ctx, p.source) }} />
         <span className="w-28 truncate text-muted-foreground">{coachName(ctx, p.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={p.instrument} size={14} />{p.instrument}</b>
         <span className="w-12"><SideWord side={p.side} /></span>
         <span className="w-16 text-[11px] text-muted-foreground max-sm:hidden" title={way[2]}>{way[1]}</span>
         <ConfMark c={p.strategy ? LEVEL_CONFIDENCE : (call && callConfidence(call))} className="w-14 max-sm:hidden" />
-        {focus && p.state !== "done" && <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
-          <TradeRange entry={p.state === "open" ? p.entry : null} order={p.state === "open" ? null : p.want ?? p.entry} stop={p.stop} target={p.target} mark={mark} short={p.side === "short"} />
-        </span>}
+
         <b className={`w-16 text-right ${tone(r)}`}>{waiting ? <EntryGap entry={p.want ?? p.entry} mark={mark} /> : r != null ? rText(r) : "–"}</b>
         <span className="w-20 text-right text-[11px] text-muted-foreground max-sm:hidden">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>
+        </>}
       </button>
       {shown === p.id && (
+        <TradeDrawer symbol={p.instrument} side={p.side} source={`Pilot · ${coachName(ctx, p.source)}`} onClose={() => setShown(null)}>
         <div className="space-y-2 pb-3" data-testid={`pilot-chart-${p.id}`}>
           {call && !p.strategy ? (
             <TradeUnfold ctx={ctx} t={call} go={go} />
@@ -254,6 +263,7 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
             </p>
           )}
         </div>
+        </TradeDrawer>
       )}
       </div>
     );
@@ -297,19 +307,21 @@ export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"
           {figures.books.map(({ id, name, s }) => (
             <button key={name} type="button" aria-pressed={(view.book ?? null) === id} onClick={() => look({ ...view, book: id })} className={`flex min-w-0 flex-col rounded-lg border px-2 py-2 sm:px-3 text-left tabular-nums ${(view.book ?? null) === id ? "border-primary bg-secondary/60" : "border-border hover:bg-secondary/40"}`} data-testid={`pilot-book-${id ?? "all"}`}>
               <span className={label}>{name}</span>
+              {(!focus || s.n || s.open || s.waiting) ? <>
               <b className={`break-words text-sm sm:text-xl ${tone(s.pnl)}`}>{fmtMoney(s.pnl)}</b>
               <span className="text-[11px] text-muted-foreground"><span className={tone(s.r)}>{rText(s.r)}</span> · {s.wins}/{s.n}</span>
+              </> : null}
             </button>
           ))}
         </div>
         {saveErr && <p className="text-xs text-loss">Couldn't save that. Try again.</p>}
-        <div className="flex flex-wrap justify-between gap-x-6 gap-y-3 border-t border-border pt-3">
+        {(!focus || seen.length > 0) && <div className="flex flex-wrap justify-between gap-x-6 gap-y-3 border-t border-border pt-3">
           <Figure what="Open" title={`${total.open} open trades at the latest price, after costs`} cls={tone(total.openPnl)}>{fmtMoney(total.openPnl)}</Figure>
           <Figure what="At risk" title="Lost if every open stop is hit">{fmtFees(total.atRisk)}</Figure>
           <Figure what="Per trade" title="Average result of a finished trade" cls={tone(total.n ? total.r / total.n : 0)}>{total.n ? rText(total.r / total.n) : "–"}</Figure>
           <Figure what="Drawdown" title="Most the finished trades gave back from their best">{fmtFees(total.drawdown)}</Figure>
           <Figure what="Costs" title="Venue fees, estimated slippage and funding: already taken off every figure here">{fmtFees(total.costs)}</Figure>
-        </div>
+        </div>}
         {total.curve.length > 1 && <EquityCurve points={total.curve} />}
         <details>
           <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">Entry methods</summary>

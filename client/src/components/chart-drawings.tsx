@@ -1003,7 +1003,7 @@ export function DrawingBar({ dm, onSetUp, rulesCoin, height }: { dm: DrawingMana
   const lost = tool != null && !onBar(tool);
 
   return (
-    <div className="flex w-10 shrink-0 flex-col items-center gap-0.5 py-1" style={{ maxHeight: height }} data-testid="drawing-bar">
+    <div className="flex w-10 shrink-0 flex-col items-center gap-0.5 py-1" style={{ maxHeight: height }} data-drawing={tool ?? mode ?? undefined} data-testid="drawing-bar">
       <DrawingSettings dm={dm} onSetUp={onSetUp} rulesCoin={rulesCoin} />
       {rulesCoin && <FibRuleSync dm={dm} coin={rulesCoin} />}
       <div className="flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overflow-x-hidden [scrollbar-width:none]">

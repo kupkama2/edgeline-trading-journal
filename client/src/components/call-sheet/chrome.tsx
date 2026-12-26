@@ -1,3 +1,4 @@
+import { TradeLine, tradeButton } from "@/components/trade-line";
 import { TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -634,7 +635,14 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
       <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${u.id === t.id ? "bg-secondary/60" : ""} ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
-        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} title={tradeLead(t).text} className={focus ? "grid min-w-0 flex-1 grid-cols-[1rem_1fr_1fr_auto] items-center gap-1 px-2 py-2.5 text-left sm:grid-cols-[1rem_6rem_7rem_minmax(0,1fr)_5rem] sm:gap-3" : "grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left"}>
+        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} title={tradeLead(t).text} className={focus ? tradeButton + " min-w-0 flex-1" : "grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left"}>
+        {focus ? <TradeLine symbol={t.instrument} side={t.side}
+          source={<>{coachName(ctx, t.source)} {page.newTrades.has(t.id) && <span className="text-primary">New</span>}
+            {flag && <span className="text-amber-500" title={String(t.review)}>Review</span>}</>}
+          range={bar(t)}
+          amount={<span className="text-xs capitalize text-muted-foreground">{h}</span>}
+          result={<b className={f.cls}>{f.txt}</b>}
+        /> : <>
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
             {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}
           </span>
@@ -647,9 +655,10 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
             {coachName(ctx, t.source)}
             {h !== "trade" && <span className="ml-1 opacity-70">{h === "swing" ? "swing" : "hold"}</span>}
           </span>
-          <span className={focus ? "min-w-0 max-sm:order-last max-sm:col-span-full" : "min-w-0"}>{bar(t)}</span>
+          <span className="min-w-0">{bar(t)}</span>
           <span className={`text-right text-sm font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
-        </button>
+        </>}
+      </button>
       </div>
     );
   };
@@ -698,14 +707,14 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
           {groups.map(([m, list]) => (
             <div key={m} data-testid={`running-${m}`}>
               {groupHead(m, MARKET_GROUP[m], list.length, focus && groups.length === 1 ? null : netOf(list))}
-              {!folded.has(m) && (charts ? <div className="mt-1.5 grid grid-flow-row-dense gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.flatMap((t) => [card(t), unfold(t)])}</div> : <div className={ROWS}>{list.flatMap((t) => [row(t), unfold(t)])}</div>)}
+              {!folded.has(m) && (charts ? <div className="mt-1.5 grid grid-flow-row-dense gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.flatMap((t) => [card(t), unfold(t)])}</div> : <div className={focus ? "mt-1 min-w-0" : ROWS}>{list.flatMap((t) => [row(t), unfold(t)])}</div>)}
             </div>
           ))}
           {run.hidden.length > 0 && (
             <div data-testid="running-hidden">
               {/* Folded until opened: hidden trades are out of the way, not gone. */}
               {groupHead("hidden", "Hidden", run.hidden.length, null)}
-              {!folded.has("hidden") && <div className={ROWS}>{run.hidden.flatMap((t) => [row(t, true), unfold(t)])}</div>}
+              {!folded.has("hidden") && <div className={focus ? "mt-1 min-w-0" : ROWS}>{run.hidden.flatMap((t) => [row(t, true), unfold(t)])}</div>}
             </div>
           )}
           {run.thin.length > 0 && (

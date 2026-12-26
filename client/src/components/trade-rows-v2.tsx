@@ -1,3 +1,4 @@
+import { isReviewed } from "@shared/review";
 import { positionLedger } from "@shared/fills";
 import { TradeRange } from "@/components/trade-range";
 import { useLayout } from "@/lib/layout";
@@ -100,6 +101,7 @@ export function ClosedTradeRowV2({
   const update = useUpdateTrade();
   const { data: all = [] } = useTrades();
   const { toast } = useToast();
+  const focus = useLayout().version === "v5";
   const verdict = tradeVerdict(t, m.actualPnL);
   const won = isWin(m.actualPnL);
   // The money is coloured by the money, never by the verdict: a well-traded
@@ -168,7 +170,9 @@ export function ClosedTradeRowV2({
         </span>
       )}
 
-      <VerdictBadge verdict={verdict} />
+      {focus && (verdict === "win" || verdict === "loss") && m.actualR != null
+        ? <span className="text-xs text-muted-foreground">{isReviewed(t) ? "Reviewed" : "To review"}</span>
+        : <VerdictBadge verdict={verdict} />}
 
       <span className="min-w-0 flex-1" />
 

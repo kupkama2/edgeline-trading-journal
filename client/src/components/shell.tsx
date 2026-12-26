@@ -1,3 +1,5 @@
+import { MessagesSquare } from "lucide-react";
+import { CHAT_ASK } from "@/lib/chat-ask";
 import { forgetKeptQueries } from "@/lib/kept-queries";
 import { GuestBanner } from "@/components/trial";
 import { Walkthrough, startTour } from "@/components/walkthrough";
@@ -70,7 +72,14 @@ const ADMIN_NAV = [
   { href: "/calls", label: "Call sheet", icon: PhoneCall },
 ];
 
-function ThemePicker() {
+function MobileChat() {
+  const { isPublic } = usePublicMode();
+  if (isPublic) return null;
+  return <button type="button" aria-label="Open chat" className="grid h-10 w-10 place-items-center rounded-md hover:bg-secondary sm:hidden"
+    onClick={() => window.dispatchEvent(new CustomEvent(CHAT_ASK))}><MessagesSquare size={17} /></button>;
+}
+
+function ThemePicker({ layouts }: { layouts?: React.ReactNode }) {
   const { theme, setTheme, palette, setPalette, bias, setBias } = useTheme();
   const custom = bias.id === "custom" ? bias : { id: "custom" as const, bull: "#22c55e", bear: "#ef4444" };
   return (
@@ -79,13 +88,14 @@ function ThemePicker() {
         <Button
           variant="ghost"
           size="icon"
-          aria-label="Choose theme"
+          aria-label={layouts ? "Appearance" : "Choose theme"} title="Appearance"
           data-testid="button-theme"
         >
           <Palette className="h-4 w-4" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[9rem]">
+        {layouts}
         {THEMES.map((t) => (
           <DropdownMenuItem
             key={t.id}
@@ -142,14 +152,6 @@ function ThemePicker() {
   );
 }
 
-/**
- * Which design the journal wears, in the one place that is on every page.
- *
- * Two words, no menu: a preference you are meant to flip back and forth while
- * you decide which one you actually read is a preference that has to cost one
- * click, not three. It sits beside the theme because it is the same kind of
- * choice — how the record looks, never what it says.
- */
 function LayoutSwitch({ always = false }: { always?: boolean }) {
   const { version, setVersion } = useLayout();
   const { theme, setTheme } = useTheme();
@@ -190,8 +192,16 @@ function LayoutSwitch({ always = false }: { always?: boolean }) {
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },
     { id: "v4", title: "The sidebar stays, in Graphite" },
-    { id: "v5", title: "Graphite · trading workspace and split journal" },
+    { id: "v5", title: "Graphite · trading workspace and trade drawer" },
   ];
+  if (version === "v5") return <ThemePicker layouts={<>
+    <DropdownMenuLabel>Layout</DropdownMenuLabel>
+    {options.map(o => <DropdownMenuItem key={o.id} onSelect={() => pick(o.id)} title={o.title} data-testid={`button-layout-${o.id}`}>
+      {o.id.toUpperCase()} {o.id === version && <Check className="ml-auto h-4 w-4" />}
+    </DropdownMenuItem>)}
+    <DropdownMenuSeparator />
+    <DropdownMenuLabel>Theme</DropdownMenuLabel>
+  </>} />;
   return (
     <div
       className={`${always ? "flex" : "hidden sm:flex"} items-center rounded-lg border border-border bg-background p-0.5`}
@@ -334,8 +344,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </div>
             )}
             <div className="flex items-center gap-1.5">
+              {version === "v5" && (session.data?.chat ?? session.data?.admin) && <MobileChat />}
               <LayoutSwitch always />
-              <ThemePicker />
+              {version !== "v5" && <ThemePicker />}
               <AccountMenu />
             </div>
           </>

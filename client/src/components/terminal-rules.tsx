@@ -1,7 +1,7 @@
 /**
  * The rules the server watches, every market: one line each (market, what, the one figure), the marker its side.
- * A click opens the rule: its settings, what it did, and the stop. Rules that ended in the last two days stay,
- * faint, with what happened.
+ * A click opens the rule: its settings, what it did, and the stop. A rule that ended in the last hour stays, faint,
+ * with what happened; older ones (two days) fold away.
  */
 import { useState } from "react";
 import { useRules, usePatchFib, useStopRule, type RuleView } from "@/lib/terminal-rules";
@@ -24,11 +24,15 @@ export function TerminalRules({ coin }: { coin: string }) {
   const q = useRules();
   const [open, setOpen] = useState<number | null>(null);
   const rules = [...(q.data?.rules ?? [])].sort((a, b) => Number(b.status === "live") - Number(a.status === "live") || Number(b.coin === coin) - Number(a.coin === coin) || b.id - a.id);
+  const [ended, setEnded] = useState(false);
+  const live = rules.filter(r => r.status === "live");
+  // One that has just ended, or is open, does not vanish from under the reader.
+  const shown = ended ? rules : rules.filter((r) => r.status === "live" || r.id === open || Date.now() - Date.parse(r.endedAt ?? "") < 3_600_000);
   if (!rules.length) return null;
   return (
-    <div className="bg-card py-1" data-testid="terminal-rules">
+    <div className="border-t border-border/60 bg-card py-1.5" data-testid="terminal-rules">
       <div className="flex items-baseline gap-2 px-3 py-1 text-[12px]">
-        <span className="font-medium">Rules</span>
+        <span className="font-medium">Rules</span><span className="text-muted-foreground">{live.length} live</span>
         <span
           className="ml-auto text-[11px] text-muted-foreground"
           title="Rules run on the server. On the free plan it sleeps after about 15 minutes without a visit, and a rule does nothing while it sleeps: a fib catches up on waking (up to a day back), a cancel or a re-price acts on price then."
@@ -37,14 +41,15 @@ export function TerminalRules({ coin }: { coin: string }) {
           server sleeps when idle
         </span>
       </div>
-      {rules.map((r) => {
+      {shown.map((r) => {
         const side = sideOf(r);
         return (
           <div key={r.id}>
             <button
               type="button"
+              aria-expanded={open === r.id}
               onClick={() => setOpen(open === r.id ? null : r.id)}
-              className={`grid w-full grid-cols-[3px_minmax(0,1fr)] items-center gap-2 px-3 py-1 text-left font-mono text-[12px] transition-colors hover:bg-secondary/60 ${open === r.id ? "bg-secondary" : ""} ${r.status === "live" ? "" : "text-muted-foreground opacity-60"}`}
+              className={`grid w-full grid-cols-[3px_minmax(0,1fr)] items-center gap-2 px-3 py-1.5 text-left tabular-nums text-[12px] transition-colors hover:bg-secondary/60 ${open === r.id ? "bg-secondary" : ""} ${r.status === "live" ? "" : "text-muted-foreground"}`}
               data-testid={`rule-${r.id}`}
             >
               <span className={`h-4 rounded-sm ${side == null ? "bg-border" : side ? "bg-gain" : "bg-loss"}`} />
@@ -54,6 +59,9 @@ export function TerminalRules({ coin }: { coin: string }) {
           </div>
         );
       })}
+      {(ended || rules.length > shown.length) && <button type="button" className="w-full px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-secondary/60 hover:text-foreground" aria-expanded={ended} onClick={() => setEnded(!ended)}>
+        {ended ? "Hide" : "Show"} ended rules · {ended ? rules.length - live.length : rules.length - shown.length}
+      </button>}
     </div>
   );
 }

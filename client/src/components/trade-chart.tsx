@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { afterMove, chartMoved } from "@/lib/after-move";
 import { cn } from "@/lib/utils";
 import { levelKey, markSeen, useSeenLevels } from "@/lib/seen-levels";
@@ -707,6 +708,8 @@ export function Candles({
   link?: string;
 }) {
   const { theme } = useTheme();
+  const focusLayout = useLayout().version === "v5";
+  const axisGap = focusLayout ? 24 : 15;
   const hostRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   /** How many decimals this instrument is quoted to, so the copy is exact. */
@@ -1181,7 +1184,7 @@ export function Candles({
         const { minValue: lo, maxValue: hi } = info.priceRange;
         const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
         // Our own trade is seen whole: its stop and target are in view however far they are.
-        const whole = box?.whole ? [box.stop, box.target].filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
+        const whole = box?.whole ? [box.entry, box.stop, box.target].filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
         const near = prices.filter((v) => v >= lo - reach && v <= hi + reach).concat(whole, levelsRef.current.filter((l) => l.changed).map((l) => l.price));
         if (near.length === 0) return info;
         return {
@@ -2521,11 +2524,15 @@ export function Candles({
       // A trade's chart opens on the trade: from a few bars before it began to now.
       const from = startAtRef.current;
       const until = endAtRef.current;
-      if (from != null && until !== undefined) {
+      if (positionRef.current?.latest || positionRef.current?.ahead) {
+        // fitContent/showLatest would crop the projected box against the price axis.
+        a.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, candles.length - 85), to: candles.length + 3 + aheadRef.current});
+      } else if (from != null && until !== undefined) {
         // Closed in on the trade, as the Terminal opens: a few bars before the entry to a few after the exit (or
         // now), never fewer than 60 bars wide nor more than 250.
         const n = candles.length;
-        const i = Math.max(0, candles.findIndex((k) => k.t >= from));
+        const started = candles.findIndex((k) => k.t >= from);
+        const i = started < 0 ? n - 1 : started;
         const j = until == null ? n - 1 : (() => {
           const at = candles.findIndex((k) => k.t >= until);
           return at < 0 ? n - 1 : at;
@@ -2586,12 +2593,19 @@ export function Candles({
    */
   const axisShown = useRef<WeakMap<object, boolean>>(new WeakMap());
   const thinFrame = useRef(0);
+  const lastClose = candles[candles.length - 1]?.c;
+  useEffect(() => {
+    const prices = levels.filter(l => !l.faint).map(l => l.price);
+    if (lastClose != null) prices.push(lastClose);
+    api.current?.zones.reserve(focusLayout ? prices : []);
+  }, [epoch, levels, lastClose, focusLayout]);
+
   const thinAxis = () => {
     const a = api.current;
     if (!a) return;
     const y = (p: number) => a.series.priceToCoordinate(p);
     const kept: number[] = [];
-    const room = (v: number | null) => v == null || !kept.some((k) => Math.abs(k - v) < 15);
+    const room = (v: number | null) => v == null || !kept.some((k) => Math.abs(k - v) < axisGap);
     levels.forEach((l, i) => {
       const v = l.faint ? null : y(l.price);
       if (v != null && a.lines[i]) kept.push(v);
@@ -2614,11 +2628,13 @@ export function Candles({
       set(line, on, (x) => line.applyOptions({ axisLabelVisible: x }));
     }
   };
+  const thinLatest = useRef(thinAxis);
+  thinLatest.current = thinAxis;
   const askThin = () => {
     if (thinFrame.current) return;
     thinFrame.current = requestAnimationFrame(() => {
       thinFrame.current = 0;
-      thinAxis();
+      thinLatest.current();
     });
   };
   useEffect(() => {
@@ -2644,7 +2660,7 @@ export function Candles({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epoch]);
-  useEffect(() => askThin(), [candles, structure]);
+  useEffect(() => askThin(), [candles, structure, levels, axisGap]);
 
   /*
    * The price scale, as on TradingView: on "auto" it fits the candles in view, so dragging the chart sideways
