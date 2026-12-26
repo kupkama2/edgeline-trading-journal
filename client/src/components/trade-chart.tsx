@@ -635,7 +635,7 @@ export function Candles({
   /** The order ticket's trade (or the trade picked to manage), drawn as a position box just past the last candle. */
   planBox?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"]; tag?: import("./trade-box-shade").TradeBox["tag"] } | null;
   /** The other trades kept on the chart (their eye on): each its own lighter box. */
-  keptBoxes?: { side: "long" | "short"; entry: number; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"]; tag?: import("./trade-box-shade").TradeBox["tag"] }[];
+  keptBoxes?: { side: "long" | "short"; entry: number; range?: { lo: number; hi: number } | null; stop: number; target: number | null; from?: number | null; was?: { entry: number; stop: number; target: number | null } | null; open?: import("./trade-box-shade").TradeBox["open"]; tag?: import("./trade-box-shade").TradeBox["tag"] }[];
   /** The dollar button on a selected long or short: hand the drawn trade to the order ticket. */
   onSetUp?: (p: DrawnPosition) => void;
   /** What a coach drew on his own chart: trendlines, arrows, paths, timed boxes and labels. */
@@ -1433,7 +1433,7 @@ export function Candles({
       }
     };
   }, [epoch]);
-  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initial ?? ""}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}|${JSON.stringify(b.tag ?? null)}` : "")).join(",");
+  const boxSig = [planBox, ...(keptBoxes ?? [])].map((b) => (b ? `${b.side}|${b.entry}|${JSON.stringify("range" in b ? b.range : null)}|${b.stop}|${b.target}|${b.from ?? ""}|${JSON.stringify(b.was ?? null)}|${b.open?.size ?? ""}|${b.open?.booked ?? ""}|${JSON.stringify(b.open?.partials ?? [])}|${JSON.stringify(b.open?.stops ?? [])}|${b.open?.initial ?? ""}|${b.open?.initialStop ?? ""}|${b.open?.taken?.length ?? 0}|${JSON.stringify(b.tag ?? null)}` : "")).join(",");
   useEffect(() => {
     const list = bars();
     const price = list.length ? list[list.length - 1].c : null;

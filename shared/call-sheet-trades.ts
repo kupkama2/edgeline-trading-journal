@@ -28,6 +28,37 @@ export function postedMark(t: CoachTrade): { time: number; color: string; text: 
   return Number.isFinite(day) ? { time: Math.floor(day / 1000), color: "#b2b5be", text: "posted?" } : null;
 }
 
+/* ------------------------------ an entry range ----------------------------- */
+
+/**
+ * The two prices a coach gave to enter between ("815-830"), low first; null when he gave one price. Written as
+ * `entryZone`, on older trades as `zone`; `entry` beside it is its middle, its edge or his fill. An entry the reader
+ * set himself stands in place of the range.
+ */
+export function entryRange(t: CoachTrade): { lo: number; hi: number } | null {
+  if (isNum(ownOf(t).entry)) return null;
+  const z = Array.isArray(t.entryZone) ? t.entryZone : t.zone;
+  if (!Array.isArray(z) || z.length !== 2 || !z.every((x) => isNum(x) && x > 0) || z[0] === z[1]) return null;
+  return { lo: Math.min(z[0], z[1]), hi: Math.max(z[0], z[1]) };
+}
+/** The entry in figures: while it waits, the whole range when he gave one ("815–830"), after that the fill; empty without an entry. */
+export function entryText(t: CoachTrade): string {
+  const z = t.status === "planned" ? entryRange(t) : null;
+  if (z) return `${fmtCallPrice(z.lo, t.instrument)}–${fmtCallPrice(z.hi, t.instrument)}`;
+  return isNum(t.entry) ? fmtCallPrice(t.entry, t.instrument) : "";
+}
+/** How far a price is from the entry, as a share of the entry: from the range's nearer edge, zero inside it. */
+export function entryAway(t: CoachTrade, px: number): number | null {
+  const z = entryRange(t);
+  const at = z ? Math.min(z.hi, Math.max(z.lo, px)) : t.entry;
+  return isNum(at) && at > 0 ? Math.abs(px - at) / at : null;
+}
+/** Where a drawn position's box to a price starts: its entry, or for a range still waiting (`ahead`) the edge on that price's side. */
+export function boxFrom(pos: { entry: number; range?: { lo: number; hi: number } | null; ahead?: boolean }, price: number): number {
+  const z = pos.ahead ? pos.range : null;
+  return !z ? pos.entry : price >= z.hi ? z.hi : price <= z.lo ? z.lo : pos.entry;
+}
+
 /* ----------------------- the reader's own stop and target ------------------ */
 
 /** A stop or target the reader set on the chart, kept apart from what the coach posted. */
@@ -712,7 +743,7 @@ export function tradeLead(t: CoachTrade): TradeLead {
   let text: string;
   if (given) text = (t.headline as string).trim();
   else if (trigger) text = `${[Side, k].filter(Boolean).join(" ")} ${trigger.dir} ${P(trigger.price)}${to}`;
-  else if (isNum(t.entry)) text = `${[Side, k].filter(Boolean).join(" ")} ${t.status === "planned" ? "at" : "from"} ${P(t.entry)}${to}`;
+  else if (isNum(t.entry)) text = `${[Side, k].filter(Boolean).join(" ")} ${t.status === "planned" ? "at" : "from"} ${entryText(t)}${to}`;
   else text = [Side, k].filter(Boolean).join(" ") + to || "Trade";
   const from = isNum(t.entry) ? t.entry : tp;
   const s0 = initialStop(t);
