@@ -41,8 +41,14 @@ export function stripLibpqOnlyParams(url: string): string {
   return kept.length ? `${url.slice(0, q)}?${kept.join("&")}` : url.slice(0, q);
 }
 
-/* Neon's pooled endpoint is PgBouncer in transaction mode, which can't hold
-   prepared statements across checkouts — hence `prepare: false`. */
-export const sql = postgres(stripLibpqOnlyParams(DATABASE_URL), { prepare: false });
+/*
+ * Neon's pooled endpoint is PgBouncer in transaction mode, which can't hold
+ * prepared statements across checkouts — hence `prepare: false`.
+ *
+ * `fetch_types` is left on, though no query here uses an array: see server/db-cut.ts. Off, the first query on a
+ * connection made again after a cut in the middle of an answer comes back with empty places in front of its rows.
+ */
+export const SQL_OPTIONS = { prepare: false } as const;
+export const sql = postgres(stripLibpqOnlyParams(DATABASE_URL), SQL_OPTIONS);
 
 export const db = drizzle(sql);

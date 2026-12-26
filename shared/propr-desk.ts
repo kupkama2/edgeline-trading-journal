@@ -77,8 +77,8 @@ export const opens = (o: DeskPx): boolean => {
 };
 /** The side of the position an order opens or takes off, or a position's own. */
 export function sideOf(x: PxPosition | DeskPx): "long" | "short" {
-  if (x.positionSide === "long" || x.positionSide === "short") return x.positionSide;
-  return !("side" in x) || opens(x) === (x.side === "buy") ? "long" : "short";
+  // Not by the side an order is listed with: Propr gives the stop and target of a short as "long".
+  return !("side" in x) ? (x.positionSide === "short" ? "short" : "long") : opens(x) === (x.side === "buy") ? "long" : "short";
 }
 /** What an order is to its position, told as the sender tells it: by its name, or by which side of the price it waits on. */
 export function kindOf(o: DeskPx, mark: number): DeskOrder["kind"] {

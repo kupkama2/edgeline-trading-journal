@@ -94,3 +94,14 @@ export function mergeCandles(held: Record<string, CandleDoc>, delta: CandleDelta
   // The full answer lists the symbols by name.
   return added ? Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1))) : out;
 }
+
+/**
+ * A document with its last bar alone, every other field as it is: all a page needs that only watches where price
+ * is now (the alerts, which run on every page). A document with no bars, or of some other shape, goes as it is.
+ */
+export function lastBarOf(doc: CandleDoc): CandleDoc {
+  if (!Array.isArray(doc?.t) || doc.t.length < 2) return doc;
+  const out = { ...doc };
+  for (const k of columnsOf(doc)) out[k] = doc[k]!.slice(-1);
+  return out;
+}

@@ -199,7 +199,7 @@ function Stat({
   );
 }
 
-export default function Analysis({ embedded = false }: { embedded?: boolean } = {}) {
+export default function Analysis({ embedded = false, overview = false }: { embedded?: boolean; overview?: boolean } = {}) {
   const fig = useFig();
   const { denom } = useDenom();
   const { data: trades = [], isLoading } = useStatTrades();
@@ -215,6 +215,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
 
   const closed = useMemo(() => closedTrades(scoped), [scoped]);
   const dd = useMemo(() => drawdown(scoped), [scoped]);
+  const fall = denom === "USD" ? dd.pnl : dd.r;
   const st = useMemo(() => streaks(scoped), [scoped]);
   const sim = useMemo(
     () => simulate(scoped, { horizon, runs: 2000, blockSize: blocky ? 4 : 1 }),
@@ -262,9 +263,8 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
     );
   }
 
-  return (
-    <div className={embedded ? "space-y-4" : "space-y-4 p-4 sm:p-6"}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+  const tools = (
+    <div className="flex flex-wrap items-start justify-between gap-3">
         {embedded ? (
           <span />
         ) : (
@@ -297,12 +297,17 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
           </a>
         </div>
       </div>
+  );
+
+  return (
+    <div className={embedded ? "space-y-4" : "space-y-4 p-4 sm:p-6"}>
+      {!overview && tools}
 
       {/* ---------------------------- the curve ---------------------------- */}
       <Fold id="stats.Streaks and drawdown" title="Streaks and drawdown">
       <Card className="border-card-border bg-card p-4">
-        <h2 className="mb-3 text-sm font-semibold tracking-tight">Streaks and drawdown</h2>
-        {dd.equityR.length >= 2 && (
+        {!overview && <h2 className="mb-3 text-sm font-semibold tracking-tight">Streaks and drawdown</h2>}
+        {!overview && dd.equityR.length >= 2 && (
           <div className="mb-4">
             <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">
               Equity, cumulative {denom === "USD" ? "P&L" : "R"} by day
@@ -322,20 +327,20 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
             /* Both legs negated: a drawdown is a fall, and fmtR signs its
                input — so the positive magnitude the module reports would
                print as "+2.00R", which reads as a gain. */
-            value={fig(-dd.maxDrawdownR, -dd.maxDrawdownPnL)}
+            value={fig(-dd.r.max || 0, -dd.pnl.max || 0)}
             hint={
-              dd.troughDay
-                ? `${dd.troughLengthDays}d to ${dd.troughDay}${dd.recovered ? " · recovered" : " · not recovered"}`
+              fall.troughDay
+                ? `${fall.days}d to ${fall.troughDay}${fall.recovered ? " · recovered" : " · not recovered"}`
                 : "no decline yet"
             }
-            tone={dd.maxDrawdownR > 0 ? "bad" : undefined}
+            tone={fall.max > 0 ? "bad" : undefined}
             testId="stat-max-drawdown"
           />
           <Stat
             label="Currently"
-            value={dd.currentDrawdownR > 0 ? fig(-dd.currentDrawdownR, -dd.currentDrawdownPnL) : "at highs"}
-            hint={dd.currentDrawdownR > 0 ? "below your peak" : "no open drawdown"}
-            tone={dd.currentDrawdownR > 0 ? "bad" : "good"}
+            value={fall.current > 0 ? fig(-dd.r.current, -dd.pnl.current) : "at highs"}
+            hint={fall.current > 0 ? "below your peak" : "no open drawdown"}
+            tone={fall.current > 0 ? "bad" : "good"}
           />
           <Stat
             label="Longest win run"
@@ -471,7 +476,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       <Fold id="stats.How far each trade travelled" title="How far each trade travelled" tour="stats-excursion">
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3">
-          <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>
+          {!overview && <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>}
           <Why>
             Best reach and worst dip per trade, with your exit marked. Green above your exit
             is give-back — the move offered it while you held. Red below is heat the trade
@@ -677,7 +682,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold tracking-tight">If this edge keeps running</h2>
+            {!overview && <h2 className="text-sm font-semibold tracking-tight">If this edge keeps running</h2>}
             <Why>
               2,000 simulated runs, resampling your own closed trades. Read the drawdown row, not
               the median.
@@ -844,6 +849,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         </Card>
       )}
 
+      {overview && tools}
       <ImportCsvDialog open={importOpen} onClose={() => setImportOpen(false)} />
     </div>
   );

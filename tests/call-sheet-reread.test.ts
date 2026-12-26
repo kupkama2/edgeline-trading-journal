@@ -40,6 +40,19 @@ it("reads the sheet once for a number, though the copy it gets back still says t
   expect(read).toHaveBeenCalledTimes(5);
 });
 
+it("a price word marks both the whole candles and the last bars the alerts read as out of date, and they stay apart", () => {
+  const all = ["/api/call-sheet/candles"];
+  const last = ["/api/call-sheet/candles?bars=last"];
+  queryClient.setQueryData(all, { candles: { A: 1 } });
+  queryClient.setQueryData(last, { candles: { A: 2 } });
+  const old = () => [all, last].map((k) => queryClient.getQueryState(k)?.isInvalidated);
+  expect(old()).toEqual([false, false]);
+  invalidateCallSheet(false, 1);
+  expect(old()).toEqual([false, false]);
+  invalidateCallSheet(true, 1);
+  expect(old()).toEqual([true, true]);
+});
+
 it("does not count a first read that was already on its way as the new number", async () => {
   let answer = (_: unknown) => {};
   const read = await open(() => new Promise((r) => (answer = r)));

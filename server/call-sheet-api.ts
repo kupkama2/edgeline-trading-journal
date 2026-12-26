@@ -31,7 +31,7 @@ import { adminOnly } from "./admin";
 import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from "./storage";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
-import { cutDoc, type CandleDelta } from "@shared/candle-delta";
+import { cutDoc, lastBarOf, type CandleDelta } from "@shared/candle-delta";
 import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices, orderMids } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
@@ -417,21 +417,57 @@ function candlesJson(): Promise<{ gen: number; json: string }> {
   if (candlesBuilt?.gen === gen) return Promise.resolve(candlesBuilt);
   if (candlesBuilding?.gen === gen) return candlesBuilding.made;
   const made = (async () => {
-    const out: Record<string, unknown> = {};
     // Only the names are listed; the documents come from what the store keeps (the price run has just written them).
     const ids = (await callSheetStore.ids("candles")).map((d) => d.id).filter((id) => !id.includes("@"));
-    const bodies = await callSheetStore.candleBodies(ids);
-    for (const id of ids) {
-      const body = bodies.get(id);
-      if (body != null) out[id] = parse(body);
+    // Each document's own text, joined: none is read into numbers and written out again (callSheetStore.candleTexts).
+    const texts = await callSheetStore.candleTexts(ids);
+    const parts: string[] = [];
+    // In the order an object's keys are written out, whole numbers first, so the answer is the text it always was.
+    const whole = (id: string) => /^(0|[1-9]\d{0,9})$/.test(id) && Number(id) < 4294967295;
+    for (const id of [...ids.filter(whole).sort((a, b) => Number(a) - Number(b)), ...ids.filter((id) => !whole(id))]) {
+      const text = texts.get(id);
+      if (text != null) parts.push(`${JSON.stringify(id)}:${text}`);
     }
-    const built = { gen, json: JSON.stringify(out) };
+    const built = { gen, json: `{${parts.join(",")}}` };
     if (callSheetGen.candles === gen) candlesBuilt = built;
     return built;
   })().finally(() => {
     if (candlesBuilding?.made === made) candlesBuilding = null;
   });
   candlesBuilding = { gen, made };
+  return made;
+}
+
+let lastBuilt: { gen: number; json: string } | null = null;
+let lastBuilding: { gen: number; made: Promise<{ gen: number; json: string }> } | null = null;
+/**
+ * Every symbol's document with its last bar alone (`?bars=last`), a few kilobytes: for the alerts, which run on
+ * every page and read nothing of a symbol but where its price is. Built from the documents themselves, not from
+ * the full answer, so a server no Call Sheet page is asking never puts that one together.
+ */
+function candlesLastJson(): Promise<{ gen: number; json: string }> {
+  const gen = callSheetGen.candles;
+  if (lastBuilt?.gen === gen) return Promise.resolve(lastBuilt);
+  if (lastBuilding?.gen === gen) return lastBuilding.made;
+  const made = (async () => {
+    const out: Record<string, unknown> = {};
+    const ids = (await callSheetStore.ids("candles")).map((d) => d.id).filter((id) => !id.includes("@"));
+    const bodies = await callSheetStore.candleBodies(ids);
+    let n = 0;
+    for (const id of ids) {
+      const body = bodies.get(id);
+      if (body == null) continue;
+      out[id] = lastBarOf(parse(body) as unknown as CandleDoc);
+      // Megabytes of text to read for a few numbers: the server takes its other work in between.
+      if (++n % 16 === 0) await new Promise((r) => setImmediate(r));
+    }
+    const built = { gen, json: JSON.stringify(out) };
+    if (callSheetGen.candles === gen) lastBuilt = built;
+    return built;
+  })().finally(() => {
+    if (lastBuilding?.made === made) lastBuilding = null;
+  });
+  lastBuilding = { gen, made };
   return made;
 }
 
@@ -528,7 +564,10 @@ export function registerCallSheetRoutes(app: Express): void {
     res.json(symbols.length ? await livePrices(symbols).catch(() => ({ at: Date.now(), last: {} })) : { at: Date.now(), last: {} });
   });
 
-  /** The quarter-hour candles of every symbol, or with `?since=` what changed in them after that number; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh. */
+  /**
+   * The quarter-hour candles of every symbol, or with `?since=` what changed in them after that number, or with
+   * `?bars=last` the last bar of each alone; `?tf=` and `?symbol=` for one symbol at another timeframe, read fresh.
+   */
   app.get("/api/call-sheet/candles", async (req: Request, res: Response) => {
     const symbol = req.query.symbol == null ? null : String(req.query.symbol).toUpperCase();
     const tf = String(req.query.tf ?? "15m");
@@ -538,6 +577,13 @@ export function registerCallSheetRoutes(app: Express): void {
       return res.json({ symbol, tf, candles: r.doc, error: r.error });
     }
     res.setHeader("Cache-Control", "private, no-cache");
+    if (req.query.bars === "last") {
+      await proven("candles");
+      const built = await candlesLastJson();
+      const tag = `W/"cl-${built.gen}-${lastPriceRun?.at ?? 0}"`;
+      if (req.headers["if-none-match"] === tag) return void res.status(304).end();
+      return void (await sendBuilt(req, res, "candles-last", tag, `{"candles":${built.json},"prices":${JSON.stringify(lastPriceRun)}}`));
+    }
     const since = /^\d{1,15}$/.test(String(req.query.since ?? "")) ? Number(req.query.since) : null;
     if (since != null) {
       const gen = callSheetGen.candles;
