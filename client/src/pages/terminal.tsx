@@ -1,3 +1,5 @@
+import { InspectionTools, IndicatorSlots } from "@/components/inspection-tools";
+import { inspectSwing, structureRead, type Lens } from "@shared/terminal-inspection";
 import { SavedViews } from "@/components/saved-views";
 import { workspace } from "@/lib/view-presets";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -385,7 +387,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const [, fromBook] = useRoute("/terminal/:symbol/:account/:side");
   const focusLayout = useLayout().version === "v5";
   const tabKey = scopedKey("edgeline.marketTabs." + account);
-  const zooms = useRef(new Map<string,number>());
+  const zooms = useRef(new Map<string,{ spacing: number; offset: number }>());
   const hoverTimer = useRef<number>();
   const cancelWarm = () => window.clearTimeout(hoverTimer.current);
   useEffect(() => cancelWarm, []);
@@ -628,6 +630,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     [coach.tickers, chartOnly, rules, hlNames, scanAdded, scanAt],
   );
   const [ind, setInd] = useState<Indicators>(readIndicators);
+  const [pinnedLens, pinLens] = useState<Lens | null>(null);
+  const [peek, setPeek] = useState<Lens | null>(null);
+  const lens = focusLayout ? peek ?? pinnedLens : null;
+  const clean = lens === "Clean";
   const onCount = (Object.keys(ind) as (keyof Indicators)[]).filter((k) => ind[k]).length;
   const isDefault = (Object.keys(DEFAULT_INDICATORS) as (keyof Indicators)[]).every((k) => ind[k] === DEFAULT_INDICATORS[k]);
   // "Hide indicators" from the chart's right-click menu: everything off for now, as it was when shown again. Not saved.
@@ -740,7 +746,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
   const flowPanes = (flow?.oi ? 1 : 0) + (flow?.cvd ? 1 : 0) + posPanes + PANE_STUDIES.filter((k) => ind[k]).length;
   // One row of charts, or two (stacked, or the grid of four): a row is half the height then.
   const rowH = twoRows ? (full ? Math.max(200, (viewH - 190) / 2) : 340) : full ? Math.max(320, viewH - 150) : phone ? Math.max(300, viewH - 270) : 500;
-  const mainH = rowH + 110 * flowPanes;
+  const mainH = rowH + (clean ? 0 : 110 * flowPanes);
   const daily = useMemo(() => {
     if (!lvlOn || !days?.length || !quarterQ.data?.candles?.length) return [];
     // Only the opens and yesterday's value area, as his template has them; yesterday's high, low and middle stay off.
@@ -1074,8 +1080,10 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           : { price: t.entryPrice, label: "entry", color: "entry", dashed: false },
       ];
       const waiting = live.ref.armOnFill;
-      if (liveBrackets.stop) out.push({ price: liveBrackets.stop.stopPrice!, label: "stop", color: "stop", dashed: false, field: drag ? "initialStop" : undefined });
-      else if (waiting) out.push({ price: Number(waiting.stop.stopPrice), label: "stop · on fill", color: "stop", dashed: true, field: drag ? "initialStop" : undefined });
+      const pos = t.status === "open" && book.data?.positions.find(p => p.symbol === live.ref.symbol && p.positionSide === live.ref.positionSide);
+      const basis = { entry: pos && pos.entryPrice || t.entryPrice, size: pos ? Math.abs(pos.amt) : t.size, long: t.direction === "long", stop: live.ref.idea?.stop ?? t.initialStop };
+      if (liveBrackets.stop) out.push({ price: liveBrackets.stop.stopPrice!, label: "stop", color: "stop", dashed: false, basis, field: drag ? "initialStop" : undefined });
+      else if (waiting) out.push({ price: Number(waiting.stop.stopPrice), label: "stop · on fill", color: "stop", dashed: true, basis, field: drag ? "initialStop" : undefined });
       else if (t.initialStop != null) out.push({ price: t.initialStop, label: "stop · not resting", color: "stop", dashed: true, faint: true });
       if (liveBrackets.targets.length) for (const o of liveBrackets.targets) out.push({ price: o.stopPrice!, label: o.closePosition ? "target" : `take ${num(o.origQty)}`, color: "target", dashed: false, field: drag && o.closePosition ? "initialTarget" : undefined });
       else if (waiting) for (const o of waiting.targets) out.push({ price: Number(o.stopPrice), label: "target · on fill", color: "target", dashed: true, field: drag ? "initialTarget" : undefined });
@@ -1083,7 +1091,35 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
       return [...out.map((l) => (ticketToo ? { ...l, faint: true } : l)), ...drawn];
     }
     return drawn;
-  }, [live, ticketToo, liveBrackets, entry, stop, targets, entryType, side]);
+  }, [live, book.data, ticketToo, liveBrackets, entry, stop, targets, entryType, side]);
+
+  const inspectSide = hlSymbol ? planBox?.side : live && !ticketToo ? live.t.direction : numOrNull(entry) ? side : undefined;
+  const inspectEntry = hlSymbol ? planBox?.entry : live && !ticketToo ? live.t.entryPrice : numOrNull(entry) ?? undefined;
+  const swing = useMemo(() => !focusLayout || candlesQ.isPlaceholderData ? null :
+    inspectSwing(candles,coach.levels,inspectSide === "short" || inspectSide === "long" ? inspectSide : undefined,inspectEntry),
+    [focusLayout,candlesQ.isPlaceholderData,candles,coach.levels,inspectSide,inspectEntry]);
+  const chartLines = hlSymbol ? hlLines : levels;
+  const visibleContext = useMemo(() => {
+    if (!focusLayout) return onChartLevels;
+    const base = onChartLevels.flatMap(l => {
+      if (l.src === "alert") return [l];
+      if (clean) return [];
+      if (l.src === "watch") return [l];
+      const near = chartLines.some(t => Math.abs(t.price-l.price) <= t.price * 0.0005);
+      return near || l.earlier || lens === "Fib" || lens === "Overlap" ? [{ ...l, fade: Math.min(l.fade,0.22) }] : [l];
+    });
+    if (swing && lens === "Fib") return base.concat(swing.lines);
+    if (swing && lens === "Overlap") return base.concat(swing.zones.filter(z => z.names.length).map(z => z.shade));
+    return base;
+  },[chartLines,onChartLevels,focusLayout,clean,lens,swing]);
+  const hint = useMemo(() => {
+    if (candlesQ.isPlaceholderData) return null;
+    if (lens === "Trend") return structureRead(candles) || "Waiting for structure";
+    if (lens !== "Fib" && lens !== "Overlap") return null;
+    if (!swing) return "No confirmed swing";
+    if (lens === "Fib") return swing.cue;
+    return swing.zones.filter(z => z.names.length).map(z => z.gap.toFixed(2) + "% · " + z.names.map(coachNameOf).join(" + ")).join(" / ") || "No pocket overlap";
+  },[lens,swing,candles,candlesQ.isPlaceholderData,coach.all]);
 
   /*
    * The chart as the chat sees it: the market and timeframe, the read, the order lines, the coaches' levels and
@@ -1534,6 +1570,11 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   </PopoverTrigger>
                   <PopoverContent align="start" className="max-h-[70vh] w-72 space-y-3 overflow-y-auto p-3 text-[12px]">
                     {focusLayout && defaultButton}
+                    {focusLayout && <IndicatorSlots current={indStash ?? ind} apply={next => {
+                      localStorage.setItem(IND_KEY(), JSON.stringify({ ...next, v: SETUP_VERSION }));
+                      setIndStash(null);
+                      setInd(next);
+                    }} />}
                     <div>
                       {shownIndicators.map(([k, label, title]) => (
                         <label key={k} className="flex cursor-pointer items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground" title={title}>
@@ -1711,6 +1752,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                   )}
                 </span>
               )}
+              {focusLayout && <InspectionTools pin={pinnedLens} setPin={pinLens} peek={setPeek} active={lens} caution={!!swing?.zones.some(z => z.inside)} />}
               {!narrow && <LayoutSwitch value={lay.layout} onChange={(layout) => setLay({ ...lay, layout })} className={`order-last ${full ? "" : "ml-auto"}`} />}
               {!phone && (
                 <button type="button" onClick={(e) => (foldList(!listOpen), e.detail && letGo())} className={`order-last flex shrink-0 items-center rounded p-1 transition-colors hover:text-foreground ${listOpen ? "text-foreground" : "text-muted-foreground"}`} title="Watchlist · Space steps through it" aria-pressed={listOpen} data-testid="terminal-list-toggle">
@@ -1721,7 +1763,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                 type="button"
                 onClick={() => setFull((f) => !f)}
                 className={`order-last ${full || !narrow ? "" : "ml-auto"} flex shrink-0 items-center rounded p-1 text-muted-foreground transition-colors hover:text-foreground`}
-                title={full ? "Leave full screen (Esc)" : "Full screen"}
+                title={full ? "Leave full screen (Esc)" : focusLayout ? "Full screen · double-click empty chart space · Shift + double-click for HL management" : "Full screen"}
                 aria-pressed={full}
                 data-testid="terminal-fullscreen"
               >
@@ -1747,6 +1789,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
             <div className="relative flex min-w-0 gap-px bg-border/40">
             <div className={panesShown ? `grid min-w-0 flex-1 gap-px bg-border/40 ${lay.layout === "2v" ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}` : "min-w-0 flex-1"} data-testid="terminal-charts" data-tools-open={focusLayout ? toolsOpen : undefined}>
             <div ref={chartBox} className="relative min-w-0 overflow-hidden bg-card p-1.5">
+              {hint && <div role="status" data-testid="inspection-hint" className="pointer-events-none absolute bottom-12 left-14 z-20 max-w-[75%] rounded border bg-card/95 px-2 py-1 text-xs tabular-nums shadow-sm">{hint}</div>}
               {/* Candles on their way: a new market, a new timeframe, or the first load. */}
               <LoadBar loading={candlesQ.isFetching && (candlesQ.isLoading || candlesQ.isPlaceholderData)} className="absolute inset-x-0 top-0 z-20" />
               {candles.length > 0 && (
@@ -1776,6 +1819,7 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
               {ind.read && candles.length > 0 && (
                 <MarketRead
                   key={readHome}
+                  concealed={clean}
                   symbol={charted}
                   feed={feed}
                   interval={interval}
@@ -1799,12 +1843,14 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                       symbolInput.current?.select();
                     } }}
                     seriesKey={charted ?? symbol}
+                    onMaximize={focusLayout ? () => setFull(f => !f) : undefined}
+                    clean={clean}
                     zoomMemory={focusLayout ? zooms.current : undefined}
                     zoomKey={charted && !candlesQ.isPlaceholderData ? JSON.stringify([tabKey,feed,charted,interval,look.candleStyle]) : undefined}
                     interval={interval}
                     held={candlesQ.isPlaceholderData}
                     candles={chartCandles}
-                    levels={hlSymbol ? hlLines : levels}
+                    levels={chartLines}
                     onLevelClick={compact && !ticketToo && !candlesQ.isPlaceholderData ? (field) => {
                       if (field !== "initialStop" && field !== "initialTarget" && field !== "entryPrice") return;
                       setAction(field === "initialStop" ? "stop" : field === "initialTarget" ? "target" : "entry");
@@ -1817,29 +1863,29 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     height={mainH}
                     entryActions={entryActions}
                     drawingsKey={symbol}
-                    context={onChartLevels}
+                    context={visibleContext}
                     ifThen={saidRead?.link ? [{ ...saidRead.link, focus: true }] : undefined}
                     ifThenMarks={saidRead?.marks}
                     sourceName={coachNameOf}
-                    contextMarks={allMarks}
-                    days={coach.days}
+                    contextMarks={clean ? undefined : allMarks}
+                    days={clean ? undefined : coach.days}
                     onContextPick={(l, at) => (l.src === "watch" ? pickWatch(l) : l.src !== "atr" && l.src !== "alert" && setPicked(l, at))}
-                    band={ind.band}
+                    band={!clean && (ind.band || lens === "Trend")}
                     bandMarkSize={look.markSize}
-                    overBand={track.band}
-                    overCurves={track.curves}
+                    overBand={clean ? undefined : track.band}
+                    overCurves={clean ? undefined : track.curves}
                     labelAll={look.labelAll}
                     rOnly={look.rOnly}
-                    squeeze={ind.squeeze}
-                    volume={ind.vol}
-                    structure={structure}
-                    profile={ind.vp}
-                    aiSetup={ai.show && !planBox ? aiHere : null}
+                    squeeze={!clean && ind.squeeze}
+                    volume={!clean && ind.vol}
+                    structure={clean ? null : structure ?? (lens === "Trend" ? { h4: null } : null)}
+                    profile={!clean && lens !== "Fib" && lens !== "Overlap" && ind.vp}
+                    aiSetup={!clean && ai.show && !planBox ? aiHere : null}
                     planBox={hlSymbol ? planBox : null}
-                    keptBoxes={hlSymbol ? (watchBoxes.length ? [...keptBoxes, ...watchBoxes] : keptBoxes) : undefined}
+                    keptBoxes={hlSymbol ? (!clean && watchBoxes.length ? [...keptBoxes, ...watchBoxes] : keptBoxes) : undefined}
                     onSetUp={charted ? (p) => setUpTrade({ coin: charted, ...p, from: "drawn" }) : undefined}
-                    coachDrawings={coach.drawings}
-                    vwap={ind.vwap}
+                    coachDrawings={clean ? undefined : coach.drawings}
+                    vwap={!clean && ind.vwap}
                     vwapFrom={look.vwapFrom}
                     candleStyle={look.candleStyle}
                     indicatorsMenu={{ hidden: indStash != null, toggle: toggleIndicators }}
@@ -1847,9 +1893,9 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
                     alerts={chartAlerts}
                     rulesCoin={hlSymbol || undefined}
                     snapRef={snapRef}
-                    flow={flow}
-                    positioning={positioning}
-                    studies={ind}
+                    flow={clean ? undefined : flow}
+                    positioning={clean ? undefined : positioning}
+                    studies={clean ? undefined : ind}
                     link={panesShown ? "terminal" : undefined}
                   />
                 </Suspense>

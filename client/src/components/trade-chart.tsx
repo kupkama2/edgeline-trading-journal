@@ -1,3 +1,4 @@
+import { stopTitle } from "@/lib/stop-title";
 import { openingRange, positionScale } from "@/lib/position-frame";
 import { useLayout } from "@/lib/layout";
 import { afterMove, chartMoved } from "@/lib/after-move";
@@ -516,7 +517,7 @@ export function Candles({
   exitMs,
   loadPage,
   seriesKey,
-  zoomKey, zoomMemory,
+  zoomKey, zoomMemory, clean, onMaximize,
   held = false,
   height = HEIGHT,
   entryActions,
@@ -587,7 +588,9 @@ export function Candles({
   /** What "a new set of bars" means when there is no trade id: the symbol. */
   seriesKey?: string;
   zoomKey?: string;
-  zoomMemory?: Map<string,number>;
+  clean?: boolean;
+  onMaximize?: () => void;
+  zoomMemory?: Map<string,{ spacing: number; offset: number }>;
   /** The bars are still the ones shown before (another market's or timeframe's), kept up until the asked ones are in. */
   held?: boolean;
   height?: number;
@@ -782,13 +785,17 @@ export function Candles({
   const exhaustedRef = useRef(false);
   /** Charts already replaced, not yet taken apart. */
   const gone = useRef<IChartApi[]>([]);
-  // Remember horizontal scale only, and only once the owner has zoomed. Reopen on the latest candle, never an old trade or price range.
+  // Keep manual horizontal pan and zoom per tab for this session. Never carry a price scale between markets.
   useEffect(() => {
     const host = hostRef.current;
     if (!zoomKey || !zoomMemory || !host) return;
     const now = () => api.current?.chart.timeScale().options().barSpacing;
     let before: number | undefined;
-    const mark = () => void (before ??= now());
+    let initialOffset: number | undefined;
+    const mark = () => {
+      before ??= now();
+      initialOffset ??= api.current?.chart.timeScale().scrollPosition();
+    };
     // The wheel, a pinch, or a pull on the time axis.
     const by = ["wheel", "pointerdown"] as const;
     for (const e of by) host.addEventListener(e, mark, { capture: true, passive: true });
@@ -796,10 +803,10 @@ export function Candles({
       for (const e of by) host.removeEventListener(e, mark, { capture: true });
       // The chart as it is on leaving: the one of the first market is made after this effect has run.
       const spacing = now();
-      // A click, a pan or a dragged line leaves the scale as it was.
-      if (before == null || !spacing || !Number.isFinite(spacing) || spacing === before) return;
+      const offset = api.current?.chart.timeScale().scrollPosition() ?? 0;
+      if (before == null || !spacing || !Number.isFinite(spacing) || !Number.isFinite(offset) || (spacing === before && offset === initialOffset)) return;
       zoomMemory.delete(zoomKey);
-      zoomMemory.set(zoomKey, spacing);
+      zoomMemory.set(zoomKey, {spacing, offset});
       if (zoomMemory.size > 48) zoomMemory.delete(zoomMemory.keys().next().value!);
     };
   }, [zoomKey,zoomMemory]);
@@ -852,6 +859,11 @@ export function Candles({
   const drawings = useChartDrawings(api.current, epoch, drawingsKey, () => bars());
   const drawingsRef = useRef(drawings);
   drawingsRef.current = drawings;
+  useEffect(() => {
+    if (!clean || !drawings?.drawingsVisible()) return;
+    drawings.setDrawingsVisible(false);
+    return () => { drawings.setDrawingsVisible(true); };
+  },[clean,drawings]);
   if (snapRef)
     snapRef.current = () => {
       const a = api.current;
@@ -2273,7 +2285,7 @@ export function Candles({
       const edges = l.priceHigh != null ? [l.price, l.priceHigh] : [l.price];
       edges.forEach((price) => {
         // An earlier call's level asks for its place on the scale after every level of the call being read.
-        a.contextWant!.push({ price, want: !l.box && (labelAllRef.current || l.fade >= 0.45), rank: (l.earlier ? 3 : 2) - l.fade });
+        a.contextWant!.push({ price, want: l.src !== "inspection" && !l.box && (labelAllRef.current || l.fade >= 0.45), rank: (l.earlier ? 3 : 2) - l.fade });
         a.contextLines.push(
           series.createPriceLine({
             price,
@@ -2282,7 +2294,7 @@ export function Candles({
             lineStyle: style,
             // The line itself is drawn from where the level was posted (below); this keeps its label on the scale.
             lineVisible: false,
-            axisLabelVisible: !l.box && (labelAllRef.current || l.fade >= 0.45),
+            axisLabelVisible: l.src !== "inspection" && !l.box && (labelAllRef.current || l.fade >= 0.45),
             // The name is drawn small above the line (below); the scale keeps only the price.
             title: "",
           }),
@@ -2298,7 +2310,7 @@ export function Candles({
    * trades get an arrow at the bar they were opened in.
    */
   const contextRef = useRef(context);
-  contextRef.current = context;
+  contextRef.current = context?.filter(l => l.src !== "inspection");
   const seen = useSeenLevels();
   const glowRef = useRef<{ key: string; prices: number[] }[]>([]);
   const marksRef = useRef(contextMarks);
@@ -2324,7 +2336,7 @@ export function Candles({
     const segs: Seg[] = [];
     const glowing: { key: string; prices: number[] }[] = [];
     // The first visit: what is on the chart now is taken as seen.
-    if (!seen.init && context?.length) markSeen(context.filter((l) => l.src && !["atr", "daily", "read"].includes(l.src)).map(levelKey), true);
+    if (!seen.init && context?.length) markSeen(context.filter((l) => l.src && !["atr", "daily", "read", "inspection"].includes(l.src)).map(levelKey), true);
     for (const l of context ?? []) {
       const posted = l.from != null ? l.from : l.about?.at ? Date.parse(l.about.at) : l.about?.date ? Date.parse(`${l.about.date}T00:00:00Z`) : NaN;
       const i0 = barAt(Number.isFinite(posted) ? posted : null);
@@ -2333,7 +2345,7 @@ export function Candles({
       const hi = l.priceHigh != null ? Math.max(l.price, l.priceHigh) : l.price;
       // The bar it was posted in does not count as reaching it: the coach drew it with that bar on screen.
       let touch: Time | null = null;
-      for (let i = (i0 ?? -1) + 1; i < n; i++) {
+      for (let i = (i0 ?? -1) + 1; l.src !== "inspection" && i < n; i++) {
         if (candles[i].l <= hi && candles[i].h >= lo) {
           touch = time(i);
           break;
@@ -2343,7 +2355,7 @@ export function Candles({
       // A level from an earlier call: the same colour for its kind, fainter and thinner, and never new.
       const older = l.earlier ? OLDER : 1;
       const color = faded(l.color, l.fade * (l.box ? 0.5 : 0.85) * older);
-      const coachLevel = !!l.src && !["atr", "daily", "read"].includes(l.src);
+      const coachLevel = !!l.src && !["atr", "daily", "read", "inspection"].includes(l.src);
       const glow = coachLevel && !l.earlier && seen.init && !seen.keys[levelKey(l)] ? l.color : null;
       if (glow && !l.zone) glowing.push({ key: levelKey(l), prices: l.priceHigh != null ? [l.price, l.priceHigh] : [l.price] });
       // Named once, over the top of a zone; the faintest levels unnamed unless every level is asked to be.
@@ -2592,7 +2604,10 @@ export function Candles({
       } else {
         const spacing = zoomKey && zoomMemory?.get(zoomKey);
         showLatest(a.chart, candles.length);
-        if (spacing) a.chart.timeScale().applyOptions({barSpacing:spacing});
+        if (spacing) {
+          a.chart.timeScale().applyOptions({barSpacing:spacing.spacing});
+          if (spacing.offset < -1 && spacing.offset > -candles.length) a.chart.timeScale().scrollToPosition(spacing.offset,false);
+        }
       }
     }
   }, [candles, direction, entryMs, exitMs, epoch, visibleUntil, events, fills, candleStyle]);
@@ -2954,7 +2969,7 @@ export function Candles({
   function showHeld() {
     const drag = dragRef.current;
     const line = drag?.moved && drag.price != null ? api.current?.lines[drag.index] : null;
-    line?.applyOptions({ price: drag!.price!, lineVisible: true, axisLabelVisible: true, lineWidth: 2, lineStyle: LineStyle.Dashed, title: drag!.field === "initialStop" ? "SL" : drag!.field === "initialTarget" ? "TP" : "entry" });
+    line?.applyOptions({ price: drag!.price!, lineVisible: true, axisLabelVisible: true, lineWidth: 2, lineStyle: LineStyle.Dashed, title: drag!.field === "initialStop" ? stopTitle(drag!.price!, levelsRef.current[drag!.index]?.basis) : drag!.field === "initialTarget" ? "TP" : "entry" });
   }
 
   // Last of all the effects: what was drawn on a replaced chart has let go of it by now.
@@ -3151,12 +3166,17 @@ export function Candles({
           // On the pane only: a double click on the price scale resets it, as it always has.
           const a = api.current;
           const host = hostRef.current;
-          if (!onManageRef.current || !a || !host || drawingsRef.current?.tool()) return;
+          if (!a || !host || drawingsRef.current?.tool()) return;
           if (e.clientX - host.getBoundingClientRect().left > a.chart.timeScale().width()) return;
           const y = yOf(e);
           const price = y == null ? null : priceAt(y);
           const boxId = y == null ? null : boxShade.current?.boxAt(e.clientX - host.getBoundingClientRect().left, y) ?? null;
-          if (price != null) onManageRef.current(price, e.clientX, e.clientY, boxId);
+          if (onMaximize && !e.shiftKey && y != null && y < a.chart.panes()[0].getHeight() && boxId == null &&
+            !grabAt(y) && !hoverLvlRef.current && !onPickRef.current && drawingsRef.current?.hoveredId() == null && !drawingsRef.current?.selection().length) {
+            onMaximize();
+            return;
+          }
+          if (price != null) onManageRef.current?.(price, e.clientX, e.clientY, boxId);
         }}
         onClick={(e) => {
           // A click on a coach's level (or inside its zone) says what it is; a level being dragged or a drawing tool keeps the click.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Edgeline Call Sheet intake
 // @namespace    edgeline
-// @version      1.1.0
+// @version      1.2.0
 // @description  Sends the messages Discord already shows in this tab to your Edgeline Call Sheet. Reads the page only.
 // @match        https://discord.com/channels/*
 // @grant        GM_xmlhttpRequest
@@ -43,32 +43,66 @@
 
   GM_registerMenuCommand("Set Edgeline address", () => {
     const v = prompt("Edgeline address (https://….onrender.com)", base());
-    if (v != null) GM_setValue("base", v.trim());
+    if (v != null) configure("base", v.trim());
   });
   GM_registerMenuCommand("Set Edgeline token", () => {
     const v = prompt("Edgeline Call Sheet token (CALL_SHEET_TOKEN)", "");
-    if (v != null && v.trim()) GM_setValue("token", v.trim());
+    if (v != null && v.trim()) configure("token", v.trim());
   });
   GM_registerMenuCommand("Set channel allowlist", () => {
     const v = prompt("Channel ids, comma separated. Empty: take the list from Edgeline.", String(GM_getValue("channels", "")));
     if (v != null) {
-      GM_setValue("channels", v.trim());
-      void loadAllowlist();
+      configure("channels", v.trim());
     }
+  });
+
+  let listError = "", sendError = "", beatError = "", receipt = "";
+  let generation = 0;
+  const settings = () => JSON.stringify([base(), token(), GM_getValue("channels", "")]);
+  let activeSettings = settings();
+  function configure(key, value) {
+    GM_setValue(key, value);
+    syncSettings();
+  }
+  function syncSettings() {
+    if (activeSettings === settings()) return;
+    activeSettings = settings();
+    // Never reroute a pending private batch to a new destination.
+    generation++;
+    allow.clear();
+    sent.clear();
+    queue = [];
+    lastChannel = null;
+    receipt = sendError = beatError = "";
+    void loadAllowlist();
+  }
+
+  GM_registerMenuCommand("Reader status", () => {
+    alert([
+      !base() || !token() ? "Set the address and token" : watching() ? "Watching this channel" : "Channel outside the list",
+      listError, beatError, sendError, receipt,
+      document.querySelectorAll('li[id^="chat-messages-"]').length + " rows visible · " + queue.length + " queued",
+    ].filter(Boolean).join("\n"));
   });
 
   const log = (...a) => console.info("[edgeline intake]", ...a);
 
   function request(method, path, body) {
     return new Promise((resolve, reject) => {
-      if (!base() || !token()) return reject(new Error("set the Edgeline address and token in the Tampermonkey menu"));
+      if (settings() !== activeSettings) return reject(new Error("Settings changed"));
+      if (!/^https:\/\/[a-z0-9-]+\.onrender\.com$/i.test(base()) || !token()) return reject(new Error("set the Edgeline address and token in the Tampermonkey menu"));
       GM_xmlhttpRequest({
         method,
         url: base() + path,
         headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
         data: body ? JSON.stringify(body) : undefined,
         timeout: 20000,
-        onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(r.responseText ? JSON.parse(r.responseText) : null) : reject(new Error("Edgeline answered " + r.status))),
+        onload: (r) => {
+          if (r.status < 200 || r.status >= 300) return reject(new Error("Edgeline answered " + r.status));
+          try { resolve(JSON.parse(r.responseText)); }
+          catch { reject(new Error("Invalid Edgeline reply")); }
+        },
+        onabort: () => reject(new Error("Request cancelled")),
         onerror: () => reject(new Error("Edgeline could not be reached")),
         ontimeout: () => reject(new Error("Edgeline did not answer")),
       });
@@ -79,19 +113,31 @@
 
   let allow = new Set();
   async function loadAllowlist() {
+    const version = generation;
+    listError = "";
     const own = String(GM_getValue("channels", ""))
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     if (own.length) {
       allow = new Set(own);
+      scanChannel();
       return;
     }
     try {
       const r = await request("GET", "/api/call-sheet/pull?collection=meta&id=channels");
-      allow = new Set(Object.keys((r && r.data && r.data.channels) || {}));
+      if (version !== generation) return;
+      if (!r?.data?.channels || typeof r.data.channels !== "object") throw new Error("Missing channel list");
+      allow = new Set(Object.keys(r.data.channels));
+      queue = queue.filter(p => {
+        if (allow.has(p.channelId)) return true;
+        sent.delete(p.messageId);
+        return false;
+      });
+      scanChannel();
     } catch (err) {
-      log("allowlist:", err.message);
+      if (version !== generation) return;
+      listError = "Channel list · " + err.message;
     }
   }
 
@@ -101,7 +147,7 @@
     const c = currentChannel();
     return c && allow.has(c) ? c : null;
   };
-  const channelName = () => document.title.replace(/\s*\|\s*.*$/, "").replace(/^[#@]/, "").trim() || undefined;
+  const channelName = () => document.title.replace(/\s*\|\s*.*$/, "").replace(/^[#@]/, "").trim().slice(0, 120) || undefined;
 
   /* ------------------------------ reading a message ------------------------- */
 
@@ -147,15 +193,18 @@
       });
     });
     if (!text && !images.size) return null;
+    const posted = Date.parse(time?.getAttribute("datetime") ?? "");
+    // A row still loading its timestamp must never make historical text look new.
+    if (!Number.isFinite(posted)) return null;
     return {
       source: SOURCE,
       channelId,
       messageId,
-      author: authorOf(li) || "unknown",
-      postedAt: time && time.getAttribute("datetime") ? new Date(time.getAttribute("datetime")).toISOString() : new Date().toISOString(),
+      author: (authorOf(li) || "unknown").slice(0, 200),
+      postedAt: new Date(posted).toISOString(),
       text: text.slice(0, 40000),
-      links: Array.from(links).slice(0, 50),
-      imageUrls: Array.from(images).slice(0, 20),
+      links: Array.from(links).filter(x => x.length <= 2000).slice(0, 50),
+      imageUrls: Array.from(images).filter(x => x.length <= 2000).slice(0, 20),
       channelName: channelName(),
       url: location.origin + "/channels/" + ((/^\/channels\/([^/]+)\//.exec(location.pathname) || [])[1] || "@me") + "/" + channelId + "/" + messageId,
     };
@@ -180,13 +229,20 @@
   async function flush() {
     if (sending || !queue.length) return;
     sending = true;
-    const batch = queue.splice(0, 200);
+    const version = generation;
+    const batch = queue.splice(0, 20);
     try {
       const r = await request("POST", "/api/call-sheet/intake", { posts: batch });
-      if (r && r.stored) log("sent", r.stored, "new of", r.received);
+      if (version !== generation) return;
+      if (r?.received !== batch.length || !Number.isInteger(r.stored)) throw new Error("Missing intake receipt");
+      sendError = "";
+      receipt = r.received + " received · " + r.stored + " newly saved";
+      if (r.stored) log("sent", r.stored, "new of", r.received);
     } catch (err) {
       // Kept for the next flush; the server's dedupe makes a repeat harmless.
-      queue = batch.concat(queue).slice(-1000);
+      if (version !== generation) return;
+      sendError = "Send · " + err.message;
+      queue = batch.filter(p => allow.has(p.channelId)).concat(queue).slice(-1000);
       log("send:", err.message);
     } finally { sending = false; }
   }
@@ -194,10 +250,12 @@
   async function beat() {
     const channelId = watching();
     if (!channelId) return;
+    const version = generation;
     try {
       await request("POST", "/api/call-sheet/intake/heartbeat", { source: SOURCE, channelId, channelName: channelName() });
+      if (version === generation) beatError = "";
     } catch (err) {
-      log("heartbeat:", err.message);
+      if (version === generation) beatError = "Heartbeat · " + err.message;
     }
   }
 
@@ -212,7 +270,8 @@
     if (!watching()) return;
     for (const r of records) {
       const nodes = r.type === "childList" ? Array.from(r.addedNodes) : [r.target];
-      for (const n of nodes) {
+      for (const node of nodes) {
+        const n = node instanceof Element ? node : node.parentElement;
         if (!(n instanceof Element)) continue;
         const li = n.matches('li[id^="chat-messages-"]') ? n : n.closest('li[id^="chat-messages-"]');
         if (li) {
@@ -232,22 +291,27 @@
   });
 
   let lastChannel = null;
+  function scanChannel() {
+    const channel = watching();
+    if (channel === lastChannel) return;
+    lastChannel = channel;
+    if (channel) {
+      readVisible();
+      void beat();
+    }
+  }
+
   async function start() {
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["datetime"] });
     await loadAllowlist();
-    observer.observe(document.body, { childList: true, subtree: true });
     setInterval(() => {
-      // The tab's own channel changed (you clicked elsewhere): read what is drawn there, if it is on the list.
-      const c = currentChannel();
-      if (c !== lastChannel) {
-        lastChannel = c;
-        if (watching()) {
-          log("watching channel", c);
-          readVisible();
-          void beat();
-        }
-      }
+      syncSettings();
+      scanChannel();
       void flush();
     }, FLUSH_MS);
+    setInterval(() => {
+      if (listError && base() && token()) void loadAllowlist();
+    }, 60000);
     setInterval(beat, BEAT_MS);
     setInterval(loadAllowlist, LIST_MS);
   }

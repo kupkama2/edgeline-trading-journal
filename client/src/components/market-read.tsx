@@ -1,3 +1,4 @@
+import { structureRead } from "@shared/terminal-inspection";
 /**
  * Market Read on the terminal's chart: the owner's TradingView table, in the
  * chart's corner, laid out as it is there. A tile per timeframe (arrow and
@@ -178,6 +179,7 @@ export const MarketRead = memo(function MarketRead({
   onInterval,
   onTrack,
   alerts,
+  concealed,
   hidden,
   crypto,
 }: {
@@ -192,6 +194,7 @@ export const MarketRead = memo(function MarketRead({
   alerts?: boolean;
   /** Rows switched off in the settings. */
   hidden?: ReadRow[];
+  concealed?: boolean;
   /** A coin: the weekly 200 and the Mayer multiple are shown, and a year has 365 trading days. */
   crypto: boolean;
 }) {
@@ -368,6 +371,12 @@ export const MarketRead = memo(function MarketRead({
 
   // What the chart draws for the row under the mouse; with nothing under it, for the pinned tile.
   const weeks = useMemo(() => (d1 ? weeklyBars(d1) : null), [d1]);
+  const structureHint = useMemo(() => {
+    const index = TILES.findIndex(([tf]) => tf === hover);
+    const frames = [m5,m15,h1,h4,d1,weeks];
+    const bars = frames[index];
+    return bars ? structureRead(bars,frames[index-1]) : "";
+  }, [hover,m5,m15,h1,h4,d1,weeks]);
   const overlay = useMemo<ReadOverlay>(() => {
     const atr = d1?.length ? dailyAtrLevels(d1) : null;
     const px = d1?.[d1.length - 1]?.c ?? null;
@@ -459,13 +468,14 @@ export const MarketRead = memo(function MarketRead({
   return (
     <div
       ref={box}
-      className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none overflow-hidden w-[336px] rounded border border-[#363A45] font-mono text-[10px] leading-[16px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
-      style={{ background: mix(PANEL, 1), right: place.right, top: place.top, transform: `scale(${place.zoom})`, transformOrigin: "top right" }}
+      className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none w-[336px] rounded border border-[#363A45] font-mono text-[10px] leading-[16px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
+      style={{ visibility: concealed ? "hidden" : undefined, background: mix(PANEL, 1), right: place.right, top: place.top, transform: `scale(${place.zoom})`, transformOrigin: "top right" }}
       onPointerDown={(e) => grab(e, "move")}
       onDoubleClick={home}
       onMouseLeave={() => setHover(null)}
       data-testid="market-read"
     >
+      {structureHint && <div className="pointer-events-none absolute inset-x-0 top-full z-10 mt-1 rounded border bg-card px-1 py-0.5 text-center text-foreground" data-testid="market-structure">{hover} · {structureHint}</div>}
       {open && say && !off("advice") && (
         <div className={`${row} border-b border-[#0E1118] text-[#C5C8D0]`} data-testid="market-read-advice">
           {say}

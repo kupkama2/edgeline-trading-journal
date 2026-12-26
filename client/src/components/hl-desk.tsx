@@ -676,6 +676,10 @@ export const HlDesk = forwardRef<
   }, [pending.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* The chart's lines: the selected trade's when one is picked, else the ticket's. */
+  const basis = (t: TradeWithTags) => ({
+    entry: entryOf(t), stop: t.initialStop, long: t.direction === "long",
+    size: t.status === "open" ? positionLedger(t).openQty : t.size,
+  });
   const focusLines = useMemo<Level[]>(() => {
     if (shown) {
       const paused = !!(shown as any).pausedAt;
@@ -683,7 +687,7 @@ export const HlDesk = forwardRef<
       const on = shown.status === "open";
       const out: Level[] = [{ price: entryOf(shown), label: waiting ? (paused ? "entry · paused" : "entry · resting") : "entry", color: "entry", dashed: waiting, faint: paused, field: waiting ? "entryPrice" : undefined, tradeId: shown.id, hidden: on, changed: edits[shown.id]?.entry != null }];
       const s = stopOf(shown);
-      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", tradeId: shown.id, hidden: on, changed: edits[shown.id]?.stop != null });
+      if (s != null) out.push({ price: s, label: "stop", color: "stop", dashed: waiting, faint: paused, field: "initialStop", basis: basis(shown), tradeId: shown.id, hidden: on, changed: edits[shown.id]?.stop != null });
       if (targetOf(shown) != null) out.push({ price: targetOf(shown)!, label: "target", color: "target", dashed: waiting, faint: paused, field: "initialTarget", tradeId: shown.id, hidden: on, changed: edits[shown.id]?.target != null });
       return out;
     }
@@ -709,7 +713,7 @@ export const HlDesk = forwardRef<
       // Each line can be dragged: let go, the trade moves there on the venue.
       out.push({ price: entryOf(t), label: "", color: "entry@0.7", dashed: waiting, field: waiting ? "entryPrice" : undefined, tradeId: t.id, hidden: on, changed: edits[t.id]?.entry != null });
       const s = stopOf(t);
-      if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: !on, field: "initialStop", tradeId: t.id, hidden: on, changed: edits[t.id]?.stop != null });
+      if (s != null) out.push({ price: s, label: "", color: "stop@0.6", dashed: true, faint: !on, field: "initialStop", basis: basis(t), tradeId: t.id, hidden: on, changed: edits[t.id]?.stop != null });
       if (targetOf(t) != null) out.push({ price: targetOf(t)!, label: "", color: "target@0.6", dashed: true, faint: !on, field: "initialTarget", tradeId: t.id, hidden: on, changed: edits[t.id]?.target != null });
     }
     return out;
@@ -743,7 +747,7 @@ export const HlDesk = forwardRef<
   const boxSig = box ? `${JSON.stringify(box.tag ?? null)}|${box.side}|${box.entry}|${box.stop}|${box.target}|${box.from ?? ""}|${JSON.stringify(box.was ?? null)}|${box.open?.size ?? ""}|${box.open?.booked ?? ""}|${JSON.stringify(box.open?.partials ?? [])}|${JSON.stringify(box.open?.stops ?? [])}|${box.open?.initialStop ?? ""}|${box.open?.taken?.length ?? 0}` : "";
   useEffect(() => onBox(box), [boxSig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onBox(null), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const sig = lines.map((l) => `${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}|${l.changed ? 1 : 0}`).join(",");
+  const sig = lines.map((l) => `${l.tradeId}|${JSON.stringify(l.basis)}|${l.label}|${l.price}|${l.faint ? 1 : 0}|${l.hidden ? 1 : 0}|${l.changed ? 1 : 0}`).join(",");
   useEffect(() => onLines(lines), [sig]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => onLines([]), []); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -1,3 +1,4 @@
+import { READER_QUIET_MS } from "@shared/call-sheet-intake";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -9,7 +10,7 @@ const delays = (values: number[]) => values.map(ms).join(" / ") || "—";
 const button = "rounded-md border border-border px-2 py-1 hover:bg-secondary disabled:opacity-50";
 const grades = ["Both correct","Saved only","Opus only","Both wrong","Unclear"];
 
-export function IntakeHealth({ beat }: {beat?: string}) {
+export function IntakeHealth({ beat, tokenSet, mapped }: {beat?: string; tokenSet?: boolean; mapped: number}) {
   const [shown,setShown] = useState(false);
   const {data, isError, refetch} = useQuery<IntakeReport>({
     queryKey:["/api/call-sheet/intake-report"], enabled:shown, staleTime:30000,
@@ -50,6 +51,14 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           <span>{beat ? "Reader last seen " + new Date(beat).toLocaleString() : "No reader heartbeat recorded"}</span>
           <button type="button" className={button} onClick={() => void refetch()}>Refresh</button>
         </div>
+        {data.week.saved === 0 && <p className="max-w-prose text-muted-foreground" role="status">
+          Coach scans can update calls without saving the original messages needed for replay.{" "}
+          {tokenSet === false ? "Configure CALL_SHEET_TOKEN on the server to accept reader posts."
+            : !beat || Date.now() - Date.parse(beat) > READER_QUIET_MS ?
+              "Open a permitted Discord channel with the Edgeline reader enabled. Check Reader status in Tampermonkey." +
+              (mapped ? "" : " No server channels found. Check the channel list.")
+            : "The tab is connected. Check visible rows and receipts in Reader status. Only posts dated within the last seven days count."}
+        </p>}
         <dl className="grid grid-cols-2 gap-3 tabular-nums md:grid-cols-5">
           {[
             ["Posts / words", data.posts + " / " + data.words],
