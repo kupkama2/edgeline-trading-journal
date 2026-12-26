@@ -1081,6 +1081,32 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // The position keeps its stop.
     expect(fake.on.filter((o) => o.base === "BTC" && o.type === "stop_market")).toHaveLength(1);
   });
+  it("is out on the coach's candle close, with a wider stop on the book meanwhile, and keeps working his zone", async () => {
+    await begin();
+    await put(fresh({ id: "cs", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.on.filter((o) => o.type === "stop_market").every((o) => o.triggerPrice === "92")).toBe(true);
+    fake.fill(fake.entries[0]);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 30_000 + i * 20_000);
+    // On: the position's stop is the wider one (1.8 of his risk from his entry), and the parts still resting stay.
+    const d = await doc();
+    expect(d.trades[0]).toMatchObject({ id: "cs", state: "open", stop: 87.2, soft: { tf: "4h", price: 92 } });
+    const qty = Number(fake.positions[0].quantity);
+    expect(fake.on.filter((o) => o.type === "stop_market" && Number(o.quantity) >= qty - 1e-9).map((o) => o.triggerPrice)).toEqual(["87.2"]);
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(3);
+    // A candle that closed below his price before the fill is not the one; one that closes there after it is.
+    const H4 = 14_400_000;
+    const end = Math.floor((now() + 5 * 3_600_000) / H4) * H4;
+    bars.ABC = [{ t: end - 4 * H4, c: 91 }, { t: end - 3 * H4, c: 91 }];
+    await m.proprLiveTick(now() + 200_000);
+    expect((await doc()).trades[0].how).toBeUndefined();
+    bars.ABC.push({ t: end - H4, c: 91.5 });
+    for (let i = 0; i < 6; i++) await m.proprLiveTick(end + 60_000 + i * 20_000);
+    expect((await doc()).trades[0]).toMatchObject({ id: "cs", state: "done", how: "4h close below 92" });
+    expect(fake.on).toEqual([]);
+    expect(Number(fake.positions[0].quantity)).toBe(0);
+    delete bars.ABC;
+  });
   it("ends a breakout whose orders keep going unfilled", async () => {
     await begin();
     mids.ABC = "98";
