@@ -336,8 +336,9 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     });
   }
   const used = new Set<string>();
-  // His trades still on as this post goes along: one it closes is off, one it makes is on.
+  // His trades still on once this post is read, and the ones it makes.
   const on = new Map(openTrades.map((o) => [o.id, o]));
+  const made: OpenTrade[] = [];
   parsed.trades.forEach((t, i) => {
     const instrument = t.instrument.toUpperCase();
     const from = t.entry ?? t.entryHigh;
@@ -353,22 +354,29 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const match = (closed ? same.find((o) => !o.planned) : undefined) ?? same[0];
     if (match && (closed || t.status === "open")) {
       used.add(match.id);
-      if (closed) on.delete(match.id);
       // The same post read again (its picture came later) may correct itself, unless another has spoken since.
       const again = match.postId === me && (!match.lastPostId || match.lastPostId === me);
       // Else a range told again is where he meant to enter: it does not move the entry of a trade he is in or out of.
       const keep = !again && range && match.entry != null && (closed || !match.planned);
       // Nor does a later post change how a running trade's stop works: it could rest wider than the trade was sized for.
       out.push({ op: "update", collection: "trades", id: match.id, data: { status: t.status, ...(keep ? {} : entry), ...rest, ...(again ? ends : {}), ...(closed ? { closedAt: post.postedAt } : {}), ...(t.note ? { note: t.note } : {}), ...(t.headline ? { headline: t.headline } : {}), lastPostId: me } });
+      if (closed) on.delete(match.id);
+      else on.set(match.id, { ...match, planned: false, ...(keep || from == null ? {} : { entry: from, zone: range ?? match.zone }) });
       return;
     }
     const data = { source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me };
-    // The plan of the coach whose ranges Propr works in parts, told again: held for the owner, as his calls without a
-    // range are, or it would be worked a second time once the first is over. The first is left as it is.
-    const twice = range && Array.from(on.values()).some((o) => (o.id === id ? o.hold : o.instrument === instrument && o.side === t.side && samePlan(range, post.postedAt, o))) && proprHeld({ ...data, id, entryZone: undefined } as unknown as CoachTrade);
-    out.push({ op: "set", collection: "trades", id, data: { ...data, ...(twice ? { hold: true } : {}) } });
-    if (!closed) on.set(id, { id, instrument, side: t.side, planned: t.status === "planned", ...(range ? { zone: range } : {}), entry: from, openedAt: post.postedAt, held: !!twice });
+    out.push({ op: "set", collection: "trades", id, data });
+    on.delete(id);
+    if (!closed) made.push({ id, instrument, side: t.side, planned: t.status === "planned", ...(range ? { zone: range } : {}), entry: from, openedAt: post.postedAt, hold: openTrades.find((o) => o.id === id)?.hold });
   });
+  // The plan of the coach whose ranges Propr works in parts, told again: held for the owner, as his calls without a range
+  // are, or it would be worked a second time once the first is over. Judged once the whole post is read; the first is left as it is.
+  for (const m of made) {
+    const data = out.find((w) => w.collection === "trades" && w.id === m.id)!.data!;
+    const twice = m.zone && (m.hold || Array.from(on.values()).some((o) => o.instrument === m.instrument && o.side === m.side && samePlan(m.zone!, post.postedAt, o)));
+    if (twice && proprHeld({ ...data, id: m.id, entryZone: undefined } as unknown as CoachTrade)) data.hold = true;
+    else on.set(m.id, m);
+  }
   if (parsed.video) {
     const url = parsed.video.url ?? link ?? "";
     const yt = /(?:v=|youtu\.be\/|live\/)([A-Za-z0-9_-]{11})/.exec(url)?.[1];

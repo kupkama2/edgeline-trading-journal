@@ -190,10 +190,18 @@ describe("what a read post writes", () => {
     // A repeat read again stays one, also once the first is over.
     expect(loma({}, [{ ...waiting, id: "2026-12-27-haven-loma-m7-1", held: true, hold: true }]).data).toMatchObject({ hold: true });
     // In one post: beside the trade he is in, or a second plan; not after the one it closes.
-    const both = (a: object, b: object) => writesFor(parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [a, b].map((x) => ({ instrument: "ZEC", side: "short", stop: 660, ...x })) }), post({ messageId: "m7", postedAt: "2026-12-27T14:00:00.000Z" }), "haven-loma", null, [{ ...t, entry: 622 }]).map((w) => w.data?.hold);
+    const both = (a: object, b: object, first: object = {}) => writesFor(parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [a, b].map((x) => ({ instrument: "ZEC", side: "short", stop: 660, ...x })) }), post({ messageId: "m7", postedAt: "2026-12-27T14:00:00.000Z" }), "haven-loma", null, [{ ...t, entry: 622, ...first }]).map((w) => w.data?.hold);
     expect(both({ status: "open" }, { status: "planned", entry: 620, entryHigh: 640 })).toEqual([undefined, true]);
     expect(both({ status: "planned", entry: 640, entryHigh: 650 }, { status: "planned", entry: 645, entryHigh: 655 })).toEqual([undefined, true]);
-    expect(both({ status: "closed" }, { status: "planned", entry: 620, entryHigh: 640 })).toEqual([undefined, undefined]);
+    const plan = { status: "planned", entry: 620, entryHigh: 640 };
+    expect(both({ status: "closed" }, plan)).toEqual([undefined, undefined]);
+    expect(both(plan, { status: "closed" })).toEqual([undefined, undefined]);
+    // The same where the one he is now in was waiting, and held for its single price.
+    for (const range of [{ entry: 615, entryHigh: 630 }, {}]) {
+      expect(both({ status: "open", ...range }, plan, { planned: true, held: true })).toEqual([undefined, true]);
+      expect(both(plan, { status: "open", ...range }, { planned: true, held: true })).toEqual([true, undefined]);
+    }
+    expect(both(plan, { status: "open", entry: 625 }, { planned: true, held: true, entry: 700 })).toEqual([true, undefined]);
     // Any other coach's calls go on as before.
     expect(doc({}, [waiting])).toMatchObject({ op: "set" });
     expect(doc({}, [waiting]).data).not.toHaveProperty("hold");
