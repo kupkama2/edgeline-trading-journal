@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, ladderZone, movedClose, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
+import { LIVE_LIMITS, ROOM_TRIES, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, noRoom, num, outOrder, partRisk, partsAgain, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder, zoneWorked } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -462,6 +462,8 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 const FULL = "too much is on";
+/** The trades whose resting orders had no room on the loop's last pass. */
+let tightBefore = new Set<string>();
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
 const AGAIN = [AWAY, "the coach is in", "waits for his trigger", FULL, "resized", "the day's loss limit is reached", "did not fill", "the coach changed it", "sent again with its wider stop"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
@@ -641,8 +643,12 @@ async function pass(now: number): Promise<void> {
     // The paper pilot counts a touch: its word is not taken for a call that waits for a candle to close.
     for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !calls.get(p.id)!.condBad && !proprHeld(calls.get(p.id)!) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
-  // What is filled, to the stops in force: an order still resting that would take it past the cap is pulled.
-  const onNow = liveBook(doc, positions, [], day).filled ?? 0;
+  // What is on, to the stops in force, and what rests beside it: an order that could with them end the day past its limit is pulled.
+  // Only when two of the loop's passes in a row say so: as an order fills or a trade is stopped, Propr's lists and the
+  // record may count it twice for a pass, and an order taken back loses its place (the owner's own does not return).
+  const tight = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
+  const crowded = new Set(Array.from(tight).filter((id) => counts && tightBefore.has(id)));
+  if (counts) tightBefore = tight;
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
   for (const t of running()) {
@@ -683,8 +689,7 @@ async function pass(now: number): Promise<void> {
       const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
       const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
-      // What still rests of a zone partly on counts the same way.
-      const full = (t.state === "resting" ? onNow + t.ticket.risk : t.rest ? onNow + t.rest : 0) > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
+      const full = crowded.has(t.id) ? FULL : null;
       const resized = t.state === "resting" && !level && !hand && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
       const early = t.state === "resting" && !level && unsure(call) ? AGAIN[2] : null;
       const orders = await listed.of(t.ticket.coin).catch((err) => {
@@ -700,14 +705,14 @@ async function pass(now: number): Promise<void> {
       if (NO_ROOM[t.id] === t.at && !t.room && t.rungs) t.room = t.rungs.map((r) => r.id);
       if (!why && counts && oldGone(now) && t.room?.length) {
         const pos = positions.find((p) => p.base === t.ticket.coin && p.positionSide === t.ticket.side) ?? null;
-        const book = liveBook(doc, positions, [], day);
+        const book = liveBook(doc, positions, [], fills, now);
         // One whose cancel never got through still rests: it was not taken back.
         t.room = t.room.filter((id) => !orders.some((o) => o.intentId === id && isLive(o)));
         const fits: number[] = [];
         let risk = t.rest ?? 0;
         for (const i of partsAgain(t, his, orders.find((o) => o.intentId === idOf(account, t.at, t.id, "entry")) ?? null, orders, pos, t.sz ?? 0, now)) {
           const more = partRisk(t, i);
-          if ((book.filled ?? 0) + risk + more + 0.01 > PROPR_LIMITS.openRisk * doc.size || !dayHolds(doc.size, book, risk - (t.rest ?? 0) + more)) break;
+          if (!dayHolds(doc.size, book, risk - (t.rest ?? 0) + more + 0.01)) break;
           fits.push(i);
           risk += more;
         }
@@ -816,14 +821,12 @@ async function pass(now: number): Promise<void> {
         const { c, market, gap } = on as { c: CoachTrade; market: ProprMarket | null; gap?: number };
         // As read for this pass: what is sent in it is in the record.
         seenNow ??= await listed.all();
-        const book = liveBook(doc, positions, seenNow, day);
+        const book = liveBook(doc, positions, seenNow, fills, now);
         let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
         // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
         // is counted to there from the start.
         const wide = ticket && market && !market.other ? wideStop(c, ticket, gap, market.szDecimals) : null;
         if (ticket && wide) ticket = { ...ticket, risk: Math.round([{ entry: ticket.entry, size: ticket.size }, ...(ticket.rungs ?? [])].reduce((x, r) => x + r.size * (Math.abs(r.entry - wide.hard) + r.entry * 2 * PROPR_FEE), 0) * 100) / 100 };
-        // The cap on what is filled holds for the wider figure too, the same one the running trade is held to.
-        if (ticket && wide && (book.filled ?? book.openRisk) + ticket.risk > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9)) [ticket, why] = [null, "too much is at risk already"];
         if (ticket && !dayHolds(doc.size, book, ticket.risk)) [ticket, why] = [null, "could pass the day's limit"];
         // Seen short of its entry: remembered, so that it is taken as price goes through, not on a pullback after.
         // Not one whose condition is beyond its entry: there the entry is the pullback he wants, and stays a resting order.

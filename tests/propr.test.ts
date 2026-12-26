@@ -234,9 +234,8 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade(), market, book).why).toBe("opposes the short on ABC");
     expect(judge(trade({ side: "short", entry: 102, stop: 107, target: 87 }), market, book).why).toBe("already short ABC");
   });
-  it("stops at the open-risk, margin and day limits", () => {
-    expect(judge(trade(), market, { ...empty(), openRisk: 55 }).ticket).not.toBeNull();
-    expect(judge(trade(), market, { ...empty(), openRisk: 55.1 }).why).toBe("too much is at risk already");
+  it("stops at the margin and day limits, not at what is at risk", () => {
+    expect(judge(trade(), market, { ...empty(), openRisk: 100 }).ticket).not.toBeNull();
     expect(judge(trade(), market, { ...empty(), margin: 2400 }).why).toBe("needs too much margin");
     expect(judge(trade(), market, { ...empty(), day: -PROPR_LIMITS.dayLoss * 5000 }).why).toBe("the day's loss limit is reached");
   });
