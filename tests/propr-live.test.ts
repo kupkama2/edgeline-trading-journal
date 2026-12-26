@@ -3977,6 +3977,39 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await press("coach", "coach-a", { risk: usual })).status).toBe(200);
     expect((await page()).coach).toEqual({});
   });
+  it("sends an order taken back out again at the size it had, and one that was off at the size of now", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    const usual = (await doc()).size * PROPR_LIMITS.risk;
+    const risk = async () => (await doc()).trades.find((t) => t.id === "a" && t.state === "resting")?.ticket.risk;
+    const was = (await risk())!;
+    const away = async () => {
+      mids.ABC = "130";
+      await put(fresh({ id: "a", target: 160 }));
+      for (let i = 0; i < 3; i++) await tick();
+      expect(await risk()).toBeUndefined();
+    };
+    const back = async () => {
+      mids.ABC = "101";
+      for (let i = 0; i < 3; i++) await tick();
+    };
+    // Set while it was out: it keeps its size, also when price leaves and comes back.
+    expect((await press("coach", "coach-a", { risk: usual * 2 })).status).toBe(200);
+    await away();
+    await back();
+    expect(await risk()).toBeCloseTo(was, 1);
+    // Cut while nothing of it was out, with another coach set in between: the cut counts.
+    expect((await press("coach", "coach-b", { risk: usual * 2 })).status).toBe(200);
+    await away();
+    expect((await press("coach", "coach-a", { risk: usual * 0.5 })).status).toBe(200);
+    await back();
+    expect((await risk())! / was).toBeCloseTo(0.5, 1);
+    // The call over, nothing of it is kept.
+    await put(fresh({ id: "a", status: "loss" } as Partial<CoachTrade>));
+    for (let i = 0; i < 3; i++) await tick();
+    expect((await doc()).sized ?? {}).toEqual({});
+  });
   it("sends a coach's trade at the usual size where the day has no room for his larger one", async () => {
     await begin();
     const usual = (await doc()).size * PROPR_LIMITS.risk;

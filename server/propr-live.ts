@@ -818,8 +818,12 @@ async function pass(now: number): Promise<void> {
       if (book.both && c.side !== t.ticket.side) continue;
       const on = await placed(doc, c, mid, read, now).catch(() => null);
       if (!on || "waits" in on || !on.market) continue;
-      const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[c.id] ?? 1, brokeFor(doc, c), shareOf(c.id, String(c.source ?? "")));
-      if (ticket && dayHolds(doc.size, book, ticket.risk)) return true;
+      const share = shareOf(c.id, String(c.source ?? ""));
+      // As it would be sent: at the usual size where the day has no room for its coach's larger one.
+      for (const at of share > 1 ? [share, 1] : [share]) {
+        const { ticket } = proprJudge(on.c, on.market, doc.size, book, now, doc.scale?.[c.id] ?? 1, brokeFor(doc, c), at);
+        if (ticket && dayHolds(doc.size, book, ticket.risk)) return true;
+      }
     }
     return false;
   };
@@ -994,7 +998,10 @@ async function pass(now: number): Promise<void> {
     if (!c || c.status !== "planned" || !brokeFor(doc, c)) delete doc.broke![id];
   }
   // The size a call's order was kept at goes with the call: until then an order taken back goes out again at it.
-  for (const id of calls.size ? Object.keys(doc.sized ?? {}) : []) if (!doc.trades.some((t) => t.id === id && t.state !== "done") && calls.get(id)?.status !== "planned" && calls.get(id)?.status !== "open") delete doc.sized![id];
+  for (const id of calls.size ? Object.keys(doc.sized ?? {}) : []) {
+    const stands = id.startsWith("lv:") ? doc.levels?.[id.replace("lv:confirm:", "lv:limit:")] != null : ["planned", "open"].includes(calls.get(id)?.status ?? "");
+    if (!stands && !doc.trades.some((t) => t.id === id && t.state !== "done")) delete doc.sized![id];
+  }
   for (const id of calls.size ? Object.keys(doc.unfilled ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.unfilled![id];
   // Conditions marked as met on the paper pilot's word before closes were checked here (25 Dec 2026, 18:35 UTC): a
   // call that waits for a candle to close and has not been sent is checked again, on candles.
@@ -1527,7 +1534,9 @@ export function registerProprLiveRoutes(app: Express): void {
             if (!id || risk == null || !(usual > 0)) return { message: "The account's size is not known yet." };
             if (risk < usual * COACH_MIN || risk > usual * COACH_MAX) return { message: `Between ${usd(usual * COACH_MIN)} and ${usd(usual * COACH_MAX)}.` };
             // What is out stays as it is, also when it is taken back for another reason and sent again.
-            for (const t of doc.trades) if (t.state !== "done" && !isHand(t.id)) keepSize(doc, t);
+            for (const t of doc.trades) if (t.state !== "done" && t.source === id) keepSize(doc, t);
+            // A call with nothing out has no size to keep: it goes out at what its coach is set to now, also a smaller one.
+            for (const x of Object.keys(doc.sized ?? {})) if (!doc.trades.some((t) => t.id === x && t.state !== "done")) delete doc.sized![x];
             const coach = { ...doc.coach };
             if (risk === usual) delete coach[id];
             else coach[id] = risk;
