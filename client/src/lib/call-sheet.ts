@@ -5,6 +5,7 @@ import { apiRequest, queryClient } from "./queryClient";
 import type { CandleDoc } from "@shared/call-sheet";
 import { mergeCandles, type CandleDelta } from "@shared/candle-delta";
 import { withLivePrice } from "@shared/call-sheet-live";
+import { isSheetDelta, mergeSheet, type HeldSheet } from "@shared/sheet-delta";
 import { coachColorIndex, type CallCtx, type CallDoc, type CoachSource, type CoachTrade, type Tier } from "@shared/call-sheet-view";
 
 /** A coach's video, as the hourly reading files it. */
@@ -57,6 +58,24 @@ export async function readCandles(held = queryClient.getQueryData<CandlesData>(C
   // The number of a full answer is in its tag.
   return { ...body, gen: Number(/"cc-(\d+)-/.exec(res.headers.get("etag") ?? "")?.[1]) || undefined };
 }
+/**
+ * The sheet: all of it the first time, then only the documents written or deleted since the number held, put into
+ * what is held (shared/sheet-delta.ts). The whole sheet is read whenever that cannot be done safely: the server does
+ * not know the number (it restarted, or is an older one), or what it sent does not fit what is held.
+ */
+export async function readSheet(held: CallSheetData | null | undefined = queryClient.getQueryData<CallSheetData>(SHEET)): Promise<CallSheetData> {
+  const since = (held as { gen?: unknown } | null | undefined)?.gen;
+  if (held && typeof since === "number" && since > 0) {
+    const body = (await (await apiRequest("GET", `${SHEET[0]}?since=${since}`)).json()) as unknown;
+    const merged = isSheetDelta(body) ? mergeSheet(held as unknown as HeldSheet, body) : null;
+    if (merged) return merged as unknown as CallSheetData;
+    // An older server answers `?since=` with the sheet itself.
+    if (body && typeof body === "object" && Array.isArray((body as CallSheetData).calls)) return body as CallSheetData;
+  }
+  return (await (await apiRequest("GET", SHEET[0])).json()) as CallSheetData;
+}
+// Every reader of the sheet (this page, the alerts, the levels on a chart) reads it this way.
+queryClient.setQueryDefaults(SHEET, { queryFn: () => readSheet() });
 /** The highest number of the sheet this page holds: from its last read, or from its own last save. */
 let knownGen = 0;
 const knowGen = (g: unknown) => {

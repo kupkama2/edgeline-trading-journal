@@ -25,7 +25,8 @@ import { bearerMatches, bearerOnly } from "./bearer";
 import { acceptsBrotli } from "./precompressed";
 import { z } from "zod";
 import { adminOnly } from "./admin";
-import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from "./storage";
+import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter, docsChangedAfter } from "./storage";
+import { SHEET_LISTS, SHEET_MAPS, type SheetDelta } from "@shared/sheet-delta";
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
 import { cutDoc, type CandleDelta } from "@shared/candle-delta";
@@ -267,7 +268,7 @@ async function sheetDocs(): Promise<SheetBuilt> {
     // The copy task's bookkeeping: only when it last ran and copied, not its list of hashes.
     const sync = meta.find((d) => d.id === "artifactSync");
     const s = sync ? parse(sync.body) : {};
-    const copy = { lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null };
+    const copy = copyOf(s);
     const daysOut: Record<string, unknown> = {};
     days.forEach((d) => (daysOut[d.id] = parse(d.body)));
     const json = `"calls":${JSON.stringify(docs(calls))},"days":${JSON.stringify(daysOut)},"trades":${JSON.stringify(docs(trades))},"videos":${JSON.stringify(docs(videos))},"meta":${JSON.stringify(metaOut)}`;
@@ -279,6 +280,37 @@ async function sheetDocs(): Promise<SheetBuilt> {
     sheetBuilding = null;
   });
   return sheetBuilding;
+}
+
+/** Past this many documents the whole sheet, built and compressed once for every page, is the better answer. */
+const DELTA_DOCS = 300;
+/** The copy task's bookkeeping as the page is told it: only when it last ran and copied, not its list of hashes. */
+const copyOf = (s: Record<string, unknown>) => ({ lastRunAt: (s.lastRunAt as string) ?? null, lastCopyAt: (s.lastCopyAt as string) ?? null, lastCopied: (s.lastCopied as number) ?? null });
+const sheetRest = (copy: Record<string, unknown>) => ({ copy: { ...copyStatus(), ...copy }, tokenSet: (process.env.CALL_SHEET_TOKEN ?? "").length >= 24 });
+/**
+ * The page's documents written or deleted after the number a page holds, read from the database now; null when that
+ * is not known or too much, and the page reads the whole sheet. The number is taken before the read: a write that
+ * lands meanwhile may be in the answer already, and is sent again next time.
+ */
+export async function sheetDelta(since: number): Promise<SheetDelta | null> {
+  const gen = callSheetGen.docs;
+  const changed = await docsChangedAfter(since);
+  if (!changed || changed.length > DELTA_DOCS) return null;
+  const names = [...SHEET_LISTS, ...SHEET_MAPS];
+  const ids = (c: string) => changed.filter(([col, id]) => col === c && !(c === "meta" && META_OUT.includes(id))).map(([, id]) => id);
+  const [rows, count, sync] = await Promise.all([
+    Promise.all(names.map((c) => callSheetStore.withNeighbours(c, ids(c)))),
+    callSheetStore.counts(names, META_OUT),
+    callSheetStore.get("meta", "artifactSync", true),
+  ]);
+  const out = { delta: true, gen, lists: {}, maps: {}, count, ...sheetRest(copyOf(sync ? parse(sync.body) : {})) } as SheetDelta;
+  names.forEach((c, i) => {
+    const found = new Set(rows[i].map((r) => r.id));
+    const removed = ids(c).filter((id) => !found.has(id));
+    if ((SHEET_LISTS as readonly string[]).includes(c)) out.lists[c as keyof SheetDelta["lists"]] = { changed: rows[i].map((r) => ({ doc: { ...parse(r.body), id: r.id }, prev: r.prev })), removed };
+    else out.maps[c as keyof SheetDelta["maps"]] = { changed: Object.fromEntries(rows[i].map((r) => [r.id, parse(r.body)])), removed };
+  });
+  return out;
 }
 
 /**
@@ -382,9 +414,16 @@ export function registerCallSheetRoutes(app: Express): void {
     // built: a restart, or a write that left the page's documents as they were, is a 304 and not the sheet again.
     // `gen` is this server's own count and stays out of the tag, so after a 304 the page may hold an older one
     // (client/src/lib/call-sheet.ts allows for it). When prices last ran is said with the candles.
+    // `?since=` a number: what changed after it (shared/sheet-delta.ts), not kept by the browser. A number this server
+    // cannot answer for is told so in a few bytes, and the page asks without one: that read can still be a 304.
+    if (req.query.since != null) {
+      res.setHeader("Cache-Control", "private, no-store");
+      const since = /^\d{1,15}$/.test(String(req.query.since)) ? Number(req.query.since) : null;
+      return void res.json((since != null && (await sheetDelta(since))) || { delta: false });
+    }
     res.setHeader("Cache-Control", "private, no-cache");
     const docs = await sheetDocs();
-    const rest = `"copy":${JSON.stringify({ ...copyStatus(), ...docs.copy })},"tokenSet":${(process.env.CALL_SHEET_TOKEN ?? "").length >= 24}`;
+    const rest = JSON.stringify(sheetRest(docs.copy)).slice(1, -1);
     const tag = `W/"cs-${fingerprint(docs.hash + rest)}"`;
     if (req.headers["if-none-match"] === tag) return void res.status(304).end();
     await sendBuilt(req, res, "sheet", tag, `{${docs.json},${rest},"gen":${docs.gen}}`);
