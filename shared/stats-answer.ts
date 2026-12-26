@@ -140,7 +140,7 @@ export function statsAnswer(trades: TradeWithTags[], tags: MistakeTag[] = []): S
     winRate: a.measured ? a.winRate : null,
     avgWinR: a.measured && a.wins > 0 ? a.avgWinnerR : null,
     avgLossR: a.measured && a.losses > 0 ? a.avgLoserR : null,
-    drawdown: dd.maxDrawdownR > 0 && dd.troughDay ? { r: dd.maxDrawdownR, troughDay: dd.troughDay, days: dd.troughLengthDays, recovered: dd.recovered } : null,
+    drawdown: dd.r.max > 0 && dd.r.troughDay ? { r: dd.r.max, troughDay: dd.r.troughDay, days: dd.r.days, recovered: dd.r.recovered } : null,
     working,
     costing,
     sentence,

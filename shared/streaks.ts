@@ -53,43 +53,61 @@ export function streaks(trades: TradeWithTags[]): Streaks {
   return { longestWin, longestLoss, current: run };
 }
 
-export interface DrawdownStats {
+/** The falls of one running total, by day: in R or in dollars, each from its own peaks. */
+export interface Fall {
   /** Deepest peak-to-trough fall, as a positive number. */
-  maxDrawdownR: number;
-  maxDrawdownPnL: number;
+  max: number;
   /** The day the trough was reached, so it can be looked up and read about. */
   troughDay: string | null;
-  /** How many days the deepest drawdown lasted from peak to trough. */
-  troughLengthDays: number;
-  /** Whether the curve has since recovered past that peak. */
+  /** How many days the deepest fall lasted from peak to trough. */
+  days: number;
+  /** Whether the total has since recovered past that peak. */
   recovered: boolean;
-  currentDrawdownR: number;
-  /** The same open drawdown in dollars — the peak-to-here fall in money. */
-  currentDrawdownPnL: number;
+  /** How far below its peak it is now. */
+  current: number;
+}
+
+export interface DrawdownStats {
+  r: Fall;
+  /** Its own peak and trough: a trade without a stop, or of another size, moves dollars and R apart. */
+  pnl: Fall;
   bestDay: DayResult | null;
   worstDay: DayResult | null;
   /** Cumulative R after each trading day, for drawing the curve. */
   equityR: { day: string; cumulativeR: number; cumulativePnL: number }[];
 }
 
-const EMPTY: DrawdownStats = {
-  maxDrawdownR: 0,
-  maxDrawdownPnL: 0,
-  troughDay: null,
-  troughLengthDays: 0,
-  recovered: false,
-  currentDrawdownR: 0,
-  currentDrawdownPnL: 0,
-  bestDay: null,
-  worstDay: null,
-  equityR: [],
-};
+const NO_FALL: Fall = { max: 0, troughDay: null, days: 0, recovered: false, current: 0 };
+const EMPTY: DrawdownStats = { r: NO_FALL, pnl: NO_FALL, bestDay: null, worstDay: null, equityR: [] };
+
+/** Sums of cents drift by less than this; a fall this small is none. */
+const DRIFT = 1e-9;
 
 /**
- * Walk the daily series once, tracking the running peak. Drawdown is measured
+ * Walk one total once, tracking the running peak. Drawdown is measured
  * from the highest equity seen SO FAR — a later, higher peak does not retro-
  * actively deepen an earlier decline.
- *
+ */
+function fallOf(points: { day: string; total: number }[]): Fall {
+  let peak = 0;
+  let peakDay = points[0].day;
+  let out = NO_FALL;
+  for (const { day, total } of points) {
+    if (total >= peak - DRIFT) {
+      // A new high ends whatever decline preceded it.
+      if (out.troughDay) out = { ...out, recovered: true };
+      peak = Math.max(peak, total);
+      peakDay = day;
+    } else if (peak - total > out.max) {
+      // The deepest hole so far, not climbed out of until a new high after it.
+      out = { ...out, max: peak - total, troughDay: day, days: daysBetween(peakDay, day), recovered: false };
+    }
+  }
+  const now = peak - points[points.length - 1].total;
+  return { ...out, current: now > DRIFT ? now : 0 };
+}
+
+/**
  * Daily rather than per-trade: a day is the unit you actually experience, and
  * measuring intra-day peaks would report drawdowns you never sat through.
  */
@@ -99,54 +117,17 @@ export function drawdown(trades: TradeWithTags[]): DrawdownStats {
 
   let cumR = 0;
   let cumPnL = 0;
-  let peakR = 0;
-  let peakPnL = 0;
-  let peakDay = days[0].day;
-
-  let maxDD = 0;
-  let maxDDPnL = 0;
-  let troughDay: string | null = null;
-  let troughLength = 0;
-  let recovered = false;
-
-  const equityR: DrawdownStats["equityR"] = [];
-
-  for (const d of days) {
+  const equityR = days.map((d) => {
     cumR += d.r;
     cumPnL += d.pnl;
-    equityR.push({ day: d.day, cumulativeR: cumR, cumulativePnL: cumPnL });
-
-    if (cumR >= peakR) {
-      // A new high ends whatever decline preceded it.
-      if (troughDay && !recovered) recovered = true;
-      peakR = cumR;
-      peakPnL = cumPnL;
-      peakDay = d.day;
-      continue;
-    }
-
-    const dd = peakR - cumR;
-    if (dd > maxDD) {
-      maxDD = dd;
-      maxDDPnL = peakPnL - cumPnL;
-      troughDay = d.day;
-      troughLength = daysBetween(peakDay, d.day);
-      // Reopened: this is now the deepest hole, and it is not climbed out of
-      // until equity prints a new high after it.
-      recovered = false;
-    }
-  }
+    return { day: d.day, cumulativeR: cumR, cumulativePnL: cumPnL };
+  });
 
   const sortedByPnL = days.slice().sort((a, b) => a.pnl - b.pnl);
 
   return {
-    maxDrawdownR: maxDD,
-    maxDrawdownPnL: maxDDPnL,
-    troughDay,
-    troughLengthDays: troughLength,
-    recovered,
-    currentDrawdownR: Math.max(0, peakR - cumR),
-    currentDrawdownPnL: Math.max(0, peakPnL - cumPnL),
+    r: fallOf(equityR.map((p) => ({ day: p.day, total: p.cumulativeR }))),
+    pnl: fallOf(equityR.map((p) => ({ day: p.day, total: p.cumulativePnL }))),
     bestDay: sortedByPnL[sortedByPnL.length - 1] ?? null,
     worstDay: sortedByPnL[0] ?? null,
     equityR,
