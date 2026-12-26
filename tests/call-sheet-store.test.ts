@@ -141,6 +141,16 @@ describe.skipIf(!DB)("the Call Sheet's two doors", () => {
       expect((await (await pull("collection=calls&since=2999-01-01T00:00:00.000Z")).json()).docs).toHaveLength(0);
       expect((await (await pull("collection=meta&ids=1")).json()).docs.map((d: any) => d.id).sort()).toEqual(["feed", "pinegen"]);
 
+      // What the reading left undone, for the task alone, until it is settled.
+      const gaps = (token = TOKEN) => fetch(`${base}/api/call-sheet/gaps`, { headers: { Authorization: `Bearer ${token}` } });
+      expect((await gaps("wrong")).status).toBe(401);
+      const bare = { source: "coach-a", instrument: "SOL", status: "open", side: "long", entry: 100, date: new Date().toISOString().slice(0, 10) };
+      await push([{ op: "set", collection: "trades", id: "t2", data: bare }], TOKEN);
+      expect((await (await gaps()).json()).gaps).toEqual([{ key: "trade:t2", kind: "trade", source: "coach-a", what: "SOL long open: no stop" }]);
+      await push([{ op: "update", collection: "meta", id: "gapsDone", data: { "trade:t2": "he gave none" } }], TOKEN);
+      expect((await (await gaps()).json()).gaps).toEqual([]);
+      await push([{ op: "delete", collection: "trades", id: "t2" }, { op: "delete", collection: "meta", id: "gapsDone" }], TOKEN);
+
       // The page: the owner's alone, and without the indicator's working document.
       expect((await fetch(`${base}/api/call-sheet`)).status).toBe(404);
       const first = await fetch(`${base}/api/call-sheet`, { headers: owner });

@@ -1,5 +1,6 @@
 import { registerPlaybook } from "./playbook-review";
 import { brainIndex, callAudit } from "./call-audit";
+import { readCallGaps } from "./call-gaps";
 /**
  * The Call Sheet's documents: read by the page, written by the hourly task.
  *
@@ -221,6 +222,16 @@ export function registerCallSheetPush(app: Express): void {
       res.json(await callSheetWatchlist());
     } catch (err) {
       res.status(err instanceof PineError ? 503 : 500).json({ message: String((err as Error)?.message ?? err).slice(0, 300) });
+    }
+  });
+
+  /** What the reading of the coaches left undone (shared/call-gaps.ts): {gaps}. The run works the list down after each reading. */
+  app.get("/api/call-sheet/gaps", tokenOnly, async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    try {
+      res.json({ gaps: await readCallGaps() });
+    } catch (err) {
+      fail(res, err);
     }
   });
 
