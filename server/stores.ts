@@ -496,6 +496,14 @@ const noteCandles = (id: string, body: string | null): boolean => {
   if (candleChanges.size > 600) forgetChanges();
   return object;
 };
+/**
+ * The version and time of every candle document as this server last knew the database to hold it: from its own
+ * writes, and from each look at the database while another server may still be writing (callSheetStore.seeCandles).
+ * A row that says otherwise was written by someone else.
+ */
+const candleRows = new Map<string, string>();
+/** Moves each time a look finds another server's write. */
+let candleLooks = 0;
 /** The symbols whose candles were written after a number; null when that is not known. */
 export const candlesChangedAfter = (since: number): string[] | null =>
   since < candlesKnownFrom || since > callSheetGen.candles ? null : Array.from(candleChanges.keys()).filter((id) => candleFrom(id, since) != null);
@@ -592,6 +600,7 @@ export const callSheetStore = {
     // Written, it always says its version. Asked in the moment the connections drop, it can come back with nothing though it never ran.
     if (!rows[0]) throw new Error(`${collection}/${id} was not saved`);
     bumpGen(collection, id);
+    if (collection === "candles") candleRows.set(id, `${rows[0].version}:${updatedAt}`);
     const object = collection === "candles" && noteCandles(id, body);
     if (KEPT(collection)) keepDoc(collection, id, { body, version: rows[0].version, updatedAt }, object);
     return rows[0].version;
@@ -599,7 +608,10 @@ export const callSheetStore = {
   async remove(collection: string, id: string): Promise<boolean> {
     const rows = await sql`DELETE FROM call_sheet_docs WHERE collection = ${collection} AND id = ${id} RETURNING id`;
     bumpGen(collection, id);
-    if (collection === "candles") noteCandles(id, null);
+    if (collection === "candles") {
+      noteCandles(id, null);
+      candleRows.delete(id);
+    }
     dropDoc(`${collection}/${id}`);
     return rows.length > 0;
   },
@@ -612,6 +624,30 @@ export const callSheetStore = {
     const rows = await sql<{ h: string }[]>`SELECT md5(coalesce(string_agg(collection || '/' || id || ':' || version || ':' || updated_at, ',' ORDER BY collection, id), '')) AS h
       FROM call_sheet_docs WHERE collection IN ${sql(collections)} AND NOT (collection = 'meta' AND id IN ${sql(["", ...exceptMeta])})`;
     return rows[0]?.h ?? "";
+  },
+  /**
+   * A look at the candles for another server's writes (the one a deploy is replacing goes on writing for a while):
+   * every document's version and time, no document read, against what this server knows it wrote or last saw. Its
+   * own writes are not news: before, each one let go of every kept document and of the list of changes, and every
+   * open tab downloaded all the candles again. A document someone else wrote, added or took away is let go alone and
+   * noted as changed whole, so a tab is still sent only those. Answers a mark that moves when something was found.
+   * In doubt it is found: a write of this server's own that lands during the look may be taken for another's.
+   */
+  async seeCandles(): Promise<string> {
+    const rows = await sql<{ id: string; version: number; updated_at: string }[]>`SELECT id, version, updated_at FROM call_sheet_docs WHERE collection = 'candles'`;
+    const now = new Map(rows.map((r) => [r.id, `${r.version}:${r.updated_at}`]));
+    const news = Array.from(new Set([...Array.from(now.keys()), ...Array.from(candleRows.keys())])).filter((id) => now.get(id) !== candleRows.get(id));
+    if (!news.length && candleLooks) return String(candleLooks);
+    // The number moves first: a read under way is not kept, and the changes are noted under the new one.
+    callSheetGen.candles++;
+    for (const id of news) {
+      dropDoc(`candles/${id}`);
+      noteCandles(id, null);
+      const row = now.get(id);
+      if (row == null) candleRows.delete(id);
+      else candleRows.set(id, row);
+    }
+    return String(++candleLooks);
   },
   /**
    * Another server wrote to the database (the one a deploy is replacing): what this one read and built is let go,
@@ -637,6 +673,7 @@ export const callSheetStore = {
     bumpGen("docs");
     bumpGen("candles");
     forgetChanges();
+    candleRows.clear();
   },
 };
 
