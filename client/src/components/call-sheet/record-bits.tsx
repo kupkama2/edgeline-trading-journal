@@ -6,6 +6,7 @@ import { closeDefault, closePatch, livePnl, winNeeds } from "@shared/call-sheet-
 import { CONF_PARTS, confidenceSays, type CallConfidence } from "@shared/pilot";
 import { TRADE_STATUS_WORD } from "@shared/call-sheet-stats";
 import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
+import { keptDateFormat } from "@shared/kept-format";
 
 /**
  * The small pieces the coach, video and record views share. The only price
@@ -13,11 +14,13 @@ import { coachColor, saveCallDoc, setUntracked } from "@/lib/call-sheet";
  * every other entry, stop or level is shown on the trade's own page.
  */
 
-export const fmtCallDate = (d?: string): string => (d ? new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "");
+const dateText = keptDateFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const timeText = keptDateFormat("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+export const fmtCallDate = (d?: string): string => (d ? dateText(new Date(`${d.slice(0, 10)}T12:00:00`)) : "");
 export const fmtCallTime = (iso?: string | number | null): string => {
   if (iso == null || iso === "") return "";
   const ms = typeof iso === "number" ? iso * 1000 : Date.parse(iso);
-  return Number.isFinite(ms) ? new Date(ms).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  return Number.isFinite(ms) ? timeText(new Date(ms)) : "";
 };
 /** Only a plain https address is ever made a link: these come from documents a task wrote. */
 export const safeLink = (url: unknown): string | null => (typeof url === "string" && /^https:\/\/[^\s"'<>]+$/.test(url) ? url : null);

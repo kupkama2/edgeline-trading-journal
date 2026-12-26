@@ -10,12 +10,19 @@ import { TV_SOFT_LIMIT, tvPaste } from "@shared/call-sheet-tv";
 import { readCall } from "@shared/call-sheet-read";
 import { coachColor } from "@/lib/call-sheet";
 import { copyText } from "@/lib/copy-text";
+import { keptDateFormat } from "@shared/kept-format";
 import type { ChartLevel, ChartMark } from "./call-chart";
 
 /* Small pieces the desk, the symbols and the page's own strips all draw. */
 
-export const fmtDay = (d: string): string => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-export const fmtWhen = (ms: number): string => new Date(ms).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+// One formatter each, kept: a list of calls writes hundreds of these, and again on every price tick.
+const dayText = keptDateFormat("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const whenText = keptDateFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
+const weekdayText = keptDateFormat("en-GB", { weekday: "short" });
+export const fmtDay = (d: string): string => dayText(new Date(`${d}T12:00:00`));
+export const fmtWhen = (ms: number): string => whenText(new Date(ms));
+/** "Mon", of a day given as 2026-12-07. */
+export const fmtWeekday = (d: string): string => weekdayText(new Date(`${d}T12:00:00`));
 export const ago = (ms: number, now = Date.now()): string => {
   const m = Math.max(0, Math.round((now - ms) / 6e4));
   return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;

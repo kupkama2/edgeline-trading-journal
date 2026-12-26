@@ -16,6 +16,10 @@ const CoachCalls = lazy(() => import("./coaches").then((m) => ({ default: m.Coac
 import CallChart, { type ChartMark } from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { CARD, CHIP, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LiveLine, MINI, NewBadge, NoteFold, ResultR, SideBadge, StatusBadge, fmtDay, fmtWhen } from "./bits";
+import { keptDateFormat } from "@shared/kept-format";
+
+/** 14:05, in this device's own locale and zone. */
+const clockText = keptDateFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
 export type Go = (tab: TabId, arg?: string | null) => void;
@@ -425,7 +429,7 @@ function TodayLog({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: G
       /* private window */
     }
   };
-  const hm = (at: string) => new Date(feedMs(at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  const hm = (at: string) => clockText(new Date(feedMs(at)));
   return (
     <div data-testid="calls-today-log">
       <button type="button" onClick={toggle} aria-expanded={shown} className={`${LABEL} flex items-center gap-1.5 hover:text-foreground`} data-testid="button-today-log">
