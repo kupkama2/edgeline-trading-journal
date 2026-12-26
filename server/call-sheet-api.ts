@@ -1,5 +1,6 @@
 import { registerPlaybook } from "./playbook-review";
 import { brainIndex, callAudit } from "./call-audit";
+import { readCallGaps } from "./call-gaps";
 /**
  * The Call Sheet's documents: read by the page, written by the hourly task.
  *
@@ -224,6 +225,16 @@ export function registerCallSheetPush(app: Express): void {
     }
   });
 
+  /** What the reading of the coaches left undone (shared/call-gaps.ts): {gaps}. The run works the list down after each reading. */
+  app.get("/api/call-sheet/gaps", tokenOnly, async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    try {
+      res.json({ gaps: await readCallGaps() });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
   /** One document, a whole collection, or what changed in it since a time. `ids=1` lists ids and versions only. */
   app.get("/api/call-sheet/pull", tokenOnly, async (req: Request, res: Response) => {
     const collection = String(req.query.collection ?? "");
@@ -248,7 +259,7 @@ const importSchema = z.object({ collections: z.record(z.string(), z.record(z.str
 /* ------------------------------ built once per change ----------------------------- */
 
 /** Working documents the tasks read with the token, not the page: the indicator generator, the runbook with its scripts. */
-const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive"];
+const META_OUT = ["pinegen", "pinepost", "pinepatch", "tools", "rsWatchlist", "artifactSync", "coachCards", "addon", "pilot", "pilotOld", "propr", "proprLive", "gapsDone"];
 const fingerprint = (text: string) => createHash("sha1").update(text).digest("base64url");
 /** `hash` is taken from the text itself: the same documents have the same one after a restart. */
 type SheetBuilt = { gen: number; json: string; hash: string; copy: Record<string, unknown> };
