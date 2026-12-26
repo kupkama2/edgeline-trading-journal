@@ -4,6 +4,9 @@ import type { Turn } from "../server/read-turn";
 /** Every candle read that reached Hyperliquid's door, with its place in the queue. `hold`: they wait there until let go. */
 let reads: { coin: string; turn?: Turn }[] = [];
 let hold: Promise<void> | null = null;
+/** The same for the venue's coin list, and the last one's place in the queue. */
+let holdList: Promise<void> | null = null;
+let metaTurn: Turn | undefined;
 /** Every other question for Hyperliquid, with the lane it was asked in. */
 let asks: { type: string; lane?: string }[] = [];
 const universe = [{ name: "SOL" }, { name: "ETH" }];
@@ -11,6 +14,8 @@ vi.mock("../server/hyperliquid", async (real) => ({
   ...(await real<typeof import("../server/hyperliquid")>()),
   hlInfo: async (body: { type: string }, _ms?: number, opts: { lane?: string | Turn } = {}) => {
     asks.push({ type: body.type, lane: typeof opts.lane === "object" ? opts.lane.lane : opts.lane });
+    if (typeof opts.lane === "object") metaTurn = opts.lane;
+    await holdList;
     return { universe };
   },
   hyperliquidAssets: async () => universe.map((u) => ({ ...u, dex: null, delisted: false })),
@@ -29,6 +34,12 @@ const holdAll = () => {
   let go = () => {};
   hold = new Promise<void>((r) => (go = r));
   return () => ((hold = null), go());
+};
+
+const holdMeta = () => {
+  let go = () => {};
+  holdList = new Promise<void>((r) => (go = r));
+  return () => ((holdList = null), go());
 };
 
 describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the venue's queue", () => {
@@ -104,7 +115,7 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
   });
 
   describe("the Call Sheet's prices", () => {
-    const start = async (beforeRun = () => {}) => {
+    const start = async (beforeRun = () => {}, begun = () => reads.length === 1) => {
       vi.resetModules();
       const { callSheetStore } = await import("../server/storage");
       await callSheetStore.clear();
@@ -113,7 +124,7 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
       const go = holdAll();
       beforeRun();
       await prices.callSheetPricesTick();
-      await until(() => reads.length === 1);
+      await until(begun);
       return { ...prices, go };
     };
 
@@ -130,6 +141,17 @@ describe.skipIf(!process.env.DATABASE_URL)("whose place each read takes in the v
       await refreshSymbol("SOL");
       await refreshCallSheetPrices();
       expect(lanes()).toEqual(["now", "now", "now", "now", "now"]);
+    });
+
+    it("move the venue's coin list up as well for someone who asks while the run waits for it", async () => {
+      const list = holdMeta();
+      const { go, refreshCallSheetPrices } = await start(undefined, () => asks.length === 1);
+      expect(metaTurn?.lane).toBe("ahead");
+      const asked = refreshCallSheetPrices();
+      expect(metaTurn?.lane).toBe("now");
+      list();
+      go();
+      expect(await asked).toMatchObject({ done: 2 });
     });
 
     it("ask for the venue's coin list at once for a chart someone opens, and behind everything for the clock's funding", async () => {

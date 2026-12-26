@@ -168,6 +168,8 @@ export let lastPriceRun: { at: string; done: number; failed: string[] } | null =
 export function refreshCallSheetPrices(now = Date.now(), turn = new Turn()): Promise<{ done: number; failed: string[] }> {
   if (running) {
     running.turn.join(turn);
+    // The venue's coin list too, when the run still waits for it.
+    hlAsking?.turn.join(turn);
     return running.run;
   }
   // However busy the charts are, a run is over before the next is due: what is left after a while waits with what is
