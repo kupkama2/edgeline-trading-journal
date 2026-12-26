@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, results, scaleWanted, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { LIVE_POLL_MS, LIVE_SOON_FOR_MS, LIVE_SOON_MS, cutSeen, cutWaits, dayHolds, fillCost, fillTally, liveCurve, livePending, livePollMs, liveSteps, mineProblem, results, scaleWanted, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -263,6 +263,14 @@ describe("propr live: the page's figures", () => {
     expect(cutWaits(o({ cuts: [{ at: "x", pct: 50 }] }))).toBe(true);
     expect(livePending(d({ cuts: [{ at: "x", pct: 50 }], took: ["x"] }))).toBe(false);
     expect(cutWaits(o({ cuts: [{ at: "x", pct: 50 }], took: ["x"] }))).toBe(false);
+    // Taken, its order still on its way: not done yet. A close is not a part.
+    const going = (closePosition: boolean) => o({ cuts: [{ at: "x", pct: 50 }], took: ["x"], sends: [{ orders: [{ type: "market", closePosition }], sent: 1 }] as never });
+    expect([cutWaits(going(false)), cutWaits(going(true))]).toEqual([true, false]);
+    // A press whose answer was lost is in the record once it shows there: the next press is another half.
+    const lost = o({ cuts: [{ at: "x", pct: 50, key: "k1" }], took: ["x"] });
+    expect([cutSeen(lost, "k1"), cutSeen(lost, "k2"), cutSeen(lost, null)]).toEqual([true, false, false]);
+    // His stop as he typed it, the one in force rounded to the market's steps: nothing left to wait for.
+    expect(livePending(d({ mine: { stop: 97.123456 }, stop: 97.12 }))).toBe(false);
     expect(livePending(d({ sends: [{ orders: [], sent: 1 }] as never }))).toBe(true);
     expect(livePending(d({ mine: { stop: 97 } }))).toBe(true);
     expect(livePending(d({ mine: { stop: 97 }, stop: 97 }))).toBe(false);

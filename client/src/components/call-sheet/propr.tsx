@@ -2,13 +2,13 @@
  * The Propr account. Without a key on the server: what it would have sent, one line a call. With one: where the
  * account stands against its limits, its trades with the chart of each, Test, Start and Stop.
  */
-import { Suspense, lazy, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
 import type { ProprDecision } from "@shared/propr";
-import { PROPR_RULES, cutWaits, fillCost, fillTally, liveCurve, livePollMs, scaleWanted, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
+import { PROPR_RULES, cutSeen, cutWaits, fillCost, fillTally, liveCurve, livePollMs, scaleWanted, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { EquityCurve } from "@/components/equity-curve";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { coachColor } from "@/lib/call-sheet";
@@ -148,8 +148,15 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
   };
-  /** One name for a half taken off, kept until the server has answered: pressed again after a lost answer, it is the same half. */
+  /** One name for a half taken off, kept until the server has answered or the record shows it: pressed again before that, it is the same half. */
   const cutKey = useRef<string | null>(null);
+  const cutLost = useRef(false);
+  useEffect(() => {
+    if (!cutSeen(t, cutKey.current)) return;
+    cutKey.current = null;
+    cutLost.current = false;
+    setErr(null);
+  }, [t]);
   const cut = async () => {
     const key = (cutKey.current ??= crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`);
     setBusy(true);
@@ -158,9 +165,11 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
     try {
       await apiRequest("POST", "/api/call-sheet/propr/live", { do: "cut", pct: 50, key, id: t.id });
       cutKey.current = null;
+      cutLost.current = false;
     } catch (e) {
-      // A plain no ends it. Silence, or a server's own fault, does not: the half may be in the record.
-      if (/^4\d\d: /.test(String((e as Error)?.message))) cutKey.current = null;
+      // A plain no ends it, unless an earlier try got no answer. Silence, or a server's own fault, does not: the half may be in the record.
+      if (!/^4\d\d: /.test(String((e as Error)?.message))) cutLost.current = true;
+      else if (!cutLost.current) cutKey.current = null;
       setErr(plain(e));
     }
     await qc.invalidateQueries({ queryKey: LIVE });
@@ -203,7 +212,7 @@ function TradeRow({ t, pos, paper, scale, sheet, go }: { t: LiveTrade; pos?: Liv
         <p className="flex flex-wrap items-center justify-end gap-2 px-1 pt-2 text-xs text-muted-foreground">
           {err && <span className="mr-auto text-loss">{err}</span>}
           {!err && fillLine}
-          {!t.quit && t.state === "resting" && (
+          {!t.quit && t.state === "resting" && !t.id.startsWith("lv:") && (
             <span className="flex items-center gap-1" title="This order's risk, against the usual size. It is sent again at that size, within the limits.">
               Risk
               {[0.5, 1, 2].map((x) => (

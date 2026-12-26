@@ -216,12 +216,16 @@ export function fillTally(trades: LiveTrade[], paper: Record<string, PaperTrade>
   }
   return out;
 }
-/** What is still lost if the stop in force is hit; nothing once it is past the entry. */
-/** `on` is how much of it is on now, where the account says: a trade with part taken off risks what is left, not the most it held. */
+/**
+ * What is still lost if the stop in force is hit; nothing once it is past the entry. `on` is how much of it is on now,
+ * where the account says: a trade with part taken off risks what is left, not the most it held.
+ */
 export const stopRisk = (t: LiveTrade, on?: number | null): number => Math.max(0, (t.ticket.side === "long" ? 1 : -1) * (t.ticket.entry - t.stop)) * (on ?? (t.qty || t.ticket.size));
 
-/** A part the owner asked off that has not been taken yet. */
-export const cutWaits = (t: LiveTrade): boolean => t.state === "open" && (t.cuts ?? []).some((k) => !t.took.includes(k.at));
+/** A part the owner asked off that has not been taken yet, or whose order is still on its way. */
+export const cutWaits = (t: LiveTrade): boolean => t.state === "open" && !!t.cuts?.length && (t.cuts.some((k) => !t.took.includes(k.at)) || t.sends.some((s) => s.orders[0]?.type === "market" && !s.orders[0].closePosition));
+/** Whether the record holds the part a press named: the next press is another one. */
+export const cutSeen = (t: LiveTrade, key: string | null): boolean => key != null && (t.cuts ?? []).some((k) => k.key === key);
 /** The risk the owner asked for on a call, against the usual size: what he pressed, whether or not the order has been sent again at it. */
 export const scaleWanted = (t: LiveTrade, asked: Record<string, number> | undefined): number => (asked ? asked[t.id] ?? 1 : t.scale ?? 1);
 /** Whether something the owner pressed has not been carried out yet: a close, a part off, another size, his stop, orders to take back after Stop. */
@@ -230,7 +234,8 @@ export function livePending(d: { on: boolean; trades: LiveTrade[]; scale?: Recor
     if (t.state === "done") return false;
     if (t.quit || t.sends.length > 0 || cutWaits(t)) return true;
     if (t.state === "resting") return !d.on || scaleWanted(t, d.scale) !== (t.scale ?? 1);
-    return t.mine?.stop != null && t.mine.stop !== t.stop;
+    // The one in force is rounded to the market's steps.
+    return t.mine?.stop != null && Math.abs(t.mine.stop - t.stop) > t.stop * 1e-4;
   });
 }
 /** The page asks every fifteen seconds; every two for a while after a press, until what was pressed has happened. */
