@@ -2547,6 +2547,51 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await expect(desk.deskDo(act, nonce())).rejects.toThrow(/Propr is off/);
       expect(fake.entries).toEqual([]);
     });
+    /** Propr's list still shows an order as open after it took the cancel. */
+    const lateList = () => {
+      const real = fake.handle.bind(fake);
+      const open = new Set<string>();
+      fake.handle = (url, method, body) => {
+        const c = url.match(/orders\/([^/]+)\/cancel$/);
+        const out = real(url, method, body);
+        if (c && out.status < 300) open.add(decodeURIComponent(c[1]));
+        if (method !== "GET" || !/\/orders\?/.test(url)) return out;
+        const { data } = out.json as { data: PxOrder[] };
+        return { ...out, json: { data: data.map((o) => (open.has(o.orderId) ? { ...o, status: "open" } : o)) } };
+      };
+    };
+    for (const back of [null, 95])
+      it(`never clears the real stop for one it has just cancelled, when the stop goes back to ${back ?? "the coach's"}`, async () => {
+        await begin();
+        await put(fresh({ entry: 100 }));
+        await tick();
+        fake.fill(fake.entries[0]);
+        await tick();
+        lateList();
+        const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice);
+        await press("edit", "t1", { stop: 97 });
+        await m.proprLiveTick(now() + 2200, true);
+        await m.proprLiveTick(now() + 22_000);
+        expect(stops()).toEqual(["97"]);
+        expect((await press("edit", "t1", { stop: back })).status).toBe(200);
+        await m.proprLiveTick(now() + 22_800, true);
+        expect(stops().length).toBeGreaterThan(0);
+        for (let i = 0; i < 12; i++) {
+          await m.proprLiveTick(now() + 42_000 + i * 20_000);
+          expect(stops().length).toBeGreaterThan(0);
+        }
+        expect(stops()).toEqual(["95"]);
+      });
+    it("nor on a position it does not follow", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }));
+      lateList();
+      const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice);
+      expect(await desk.deskDo({ do: "protect", position: "H", stop: 97 }, nonce())).toBe("Set.");
+      expect(await desk.deskDo({ do: "protect", position: "H", stop: 95 }, nonce())).toBe("Set.");
+      expect(stops()).toEqual(["95"]);
+    });
     it("lets half a minute pass between two parts by its own clock, whenever the first was pressed", async () => {
       await begin();
       await put(fresh({ entry: 100 }));

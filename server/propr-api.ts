@@ -1,5 +1,5 @@
 /** Propr's trading API, as far as the pilot uses it. The key is the one saved on the pilot page, or the environment's; it is never logged. */
-import type { LiveOrder, PxFill, PxOrder, PxPosition } from "@shared/propr-live";
+import { isLive, type LiveOrder, type PxFill, type PxOrder, type PxPosition } from "@shared/propr-live";
 import { sql } from "./db";
 import { metered } from "./meter";
 import { open, seal } from "./secrets";
@@ -133,6 +133,17 @@ const fieldsOf = (x: unknown, at = "", depth = 0): string =>
 /** Rows under the market's whole name: Propr may give "xyz:GOLD" as the asset and the short name as the base. */
 const named = <T extends { base: string; asset?: string }>(rows: T[]): T[] => rows.map((x) => (x.asset?.includes(":") ? { ...x, base: x.asset } : x));
 
+/**
+ * Stops and targets Propr took a cancel of, and when. Its list may still show one as open for a moment: taken for a
+ * stop that is there, the real one would be cleared as the spare. After a minute the list is believed again.
+ */
+const pulled = new Map<string, number>();
+const PULLED_MS = 60_000;
+const unpulled = (o: PxOrder & { reduceOnly?: boolean }): PxOrder => {
+  const when = pulled.get(o.orderId);
+  return when != null && Date.now() - when < PULLED_MS && isLive(o) && Number(o.triggerPrice) > 0 && o.reduceOnly !== false ? { ...o, status: "cancelled" } : o;
+};
+
 const at = (account: string) => `/accounts/${encodeURIComponent(account)}`;
 export const propr = {
   /** The accounts of the running challenges, each with the balance it started on (null when Propr does not say). */
@@ -156,7 +167,7 @@ export const propr = {
   /** A coin's orders, or all. For a market beside crypto the whole list is read: which name its filter goes by is not documented. */
   async orders(account: string, coin?: string): Promise<PxOrder[]> {
     const plain = coin && !coin.includes(":");
-    const rows = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId));
+    const rows = named(await all<PxOrder>(`${at(account)}/orders`, plain ? { base: coin } : {}, (o) => o.orderId)).map(unpulled);
     return coin && !plain ? rows.filter((o) => o.base === coin) : rows;
   },
   positions: async (account: string) => named(await all<PxPosition>(`${at(account)}/positions`, { status: "open" }, (p) => p.positionId)).filter((p) => Number(p.quantity) > 0),
@@ -186,6 +197,8 @@ export const propr = {
   async cancel(account: string, orderId: string): Promise<boolean> {
     try {
       await call("POST", `${at(account)}/orders/${encodeURIComponent(orderId)}/cancel`, {});
+      for (const [id, when] of Array.from(pulled)) if (Date.now() - when >= PULLED_MS) pulled.delete(id);
+      pulled.set(orderId, Date.now());
       return true;
     } catch (err) {
       if (err instanceof ProprRefused) return false;

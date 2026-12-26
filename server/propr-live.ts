@@ -1123,6 +1123,8 @@ export function registerProprLiveRoutes(app: Express): void {
               if (mark != null && mark > 0 && (t.ticket.side === "long" ? mark <= back : mark >= back)) return { message: "The stop it would go back to is past the price now. Use Close trade." };
               t.stop = back;
               delete t.stopSent;
+              // One of his still on its way and refused does not bring the record back to the stop before it.
+              for (const s of t.sends) delete s.was;
             }
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
