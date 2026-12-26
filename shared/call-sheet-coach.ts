@@ -70,10 +70,11 @@ export interface CoachInstrument {
   /** Open or planned trades of this coach on it. */
   trades: number;
 }
-/** A post chart must not inherit other posts, symbol-wide positions or personal levels. */
+/** A post chart shows the post and the trade it gave: not other posts, symbol-wide positions or personal levels. */
 export function postContext(ctx: CallCtx, inst: CoachInstrument): CallCtx {
   const { call, item } = inst;
-  return { ...ctx, calls: call && item ? [{ ...call, items: [item] }] : [], trades: [] };
+  const own = (t: CoachTrade) => t.postId != null && t.postId === item?.postId && t.source === call?.source && t.instrument === inst.instrument;
+  return { ...ctx, calls: call && item ? [{ ...call, items: [item] }] : [], trades: ctx.trades.filter(own) };
 }
 
 export interface CoachTrades {

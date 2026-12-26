@@ -738,8 +738,9 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [compact, boxed, open, t.status, t.stop, t.target, own.stop, own.target, t.id, stopInferred, targetInferred, JSON.stringify(t.own ?? null), stopMoved],
   );
-  // tradeCall can return an earlier post on the same market. Only draw the trade’s own annotations.
-  const drawings = useMemo(() => toChartDrawings(parseDrawings(t.drawings), coachColor(ctx, t.source), upColor(), downColor()), [t.drawings, t.source, ctx.sources]);
+  // What the coach drew on the chart he posted, from the trade and from his call that day on this symbol, never an earlier one.
+  const drawn = found?.call.date === t.date ? found?.item.drawings : undefined;
+  const drawings = useMemo(() => toChartDrawings([...parseDrawings(t.drawings), ...parseDrawings(drawn)], coachColor(ctx, t.source), upColor(), downColor()), [t.drawings, drawn, t.source, ctx.sources]);
   const callLink = safeLink(found?.call.link);
   const plan = Array.isArray(found?.item.plan) ? (found?.item.plan as unknown[]).map(String) : [];
   const callLevels = (found?.item.levels ?? []).filter((l) => typeof l.price === "number").length;

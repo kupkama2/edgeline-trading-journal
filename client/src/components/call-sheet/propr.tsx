@@ -104,10 +104,11 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
   const [shown, setShown] = useState(false);
   const focus = useLayout().version === "v5";
   const call = sheet.ctx.trades.find((x) => x.id === w.id);
-  const mark = lastPrice(sheet.ctx.candles, w.instrument);
+  // The last candle of a closed market is not a price now.
+  const mark = w.off == null && !w.cond ? null : lastPrice(sheet.ctx.candles, w.instrument);
   return (
     <div className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className="flex w-full flex-wrap items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`propr-wait-${w.id}`}>
+      <button type="button" onClick={() => setShown((x) => !x)} aria-expanded={shown} className={`flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50 ${focus ? "flex-wrap" : ""}`} data-testid={`propr-wait-${w.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(sheet.ctx, w.source) }} />
         <span className="w-28 truncate text-muted-foreground max-sm:hidden">{coachName(sheet.ctx, w.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={w.instrument} size={14} />{w.instrument}</b>
@@ -117,7 +118,7 @@ function WaitRow({ w, sheet, go }: { w: Waiting; sheet: SectionProps["sheet"]; g
           <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
             <TradeRange order={w.entry} mark={mark} stop={call?.stop} target={call?.target} short={w.side === "short"} />
           </span>
-          <EntryGap entry={w.entry} mark={mark} />
+          {mark != null && <EntryGap entry={w.entry} mark={mark} />}
         </> : <span className="w-24 text-right">{w.entry}</span>}
         {(!focus || w.cond || mark == null) && <span className="ml-auto text-[11px] text-muted-foreground" title={w.cond ? "What it waits for" : w.off != null ? "How far price is from the entry. The order goes out within 10%." : "Its market is closed or not switched on"}>
           {w.cond ?? (w.off != null ? `${(w.off * 100).toFixed(1)}% away` : "market closed")}

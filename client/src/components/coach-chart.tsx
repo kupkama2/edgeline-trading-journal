@@ -383,7 +383,7 @@ const ID: Partial<Record<LevelField, string>> = { initialStop: "stop", initialTa
  */
 export function TradeTerminalChart({
   symbol,
-  personal = false,
+  personal = true,
   binancePair = false,
   levels,
   marks,

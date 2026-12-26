@@ -561,11 +561,8 @@ html[data-scoped] body::after {
     outline-offset: -2px;
     outline: 2px solid hsl(var(--ring));
   }
-  & main :is(button[aria-expanded], [role="button"])[aria-expanded="true"] {
-    box-shadow: inset 3px 0 hsl(var(--primary));
-  }
   @media (hover: hover) {
-    & main :is(button[aria-expanded], [role="button"], summary, button[aria-pressed="false"]):not(:disabled):hover {
+    & main :is(button[aria-expanded], [role="button"], summary, button[aria-pressed="false"]):not(:disabled, [class*="bg-primary"]):hover {
       background-color: hsl(var(--primary) / .10);
       color: hsl(var(--foreground));
     }
