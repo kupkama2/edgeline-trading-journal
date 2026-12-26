@@ -606,11 +606,23 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
   return k;
 };
 
+type Bar15 = { t: number; h: number; l: number; c: number };
+const since15 = new Map<string, { at: number; bars: Bar15[] | null }>();
 /**
- * A market's 15-minute candles from the one `since` (ms) falls in, or null when they cannot be read. Read for a call
- * that is about to be sent or put aside, so once each.
+ * A market's 15-minute candles from the one `since` (ms) falls in, or null when they cannot be read or none has come
+ * yet that should have. Kept a minute: a call that then waits for room is looked at on every pass.
  */
-async function barsSince(coin: string, since: number, now: number): Promise<{ t: number; h: number; l: number; c: number }[] | null> {
+async function barsSince(coin: string, since: number, now: number): Promise<Bar15[] | null> {
+  const key = `${coin} ${since}`;
+  for (const [k, x] of since15) if (Math.abs(now - x.at) >= 60_000) since15.delete(k);
+  const had = since15.get(key);
+  if (had) return had.bars;
+  const got = await read15(coin, since, now);
+  const bars = got?.length || now - since < 2 * CLOSE_MS["15m"] ? got : null;
+  since15.set(key, { at: now, bars });
+  return bars;
+}
+async function read15(coin: string, since: number, now: number): Promise<Bar15[] | null> {
   try {
     const { coin: name } = await hlMarket(coin);
     return (await readHlCandles(name, "15m", Math.floor(since / CLOSE_MS["15m"]) * CLOSE_MS["15m"], now)).candles;
@@ -903,7 +915,12 @@ async function pass(now: number): Promise<void> {
       (doc.metAs ??= {})[c.id] = ANEW;
     }
   }
-  for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) if (calls.get(id)?.status !== "planned") delete doc.condAs![id];
+  for (const id of calls.size ? Object.keys(doc.condAs ?? {}) : []) {
+    if (calls.get(id)?.status === "planned") continue;
+    if (calls.get(id)?.status === "open") (doc.inAt ??= {})[id] = now;
+    delete doc.condAs![id];
+  }
+  for (const id of calls.size ? Object.keys(doc.inAt ?? {}) : []) if (calls.get(id)?.status !== "open") delete doc.inAt![id];
   for (const id of calls.size ? Object.keys(doc.metAs ?? {}) : []) if (!calls.has(id) || (doc.metAs![id] === ANEW && calls.get(id)!.status !== "planned")) delete doc.metAs![id];
   // The owner changed a price or the condition of a call that was put aside: looked at again.
   doc.decisions = doc.decisions.filter((d) => {
@@ -1200,24 +1217,27 @@ async function pass(now: number): Promise<void> {
         seenNow ??= await listed.all();
         const book = bookOf(doc, positions, seenNow, fills, now);
         const level = his.id.startsWith("lv:");
-        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his));
+        let { ticket, why } = over ? { ticket: null, why: "over before it was seen" as string | null } : proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), { inAt: doc.inAt?.[his.id] });
         // At its target while it waits: the move ran without us, or he said it with price up there and waits for it to come back.
-        if (why === RAN && market && !level) {
-          const then = (await barsSince(market.coin, posted * 1000, now))?.[0];
-          const target = pilotPlan(c)?.target;
-          if (!then) why = "no live price";
-          else if (target != null && (c.side === "long" ? then.c >= target : then.c <= target)) ({ ticket, why } = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), true));
+        // Back at his entry since, the plan has had its turn. One with no minute to it is not known to have been said up there.
+        if (why === RAN && market && !level && postedAtSec(his) != null) {
+          const bars = await barsSince(market.coin, posted * 1000, now);
+          const { side, entry, target } = pilotPlan(c)!;
+          const long = side === "long";
+          if (!bars?.length) why = "no live price";
+          else if ((long ? bars[0].c >= target! : bars[0].c <= target!) && !bars.slice(1).some((b) => (long ? b.l <= entry : b.h >= entry))) ({ ticket, why } = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), { beyond: true }));
         }
         // He is in, and it is seen only now: over if price has been to its stop or its target since, whatever the call
-        // still says. Not one who is out on a candle's close: a touch of his stop is not that.
-        if (ticket && market && c.status === "open" && !level && !closeStop(c)) {
-          // From when he got in, where that was after he gave the plan.
-          const since = Math.max(posted * 1000, Date.parse(String(his.openedAt ?? "")) || 0);
+        // still says. A touch of the stop is not it for one who is out on a candle's close.
+        if (ticket && market && c.status === "open" && !level) {
+          // From when he got in, where that was after he gave the plan; from the day after, where only the day is known.
+          const gaveAt = postedAtSec(his) == null ? (posted + 86_400) * 1000 : posted * 1000;
+          const since = Math.min(now, Math.max(gaveAt, Date.parse(String(his.openedAt ?? "")) || 0, doc.inAt?.[his.id] ?? 0));
           const [bars, plan] = [await barsSince(market.coin, since, now), pilotPlan(c)!];
           const long = plan.side === "long";
           const after = (bars ?? []).filter((b) => b.t > since);
           if (!bars) [ticket, why] = [null, "no live price"];
-          else if (after.some((b) => (long ? b.l <= plan.stop : b.h >= plan.stop))) [ticket, why] = [null, "price has been to the stop"];
+          else if (!closeStop(c) && after.some((b) => (long ? b.l <= plan.stop : b.h >= plan.stop))) [ticket, why] = [null, "price has been to the stop"];
           else if (plan.target != null && after.some((b) => (long ? b.h >= plan.target! : b.l <= plan.target!))) [ticket, why] = [null, "price has been to the target"];
         }
         // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose

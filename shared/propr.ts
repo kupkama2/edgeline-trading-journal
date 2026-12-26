@@ -426,9 +426,9 @@ export function breaksIn(t: CoachTrade, plan: { side: "long" | "short"; entry: n
 /**
  * A coach's trade against the rules above: the ticket it would be, or the first reason it is not one. `broke`: the
  * call was seen waiting for price to break its entry. `beyond`: price was past its target already when he said it, so
- * that he waits for it to come back.
+ * that he waits for it to come back. `inAt`: when he got in (ms), where that was after he gave the plan.
  */
-export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, beyond = false): { ticket: ProprTicket | null; why: string | null } {
+export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, book: ProprBook, nowMs: number, scale = 1, broke = false, { beyond = false, inAt }: { beyond?: boolean; inAt?: number } = {}): { ticket: ProprTicket | null; why: string | null } {
   const plan = pilotPlan(t);
   if (!plan) return no(NO_PLAN);
   if (!m || (HL_TRADFI[t.instrument] && !m.other)) return no("not a market it trades");
@@ -441,7 +441,7 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if (age > PROPR_LIMITS.staleWaitMs || (waiting && expired(t, nowMs))) return no("seen too late");
   if (!waiting && age > PROPR_LIMITS.staleOpenMs && touched(t, nowMs)) return no("he has changed it since");
 
-  if (!waiting && age > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");
+  if (!waiting && nowMs - Math.max(posted * 1000, inAt ?? 0) > SCALP_MS && lowTf(t, plan.entry, plan.stop)) return no("seen too late");
 
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
