@@ -33,9 +33,12 @@ const PAD = { top: 12, right: 76, bottom: 20, left: 8 };
 
 export function EquityCurve({
   points,
+  compact = false,
   onSelect,
 }: {
   points: EquityPoint[];
+  /** The overview already prints the total above the curve. */
+  compact?: boolean;
   /** A point here is a DAY, not a trade, so clicking opens that day's page
       rather than a trade dialog — the thing behind the dot. */
   onSelect?: (day: string) => void;
@@ -53,6 +56,7 @@ export function EquityCurve({
   const at = (p: EquityPoint) => (denom === "USD" ? p.cumulativePnL : p.cumulativeR);
   const label = (v: number) => (denom === "USD" ? fmtMoney(v) : fmtR(v));
 
+  const right = compact ? PAD.left : PAD.right;
   const geom = useMemo(() => {
     if (points.length < 2) return null;
     const ys = points.map(at);
@@ -62,11 +66,11 @@ export function EquityCurve({
     const hi = Math.max(0, ...ys);
     const span = hi - lo || 1;
     const x = (i: number) =>
-      PAD.left + (i / (points.length - 1)) * (W - PAD.left - PAD.right);
+      PAD.left + (i / (points.length - 1)) * (W - PAD.left - right);
     const y = (v: number) =>
       PAD.top + ((hi - v) / span) * (H - PAD.top - PAD.bottom);
     return { x, y, zero: y(0) };
-  }, [points, denom]);
+  }, [points, denom, right]);
 
   if (!geom) return null;
 
@@ -76,15 +80,15 @@ export function EquityCurve({
   const last = points[points.length - 1];
   const h = hover != null ? points[hover] : null;
   const dayDelta =
-    hover != null && hover > 0
-      ? at(points[hover]) - at(points[hover - 1])
+    h && hover != null && hover > 0
+      ? at(h) - at(points[hover - 1])
       : (h ? at(h) : 0);
 
   function onMove(e: React.MouseEvent<SVGSVGElement>) {
     const box = e.currentTarget.getBoundingClientRect();
     const fx = ((e.clientX - box.left) / box.width) * W;
     const i = Math.round(
-      ((fx - PAD.left) / (W - PAD.left - PAD.right)) * (points.length - 1),
+      ((fx - PAD.left) / (W - PAD.left - right)) * (points.length - 1),
     );
     setHover(Math.max(0, Math.min(points.length - 1, i)));
   }
@@ -98,13 +102,13 @@ export function EquityCurve({
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}
         onClick={() => {
-          if (onSelect && hover != null) onSelect(points[hover].day);
+          if (onSelect && h) onSelect(h.day);
         }}
       >
         {/* Recessive zero baseline — the only gridline the story needs. */}
         <line
           x1={PAD.left}
-          x2={W - PAD.right}
+          x2={W - right}
           y1={geom.zero}
           y2={geom.zero}
           className="stroke-border"
@@ -115,7 +119,7 @@ export function EquityCurve({
         <path
           d={path}
           fill="none"
-          className="stroke-sky-400"
+          className={compact ? "stroke-primary" : "stroke-sky-400"}
           strokeWidth={2}
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
@@ -135,7 +139,7 @@ export function EquityCurve({
               cx={geom.x(hover)}
               cy={geom.y(at(h))}
               r={4}
-              className="fill-sky-400 stroke-background"
+              className={compact ? "fill-primary stroke-background" : "fill-sky-400 stroke-background"}
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
             />
@@ -143,7 +147,7 @@ export function EquityCurve({
         )}
 
         {/* Direct label on the last point: where the account stands now. */}
-        <text
+        {!compact && <text
           x={Math.min(geom.x(points.length - 1) + 6, W - 2)}
           y={geom.y(at(last)) + 4}
           /* Right-anchored when it would otherwise start past the gutter, so
@@ -152,7 +156,7 @@ export function EquityCurve({
           className="fill-foreground font-mono text-[12px]"
         >
           {label(at(last))}
-        </text>
+        </text>}
       </svg>
 
       {h && (
@@ -160,13 +164,13 @@ export function EquityCurve({
           className="pointer-events-none absolute top-1 rounded-md border border-border bg-popover px-2.5 py-1.5 text-[12px] shadow-md"
           style={{
             left: `${(geom.x(hover!) / W) * 100}%`,
-            transform: geom.x(hover!) > W * 0.7 ? "translateX(-105%)" : "translateX(8px)",
+            transform: geom.x(hover!) > W * (compact ? 0.5 : 0.7) ? "translateX(-105%)" : "translateX(8px)",
           }}
           data-testid="equity-tooltip"
         >
           <p className="font-medium">{h.day}</p>
           <p className="font-mono text-muted-foreground">
-            total {fmtR(h.cumulativeR)} · {fmtMoney(h.cumulativePnL)}
+            total {compact ? label(at(h)) : <>{fmtR(h.cumulativeR)} · {fmtMoney(h.cumulativePnL)}</>}
           </p>
           <p className="font-mono text-muted-foreground">day {label(dayDelta)}</p>
           {onSelect && <p className="text-muted-foreground">click to open the day</p>}

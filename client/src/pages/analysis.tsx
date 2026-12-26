@@ -199,7 +199,7 @@ function Stat({
   );
 }
 
-export default function Analysis({ embedded = false }: { embedded?: boolean } = {}) {
+export default function Analysis({ embedded = false, overview = false }: { embedded?: boolean; overview?: boolean } = {}) {
   const fig = useFig();
   const { denom } = useDenom();
   const { data: trades = [], isLoading } = useStatTrades();
@@ -262,9 +262,8 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
     );
   }
 
-  return (
-    <div className={embedded ? "space-y-4" : "space-y-4 p-4 sm:p-6"}>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+  const tools = (
+    <div className="flex flex-wrap items-start justify-between gap-3">
         {embedded ? (
           <span />
         ) : (
@@ -297,12 +296,17 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
           </a>
         </div>
       </div>
+  );
+
+  return (
+    <div className={embedded ? "space-y-4" : "space-y-4 p-4 sm:p-6"}>
+      {!overview && tools}
 
       {/* ---------------------------- the curve ---------------------------- */}
       <Fold id="stats.Streaks and drawdown" title="Streaks and drawdown">
       <Card className="border-card-border bg-card p-4">
-        <h2 className="mb-3 text-sm font-semibold tracking-tight">Streaks and drawdown</h2>
-        {dd.equityR.length >= 2 && (
+        {!overview && <h2 className="mb-3 text-sm font-semibold tracking-tight">Streaks and drawdown</h2>}
+        {!overview && dd.equityR.length >= 2 && (
           <div className="mb-4">
             <p className="mb-1 text-[11px] uppercase tracking-wider text-muted-foreground">
               Equity, cumulative {denom === "USD" ? "P&L" : "R"} by day
@@ -471,7 +475,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       <Fold id="stats.How far each trade travelled" title="How far each trade travelled" tour="stats-excursion">
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3">
-          <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>
+          {!overview && <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>}
           <Why>
             Best reach and worst dip per trade, with your exit marked. Green above your exit
             is give-back — the move offered it while you held. Red below is heat the trade
@@ -677,7 +681,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold tracking-tight">If this edge keeps running</h2>
+            {!overview && <h2 className="text-sm font-semibold tracking-tight">If this edge keeps running</h2>}
             <Why>
               2,000 simulated runs, resampling your own closed trades. Read the drawdown row, not
               the median.
@@ -844,6 +848,7 @@ export default function Analysis({ embedded = false }: { embedded?: boolean } = 
         </Card>
       )}
 
+      {overview && tools}
       <ImportCsvDialog open={importOpen} onClose={() => setImportOpen(false)} />
     </div>
   );
