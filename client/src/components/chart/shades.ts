@@ -526,7 +526,7 @@ export class PositionShade {
                 const y = typeof price === "number" ? s.priceToCoordinate(price) : null;
                 return y == null ? null : y * vr;
               };
-              const first = pos.ahead ? n - 1 : t.findIndex((x) => x >= pos.from - this.step);
+              const first = pos.ahead || pos.latest ? n - 1 : t.findIndex((x) => x >= pos.from - this.step);
               if (first < 0) return;
               let last = n - 1;
               if (pos.to != null) while (last > 0 && t[last] > pos.to) last--;

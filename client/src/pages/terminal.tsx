@@ -1812,13 +1812,12 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
           {hlSymbol && (
             <BottomDock id="terminal-trades" label="Trades" icon={<ArrowLeftRight className="h-4 w-4" />} open={tradesOpen} onOpen={setTradesOpen} at="left-3">
               <div className="grid min-w-0" data-testid="terminal-hl-below">
-                <HlDesk ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
+                <HlDesk otherMarkets={<OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />} ref={hlDesk} coin={hlSymbol} last={last} chartNow={chartNow} onLines={setHlLines} setup={handedHere} onBox={setPlanBox} onKept={setKeptBoxes} onPending={(n) => {
                       if (n > 0) setTradesOpen(true);
                     }} />
                 <TerminalRules coin={hlSymbol} />
                 <SetupWatches coin={hlSymbol} bars={candles} />
               </div>
-              <OtherMarkets names={levelInstruments("hyperliquid", hlSymbol)} />
             </BottomDock>
           )}
           {coach.said.length > 0 && (

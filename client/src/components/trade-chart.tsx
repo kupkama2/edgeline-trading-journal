@@ -1181,7 +1181,7 @@ export function Candles({
         const { minValue: lo, maxValue: hi } = info.priceRange;
         const reach = Math.max(hi - lo, Math.abs(hi) * 0.002);
         // Our own trade is seen whole: its stop and target are in view however far they are.
-        const whole = box?.whole ? [box.stop, box.target].filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
+        const whole = box?.whole ? [box.entry, box.stop, box.target].filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
         const near = prices.filter((v) => v >= lo - reach && v <= hi + reach).concat(whole, levelsRef.current.filter((l) => l.changed).map((l) => l.price));
         if (near.length === 0) return info;
         return {
@@ -2521,7 +2521,10 @@ export function Candles({
       // A trade's chart opens on the trade: from a few bars before it began to now.
       const from = startAtRef.current;
       const until = endAtRef.current;
-      if (from != null && until !== undefined) {
+      if (positionRef.current?.latest || positionRef.current?.ahead) {
+        // fitContent/showLatest would crop the projected box against the price axis.
+        a.chart.timeScale().setVisibleLogicalRange({from: Math.max(0, candles.length - 85), to: candles.length + 3 + aheadRef.current});
+      } else if (from != null && until !== undefined) {
         // Closed in on the trade, as the Terminal opens: a few bars before the entry to a few after the exit (or
         // now), never fewer than 60 bars wide nor more than 250.
         const n = candles.length;

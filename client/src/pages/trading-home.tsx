@@ -1,3 +1,4 @@
+import { homePosition } from "@/lib/home-position";
 import { currentStop } from "@shared/stops";
 import { positionLedger } from "@shared/fills";
 import { lazy, Suspense, useState } from "react";
@@ -23,7 +24,7 @@ import { PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import type { LiveData } from "@/components/call-sheet/propr";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
-type Row = { pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
+type Row = { opened?: number; pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
 const number = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? "—" : v.toLocaleString("en-US", { maximumSignificantDigits: 8 });
 const tone = (v?: number | null) => !v ? "" : v > 0 ? "text-gain" : "text-loss";
 const marketLink = (symbol: string, account: string, side: string) =>
@@ -58,6 +59,7 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
           <div className="divide-y divide-border/60">
             {rows.map((r) => {
               const active = picked === r.key;
+              const box = active ? homePosition(r, !!orders) : null;
               return (
                 <div key={r.key}>
                   <button type="button" aria-expanded={active} onClick={() => setPicked(active ? undefined : r.key)}
@@ -90,11 +92,12 @@ function BookRows({ rows, orders, loading, partial }: { rows: Row[]; orders?: bo
                     <div className="space-y-2 bg-background/50 px-2 pb-3 sm:px-4">
                       <Suspense fallback={<div className="h-96 animate-pulse bg-secondary"/>}>
                         <TradeTerminalChart personal symbol={r.market} binancePair={r.href.startsWith("/terminal/")} height={390} testId="home-chart"
+                          position={box} from={box?.from || null}
                           levels={[
-                            ...(r.price == null ? [] : [{price:r.price, title:orders ? r.kind ?? "Order" : "Entry", color:"#94a3b8", keep:true}]),
+                            ...(r.price == null ? [] : [{price:r.price, title:r.pending ? "Limit" : orders ? r.kind ?? "Order" : "Entry", color:"#94a3b8", keep:true}]),
                             ...(r.entry == null || r.entry === r.price ? [] : [{price:r.entry,title:"Entry",color:"#94a3b8",keep:true}]),
-                            ...(r.stop == null || (orders && r.price === r.stop) ? [] : [{price:r.stop, title:"Stop", color:downColor(), keep:true}]),
-                            ...(r.target == null || (orders && r.price === r.target) ? [] : [{price:r.target, title:"Target", color:upColor(), keep:true}]),
+                            ...(r.stop == null || (orders && r.price === r.stop) ? [] : [{price:r.stop, title:"SL", color:downColor(), keep:true}]),
+                            ...(r.target == null || (orders && r.price === r.target) ? [] : [{price:r.target, title:"TP", color:upColor(), keep:true}]),
                           ]}
                           fallback={<p className="p-3 text-xs text-muted-foreground">No chart available for this market.</p>}/>
                       </Suspense>
@@ -163,7 +166,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       const originalRisk = match?.ref?.idea?.riskDollars;
       const r = originalRisk && originalRisk > 0 ? p.unrealized / originalRisk
         : match ? rAt(p.markPrice, match.t.entryPrice, riskStop, match.t.direction) : null;
-      positions.push({ r, stop:exits.find((o) => o.type === "STOP_MARKET")?.stopPrice, target:exits.find((o) => o.type === "TAKE_PROFIT_MARKET")?.stopPrice,
+      positions.push({ opened:match ? Date.parse(match.t.entryTime) : undefined, r, stop:exits.find((o) => o.type === "STOP_MARKET")?.stopPrice, target:exits.find((o) => o.type === "TAKE_PROFIT_MARKET")?.stopPrice,
         key: JSON.stringify([a.name,p.symbol,p.positionSide]), market:p.symbol, source, href:marketLink(p.symbol, a.name, p.positionSide),
         side:p.positionSide === "BOTH" ? p.amt > 0 ? "long" : "short" : p.positionSide.toLowerCase(), size:Math.abs(p.amt), price:p.entryPrice, mark:p.markPrice, pnl:p.unrealized });
     }
@@ -191,7 +194,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
     if (ref?.venue === "binance" && ready.has(ref.account)) continue;
     const mark = marks.data?.[t.id];
     const value = t.status === "open" && mark ? standingOf(t,mark.price) : null;
-    (t.status === "open" ? positions : orders).push({ pending:t.status === "pending", entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
+    (t.status === "open" ? positions : orders).push({ opened:t.status === "open" ? Date.parse(t.entryTime) : undefined, pending:t.status === "pending", entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
       price:t.status === "open" && t.fills?.length ? positionLedger(t).avgEntry : t.entryPrice, size:t.size, href:"/trade/" + t.id, kind:"Entry" });
   }
   const personalOpen = positions.length;
@@ -202,12 +205,12 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
     for (const p of desk.data.positions) {
       const t = live.trades.find((t) => t.state === "open" && (t.id === p.trade || t.positionId === p.id));
       const r = t && t.ticket.risk > 0 ? p.pnl / t.ticket.risk : null;
-      positions.push({ key:"p-"+p.id, href, market:t?.instrument ?? p.coin, side:p.side, source:sourceOf(p.trade ?? t?.id),
+      positions.push({ opened:t?.filledAt, key:"p-"+p.id, href, market:t?.instrument ?? p.coin, side:p.side, source:sourceOf(p.trade ?? t?.id),
         price:p.entry, size:p.qty, pnl:p.pnl, mark:p.mark, r, stop:p.stop, target:p.target });
     }
     for (const o of desk.data.orders) {
       const t = live.trades.find((t) => t.id === o.trade);
-      const pos = desk.data.positions.find((p) => p.coin === o.coin && p.side === o.side);
+      const pos = desk.data.positions.find((p) => p.coin === o.coin && p.side === o.side && !!o.trade && p.trade === o.trade);
       const pending = o.kind === "entry";
       orders.push({ key:"o-"+o.id, href, market:o.coin, side:o.side, source:sourceOf(o.trade), price:o.price, size:o.qty, kind:o.kind,
         pending, coin:pending && !pos ? o.coin : undefined, entry:pending ? o.price : pos?.entry, mark:pos?.mark,
@@ -217,7 +220,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
     for (const t of live.trades) {
       if (t.state === "done") continue;
       const p = live.positions.find((x) => x.id === t.positionId);
-      (t.state === "open" ? positions : orders).push({ key:"p-"+t.id, href, market:t.instrument, side:t.ticket.side, source:sourceOf(t.id),
+      (t.state === "open" ? positions : orders).push({ opened:t.filledAt, key:"p-"+t.id, href, market:t.instrument, side:t.ticket.side, source:sourceOf(t.id),
         pending:t.state === "resting", coin:t.state === "resting" ? t.ticket.coin : undefined, entry:t.fill ?? t.ticket.entry, r:p && t.ticket.risk > 0 ? p.pnl / t.ticket.risk : null, stop:t.mine?.stop ?? t.stop, target:t.noTarget ? null : t.mine?.target ?? t.ticket.target, price:t.fill ?? t.ticket.entry, size:p?.qty ?? t.ticket.size, pnl:p?.pnl, mark:p?.mark, kind:"Entry" });
     }
   }

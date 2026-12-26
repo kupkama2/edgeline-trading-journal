@@ -23,7 +23,7 @@ import type { TradeSetup } from "@/lib/trade-setup";
 import { scopedKey } from "@/lib/scoped-storage";
 import { SEND_LOG_KEEP } from "@/lib/chart-sync";
 import { useTakenIn } from "@/lib/kept";
-import { ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, History, ArrowDownRight, ArrowUpRight, Eye, EyeOff, X } from "lucide-react";
 import { FIB_LEVELS, liveFibs, useCreateRule, usePegLevel, useRules } from "@/lib/terminal-rules";
 import { coeffName, fibAt, fibUp, px as pxOf, type PegSource } from "@shared/terminal-rules";
 import { ownitOnly, twinOf, type OwnitSend } from "@shared/ownit-sends";
@@ -73,6 +73,44 @@ interface SendLog {
   entry: number;
   results: { venue: "HL" | "Ownit"; ok: boolean; text: string }[];
 }
+function SendHistory({ log }: { log: SendLog[] }) {
+  const failed = log[0].results.filter(r => !r.ok);
+  return (
+    <details key={log[0].at} open={failed.length > 0} className="group/history border-t border-border/60 bg-card text-xs" data-testid="send-log">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 font-medium transition-colors hover:bg-secondary/60">
+        <History size={14} className="text-muted-foreground" /> Send history
+        {failed.length > 0 && <span className="ml-auto flex items-center gap-1"><CircleAlert size={13} />Check {failed.map(r => r.venue).join(" + ")}</span>}
+        <ChevronDown size={14} className="ml-auto -rotate-90 text-muted-foreground transition-transform group-open/history:rotate-0" />
+      </summary>
+      {log.slice(0, 5).map((e, i) => (
+        <details key={e.at} open={i === 0 && failed.length > 0} className="group/send" data-testid="send-log-row">
+          <summary className="grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2 px-3 py-2 tabular-nums transition-colors hover:bg-secondary/60 group-open/send:bg-secondary/40">
+            <time className="text-[11px] text-muted-foreground">{new Date(e.at).toLocaleTimeString([], { hour:"2-digit", minute:"2-digit", hour12:false })}</time>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <SymbolIcon symbol={e.coin} size={16} /><b className="truncate font-medium">{e.coin.replace(/^.*:/, "")}</b>
+              {e.long ? <ArrowUpRight aria-label="Long" size={14} className="shrink-0 text-gain" /> : <ArrowDownRight aria-label="Short" size={14} className="shrink-0 text-loss" />}
+              <span className="truncate text-muted-foreground max-sm:hidden">{e.entry}</span>
+            </span>
+            <span className="flex items-center gap-2 text-[11px]">{e.results.map(r => (
+              <span key={r.venue} className="inline-flex items-center gap-1" title={r.text}>
+                {r.venue}{!r.ok ? <CircleAlert aria-label="Check result" size={13} /> : r.text.startsWith("form filled") ? "· draft" : <Check aria-label="Accepted" size={13} className="text-muted-foreground" />}
+              </span>
+            ))}</span>
+            <ChevronDown size={13} className="-rotate-90 text-muted-foreground transition-transform group-open/send:rotate-0" />
+          </summary>
+          <div className="space-y-1 bg-background/40 px-3 py-2 text-[11px] leading-relaxed">
+            <div className="sm:hidden">{e.coin} · {e.long ? "Long" : "Short"} · {e.entry}</div>
+            {e.results.map(r => <div key={r.venue} className="grid grid-cols-[44px_1fr] gap-1">
+              <span className="text-muted-foreground">{r.venue}</span>
+              <span className="[overflow-wrap:anywhere]">{r.text}</span>
+            </div>)}
+          </div>
+        </details>
+      ))}
+    </details>
+  );
+}
+
 const readLog = (): SendLog[] => {
   try {
     const v = JSON.parse(localStorage.getItem(scopedKey(LOG_KEY)) ?? "[]");
@@ -119,6 +157,7 @@ export type PlanBox = { tag?: import("./trade-box-shade").TradeBox["tag"]; id?: 
 export const HlDesk = forwardRef<
   HlDeskHandle,
   {
+    otherMarkets?: React.ReactNode;
     coin: string;
     last: number | null;
     onLines: (l: Level[]) => void;
@@ -133,7 +172,7 @@ export const HlDesk = forwardRef<
     /** What the chart has drawn now (its levels, fibs and timeframe): asked once as an order goes out, kept with its trade. */
     chartNow?: () => ChartNow;
   }
->(function HlDesk({ coin, last, onLines, setup, onBox, onKept, onPending, chartNow }, ref) {
+>(function HlDesk({ otherMarkets, coin, last, onLines, setup, onBox, onKept, onPending, chartNow }, ref) {
   const { toast } = useToast();
   const status = useHlStatus();
   const acct = status.data?.accounts[0] ?? null;
@@ -760,9 +799,9 @@ export const HlDesk = forwardRef<
   if (status.isLoading) return null;
   if (!acct)
     return (
-      <div className="bg-card p-3 text-[12px] text-muted-foreground" data-testid="hl-desk-no-account">
+      <><div className="bg-card p-3 text-[12px] text-muted-foreground" data-testid="hl-desk-no-account">
         No account names a Hyperliquid wallet. Add the wallet to an account in Settings to trade from here.
-      </div>
+      </div>{otherMarkets}</>
     );
 
   return (
@@ -1025,24 +1064,8 @@ export const HlDesk = forwardRef<
           </button>
         </div>
       )}
-      {log.length > 0 && (
-        <div className="bg-card py-1" data-testid="send-log">
-          {log.slice(0, 5).map((e) => (
-            <div key={e.at} className="flex flex-wrap items-baseline gap-x-2 px-3 py-0.5 font-mono text-[11px]" title={e.results.map((r) => `${r.venue}: ${r.text}`).join("\n")} data-testid="send-log-row">
-              <span className="whitespace-nowrap text-muted-foreground">{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
-              <span className={`whitespace-nowrap ${e.long ? "text-gain" : "text-loss"}`}>{e.coin.replace(/^.*:/, "")} {e.long ? "long" : "short"}</span>
-              <span>{e.entry}</span>
-              <span className="ml-auto flex min-w-0 flex-wrap gap-x-2">
-                {e.results.map((r) => (
-                  <span key={r.venue} className={`break-words ${r.ok ? "text-gain" : "text-loss"}`}>
-                    {r.venue} {r.ok ? "✓" : `✗ ${r.text}`}
-                  </span>
-                ))}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
+      {otherMarkets}
+      {log.length > 0 && <SendHistory log={log} />}
       {!acct.canTrade && open && !live && <KeyForm account={acct.name} unreadable={acct.sealedButUnreadable} />}
     </div>
   );
