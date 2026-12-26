@@ -574,8 +574,8 @@ async function pass(now: number): Promise<void> {
   if (running().length) listed.warm();
   // Hyperliquid's prices too, when the last pass needed them: they were asked for only once Propr's lists were in,
   // so every pass with an order resting or a call waiting was one more answer long, and so was a new call's order.
-  const ahead = !idle && pricesAsked ? { at: 0, read: fetchAllMidsNow() } : null;
-  ahead?.read.then(() => (ahead.at = Date.now()), () => undefined);
+  const ahead = !idle && pricesAsked ? { at: 0, failed: false, read: fetchAllMidsNow() } : null;
+  ahead?.read.then(() => (ahead.at = Date.now()), () => (ahead.failed = true));
   pricesAsked = false;
   if (!idle && !(await propr.accounts()).some((a) => a.id === account)) {
     // One read without it is not the end: nothing is touched, stops stay on the book, until several in a row agree.
@@ -618,10 +618,11 @@ async function pass(now: number): Promise<void> {
   const read = otherReader(now);
   let all: Promise<Record<string, number>> | null = null;
   // Those asked for at the start when they are still on their way or came a moment ago (Propr was no slower than
-  // Hyperliquid by much); read now, as they always were, when they are older than that or could not be read.
+  // Hyperliquid by much); read now, as they always were, when they are older than that or had failed by then. Not when
+  // they fail while waited for: that read has tried three times, and three more would hold the pass as long again.
   const prices = () => {
     pricesAsked = true;
-    return ahead && (!ahead.at || Date.now() - ahead.at < aheadMs) ? ahead.read.catch(() => fetchAllMidsNow()) : fetchAllMidsNow();
+    return ahead && !ahead.failed && (!ahead.at || Date.now() - ahead.at < aheadMs) ? ahead.read : fetchAllMidsNow();
   };
   const mid = async (coin: string) => (await (all ??= prices()))[coin];
   const levels = await levelCalls(doc, !off && otherOn(doc), now, read).catch((err) => {

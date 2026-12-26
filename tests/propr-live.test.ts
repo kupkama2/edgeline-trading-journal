@@ -1709,8 +1709,13 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // Prices that could not be read at the start are asked for again when they are needed, as they always were.
     m.setAhead(1500);
     venueDown.mids = true;
-    await pass(40);
+    const down = await pass(120);
+    // Read while they are waited for, a failure stands: no more is asked of a venue in trouble than before.
+    const waited = await pass(0);
     venueDown.mids = false;
+    expect(down[0]).toBeGreaterThan(0);
+    expect(down[1]).toBe(2 * down[0]);
+    expect(waited[1]).toBe(down[0]);
     // A pass that needs none asks for none, and neither does the one after it.
     fake.fill(fake.entries[0]);
     await tick();
