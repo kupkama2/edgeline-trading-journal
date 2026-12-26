@@ -5,7 +5,7 @@
 import type { CoachTrade } from "@shared/call-sheet-view";
 import { condPatch, ownLevelsPatch, ownOf, reviewPatchOf, withOwn } from "@shared/call-sheet-trades";
 import { callConfidence, confidenceSays } from "@shared/pilot";
-import { reclaimSays, triggerOf } from "@shared/propr";
+import { proprHeld, reclaimSays, triggerOf } from "@shared/propr";
 import type { ProprLive } from "@shared/propr-live";
 import { applyCallWrites } from "./call-sheet-api";
 import { callSheetStore } from "./storage";
@@ -76,13 +76,13 @@ export async function callOf(id: string): Promise<unknown | null> {
       coachSaidItWaitsFor: own.cond && typeof raw.trigger === "string" ? raw.trigger : undefined,
       checkedAs: raw.status === "planned" && rule ? (rule.close ? reclaimSays(rule.close, String(rule.price), rule.dir) : `price ${rule.dir} ${rule.price}`) : null,
     },
-    yours: { condition: own.cond?.said ?? null, entry: own.entry ?? null, stop: own.stop ?? null, target: own.target ?? null, comment: own.comment ?? null, checked: own.checked ?? null },
+    yours: { heldFromPropr: proprHeld(raw), condition: own.cond?.said ?? null, entry: own.entry ?? null, stop: own.stop ?? null, target: own.target ?? null, comment: own.comment ?? null, checked: own.checked ?? null },
     asThePageShowsIt: { entry: t.entry ?? null, stop: t.stop ?? null, target: t.target ?? null, status: t.status },
     propr: await onPropr(id),
   };
 }
 
-export async function editCall(input: { id: string; entry?: number | null; stop?: number | null; target?: number | null; condition?: string | null; comment?: string | null; checked?: boolean }): Promise<unknown> {
+export async function editCall(input: { id: string; entry?: number | null; stop?: number | null; target?: number | null; condition?: string | null; comment?: string | null; checked?: boolean; hold?: boolean | null }): Promise<unknown> {
   const raw = await read(input.id);
   if (!raw) return { error: `No call with id ${input.id}.` };
   const now = new Date().toISOString();
@@ -91,6 +91,12 @@ export async function editCall(input: { id: string; entry?: number | null; stop?
     const said = condPatch(t, input.condition ?? "", now);
     if ("error" in said) return said;
     t = { ...t, ...said };
+  }
+  if (input.hold !== undefined) {
+    const own = { ...ownOf(t), editedAt: now };
+    if (input.hold === null) delete own.hold;
+    else own.hold = input.hold;
+    t = { ...t, own };
   }
   const had = ownOf(t);
   if (input.entry !== undefined || input.comment !== undefined || input.checked !== undefined) {
