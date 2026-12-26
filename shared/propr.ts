@@ -10,7 +10,7 @@
 import { HL_TRADFI } from "./call-sheet";
 import { initialStop, isInferred, ownOf, postedAtSec, stopAt, stopPath, tradeEvents, withCond } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
-import { hlWire, sizeHlPlan } from "./hl-orders";
+import { HL_MIN_NOTIONAL, hlPrice, hlSize, hlWire, sizeHlPlan } from "./hl-orders";
 import { pilotPlan, type PilotPos } from "./pilot";
 import { OTHER } from "./propr-other";
 
@@ -65,6 +65,11 @@ export interface ProprTicket {
   risk: number;
   /** The coach was already in: taken at the price then, not at his entry. */
   market?: true;
+  /**
+   * A zone sold or bought in parts: `entry` and `size` are the first order, these the ones resting beyond it, and
+   * `risk` what is lost at the stop with every one of them filled.
+   */
+  rungs?: { entry: number; size: number }[];
 }
 /** One call, decided once. `why` says what kept it out. */
 export interface ProprDecision {
@@ -140,7 +145,7 @@ export const expired = (t: CoachTrade, nowMs: number): boolean => typeof t.expir
 /** A waiting call whose entry price is still far away: nothing to send yet. */
 export const waitsFar = (t: CoachTrade, mid: number): boolean => t.status === "planned" && typeof t.entry === "number" && Math.abs(t.entry - mid) > PROPR_LIMITS.near * mid;
 /** The coach has moved his stop or taken some off: the trade that is left is not the one he entered. */
-const touched = (t0: CoachTrade, nowMs: number): boolean => {
+export const touched = (t0: CoachTrade, nowMs: number): boolean => {
   const t = { ...t0, own: undefined };
   return tradeEvents(t).some((e) => e.kind === "tp" || e.kind === "close") || stopAt(stopPath(t), nowMs / 1000) !== initialStop(t);
 };
@@ -267,18 +272,34 @@ export function proprCall(t: CoachTrade): CoachTrade {
   return { ...c, inferred: t.inferred, ...(entry != null ? { entry } : {}), ...(stop != null ? { stop, stopInitial: stop, stopBy: "you" } : {}), ...(target != null ? { target, targetBy: "you" } : {}) };
 }
 
-/** From when a new call of a coach who ladders his bids is held: the owner sets how its rungs are sent first. */
-const LADDER_HOLD = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25) / 1000 };
+/** The coach who works his zone in parts, and from when his new calls are treated so. */
+const LADDER = { source: /^haven-loma$/, from: Date.UTC(2026, 11, 25) / 1000 };
+/** The owner's split of such a zone: this share at its near edge, the rest in equal parts at these shares of the way to its far edge. */
+export const LADDER_PARTS = { first: 1 / 3, at: [0.25, 0.5, 0.75] } as const;
+const ladders = (t: CoachTrade): boolean => (t.status === "planned" || t.status === "open") && LADDER.source.test(String(t.source ?? "")) && (saidSec(t) ?? 0) >= LADDER.from;
+/**
+ * The zone such a call is entered across: `near` is the edge price reaches first, `far` the one toward the stop.
+ * Null for any other call, and for a zone that does not lie between the stop and the target.
+ */
+export function ladderZone(t: CoachTrade): { near: number; far: number } | null {
+  if (!ladders(t) || (t.side !== "long" && t.side !== "short")) return null;
+  const z = (t as { entryZone?: unknown }).entryZone;
+  if (!Array.isArray(z) || z.length !== 2 || !z.every((x) => typeof x === "number" && x > 0) || z[0] === z[1]) return null;
+  const [lo, hi] = [Math.min(z[0], z[1]), Math.max(z[0], z[1])];
+  const stop = initialStop(t);
+  if (stop == null || !(t.side === "long" ? stop < lo : stop > hi)) return null;
+  return t.side === "long" ? { near: hi, far: lo } : { near: lo, far: hi };
+}
 /**
  * Whether a call not yet traded is held back from Propr until the owner lets it go: one saved with `hold`, or a new call
- * of a coach whose zone is bid in rungs. The owner's own word (`own.hold`) stands over both.
+ * of the coach who works a zone that names no zone to work. The owner's own word (`own.hold`) stands over both.
  */
 export function proprHeld(t: CoachTrade): boolean {
   // Also once the coach is in: it is not taken at the price now behind the owner's back.
   if (t.status !== "planned" && t.status !== "open") return false;
   const mine = ownOf(t).hold;
   if (typeof mine === "boolean") return mine;
-  return t.hold === true || (LADDER_HOLD.source.test(String(t.source ?? "")) && (saidSec(t) ?? 0) >= LADDER_HOLD.from);
+  return t.hold === true || (ladders(t) && !ladderZone(t));
 }
 
 /** How far the owner may scale one call's risk, down and up. */
@@ -286,7 +307,7 @@ export const SCALE_MIN = 0.25;
 export const SCALE_MAX = 2;
 
 /** A reason that passes: the call is looked at again, not put aside. */
-export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout)/.test(why);
+export const proprLater = (why: string | null): boolean => !!why && /^(too much is at risk already|needs too much margin|could pass the day's limit|the day's loss limit is reached|already (long|short) |opposes the |waits for a breakout|price is past the breakout|price is past his zone|price is far from his zone)/.test(why);
 
 const no = (why: string) => ({ ticket: null, why });
 
@@ -324,6 +345,14 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const per = Math.abs(plan.entry - plan.stop);
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
   if (plan.target != null && dir * (m.mid - plan.target) >= 0) return no("price is past the target");
+  const zone = m.other ? null : ladderZone(t);
+  // His own entry outside the zone is one price of his: a plain order there, as any call he corrected.
+  const his = ownOf(t).at?.entry && typeof ownOf(t).entry === "number" ? ownOf(t).entry! : null;
+  if (zone && (his == null || (dir * (his - zone.near) <= 0 && dir * (his - zone.far) > 0))) {
+    // The coach is in and has taken some off or moved his stop: what is left is not the trade he entered.
+    if (!waiting && touched(t, nowMs)) return no("he has changed it since");
+    return laddered(t, plan, { near: his ?? zone.near, far: zone.far }, m, size, book, scale);
+  }
   if (!waiting && (dir * (m.mid - plan.entry)) / per > PROPR_LIMITS.drift) return no("price has left the entry");
   // A limit on the far side of price fills at once, before the breakout the coach is waiting for: it waits for price to get there.
   if (waiting && dir * (m.mid - plan.entry) < 0) return no("waits for a breakout");
@@ -358,6 +387,52 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
   if (book.margin + z.notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
   return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(now ? { market: true as const } : {}) }, why: null };
+}
+
+/**
+ * A zone worked in parts, as the owner set it for the coach who does: a third at its near edge, or at the price now
+ * once price is inside it, and the rest in three equal orders resting on toward its far edge. One stop for all, and
+ * the whole of it filled loses what one trade may. `zone.near` is the owner's own entry where he gave one inside it. Price beyond the
+ * zone, between it and the stop, waits for price to come back into it.
+ */
+function laddered(t: CoachTrade, plan: { side: "long" | "short"; entry: number; stop: number; target: number | null }, zone: { near: number; far: number }, m: ProprMarket, size: number, book: ProprBook, scale: number): { ticket: ProprTicket | null; why: string | null } {
+  const long = plan.side === "long";
+  const dir = long ? 1 : -1;
+  if (dir * (m.mid - zone.far) < 0) return no("price is past his zone");
+  // Whether he is in or not: an order is not kept resting for a zone price has left far behind.
+  if (Math.abs(zone.near - m.mid) > PROPR_LIMITS.near * m.mid) return no("price is far from his zone");
+  const near = zone.near;
+  const inside = dir * (m.mid - near) <= 0;
+  const start = inside ? m.mid : near;
+  const first = inside ? m.mid * (1 + dir * PROPR_LIMITS.cross) : near;
+
+  const other = book.sides.get(m.coin);
+  if (other) return no(other === plan.side ? `already ${other} ${m.coin}` : `opposes the ${other} on ${m.coin}`);
+  if (book.day <= -PROPR_LIMITS.dayLoss * size) return no("the day's loss limit is reached");
+
+  // The zone is his own: the one price written down for it is not what is traded, so it does not halve the size.
+  const inferred = isInferred(t, "stop") || isInferred(t, "target") || (Array.isArray(t.inferred) && t.inferred.some((x) => x === "trigger" || x === "tf"));
+  const risk = size * PROPR_LIMITS.risk * (inferred ? 0.5 : 1) * Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+  const stop = hlPrice(plan.stop, m.szDecimals);
+  const rest = (1 - LADDER_PARTS.first) / LADDER_PARTS.at.length;
+  const parts = [{ px: hlPrice(first, m.szDecimals), w: LADDER_PARTS.first }, ...LADDER_PARTS.at.map((f) => ({ px: hlPrice(start + f * (zone.far - start), m.szDecimals), w: rest }))];
+  // What one unit of the whole loses at the stop, fees in and out, every part filled.
+  const per = parts.reduce((x, p) => x + p.w * (Math.abs(p.px - stop) + p.px * 2 * PROPR_FEE), 0);
+  if (!(per > 0)) return no("stop is at the entry");
+  const all = risk / per;
+  const z = sizeHlPlan({ asset: 0, szDecimals: m.szDecimals, long, entry: first, stop: plan.stop, target: plan.target, risk: all * LADDER_PARTS.first * Math.abs(parts[0].px - stop) });
+  if (z.problems.length) return no(z.problems[0]);
+  // Only parts still beyond the first, on the stop's side of it and short of the stop, and large enough to be an order.
+  const rungs = parts
+    .slice(1)
+    .map((p) => ({ entry: p.px, size: hlSize(all * p.w, m.szDecimals) }))
+    .filter((r) => dir * (r.entry - z.entry) < 0 && dir * (r.entry - stop) > 0 && r.size * r.entry >= HL_MIN_NOTIONAL);
+  const every = [{ entry: z.entry, size: z.size }, ...rungs];
+  const loss = every.reduce((x, r) => x + r.size * (Math.abs(r.entry - z.stop) + r.entry * 2 * PROPR_FEE), 0);
+  const notional = every.reduce((x, r) => x + r.size * r.entry, 0);
+  if ((book.filled ?? book.openRisk) + loss > PROPR_LIMITS.openRisk * size * (1 + 1e-9)) return no("too much is at risk already");
+  if (book.margin + notional / (m.leverage ?? proprLeverage(m.coin)) > PROPR_LIMITS.margin * size) return no("needs too much margin");
+  return { ticket: { coin: m.coin, side: plan.side, entry: z.entry, stop: z.stop, target: z.target, size: z.size, risk: Math.round(loss * 100) / 100, ...(inside ? { market: true as const } : {}), rungs }, why: null };
 }
 
 /* -------------------------------- the orders ------------------------------- */
