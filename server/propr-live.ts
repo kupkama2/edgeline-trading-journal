@@ -41,8 +41,13 @@ const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 2
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const tell = (text: string) => void sendTelegram(`Propr: ${text}`).catch(() => false);
 
-export async function readLive(): Promise<ProprLive | null> {
-  const row = await callSheetStore.get("meta", "proprLive");
+/**
+ * The record. `fresh` reads it from the database, not from what this server kept of it for up to a minute: during a
+ * deploy two servers take turns at the lock, and the one that acted on its own copy wrote over what the other had
+ * just saved (a Stop, a trade taken). Whoever holds the lock reads it fresh; the page's own read does not need to.
+ */
+export async function readLive(fresh = false): Promise<ProprLive | null> {
+  const row = await callSheetStore.get("meta", "proprLive", fresh);
   if (!row) return null;
   // Left to throw: a record of real orders that cannot be read must not be started over.
   const d = JSON.parse(row.body) as ProprLive;
@@ -428,11 +433,25 @@ const wideStop = (c: CoachTrade | undefined | null, k: { coin: string; stop: num
 const SEEDED_BEFORE = Date.UTC(2026, 11, 25, 18, 35);
 /** How often an order nobody follows was asked to be cancelled, by its id. */
 const strayTries = new Map<string, number>();
+/** How old an order must be before it counts as one nobody follows. */
+const STRAY_AGE_MS = 3 * 60_000;
+/** When this server began (ms). For its first minutes the one it replaces may still be making passes. */
+let began = Date.now();
+export const setBegan = (ms: number): void => void (began = ms);
+/** No new trade is sent this soon after the start; what is on is followed as ever. */
+const SETTLE_MS = 3 * 60_000;
+/** The lost ladder waits longer: it is sent again only once. */
+const LOST_MS = 6 * 60_000;
+/**
+ * Trades whose resting order the server being replaced at a deploy took back by mistake (26 Dec 2026), by the call
+ * and the moment it was sent: sent again, once, when that server is surely gone.
+ */
+const LOST: Record<string, number> = { "2026-12-25-loma-zec-1": 1798246185198 };
 /** When the account was last read (ms). */
 let readAt = 0;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
 async function pass(now: number): Promise<void> {
-  const kept = await readLive();
+  const kept = await readLive(true);
   if (!kept) return;
   let doc = kept;
   if (doc.test?.state === "running") {
@@ -607,7 +626,8 @@ async function pass(now: number): Promise<void> {
   const strays = (calls.size ? await listed.all().catch(() => [] as PxOrder[]) : []).filter((o) => isLive(o) && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && !(num(o.cumulativeQuantity) > 0) && !followed.has(o.base) && !followed.has(short(o.asset)) && !positions.some((p) => short(p.base) === short(o.base)) && (strayTries.get(o.orderId) ?? 0) < 3);
   for (const o of strays) {
     const ms = ulidMs(o.intentId);
-    if (ms == null || now - ms > PROPR_LIMITS.staleWaitMs) continue;
+    // One just sent may be followed by the other server of a deploy, whose record is newer: left alone at first.
+    if (ms == null || now - ms < STRAY_AGE_MS || now - ms > PROPR_LIMITS.staleWaitMs) continue;
     if (!Array.from(calls.keys()).some((id) => ["entry", "entry2", "entry3", "entry4"].some((part) => idOf(account, ms, id, part) === o.intentId))) continue;
     strayTries.set(o.orderId, (strayTries.get(o.orderId) ?? 0) + 1);
     try {
@@ -628,6 +648,7 @@ async function pass(now: number): Promise<void> {
   }
   // Taken back only because price left: the call still stands, and goes out again when price is near.
   const back = new Set(doc.trades.filter((t) => t.state === "done" && AGAIN.includes(t.how ?? "") && !t.filledAt && !t.quit).map((t) => t.id));
+  if (now - began > LOST_MS) for (const t of doc.trades) if (t.state === "done" && t.how === "cancelled" && !t.filledAt && LOST[t.id] === t.at) back.add(t.id);
   if (back.size) {
     for (const t of doc.trades) if (back.has(t.id) && t.how === "did not fill") (doc.unfilled ??= {})[t.id] = (doc.unfilled[t.id] ?? 0) + 1;
     doc.trades = doc.trades.filter((t) => !back.has(t.id));
@@ -649,7 +670,8 @@ async function pass(now: number): Promise<void> {
     if (at < SEEDED_BEFORE && c && c.status === "planned" && triggerOf(c)?.close && !doc.trades.some((t) => t.id === id && t.state !== "resting")) delete doc.triggered![id];
   }
 
-  if (!off) {
+  // Not while the server this one replaces may still act on a record without it: it would take the order back.
+  if (!off && now - began > SETTLE_MS) {
     const seen = new Set(doc.decisions.map((d) => d.id));
     const fresh = Array.from(calls.values())
       .map((c) => ({ c, posted: saidSec(c) }))
@@ -885,7 +907,7 @@ async function clear(account: string, coin: string): Promise<boolean> {
 /** The whole way of a trade on the smallest order there is: in with its stop and target, the stop moved, out. */
 async function runTest(which: "test" | "testOther"): Promise<LiveTest> {
   const TEST = which === "test" ? TEST_COIN : TEST_OTHER;
-  const doc = (await readLive()) ?? emptyLive(SIZE());
+  const doc = (await readLive(true)) ?? emptyLive(SIZE());
   const test: LiveTest = { at: new Date().toISOString(), state: "running", steps: [] };
   const step = (what: string, ok: boolean, note?: string) => {
     test.steps.push({ what, ok, ...(note ? { note } : {}) });
@@ -981,7 +1003,7 @@ export function registerProprLiveRoutes(app: Express): void {
     if (!want.success) return res.status(400).json({ message: "A Propr key starts with pk_." });
     try {
       const accounts = await propr.accounts(want.data.key);
-      const doc = await readLive();
+      const doc = await readLive(true);
       if (!accounts.length) return res.status(409).json({ message: "This key has no active challenge." });
       if (doc && (doc.on || doc.trades.some((t) => t.state !== "done")) && !accounts.some((a) => a.id === doc.account)) return res.status(409).json({ message: "This key is another account's. Stop first." });
       await saveProprKey(want.data.key);
@@ -997,7 +1019,7 @@ export function registerProprLiveRoutes(app: Express): void {
     try {
       const done = await until(() =>
         alone(async () => {
-          const doc = (await readLive()) ?? emptyLive(SIZE());
+          const doc = (await readLive(true)) ?? emptyLive(SIZE());
           if (want.data.do === "scale") {
             // The risk of one call, for an order not filled yet or a call still waiting: the order is sent again at that size.
             const id = want.data.id ?? "";
