@@ -34,6 +34,7 @@ export interface PxOrder {
   quantity: string;
   triggerPrice: string | null;
   cumulativeQuantity: string;
+  reduceOnly?: boolean;
 }
 export interface PxPosition {
   positionId: string;
@@ -314,11 +315,14 @@ export const num = (v: unknown): number => {
 };
 const LIVE_ORDER = ["pending", "open", "partially_filled"];
 export const isLive = (o: Pick<PxOrder, "status">): boolean => LIVE_ORDER.includes(o.status);
-/** The side of the position an order opens or takes off. Null when Propr leaves it out and the order's price does not tell. */
-export const orderSide = (o: Pick<PxOrder, "positionSide" | "side" | "triggerPrice">): "long" | "short" | null =>
-  o.positionSide === "long" || o.positionSide === "short" ? o.positionSide : num(o.triggerPrice) > 0 ? (o.side === "sell" ? "long" : "short") : null;
-/** Orders of a coin that may be of a trade on `side`: the other side's are another trade's, never touched for this one. */
-export const onSide = <T extends PxOrder>(orders: T[], side: "long" | "short"): T[] => orders.filter((o) => (orderSide(o) ?? side) === side);
+/** The side of the position an order opens or takes off. Where Propr leaves it out it is told by what the order does: one that takes off sells a long. */
+export const orderSide = (o: Pick<PxOrder, "positionSide" | "side" | "type" | "triggerPrice" | "reduceOnly">): "long" | "short" => {
+  if (o.positionSide === "long" || o.positionSide === "short") return o.positionSide;
+  const exit = o.reduceOnly ?? (num(o.triggerPrice) > 0 || /stop|take/i.test(o.type));
+  return exit === (o.side === "sell") ? "long" : "short";
+};
+/** Orders of a coin on one side: the other side's are another trade's, never touched for this one. */
+export const onSide = <T extends PxOrder>(orders: T[], side: "long" | "short"): T[] => orders.filter((o) => orderSide(o) === side);
 const DONE = ["win", "loss", "be", "closed"];
 const EPS = 1e-9;
 /** How long a stop that was sent is waited for before another is. Price past the stop closes the position meanwhile. */
@@ -347,7 +351,7 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
   // What the followed trades stand at now is in both results: taken out, as their risk is counted whole, from the entry.
   let now = 0;
   for (const p of positions) takeSide(book, p.base, p.positionSide === "short" ? "short" : "long");
-  for (const o of orders) if (isLive(o)) for (const s of [orderSide(o) ?? (["long", "short"] as const)].flat()) takeSide(book, o.base, s);
+  for (const o of orders) if (isLive(o)) takeSide(book, o.base, orderSide(o));
   for (const t of doc.trades) {
     if (t.state === "done") continue;
     const k = t.ticket;
