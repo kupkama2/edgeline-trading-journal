@@ -15,28 +15,44 @@ export const plain = (e: unknown): string => {
 /** Refused, with nothing done: the next press is a new one. After any other failure the same press is sent again, so nothing goes out twice. */
 const nothingDone = (e: unknown) => /^4\d\d: /.test(String((e as Error)?.message ?? e));
 
-/** Sends an act, each press under a number of its own. */
-export function useProprSend() {
+interface Sending {
+  busy: boolean;
+  done: string | null;
+  error: string | null;
+  /** The press under way or without an answer yet, and what it was for. */
+  press?: { nonce: string; of: string };
+}
+const IDLE: Sending = { busy: false, done: null, error: null };
+/** What became of each card of this visit: one closed and shown again is not a new one to press. */
+const cards = new Map<string, Sending>();
+
+/** Sends an act, each press under a number of its own. Sent again after a lost answer, the same act keeps its number; another act never gets it. */
+export function useProprSend(card?: string) {
   const qc = useQueryClient();
-  const nonce = useRef<string | null>(null);
-  const [state, setState] = useState<{ busy: boolean; done: string | null; error: string | null }>({ busy: false, done: null, error: null });
+  const [state, setState] = useState<Sending>(() => (card && cards.get(card)) || IDLE);
+  const now = useRef(state);
+  const put = (x: Sending) => {
+    now.current = x;
+    if (card) cards.set(card, x);
+    setState(x);
+  };
   const send = async (act: DeskAct, check?: DeskCheck): Promise<boolean> => {
-    setState({ busy: true, done: null, error: null });
+    if (now.current.busy) return false;
+    const of = JSON.stringify(act);
+    const press = now.current.press?.of === of ? now.current.press : { of, nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}` };
+    put({ busy: true, done: null, error: null, press });
     let ok = false;
     try {
       if (check?.live) {
-        await apiRequest("POST", "/api/call-sheet/propr/live", check.live);
-        setState({ busy: false, done: "Sent", error: null });
+        await apiRequest("POST", "/api/call-sheet/propr/live", { ...check.live, nonce: press.nonce });
+        put({ busy: false, done: "Sent", error: null });
       } else {
-        nonce.current ??= `${Date.now()}-${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}`;
-        const out = (await (await apiRequest("POST", "/api/call-sheet/propr/desk", { act, nonce: nonce.current })).json()) as { done: string };
-        nonce.current = null;
-        setState({ busy: false, done: out.done, error: null });
+        const out = (await (await apiRequest("POST", "/api/call-sheet/propr/desk", { act, nonce: press.nonce, at: check?.at })).json()) as { done: string };
+        put({ busy: false, done: out.done, error: null });
       }
       ok = true;
     } catch (e) {
-      if (nothingDone(e)) nonce.current = null;
-      setState({ busy: false, done: null, error: plain(e) });
+      put({ busy: false, done: null, error: plain(e), ...(nothingDone(e) ? {} : { press }) });
     }
     void qc.invalidateQueries({ queryKey: PROPR_LIVE });
     void qc.invalidateQueries({ queryKey: PROPR_DESK });
@@ -48,16 +64,19 @@ export function useProprSend() {
 export const actButton = "rounded border border-primary bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50";
 
 /** What it would do, as the server says it, and the button that does it. */
-export function ProprAct({ act, quiet }: { act: DeskAct; quiet?: boolean }) {
-  const { busy, done, error, send } = useProprSend();
+export function ProprAct({ act, card, quiet }: { act: DeskAct; card: string; quiet?: boolean }) {
+  const { busy, done, error, send } = useProprSend(card);
   const q = useQuery<DeskCheck>({
-    queryKey: ["/api/call-sheet/propr/desk/check", JSON.stringify(act)],
+    queryKey: ["/api/call-sheet/propr/desk/check", card],
     queryFn: async () => (await apiRequest("POST", "/api/call-sheet/propr/desk/check", { act })).json(),
-    staleTime: Infinity,
-    gcTime: Infinity,
+    // Asked as the card opens; the line it was pressed with stays.
+    enabled: !done,
+    staleTime: done || busy ? Infinity : 0,
     retry: false,
     refetchOnWindowFocus: false,
   });
+  // Done, and opened again: the line went with the first showing.
+  if (done && !q.data) return <p className="text-[12px] text-muted-foreground" data-testid="propr-act">{done}</p>;
   // Refused already: the answer it stands under says why.
   if (quiet && q.isError && nothingDone(q.error)) return null;
   return (
@@ -65,7 +84,7 @@ export function ProprAct({ act, quiet }: { act: DeskAct; quiet?: boolean }) {
       <p className="font-mono">{q.data ? q.data.line : q.isError ? plain(q.error) : "…"}</p>
       {q.data && (
         <div className="flex items-center gap-2 pt-1">
-          <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data)} className={actButton} title="Goes to your Propr account when you press" data-testid="propr-act-press">
+          <button type="button" disabled={busy || !!done} onClick={() => void send(act, q.data).then((ok) => void (ok || q.refetch()))} className={actButton} title="Goes to your Propr account when you press" data-testid="propr-act-press">
             {busy ? `${q.data.button}…` : done ?? q.data.button}
           </button>
           {error && <span className="text-[11px] text-loss">{error}</span>}

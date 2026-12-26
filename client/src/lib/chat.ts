@@ -51,7 +51,7 @@ export interface ChatBubble {
   /** Orders and rules this answer set up (propose_orders), for him to arm. Known for answers of this visit. */
   proposals?: import("@shared/terminal-proposal").Proposal[];
   /** What this answer would do on the Propr account (propr_act), each with its button. Known for answers of this visit. */
-  desk?: import("@shared/propr-desk").DeskAct[];
+  desk?: { id: string; act: import("@shared/propr-desk").DeskAct }[];
   at: string;
   model?: string;
   usage?: { input: number; output: number; cached: number };
@@ -69,8 +69,8 @@ export type ChatEvent =
   | { t: "thread"; id: number; title: string }
   | { t: "text"; d: string }
   | { t: "thinking"; d: string }
-  | { t: "tool"; name: string; input: unknown }
-  | { t: "tool_done"; name: string; ok: boolean }
+  | { t: "tool"; id?: string; name: string; input: unknown }
+  | { t: "tool_done"; id?: string; name: string; ok: boolean }
   | { t: "done"; model: string; usage: { input: number; output: number; cached: number }; note?: string }
   | { t: "error"; message: string };
 

@@ -13,8 +13,8 @@ import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { pilotPlan } from "@shared/pilot";
 import { OTHER, otherMarket } from "@shared/propr-other";
 import { PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprJudge, proprLeverage, proprOrders, type ProprMarket, type ProprTicket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, isLive, liveBook, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
-import { cameWith, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
+import { LIVE_LIMITS, dayHolds, isLive, liveBook, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveOrder, type LiveTrade, type ProprLive, type PxPosition } from "@shared/propr-live";
+import { cameWith, waitsFor, deskAct, deskNonce, deskOf, exitsOf, handId, kindOf, opens, orderSays, shortCoin, sideOf, type Desk, type DeskAct, type DeskCheck, type DeskPx } from "@shared/propr-desk";
 import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
@@ -101,14 +101,26 @@ async function ticketOf(n: Now, a: Extract<DeskAct, { do: "open" }>, id: string,
   const call: CoachTrade = { id, source: "you", instrument: shortCoin(market.coin), status: a.entry == null ? "open" : "planned", side: a.side, entry, stop: a.stop, ...(a.target == null ? {} : { target: a.target }), postedAt: new Date(now).toISOString() };
   const day = results(await propr.fills(account), n.positions, now).day;
   const book = liveBook(doc, n.positions, n.orders, day);
-  const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale);
-  if (!ticket) return no(why === "waits for a breakout" ? `Price is already past ${hlWire(entry)}: a limit there fills at once. Leave the entry out to go in at the price now.` : `Not sent: ${why}.`);
-  // What is on by hand and not followed counts too, to the stop it has.
+  // What is on by hand and not followed takes its room too: its margin, and what it still loses from here to its stop.
   for (const p of n.positions) {
     if (tradeOf(n, p)) continue;
     const stop = deskOf([p], n.orders, () => null, () => null).positions[0].stop;
-    if (stop != null) book.openRisk += Math.max(0, (sideOf(p) === "long" ? 1 : -1) * (num(p.markPrice) - stop)) * num(p.quantity);
+    if (stop == null) return no(`The ${shortCoin(p.base)} ${sideOf(p)} on the account has no stop. Give it one first.`);
+    const loses = Math.max(0, (sideOf(p) === "long" ? 1 : -1) * (num(p.markPrice) - stop)) * num(p.quantity);
+    book.openRisk += loses;
+    book.filled = (book.filled ?? 0) + loses;
+    book.margin += num(p.marginUsed);
   }
+  for (const o of n.orders) {
+    if (!isLive(o) || !opens(o) || ownerOf(n, o)) continue;
+    const left = num(o.quantity) - num(o.cumulativeQuantity);
+    const px = num(o.price);
+    const stops = cameWith(o, n.orders, n.positions).filter((x) => kindOf(x, px) === "stop").map((x) => Math.abs(px - num(x.triggerPrice)));
+    if (stops.length) book.openRisk += Math.min(...stops) * left;
+    book.margin += (left * px) / proprLeverage(o.base);
+  }
+  const { ticket, why } = proprJudge(call, market, doc.size, book, now, scale);
+  if (!ticket) return no(why === "waits for a breakout" ? `Price is already past ${hlWire(entry)}: a limit there fills at once. Leave the entry out to go in at the price now.` : `Not sent: ${why}.`);
   if (!dayHolds(doc.size, book, ticket.risk)) no("Not sent: with everything else going wrong too, it could pass the day's limit.");
   return { call, ticket, leverage: market.leverage ?? 1 };
 }
@@ -118,8 +130,11 @@ const positionAt = (n: Now, id: string): PxPosition => n.positions.find((p) => p
 const asDesk = (n: Now, o: DeskPx) => deskOf(n.positions, [o], () => null, () => null).orders[0];
 const posSays = (p: PxPosition) => `${shortCoin(p.base)} ${sideOf(p)} ${hlWire(num(p.quantity))}`;
 
-/** Refused when the order is what keeps a position from being without a stop. */
+/** Refused when the order is what keeps a position, on now or once an order fills, from being without a stop. */
 function mayCancel(n: Now, o: DeskPx): void {
+  if (opens(o)) return;
+  const entry = waitsFor(o, n.orders);
+  if (entry && kindOf(o, num(entry.price)) !== "target") no(`It is the stop of an order that still waits (${orderSays(asDesk(n, entry))}). Cancel that order instead.`);
   const p = n.positions.find((x) => x.base === o.base && sideOf(x) === sideOf(o));
   if (!p || kindOf(o, num(p.markPrice)) !== "stop") return;
   const own = exitsOf(p, n.orders);
@@ -152,7 +167,7 @@ function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): DeskCheck {
   const name = t ? `${shortCoin(t.ticket.coin)} ${t.ticket.side}` : `${w!.instrument} ${w!.side}`;
   if (a.act === "close") {
     const rest = t!.state === "resting";
-    return { line: rest ? `Cancel ${name} @ ${hlWire(t!.ticket.entry)}${t!.ticket.rungs?.length ? " and the rest of its zone" : ""}` : `Close ${name} at the market`, button: rest ? "Cancel order" : "Close", live: { do: "close", id: a.id } };
+    return { line: rest ? `Cancel ${name} @ ${hlWire(t!.ticket.entry)}${t!.ticket.rungs?.length ? " and the rest of its zone" : ""}` : `Close ${name} at the market`, button: rest ? "Cancel order" : "Close", live: { do: "close", id: a.id, was: rest ? "resting" : "open" } };
   }
   if (a.act === "cut") {
     if (t!.state !== "open") no("It is not filled yet.");
@@ -172,7 +187,7 @@ function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): DeskCheck {
   const p = n.positions.find((x) => x.base === t!.ticket.coin && sideOf(x) === t!.ticket.side);
   const problem = mineProblem(t!, mine, t!.state === "open" && p ? num(p.markPrice) : null);
   if (problem) no(problem);
-  const says = (k: "stop" | "target") => (a[k] === undefined ? [] : [a[k] === null ? `${k} back to the coach's` : `${k} ${hlWire(a[k]!)}`]);
+  const says = (k: "stop" | "target") => (a[k] === undefined ? [] : [a[k] === null ? `${k} back to ${t!.id.startsWith("me:") ? "the one it began with" : "the coach's"}` : `${k} ${hlWire(a[k]!)}`]);
   return { line: `${name}: ${[...says("stop"), ...says("target")].join(", ")}`, button: "Set", live: { do: "edit", id: a.id, ...(a.stop === undefined ? {} : { stop: a.stop }), ...(a.target === undefined ? {} : { target: a.target }) } };
 }
 
@@ -180,7 +195,7 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
   if (a.do === "trade") return checkTrade(n, a);
   if (a.do === "open") {
     const { ticket: k } = await ticketOf(n, a, handId("check"), true);
-    return { line: `${shortCoin(k.coin)} ${k.side} ${hlWire(k.size)} ${a.entry == null ? "at the market" : `@ ${hlWire(k.entry)}`} · stop ${hlWire(k.stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`, button: "Open trade" };
+    return { line: `${shortCoin(k.coin)} ${k.side} ${hlWire(k.size)} ${a.entry == null ? "at the market" : `@ ${hlWire(k.entry)}`} · stop ${hlWire(k.stop)}${k.target == null ? "" : ` · target ${hlWire(k.target)}`} · risk ${usd(k.risk)}`, button: "Open trade", ...(a.entry == null ? { at: k.entry } : {}) };
   }
   if (a.do === "cancel") {
     const o = orderAt(n, a.order);
@@ -204,10 +219,65 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
 /** What an act would do. Nothing is sent. Refused (DeskNo) with the reason when it cannot be done. */
 export const deskCheck = async (a: DeskAct): Promise<DeskCheck> => check(await look(), a);
 
-/** Carry one act out. Under the sender's lock, on the account as it is now. Answers with what was done. */
-async function carry(a: DeskAct, nonce: string): Promise<string> {
+/** Send orders of a press that may have been made before: one already on Propr has arrived, whatever the answer to it is now. */
+async function sendOnce(account: string, orders: LiveOrder[]): Promise<void> {
+  try {
+    await propr.send(account, orders);
+  } catch (err) {
+    if (!(err instanceof ProprRefused) && !(err instanceof ProprNoAnswer)) throw err;
+    const there = await propr.orders(account).catch(() => {
+      throw new DeskUnsure("Propr did not answer");
+    });
+    if (!there.some((o) => o.intentId === orders[0].intentId)) throw err;
+  }
+}
+
+/** Cancel an order, and what came with it once it is sure that none of it filled. One that did is a position: it is left with a stop. */
+async function cancelOrder(n: Now, o: DeskPx, ms: number, nonce: string): Promise<string> {
+  const { account } = n;
+  const side = sideOf(o);
+  const came = cameWith(o, n.orders, n.positions);
+  const onOf = (list: PxPosition[]) => list.find((p) => p.base === o.base && sideOf(p) === side) ?? null;
+  const before = num(onOf(n.positions)?.quantity);
+  const took = await propr.cancel(account, o.orderId);
+  let left: DeskPx[] = [];
+  let on: PxPosition | null = null;
+  const end = await until(async () => {
+    [left, on] = await Promise.all([propr.orders(account) as Promise<DeskPx[]>, propr.positions(account).then(onOf)]);
+    const x = left.find((y) => y.orderId === o.orderId);
+    if (x && isLive(x)) return null;
+    // A position that grew is a fill, whether or not the order says so; an order that filled has one to show.
+    if (opens(o) && num(on?.quantity) > before * (1 + 1e-9)) return "filled";
+    if (x) return num(x.cumulativeQuantity) > num(o.cumulativeQuantity) || x.status === "filled" ? (opens(o) && !on ? null : "filled") : "gone";
+    // No longer listed, it is gone only if Propr took the cancel.
+    return took ? "gone" : null;
+  });
+  if (!end) return unsure("Propr does not say what became of the order. Look at the account before trying again.");
+  if (!opens(o)) return end === "filled" ? "It had filled first." : "Cancelled.";
+  if (end === "gone" && !(num(o.cumulativeQuantity) > 0)) {
+    for (const x of came) if (left.some((y) => y.orderId === x.orderId && isLive(y))) await propr.cancel(account, x.orderId);
+    return "Cancelled.";
+  }
+  const p = on as PxPosition | null;
+  if (!p) return end === "gone" ? "Cancelled." : "It had filled first.";
+  const covered = exitsOf(p, left).some((x) => kindOf(x, num(p.markPrice)) === "stop" && num(x.quantity) >= num(p.quantity) * (1 - 1e-9));
+  if (covered) return `It had filled first: ${posSays(p)} is on, with its stop.`;
+  const old = came.find((x) => kindOf(x, num(o.price)) === "stop") ?? n.orders.find((x) => isLive(x) && !opens(x) && x.base === o.base && sideOf(x) === side && kindOf(x, num(p.markPrice)) === "stop");
+  if (old) {
+    const id = idOf(account, ms, p.positionId, `kept stop ${nonce}`);
+    const ok = await sendOnce(account, [stopOrder(account, p.base, side, p.positionId, num(p.quantity), num(old.triggerPrice), id)]).then(
+      () => until(async () => ((await propr.orders(account)) as DeskPx[]).some((x) => x.intentId === id && isLive(x))),
+      () => false,
+    );
+    if (ok) return `It had filled first: ${posSays(p)} is on, its stop put back at ${hlWire(num(old.triggerPrice))}.`;
+  }
+  return unsure(`It had filled first: ${posSays(p)} is on WITHOUT a stop. Give it one or close it now.`);
+}
+
+/** Carry one act out. Under the sender's lock, on the account as it is now. Answers with what was done. `at` is the price the card was made at. */
+async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
   const ms = Number(nonce.slice(0, 13));
-  // The orders' ids are made of it, and the time an order is given to show on Propr runs from it.
+  // The ids of a close and of a stop are made of it.
   if (Math.abs(Date.now() - ms) > 10 * 60_000) no("That press is too old. Press again.");
   const n = await look();
   const { doc, account } = n;
@@ -215,11 +285,14 @@ async function carry(a: DeskAct, nonce: string): Promise<string> {
     const id = handId(nonce);
     // The same press again, after an answer that was lost.
     const had = doc.trades.find((t) => t.id === id);
-    if (had) return had.state === "done" ? no(`That order is off: ${had.how ?? ""}`) : "Already sent.";
+    if (had) return had.state === "done" ? no(`That order is off: ${had.how ?? ""}`) : had.sends[0]?.refused ? no(`Propr refused it: ${had.sends[0].refused}`) : "Already sent.";
     const { call, ticket, leverage } = await ticketOf(n, a, id, false);
+    if (at != null && Math.abs(ticket.entry - at) > PROPR_LIMITS.drift * Math.abs(at - ticket.stop)) no("Price has moved since this was worked out. Look at it again.");
     const plan = pilotPlan(call)!;
-    const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, ms, id, part));
-    const t: LiveTrade = { id, source: "you", instrument: call.instrument, ticket, leverage, at: ms, posted: ms, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
+    // From now, not from the press: how long it is given to show on Propr is counted from here.
+    const sent = Date.now();
+    const { orderGroupId, orders } = proprOrders(account, ticket, (part) => idOf(account, sent, id, part));
+    const t: LiveTrade = { id, source: "you", instrument: call.instrument, ticket, leverage, at: sent, posted: sent, plan: { entry: plan.entry, stop: plan.stop }, state: "resting", stop: ticket.stop, took: [], sends: [{ orderGroupId, orders, sent: 0 }], n: 0 };
     doc.trades = [t, ...doc.trades];
     // Kept before it is sent: whatever comes back, the sender follows it from here.
     await saveLive(doc);
@@ -231,18 +304,7 @@ async function carry(a: DeskAct, nonce: string): Promise<string> {
   const c = await check(n, a);
   if (c.live) no("Edgeline follows that trade now. Look again.");
   if (a.do === "cancel") {
-    const o = orderAt(n, a.order);
-    await propr.cancel(account, o.orderId);
-    let left: DeskPx[] = [];
-    const after = await until(async () => {
-      left = (await propr.orders(account)) as DeskPx[];
-      const x = left.find((y) => y.orderId === o.orderId);
-      return !x || !isLive(x) ? { was: x ?? o } : null;
-    });
-    if (!after) return unsure("Propr still shows the order. Look again in a moment.");
-    if (num(after.was.cumulativeQuantity) > 0 || after.was.status === "filled") return opens(o) ? "It had filled first: it is a position now, with its stop." : "It had filled first.";
-    if (opens(o)) for (const x of cameWith({ ...o, ...after.was }, left, await propr.positions(account))) await propr.cancel(account, x.orderId);
-    return "Cancelled.";
+    return cancelOrder(n, orderAt(n, a.order), ms, nonce);
   }
   if (a.do === "trade") return no("That trade is changed on its own page.");
   const p = positionAt(n, a.position);
@@ -252,7 +314,7 @@ async function carry(a: DeskAct, nonce: string): Promise<string> {
     const had = num(p.quantity);
     const qty = a.pct == null ? had : hlSize((had * a.pct) / 100, szDecimals);
     if (!(qty > 0)) no("That part is too small to sell.");
-    await propr.send(account, [outOrder(account, p.base, side, p.positionId, qty, a.pct == null, idOf(account, ms, p.positionId, `out ${nonce}`))]);
+    await sendOnce(account, [outOrder(account, p.base, side, p.positionId, qty, a.pct == null, idOf(account, ms, p.positionId, `out ${a.pct ?? "all"} ${nonce}`))]);
     const done = await until(async () => {
       const x = (await propr.positions(account)).find((y) => y.positionId === p.positionId);
       return a.pct == null ? !x : !x || num(x.quantity) < had;
@@ -272,8 +334,8 @@ async function carry(a: DeskAct, nonce: string): Promise<string> {
     const same = (o: DeskPx) => Math.abs(num(o.triggerPrice) - px) <= px * 1e-9 && num(o.quantity) >= num(p.quantity) * (1 - 1e-9);
     let keep = old.find(same)?.orderId;
     if (!keep) {
-      const id = idOf(account, ms, p.positionId, `${which} ${nonce}`);
-      await propr.send(account, [(which === "stop" ? stopOrder : targetOrder)(account, p.base, side, p.positionId, num(p.quantity), px, id)]);
+      const id = idOf(account, ms, p.positionId, `${which} ${px} ${nonce}`);
+      await sendOnce(account, [(which === "stop" ? stopOrder : targetOrder)(account, p.base, side, p.positionId, num(p.quantity), px, id)]);
       // The one before goes only once the new one is seen on the book.
       const on = await until(async () => ((await propr.orders(account)) as DeskPx[]).find((o) => o.intentId === id && isLive(o)));
       if (!on) return unsure(`Propr does not show the new ${which} yet. The old one stays.`);
@@ -284,8 +346,8 @@ async function carry(a: DeskAct, nonce: string): Promise<string> {
   return "Set.";
 }
 
-export async function deskDo(a: DeskAct, nonce: string): Promise<string> {
-  const done = await until(() => alone(() => carry(a, nonce)));
+export async function deskDo(a: DeskAct, nonce: string, at?: number): Promise<string> {
+  const done = await until(() => alone(() => carry(a, nonce, at)));
   return done ?? no("Busy. Try again.");
 }
 
@@ -322,7 +384,7 @@ export function registerProprDeskRoutes(app: Express): void {
     const nonce = deskNonce.safeParse(req.body?.nonce);
     if (!a.success || !nonce.success) return res.status(400).json({ message: "That is not something the desk can do." });
     try {
-      res.json({ done: await deskDo(a.data, nonce.data) });
+      res.json({ done: await deskDo(a.data, nonce.data, typeof req.body?.at === "number" && req.body.at > 0 ? req.body.at : undefined) });
     } catch (err) {
       said(res, err);
     }

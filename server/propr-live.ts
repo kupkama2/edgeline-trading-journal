@@ -23,7 +23,7 @@ import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
 import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
-import { handCall, isHand } from "@shared/propr-desk";
+import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
@@ -536,7 +536,7 @@ async function pass(now: number): Promise<void> {
       // Not a zone worked in parts: its first order rests at the zone's edge whether or not he is in.
       const late = t.state === "resting" && !level && !t.ticket.rungs && call?.status === "open" && now - t.at > 60_000 ? AGAIN[1] : null;
       // A breakout's order at the price of a minute ago that did not fill: looked at again, at the price now.
-      const unfilled = t.state === "resting" && !level && !hand && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
+      const unfilled = t.state === "resting" && !level && t.ticket.market && call?.status === "planned" && now - t.at > 60_000 ? "did not fill" : null;
       // What still rests of a zone partly on counts the same way.
       const full = (t.state === "resting" ? onNow + t.ticket.risk : t.rest ? onNow + t.rest : 0) > PROPR_LIMITS.openRisk * doc.size * (1 + 1e-9) ? AGAIN[3] : null;
       const resized = t.state === "resting" && !level && !hand && (doc.scale?.[t.id] ?? 1) !== (t.scale ?? 1) ? AGAIN[4] : null;
@@ -830,7 +830,7 @@ export function registerProprLiveRoutes(app: Express): void {
     }
   });
   app.post("/api/call-sheet/propr/live", async (req: Request, res: Response) => {
-    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish() }).safeParse(req.body);
+    const want = z.object({ do: z.enum(["test", "testOther", "start", "stop", "close", "edit", "scale", "cut"]), id: z.string().max(200).optional(), x: z.number().min(SCALE_MIN).max(SCALE_MAX).optional(), pct: z.number().min(5).max(95).optional(), stop: z.number().positive().nullish(), target: z.number().positive().nullish(), was: z.enum(["resting", "open"]).optional(), nonce: deskNonce.optional() }).safeParse(req.body);
     if (!want.success) return res.status(400).json({ message: "Send test, start or stop." });
     if (!(await enabled())) return res.status(409).json({ message: "There is no Propr key on the server." });
     try {
@@ -854,8 +854,11 @@ export function registerProprLiveRoutes(app: Express): void {
             // Part of a filled trade off at the market; the next pass does it.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state === "open");
             if (!t) return { message: "That trade is not on." };
+            // The same press again, after an answer that was lost.
+            const at = new Date(want.data.nonce ? Number(want.data.nonce.slice(0, 13)) : Date.now()).toISOString();
+            if (t.cuts?.some((k) => k.at === at)) return {};
             if ((t.cuts ?? []).some((k) => !t.took.includes(k.at))) return { message: "One part is being taken off already." };
-            t.cuts = [...(t.cuts ?? []), { at: new Date().toISOString(), pct: want.data.pct ?? 50 }];
+            t.cuts = [...(t.cuts ?? []), { at, pct: want.data.pct ?? 50 }];
             await save(doc);
           } else if (want.data.do === "edit") {
             // The owner's stop and target for one trade; null takes his away. The next pass moves the orders.
@@ -879,6 +882,8 @@ export function registerProprLiveRoutes(app: Express): void {
             // Marked here; the next pass cancels what waits or closes what is on, and the call is not taken again.
             const t = doc.trades.find((x) => x.id === want.data.id && x.state !== "done");
             if (!t) return { message: "That trade is not running." };
+            // Asked for as the cancel of an order: one that has filled since is not sold for it.
+            if (want.data.was && t.state !== want.data.was) return { message: t.state === "open" ? "It has filled since. Look again." : "It is not filled. Look again." };
             t.quit = true;
             await save(doc);
           } else if (want.data.do === "stop") {

@@ -1124,8 +1124,8 @@ export type ChatEvent =
   | { t: "thread"; id: number; title: string }
   | { t: "text"; d: string }
   | { t: "thinking"; d: string }
-  | { t: "tool"; name: string; input: unknown }
-  | { t: "tool_done"; name: string; ok: boolean }
+  | { t: "tool"; id?: string; name: string; input: unknown }
+  | { t: "tool_done"; id?: string; name: string; ok: boolean }
   | { t: "done"; model: string; usage: { input: number; output: number; cached: number }; note?: string }
   | { t: "error"; message: string };
 
@@ -1314,9 +1314,9 @@ export async function runChat(opts: {
       // Every call of the round, together, and every result back in one message.
       const results = await Promise.all(
         calls.map(async (c): Promise<Beta.BetaToolResultBlockParam> => {
-          emit({ t: "tool", name: c.name, input: c.input });
+          emit({ t: "tool", id: c.id, name: c.name, input: c.input });
           const out = await runTool(userId, c.name, c.input);
-          emit({ t: "tool_done", name: c.name, ok: out.ok });
+          emit({ t: "tool_done", id: c.id, name: c.name, ok: out.ok });
           return { type: "tool_result", tool_use_id: c.id, content: out.content, ...(out.ok ? {} : { is_error: true }) };
         }),
       );

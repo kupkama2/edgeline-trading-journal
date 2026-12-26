@@ -128,7 +128,7 @@ function Bubble({ b, modelLabel }: { b: ChatBubble; modelLabel: (id?: string) =>
       <Markdown text={b.text} />
       {b.setups?.map((s, i) => <SetUpRow key={i} s={s} />)}
       {b.proposals?.map((p, i) => <ProposalRow key={i} p={p} />)}
-      {b.desk?.map((a, i) => <ProprAct key={i} act={a} quiet />)}
+      {b.desk?.map((d) => <ProprAct key={d.id} card={d.id} act={d.act} quiet />)}
       {b.usage && (
         <p className="text-[11px] text-muted-foreground" title="Tokens read (of which served from the cache) and written, across every step of this answer">
           {modelLabel(b.model)} · {k(b.usage.input + b.usage.cached)} read{b.usage.cached ? ` (${k(b.usage.cached)} cached)` : ""} · {k(b.usage.output)} written
@@ -326,8 +326,9 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
     const setups: ChatSetup[] = [];
     const proposals: Proposal[] = [];
     const toPropose: unknown[] = [];
-    const desk: DeskAct[] = [];
-    const toDesk: unknown[] = [];
+    const desk: { id: string; act: DeskAct }[] = [];
+    /** By the call's own id: several in one round do not end in the order they began. */
+    const toDesk = new Map<string, unknown>();
     let failed: string | null = null;
     let finished: ChatBubble | null = null;
     try {
@@ -354,7 +355,7 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
           // Lines, boxes and notes it was asked to draw: added to the trader's drawings once the server took them.
           if (e.name === "draw_on_chart") toDraw.push(e.input);
           if (e.name === "propose_orders") toPropose.push(e.input);
-          if (e.name === "propr_act") toDesk.push(e.input);
+          if (e.name === "propr_act" && e.id) toDesk.set(e.id, e.input);
           const chart = chartOf(e.name, e.input);
           if (chart) drawn.push(chart);
           setLive((l) => (l ? { ...l, tools: [...l.tools, { name: e.name, done: false, ok: true }], charts: chart ? [...l.charts, chart] : l.charts } : l));
@@ -375,8 +376,8 @@ export default function ChatPanel({ onFold, onBusy, headExtra }: { onFold: () =>
           }
           // Shown when the server took it as something it can do; the card asks again what it would do as it opens.
           if (e.name === "propr_act") {
-            const act = deskAct.safeParse(toDesk.shift());
-            if (e.ok && act.success) desk.push(act.data);
+            const act = deskAct.safeParse(e.id && toDesk.get(e.id));
+            if (e.ok && e.id && act.success) desk.push({ id: e.id, act: act.data });
           }
           setLive((l) => {
             if (!l) return l;

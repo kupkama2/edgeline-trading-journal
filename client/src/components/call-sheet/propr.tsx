@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtFees, fmtMoney } from "@shared/metrics";
 import { coachName } from "@shared/call-sheet-view";
 import { CONF_BANDS, callConfidence, confidenceSays } from "@shared/pilot";
-import { PROPR_LIMITS, type ProprDecision } from "@shared/propr";
+import type { ProprDecision } from "@shared/propr";
 import { PROPR_RULES, fillCost, fillTally, liveCurve, stopRisk, type PaperTrade, type LivePosition, type LiveTest, type LiveTrade, type ProprLive } from "@shared/propr-live";
 import { isHand, shortCoin, type Desk, type DeskAct, type DeskOrder, type DeskPosition } from "@shared/propr-desk";
 import { hlWire } from "@shared/hl-orders";
@@ -171,7 +171,7 @@ function HandPosition({ p }: { p: DeskPosition }) {
 }
 
 /** A trade of the owner's own: the numbers, then the line the server makes of them, with its button. */
-function NewTrade({ size }: { size: number }) {
+function NewTrade() {
   const [market, setMarket] = useState("");
   const [side, setSide] = useState<"long" | "short">("long");
   const [px, setPx] = useState({ entry: "", stop: "", target: "", risk: "" });
@@ -191,7 +191,7 @@ function NewTrade({ size }: { size: number }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (stop && market.trim()) setAct((a) => ({ n: (a?.n ?? 0) + 1, act: { do: "open", market: market.trim(), side, entry: one(px.entry), stop, target: one(px.target), risk: one(px.risk) } }));
+        if (stop && market.trim()) setAct({ n: Date.now(), act: { do: "open", market: market.trim(), side, entry: one(px.entry), stop, target: one(px.target), risk: one(px.risk) } });
       }}
       className="space-y-2 text-xs text-muted-foreground"
       data-testid="propr-new"
@@ -204,10 +204,10 @@ function NewTrade({ size }: { size: number }) {
         {input("entry", "Entry", "market")}
         {input("stop", "Stop", "")}
         {input("target", "Target", "none")}
-        {input("risk", "Risk", size > 0 ? fmtFees(size * PROPR_LIMITS.risk) : "")}
+        {input("risk", "Risk", "usual")}
         <button type="submit" disabled={!stop || !market.trim() || wrong} className={plainButton} data-testid="propr-new-review">Review</button>
       </div>
-      {act && <ProprAct key={act.n} act={act.act} />}
+      {act && <ProprAct key={act.n} card={`new ${act.n}`} act={act.act} />}
     </form>
   );
 }
@@ -237,7 +237,7 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
     await qc.invalidateQueries({ queryKey: LIVE });
     setBusy(false);
   };
-  const quit = () => send({ do: "close" });
+  const quit = () => send({ do: "close", was: t.state });
   /** Only what was changed is sent; an emptied field takes the owner's own away. */
   const edit = () => {
     const one = (text: string, was: number | null | undefined, own: number | undefined) => (text.trim() === "" ? (own == null ? undefined : null) : Number(text) === was ? undefined : Number(text));
@@ -363,13 +363,15 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
   const done = d.trades.filter((t) => t.state === "done" && t.filledAt);
   const mine = new Set(open.map((t) => posOf(t)?.id));
   // The whole account, as Propr has it: what no trade here follows is shown beside those that are.
-  const { data: desk } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
+  const { data: desk, error: deskErr } = useQuery<Desk>({ queryKey: PROPR_DESK, refetchInterval: 30_000 });
   const [adding, setAdding] = useState(false);
   const others = (desk?.positions ?? []).filter((p) => !p.trade && !mine.has(p.id));
+  // Without that read, at least what the sender saw last.
+  const seen = desk ? [] : d.positions.filter((p) => !mine.has(p.id));
   // A stop or target of a position shown is the position's own, not a line beside it.
-  const loose = (desk?.orders ?? []).filter((o) => !o.trade && (o.kind === "entry" || !desk!.positions.some((p) => p.coin === o.coin && p.side === o.side)));
+  const loose = (desk?.orders ?? []).filter((o) => !o.trade && (o.kind === "entry" || ![...desk!.positions, ...desk!.orders.filter((x) => x.kind === "entry")].some((p) => p.coin === o.coin && p.side === o.side)));
   const wins = done.filter((t) => (t.pnl ?? 0) > 0).length;
-  const fills = fillTally(d.trades, d.paper ?? {});
+  const fills = fillTally(d.trades.filter((t) => !isHand(t.id)), d.paper ?? {});
   const curve = liveCurve(d.trades);
   // What the closed trades made by how sure the call was: tracked, to see whether the worked-out ones earn their place.
   const bands = CONF_BANDS.map((b, i) => {
@@ -403,7 +405,8 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
           )}
         </span>
       </div>
-      {d.on && adding && <NewTrade size={d.size} />}
+      {d.on && adding && <NewTrade />}
+      {deskErr && <p className="text-xs text-loss">The account's orders could not be read: {plain(deskErr)}</p>}
       {(err ?? d.halted ?? failed) && <p className="text-xs text-loss" data-testid="propr-problem">{err ?? d.halted ?? `Test failed: ${failed}`}</p>}
       {d.size > 0 && d.total != null && (
         <div className="space-y-3">
@@ -437,7 +440,7 @@ function Live({ d, sheet, go }: { d: Extract<LiveData, { enabled: true }>; sheet
           )}
         </div>
       )}
-      {group("Open", open, others.length > 0 && others.map((p) => <HandPosition key={`${p.id} ${p.stop} ${p.target}`} p={p} />))}
+      {group("Open", open, others.length + seen.length > 0 && [...others.map((p) => <HandPosition key={`${p.id} ${p.stop} ${p.target}`} p={p} />), ...seen.map((p) => <HandRow key={p.id} id={p.id} coin={p.coin} side={p.side} pnl={p.pnl} what="">Propr did not give its orders</HandRow>)])}
       {group("Orders", resting, loose.length > 0 && loose.map((o) => <HandOrder key={o.id} o={o} />))}
       {group("Closed", done)}
       {d.waiting.length > 0 && (

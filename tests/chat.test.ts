@@ -303,7 +303,7 @@ describe.skipIf(!DB)("the owner's chat", () => {
     // The two run together, so they finish in either order.
     const finished = events.filter((e) => e.t === "tool_done");
     expect(finished).toHaveLength(2);
-    expect(finished).toEqual(expect.arrayContaining([{ t: "tool_done", name: "trades", ok: true }, { t: "tool_done", name: "trade_detail", ok: false }]));
+    expect(finished).toEqual(expect.arrayContaining([{ t: "tool_done", id: "toolu_a", name: "trades", ok: true }, { t: "tool_done", id: "toolu_b", name: "trade_detail", ok: false }]));
     // Both results go back in one message, in the order they were asked for.
     const results = asked[before + 1].messages[2].content;
     expect(results.map((r: any) => r.tool_use_id)).toEqual(["toolu_a", "toolu_b"]);

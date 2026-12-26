@@ -30,7 +30,9 @@ export const deskNonce = z.string().regex(/^\d{13}-[a-z0-9]{6,20}$/);
 export interface DeskCheck {
   line: string;
   button: string;
-  live?: { do: "close" | "cut" | "edit" | "scale"; id: string; pct?: number; x?: number; stop?: number | null; target?: number | null };
+  live?: { do: "close" | "cut" | "edit" | "scale"; id: string; was?: "resting" | "open"; pct?: number; x?: number; stop?: number | null; target?: number | null };
+  /** A trade at the market: the price it was worked out at. A press much later, at another price, is asked anew. */
+  at?: number;
 }
 
 export interface DeskOrder {
@@ -63,10 +65,17 @@ export interface Desk {
 }
 
 /** An order's group and time, which only the desk reads. */
-export type DeskPx = PxOrder & { orderGroupId?: string | null; price?: string | null; createdAt?: string };
-export const sideOf = (x: { positionSide: string }): "long" | "short" => (x.positionSide === "short" ? "short" : "long");
-/** Whether an order opens a position, rather than taking one off. */
-export const opens = (o: PxOrder): boolean => (sideOf(o) === "long") === (o.side === "buy");
+export type DeskPx = PxOrder & { orderGroupId?: string | null; price?: string | null; createdAt?: string; reduceOnly?: boolean };
+/** Whether an order opens a position, rather than taking one off. Not told by its position side alone: Propr may leave that out. */
+export const opens = (o: DeskPx): boolean => {
+  if (o.reduceOnly === true || /stop|take/i.test(o.type)) return false;
+  return o.positionSide !== "long" && o.positionSide !== "short" ? true : (o.positionSide === "long") === (o.side === "buy");
+};
+/** The side of the position an order opens or takes off, or a position's own. */
+export function sideOf(x: PxPosition | DeskPx): "long" | "short" {
+  if (x.positionSide === "long" || x.positionSide === "short") return x.positionSide;
+  return !("side" in x) || opens(x) === (x.side === "buy") ? "long" : "short";
+}
 /** What an order is to its position, told as the sender tells it: by its name, or by which side of the price it waits on. */
 export function kindOf(o: DeskPx, mark: number): DeskOrder["kind"] {
   if (opens(o)) return "entry";
@@ -84,6 +93,9 @@ export function cameWith(entry: DeskPx, orders: DeskPx[], positions: PxPosition[
   const others = positions.some((p) => p.base === entry.base) || orders.some((o) => o !== entry && isLive(o) && opens(o) && o.base === entry.base);
   return others ? [] : exits;
 }
+/** The entry, still waiting for some of itself, that an exit came with: once it fills, this is what it has. */
+export const waitsFor = (exit: DeskPx, orders: DeskPx[]): DeskPx | null =>
+  orders.find((o) => isLive(o) && opens(o) && o.base === exit.base && sideOf(o) === sideOf(exit) && (!o.orderGroupId || !exit.orderGroupId || o.orderGroupId === exit.orderGroupId)) ?? null;
 /** The exits that are a position's own: not those that came with an entry still waiting whole. */
 export function exitsOf(p: PxPosition, orders: DeskPx[]): DeskPx[] {
   const waiting = new Set(orders.filter((o) => isLive(o) && opens(o) && !(num(o.cumulativeQuantity) > 0) && o.orderGroupId).map((o) => o.orderGroupId));
