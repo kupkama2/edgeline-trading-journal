@@ -95,6 +95,10 @@ describe("pilot: one trade through the bars", () => {
     const swept = [...early, bar(15, 101, 104.5, 97, 102)];
     expect(follow(t, swept, FROM, NOW)).toMatchObject({ state: "waiting", first: bar(15, 0, 0, 0, 0).t });
     expect(follow(t, [...swept, bar(20, 102, 102, 97.5, 97.6)], FROM, NOW)).toMatchObject({ state: "open", entry: 98 });
+    // Moved by him since: waited for anew.
+    const moved = stepPilot(follow(t, swept, FROM, NOW)!, { ...t, firstPrice: 104.2 } as CoachTrade, [bar(20, 102, 102, 97.5, 97.6)], FROM, NOW)!;
+    expect(moved.state).toBe("waiting");
+    expect(moved.first).toBeUndefined();
   });
   it("waits for the coach's trigger, then rests at his entry", () => {
     const t = trade({ entry: 100, stop: 95, triggerPrice: 104, triggerDir: "above" });

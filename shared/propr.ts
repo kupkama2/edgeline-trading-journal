@@ -449,6 +449,9 @@ export function proprJudge(t: CoachTrade, m: ProprMarket | null, size: number, b
   const long = plan.side === "long";
   const dir = long ? 1 : -1;
   const per = Math.abs(plan.entry - plan.stop);
+  // On its way from his first step through the entry: until then it may stand anywhere, past the stop too.
+  const f = waiting && breaksIn(t, plan, false) ? firstOf(t) : null;
+  if (f && dir * (m.mid - plan.entry) <= 0) return no("waits for a breakout");
   if (dir * (m.mid - plan.stop) <= 0) return no("price is past the stop");
   if (plan.target != null && dir * (m.mid - plan.target) >= 0 && !(waiting && beyond)) return no(waiting ? RAN : "price is past the target");
   const zone = m.other ? null : ladderZone(t);

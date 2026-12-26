@@ -4125,7 +4125,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     mids.ABC = "103.2";
     fake.mark = 103.2;
     await tick();
-    expect((await doc()).first).toHaveProperty("sw");
+    expect((await doc()).first!.sw.at).toBeGreaterThan(0);
     expect((await doc()).waiting?.[0]).toMatchObject({ id: "sw", cond: "waits for a breakout" });
     expect(fake.entries).toEqual([]);
     mids.ABC = "96.8";
@@ -4148,12 +4148,39 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (let i = 0; i < 3; i++) await tick();
     expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(0);
     expect((await doc()).waiting?.[0]).toMatchObject({ id: "pb", cond: "first below 98" });
+    // Price was down there before he added the step: that does not count.
     bars.ABC.push({ t: at(2), c: 97.5 });
     await m.proprLiveTick(now() + 70_000);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "pb", cond: "first below 98" });
+    const d0 = await doc();
+    await store.set("meta", "proprLive", JSON.stringify({ ...d0, first: { pb: { ...d0.first!.pb, since: at(1) } } }), iso(now()));
+    await m.proprLiveTick(now() + 140_000);
     // From there up through his entry: in at the price now.
     expect((await doc()).trades[0]).toMatchObject({ id: "pb", ticket: { market: true } });
-    // Another first step is another plan.
-    expect((await doc()).first?.pb.at).toBe(at(2) + 900_000);
+    expect((await doc()).first?.pb.at).toBeGreaterThan(at(2));
+  });
+  it("asks a condition again that was met before a first step was added, whatever the paper pilot says", async () => {
+    await begin();
+    const call = { id: "ad", entry: 100, stop: 90, target: 130, trigger: "above 104", triggerPrice: 104, triggerDir: "above" };
+    mids.ABC = "104.5";
+    fake.mark = 104.5;
+    await put(fresh(call as never));
+    await tick();
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(1);
+    await store.set("meta", "pilot", JSON.stringify({ positions: [{ id: "ad", state: "waiting", via: "limit" }] }), iso(now()));
+    mids.ABC = "102";
+    fake.mark = 102;
+    await put(fresh({ ...call, firstPrice: 98, firstDir: "below" } as never));
+    for (let i = 0; i < 3; i++) await tick();
+    mids.ABC = "97.9";
+    fake.mark = 97.9;
+    for (let i = 0; i < 2; i++) await tick();
+    expect((await doc()).first!.ad.at).toBeGreaterThan(0);
+    mids.ABC = "101";
+    fake.mark = 101;
+    for (let i = 0; i < 3; i++) await tick();
+    expect(fake.on.filter((o) => !o.reduceOnly)).toHaveLength(0);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "ad", cond: "above 104" });
   });
   it("counts only a candle that closes after the first step for the second", async () => {
     await begin();
@@ -4174,7 +4201,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     mids.ETH = "101";
     await tick();
-    expect((await doc()).first).toHaveProperty("no");
+    expect((await doc()).first!.no.at).toBeGreaterThan(0);
     expect((await doc()).triggered ?? {}).not.toHaveProperty("no");
     expect((await doc()).waiting?.find((w) => w.id === "no")?.cond).toBe("1h close below 102");
   });

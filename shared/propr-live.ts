@@ -207,8 +207,8 @@ export interface ProprLive {
   decisions: ProprDecision[];
   /** When a call that was seen waiting was first seen with the coach in (ms): the sheet keeps only when he gave the plan. */
   inAt?: Record<string, number>;
-  /** When price got to the first of a call's two steps (ms), and the step as it stood. */
-  first?: Record<string, { at: number; as: string }>;
+  /** The first of a call's two steps as it stands, from when it counts (ms), and once price got there, when. */
+  first?: Record<string, { as: string; since: number; at?: number }>;
   /** When the calls were last looked at (ms), to five minutes. */
   lookedAt?: number;
   /** Calls not sent yet, as last looked at: price still far off (`off`, a share of it), or their own condition not met (`cond`). */

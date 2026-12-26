@@ -96,6 +96,8 @@ export interface PilotPos {
   via?: "limit" | "stop" | "trigger";
   /** The bar in which price got to the first of two steps (seconds). */
   first?: number;
+  /** That step as it stood: another one is waited for anew. */
+  firstAs?: string;
   /** The stop the size was worked out against. */
   stop0: number;
   /** The stop in force now. */
@@ -386,6 +388,13 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
         p.chased = true;
       } else {
         const first = firstOf(t);
+        const as = first ? `${first.dir} ${first.price}` : undefined;
+        if (p.firstAs !== as) {
+          delete p.first;
+          delete p.via;
+          if (as) p.firstAs = as;
+          else delete p.firstAs;
+        }
         if (first && p.first == null) {
           // What comes after it counts from the next bar.
           if (first.dir === "above" ? b.h >= first.price : b.l <= first.price) p.first = b.t;

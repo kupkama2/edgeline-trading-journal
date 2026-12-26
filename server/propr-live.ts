@@ -530,16 +530,16 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
     if (proprHeld(c)) return { waits: true, cond: "held for your plan" };
     if (x.status === "planned" && x.condBad) return { waits: true, cond: "your condition does not read: say it again" };
     const f = x.status === "planned" ? firstOf(x) : null;
-    const asked = f ? JSON.stringify(firstOf(c)) : "";
-    if (f && doc.first?.[c.id]?.as !== asked) {
-      const gave = (saidSec(c) ?? 0) * 1000;
+    const step = f ? doc.first?.[c.id] : null;
+    if (f && step?.at == null) {
       const there = (y: number) => (f.dir === "above" ? y >= f.price : y <= f.price);
       // Now, or in a candle since he gave it: price may have been there between two looks.
-      const bar = px > 0 && there(px) ? null : (await barsSince(coin, gave, now))?.find((b) => b.t > gave && there(f.dir === "above" ? b.h : b.l));
-      if (bar === undefined) return { waits: true, cond: `first ${f.dir} ${hlWire(Number(f.price.toPrecision(5)))}` };
-      (doc.first ??= {})[c.id] = { at: bar ? Math.min(now, bar.t + CLOSE_MS["15m"]) : now, as: asked };
-      // A condition met before it does not count.
+      const bar = px > 0 && there(px) ? null : step && (await barsSince(coin, step.since, now))?.find((b) => b.t > step.since && there(f.dir === "above" ? b.h : b.l));
+      if (!step || bar === undefined) return { waits: true, cond: `first ${f.dir} ${hlWire(Number(f.price.toPrecision(5)))}` };
+      step.at = bar ? Math.min(now, bar.t + CLOSE_MS["15m"]) : now;
+      // A condition met before it does not count, here or on the paper pilot.
       delete doc.triggered?.[c.id];
+      (doc.metAs ??= {})[c.id] = ANEW;
     }
     const g = x.status === "planned" ? triggerOf(x) : null;
     if (g && !doc.triggered?.[c.id]) {
@@ -548,7 +548,7 @@ async function placed(doc: ProprLive, c: CoachTrade, mid: (coin: string) => Prom
       // His own rule counts from when he set it: a candle that had closed before is not the one he waits for.
       const mine = x.condBy === "you";
       // Nor is one that had closed before price got to the first of his two steps.
-      const setAt = Math.max(mine ? Date.parse(String(ownOf(c).cond?.at ?? ownOf(c).editedAt ?? "")) : 0, f ? doc.first![c.id].at : 0);
+      const setAt = Math.max(mine ? Date.parse(String(ownOf(c).cond?.at ?? ownOf(c).editedAt ?? "")) : 0, step?.at ?? 0);
       const fresh = !g.close || (!mine && !f) || (setAt > 0 && closedSince(coin, g.close.tf, g.close.band ? BAND_BARS : g.close.closes, setAt) >= g.close.closes);
       const met = g.close ? fresh && reclaimMet(g.close, g.price, g.dir, bars, g.close.ema ? await closesOf(coin, g.close.ema, 420, now) : []) : px > 0 && triggerHit(x, px);
       // Where the level stands now: his trend as of the last candle, or the price he gave when it cannot be worked out.
@@ -627,7 +627,7 @@ const since15 = new Map<string, { at: number; bars: Bar15[] | null }>();
  */
 async function barsSince(coin: string, since: number, now: number): Promise<Bar15[] | null> {
   const key = `${coin} ${since}`;
-  for (const [k, x] of since15) if (Math.abs(now - x.at) >= 60_000) since15.delete(k);
+  for (const [k, x] of since15) if (Math.abs(now - x.at) >= 60_000 || Math.floor(now / CLOSE_MS["15m"]) !== Math.floor(x.at / CLOSE_MS["15m"])) since15.delete(k);
   const had = since15.get(key);
   if (had) return had.bars;
   const got = await read15(coin, since, now);
@@ -716,10 +716,10 @@ let resend = false;
 const ANEW = "anew";
 /** Orders for one breakout that may go unfilled before it is put aside. */
 const BREAK_TRIES = 5;
-/** Whether a call's first step, as it stands now, is still to come. */
+/** Whether a call's first step is still to come. */
 const firstOpen = (doc: ProprLive, c: CoachTrade): boolean => {
   const f = firstOf(c);
-  return !!f && doc.first?.[c.id]?.as !== JSON.stringify(f);
+  return !!f && doc.first?.[c.id]?.at == null;
 };
 /** Whether a call was seen short of its entry, as it stands now: a changed side or entry is a new call. */
 const brokeFor = (doc: ProprLive, c: CoachTrade): boolean => {
@@ -932,6 +932,10 @@ async function pass(now: number): Promise<void> {
       delete doc.triggered?.[c.id];
       (doc.metAs ??= {})[c.id] = ANEW;
     }
+    const f = JSON.stringify(firstOf(c));
+    if (f === "null") delete doc.first?.[c.id];
+    // Counted from when he gave the call; a step added to it or changed since, from now. From the day after, where only the day is known.
+    else if (doc.first?.[c.id]?.as !== f) (doc.first ??= {})[c.id] = { as: f, since: was != null ? now : Math.min(now, postedAtSec(c) == null ? ((saidSec(c) ?? 0) + 86_400) * 1000 : postedAtSec(c)! * 1000) };
   }
   // Not after a while without a look: when he got in is not known then, and it counts from when he gave the plan.
   const watched = now - (doc.lookedAt ?? 0) < 15 * 60_000;

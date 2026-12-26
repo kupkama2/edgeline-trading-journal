@@ -3,6 +3,7 @@ import { callConfidence } from "../shared/pilot";
 import { condPatch, readCondition, reviewPatchOf, withOwn } from "../shared/call-sheet-trades";
 import { PROPR_LIMITS, closeStop, movedClose, proprHeld, proprCall, proprLater, closesTf, namedTf, trendBand, reclaimMet, reclaimOf, reclaimSays, triggerOf, proprBook, proprJudge, proprOrders, ulidOf, withDecision, type ProprBook, type ProprDecision, type ProprDoc, type ProprMarket } from "../shared/propr";
 import type { PilotPos } from "../shared/pilot";
+import { shiftCall } from "../shared/propr-other";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -56,6 +57,15 @@ describe("propr: which calls it takes", () => {
     expect(judge(old(), { ...market, mid: 102 }).why).toBe("price has left the entry");
     expect(judge(old({ stopInitial: 95, stop: 100 })).why).toBe("he has changed it since");
     expect(judge(old({ events: [{ at: ago(60), kind: "tp", pct: 50 }] as never })).why).toBe("he has changed it since");
+  });
+  it("waits for price to come from his first step through the entry, past the stop too, and in another market's prices", () => {
+    const t = trade({ side: "short", entry: 100, stop: 105, target: 80, firstPrice: 106, firstDir: "above" });
+    for (const mid of [106, 104, 100]) expect(judge(t, { ...market, mid }).why).toBe("waits for a breakout");
+    expect(judge(t, { ...market, mid: 99.5 }).ticket).toMatchObject({ side: "short", market: true });
+    expect(judge(t, { ...market, mid: 98 }).why).toBe("price is past the breakout");
+    // One given at the entry itself is not come back from yet.
+    expect(judge(trade({ side: "short", entry: 100, stop: 105, target: 80, firstPrice: 100, firstDir: "above" }), { ...market, mid: 100 }).why).toBe("waits for a breakout");
+    expect(shiftCall(t, 6)).toMatchObject({ entry: 94, firstPrice: 100 });
   });
   it("rates a call by how much of it is the coach's own, and by what the owner checked or set", () => {
     expect(callConfidence(trade())).toEqual({ score: 100, entry: "given", stop: "given", target: "given" });
