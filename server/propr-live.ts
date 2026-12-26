@@ -1016,8 +1016,6 @@ async function pass(now: number): Promise<void> {
     for (const c of levels.fresh) {
       if (!c.id.startsWith("lv:limit:") || otherMarket(c.instrument)?.coin !== t.ticket.coin) continue;
       if (!(Math.abs(px - t.ticket.entry) - Math.abs(px - c.entry!) > OTHER.nearer * px)) continue;
-      // The other way it goes out beside this one, and needs no room made.
-      if (book.both && c.side !== t.ticket.side) continue;
       const on = await placed(doc, c, mid, read, now).catch(() => null);
       if (!on || "waits" in on || !on.market) continue;
       const share = shareOf(c.id, String(c.source ?? ""));
@@ -1090,7 +1088,7 @@ async function pass(now: number): Promise<void> {
       const swaps = t.state === "resting" && t.id.startsWith("lv:limit:") && !t.mine && orders.some((o) => o.intentId === idOf(account, t.at, t.id, "entry") && isLive(o));
       const left = swaps && px > 0 && Math.abs(t.plan.entry - px) / px > OTHER.leave ? AWAY : null;
       const ours = ["entry", "stop", "target"].map((x) => idOf(account, t.at, t.id, x));
-      const alone = !(doc.testBoth?.state === "passed" ? orders : listing).some((o) => isLive(o) && !ours.includes(o.intentId));
+      const alone = !listing.some((o) => isLive(o) && !ours.includes(o.intentId));
       const nearer = swaps && alone && !left && !t.quit && (await nearerLevel(t)) ? AGAIN[9] : null;
       const his = call ? shiftCall(call, t.gap ?? 0) : null;
       const why = (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? left ?? full ?? nearer;
@@ -1636,9 +1634,9 @@ const TEST_BOTH_ID = "test both";
 /** For this long after that test failed an order of it is still looked for: one whose answer was lost may show late. */
 const TEST_LATE_MS = 10 * 60_000;
 /**
- * That the account does what its documents say with several trades of one coin: a short sold beside a long is a
- * position of its own, a second long joins the first with its own stop beside the first's, and one of the two is
- * closed without touching the other or the short, and so is a whole side.
+ * That the account does what its documents say with several trades of one coin the same way: a second long joins the
+ * first with its own stop beside the first's, and one of the two is closed without touching the other. The two ways at
+ * once are not tried: Propr nets them (seen on 26 December 2026: the short closed the long).
  */
 async function runTestBoth(): Promise<LiveTest> {
   const doc = await readLive(true);
@@ -1670,36 +1668,32 @@ async function runTestBoth(): Promise<LiveTest> {
     await save({ ...doc, testBoth: test });
     const id = (part: string) => idOf(account, ms, TEST_BOTH_ID, part);
     const px = (x: number) => hlPrice(mid * x, szDecimals);
-    const open = async (name: string, side: "long" | "short", stop: number) => {
+    const open = async (name: string, stop: number) => {
       // The price of now: it may have moved since the last one.
       const mid = (await fetchAllMidsNow())[coin];
       const px = (x: number) => hlPrice(mid * x, szDecimals);
-      const up = side === "long" ? 1 : -1;
-      const { orderGroupId, orders } = proprOrders(account, { coin, side, entry: px(1 + up * 0.002), stop: px(1 - up * stop), target: null, size: qty, risk: 0 }, (part) => id(`${name} ${part}`));
+      const { orderGroupId, orders } = proprOrders(account, { coin, side: "long", entry: px(1.002), stop: px(1 - stop), target: null, size: qty, risk: 0 }, (part) => id(`${name} ${part}`));
       await propr.send(account, orders, orderGroupId);
     };
     const near = (a: number, b: number) => Math.abs(a - b) <= qty * 1e-6;
-    /** Whether the account holds just this much each way. */
-    const holds = async (long: number, short: number) => {
+    /** Whether the account holds just this much of it, and nothing the other way. */
+    const holds = async (long: number) => {
       const on = (await propr.positions(account)).filter((p) => p.base === coin);
       const of = (side: string) => on.filter((p) => p.positionSide === side).reduce((x, p) => x + num(p.quantity), 0);
-      return near(of("long"), long) && near(of("short"), short);
+      return near(of("long"), long) && near(of("short"), 0);
     };
     /** Whether the stops of these are on the book, each for its own size. */
     const stops = async (...names: string[]) => {
       const live = (await propr.orders(account, coin, true)).filter(isLive);
       return names.every((n) => live.some((o) => o.intentId === id(`${n} stop`) && near(num(o.quantity), qty)));
     };
-    await open("a", "long", 0.03);
-    step("Long filled", !!(await until(() => holds(qty, 0))));
-    await open("b", "short", 0.03);
-    step("Short held beside the long", !!(await until(() => holds(qty, qty))));
-    step("Each has its stop", !!(await until(() => stops("a", "b"))));
+    await open("a", 0.03);
+    step("Long filled", !!(await until(() => holds(qty))));
+    await open("b", 0.04);
+    step("Second long added", !!(await until(() => holds(2 * qty))));
+    step("Two stops, each for its own size", !!(await until(() => stops("a", "b"))));
     const listed = await propr.orders(account, coin, true);
-    step("Each stop is told by its side", ([["a", "long"], ["b", "short"]] as const).every(([n, side]) => listed.some((o) => o.intentId === id(`${n} stop`) && orderSide(o) === side)));
-    await open("c", "long", 0.04);
-    step("Second long added", !!(await until(() => holds(2 * qty, qty))));
-    step("Three stops, each for its own size", !!(await until(() => stops("a", "b", "c"))));
+    step("Each stop is told by its side", ["a", "b"].every((n) => listed.some((o) => o.intentId === id(`${n} stop`) && orderSide(o) === "long")));
     // One still waiting, its target already past the price: it must sell nothing of what is on before it has filled.
     const far = { coin, side: "long" as const, entry: px(0.9), stop: px(0.87), target: px(0.95), size: roundQty(TEST_BOTH_USD, mid * 0.9, szDecimals), risk: 0 };
     const sent = proprOrders(account, far, (part) => id(`d ${part}`));
@@ -1712,7 +1706,7 @@ async function runTestBoth(): Promise<LiveTest> {
     let still = !taken || !!(await until(async () => (await its()).length === 3));
     for (let i = 0; i < 3 && still && taken; i++) {
       await new Promise((r) => setTimeout(r, testWait));
-      still = (await holds(2 * qty, qty)) && (await its()).length === 3;
+      still = (await holds(2 * qty)) && (await its()).length === 3;
     }
     step("One that waits leaves what is on alone", still);
     step("It is taken back", !!(await until(async () => {
@@ -1722,30 +1716,29 @@ async function runTestBoth(): Promise<LiveTest> {
     })));
     const long = (await propr.positions(account)).find((p) => p.base === coin && p.positionSide === "long");
     step("Position read", !!long);
-    await propr.send(account, [outOrder(account, coin, "long", long!.positionId, qty, false, id("c out"))]);
-    step("One long closed, the rest untouched", !!(await until(() => holds(qty, qty))));
+    await propr.send(account, [outOrder(account, coin, "long", long!.positionId, qty, false, id("b out"))]);
+    step("One closed, the other untouched", !!(await until(() => holds(qty))));
     step(TEST_TELLS, !!(await until(async () => {
       const [list, done] = await Promise.all([propr.orders(account, coin, true), propr.fills(account)]);
-      return ["a entry", "b entry", "c entry", "c out"].every((n) => {
+      return ["a entry", "b entry", "b out"].every((n) => {
         const o = list.find((x) => x.intentId === id(n));
         return o && near(num(o.cumulativeQuantity), qty) && num(o.averageFillPrice) > 0 && done.some((f) => f.orderId === o.orderId);
       });
     })));
-    const spare = (await propr.orders(account, coin, true)).find((o) => o.intentId === id("c stop") && isLive(o));
+    const spare = (await propr.orders(account, coin, true)).find((o) => o.intentId === id("b stop") && isLive(o));
     if (spare) await propr.cancel(account, spare.orderId);
     // Looked at for a while, not at once: what Propr takes off with a close it may take off after it.
-    const stay = async (long: number, ...names: string[]) => {
+    const stay = async (...names: string[]) => {
       for (let i = 0; i < 3; i++) {
         await new Promise((r) => setTimeout(r, testWait));
-        if (!(await holds(long, qty)) || !(await stops(...names))) return false;
+        if (!(await holds(qty)) || !(await stops(...names))) return false;
       }
       return true;
     };
-    step("The others keep their stops", await stay(qty, "a", "b"));
+    step("The other keeps its stop", await stay("a"));
     // As every trade ends: its whole side closed at once.
     await propr.send(account, [outOrder(account, coin, "long", long!.positionId, qty, true, id("a out"))]);
-    step("Long closed whole", !!(await until(() => holds(0, qty))));
-    step("The short stays, with its stop", await stay(0, "b"));
+    step("Closed whole", !!(await until(() => holds(0))));
     step("Nothing left", await clear(account, coin));
     return await end("passed");
   } catch (err) {
