@@ -1,4 +1,3 @@
-import { homePosition } from "@/lib/home-position";
 import { currentStop } from "@shared/stops";
 import { positionLedger } from "@shared/fills";
 import { lazy, Suspense, useState } from "react";
@@ -12,6 +11,7 @@ import { tickerUrl, type Ticker, useTerminalStatus, useTerminalTrades, type Book
 import { usePublicMode } from "@/lib/public-mode";
 import { statTrades } from "@/lib/stat-trades";
 import { aggregate, fmtMoney, fmtR } from "@shared/metrics";
+import { homePosition } from "@/lib/home-position";
 import { EntryGap, TradeRange } from "@/components/trade-range";
 import { distance } from "@/lib/price-range";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -24,7 +24,7 @@ import { PROPR_DESK, PROPR_LIVE } from "@/components/propr-act";
 import type { LiveData } from "@/components/call-sheet/propr";
 
 const TradeTerminalChart = lazy(() => import("@/components/coach-chart").then((m) => ({ default: m.TradeTerminalChart })));
-type Row = { opened?: number; pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
+type Row = { pending?: boolean; ticker?: string; coin?: string; short?: boolean; entry?: number | null; r?: number | null; stop?: number | null; target?: number | null; key: string; market: string; side: string; source: string; price: number | null; size: number | null; href: string; pnl?: number | null; mark?: number; kind?: string };
 const number = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? "—" : v.toLocaleString("en-US", { maximumSignificantDigits: 8 });
 const tone = (v?: number | null) => !v ? "" : v > 0 ? "text-gain" : "text-loss";
 const marketLink = (symbol: string, account: string, side: string) =>
@@ -143,8 +143,10 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
   const gaps = journalHealth(personal, Date.now(), fees);
   const stats = aggregate(statTrades(personal));
   const missing = personal.filter((t) => !isReviewed(t));
-  const positions: Row[] = [];
-  const orders: Row[] = [];
+  // Only the chart needs the original fill time. Filtering and grouping use the same row identity.
+  type ChartRow = Row & { opened?: number };
+  const positions: ChartRow[] = [];
+  const orders: ChartRow[] = [];
   const issues: string[] = [];
   if (terminal && tracked.isError) issues.push("Terminal risk");
   const ready = new Set<string>();
