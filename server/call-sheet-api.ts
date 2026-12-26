@@ -32,7 +32,7 @@ import { callSheetGen, callSheetStore, candleFrom, candlesChangedAfter } from ".
 import { notifyAll } from "./events";
 import { CALL_COLLECTIONS, PAGE_META, callDocId, callPushSchema, pageMayWrite, type CallCollection, type CallWrite, type CandleDoc } from "@shared/call-sheet";
 import { cutDoc, lastBarOf, type CandleDelta } from "@shared/candle-delta";
-import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, keptCandles, livePrices, orderMids } from "./call-sheet-prices";
+import { callSheetPricesEnabled, lastPriceRun, refreshCallSheetPrices, refreshSymbol, pageCandles, livePrices, orderMids } from "./call-sheet-prices";
 import { copyStatus, fireCopyTask, firePcTask } from "./call-sheet-refresh";
 import { PineError, callSheetWatchlist, pineIndicator } from "./call-sheet-pine";
 import { coachPine, isCoachId } from "./coach-pine";
@@ -579,7 +579,7 @@ export function registerCallSheetRoutes(app: Express): void {
     const tf = String(req.query.tf ?? "15m");
     if (symbol) {
       if (!/^[A-Z0-9]{1,12}$/.test(symbol) || !["5m", "15m", "1h", "1d"].includes(tf)) return res.status(400).json({ message: "Which symbol, at 5m, 15m, 1h or 1d?" });
-      const r = await keptCandles(symbol, tf as "5m" | "15m" | "1h" | "1d");
+      const r = await pageCandles(symbol, tf as "5m" | "15m" | "1h" | "1d");
       return res.json({ symbol, tf, candles: r.doc, error: r.error });
     }
     res.setHeader("Cache-Control", "private, no-cache");
