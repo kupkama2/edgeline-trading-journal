@@ -227,12 +227,13 @@ export function registerPilotRoutes(app: Express): void {
     const doc = await readPilot();
     res.setHeader("Cache-Control", "private, no-cache");
     // Where each market in a running position trades now, so the page can say how it stands.
+    const markets = Array.from(new Set((doc?.positions ?? []).filter((p) => p.state === "open").map((p) => p.instrument)));
+    // Side by side: one that has gone stale is read from its venue again, and the page waits for the slowest, not for all of them in a row.
+    const last = await Promise.all(markets.map(async (inst) => (await keptCandles(inst, "5m").catch(() => null))?.doc?.c?.at(-1)));
     const marks: Record<string, number> = {};
-    for (const inst of Array.from(new Set((doc?.positions ?? []).filter((p) => p.state === "open").map((p) => p.instrument)))) {
-      const r = await keptCandles(inst, "5m").catch(() => null);
-      const c = r?.doc?.c;
-      if (c?.length) marks[inst] = c[c.length - 1];
-    }
+    markets.forEach((inst, i) => {
+      if (last[i] != null) marks[inst] = last[i];
+    });
     res.json({ enabled: pilotEnabled(), run: lastPilotRun, doc, marks });
   });
 }
