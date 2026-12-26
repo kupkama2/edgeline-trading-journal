@@ -159,7 +159,8 @@ function TradeRow({ t, pos, paper, sheet, go }: { t: LiveTrade; pos?: LivePositi
       target: target == null ? undefined : levelEdit(target, targetNow, t.mine?.target, targetNow ?? stopNow),
     };
     if (Number.isNaN(body.stop) || Number.isNaN(body.target)) return setErr(`${Number.isNaN(body.stop) ? "Stop" : "Target"} is not a price near this trade.`);
-    const done = () => (setStop(null), setTarget(null));
+    // Only what was sent: something typed while it was on its way stays.
+    const done = () => (setStop((x) => (x === stop ? null : x)), setTarget((x) => (x === target ? null : x)));
     if (body.stop === undefined && body.target === undefined) return done();
     void send({ do: "edit", ...body }).then((ok) => ok && done());
   };
