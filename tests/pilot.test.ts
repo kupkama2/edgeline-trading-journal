@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
+import { PILOT_RISK, PILOT_RISK_INFERRED, PILOT_START, bookOf, coachRisk, inView, netOf, newPosition, pilotPlan, pilotReasons, pilotTakes, pricedAs, stepPilot, tally, wasFilled, wayOf, withPosition, type PilotBar, type PilotDoc, type PilotFunding, type PilotPos } from "../shared/pilot";
 import type { CoachTrade } from "../shared/call-sheet-view";
 
 // Made-up coach, market and prices.
@@ -98,6 +98,17 @@ describe("pilot: one trade through the bars", () => {
     const w = follow(trade(), [bar(5, 110, 111, 109, 110)], FROM, NOW)!;
     const p = stepPilot(w, trade({ entry: 108, stop: 106 }), [bar(10, 110, 110, 107, 108)], FROM, NOW)!;
     expect(p).toMatchObject({ state: "open", entry: 108, stop0: 106, qty: 50 });
+  });
+  it("keeps a filled trade on the prices it filled at when the call is put under another market, and moves a waiting one", () => {
+    const moved = trade({ instrument: "ABD" });
+    const waiting = follow(trade(), [bar(5, 104, 105, 102, 103)], FROM, NOW)!;
+    expect(pricedAs(null, moved)).toBe("ABD");
+    expect(pricedAs(waiting, moved)).toBe("ABD");
+    expect(stepPilot(waiting, moved, [bar(10, 103, 104, 102, 103)], FROM, NOW)).toMatchObject({ state: "waiting", instrument: "ABD" });
+    const open = follow(trade(), [bar(5, 101, 101, 99, 100)], FROM, NOW)!;
+    expect(open.state).toBe("open");
+    expect(pricedAs(open, moved)).toBe("ABC");
+    expect(stepPilot(open, moved, [bar(10, 100, 102, 99, 101)], FROM, NOW)).toMatchObject({ state: "open", instrument: "ABC", entry: open.entry });
   });
   it("skips a trade already past its stop or its target", () => {
     const t = trade({ status: "open", openedAt: iso(1) });
