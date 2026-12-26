@@ -725,7 +725,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   it("sends a futures call and a coach's level at the index's own price", async () => {
     await begin();
     fake.mark = 7000;
-    const at = Math.floor(now() / 300_000) * 300;
+    // The bar that has closed when the tick runs, 2 s from now.
+    const at = Math.floor((now() + 2000) / 300_000) * 300;
     const bars = (src: string, base: number, upTo: number, later = 0) => {
       const t = Array.from({ length: 40 }, (_, i) => upTo - (40 - i) * 300);
       const flat = (x: number) => t.map(() => x);
@@ -1245,7 +1246,10 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on.map((o) => [o.type, o.triggerPrice]).sort()).toEqual([["stop_market", "98"], ["take_profit_limit", "108"]]);
     expect((await doc()).trades[0]).toMatchObject({ stop: 98, mine: { stop: 98, target: 108 } });
     await press("edit", "a", { stop: null, target: null });
-    expect((await doc()).trades[0].mine).toBeUndefined();
+    for (let i = 0; i < 4; i++) await tick();
+    // The target on the book goes back too; the stop follows the coach's again.
+    expect(fake.on.map((o) => [o.type, o.triggerPrice]).sort()).toEqual([["stop_market", "95"], ["take_profit_limit", "115"]]);
+    expect((await doc()).trades[0].mine).toEqual({ target: 115 });
   });
   it("rests more orders than the cap on filled risk allows, and pulls the rest once fills take it there", async () => {
     await begin();
@@ -1681,7 +1685,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       await tick();
       await tick();
       const c = await desk.deskCheck({ do: "trade", id: "t1", act: "edit", stop: null, target: null });
-      expect(c.line).toBe("ABC long: stop 95, target 115");
+      expect(c.line).toBe("ABC long: stop back to 95, target back to 115");
       expect((await press("edit", "t1", c.live)).status).toBe(200);
       for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 200_000 * (i + 1));
       expect(fake.on.map((o) => o.triggerPrice).sort()).toEqual(["115", "95"]);
@@ -1696,6 +1700,83 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       fake.positions = [];
       fake.orders = [{ ...order(), orderId: "Z", intentId: "z", base: "ETH", price: "90" } as never];
       await expect(desk.deskCheck({ do: "open", market: "ABC", side: "long", stop: 95 })).rejects.toThrow(/waiting ETH long 2 @ 90 .* no stop/);
+    });
+
+    it("goes back to the coach's stop as it stands, and follows him from there", async () => {
+      await begin();
+      const c = fresh({ entry: 100 });
+      await put(c);
+      await tick();
+      fake.fill(fake.entries[0]);
+      await tick();
+      const first = { at: iso(now() + 3000), kind: "stop", price: 98 };
+      const moved = (...more: object[]) => put({ ...c, status: "open", events: [first, ...more] as never });
+      const later = (k: number) => m.proprLiveTick(now() + 200_000 * k);
+      await press("edit", "t1", { stop: 99 });
+      await later(1);
+      await moved();
+      // The coach's time is a moment ahead here: his stop counts once it has come.
+      await new Promise((r) => setTimeout(r, 3100));
+      const card = await desk.deskCheck({ do: "trade", id: "t1", act: "edit", stop: null });
+      expect(card.line).toBe("ABC long: stop back to 98");
+      expect((await press("edit", "t1", card.live)).status).toBe(200);
+      await later(2);
+      await later(3);
+      const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice);
+      expect(stops()).toEqual(["98"]);
+      await moved({ at: iso(now() + 100), kind: "stop", price: 100 });
+      await later(4);
+      await later(5);
+      expect(stops()).toEqual(["100"]);
+    });
+    it("sends nothing more of a zone he cancelled as its first order filled, and takes back what rests", async () => {
+      await begin();
+      const zone = { ...fresh({ id: "z1", source: "haven-loma", entry: 99, stop: 95, target: 115, postedAt: iso(Math.max(now(), Date.UTC(2026, 11, 25, 1)) - 60_000) }), entryZone: [98, 100] } as CoachTrade;
+      await put(zone);
+      await tick();
+      const t = (await doc()).trades[0];
+      expect(t.ticket.rungs?.length).toBeGreaterThan(0);
+      const sent = fake.entries.length;
+      expect((await press("close", "z1", { was: "resting" })).status).toBe(200);
+      fake.fill(fake.entries[0]);
+      for (let i = 0; i < 4; i++) await tick();
+      expect(fake.on.filter((o) => !o.reduceOnly)).toEqual([]);
+      expect(fake.entries.length).toBe(sent);
+      expect(fake.on.some((o) => o.type === "stop_market")).toBe(true);
+      expect((await doc()).trades[0]).toMatchObject({ state: "open", noMore: true });
+    });
+    it("looks after an order whose cancel got no answer, and does not believe a stop that is about to go", async () => {
+      await begin();
+      stray(99);
+      const handle = fake.handle.bind(fake);
+      let reads = -1;
+      fake.handle = (url, method, body) => {
+        const out = handle(url, method, body);
+        if (/orders\/E\/cancel$/.test(url)) {
+          fake.orders.find((o) => o.orderId === "E").cumulativeQuantity = "1";
+          handPos({ quantity: "1" });
+          reads = 0;
+          return { status: 504, json: {} };
+        }
+        // Its stop is still listed for a look or two.
+        if (reads >= 0 && method === "GET" && /\/orders\?.*offset=0/.test(url) && ++reads === 2) for (const o of fake.orders) if (o.orderId === "S" || o.orderId === "T") o.status = "cancelled";
+        return out;
+      };
+      expect(await desk.deskDo({ do: "cancel", order: "E" }, nonce())).toMatch(/stop put back at 90/);
+      expect(fake.on).toEqual([expect.objectContaining({ type: "stop_market", triggerPrice: "90" })]);
+    });
+    it("leaves another order on the coin alone when a position is closed, and names the one that goes with it", async () => {
+      await begin();
+      handPos();
+      fake.orders.push(stopAt(95, { positionId: "H" }));
+      stray(97);
+      expect((await desk.deskCheck({ do: "close", position: "H" })).line).toBe("Close ABC long 2 at the market");
+      expect(await desk.deskDo({ do: "protect", position: "H", stop: 96 }, nonce())).toBe("Set.");
+      expect(await desk.deskDo({ do: "close", position: "H" }, nonce())).toBe("Closed.");
+      expect(fake.on.map((o) => o.orderId)).toEqual(["E", "S", "T"]);
+      fake.orders = [];
+      half();
+      expect((await desk.deskCheck({ do: "close", position: "H" })).line).toBe("Close ABC long 1 at the market and cancel ABC long 1 @ 99");
     });
 
     it("takes no press whose time is far from now", async () => {

@@ -19,7 +19,7 @@ import { fetchAllMidsNow } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { otherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr } from "./propr-api";
-import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, until } from "./propr-live";
+import { alone, deliver, idOf, marketOf, otherOn, proprLiveOn, readLive, saveLive, stopWithout, until } from "./propr-live";
 
 /** It cannot be done, and nothing was: said to the owner. */
 export class DeskNo extends Error {}
@@ -142,6 +142,9 @@ const seek = <T>(read: () => Promise<T | null | undefined | false>) =>
     }),
   );
 
+/** The orders still waiting that share a position's own stop or target: they go when it is closed. */
+const waitingOn = (n: Now, p: PxPosition): DeskPx[] => Array.from(new Set(exitsOf(p, n.orders).map((x) => waitsFor(x, n.orders)).filter((x): x is DeskPx => !!x)));
+
 /** Refused when the order is what keeps a position, on now or once an order fills, from being without a stop. */
 function mayCancel(n: Now, o: DeskPx): void {
   if (opens(o)) return;
@@ -175,7 +178,7 @@ function mayProtect(n: Now, p: PxPosition, a: Extract<DeskAct, { do: "protect" }
 }
 
 /** What a followed trade's own control would do, in a line. */
-function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): DeskCheck {
+async function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): Promise<DeskCheck> {
   const t = running(n.doc).find((x) => x.id === a.id);
   const w = n.doc.waiting?.find((x) => x.id === a.id);
   if (!t && !(w && a.act === "scale")) no(w ? "No order is out for that call yet. Hold it with edit_coach_trade." : "That trade is not running.");
@@ -196,11 +199,9 @@ function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): DeskCheck {
     return { line: `${name}: ${a.x ?? 1}× the usual risk`, button: "Set size", live: { do: "scale", id: a.id, x: a.x ?? 1 } };
   }
   if (a.stop === undefined && a.target === undefined) no("Give a stop or a target.");
-  // Back to where it began, once it is on, is a price like any other: with his own taken away the orders would stay where they are.
-  if (t!.state === "open") {
-    if (a.target === null && t!.ticket.target == null) no("It had no target to go back to.");
-    a = { ...a, ...(a.stop === null ? { stop: t!.ticket.stop } : {}), ...(a.target === null ? { target: t!.ticket.target! } : {}) };
-  }
+  // Where his own is taken away from a trade that is on, the card says the price it goes back to.
+  const back = { stop: t!.state === "open" && a.stop === null ? await stopWithout(t!) : null, target: t!.state === "open" && a.target === null ? t!.ticket.target : null };
+  if (t!.state === "open" && a.target === null && back.target == null) no("It had no target to go back to.");
   const mine = { ...t!.mine };
   for (const k of ["stop", "target"] as const) {
     if (a[k] === null) delete mine[k];
@@ -209,7 +210,8 @@ function checkTrade(n: Now, a: Extract<DeskAct, { do: "trade" }>): DeskCheck {
   const p = n.positions.find((x) => x.base === t!.ticket.coin && sideOf(x) === t!.ticket.side);
   const problem = mineProblem(t!, mine, t!.state === "open" && p ? num(p.markPrice) : null);
   if (problem) no(problem);
-  const says = (k: "stop" | "target") => (a[k] === undefined ? [] : [a[k] === null ? `${k} back to the one it was sent with` : `${k} ${hlWire(a[k]!)}`]);
+  const whose = t!.id.startsWith("me:") ? "the one it was opened with" : "the coach's";
+  const says = (k: "stop" | "target") => (a[k] === undefined ? [] : [a[k] === null ? `${k} back to ${back[k] == null ? whose : hlWire(back[k]!)}` : `${k} ${hlWire(a[k]!)}`]);
   return { line: `${name}: ${[...says("stop"), ...says("target")].join(", ")}`, button: "Set", live: { do: "edit", id: a.id, ...(a.stop === undefined ? {} : { stop: a.stop }), ...(a.target === undefined ? {} : { target: a.target }) } };
 }
 
@@ -232,7 +234,7 @@ async function check(n: Now, a: DeskAct): Promise<DeskCheck> {
   const t = tradeOf(n, p);
   if (a.do === "close") {
     if (t) return checkTrade(n, a.pct == null ? { do: "trade", id: t.id, act: "close" } : { do: "trade", id: t.id, act: "cut", pct: a.pct });
-    return { line: a.pct == null ? `Close ${posSays(p)} at the market` : `Take ${a.pct}% off ${posSays(p)} at the market`, button: a.pct == null ? "Close" : "Take off" };
+    return { line: a.pct == null ? `Close ${posSays(p)} at the market${waitingOn(n, p).map((o) => ` and cancel ${orderSays(asDesk(n, o))}`).join("")}` : `Take ${a.pct}% off ${posSays(p)} at the market`, button: a.pct == null ? "Close" : "Take off" };
   }
   if (t) return checkTrade(n, { do: "trade", id: t.id, act: "edit", stop: a.stop, target: a.target });
   mayProtect(n, p, a);
@@ -263,7 +265,11 @@ async function cancelOrder(n: Now, o: DeskPx, ms: number, nonce: string): Promis
   const came = cameWith(o, n.orders, n.positions);
   const onOf = (list: PxPosition[]) => list.find((p) => p.base === o.base && sideOf(p) === side) ?? null;
   const before = num(onOf(n.positions)?.quantity);
-  const took = await propr.cancel(account, o.orderId);
+  // Its answer lost, it may have been carried out: looked at all the same.
+  const took = await propr.cancel(account, o.orderId).catch((err) => {
+    if (err instanceof ProprNoAnswer) return false;
+    throw err;
+  });
   let left: DeskPx[] = [];
   let on: PxPosition | null = null;
   const end = await seek(async () => {
@@ -284,7 +290,13 @@ async function cancelOrder(n: Now, o: DeskPx, ms: number, nonce: string): Promis
   }
   const p = on as PxPosition | null;
   if (!p) return end === "gone" ? "Cancelled." : "It had filled first.";
-  if (stopsOver(p, left).length) return `It had filled first: ${posSays(p)} is on, with its stop.`;
+  // Its stop may still be listed for a moment after Propr took it off with the order: believed once it is there three looks in a row.
+  let looks = 0;
+  const has = await seek(async () => {
+    if (!stopsOver(p, (await propr.orders(account)) as DeskPx[]).length) return "no";
+    return ++looks >= 3 && "yes";
+  });
+  if (has === "yes") return `It had filled first: ${posSays(p)} is on, with its stop.`;
   const old = came.find((x) => kindOf(x, num(o.price)) === "stop") ?? n.orders.find((x) => isLive(x) && !opens(x) && x.base === o.base && sideOf(x) === side && kindOf(x, num(p.markPrice)) === "stop");
   if (old) {
     const id = idOf(account, ms, p.positionId, `kept stop ${nonce}`);
@@ -334,13 +346,13 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
   const side = sideOf(p);
   if (a.do === "close" && a.pct == null) {
     // What still waits on this position's stop goes first: it would fill later with none.
-    const waiting = new Set(exitsOf(p, n.orders).map((x) => waitsFor(x, n.orders)).filter((x): x is DeskPx => !!x));
+    const waiting = waitingOn(n, p);
     for (const e of waiting)
       await cancelOrder(n, e, ms, nonce).catch((err) => {
         // The position is closed all the same; below, an order that still waits keeps its stop.
         if (!(err instanceof DeskUnsure) && !(err instanceof ProprNoAnswer)) throw err;
       });
-    if (waiting.size) p = (await propr.positions(account)).find((x) => x.positionId === p.positionId) ?? p;
+    if (waiting.length) p = (await propr.positions(account)).find((x) => x.positionId === p.positionId) ?? p;
   }
   const { szDecimals } = await hlMarket(p.base);
   if (a.do === "close") {

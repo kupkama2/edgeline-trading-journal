@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
+import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, wantedStop, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
 import { deskNonce, handCall, isHand } from "@shared/propr-desk";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
@@ -154,9 +154,11 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   if (t.cancelOnly && (pos || orders.some((o) => num(o.cumulativeQuantity) > 0 && (o === entry || t.rungs?.some((r) => r.id === o.intentId))))) {
     delete t.cancelOnly;
     delete t.quit;
+    t.noMore = true;
     if (t.how === QUIT) delete t.how;
     tell(`${name} filled before it could be cancelled. It is on, with its stop.`);
   }
+  if (t.noMore) off ??= QUIT;
   // A stop on the book ends any count of refused ones: only refusals in a row, with none there, close a position.
   if (orders.some((o) => isLive(o) && !notYet.has(o.intentId) && o.side === (k.side === "long" ? "sell" : "buy") && num(o.triggerPrice) > 0 && /stop/i.test(o.type))) {
     t.badStop = 0;
@@ -720,6 +722,17 @@ const roundQty = (dollars: number, price: number, szDecimals: number) => {
 let testWait = 1_500;
 /** For tests. */
 export const setTestWait = (ms: number) => (testWait = ms);
+/**
+ * The stop a trade has without the owner's own: the coach's as it stands now, never farther than the one it was sized
+ * to. His own trade's is the one he opened it with.
+ */
+export async function stopWithout(t: LiveTrade): Promise<number> {
+  const row = isHand(t.id) || t.id.startsWith("lv:") ? null : await callSheetStore.get("trades", t.id);
+  const c = row && coachTrade(row.body, t.id);
+  const { szDecimals } = await hlMarket(t.ticket.coin);
+  return wantedStop({ ...t, mine: undefined, stop: t.ticket.stop }, c ? shiftCall(proprCall(c), t.gap ?? 0) : null, Math.floor(Date.now() / 1000), szDecimals);
+}
+
 export const until = async <T>(read: () => Promise<T | null | undefined | false>): Promise<T | null> => {
   for (let i = 0; i < 12; i++) {
     const got = await read();
@@ -902,6 +915,15 @@ export function registerProprLiveRoutes(app: Express): void {
             const mark = doc.positions?.find((p) => p.coin === t.ticket.coin && p.side === t.ticket.side)?.mark ?? null;
             const problem = mineProblem(t, mine, t.state === "open" ? mark : null);
             if (problem) return { message: problem };
+            if (t.state === "open" && want.data.stop === null) {
+              // His own taken away: back to the coach's, also where that is farther, and followed from there.
+              const back = await stopWithout(t);
+              if (mark != null && mark > 0 && (t.ticket.side === "long" ? mark <= back : mark >= back)) return { message: "The stop it would go back to is past the price now. Use Close trade." };
+              t.stop = back;
+              delete t.stopSent;
+            }
+            // The target on the book is his: the one it was sent with is put back in its place.
+            if (t.state === "open" && want.data.target === null && t.mine?.target != null && t.ticket.target != null) mine.target = t.ticket.target;
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
             // A new target of his goes out on the next pass, not after the wait for the one before.

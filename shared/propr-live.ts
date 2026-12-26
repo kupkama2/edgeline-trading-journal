@@ -126,6 +126,8 @@ export interface LiveTrade {
   quit?: true;
   /** He asked as the cancel of an order: if it turns out to have filled, it is kept, with its stop. */
   cancelOnly?: true;
+  /** That happened: what had filled stays on, and nothing more of the trade goes out. */
+  noMore?: true;
   /** Why it is being closed or cancelled, and in the end why it ended. */
   how?: string;
   /** Dollars, fees taken off, once done. */
