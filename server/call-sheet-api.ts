@@ -301,9 +301,10 @@ export async function sheetDelta(since: number): Promise<SheetDelta | null> {
   const [rows, count, sync] = await Promise.all([
     Promise.all(names.map((c) => callSheetStore.withNeighbours(c, ids(c)))),
     callSheetStore.counts(names, META_OUT),
-    callSheetStore.get("meta", "artifactSync", true),
+    // Read here and not kept: a copy kept from this read could be older than one a write has just put there.
+    callSheetStore.withNeighbours("meta", ["artifactSync"]),
   ]);
-  const out = { delta: true, gen, lists: {}, maps: {}, count, ...sheetRest(copyOf(sync ? parse(sync.body) : {})) } as SheetDelta;
+  const out = { delta: true, gen, lists: {}, maps: {}, count, ...sheetRest(copyOf(sync[0] ? parse(sync[0].body) : {})) } as SheetDelta;
   names.forEach((c, i) => {
     const found = new Set(rows[i].map((r) => r.id));
     const removed = ids(c).filter((id) => !found.has(id));
@@ -403,6 +404,9 @@ async function candlesAnswer(): Promise<{ tag: string; json: string }> {
 export async function warmCallSheet(proveAfterMs = 90_000): Promise<void> {
   try {
     for (const what of ["docs", "candles"] as const) {
+      // What a tab is sent as "what changed" starts from here, not from the first tab that asks: that start moves the
+      // sheet's number, and what is built below would be built for nothing.
+      if (what === "docs") await docsChangedAfter(0);
       // Taken before the documents are read: a write in between then shows as a change, never as nothing.
       const stamp = await stampOf(what);
       const built = what === "docs" ? await sheetDocs().then(sheetAnswerOf) : await candlesJson().then(candlesAnswerOf);
