@@ -105,6 +105,10 @@ describe("pilot: one trade through the bars", () => {
     expect(pricedAs(null, moved)).toBe("ABD");
     expect(pricedAs(waiting, moved)).toBe("ABD");
     expect(stepPilot(waiting, moved, [bar(10, 103, 104, 102, 103)], FROM, NOW)).toMatchObject({ state: "waiting", instrument: "ABD" });
+    // The entry lies between the two markets: a buy below the first is a breakout on the second, and is not filled early.
+    expect(waiting.via).toBe("limit");
+    const under = stepPilot(waiting, moved, [bar(10, 97, 98, 96, 97)], FROM, NOW)!;
+    expect(under).toMatchObject({ state: "waiting", via: "stop" });
     const open = follow(trade(), [bar(5, 101, 101, 99, 100)], FROM, NOW)!;
     expect(open.state).toBe("open");
     expect(pricedAs(open, moved)).toBe("ABC");

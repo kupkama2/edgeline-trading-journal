@@ -163,7 +163,7 @@ export async function runPilot(now = Date.now()): Promise<{ moved: number; faile
     const next = stepPilot(pos, t, m.bars, doc.from, now, m.src, m.funding, coachRisk(sizes, String(t.source ?? "")));
     if (!next) continue;
     // Saved when something a reader would see changed; the bars read so far ride along with it.
-    const same = pos && pos.state === next.state && pos.stop === next.stop && pos.left === next.left && pos.target === next.target && pos.want === next.want && pos.via === next.via && (wasFilled(next) || pos.risk === next.risk) && pos.funding === next.funding;
+    const same = pos && pos.state === next.state && pos.stop === next.stop && pos.left === next.left && pos.target === next.target && pos.want === next.want && pos.via === next.via && pos.instrument === next.instrument && (wasFilled(next) || pos.risk === next.risk) && pos.funding === next.funding;
     if (!same) moved++;
     doc = withPosition(doc, next);
   }

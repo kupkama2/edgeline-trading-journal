@@ -325,7 +325,8 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
   const closedAt = coachDone ? secOf(t.closedAt) : null;
   const expires = secOf(t.expiresAt) ?? p.seenAt + PILOT_WAIT_MS / 1000;
   if (p.state === "waiting") {
-    p.instrument = t.instrument;
+    // Another market's prices: which way round the entry lies, and whether his trigger has been, is seen anew on them.
+    if (p.instrument !== t.instrument) p = { ...p, instrument: t.instrument, via: undefined };
     if (src) p.market = marketOf(p.instrument, src);
     // He changed the order before it filled: so does the pilot.
     const plan = pilotPlan(t);
