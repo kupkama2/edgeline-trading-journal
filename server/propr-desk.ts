@@ -360,10 +360,11 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
       });
     if (waiting.length) p = (await propr.positions(account)).find((x) => x.positionId === p.positionId) ?? p;
   }
-  const { szDecimals } = await hlMarket(p.base);
   if (a.do === "close") {
     const had = num(p.quantity);
-    const qty = a.pct == null ? had : hlSize((had * a.pct) / 100, szDecimals);
+    // All of it needs no rounding, so nothing of Hyperliquid's: its list of markets cannot always be read (too many
+    // requests just after a start), and a Close must go through then too.
+    const qty = a.pct == null ? had : hlSize((had * a.pct) / 100, (await hlMarket(p.base)).szDecimals);
     if (!(qty > 0)) no("That part is too small to sell.");
     await sendOnce(account, [outOrder(account, p.base, side, p.positionId, qty, a.pct == null, idOf(account, ms, p.positionId, `out ${a.pct ?? "all"} ${nonce}`))]);
     const done = await seek(async () => {
@@ -380,6 +381,7 @@ async function carry(a: DeskAct, nonce: string, at?: number): Promise<string> {
     }
     return a.pct == null ? "Closed." : "Taken off.";
   }
+  const { szDecimals } = await hlMarket(p.base);
   for (const which of ["stop", "target"] as const) {
     if (a[which] == null) continue;
     const px = hlPrice(a[which]!, szDecimals);
