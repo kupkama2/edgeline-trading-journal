@@ -1230,6 +1230,10 @@ export function registerProprLiveRoutes(app: Express): void {
               // One of his still on its way and refused does not bring the record back to the stop before it.
               for (const s of t.sends) if (s.was != null && (t.ticket.side === "long" ? s.was > to : s.was < to)) delete s.was;
             }
+            // Another stop of his goes out on the next pass too: the wait is for a stop to show before the same one is
+            // sent again, and it held his new one back for up to three minutes after any stop had gone out (a part of
+            // a zone filling, the coach's move, his own a moment ago). The one before stays until the new one shows.
+            if (t.state === "open" && typeof want.data.stop === "number" && want.data.stop !== t.mine?.stop) delete t.stopSent;
             if (Object.keys(mine).length) t.mine = mine;
             else delete t.mine;
             // Remembered for an order sent again; not where what it goes back to is his own, nor once he gives one here.

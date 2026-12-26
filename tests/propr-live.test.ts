@@ -2277,6 +2277,33 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.on.map((o) => [o.type, o.triggerPrice]).sort()).toEqual([["stop_market", "95"], ["take_profit_limit", "115"]]);
     expect((await doc()).trades[0].mine).toEqual({ target: 115 });
   });
+  it("puts the owner's second stop on the book at the next pass, not three minutes after the first", async () => {
+    await begin();
+    await put(fresh({ id: "a" }));
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await tick();
+    const stops = () => fake.on.filter((o) => o.type === "stop_market").map((o) => o.triggerPrice).sort();
+    expect((await press("edit", "a", { stop: 97 })).status).toBe(200);
+    for (let i = 0; i < 3; i++) await tick();
+    expect(stops()).toEqual(["97"]);
+    // He thinks again a moment later: twenty seconds on it is there, and the one before is gone the pass after.
+    expect((await press("edit", "a", { stop: 98 })).status).toBe(200);
+    await m.proprLiveTick(now() + 20_000);
+    expect(stops()).toContain("98");
+    await m.proprLiveTick(now() + 40_000);
+    await m.proprLiveTick(now() + 60_000);
+    expect(stops()).toEqual(["98"]);
+    expect((await doc()).trades[0]).toMatchObject({ stop: 98, mine: { stop: 98 } });
+    // The same one pressed again is not another order.
+    const posts = fake.posts;
+    expect((await press("edit", "a", { stop: 98 })).status).toBe(200);
+    await m.proprLiveTick(now() + 80_000);
+    expect(fake.posts).toBe(posts);
+    // Never without one on the way.
+    expect(fake.orders.filter((o) => o.type === "stop_market").every((o) => o.status !== "open" || o.triggerPrice === "98")).toBe(true);
+  });
   it("rests more orders than the cap on filled risk allows, and pulls the rest once fills take it there", async () => {
     await begin();
     // Five calls of 20 each on an account of 5,000: its cap on filled risk is 75, the day's worst 125.
