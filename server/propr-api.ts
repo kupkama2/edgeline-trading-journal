@@ -78,7 +78,9 @@ async function once<T>(method: "GET" | "POST" | "PUT", path: string, body: unkno
 /** Every row of a list, page by page until one brings nothing new (the page size is the server's to cap). */
 async function all<T>(path: string, params: Record<string, string>, idOf: (x: T) => string): Promise<T[]> {
   const got = new Map<string, T>();
-  for (let page = 0; page < 40; page++) {
+  // The account's fills are all needed for its result, and while they cannot be read no trade is managed: a long walk
+  // is better than none, though a pass takes as long as it does.
+  for (let page = 0; page < 400; page++) {
     const q = new URLSearchParams({ ...params, limit: "100", offset: String(got.size) });
     const { data } = await call<{ data?: T[] }>("GET", `${path}?${q}`);
     if (!Array.isArray(data)) throw new ProprNoAnswer("Propr sent a list that cannot be read");

@@ -150,6 +150,8 @@ class FakePropr {
   reads: string[] = [];
   /** Drop the line on the next read of a list. */
   loseRead = false;
+  /** Rows to a page of its lists. */
+  pageRows = 2;
   /** Every request made of Propr, whether it got an answer or not. */
   log: { method: string; path: string; q: URLSearchParams }[] = [];
   /** Answer a request badly before it gets anywhere: "cut" drops the line, a number is the status sent back. */
@@ -195,7 +197,7 @@ class FakePropr {
     const short = (x: any) => (this.shortNames && String(x.base).includes(":") ? { ...x, asset: x.base, base: x.base.split(":")[1] } : x);
     const page = (list: unknown[]) => {
       if (method === "GET" && !Number(u.searchParams.get("offset"))) this.reads.push(path.split("/").pop()!);
-      return { status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + 2) } };
+      return { status: 200, json: { data: list.map(short).slice(Number(u.searchParams.get("offset")), Number(u.searchParams.get("offset")) + this.pageRows) } };
     };
     if (path === "/challenge-attempts" && this.noAccount) return { status: 200, json: { data: [] } };
     if (path === "/challenge-attempts") return { status: 200, json: { data: [{ attemptId: "att", accountId: "acc", status: "active", ...(this.phasesInList ? this.phase : {}) }] } };
@@ -558,6 +560,35 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.loseRead).toBe(false);
     expect((await doc()).trades[0].state).toBe("open");
   });
+  it("manages a trade on an account with more than forty pages of fills", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    for (let i = 0; i < 90; i++) fake.fills.unshift({ tradeId: `old${i}`, positionId: "old", base: "XRP", realizedPnl: "0", fee: "0", executedAt: iso(Date.now()) } as never);
+    fake.fill(fake.entries[0]);
+    await tick();
+    expect((await doc()).trades[0].state).toBe("open");
+    expect((await press("close", "t1")).status).toBe(200);
+    for (let i = 0; i < 4; i++) await tick();
+    expect((await doc()).trades[0].state).toBe("done");
+  });
+  it("does not walk a long order list again for every trade being closed", async () => {
+    await begin();
+    for (const [id, instrument] of [["t1", "ABC"], ["t2", "ETH"], ["t3", "SOL"]]) await put(fresh({ id, instrument }));
+    await tick();
+    for (const o of [...fake.entries]) fake.fill(o);
+    await tick();
+    for (let i = 0; i < 1100; i++) fake.orders.push(order({ orderId: `old${i}`, intentId: `old${i}`, base: "XRP", status: "filled" }));
+    fake.pageRows = 100;
+    for (const id of ["t1", "t2", "t3"]) expect((await press("close", id)).status).toBe(200);
+    fake.log = [];
+    await tick();
+    const whole = fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !r.q.get("base"));
+    // Once for the trades, and once for the book as it is after them.
+    expect(whole.filter((r) => !Number(r.q.get("offset"))).length).toBeLessThanOrEqual(2);
+    for (let i = 0; i < 3; i++) await tick();
+    expect((await doc()).trades.map((t) => t.state)).toEqual(["done", "done", "done"]);
+  });
   it("still manages a coin's trade when the account's whole order list is too long to read", async () => {
     await begin();
     await put(fresh());
@@ -566,13 +597,13 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     for (const o of fake.entries) fake.fill(o);
     await tick();
     expect((await doc()).trades.map((t) => t.state)).toEqual(["open", "open"]);
-    // Ninety finished orders of another coin, two to a page: more than the forty pages the reader walks.
-    for (let i = 0; i < 90; i++) fake.orders.push(order({ orderId: `old${i}`, intentId: `old${i}`, base: "XRP", status: "filled" }));
+    // Nine hundred finished orders of another coin, two to a page: more than the four hundred pages the reader walks.
+    for (let i = 0; i < 900; i++) fake.orders.push(order({ orderId: `old${i}`, intentId: `old${i}`, base: "XRP", status: "filled" }));
     expect((await press("close", "t1")).status).toBe(200);
     fake.log = [];
     await m.proprLiveTick(now() + 10_000);
     // The whole list is walked once in a pass, not once more for every trade: it is no shorter the second time.
-    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !r.q.get("base")).length).toBeLessThanOrEqual(40);
+    expect(fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders") && !r.q.get("base")).length).toBeLessThanOrEqual(400);
     for (let i = 0; i < 3; i++) await m.proprLiveTick(now() + 10_000);
     expect(fake.positions.map((p) => [p.base, Number(p.quantity) > 0])).toEqual([["ABC", false], ["ETH", true]]);
     expect((await doc()).trades.map((t) => [t.id, t.state, t.how])).toEqual([["t2", "open", undefined], ["t1", "done", "closed by you"]]);
