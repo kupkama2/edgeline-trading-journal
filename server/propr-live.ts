@@ -372,6 +372,8 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
   return k;
 };
 
+/** Orders in the whole list from which a trade does not have it read again (ten pages). */
+const LONG_LIST = 1000;
 /**
  * The account's orders for one pass: the whole list read once, however many trades ask for their coin's. Every
  * read of it was the whole list for a market beside crypto and for the book, so each trade's own read came on top.
@@ -384,17 +386,20 @@ const closedSince = (coin: string, tf: CloseTf, n: number, since: number): numbe
 function ordersOnce(account: string) {
   let got: { read: Promise<PxOrder[]>; writes: number } | null = null;
   let endless: unknown = null;
+  let long = false;
   const all = (): Promise<PxOrder[]> => {
     if (endless) return Promise.reject(endless);
     if (got && got.writes !== proprWrites()) got = null;
     const mine = (got ??= { read: propr.orders(account), writes: proprWrites() });
-    mine.read.catch((err) => {
+    mine.read.then((rows) => (long ||= rows.length > LONG_LIST)).catch((err) => {
       if (err instanceof ProprNoAnswer && err.endless) endless = err;
       if (got === mine) got = null;
     });
     return mine.read;
   };
   const of = async (coin: string): Promise<PxOrder[]> => {
+    // A long list is not walked again for every trade that had something sent: the coin's own orders do.
+    if (long && got?.writes !== proprWrites() && !coin.includes(":")) return propr.orders(account, coin);
     let whole: PxOrder[];
     try {
       whole = await all();
