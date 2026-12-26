@@ -356,6 +356,19 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
     expect(await trades()).toMatchObject([{ entry: 100, stop: 95 }]);
     expect(await store.postCounts()).toEqual({ parsed: 1 });
   });
+  it("does not read past the day's limit for a fuller copy", async () => {
+    // A day of its own: the limit is counted by the server's day.
+    const later = Date.parse("2026-03-12T14:00:00Z");
+    vi.stubEnv("CALL_SHEET_PARSE_DAILY_MAX", "2");
+    try {
+      for (const i of [0, 1]) await intake.ingestPost(post({ messageId: "cap-" + i, postedAt: at(i) }));
+      during = () => intake.ingestPost(post({ messageId: "cap-0", imageUrls: IMAGE }));
+      answers.push([], [], []);
+      await intake.parsePending(25, later);
+      expect(answers).toHaveLength(1);
+      expect(await store.postCounts()).toEqual({ parsed: 1, new: 1 });
+    } finally { vi.unstubAllEnvs(); }
+  });
   it("keeps a fuller message queued when an older read finishes late", async () => {
     const {id} = await intake.ingestPost(post());
     const row = (await store.get("posts", id))!;

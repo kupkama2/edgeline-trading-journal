@@ -32,8 +32,8 @@ export function IntakeHealth({ beat }: {beat?: string}) {
           const row: Comparison = await res.json();
           setResults(old => [...old,row]);
         } catch (err) {
-          // Busy, or the day's limit: stop here. One post that fails (an expired picture) does not end the rest.
-          if (String((err as Error)?.message).startsWith("429")) break;
+          // Only a reading that failed (502, an expired picture) skips its post. The day's limit, a lost sign-in or no network stops here.
+          if (!String((err as Error)?.message).startsWith("502")) break;
           setFailed(old => [...old,id]);
         }
       }

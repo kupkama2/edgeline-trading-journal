@@ -221,6 +221,7 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
       const second = channels[waiting[0]?.post.channelId]?.coach;
       if (fast() && first && second && first !== second) group.push(waiting.shift()!);
       spent.n += group.length;
+      const again: typeof waiting = [];
       const reads = group.map(({post}) => prepare(post, ctx, now).catch(error => ({ error })));
       for (const [i, {id, post, version}] of group.entries()) {
         const read = await reads[i];
@@ -228,11 +229,12 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
         if (kept?.version !== version) {
           // A fuller copy came in while this one was read: read that now, not at the next minute's tick.
           const fuller = kept ? (parse(kept.body) as unknown as StoredPost) : null;
-          if (kept && fuller?.status === "new" && spent.n < dailyMax()) waiting.unshift({ id, version: kept.version, post: fuller });
+          if (kept && fuller?.status === "new" && spent.n + waiting.length + again.length < dailyMax()) again.push({ id, version: kept.version, post: fuller });
           continue;
         }
         await readOne(id, version, post, ctx, now, read);
       }
+      waiting.unshift(...again);
     }
     return count;
   })().finally(() => {

@@ -22,7 +22,8 @@ it("sends a saved noise post directly to Opus with the image and only earlier sa
     {id:"d",post:{...old,receivedAt:at(-50),text:"late idea"}}],
     [file("alba","known lesson",-8000),file("alba","future lesson",-10),file("other","foreign lesson",-8000)],{alba:{name:"Alba"}});
   expect(create).toHaveBeenCalledTimes(1);
-  const arg = create.mock.calls[0][0];
+  const [arg, options] = create.mock.calls[0];
+  expect(options).toMatchObject({maxRetries:0});
   expect(arg.model).toBe("claude-opus-5-5");
   const content = arg.messages[0].content;
   expect(content[1].source.url).toBe(post.imageUrls[0]);
