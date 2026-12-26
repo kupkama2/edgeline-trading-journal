@@ -206,6 +206,13 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     t.added = Math.max(t.added ?? 0, added);
   }
   const { szDecimals } = await hlMarket(k.coin);
+  // A close that went out and is listed may be ahead of the list of positions. It is closed again only by the loop, an
+  // interval later: each close is an order of its own, which Propr cannot tell from the one before.
+  const closing = t.closeSent != null && (!counts || (t.closeSent.woken && now - t.closeSent.at < every));
+  const close = (positionId: string, qty: number, id: string) => {
+    t.closeSent = { at: now, ...(counts ? {} : { woken: true }) };
+    queue(t, { orders: [outOrder(account, k.coin, k.side, positionId, qty, true, id)] });
+  };
   // An order still on its way is waited for before another is thought of.
   if (!t.sends.length) {
     for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off)) {
@@ -219,7 +226,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       } else if (s.do === "stop") {
         if (s.bare && (t.badStop ?? 0) >= 3) {
           t.how = "its stop was refused";
-          queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, s.qty, true, id())] });
+          if (!closing) close(s.positionId, s.qty, id());
           break;
         }
         // What Propr lists for the coin, when none of it reads as this trade's stop.
@@ -245,7 +252,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         if (qty > 0) queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, qty, false, id())] });
       } else if (s.do === "close") {
         t.how = s.why;
-        queue(t, { orders: [outOrder(account, k.coin, k.side, s.positionId, s.qty, true, id())] });
+        if (!closing) close(s.positionId, s.qty, id());
       } else {
         const fills = t.filledAt ? (await propr.fills(account)).filter((f) => f.positionId === t.positionId) : [];
         Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl: Math.round(fills.reduce((x, f) => x + num(f.realizedPnl) - num(f.fee), 0) * 100) / 100 });
@@ -261,7 +268,10 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   await save(doc);
   // An entry no longer wanted is not sent a second time while it is waited for. Nor is one a woken pass sent a moment
   // ago: its answer may be lost with the order still on its way, and the loop never sent again sooner than an interval.
-  for (const s of t.sends) if (!s.refused && (!s.sent || settled(s, now)) && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first)) await deliver(account, s);
+  const go = t.sends.filter((s) => !s.refused && (!s.sent || settled(s, now)) && !(off && t.state === "resting" && s.sent && s.orders[0].intentId === first));
+  for (const s of go) await deliver(account, s);
+  // That it went out is kept at once: should the pass fail further on, a woken one after it would send it anew.
+  if (go.length) await save(doc);
 }
 
 /** The market of a call as Hyperliquid and Propr list it, or null when either does not. `fee` is set for one beside crypto. */
@@ -623,7 +633,8 @@ async function pass(now: number): Promise<void> {
   // that opens a position is: its stop and target go with it on Propr, and one that has filled keeps them.
   const short = (x: string | undefined) => String(x ?? "").split(":").pop()!;
   const followed = new Set(running().flatMap((t) => [t.ticket.coin, short(t.ticket.coin)]));
-  const strays = (calls.size ? await listed.all().catch(() => [] as PxOrder[]) : []).filter((o) => isLive(o) && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && !(num(o.cumulativeQuantity) > 0) && !followed.has(o.base) && !followed.has(short(o.asset)) && !positions.some((p) => short(p.base) === short(o.base)) && (strayTries.get(o.orderId) ?? 0) < 3);
+  // The loop's passes only: three tries are three of its looks, not three woken a moment apart.
+  const strays = (calls.size && counts ? await listed.all().catch(() => [] as PxOrder[]) : []).filter((o) => isLive(o) && /^limit$/i.test(o.type) && !(num(o.triggerPrice) > 0) && !(num(o.cumulativeQuantity) > 0) && !followed.has(o.base) && !followed.has(short(o.asset)) && !positions.some((p) => short(p.base) === short(o.base)) && (strayTries.get(o.orderId) ?? 0) < 3);
   for (const o of strays) {
     const ms = ulidMs(o.intentId);
     // One just sent may be followed by the other server of a deploy, whose record is newer: left alone at first.
@@ -730,6 +741,7 @@ async function pass(now: number): Promise<void> {
         doc.trades = [t, ...doc.trades];
         await save(doc);
         await deliver(account, t.sends[0]);
+        await save(doc);
       }
     }
   }

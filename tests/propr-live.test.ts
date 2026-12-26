@@ -1058,6 +1058,46 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.posts).toBe(posts + 1);
     expect((await doc()).trades[0].sends[0].sent).toBe(2);
   });
+  it("closes a position once while Propr still lists it: again only by the loop, an interval after the close went out", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    await press("close", "t1");
+    // Closed, but the list of positions is behind: it keeps showing what was on.
+    const was = { ...fake.positions[0] };
+    const lag = () => fake.positions.splice(0, fake.positions.length, { ...was });
+    const closes = () => fake.orders.filter((o) => o.closePosition && o.type === "market").length;
+    await woken();
+    expect(closes()).toBe(1);
+    for (let i = 0; i < 4; i++) {
+      lag();
+      await woken();
+    }
+    // Nor by a pass of the loop's that comes a moment later.
+    lag();
+    await tick();
+    lag();
+    await tick();
+    expect(closes()).toBe(1);
+    lag();
+    await m.proprLiveTick(now() + 22_000);
+    expect(closes()).toBe(2);
+  });
+  it("remembers that an order went out though the pass fails further on: the next woken pass does not send it again", async () => {
+    await begin();
+    fake.swallow = (o) => !o.reduceOnly;
+    await put(fresh());
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    // The second call's leverage cannot be read, which ends the pass.
+    fake.fail = (_method, path) => (path.includes("/margin-config/") && fake.posts > 0 ? 500 : null);
+    await expect(woken()).rejects.toThrow();
+    expect(fake.posts).toBe(1);
+    expect((await doc()).trades[0].sends[0]).toMatchObject({ sent: 1, woken: true, at: expect.any(Number) });
+    for (let i = 0; i < 4; i++) await woken().catch(() => {});
+    expect(fake.posts).toBe(1);
+  });
   it("acts on a refusal a woken pass got a whole interval later, as on one the loop got", async () => {
     await begin();
     fake.attach = false;
@@ -1624,6 +1664,10 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     // One just sent is left alone: at a deploy the other server may be the one that follows it.
     await tick();
     expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toHaveLength(1);
+    // Its three tries are three of the loop's passes: woken ones, a moment apart while cancels fail, use none of them.
+    fake.fail = (method, path) => (method !== "GET" && /cancel$/.test(path) ? 500 : null);
+    for (let i = 0; i < 4; i++) await m.proprLiveTick(now() + 200_000, true);
+    fake.fail = null;
     await m.proprLiveTick(now() + 200_000);
     // Only the entry is cancelled here: on Propr its stop and target go with it.
     expect(fake.on.filter((o) => o.base === "ABC" && o.type === "limit")).toEqual([]);
