@@ -186,7 +186,14 @@ describe("what a read post writes", () => {
       expect(proprHeld({ ...w.data, id: w.id } as never)).toBe(true);
     }
     // Another plan, an old one, the other side, and his own post read again are not a repeat.
-    for (const o of [{ ...waiting, entry: 650, zone: [640, 660] as [number, number] }, { ...waiting, openedAt: "2026-12-19T09:00:00Z" }, { ...waiting, side: "long" as const }, { ...waiting, zone: undefined }, { ...waiting, id: "2026-12-27-haven-loma-m7-1" }]) expect(loma({}, [o]).data).not.toHaveProperty("hold");
+    for (const o of [{ ...waiting, entry: 650, zone: [640, 660] as [number, number] }, { ...waiting, openedAt: "2026-12-19T09:00:00Z" }, { ...waiting, side: "long" as const }, { ...waiting, held: true }, { ...waiting, id: "2026-12-27-haven-loma-m7-1" }]) expect(loma({}, [o]).data).not.toHaveProperty("hold");
+    // A repeat read again stays one, also once the first is over.
+    expect(loma({}, [{ ...waiting, id: "2026-12-27-haven-loma-m7-1", held: true, hold: true }]).data).toMatchObject({ hold: true });
+    // In one post: beside the trade he is in, or a second plan; not after the one it closes.
+    const both = (a: object, b: object) => writesFor(parsedPostSchema.parse({ kind: "trade", confidence: 0.9, trades: [a, b].map((x) => ({ instrument: "ZEC", side: "short", stop: 660, ...x })) }), post({ messageId: "m7", postedAt: "2026-12-27T14:00:00.000Z" }), "haven-loma", null, [{ ...t, entry: 622 }]).map((w) => w.data?.hold);
+    expect(both({ status: "open" }, { status: "planned", entry: 620, entryHigh: 640 })).toEqual([undefined, true]);
+    expect(both({ status: "planned", entry: 640, entryHigh: 650 }, { status: "planned", entry: 645, entryHigh: 655 })).toEqual([undefined, true]);
+    expect(both({ status: "closed" }, { status: "planned", entry: 620, entryHigh: 640 })).toEqual([undefined, undefined]);
     // Any other coach's calls go on as before.
     expect(doc({}, [waiting])).toMatchObject({ op: "set" });
     expect(doc({}, [waiting]).data).not.toHaveProperty("hold");
@@ -377,7 +384,11 @@ describe.skipIf(!DB)("the intake door and the reader", () => {
       const [d] = await callSheetStore.list("trades");
       await callSheetStore.set("trades", d.id, JSON.stringify({ ...JSON.parse(d.body), status: "open", entry: 618 }), at);
       status = "open";
-      expect(await say("z3", "11")).toMatchObject([{ status: "open", entry: 618, entryZone: [615, 630] }]);
+      expect(await say("z3", "11")).toMatchObject([{ status: "open", entry: 618, entryZone: [615, 630], lastPostId: "discord__z3" }]);
+      // The exit is of the trade he is in, not of one still waiting.
+      await callSheetStore.set("trades", "2026-12-27-a-waiting", JSON.stringify({ source: "haven-loma", instrument: "ZEC", side: "short", status: "planned", entry: 700, date: "2026-12-27" }), at);
+      status = "win";
+      expect((await say("z4", "12")).map((t) => [t.status, t.entry]).sort()).toEqual([["planned", 700], ["win", 618]]);
     } finally {
       if (key === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = key;

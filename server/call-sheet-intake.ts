@@ -44,6 +44,7 @@ import {
 import type { CallWrite } from "@shared/call-sheet";
 import type { CallDoc, CoachTrade } from "@shared/call-sheet-view";
 import { entryRange } from "@shared/call-sheet-trades";
+import { proprHeld } from "@shared/propr";
 import { coachHistory, marketsNamed, priceSince } from "@shared/call-sheet-history";
 import { keptCandles } from "./call-sheet-prices";
 import { sendTelegram } from "./telegram";
@@ -402,7 +403,7 @@ const zoneOf = (t: Record<string, unknown>): [number, number] | null => {
 function openTradesOf(trades: Record<string, unknown>[], coach: string): OpenTrade[] {
   return trades
     .filter((t) => t.source === coach && (t.status === "open" || t.status === "planned" || !t.status))
-    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(zoneOf(t) ? { zone: zoneOf(t)! } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}), openedAt: [t.postedAt, t.openedAt, t.date].find((x): x is string => typeof x === "string" && !!x) }));
+    .map((t) => ({ id: String(t.id), instrument: String(t.instrument ?? "").toUpperCase(), side: t.side === "short" ? "short" : "long", planned: t.status === "planned", held: proprHeld(t as unknown as CoachTrade), hold: t.hold === true, ...(typeof t.entry === "number" ? { entry: t.entry } : {}), ...(zoneOf(t) ? { zone: zoneOf(t)! } : {}), ...(typeof t.postId === "string" ? { postId: t.postId } : {}), ...(typeof t.lastPostId === "string" ? { lastPostId: t.lastPostId } : {}), openedAt: [t.postedAt, t.openedAt, t.date].find((x): x is string => typeof x === "string" && !!x) }));
 }
 
 /** A video write gets its tier at intake: what the rules say for its presenter, and whether a full read is wanted. */

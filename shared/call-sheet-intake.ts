@@ -276,6 +276,9 @@ export interface OpenTrade {
   entry?: number;
   zone?: [number, number];
   openedAt?: string;
+  /** Kept from Propr, so no order of it is on; `hold` where its record says so itself. */
+  held?: boolean;
+  hold?: boolean;
   /** The post that made it, and the last one that changed it. */
   postId?: string;
   lastPostId?: string;
@@ -289,10 +292,10 @@ function entryZoneOf(a?: number, b?: number): [number, number] | null {
   const [lo, hi] = [Math.min(a, b), Math.max(a, b)];
   return hi <= lo * 2 ? [lo, hi] : null;
 }
-/** Whether a trade's own range or entry meets this range, and it is no older than Propr takes a call: the same plan, as far as can be told. One still waiting at a single price is not worked in parts, so it is no first of two. */
+/** Whether a trade's own range or entry meets this range, and it is no older than Propr takes a call: the same plan, as far as can be told. One waiting but held is not worked, so it is no first of two. */
 function samePlan(range: [number, number], at: string, o: OpenTrade): boolean {
   const [lo, hi] = o.zone ?? [o.entry ?? NaN, o.entry ?? NaN];
-  return (!o.planned || !!o.zone) && lo <= range[1] && hi >= range[0] && Date.parse(at) - Date.parse(o.openedAt ?? "") <= 7 * 86_400_000;
+  return !(o.planned && o.held) && lo <= range[1] && hi >= range[0] && Date.parse(at) - Date.parse(o.openedAt ?? "") <= 7 * 86_400_000;
 }
 /** The one price such a call is measured from. */
 const middleOf = ([lo, hi]: [number, number]): number => Number(((lo + hi) / 2).toPrecision(10));
@@ -333,6 +336,8 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     });
   }
   const used = new Set<string>();
+  // His trades still on as this post goes along: one it closes is off, one it makes is on.
+  const on = new Map(openTrades.map((o) => [o.id, o]));
   parsed.trades.forEach((t, i) => {
     const instrument = t.instrument.toUpperCase();
     const from = t.entry ?? t.entryHigh;
@@ -348,6 +353,7 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const match = (closed ? same.find((o) => !o.planned) : undefined) ?? same[0];
     if (match && (closed || t.status === "open")) {
       used.add(match.id);
+      if (closed) on.delete(match.id);
       // The same post read again (its picture came later) may correct itself, unless another has spoken since.
       const again = match.postId === me && (!match.lastPostId || match.lastPostId === me);
       // Else a range told again is where he meant to enter: it does not move the entry of a trade he is in or out of.
@@ -359,8 +365,9 @@ export function writesFor(parsed: ParsedPost, post: IntakePost, coach: string, e
     const data = { source: coach, instrument, side: t.side, status: t.status, ...entry, ...rest, ...ends, date: day, openedAt: post.postedAt, note: t.note, ...(t.headline ? { headline: t.headline } : {}), postId: me };
     // The plan of the coach whose ranges Propr works in parts, told again: held for the owner, as his calls without a
     // range are, or it would be worked a second time once the first is over. The first is left as it is.
-    const twice = range && same.some((o) => o.id !== id && samePlan(range, post.postedAt, o)) && proprHeld({ ...data, id, entryZone: undefined } as unknown as CoachTrade);
+    const twice = range && Array.from(on.values()).some((o) => (o.id === id ? o.hold : o.instrument === instrument && o.side === t.side && samePlan(range, post.postedAt, o))) && proprHeld({ ...data, id, entryZone: undefined } as unknown as CoachTrade);
     out.push({ op: "set", collection: "trades", id, data: { ...data, ...(twice ? { hold: true } : {}) } });
+    if (!closed) on.set(id, { id, instrument, side: t.side, planned: t.status === "planned", ...(range ? { zone: range } : {}), entry: from, openedAt: post.postedAt, held: !!twice });
   });
   if (parsed.video) {
     const url = parsed.video.url ?? link ?? "";
