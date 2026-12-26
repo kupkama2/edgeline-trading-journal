@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { focusPlaces, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor } from "../client/src/components/v3/nav";
+import { focusPins, focusPlaces, mainPlaces, moveItem, orderedGroups, pinPlace, placesFor } from "../client/src/components/v3/nav";
 
 const owner = { admin: true } as never;
 
@@ -32,8 +32,10 @@ describe("V5 trading navigation", () => {
   it("keeps the owner's chart, discovery and tracking pages one click away", () => {
     const groups = focusPlaces({ user: null, provider: "local", admin: true, terminal: true });
     expect(groups[0].places.map((p) => p.href)).toEqual([
-      "/terminal", "/screener", "/calls/desk", "/calls/pilot", "/calls/propr",
+      "/", "/terminal", "/screener", "/calls/desk", "/calls/pilot", "/calls/propr",
     ]);
+    expect(focusPins(groups, { top: ["/journal", "/calls/propr", "/journal", "/missing"] }).map((p) => p.href)).toEqual(["/journal", "/calls/propr"]);
+    expect(focusPins(groups, { top: [] })).toEqual([]);
     const places = groups.flatMap((g) => g.places);
     expect(places.some((p) => p.href === "/today")).toBe(true);
     expect(new Set(places.map((p) => p.key)).size).toBe(places.length);

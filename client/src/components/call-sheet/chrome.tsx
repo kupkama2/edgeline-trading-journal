@@ -1,3 +1,5 @@
+import { TradeRange } from "@/components/trade-range";
+import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
@@ -16,6 +18,10 @@ const CoachCalls = lazy(() => import("./coaches").then((m) => ({ default: m.Coac
 import CallChart, { type ChartMark } from "./call-chart";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { CARD, CHIP, CloseControl, CoachTag, CopyForTv, LABEL, LeadLine, LiveLine, MINI, NewBadge, NoteFold, ResultR, SideBadge, StatusBadge, fmtDay, fmtWhen } from "./bits";
+import { keptDateFormat } from "@shared/kept-format";
+
+/** 14:05, in this device's own locale and zone. */
+const clockText = keptDateFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false });
 
 type TabId = "desk" | "symbols" | "coaches" | "videos" | "traders";
 export type Go = (tab: TabId, arg?: string | null) => void;
@@ -321,6 +327,8 @@ export function NewsCard({ sheet, page, go }: { sheet: CallSheet; page: CallPage
   const main = useMemo(() => newsByThing(news.main), [news]);
   const rest = useMemo(() => newsByThing(news.rest), [news]);
   const checked = page.feed?.lastRunAt ? `Checked ${fmtWhen(feedMs(page.feed.lastRunAt))}` : "";
+  const focus = useLayout().version === "v5";
+  if (focus && !main.length && !rest.length) return <TodayLog sheet={sheet} page={page} go={go} />;
   if (!main.length && !rest.length)
     return (
       <section className={`${CARD} flex flex-col gap-2`} aria-label="New" data-testid="calls-news">
@@ -425,7 +433,7 @@ function TodayLog({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: G
       /* private window */
     }
   };
-  const hm = (at: string) => new Date(feedMs(at)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  const hm = (at: string) => clockText(new Date(feedMs(at)));
   return (
     <div data-testid="calls-today-log">
       <button type="button" onClick={toggle} aria-expanded={shown} className={`${LABEL} flex items-center gap-1.5 hover:text-foreground`} data-testid="button-today-log">
@@ -523,6 +531,7 @@ const writeFolded = (f: ReadonlySet<string>) => {
 const ROWS = "mt-1 grid grid-flow-row-dense gap-x-8 pr-5 lg:grid-cols-2 rounded-md bg-secondary/20 px-1 [&>*:last-child]:border-b-0 lg:[&>*:nth-last-child(2)]:border-b-0";
 
 export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: CallPage; go: Go }) {
+  const focus = useLayout().version === "v5";
   const { ctx } = sheet;
   const run = useMemo(() => runningTrades(ctx), [ctx]);
   // A click unfolds the trade under its row, a second click folds it back: the list stays where it is.
@@ -538,7 +547,8 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     return [...l].sort((x, y) => HORIZONS.indexOf(tradeHorizon(x)) - HORIZONS.indexOf(tradeHorizon(y)) || (rank.get(x.source) ?? 0) - (rank.get(y.source) ?? 0));
   }, [run]);
   // A few trades get their chart each; many become a grid of small tiles.
-  const charts = live.length <= CHART_MAX;
+  const [preview, setPreview] = useState(false);
+  const charts = focus ? preview : live.length <= CHART_MAX;
   const shown = live;
   const figure = (t: CoachTrade) => {
     const p = livePnl(t, ctx.candles);
@@ -553,6 +563,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   /** Where the trade stands between its stop (−1R) and its target (or +3R), as a bar: entry tick, a fill to now, a dot. */
   const bar = (t: CoachTrade) => {
     const p = livePnl(t, ctx.candles);
+    if (focus) return <TradeRange entry={t.entry} stop={t.stop} target={t.target} mark={p?.px} short={t.side === "short"} />;
     // Nothing to measure against: a holding, or no stop.
     if (p?.R == null || tradeHorizon(t) === "hold") return null;
     const tgt = typeof t.target === "number" ? rAt(t, t.target) : null;
@@ -623,7 +634,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
     const flag = typeof t.review === "string" && /stop looks hit|target looks hit/i.test(t.review);
     return (
       <div key={t.id} className={`group relative flex min-w-0 items-center border-b border-border/40 hover:bg-secondary/60 ${u.id === t.id ? "bg-secondary/60" : ""} ${hidden ? "opacity-60" : ""}`} data-testid={`row-running-${t.id}`}>
-        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} title={tradeLead(t).text} className="grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left">
+        <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} title={tradeLead(t).text} className={focus ? "grid min-w-0 flex-1 grid-cols-[1rem_1fr_1fr_auto] items-center gap-1 px-2 py-2.5 text-left sm:grid-cols-[1rem_6rem_7rem_minmax(0,1fr)_5rem] sm:gap-3" : "grid min-w-0 flex-1 grid-cols-[0.8rem_minmax(0,4.5rem)_minmax(0,7rem)_minmax(0,1fr)_4.5rem] items-center gap-2 px-2 py-1.5 text-left"}>
           <span className={`text-[11px] leading-none ${t.side === "short" ? "text-loss" : t.side === "long" ? "text-gain" : "text-muted-foreground"}`} aria-label={t.side ?? "side unknown"}>
             {t.side === "short" ? "▼" : t.side === "long" ? "▲" : "·"}
           </span>
@@ -636,7 +647,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
             {coachName(ctx, t.source)}
             {h !== "trade" && <span className="ml-1 opacity-70">{h === "swing" ? "swing" : "hold"}</span>}
           </span>
-          <span className="min-w-0">{bar(t)}</span>
+          <span className={focus ? "min-w-0 max-sm:order-last max-sm:col-span-full" : "min-w-0"}>{bar(t)}</span>
           <span className={`text-right text-sm font-semibold tabular-nums ${f.cls}`}>{f.txt}</span>
         </button>
       </div>
@@ -654,12 +665,16 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
       .filter((x): x is [string, number, string, boolean] => typeof x[1] === "number" && Number.isFinite(x[1]))
       .map(([title, price, color, dashed]) => ({ title, price, color, dashed, strong: !dashed }));
     return (
-      <article key={t.id} className="flex min-w-0 flex-col gap-2 rounded-md border border-border/60 p-3" data-testid={`row-running-${t.id}`}>
+      <article key={t.id} className={focus && u.id === t.id ? "col-span-full min-w-0" : "flex min-w-0 flex-col gap-2 rounded-md border border-border/60 p-3"} data-testid={`row-running-${t.id}`}>
         <button type="button" onClick={() => open(t)} aria-expanded={u.id === t.id} className="text-left hover:opacity-80" data-testid={`open-running-${t.id}`}>
           {head(t)}
         </button>
-        <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
-        {bar(t)}
+        {(!focus || u.id !== t.id) && (
+          <>
+            <CallChart symbol={k} candles={ctx.candles[k]} levels={lines} marks={postedMark(t) ? [postedMark(t) as ChartMark] : undefined} height={190} from={tradeStart(t) / 1000} slot="running" note="" testId={`call-chart-running-${t.id}`} extra={<CopyForTv ctx={ctx} symbol={k} levels={[]} trades={[t]} title={coachName(ctx, t.source)} />} />
+            {bar(t)}
+          </>
+        )}
       </article>
     );
   };
@@ -676,12 +691,13 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
             </>
           )}
         </span>
+        {focus && live.length > 0 && <button type="button" className="ml-auto rounded-md border border-border px-3 py-1 text-xs hover:bg-secondary" onClick={() => setPreview(!preview)}>{preview ? "List" : "Charts"}</button>}
       </div>
       {live.length + run.thin.length ? (
         <>
           {groups.map(([m, list]) => (
             <div key={m} data-testid={`running-${m}`}>
-              {groupHead(m, MARKET_GROUP[m], list.length, netOf(list))}
+              {groupHead(m, MARKET_GROUP[m], list.length, focus && groups.length === 1 ? null : netOf(list))}
               {!folded.has(m) && (charts ? <div className="mt-1.5 grid grid-flow-row-dense gap-3 lg:grid-cols-2 2xl:grid-cols-3">{list.flatMap((t) => [card(t), unfold(t)])}</div> : <div className={ROWS}>{list.flatMap((t) => [row(t), unfold(t)])}</div>)}
             </div>
           ))}

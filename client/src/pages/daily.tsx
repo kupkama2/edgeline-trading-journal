@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { reportFailure } from "@/lib/report";
@@ -54,6 +55,7 @@ function monthLabel(year: number, month: number): string {
 }
 
 export default function Daily() {
+  const focus = useLayout().version === "v5";
   const { data: trades = [], isLoading } = useTrades();
   const scoped = useStyleScopedTrades(trades);
   const { data: notes = [] } = useDailyNotes();
@@ -212,9 +214,9 @@ export default function Daily() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Calendar</h1>
-          <p className="text-xs text-muted-foreground">
+          {!focus && <p className="text-xs text-muted-foreground">
             One file per day. Dump anything, any time — the numbers fill themselves in.
-          </p>
+          </p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <ChapterSwitch />

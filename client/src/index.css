@@ -588,7 +588,7 @@ html[data-scoped] body::after {
   }
   & [data-testid="journal-pane"] { min-width: 0; }
   & .journal-workspace { display: grid; gap: 1rem; align-items: start; }
-  @media (min-width: 1440px) {
+  @media (min-width: 1280px) {
     & .journal-workspace {
       grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
     }
@@ -600,4 +600,40 @@ html[data-scoped] body::after {
       scrollbar-width: thin;
     }
   }
+}
+
+.dark[data-theme='lagoon'], .dark[data-theme='iris'] {
+  --base-hue: 200;
+  --background: var(--base-hue) 28% 7%;
+  --card: var(--base-hue) 25% 10%;
+  --popover: var(--base-hue) 23% 12%;
+  --secondary: var(--base-hue) 22% 17%;
+  --muted: var(--base-hue) 20% 15%;
+  --muted-foreground: var(--base-hue) 15% 69%;
+  --accent: var(--base-hue) 23% 17%;
+  --border: var(--base-hue) 20% 21%;
+  --popover-border: var(--border);
+  --card-border: var(--border);
+  --input: var(--base-hue) 18% 25%;
+  --primary: 175 63% 56%;
+  --primary-foreground: var(--background);
+  --ring: var(--primary);
+  --ambient: none;
+}
+.dark[data-theme='iris'] {
+  --base-hue: 252;
+  --primary: 252 96% 81%;
+}
+
+[data-layout="focus"]:has([data-testid="terminal-fullscreen"][aria-pressed="true"]) [data-testid="chat-open"] { display: none; }
+
+.dark[data-theme='chart'] [data-layout="focus"] {
+  --background: 225 28% 8%;
+  --card: 224 28% 10.4%;
+  --foreground: 225 16% 87%;
+  --muted-foreground: 225 9% 69%;
+  --secondary: 225 25% 16%;
+  --primary: 224 100% 58%;
+  --ring: 224 100% 58%;
+  & > header [aria-current="page"] { box-shadow: inset 0 -2px hsl(var(--primary)); }
 }

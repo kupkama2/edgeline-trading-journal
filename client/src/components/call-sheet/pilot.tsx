@@ -1,3 +1,5 @@
+import { useLayout } from "@/lib/layout";
+import { TradeRange } from "@/components/trade-range";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -87,6 +89,7 @@ export default function PilotSection({ sheet, go }: SectionProps) {
   const q = useQuery<PilotData>({ queryKey: ["/api/call-sheet/pilot"], refetchInterval: 60_000 });
   const d = q.data;
   // The row opened: its trade on the chart, as the Terminal draws one.
+  const focus = useLayout().version === "v5";
   const [shown, setShown] = useState<string | null>(null);
   const [saveErr, setSaveErr] = useState(false);
   const view = ((sheet.data?.meta as { pilotView?: PilotView } | undefined)?.pilotView ?? {}) as PilotView;
@@ -122,13 +125,16 @@ export default function PilotSection({ sheet, go }: SectionProps) {
     const call = ctx.trades.find((x) => x.id === p.id);
     return (
       <div key={p.id} className="border-b border-border/50">
-      <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className="flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50" data-testid={`pilot-row-${p.id}`}>
+      <button type="button" onClick={() => setShown((x) => (x === p.id ? null : p.id))} aria-expanded={shown === p.id} className={`flex w-full items-center gap-3 px-1 py-1.5 text-left text-sm tabular-nums hover:bg-secondary/50 ${focus && p.state !== "done" ? "max-sm:flex-wrap" : ""}`} data-testid={`pilot-row-${p.id}`}>
         <span className="h-4 w-0.5 shrink-0 rounded" style={{ background: coachColor(ctx, p.source) }} />
         <span className="w-28 truncate text-muted-foreground">{coachName(ctx, p.source)}</span>
         <b className="w-24 truncate"><SymbolIcon symbol={p.instrument} size={14} />{p.instrument}</b>
         <span className="w-12"><SideWord side={p.side} /></span>
         <span className="w-16 text-[11px] text-muted-foreground max-sm:hidden" title={way[2]}>{way[1]}</span>
         <ConfMark c={p.strategy ? LEVEL_CONFIDENCE : (call && callConfidence(call))} className="w-14 max-sm:hidden" />
+        {focus && p.state !== "done" && <span className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
+          <TradeRange entry={p.state === "open" ? p.entry : null} order={p.state === "open" ? null : p.entry} stop={p.stop} target={p.target} mark={d.marks[p.instrument]} short={p.side === "short"} />
+        </span>}
         <b className={`w-16 text-right ${tone(r)}`}>{r != null ? rText(r) : "–"}</b>
         <span className="w-20 text-right text-[11px] text-muted-foreground max-sm:hidden">{p.state === "done" ? HOW[p.how ?? ""] ?? "" : ""}</span>
         <span className="ml-auto text-[11px] text-muted-foreground max-sm:hidden">{fmtCallTime(p.closedAt ?? p.filledAt ?? p.seenAt)}</span>

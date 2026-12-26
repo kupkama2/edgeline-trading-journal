@@ -310,8 +310,9 @@ export function useSaveDailyNote() {
   });
 }
 
+/** The list, what hangs under a trade (its screenshots), and a trade its own page read by id because the list did not have it. */
 export const invalidateTrades = () =>
-  queryClient.invalidateQueries({ queryKey: ["/api/trades"] });
+  queryClient.invalidateQueries({ predicate: ({ queryKey: [k] }) => k === "/api/trades" || /^\/api\/trades\/\d+$/.test(String(k)) });
 
 /**
  * The server's replays put onto the list the page already holds (shared/trade-patch.ts placeReplays), in place of

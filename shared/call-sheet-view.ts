@@ -7,6 +7,7 @@
  * scoring matches the one the daily run stores on the levels.
  */
 import type { CandleDoc } from "./call-sheet";
+import { keptNumberFormat } from "./kept-format";
 
 export interface CallLevel {
   kind?: string;
@@ -131,9 +132,12 @@ const autoDec = (n: number): number => {
   const a = Math.abs(n || 0);
   return a === 0 || a >= 1 ? 2 : a >= 0.01 ? 4 : a >= 0.0001 ? 6 : 8;
 };
-export const fmtCallPrice = (n: unknown, inst: string): string => (typeof n === "number" ? n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: DEC[inst] ?? autoDec(n) }) : "n/a");
+// One formatter for each number of decimals, kept: a page of levels writes hundreds of prices, and again on every price tick.
+const priceText = keptNumberFormat("en-US", (d) => ({ minimumFractionDigits: 0, maximumFractionDigits: d }));
+const distText = keptNumberFormat("en-US", (d) => ({ maximumFractionDigits: d }));
+export const fmtCallPrice = (n: unknown, inst: string): string => (typeof n === "number" ? priceText(n, DEC[inst] ?? autoDec(n)) : "n/a");
 /** A distance in price, with enough decimals for a small one to show. */
-export const fmtCallDist = (n: unknown, inst: string): string => (typeof n === "number" ? n.toLocaleString("en-US", { maximumFractionDigits: Math.max(DEC[inst] ?? 2, n < 0.0001 ? 8 : n < 0.01 ? 6 : n < 1 ? 4 : n < 10 ? 2 : n < 100 ? 1 : 0) }) : "n/a");
+export const fmtCallDist = (n: unknown, inst: string): string => (typeof n === "number" ? distText(n, Math.max(DEC[inst] ?? 2, n < 0.0001 ? 8 : n < 0.01 ? 6 : n < 1 ? 4 : n < 10 ? 2 : n < 100 ? 1 : 0)) : "n/a");
 export const biasText = (b?: string): string => ({ bearish: "Bearish", bullish: "Bullish", "two-sided": "Two-sided", none: "No bias" } as Record<string, string>)[b ?? ""] ?? "No bias";
 export const levelMid = (l: CallLevel): number | null => (typeof l.price !== "number" ? null : l.priceHigh ? (l.price + l.priceHigh) / 2 : l.price);
 export const dayDiff = (a: string, b: string): number => Math.round((new Date(a).getTime() - new Date(b).getTime()) / 864e5);

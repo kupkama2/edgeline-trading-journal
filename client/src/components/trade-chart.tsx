@@ -508,6 +508,7 @@ export function Candles({
   candles,
   levels,
   onLevel,
+  onLevelClick,
   direction,
   entryMs,
   exitMs,
@@ -572,6 +573,7 @@ export function Candles({
   candles: Candle[];
   levels: Level[];
   onLevel?: (field: LevelField, price: number, done: boolean, tradeId?: number) => void;
+  onLevelClick?: (field: LevelField) => void;
   direction?: string;
   /** Where to mark the entry and exit. Omitted, nothing is marked. */
   entryMs?: number | null;
@@ -3043,6 +3045,7 @@ export function Candles({
           // release on the same pixel is a click, and a click is not an edit.
           const price = priceLetGo(drag);
           if (price != null) onLevelRef.current?.(drag.field, price, true, drag.tradeId);
+          else if (!drag.moved && levelsRef.current[drag.index]?.field === drag.field) onLevelClick?.(drag.field);
           e.currentTarget.style.cursor = armedRef.current ? "ns-resize" : "";
           armFor(yOf(e));
         }}

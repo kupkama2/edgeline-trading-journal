@@ -212,15 +212,18 @@ export default function CallSheetPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [navigate]);
   // The hourly reading should never be more than a couple of hours old: past that, say so plainly.
-  // The intake writes as posts arrive: its last post counts as a reading too.
+  // Intake timestamps also advance on idle polls and reader heartbeats.
   const intake = sheet.data?.meta.intake as IntakeMeta | undefined;
-  const ages = [hoursSince(feed?.lastRunAt), hoursSince(intake?.updatedAt)].filter((x): x is number => x != null);
-  const readAge = ages.length ? Math.min(...ages) : null;
-  // Whichever wrote last: the hourly reading or the intake.
-  const lastRead = hoursSince(intake?.updatedAt) != null && (hoursSince(feed?.lastRunAt) == null || hoursSince(intake?.updatedAt)! < hoursSince(feed?.lastRunAt)!) ? intake?.updatedAt : feed?.lastRunAt;
+  const discord = Object.values(intake?.channels ?? {})
+    .filter(c => c.source === "discord-bot" || c.source === "userscript")
+    .map(c => Date.parse(c.lastAt)).filter(Number.isFinite);
+  const lastPost = discord.length ? Math.max(...discord) : null;
+  const scanAge = hoursSince(feed?.lastRunAt);
   // A followed channel with nothing for two hours on a weekday: the intake has likely stopped, not the coach.
   const quiet = intake ? silentChannels(intake, ((sheet.data?.meta.channels as { channels?: ChannelMap } | undefined)?.channels ?? {}), Date.now()) : [];
-  const stale = readAge == null || readAge > 2.5;
+  // Either reading of the coaches will do: the hourly scan, or the intake as posts arrive.
+  const ages = [scanAge, hoursSince(intake?.updatedAt)].filter((x): x is number => x != null);
+  const stale = !ages.length || Math.min(...ages) > 2.5;
   const Section = { desk: DeskSection, symbols: SymbolsSection, coaches: CoachesSection, videos: VideosSection, traders: TradersSection, pilot: PilotSection, propr: ProprSection }[tab];
 
   return (
@@ -232,10 +235,12 @@ export default function CallSheetPage() {
         </div>
         {/* When each half last ran, so a quiet page is told apart from a stopped one. */}
         <p className="ml-auto text-xs text-muted-foreground" data-testid="text-call-status">
-          <span className={stale ? "font-medium text-amber-500" : ""} title={stale ? "The hourly reading of the coaches' channels has not written for a while: check that the task is running." : undefined}>
-            Coaches read {ago(lastRead)}
-          </span>{" "}
-          · prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
+          {lastPost && <span title="Most recent Discord message received, including posts awaiting interpretation">Discord post {ago(lastPost)} · </span>}
+          {(scanAge != null || !lastPost) && <span className={stale ? "font-medium text-amber-500" : ""} title="Last scheduled coach scan">
+            Coach scan {ago(feed?.lastRunAt)} ·{" "}
+          </span>}
+          {intake?.readerDownAt && <span className="font-medium text-amber-500">Reader offline · </span>}
+          Prices {prices ? `${ago(prices.at)}${prices.failed.length ? ` (no feed: ${prices.failed.join(", ")})` : ""}` : prices === null ? "not read yet" : "…"}
         </p>
         {sheet.data?.copy && <RefreshNow copy={sheet.data.copy} />}
         {!tracking && <CopyIndicator />}
@@ -255,7 +260,7 @@ export default function CallSheetPage() {
         {TABS.filter((t) => !focus || (t.id !== "pilot" && t.id !== "propr")).map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => go(t.id)} className={`flex shrink-0 grow items-center justify-center whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors ${tab === t.id ? "bg-card font-semibold text-foreground shadow-sm ring-1 ring-inset ring-border" : "text-muted-foreground hover:bg-secondary hover:text-foreground"}`} data-testid={`tab-calls-${t.id}`}>
             {t.label}
-            <kbd className="ml-2 hidden font-mono text-[11px] font-normal text-muted-foreground xl:inline">{TABS.indexOf(t) + 1}</kbd>
+            {!focus && <kbd className="ml-2 hidden font-mono text-[11px] font-normal text-muted-foreground xl:inline">{TABS.indexOf(t) + 1}</kbd>}
             {t.id === "videos" && newVideos > 0 && <span className="ml-1.5 text-[11px] tabular-nums text-primary">{newVideos}</span>}
           </button>
         ))}

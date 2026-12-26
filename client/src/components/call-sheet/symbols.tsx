@@ -1,3 +1,4 @@
+import { AuditButton } from "./audit";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 const CoachChart = lazy(() => import("@/components/coach-chart"));
@@ -8,7 +9,7 @@ import CallChart from "./call-chart";
 import { coachColor } from "@/lib/call-sheet";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
-import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { OlderToggle, TradeBrief, type CallPage } from "./chrome";
 
 export interface SectionProps {
@@ -116,7 +117,7 @@ const when = (iso?: unknown): string => {
   if (!Number.isFinite(ms)) return "";
   const m = Math.max(0, Math.round((Date.now() - ms) / 6e4));
   const rel = m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
-  return `${new Date(ms).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${rel}`;
+  return `${fmtWhen(ms)} · ${rel}`;
 };
 
 /** What one coach said about the symbol, beside their levels: the read, the plan, when and where they said it. */
@@ -141,6 +142,7 @@ function CoachBrief({ ctx, row, videos, levels }: { ctx: CallSheet["ctx"]; row: 
       </div>
       {typeof call.headline === "string" && call.headline && <p className="text-sm font-medium leading-snug">{call.headline}</p>}
       <Plan context={it.context} plan={plan} lead={it.lead} />
+      <AuditButton call id={call.id} instrument={it.instrument} />
       {tldr && (
         <p className="text-xs leading-relaxed">
           <span className={`${LABEL} mr-1`}>Video</span>
@@ -282,6 +284,7 @@ function SymbolPage({ sheet, k, rows, keys, day, showPrice, page, go }: { sheet:
                     {r.stale && <span className="text-[11px] text-muted-foreground">{fmtDay(r.call.date)}</span>}
                   </div>
                   {(long || ctxText) && <Plan context={r.it.context} plan={r.it.plan} lead={r.it.lead} />}
+                  <AuditButton call id={r.call.id} instrument={r.it.instrument} />
                   <CallLink link={r.call.link} format={r.call.format} />
                 </div>
               );

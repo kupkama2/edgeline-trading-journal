@@ -1,3 +1,4 @@
+import { AuditButton, BrainIndex } from "./audit";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, type HTMLAttributes } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -13,7 +14,7 @@ import CallChart from "./call-chart";
 import { coachColor } from "@/lib/call-sheet";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
-import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
+import { BiasBadge, CopyForTv, LABEL, TerminalLink, LeadLine, LinkText, WatchLines, LevelLadder, MINI, ago, biasTone, chartLevels, fmtDay, fmtWeekday, fmtWhen } from "./bits";
 import { CoachTag, safeLink } from "./record-bits";
 import { splitPlan, type CallPage } from "./chrome";
 import { chartable } from "@shared/plan-links";
@@ -74,7 +75,6 @@ const msOf = (iso: string | null | undefined): number | null => {
 };
 /** "Tue 14:05", or the day alone when only that is known. */
 const whenText = (iso: string | null, date: string | null): string => (msOf(iso) != null ? fmtWhen(msOf(iso)!) : date ? fmtDay(date) : "");
-const weekday = (d: string): string => new Date(`${d}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short" });
 const OLDER_KEY = "edgeline.calls.coach-older";
 const NewDot = () => <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="New" />;
 const BIAS_WORD: Record<string, string> = { bullish: "bullish", bearish: "bearish", "two-sided": "two-sided", mixed: "two-sided" };
@@ -158,6 +158,7 @@ function TradeRow({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachTra
 /** Everything the coach said on one symbol: bias, the trades he is looking for, his levels on the chart, then the context. */
 function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }: { ctx: CallCtx; inst: CoachInstrument; id: string; day: string; isNew: boolean; trades: CoachTrade[]; go: SectionProps["go"]; /** The Terminal's chart in place of the sheet's own: levels from where they were posted, clickable. */ terminalChart?: boolean }) {
   const k = inst.instrument;
+  const origin = ctx.calls.find(c => c.source === id && c.date === inst.date && c.items?.some(i => i.instrument === k));
   const cd = ctx.candles[k];
   const last = lastPrice(ctx.candles, k);
   const priced = inst.levels.filter((l) => typeof l.price === "number");
@@ -167,7 +168,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
       chartLevels(
         ctx,
         k,
-        priced.map((l) => ({ ...l, label: l.from ? `${shortLabel(l.label).slice(0, 17)} · ${weekday(l.from)}` : l.label, lvStale: l.confidence === "check" || l.inferred === true })),
+        priced.map((l) => ({ ...l, label: l.from ? `${shortLabel(l.label).slice(0, 17)} · ${fmtWeekday(l.from)}` : l.label, lvStale: l.confidence === "check" || l.inferred === true })),
         { single: true, callAt: inst.at, callDate: inst.date },
       ),
     [ctx, k, inst],
@@ -205,6 +206,7 @@ function InstrumentCard({ ctx, inst, id, day, isNew, trades, go, terminalChart }
         <button type="button" onClick={() => go("symbols", k)} className="text-base font-semibold hover:underline" title={`Open ${k} with every coach`}>
           {INST_NAME[k] ?? k}
         </button>
+        {origin && <AuditButton call id={origin.id} instrument={k} />}
         {inst.bias && (
           <span className="text-sm font-bold">
             <BiasBadge bias={inst.bias} />
@@ -440,6 +442,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
       <div className="py-16 text-center">
         <h2 className="text-base font-medium">Nothing from the coaches around {fmtDay(day)}</h2>
         <p className="mt-1 text-sm text-muted-foreground">Calls and trades show up here after the next check.</p>
+        <BrainIndex />
       </div>
     );
   const trades = [...view.trades.open, ...view.trades.planned, ...view.trades.closed];
@@ -453,6 +456,7 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
           </h2>
           {view.lastAt && <span className="text-xs text-muted-foreground">{whenText(view.lastAt, view.lastAt.slice(0, 10))}</span>}
           <TierPicker ctx={ctx} id={cur} />
+          <BrainIndex />
           <span className="ml-auto flex items-center gap-2">
             {olderCount > 0 && (
               <button type="button" className={MINI} aria-pressed={older} onClick={() => setOlder(!older)} title="Levels from earlier days the coach did not post again, marked with their day" data-testid="button-coach-older">
