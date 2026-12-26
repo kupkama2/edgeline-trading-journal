@@ -851,7 +851,8 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   it("does not ask again for a read Propr answered with too many requests", async () => {
     await begin();
     const api = await import("../server/propr-api");
-    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).length;
+    // The same page, that is: the list was read before, so its pages go out side by side.
+    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades") && !Number(r.q.get("offset"))).length;
     fake.fail = (_, path) => (path.endsWith("/trades") ? 429 : null);
     fake.log = [];
     await expect(api.propr.fills("acc")).rejects.toMatchObject({ slow: true });
@@ -865,7 +866,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
   it("does not ask again for a read that took more than three seconds to fail", async () => {
     await begin();
     const api = await import("../server/propr-api");
-    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades")).length;
+    const asked = () => fake.log.filter((r) => r.path.endsWith("/trades") && !Number(r.q.get("offset"))).length;
     const clock = Date.now.bind(Date);
     let passed = 0;
     const at = vi.spyOn(Date, "now").mockImplementation(() => clock() + passed);
@@ -880,6 +881,148 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     } finally {
       at.mockRestore();
     }
+  });
+  describe("a list read before", () => {
+    // Three to a page: read again, each begins on the last row of the one before.
+    beforeEach(() => void (fake.pageRows = 3));
+    const rows = (n: number, from = 0) => Array.from({ length: n }, (_, i) => order({ orderId: `h${from + i}`, intentId: `h${from + i}`, status: "filled" }));
+    const offsets = () => fake.log.filter((r) => r.method === "GET" && r.path.endsWith("/orders")).map((r) => Number(r.q.get("offset")));
+    /** A read with every request held back: how many are out at once, then the rows. */
+    const held = async <T,>(read: () => Promise<T[]>, want = 5) => {
+      let free = () => {};
+      fake.hold = new Promise<void>((r) => (free = r));
+      fake.holdOnly = (method) => method === "GET";
+      fake.held = 0;
+      fake.log = [];
+      const got = read();
+      for (let i = 0; i < 40 && fake.held < want; i++) await new Promise((r) => setTimeout(r, 5));
+      await new Promise((r) => setTimeout(r, 20));
+      const atOnce = fake.held;
+      fake.hold = null;
+      free();
+      return { atOnce, rows: await got };
+    };
+    it("is asked for by its pages side by side, no more of them, and ends as it did", async () => {
+      const api = await import("../server/propr-api");
+      fake.orders = rows(7);
+      // The first time, a page after the other: nothing is known of it.
+      fake.log = [];
+      expect(await api.propr.orders("acc")).toHaveLength(7);
+      expect(offsets()).toEqual([0, 3, 6, 7]);
+      const again = await held(() => api.propr.orders("acc"), 4);
+      // All four were out before any was answered: the read is as long as its slowest page, not the four in a row.
+      expect(again.atOnce).toBe(4);
+      expect(again.rows.map((o) => o.orderId)).toEqual(fake.orders.map((o) => o.orderId));
+      expect(offsets().sort((a, b) => a - b)).toEqual([0, 2, 4, 6]);
+    });
+    it("loses no row when orders come in between two of its pages' answers", async () => {
+      const api = await import("../server/propr-api");
+      fake.pageRows = 4;
+      fake.orders = rows(11);
+      await api.propr.orders("acc");
+      const f = globalThis.fetch;
+      let first = true;
+      // The newest first: all pages but the first are answered, two more orders are taken, then the first is.
+      vi.stubGlobal("fetch", async (u: string, i?: RequestInit) => {
+        if (first && /\/orders\?.*offset=0$/.test(String(u))) {
+          first = false;
+          await new Promise((r) => setTimeout(r, 40));
+          fake.orders = [...rows(2, 100), ...fake.orders];
+        }
+        return f(u, i);
+      });
+      try {
+        expect((await api.propr.orders("acc")).map((o) => o.orderId).sort()).toEqual(fake.orders.map((o) => o.orderId).sort());
+        expect(first).toBe(false);
+      } finally {
+        vi.stubGlobal("fetch", f);
+      }
+    });
+    it("is read on from where it ended when it has grown, and from its start when its pages no longer join up", async () => {
+      const api = await import("../server/propr-api");
+      fake.orders = rows(7);
+      await api.propr.orders("acc");
+      // Three more since, the newest first as Propr may list them: every row is still read.
+      fake.orders = [...rows(3, 100), ...fake.orders];
+      fake.log = [];
+      expect((await api.propr.orders("acc")).map((o) => o.orderId).sort()).toEqual(fake.orders.map((o) => o.orderId).sort());
+      // The pages it had, then on from where the rows end until one brings nothing new.
+      expect(offsets().slice(4)).toEqual([9, 10]);
+      // Propr cuts its pages shorter than it did: what was asked for leaves rows unread between the pages, and is not used.
+      fake.pageRows = 1;
+      fake.log = [];
+      expect((await api.propr.orders("acc")).map((o) => o.orderId).sort()).toEqual(fake.orders.map((o) => o.orderId).sort());
+      expect(offsets().slice(-11)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      // A list that shrank: the positions, when some have closed.
+      fake.pageRows = 3;
+      fake.positions = [1, 2, 3, 4, 5].map((n) => pos({ positionId: `p${n}` }));
+      expect(await api.propr.positions("acc")).toHaveLength(5);
+      fake.positions = fake.positions.slice(0, 1);
+      expect((await api.propr.positions("acc")).map((p) => p.positionId)).toEqual(["p1"]);
+      fake.positions = [];
+      expect(await api.propr.positions("acc")).toEqual([]);
+      expect(await api.propr.positions("acc")).toEqual([]);
+    });
+    it("has eight of its pages out at a time, however long it is", async () => {
+      const api = await import("../server/propr-api");
+      fake.orders = rows(31);
+      await api.propr.orders("acc");
+      const again = await held(() => api.propr.orders("acc"), 8);
+      expect(again.atOnce).toBe(8);
+      expect(again.rows).toHaveLength(31);
+      // Of all lists together, that is, and each gets all of its own.
+      fake.fills = Array.from({ length: 22 }, (_, i) => ({ tradeId: `f${i}`, positionId: "p", realizedPnl: "0", fee: "0" }));
+      await api.propr.fills("acc");
+      const both = await held(async () => [...(await Promise.all([api.propr.orders("acc"), api.propr.fills("acc")]))], 9);
+      expect(both.atOnce).toBe(8);
+      expect(both.rows.map((x) => x.length)).toEqual([31, 22]);
+      expect(offsets().sort((a, b) => a - b)).toEqual(Array.from({ length: 16 }, (_, i) => i * 2));
+    });
+    it("goes back to a page after the other once a read failed, and for a while for every list when Propr asks for fewer requests", async () => {
+      const api = await import("../server/propr-api");
+      fake.orders = rows(31);
+      fake.fills = Array.from({ length: 5 }, (_, i) => ({ tradeId: `f${i}`, positionId: "p", realizedPnl: "0", fee: "0" }));
+      await api.propr.orders("acc");
+      await api.propr.fills("acc");
+      // Too many requests, said to the first page: the pages on their way are all there is, no more are asked for.
+      fake.fail = () => 429;
+      fake.log = [];
+      // Two lists read together are told so together: that is once.
+      const told = [api.propr.orders("acc"), api.propr.fills("acc")];
+      for (const x of await Promise.allSettled(told)) expect(x).toMatchObject({ status: "rejected", reason: { slow: true } });
+      expect(offsets()).toHaveLength(8);
+      fake.fail = null;
+      // From then on every list is read a page after the other.
+      const fills = await held(() => api.propr.fills("acc"));
+      expect(fills.atOnce).toBe(1);
+      expect(fills.rows).toHaveLength(5);
+      expect(fake.log.filter((r) => r.path.endsWith("/trades")).map((r) => Number(r.q.get("offset")))).toEqual([0, 3, 5]);
+      fake.log = [];
+      expect(await api.propr.orders("acc")).toHaveLength(31);
+      expect(offsets()).toEqual([...Array.from({ length: 11 }, (_, i) => i * 3), 31]);
+      // Ten minutes on they go side by side again.
+      const clock = Date.now.bind(Date);
+      const at = vi.spyOn(Date, "now").mockImplementation(() => clock() + 11 * 60_000);
+      try {
+        expect((await held(() => api.propr.orders("acc"), 8)).atOnce).toBe(8);
+        // A line that drops says nothing of how many requests Propr takes: only that list is read a page after the other, once.
+        fake.fail = (_m, path, q) => (path.endsWith("/orders") && q.get("offset") === "4" ? "cut" : null);
+        await expect(api.propr.orders("acc")).rejects.toBeInstanceOf(api.ProprNoAnswer);
+        fake.fail = null;
+        fake.log = [];
+        expect(await api.propr.orders("acc")).toHaveLength(31);
+        expect(offsets()).toEqual([...Array.from({ length: 11 }, (_, i) => i * 3), 31]);
+        expect((await held(() => api.propr.orders("acc"), 8)).atOnce).toBe(8);
+        expect(await held(() => api.propr.fills("acc"), 3)).toMatchObject({ atOnce: 3, rows: { length: 5 } });
+        // Said to another request only, the pages beside it having taken the room: the lists are read apart all the same.
+        fake.fail = (_m, path) => (path.endsWith("/orders") || path.endsWith("/trades") ? null : 429);
+        await expect(api.propr.accounts()).rejects.toMatchObject({ slow: true });
+        fake.fail = null;
+        expect((await held(() => api.propr.orders("acc"))).atOnce).toBe(1);
+      } finally {
+        at.mockRestore();
+      }
+    });
   });
   it("takes a resting order back on Stop, and gives a fill its stop, while Hyperliquid's prices cannot be read", async () => {
     await begin();
