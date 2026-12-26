@@ -46,6 +46,14 @@ describe("pilot: a size for each coach", () => {
     expect(coachRisk(sizes, "coach-a")).toBe(500);
     for (const id of ["coach-b", "coach-c", "coach-d", "coach-e", "coach-f", "constructor"]) expect(coachRisk(sizes, id)).toBe(PILOT_RISK);
     expect(coachRisk(null, "coach-a")).toBe(PILOT_RISK);
+    expect([9, 10, 1000, 1001].map((x) => coachRisk({ "coach-a": x }, "coach-a"))).toEqual([PILOT_RISK, 10, 1000, PILOT_RISK]);
+  });
+  it("records what a trade really risks when its stop is too close for the coach's whole size", () => {
+    // 20 times the account is $200,000: 2,000 at 100, and with a stop 0.1 away that is $200.
+    const p = take(trade({ stop: 99.9 }), null, [bar(5, 101, 101, 99.95, 100)], 500);
+    expect(p.state).toBe("open");
+    expect(p.qty).toBeCloseTo(2000);
+    expect(p.risk).toBeCloseTo(200);
   });
   it("sizes a trade taken from here on, half of it when something was inferred, the same in R", () => {
     const bars = [bar(5, 101, 101, 99, 100), bar(10, 100, 116, 100, 115)];

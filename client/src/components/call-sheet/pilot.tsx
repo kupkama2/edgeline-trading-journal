@@ -9,6 +9,7 @@ import { coachIds, coachName } from "@shared/call-sheet-view";
 import { amountsHidden } from "@shared/redact";
 import { parseTypedNumber } from "@shared/loose-number";
 import { COACH_RISK_MAX, COACH_RISK_MIN, LEVEL_CONFIDENCE, callConfidence, coachRisk, inView, netOf, openNet, pilotReasons, tally, wasFilled, wayOf, type PilotBook, type PilotDoc, type PilotPos, type PilotTally, type PilotView, type PilotWay } from "@shared/pilot";
+import { usePublicMode } from "@/lib/public-mode";
 import { coachColor, saveCallDoc } from "@/lib/call-sheet";
 import { ConfMark, SideWord, fmtCallTime, rText, tone } from "./record-bits";
 import { TradeUnfold, type SectionProps } from "./traders";
@@ -111,6 +112,12 @@ function Reasons({ p, sheet }: { p: PilotPos; sheet: SectionProps["sheet"] }) {
       ))}
       {wasFilled(p) && (
         <div className="contents">
+          <dt className="text-muted-foreground">Risk</dt>
+          <dd className="tabular-nums">{fmtFees(p.risk)}</dd>
+        </div>
+      )}
+      {wasFilled(p) && (
+        <div className="contents">
           <dt className="text-muted-foreground">Costs</dt>
           <dd className="tabular-nums" title={`Fees ${fmtFees(p.fees ?? 0)}, slippage ${fmtFees(p.slip ?? 0)}, funding ${fmtMoney(-(p.funding ?? 0))}`}>{fmtMoney(-paid)}{p.state === "done" && <> of {fmtMoney(p.realised)} → <b className={tone(netOf(p))}>{fmtMoney(netOf(p))}</b></>}</dd>
         </div>
@@ -123,6 +130,7 @@ function Reasons({ p, sheet }: { p: PilotPos; sheet: SectionProps["sheet"] }) {
 export default function PilotSection({ sheet, arg, go }: Omit<SectionProps, "go"> & { go: (tab: Parameters<SectionProps["go"]>[0] | "pilot", arg?: string | null) => void }) {
   const q = useQuery<PilotData>({ queryKey: ["/api/call-sheet/pilot"], refetchInterval: 60_000 });
   const d = q.data;
+  usePublicMode(); // drawn again when the amounts are hidden or shown
   // The row opened: its trade on the chart, as the Terminal draws one.
   const focus = useLayout().version === "v5";
   const [shown, setShown] = useState<string | null>(null);
