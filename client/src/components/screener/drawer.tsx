@@ -63,6 +63,8 @@ export function PriceChart({ data, stop, levels }: { data: ScreenerCoin["price"]
   const lineRef = useRef<IPriceLine | null>(null);
   const levelRefs = useRef<IPriceLine[]>([]);
   useChartTheme(hostRef, chartRef);
+  // Up and down colours are read when a line is made, so another choice of them makes the lines again.
+  const { palette: upDown } = useTheme();
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
@@ -87,7 +89,7 @@ export function PriceChart({ data, stop, levels }: { data: ScreenerCoin["price"]
     if (!series) return;
     if (lineRef.current) series.removePriceLine(lineRef.current);
     lineRef.current = stop != null ? series.createPriceLine({ price: stop, color: downColor(), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "stop" }) : null;
-  }, [stop, data]);
+  }, [stop, data, upDown]);
   // Levels marked on the chart by whoever drew it: an entry, a stop, targets.
   const levelKey = JSON.stringify(levels ?? []);
   useEffect(() => {
@@ -96,7 +98,7 @@ export function PriceChart({ data, stop, levels }: { data: ScreenerCoin["price"]
     for (const l of levelRefs.current) series.removePriceLine(l);
     levelRefs.current = (levels ?? []).map((l) => series.createPriceLine({ price: l.price, color: levelColor(l.kind ?? "level"), lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: l.label }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [levelKey, data]);
+  }, [levelKey, data, upDown]);
   return <div ref={hostRef} className="h-48 w-full sm:h-56" data-testid="screener-price-chart" />;
 }
 
