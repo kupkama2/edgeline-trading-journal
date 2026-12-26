@@ -8,7 +8,7 @@
  * per account, and saved on every change.
  *
  * The fib starts as the owner's: his six levels (0.382, 0.618, 0.66, 0.7275,
- * 0.757, 0.786), orange, thin, coefficient labels only, no 0/1 lines and no
+ * 0.757, 0.786), orange, thin, ratios in the Levels menu, no 0/1 lines and no
  * trend line (the anchors show on hover). Any drawing can still be restyled.
  */
 import { afterMove } from "@/lib/after-move";
@@ -39,7 +39,7 @@ import { fibForward } from "@shared/fib-forward";
 
 /**
  * His fib, as his TradingView "Bull Fib Area" / "Bear Fib Area" templates:
- * faint level lines with small coefficient labels, no 0/1 lines and no trend
+ * faint level lines without coefficient labels, no 0/1 lines and no trend
  * line, the golden pocket (0.618 to 0.66) shaded strongest at 0.618 and the
  * deep pocket (0.7275 to 0.786) shaded strongest at 0.786, the gap between
  * them left clear. Drawn upward it is orange (support), downward blue.
@@ -48,7 +48,7 @@ import { fibForward } from "@shared/fib-forward";
  * the shading is made the way his TradingView template makes it: extra levels
  * that carry only a fill colour (a gradient in steps), and levels a hair
  * below the real ones with no colour at all, so a real line's colour does not
- * spill into the band beneath it. Only the six real levels get a label.
+ * spill into the band beneath it. The six real levels stay editable in Levels.
  */
 export const FIB_MAIN = [0.382, 0.618, 0.66, 0.7275, 0.757, 0.786];
 const ORANGE = "255,152,0";
@@ -276,7 +276,15 @@ function libBars(from: readonly { t: number; o: number; h: number; l: number; c:
   return out;
 }
 
-function fibLit(base: any): any {
+// Hide redundant ratios only for the default pockets. Leave the saved style
+// untouched, including price labels, percentages and custom sets of levels.
+export function quietFib(base: any): boolean {
+  if (base.showPrices || base.reverse || base.fibLevelsAsPercents || base.horzLabelsAlign !== "right") return false;
+  const lines: Lvl[] = (base.levels ?? []).filter((l: Lvl) => l.visible && isLine(l));
+  return lines.length === FIB_MAIN.length && lines.every((l, i) => l.coeff === FIB_MAIN[i]);
+}
+
+export function fibLit(base: any): any {
   // Found by the mouse on its levels drawn forward, so it reaches there while lit too: a lit fib that ended at
   // its own high would no longer be under the mouse, go back to a ghost, be found again, and flicker.
   // And it says where it was drawn from: a dotted line from its first point to its second.
@@ -296,7 +304,7 @@ function nearness(price: number, chart: { chart: IChartApi; series: ISeriesApi<"
   return Math.round(Math.max(0, Math.min(1, 1 - (Math.abs(y - yNow) / h - 0.15) / 0.35)) * 10) / 10;
 }
 /** Away from the mouse the fib itself is a ghost (there to be found by the mouse): its levels are drawn forward instead. */
-function fibGhost(base: any): any {
+export function fibGhost(base: any): any {
   return { ...base, fillBackground: false, showText: false, extendRight: true, levels: (base.levels ?? []).map((l: Lvl) => ({ ...l, color: alphaTimes(l.color, 0.12) })) };
 }
 const solid = (c: string, a: number) => {
@@ -341,8 +349,13 @@ export function useChartDrawings(
         formatLabel: ((l: { id: string; text: string; coeff?: number; drawingId?: string; kind?: string; r?: number; distance?: number; percent?: number; ratio?: number; digits?: number }) => {
           const said = plainLabel(l);
           if (said != null) return said;
-          if (l.id !== "fib-level" || l.kind !== "fib-retracement" || l.coeff == null || FIB_MAIN.includes(l.coeff)) return undefined;
+          if (l.id !== "fib-level" || l.kind !== "fib-retracement" || l.coeff == null) return undefined;
           const d = m.get(l.drawingId ?? "");
+          // Kept out of the style: a copy made by Ctrl+drag keeps the style it was seen in, also once its levels are edited.
+          // One still being placed has the style a new one gets.
+          const style = d ? baseOf(d) : l.drawingId === "__preview__" ? lib.defaultStyleFor("fib-retracement") : null;
+          if (style && quietFib(style)) return "";
+          if (FIB_MAIN.includes(l.coeff)) return undefined;
           const lv = (d ? baseOf(d).levels : null)?.find((x: Lvl) => Math.abs(x.coeff - l.coeff!) < 1e-6 && isLine(x));
           return d && !lv ? "" : undefined;
         }) as any,
@@ -382,7 +395,7 @@ export function useChartDrawings(
         const had = edgeLines.get(d.id);
         const p0 = fibPrice(d, 0);
         const p1 = fibPrice(d, 1);
-        const at = `${p0}|${p1}`;
+        const at = `${p0}|${p1}|${quietFib(baseOf(d))}`;
         if (had && (!lit || had.at !== at)) {
           for (const l of had.lines) chart.series.removePriceLine(l);
           edgeLines.delete(d.id);
@@ -390,7 +403,8 @@ export function useChartDrawings(
         if (!lit || edgeLines.get(d.id)) return;
         const line = (price: number, title: string) =>
           chart.series.createPriceLine({ price, title, color: "rgba(242,243,245,0.85)", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true });
-        edgeLines.set(d.id, { at, lines: [line(p1, "1"), line(p0, "0")] });
+        const quietLabels = quietFib(baseOf(d));
+        edgeLines.set(d.id, { at, lines: [line(p1, quietLabels ? "" : "1"), line(p0, quietLabels ? "" : "0")] });
       };
       /* A fib's levels where they matter: from the price forward while untouched since its newer end, from that
          end and fading once reached. The whole fib, from its bottom to its high, shows under the mouse. */
@@ -406,6 +420,7 @@ export function useChartDrawings(
           if (d.kind !== "fib-retracement" || d.points.length < 2) continue;
           if (m.hoveredId() === d.id || m.selection().includes(d.id)) continue;
           const base = baseOf(d);
+          const quietLabels = quietFib(base);
           const lines: Lvl[] = (base.levels ?? []).filter((l: Lvl) => l.visible && (l.width ?? 1) >= 0.5);
           const out = fibForward(d.points, lines.map((l) => l.coeff), all);
           const at = new Map<number, (typeof out)[number] & { color: string; k: number }>();
@@ -413,7 +428,7 @@ export function useChartDrawings(
             const k = base.edgelineFade !== false ? nearness(f.price, chart, last) : 1;
             if (k <= 0) return;
             at.set(f.coeff, { ...f, color: lines[i].color, k });
-            segs.push({ price: f.price, color: solid(lines[i].color, 0.9 * k), from: (f.from / 1000) as any, touch: f.touch != null ? ((f.touch / 1000) as any) : null, dash: DASHES[lines[i].style ?? "solid"], wide: lines[i].width, label: String(f.coeff), rank: k });
+            segs.push({ price: f.price, color: solid(lines[i].color, 0.9 * k), from: (f.from / 1000) as any, touch: f.touch != null ? ((f.touch / 1000) as any) : null, dash: DASHES[lines[i].style ?? "solid"], wide: lines[i].width, label: quietLabels ? undefined : String(f.coeff), rank: k });
           });
           // His two pockets, shaded between their lines.
           for (const [a, b] of [[0.618, 0.66], [0.7275, 0.786]]) {

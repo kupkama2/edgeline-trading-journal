@@ -1,5 +1,3 @@
-import { useLayout } from "@/lib/layout";
-import { RecentResults } from "./trade-reading";
 import { tradeReading } from "@shared/trade-reading";
 import { AuditButton, BrainIndex } from "./audit";
 import { SymbolIcon } from "@/components/symbol-icon";
@@ -386,7 +384,6 @@ export function CoachCalls({ ctx, id, instruments, tradeIds, go }: { ctx: CallCt
 
 /** Coach by coach: everything one coach said lately in one screen, one coach after another. */
 export default function CoachesSection({ sheet, arg, go, day: chosen, page }: SectionProps) {
-  const focus = useLayout().version === "v5";
   const u = useUnfold();
   const ctx = sheet.ctx;
   const day = chosen || new Date(ctx.now).toISOString().slice(0, 10);
@@ -504,7 +501,6 @@ export default function CoachesSection({ sheet, arg, go, day: chosen, page }: Se
           <InstrumentCard key={inst.instrument} ctx={ctx} inst={inst} id={cur} day={day} isNew={marks.current.instruments.has(inst.instrument)} trades={[...view.trades.open, ...view.trades.planned].filter((t) => t.instrument === inst.instrument)} go={go} />
         ))}
         {!view.instruments.length && !trades.length && <p className="text-sm text-muted-foreground">No call or trade in the last {CARRY_DAYS} days.</p>}
-        {focus && <RecentResults trades={chosen ? ctx.trades.filter(t => (t.closedAt || t.date || "9999").slice(0, 10) <= day) : ctx.trades} coach={cur} open={id => go("traders", "trade:" + id)} />}
         <Timeline list={view.timeline} />
         {muted.length > 0 && (
           <details className="text-[11px] text-muted-foreground" data-testid="card-coaches-muted">
