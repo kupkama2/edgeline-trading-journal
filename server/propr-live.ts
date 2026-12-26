@@ -50,7 +50,14 @@ const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
  */
 export async function readLive(fresh = false): Promise<ProprLive | null> {
   const row = await callSheetStore.get("meta", "proprLive", fresh);
-  if (!row) return null;
+  if (!row) {
+    // A question asked in the moment the database's connections drop can come back with no rows though it never ran.
+    // This one always has a row to answer with: only its word that there is no record is taken for it, as a press
+    // starts a new record over nothing.
+    const [says] = await sql<{ there: boolean }[]>`SELECT EXISTS (SELECT 1 FROM call_sheet_docs WHERE collection = 'meta' AND id = 'proprLive') AS there`;
+    if (says?.there !== false) throw new Error("the record of real orders could not be read");
+    return null;
+  }
   // Left to throw: a record of real orders that cannot be read must not be started over.
   const d = JSON.parse(row.body) as ProprLive;
   if (!Array.isArray(d.trades) || !Array.isArray(d.decisions)) throw new Error("meta/proprLive is not readable");
