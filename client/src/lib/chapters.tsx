@@ -100,8 +100,8 @@ export function spanRange(span: ChapterSpan): string {
  * with one chapter has nothing to switch between, and a control that does
  * nothing is a question nobody asked.
  */
-export function ChapterSwitch() {
-  const { spans, view, setView } = useChapters();
+export function ChapterSwitch({ compact = false }: { compact?: boolean } = {}) {
+  const { spans, view, setView, shown } = useChapters();
   if (spans.length === 0) return null;
   const value = view.kind === "all" ? "all" : view.kind === "current" ? "current" : `c:${view.id}`;
   const pick = (v: string) =>
@@ -109,12 +109,12 @@ export function ChapterSwitch() {
   return (
     <Select value={value} onValueChange={pick}>
       <SelectTrigger
-        className="h-8 w-auto gap-1.5 text-xs"
+        className={compact ? "h-9 w-auto max-w-44 gap-1.5 text-xs" : "h-8 w-auto gap-1.5 text-xs"}
         aria-label="Which chapter to show"
         data-testid="select-chapter"
       >
         <BookOpen className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        <SelectValue />
+        {compact ? <span className="truncate">{shown ? spanLabel(shown) : "All chapters"}</span> : <SelectValue />}
       </SelectTrigger>
       <SelectContent>
         {[...spans].reverse().map((s) => (
@@ -123,7 +123,7 @@ export function ChapterSwitch() {
           </SelectItem>
         ))}
         <SelectItem value="all" data-testid="option-chapter-all">
-          Everything <span className="text-muted-foreground">· all chapters</span>
+          {compact ? "All chapters" : <>Everything <span className="text-muted-foreground">· all chapters</span></>}
         </SelectItem>
       </SelectContent>
     </Select>

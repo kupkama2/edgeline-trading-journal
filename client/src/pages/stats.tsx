@@ -24,6 +24,8 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useRoute } from "wouter";
 import { BarChart3, Repeat } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StatsOverview } from "@/components/stats-overview";
+import { StatsFilters } from "@/components/stats-filters";
 import { StyleSwitcher } from "@/components/style-switcher";
 import { DenomToggle } from "@/lib/denom";
 import { CURRENT, ChapterSwitch, useChapters } from "@/lib/chapters";
@@ -57,7 +59,7 @@ export default function Stats() {
     if (onDashboard) setHalf("habits");
     else if (onAnalysis) setHalf("edge");
   }, [onDashboard, onAnalysis]);
-  const { data: trades = [] } = useStatTrades();
+  const { data: trades = [], isLoading } = useStatTrades();
   const scoped = useStyleScopedTrades(trades);
   const n = closedTrades(scoped).length;
   const { data: tags = [] } = useMistakeTags();
@@ -74,6 +76,11 @@ export default function Stats() {
     return () => setView(CURRENT);
   }, [setView]);
 
+  // The Stats link sits below the order book on Home, often a full screen down.
+  useEffect(() => {
+    if (focus) window.scrollTo(0, 0);
+  }, [focus]);
+
   if (review.shut) {
     return (
       <div className="space-y-5">
@@ -83,16 +90,52 @@ export default function Stats() {
     );
   }
 
+  const tabs = (
+      <div
+        className="inline-flex rounded-lg border border-border bg-secondary/30 p-0.5"
+        role="tablist"
+        aria-label="Which half of the stats"
+      >
+        {HALVES.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={half === id}
+            onClick={() => setHalf(id)}
+            // A pointer on its way to Habits starts the fetch before the click.
+            onPointerEnter={id === "habits" ? () => void loadDashboard().catch(() => {}) : undefined}
+            data-testid={`tab-stats-${id}`}
+            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              half === id
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+          </button>
+        ))}
+      </div>
+  );
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className={focus ? "mx-auto max-w-[1192px] space-y-4" : "space-y-5"}>
+      {focus ? <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+        <h1 className="text-xl font-bold tracking-tight">Stats</h1>
+        <span className="mr-auto text-xs text-muted-foreground" aria-live="polite">{isLoading ? "Loading…" : n + (n === 1 ? " closed trade" : " closed trades")}</span>
+        <div className="order-last flex w-full flex-wrap items-center gap-2 sm:order-none sm:w-auto empty:hidden">
+          <ChapterSwitch compact />
+          <StatsFilters count={n} />
+        </div>
+        <DenomToggle />
+      </div> : <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Stats</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {n} closed {n === 1 ? "trade" : "trades"}
-            {!focus && (half === "edge"
+            {half === "edge"
               ? " — what the record is worth, and where it comes from."
-              : " — what your management and your habits are doing to it.")}
+              : " — what your management and your habits are doing to it."}
           </p>
         </div>
         {/* One switch for the whole page. R and dollars are not two
@@ -120,41 +163,17 @@ export default function Stats() {
           <DenomToggle />
           <StyleSwitcher />
         </div>
-      </div>
+      </div>}
 
       {/* The answer first, whichever half is open: the cards under the switch are its evidence. */}
-      <StatsAnswerCard trades={scoped} tags={tags} />
+      {focus ? isLoading ? <Skeleton className="h-72 w-full" /> : <StatsOverview trades={scoped} tags={tags} /> : <StatsAnswerCard trades={scoped} tags={tags} />}
 
-      <div
-        className="inline-flex rounded-lg border border-border bg-secondary/30 p-0.5"
-        role="tablist"
-        aria-label="Which half of the stats"
-      >
-        {HALVES.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            role="tab"
-            aria-selected={half === id}
-            onClick={() => setHalf(id)}
-            // A pointer on its way to Habits starts the fetch before the click.
-            onPointerEnter={id === "habits" ? () => void loadDashboard().catch(() => {}) : undefined}
-            data-testid={`tab-stats-${id}`}
-            className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              half === id
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {label}
-          </button>
-        ))}
-      </div>
+      {tabs}
 
       {half === "edge" && <PlacementCard trades={scoped} />}
 
       {half === "edge" ? (
-        <Analysis embedded />
+        <Analysis embedded overview={focus} />
       ) : (
         <Suspense fallback={<Skeleton className="h-64 w-full" />}>
           <Dashboard embedded />
