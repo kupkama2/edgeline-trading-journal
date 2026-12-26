@@ -46,7 +46,7 @@ export function SetupWatches({ coin, bars }: { coin: string; bars: Bar[] }) {
   );
   const missed = q.data?.missed;
   return (
-    <div className="bg-card py-1" data-testid="setup-watches">
+    <div className="border-t border-border/60 bg-card py-1.5" data-testid="setup-watches">
       <div className="flex items-baseline gap-2 px-3 py-1 text-[12px]">
         <span className="font-medium">Watching</span>
         {missed && missed.count > 0 && (
@@ -58,7 +58,7 @@ export function SetupWatches({ coin, bars }: { coin: string; bars: Bar[] }) {
             missed <span className={missed.forgone > 0 ? "text-gain" : ""}>{`+${missed.forgone.toFixed(1)}R`}</span>
           </span>
         )}
-        <button type="button" onClick={() => setAdding((v) => !v)} className="ml-auto text-primary hover:text-primary/80" title={`Watch a setup on ${market(coin)}`} aria-label="Watch a setup" data-testid="watch-add">
+        <button type="button" onClick={() => setAdding((v) => !v)} className="ml-auto rounded-md border border-border p-1.5 text-foreground hover:bg-secondary" title={`Watch a setup on ${market(coin)}`} aria-label="Watch a setup" data-testid="watch-add">
           {adding ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
         </button>
       </div>

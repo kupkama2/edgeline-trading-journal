@@ -1,3 +1,4 @@
+import { TradeLine, tradeButton } from "@/components/trade-line";
 import { AuditButton } from "./audit";
 import { SymbolIcon } from "@/components/symbol-icon";
 import { EntryGap, TradeRange } from "@/components/trade-range";
@@ -63,15 +64,21 @@ function SignalCard({ ctx, t, isNew, open, onToggle }: { ctx: CallCtx; t: CoachT
     [t.entry, range?.lo, range?.hi, t.stop, t.target, t.triggerPrice, t.triggerDir, t.targets],
   );
   return (
-    <article className={`${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
-      <button type="button" onClick={onToggle} aria-expanded={open} className="flex flex-wrap items-center gap-x-2 rounded text-left hover:bg-secondary/50">
+    <article className={focus ? "min-w-0" : `${CARD} flex min-w-0 flex-col gap-2`} data-testid={`call-signal-${t.id}`}>
+      <button type="button" onClick={onToggle} aria-expanded={open} className={focus ? tradeButton : "flex flex-wrap items-center gap-x-2 rounded text-left hover:bg-secondary/50"}>
+        {focus ? <TradeLine symbol={k || "Trade"} side={t.side}
+          source={<>{isNew && <span className="text-primary">New</span>}<CoachTag ctx={ctx} id={t.source} short /></>}
+          range={!open && <TradeRange order={range && px != null ? Math.min(range.hi, Math.max(range.lo, px)) : t.entry} mark={px} stop={t.stop} target={t.target} short={t.side === "short"} />}
+          amount={<EntryGap entry={t.entry} mark={px} zone={range} />}
+          result={rr ? <b title="Planned reward to risk">{rr.toFixed(1)}R</b> : "—"}
+        /> : <>
         {isNew && <span className="h-1.5 w-1.5 rounded-full bg-primary" title="New" />}
         <CoachTag ctx={ctx} id={t.source} short />
-        <b className="text-sm">{focus && <SymbolIcon symbol={k} size={18} />}{k || "Trade"}</b>
+        <b className="text-sm">{k || "Trade"}</b>
         <SideBadge side={t.side} />
-        <span className="ml-auto text-xs tabular-nums text-muted-foreground">{focus ? <EntryGap entry={t.entry} mark={px} zone={range} /> : away}</span>
+        <span className="ml-auto text-xs tabular-nums text-muted-foreground">{away}</span>
         {rr ? <b className="text-xs tabular-nums">{rr.toFixed(1)}R</b> : null}
-        {focus && !open && <span className="mt-2 basis-full"><TradeRange order={range && px != null ? Math.min(range.hi, Math.max(range.lo, px)) : t.entry} mark={px} stop={t.stop} target={t.target} short={t.side === "short"} /></span>}
+        </>}
       </button>
       {!focus && (
         <>
@@ -102,7 +109,7 @@ function Signals({ ctx, page, go }: { ctx: CallCtx; page?: CallPage; go: Section
       </div>
       {cards.length ? (
         <>
-          <div className="grid grid-flow-row-dense gap-3 lg:grid-cols-2">
+          <div className={focus ? "flex min-w-0 flex-col divide-y divide-border" : "grid grid-flow-row-dense gap-3 lg:grid-cols-2"}>
             {shown.map((t) => (
               <Fragment key={t.id}>
                 <SignalCard ctx={ctx} t={t} isNew={!!page?.newTrades.has(t.id)} open={u.id === t.id} onToggle={() => u.toggle(t.id)} />
