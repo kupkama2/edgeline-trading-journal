@@ -1,3 +1,4 @@
+import { IntakeHealth } from "@/components/call-sheet/intake-health";
 import { useLayout } from "@/lib/layout";
 import { CallAlertsSwitch } from "@/components/call-alerts";
 import { useEffect, useRef, useState } from "react";
@@ -255,6 +256,7 @@ export default function CallSheetPage() {
             {quiet.length > 4 ? ` · +${quiet.length - 4}` : ""}
           </p>
         )}
+        {!tracking && <IntakeHealth beat={Object.values(intake?.tabs ?? {}).map(t => t.seenAt).sort().at(-1)} />}
       </header>
       {!tracking && <div ref={tabs} className="relative flex gap-1 overflow-x-auto rounded-lg border border-border bg-muted/40 p-1 [scrollbar-width:none]" role="tablist" aria-label="Call sheet sections">
         {TABS.filter((t) => !focus || (t.id !== "pilot" && t.id !== "propr")).map((t) => (

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Edgeline Call Sheet intake
 // @namespace    edgeline
-// @version      1.0.0
+// @version      1.1.0
 // @description  Sends the messages Discord already shows in this tab to your Edgeline Call Sheet. Reads the page only.
 // @match        https://discord.com/channels/*
 // @grant        GM_xmlhttpRequest
@@ -172,10 +172,14 @@
     if (!p || sent.has(p.messageId)) return;
     sent.add(p.messageId);
     queue.push(p);
+    if (!scheduled) scheduled = setTimeout(() => { scheduled = undefined; void flush(); }, 100);
   }
 
+  let scheduled;
+  let sending = false;
   async function flush() {
-    if (!queue.length) return;
+    if (sending || !queue.length) return;
+    sending = true;
     const batch = queue.splice(0, 200);
     try {
       const r = await request("POST", "/api/call-sheet/intake", { posts: batch });
@@ -184,7 +188,7 @@
       // Kept for the next flush; the server's dedupe makes a repeat harmless.
       queue = batch.concat(queue).slice(-1000);
       log("send:", err.message);
-    }
+    } finally { sending = false; }
   }
 
   async function beat() {

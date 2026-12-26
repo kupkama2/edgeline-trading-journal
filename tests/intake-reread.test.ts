@@ -323,4 +323,56 @@ describe.skipIf(!process.env.DATABASE_URL)("a post seen again", () => {
     const took = await Promise.all(Array.from({ length: 12 }, () => store.reserveReview("2026-03-10", 5)));
     expect(took.filter(Boolean)).toHaveLength(5);
   });
+  it("drains more than a batch without another timer or duplicate model reads", async () => {
+    vi.stubEnv("CALL_SHEET_DRAIN", "on");
+    try {
+      for (let i=0; i<26; i++) {
+        answers.push([]);
+        await intake.ingestPost(post({messageId: "burst-"+i, postedAt:at(i)}));
+      }
+      await Promise.all([intake.runIntake(), intake.runIntake()]);
+      expect(answers).toHaveLength(0);
+      expect(await store.postCounts()).toEqual({parsed:26});
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it("keeps a fuller message queued when an older read finishes late", async () => {
+    const {id} = await intake.ingestPost(post());
+    const row = (await store.get("posts", id))!;
+    await intake.ingestPost(post({imageUrls: IMAGE}));
+    expect(await store.finishPost(id, row.version, row.body, at(1))).toBe(false);
+    expect(JSON.parse((await store.get("posts", id))!.body)).toMatchObject({status:"new",imageUrls:IMAGE});
+  });
+  it("only lets the owner replay a saved post and leaves every stored version alone", async () => {
+    const express = (await import("express")).default;
+    const {registerCallSheetRoutes} = await import("../server/call-sheet-api");
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      if (req.headers.owner) (req as any).account = { isOwner:true };
+      next();
+    });
+    registerCallSheetRoutes(app);
+    const server = app.listen(0,"127.0.0.1");
+    await new Promise(resolve => server.once("listening",resolve));
+    try {
+      const base = "http://127.0.0.1:" + (server.address() as any).port + "/api/call-sheet/intake-";
+      const now = new Date().toISOString();
+      const id = "discord__a";
+      await store.set("posts", id, JSON.stringify({...post({messageId:"a",postedAt:now}),receivedAt:now,
+        status:"noise",coach:COACH,result:{kind:"noise",writes:0}}),now);
+      const stamp = () => store.stamp(["posts","trades","calls","meta","videos","brain"]);
+      const before = await stamp();
+      const headers = {owner:"yes","Content-Type":"application/json"};
+      const replay = (owner:boolean,confirm:boolean) => fetch(base+"replay",{
+        method:"POST",headers:owner ? headers : {},body:JSON.stringify({id,confirm}),
+      });
+      expect((await replay(false,true)).status).toBe(404);
+      expect((await replay(true,false)).status).toBe(400);
+      expect(await (await fetch(base+"report",{headers})).json()).toMatchObject({candidates:[id]});
+      answers.push([long()]);
+      expect(await (await replay(true,true)).json()).toMatchObject({original:{kind:"noise"},opus:{kind:"trade"}});
+      expect(await stamp()).toBe(before);
+      expect(answers).toHaveLength(0);
+    } finally { server.close(); }
+  });
 });

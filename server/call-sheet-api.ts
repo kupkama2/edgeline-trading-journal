@@ -1,3 +1,4 @@
+import { registerIntakeReport } from "./intake-report";
 import { registerPlaybook } from "./playbook-review";
 import { brainIndex, callAudit } from "./call-audit";
 import { readCallGaps } from "./call-gaps";
@@ -510,6 +511,7 @@ function candlesDelta(since: number, gen: number): Promise<string | null> {
 export function registerCallSheetRoutes(app: Express): void {
   app.use("/api/call-sheet", adminOnly);
   registerPlaybook(app);
+  registerIntakeReport(app);
   app.get("/api/call-sheet/audit", callAudit);
   app.get("/api/call-sheet/brain-index", brainIndex);
   registerPilotRoutes(app);

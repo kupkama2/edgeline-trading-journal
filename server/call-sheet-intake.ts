@@ -14,7 +14,7 @@ import type { Revision } from "@shared/call-audit";
  * YOUTUBE_HANDLES or YOUTUBE_CHANNEL_IDS.
  */
 import express, { type Express, type Request, type Response } from "express";
-import Anthropic from "@anthropic-ai/sdk";
+import { Permanent, readWith } from "./post-reader";
 import { callSheetStore } from "./storage";
 import { applyCallWrites, parse, tokenOnly } from "./call-sheet-api";
 import {
@@ -22,7 +22,7 @@ import {
   followedFrom,
   intakeBodySchema,
   parseYoutubeFeed,
-  parsedPostSchema,
+  type Usage,
   postDocId,
   slotFor,
   videoTier,
@@ -147,7 +147,7 @@ export function registerCallSheetIntake(app: Express): void {
     const out: { id: string; stored: boolean }[] = [];
     for (const p of posts) out.push(await ingestPost(p));
     res.json({ received: out.length, stored: out.filter((o) => o.stored).length, duplicates: out.filter((o) => !o.stored).length, posts: out });
-    void parsePending().catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
+    void runIntake().catch((err) => console.error(`[intake] ${String(err?.message ?? err)}`));
   });
 
   /** A reader's tab saying it is still open on its channel, posts or not: a quiet channel is told apart from a closed tab. */
@@ -161,88 +161,31 @@ export function registerCallSheetIntake(app: Express): void {
 
 /* ---------------------------------- parser --------------------------------- */
 
-const PARSE_SYSTEM = `You read one post from a trading coach's channel and record what it says, as JSON in the given schema.
-- kind: "call" for a market view (bias, levels, a plan); "trade" for a position they entered, closed or plan with an entry; "video" for a link to a video or stream; "video-summary" for a written summary of a stream or video (several points about what was covered, often titled like "Daily Update 02-12 - Summary"); "noise" for anything else (chat, memes, admin, schedules).
-- summary (only for "video-summary"): show = the stream's name as the post gives it, videoUrl = the stream's link if the post has one, text = the summary in English, kept in its structure (one line per point, "- " bullets), every price exactly as written. Levels and bias it gives still go in items.
-- items: one per instrument with its bias, lead, a short context in their words, and each level with a price as a number. Leave out levels with no number.
-- lead (on each item) and headline (on each trade): the conclusion in one short line, the first thing a reader needs: what the coach expects or waits for, in the words that fit ("Waiting for a sweep of 47.2k to go long", "Above 48,300 targets 49,950", "Bearish while under 6,900"). Not a fixed "if, then" form; prices exactly as written; empty when the post gives no view.
-- trades: side, status, and entry / stop / target only when given as numbers, else null. An entry given as a range ("entry 815-830", "bids from 40 down to 38"): entry is its lower price and entryHigh its upper one, both written out in full ("47.2-5k" is 47200 and 47500). One price, or separate entries that are not a range: entryHigh null. A stop or target given as a range: the price that is reached first. invalidation: what else ends the trade besides a price being touched, in his words, else null. A stop that is a candle closing beyond a price, with its timeframe given, is written as exactly "H4 close above 846" (H1, H2, H4 or D1; above for a short, below for a long; the price in full; nothing around it), and that price is also the stop. Any other timeframe, no timeframe given, two closes, or a condition added: his own words, never this form. r only when the post states the result in R. A post that closes or updates one of the open trades listed below is that trade: same instrument and side, with the new status.
-- History: when the post comes with the coach's earlier calls and trades and what price did since, read it against them. A remark about an earlier call ("how about that buy zone", "target hit", "took profits") is the outcome of that call or trade, not a new plan: record it as that trade with its new status, and put what happened in the context ("the 118-120 buy zone from Tuesday filled at 118.7 and reached the 130.6 target"). Something that already happened is never a lead or a level to wait for; the lead is what he expects from here. Levels he gave before and did not repeat are not levels of this post.
-- coach: the presenter's name when the post says who is speaking, else null.
-- confidence: how sure you are that the record is right, 0 to 1.
-- Never invent a number. Instruments as tickers (BTC, ETH, ES, NQ, XAU). Empty arrays and null where the post says nothing.`;
-
-/** The record's JSON schema, in the strict form structured output takes: every field present, null where there is nothing. */
-const num = { type: ["number", "null"] };
-const obj = (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
-const RECORD_SCHEMA = obj({
-  kind: { type: "string", enum: ["call", "trade", "video", "video-summary", "noise"] },
-  confidence: { type: "number" },
-  coach: { type: ["string", "null"] },
-  headline: { type: "string" },
-  items: {
-    type: "array",
-    items: obj({
-      instrument: { type: "string" },
-      bias: { type: "string", enum: ["bullish", "bearish", "two-sided", "none"] },
-      lead: { type: "string" },
-      context: { type: "string" },
-      levels: { type: "array", items: obj({ kind: { type: "string", enum: ["support", "resistance", "target", "pivot", "zone"] }, label: { type: "string" }, price: { type: "number" }, priceHigh: num }) },
-    }),
-  },
-  trades: { type: "array", items: obj({ instrument: { type: "string" }, side: { type: "string", enum: ["long", "short"] }, status: { type: "string", enum: ["planned", "open", "win", "loss", "be", "closed"] }, entry: num, entryHigh: num, stop: num, invalidation: { type: ["string", "null"] }, target: num, r: num, headline: { type: "string" }, note: { type: "string" } }) },
-  video: { anyOf: [obj({ title: { type: "string" }, url: { type: "string" } }), { type: "null" }] },
-  summary: { anyOf: [obj({ show: { type: "string" }, videoUrl: { type: ["string", "null"] }, text: { type: "string" } }), { type: "null" }] },
-});
-/** Nulls out: the schema's "nothing here" becomes a missing field, as the rest of the Call Sheet expects. */
-const dropNulls = (v: unknown): unknown => (Array.isArray(v) ? v.map(dropNulls) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, dropNulls(x)])) : v);
-
-/** An error worth trying again later (the service busy, a timeout), as against one that will fail the same way every time. */
-class Permanent extends Error {}
-
-let client: Anthropic | null = null;
-/** Read one post with one model. Images go along when the model is asked to look at them. */
-async function readWith(model: string, post: StoredPost, coachHint: string | null, withImages: boolean, openTrades: OpenTrade[], history = ""): Promise<ParsedPost> {
-  if (!client) client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-  const open = openTrades.length ? `\nOpen trades of this coach: ${openTrades.map((t) => `${t.instrument} ${t.side}`).join(", ")}` : "";
-  const text = `Channel: ${post.channelName ?? post.channelId}\nAuthor: ${post.author}\nPosted: ${post.postedAt}${coachHint ? `\nCoach (from the channel): ${coachHint}` : ""}${open}\nLinks: ${post.links.join(" ") || "none"}${history ? `\n\nHis earlier calls and trades (times UTC), for context only:\n${history}` : ""}\n\nThe post:\n${post.text}`;
-  const content: any[] = [{ type: "text", text }];
-  if (withImages) post.imageUrls.slice(0, 4).forEach((url) => content.push({ type: "image", source: { type: "url", url } }));
-  let res: any;
-  try {
-    res = await client.messages.create({
-      model,
-      max_tokens: 8000,
-      system: PARSE_SYSTEM,
-      output_config: { effort: "low", format: { type: "json_schema", schema: RECORD_SCHEMA } },
-      messages: [{ role: "user", content }],
-    } as any);
-  } catch (err: any) {
-    // A request the API refuses outright (400, 404) fails the same way next time; busy, rate-limited or cut off is worth another go.
-    const status = Number(err?.status);
-    if (status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 429) throw new Permanent(String(err?.message ?? err));
-    throw err;
-  }
-  if (res.stop_reason === "refusal") throw new Permanent("the model declined to read it");
-  if (res.stop_reason === "max_tokens") throw new Error("the reply was cut off");
-  const raw = (res.content ?? []).find((b: any) => b.type === "text")?.text ?? "";
-  let json: unknown;
-  try {
-    json = JSON.parse(raw);
-  } catch {
-    throw new Error("the reply was not JSON");
-  }
-  const out = parsedPostSchema.safeParse(dropNulls(json));
-  if (!out.success) throw new Permanent(`the reply was not a record: ${out.error.issues[0]?.path.join(".")} ${out.error.issues[0]?.message}`);
-  return out.data;
-}
-
 const MAX_TRIES = 3;
 /** Posts read today, kept per server day: the reader stops at CALL_SHEET_PARSE_DAILY_MAX (300) and starts again tomorrow. */
 let spent = { day: "", n: 0 };
 const dailyMax = () => Math.max(1, Number(process.env.CALL_SHEET_PARSE_DAILY_MAX) || 300);
 
 let parsing: Promise<number> | null = null;
+// A wake during a read survives even if it arrives during the final empty scan.
+// Direct callers of parsePending still get one bounded batch.
+let draining: Promise<void> | undefined;
+let requested = false;
+function fast() { return process.env.CALL_SHEET_DRAIN === "on"; }
+export function runIntake() {
+  if (!fast()) return parsePending();
+  requested = true;
+  if (!draining) draining = (async () => {
+    try {
+      do {
+        requested = false;
+        if (await parsePending()) requested = true;
+      } while (requested && fast());
+    } finally { draining = undefined; }
+  })();
+  return draining;
+}
+
 /** Read every post still waiting (new, or failed and due another try), oldest first, a few at a time. Returns how many were read. */
 export function parsePending(limit = 25, now = Date.now()): Promise<number> {
   if (!parseEnabled()) return Promise.resolve(0);
@@ -253,7 +196,7 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
     const room = Math.min(limit, dailyMax() - spent.n);
     if (room <= 0) return 0;
     const waiting = (await callSheetStore.postsWaiting())
-      .map((d) => ({ id: d.id, post: parse(d.body) as unknown as StoredPost }))
+      .map((d) => ({ id: d.id, version: d.version, post: parse(d.body) as unknown as StoredPost }))
       .filter((x) => x.post.status === "new" || (x.post.status === "failed" && (x.post.tries ?? 1) < MAX_TRIES && !x.post.permanent && Date.parse(x.post.nextTryAt ?? "") <= now))
       .sort((a, b) => Date.parse(a.post.postedAt) - Date.parse(b.post.postedAt))
       .slice(0, room);
@@ -268,11 +211,24 @@ export function parsePending(limit = 25, now = Date.now()): Promise<number> {
     // The last days' calls, so each post is read next to what its coach said before.
     const cut = new Date(now - 8 * 86_400_000).toISOString().slice(0, 10);
     const calls = (await callSheetStore.list("calls")).map((d) => parse(d.body) as unknown as CallDoc).filter((c) => c && typeof c.date === "string" && c.date >= cut);
-    for (const { id, post } of waiting) {
-      spent.n++;
-      await readOne(id, post, { channels, sources, rules, tiers, trades, videos, schedule, calls }, now);
+    const count = waiting.length;
+    const ctx = { channels, sources, rules, tiers, trades, videos, schedule, calls };
+    // Only overlap model work for adjacent distinct, explicitly mapped coaches.
+    // Shared channels and repeated coaches are barriers. Commit in original order.
+    while (waiting.length) {
+      const group = [waiting.shift()!];
+      const first = channels[group[0].post.channelId]?.coach;
+      const second = channels[waiting[0]?.post.channelId]?.coach;
+      if (fast() && first && second && first !== second) group.push(waiting.shift()!);
+      spent.n += group.length;
+      const reads = group.map(({post}) => prepare(post, ctx, now).catch(error => ({ error })));
+      for (const [i, {id, post, version}] of group.entries()) {
+        const read = await reads[i];
+        if ((await callSheetStore.get("posts", id, true))?.version !== version) continue;
+        await readOne(id, version, post, ctx, now, read);
+      }
     }
-    return waiting.length;
+    return count;
   })().finally(() => {
     parsing = null;
   });
@@ -309,32 +265,43 @@ async function historyFor(post: StoredPost, coach: string, ctx: ReadCtx, nowMs: 
   return h.text(prices).slice(0, 6000);
 }
 
-/** Read one post and write what it says, before the post is marked as read: a restart in between reads it again rather than losing it. */
-async function readOne(id: string, post: StoredPost, ctx: ReadCtx, nowMs: number): Promise<void> {
-  const now = new Date(nowMs).toISOString();
-  const save = (patch: Partial<StoredPost>) => callSheetStore.set("posts", id, JSON.stringify({ ...post, ...patch }), now);
+async function prepare(post: StoredPost, ctx: ReadCtx, nowMs: number) {
   const hint = coachForPost(post, ctx.channels, ctx.sources);
-  // A channel nobody mapped, and no coach named: not worth a model's read. It waits as unassigned until the channel is mapped.
-  if (!hint && !ctx.channels[post.channelId] && Object.keys(ctx.channels).length) {
-    await save({ status: "unassigned", parsedAt: now, model: "none", coach: null });
-    return;
-  }
+  const usage: Usage[] = [...(post.usage ?? [])];
+  if (!hint && !ctx.channels[post.channelId] && Object.keys(ctx.channels).length) return { hint, usage };
   try {
     const open = hint ? openTradesOf(ctx.trades, hint) : [];
     const history = hint ? await historyFor(post, hint, ctx, nowMs).catch(() => "") : "";
     // A post that is mostly a chart goes straight to the model that looks at images.
     const chartOnly = post.imageUrls.length > 0 && post.text.replace(/https?:\/\/\S+/g, "").trim().length < 40;
     let model = chartOnly ? ESCALATE_MODEL() : PARSE_MODEL();
-    let parsed = await readWith(model, post, hint, chartOnly, open, history);
+    let parsed = await readWith(model, post, hint, chartOnly, open, history, usage);
     // A chart, or a reading the cheap model is unsure of: the stronger model looks again. If it fails, the first reading stands.
     if (!chartOnly && parsed.kind !== "noise" && (post.imageUrls.length > 0 || parsed.confidence < 0.6)) {
       try {
-        const again = await readWith(ESCALATE_MODEL(), post, hint, post.imageUrls.length > 0, open, history);
+        const again = await readWith(ESCALATE_MODEL(), post, hint, post.imageUrls.length > 0, open, history, usage);
         parsed = again;
         model = ESCALATE_MODEL();
       } catch (err: any) {
-        console.error(`[intake] second read of ${id}: ${String(err?.message ?? err).slice(0, 200)}`);
+        console.error(`[intake] second read of ${postDocId(post)}: ${String(err?.message ?? err).slice(0, 200)}`);
       }
+    }
+    return { hint, model, parsed, usage };
+  } catch (error) { return { hint, error, usage }; }
+}
+
+async function readOne(id: string, version: number, post: StoredPost, ctx: ReadCtx, nowMs: number, read: Awaited<ReturnType<typeof prepare>> | {error: unknown}) {
+  const now = new Date(nowMs).toISOString();
+  const save = (patch: Partial<StoredPost>) => callSheetStore.finishPost(id, version, JSON.stringify({
+    ...post, ...patch, usage: "usage" in read ? read.usage : post.usage, finishedAt: new Date().toISOString(),
+  }), now);
+  const hint = "hint" in read ? read.hint : null;
+  try {
+    if ("error" in read) throw read.error;
+    const { parsed, model } = read;
+    if (!parsed) {
+      await save({ status: "unassigned", parsedAt: now, model: "none", coach: null });
+      return;
     }
     if (parsed.kind === "noise") {
       await save({ status: "noise", parsedAt: now, model, coach: hint, result: { kind: "noise", confidence: parsed.confidence, writes: 0 } });
@@ -675,7 +642,7 @@ export async function intakeTick(now = Date.now()): Promise<void> {
     }
     if (now - last.parse >= 60_000) {
       last.parse = now;
-      await parsePending().catch((err) => console.error(`[intake] parse: ${String(err?.message ?? err)}`));
+      await runIntake().catch((err) => console.error(`[intake] parse: ${String(err?.message ?? err)}`));
     }
     if (now - last.count >= 5 * 60_000) {
       last.count = now;
