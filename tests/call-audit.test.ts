@@ -89,3 +89,11 @@ it("returns only Trading Brain metadata to the index",async()=>{
   expect(files[0]).toMatchObject({title:"Sample",coach:"Alpha"});
   expect(JSON.stringify(files)).not.toContain("private");
 });
+it("keeps Pilot seconds distinct from Propr milliseconds and reports only filled, closed results", () => {
+  const done = {id:t.id,state:"done",ticket:{},seenAt:1,filledAt:2,closedAt:3,r:1.3,pnl:25};
+  expect(pilotOutcome(t.id,t,{positions:[done]} as never,true,now)).toMatchObject({recorded:1000,filled:2000,closed:3000,resultR:1.3});
+  const result = (x:object) => proprOutcome(t.id,t,{trades:[{...done,...x}]} as never,true,now);
+  expect(result({at:1})).toMatchObject({recorded:1,filled:2,closed:3,pnl:25});
+  expect(result({filledAt:undefined}).pnl).toBeUndefined();
+  expect(result({state:"open"}).pnl).toBeUndefined();
+});

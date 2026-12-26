@@ -12,6 +12,7 @@
  * many trades are graded and never fills the gap with an assumption. An
  * ungraded trade is absent, not average.
  */
+import { fmtR } from "@shared/metrics";
 import { useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import { Scale } from "lucide-react";
@@ -104,9 +105,9 @@ export function ExecutionCard({ trades }: { trades: TradeWithTags[] }) {
     <Card className="border-card-border bg-card p-4 sm:p-5" data-testid="card-execution">
       <div className="mb-3 flex flex-wrap items-baseline gap-2">
         <Scale className="h-4 w-4 shrink-0 self-center text-primary" />
-        <h2 className="text-sm font-semibold tracking-tight">Early or late?</h2>
+        <h2 className="text-sm font-semibold tracking-tight">Execution grades</h2>
         <span className="ml-auto font-mono text-[12px] text-muted-foreground">
-          {report.graded} of {report.closed} graded
+          {report.graded} of {report.closed} graded{trades.some(t => t.pairId) && " · pair legs counted separately"}
         </span>
       </div>
 
@@ -166,13 +167,13 @@ export function ExecutionCard({ trades }: { trades: TradeWithTags[] }) {
               <>
                 <span className="text-foreground">
                   {cost.worse === "late"
-                    ? "Holding on is costing you more than taking profit early."
-                    : "Taking profit early is costing you more than holding on."}
+                    ? "More R given back on late exits than left after early ones."
+                    : "More R left after early exits than given back on late ones."}
                 </span>{" "}
               </>
             )}
             {leans.length > 0 && <>You lean {leans.join(", and ")}. </>}
-            {override.verdict}
+            {override.judged > 0 && <>Manual exits vs plan · {override.ahead} of {override.judged} ahead · {fmtR(override.netR, 1)}</>}
           </p>
         </>
       )}

@@ -29,7 +29,7 @@ export default function VaultsPage() {
         </Link>
         <h1 className="text-xl font-bold tracking-tight">{name ?? "Vault"}</h1>
         <p className="text-[12px] text-muted-foreground">
-          Performance and risk from the vault's own record, against BTC
+          Performance and risk vs BTC
           {address && (
             <>
               {" · "}
@@ -59,7 +59,7 @@ export default function VaultsPage() {
           </div>
         )}
       </div>
-      {address ? <VaultExplorer key={address} address={address} /> : page.isLoading ? <p className="text-xs text-muted-foreground">Reading…</p> : <p className="text-xs text-muted-foreground">No Hyperliquid vault is held by the addresses you follow.</p>}
+      {address ? <VaultExplorer key={address} address={address} /> : page.isLoading ? <p className="text-xs text-muted-foreground">Reading…</p> : <p className="text-xs text-muted-foreground">No vaults in tracked accounts.</p>}
     </div>
   );
 }

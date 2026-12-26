@@ -683,3 +683,39 @@ html[data-scoped] body::after {
     & [data-testid="text-terminal-managing"] { font-size: .75rem; }
   }
 }
+
+/* V5 research pages share a reading width. Leave chart workspaces fluid. */
+[data-layout="focus"] main {
+  & :is([data-testid="page-portfolio"], [data-testid="page-vaults"]) {
+    width: 100%;
+    max-width: 1192px;
+    margin-inline: auto;
+  }
+  & :is([data-testid^="section-toggle-"], [data-testid^="fold-toggle-"]) {
+    font-size: .875rem;
+    letter-spacing: -.01em;
+    text-transform: none;
+    min-height: 2rem;
+    border-radius: .5rem;
+  }
+  & [aria-expanded=true]:is([data-testid^="section-toggle-"], [data-testid^="fold-toggle-"]) {
+    color: hsl(var(--foreground));
+  }
+  & [data-testid="page-portfolio"] [role=tablist] {
+    display: inline-flex;
+    border-radius: .5rem;
+    padding: .1875rem;
+    background: hsl(var(--secondary) / .55);
+  }
+  & [data-testid="page-portfolio"] [role=tab] {
+    min-height: 2rem;
+    display: inline-flex;
+    align-items: center;
+    border-color: transparent;
+  }
+  & [data-testid="page-portfolio"] [role=tab][aria-selected=true] {
+    background: hsl(var(--card));
+    border-color: hsl(var(--border));
+  }
+  & [data-testid="networth-parts"] li:hover { background: hsl(var(--secondary) / .4); }
+}
