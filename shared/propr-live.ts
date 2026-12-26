@@ -87,6 +87,8 @@ export interface LiveTrade {
   at: number;
   /** When the coach posted it (ms). */
   posted: number;
+  /** On a market beside crypto: the call was clear enough for a crypto trade's risk when it was sent. */
+  clear?: boolean;
   /** How much of the call was the coach's own when it was taken. */
   conf?: CallConfidence;
   /** The coach's own numbers, to notice him changing them. */

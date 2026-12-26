@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
 import type { PilotBar } from "../shared/pilot";
 import type { PilotLevel } from "../shared/pilot-levels";
-import { proprJudge, type ProprMarket } from "../shared/propr";
+import { clearCall, proprJudge, type ProprMarket } from "../shared/propr";
 import { contractRoll, gapOf, levelCall, otherMarket, shiftCall } from "../shared/propr-other";
 
 // Made-up coach and prices. A Monday, New York open.
@@ -33,6 +33,25 @@ describe("propr beside crypto", () => {
     expect(judge(2000, 1950).why).toBe("its price is not this market's");
     expect(judge(2990, 2987).why).toBe("the stop is nearer than the fees");
     expect(judge(2990, 2600).why).toBe("the stop is past where Propr closes it");
+  });
+  it("risks a crypto trade's share on a clear call, a small one on a low timeframe or when something is missing or worked out", () => {
+    const m: ProprMarket = { coin: "xyz:NVDA", szDecimals: 3, mid: 130, leverage: 4, other: { fee: 0.00075 } };
+    const c = (x: Partial<CoachTrade> = {}) => ({ id: "n", source: "x", instrument: "NVDA", status: "planned", side: "long", entry: 130, stop: 118, target: 170, tf: "1D swing", postedAt: new Date(NOW).toISOString(), ...x }) as CoachTrade;
+    const risk = (x: Partial<CoachTrade> = {}, margin = 0, scale = 1) => Math.round(proprJudge(c(x), m, 25_000, { openRisk: 0, margin, day: 0, sides: new Map() }, NOW, scale).ticket!.risk * 10) / 10;
+    expect(risk()).toBe(100);
+    expect(risk({}, 0, 0.5)).toBe(50);
+    expect(risk({ inferred: ["expiresAt"] })).toBe(100);
+    for (const x of [{ target: undefined }, { tf: "15m" }] as Partial<CoachTrade>[]) expect(risk(x)).toBe(12.5);
+    for (const which of ["entry", "stop", "target", "trigger", "tf"]) expect(risk({ inferred: [which] })).toBeCloseTo(6.2, 0);
+    expect(["1h", "4h", "H4", "8h", "12h", "1d", "2d", "1w", "swing", "Daily"].map((tf) => clearCall(c({ tf })))).toEqual(Array(10).fill(true));
+    expect(["1m", "3m", "5m", "15m", "30m", "M15", "15m/1h", "15 min", "LTF", "scalp", "intraday"].map((tf) => clearCall(c({ tf })))).toEqual(Array(11).fill(false));
+    // Not said: told by the stop.
+    expect([128, 128.6, 128.8].map((stop) => clearCall(c({ tf: undefined, stop })))).toEqual([true, true, false]);
+    expect(clearCall(c({ id: "me:1" }))).toBe(false);
+    // A near stop needs more margin than there is at that size: small, not refused. Refused when that does not fit either.
+    expect(risk({ tf: "1h", stop: 129.4 }, 10_000)).toBe(12.5);
+    expect(risk({}, 12_300)).toBe(12.5);
+    expect(proprJudge(c(), m, 25_000, { openRisk: 0, margin: 12_490, day: 0, sides: new Map() }, NOW).why).toBe("needs too much margin");
   });
   it("offers a box only near price, holds it while it runs, and trails its stop", () => {
     const l: PilotLevel = { source: "x", instrument: "ES", price: 6995, priceHigh: 7000, date: "2026-03-02", at: SEC, box: true };
