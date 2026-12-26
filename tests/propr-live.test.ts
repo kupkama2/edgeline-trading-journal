@@ -2291,10 +2291,10 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
       expect(resting()).toEqual([6985]);
     });
     it("the nearest goes out first, whichever is listed first", async () => {
-      // Sold at 7018, 18 away; bought at 6985, 15 away.
-      await boxes(6985, 7023);
+      // Bought at 6980, 20 away; sold at 7016, 16 away.
+      await boxes(6980, 7021);
       await pass(17);
-      expect(resting()).toEqual([6985]);
+      expect(resting()).toEqual([7016]);
       expect(fake.entries).toHaveLength(1);
     });
     it("makes room only for one that can go out", async () => {
