@@ -231,9 +231,12 @@ describe("propr: which calls it takes", () => {
     expect(judge(trade({ status: "open" }), { ...market, mid: 98 }).ticket).not.toBeNull();
   });
   it("never holds both sides of a coin, nor the same side twice", () => {
-    const book = { ...empty(), sides: new Map([["ABC", "short" as const]]) };
+    const book = { ...empty(), sides: new Map([["ABC", new Set(["short" as const])]]) };
     expect(judge(trade(), market, book).why).toBe("opposes the short on ABC");
     expect(judge(trade({ side: "short", entry: 102, stop: 107, target: 87 }), market, book).why).toBe("already short ABC");
+    // Seen to hold the two apart, the account takes one each way.
+    expect(judge(trade(), market, { ...book, both: true }).ticket).not.toBeNull();
+    expect(judge(trade({ side: "short", entry: 102, stop: 107, target: 87 }), market, { ...book, both: true }).why).toBe("already short ABC");
   });
   it("stops at the margin and day limits, not at what is at risk", () => {
     expect(judge(trade(), market, { ...empty(), openRisk: 100 }).ticket).not.toBeNull();

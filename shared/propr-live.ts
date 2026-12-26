@@ -6,7 +6,7 @@ import { hlPrice, hlWire } from "./hl-orders";
 import { initialStop, stopAt, stopPath, tradeEvents } from "./call-sheet-trades";
 import type { CoachTrade } from "./call-sheet-view";
 import { pilotPlan, type CallConfidence } from "./pilot";
-import { PROPR_FEE, PROPR_LIMITS, expired, touched, proprLeverage, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
+import { PROPR_FEE, PROPR_LIMITS, expired, touched, proprLeverage, takeSide, type ProprBook, type ProprDecision, type ProprOrder, type ProprTicket, type SoftStop } from "./propr";
 
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
@@ -34,6 +34,7 @@ export interface PxOrder {
   quantity: string;
   triggerPrice: string | null;
   cumulativeQuantity: string;
+  reduceOnly?: boolean;
 }
 export interface PxPosition {
   positionId: string;
@@ -163,6 +164,11 @@ export interface LiveTest {
   steps: { what: string; ok: boolean; note?: string }[];
   /** What each fill cost, as a share of its size. */
   fee?: number;
+  /** The coin it was made on, when it is not always the same one, and the moment its orders' ids are made of (ms). */
+  coin?: string;
+  ms?: number;
+  /** An order of it that filled after it had failed was told. */
+  told?: true;
 }
 export interface ProprLive {
   on: boolean;
@@ -173,6 +179,8 @@ export interface ProprLive {
   test?: LiveTest;
   /** The same on a market beside crypto. Passed, those are traded too. */
   testOther?: LiveTest;
+  /** Several trades of one coin at once: a long and a short held apart, two longs each with a stop of its own. Passed, a coin takes one trade each way. */
+  testBoth?: LiveTest;
   /** Coaches' levels being worked: when each was first seen (seconds), and the gap then. */
   levels?: Record<string, { at: number; gap: number }>;
   /** Why it switched itself off. */
@@ -310,6 +318,15 @@ export const num = (v: unknown): number => {
 };
 const LIVE_ORDER = ["pending", "open", "partially_filled"];
 export const isLive = (o: Pick<PxOrder, "status">): boolean => LIVE_ORDER.includes(o.status);
+/**
+ * The side of the position an order opens or takes off, told by what it does: one that takes off sells a long. Not by
+ * the position side Propr lists: it gives the stop and target of a short as "long" (seen on 26 Dec 2026).
+ */
+export const orderSide = (o: Pick<PxOrder, "side" | "type" | "triggerPrice" | "reduceOnly">): "long" | "short" => {
+  // A `reduceOnly` listed as false is not believed over a trigger: whether Propr lists it right for these is not known.
+  const exit = o.reduceOnly === true || num(o.triggerPrice) > 0 || /stop|take/i.test(o.type);
+  return exit === (o.side === "sell") ? "long" : "short";
+};
 const DONE = ["win", "loss", "be", "closed"];
 const EPS = 1e-9;
 /** How long a stop that was sent is waited for before another is. Price past the stop closes the position meanwhile. */
@@ -334,11 +351,11 @@ export function results(fills: PxFill[], positions: PxPosition[], nowMs: number)
 /** Where the account stands for the next call: its own trades, and anything else found on it. `fills` as Propr lists them, for what is booked already. */
 export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrder[], fills: PxFill[], nowMs: number): ProprBook {
   const { day, total } = results(fills, positions, nowMs);
-  const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map() };
+  const book: ProprBook = { openRisk: 0, filled: 0, margin: 0, day, sides: new Map(), both: doc.testBoth?.state === "passed" };
   // What the followed trades stand at now is in both results: taken out, as their risk is counted whole, from the entry.
   let now = 0;
-  for (const p of positions) book.sides.set(p.base, p.positionSide === "short" ? "short" : "long");
-  for (const o of orders) if (isLive(o)) book.sides.set(o.base, o.positionSide === "short" ? "short" : "long");
+  for (const p of positions) takeSide(book, p.base, p.positionSide === "short" ? "short" : "long");
+  for (const o of orders) if (isLive(o)) takeSide(book, o.base, orderSide(o));
   for (const t of doc.trades) {
     if (t.state === "done") continue;
     const k = t.ticket;
@@ -360,7 +377,7 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
       book.openRisk += t.state === "open" ? on + (t.rest ?? 0) : k.risk;
       book.filled! += on;
       book.margin += (Math.max(left, all) * k.entry) / (t.leverage || proprLeverage(k.coin));
-      book.sides.set(k.coin, k.side);
+      takeSide(book, k.coin, k.side);
       continue;
     }
     // With the wider stop its risk was reckoned to that stop, so the fees are taken on their own.
@@ -370,7 +387,7 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     book.openRisk += risk + (t.state === "open" ? t.rest ?? 0 : 0);
     if (t.state === "open") book.filled! += risk;
     book.margin += (left * k.entry) / (t.leverage || proprLeverage(k.coin));
-    book.sides.set(k.coin, k.side);
+    takeSide(book, k.coin, k.side);
   }
   book.lost = Math.min(0, day - now);
   book.lostAll = Math.min(0, total - now);
