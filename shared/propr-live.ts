@@ -11,7 +11,7 @@ import { PROPR_FEE, PROPR_LIMITS, expired, touched, proprLeverage, takeSide, typ
 /** What ends or passes a one-step challenge, of the account's size. */
 export const PROPR_RULES = { day: 0.03, total: 0.06, target: 0.1 } as const;
 export const LIVE_LIMITS = {
-  /** Of the account's size. Everything at risk going wrong at once may not lose more than this in a day: Propr's end is 3%. */
+  /** Of the account's size. Everything that is on going wrong at once may not lose more than this in a day: Propr's end is 3%. */
   dayWorst: 0.025,
   /** The day's loss, open trades included, at which everything is closed and the sender switches itself off. */
   dayOut: 0.026,
@@ -553,7 +553,7 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
       const fill = pos && num(pos.entryPrice) > 0 ? num(pos.entryPrice) : k.entry;
       const on = t.state === "open" && !gone ? Math.max(down, Math.max(0, dir * (fill - t.stop)) * left * (1 + (paid * PROPR_FEE * fill) / Math.max(Math.abs(fill - t.stop), fill * 1e-6))) : 0;
       book.openRisk += t.state === "open" ? on + (t.rest ?? 0) : k.risk;
-      book.filled! += on;
+      book.filled! += t.state === "open" ? on : k.market ? k.risk : 0;
       book.margin += (Math.max(left, all) * k.entry) / (t.leverage || proprLeverage(k.coin));
       takeSide(book, k.coin, k.side);
       continue;
@@ -563,7 +563,8 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
     const risk = gone ? 0 : Math.max(down, Math.max(0, dir * (k.entry - t.stop)) * left + (fees / 2) * paid * (left / k.size));
     // An order that filled in part still rests for what is left: that may fill too, and is counted beside what is on.
     book.openRisk += risk + (t.state === "open" ? t.rest ?? 0 : 0);
-    if (t.state === "open") book.filled! += risk;
+    // One sent at the price now is as good as on.
+    if (t.state === "open" || k.market) book.filled! += risk;
     book.margin += (left * k.entry) / (t.leverage || proprLeverage(k.coin));
     takeSide(book, k.coin, k.side);
   }
@@ -572,23 +573,20 @@ export function liveBook(doc: ProprLive, positions: PxPosition[], orders: PxOrde
   return book;
 }
 /**
- * The trades whose resting orders no longer fit beside what is on, by id: those out longest are kept first, and each
- * one kept takes its room.
+ * The trades whose resting orders no longer fit beside what is on, by id. Each is held against what is on alone: they
+ * are not all going to fill in one day, and as one does, those that no longer fit are pulled.
  */
 export function noRoom(size: number, book: ProprBook, trades: LiveTrade[]): Set<string> {
   const out = new Set<string>();
-  const now = { ...book, openRisk: book.filled ?? 0 };
-  for (const t of [...trades].sort((a, b) => a.at - b.at)) {
-    const rests = t.state === "resting" ? t.ticket.risk : t.state === "open" ? t.rest ?? 0 : 0;
-    if (!(rests > 0)) continue;
-    if (dayHolds(size, now, rests)) now.openRisk += rests;
-    else out.add(t.id);
+  for (const t of trades) {
+    const rests = t.state === "resting" && !t.ticket.market ? t.ticket.risk : t.state === "open" ? t.rest ?? 0 : 0;
+    if (rests > 0 && !dayHolds(size, book, rests)) out.add(t.id);
   }
   return out;
 }
-/** Whether `risk` dollars more, with everything else going wrong too, still end the day and the account short of their limits. */
+/** Whether `risk` dollars more, with everything that is on going wrong too, still end the day and the account short of their limits. What only rests is not counted. */
 export const dayHolds = (size: number, book: ProprBook, risk: number): boolean => {
-  const worst = book.openRisk + risk;
+  const worst = (book.filled ?? book.openRisk) + risk;
   return (book.lost ?? Math.min(0, book.day)) - worst >= -LIVE_LIMITS.dayWorst * size && (book.lostAll ?? 0) - worst >= -LIVE_LIMITS.totalOut * size;
 };
 
