@@ -47,7 +47,8 @@ import {
 
 /** The colours worn before V4 was chosen, put back when another layout is. */
 const BEFORE_V4_KEY = "edgeline.theme.beforeV4";
-const V4_SPLIT_KEY = "edgeline.theme.v4split";
+const V5_GRAPHITE_KEY = "edgeline.theme.v5graphite";
+const IN_GRAPHITE = new Set<LayoutVersion>(["v4", "v5"]);
 
 /* --------------------------------- shell -------------------------------- */
 
@@ -152,41 +153,44 @@ function ThemePicker() {
 function LayoutSwitch({ always = false }: { always?: boolean }) {
   const { version, setVersion } = useLayout();
   const { theme, setTheme } = useTheme();
-  // V4 is a look as much as an arrangement: choosing it puts its colours on too, and leaving it gives the
-  // layout before it the colours it had (the V4 colours belong to V4 alone).
+  // V4 and V5 wear Graphite. The colours worn before come back with the older layouts.
+  const graphite = (from: LayoutVersion) => {
+    try {
+      if (theme !== "v4" || !IN_GRAPHITE.has(from)) localStorage.setItem(BEFORE_V4_KEY, theme);
+    } catch {
+      /* not remembered; still applied */
+    }
+    setTheme("v4");
+  };
   const pick = (id: LayoutVersion) => {
     setVersion(id);
+    if (id === version) return;
+    if (IN_GRAPHITE.has(id)) return graphite(version);
+    if (theme !== "v4" || !IN_GRAPHITE.has(version)) return;
+    let was: string | null = null;
     try {
-      if (id === "v4") {
-        if (theme !== "v4") localStorage.setItem(BEFORE_V4_KEY, theme);
-        setTheme("v4");
-      } else if (theme === "v4") {
-        const was = localStorage.getItem(BEFORE_V4_KEY);
-        setTheme(THEMES.some((t) => t.id === was && t.id !== "v4") ? (was as ThemeId) : "chart");
-      }
+      was = localStorage.getItem(BEFORE_V4_KEY);
     } catch {
-      setTheme(id === "v4" ? "v4" : "chart");
+      /* storage blocked */
     }
+    setTheme(THEMES.find((t) => t.id === was)?.id ?? "chart");
   };
-  // Once: the V4 colours used to stay on after going back to another layout. That layout gets its own back.
+  // Once: a browser already on V5 when it got its colours puts them on too.
   useEffect(() => {
     try {
-      if (localStorage.getItem(V4_SPLIT_KEY)) return;
-      localStorage.setItem(V4_SPLIT_KEY, "1");
-      if (theme === "v4" && version !== "v4") {
-        const was = localStorage.getItem(BEFORE_V4_KEY);
-        setTheme(THEMES.some((t) => t.id === was && t.id !== "v4") ? (was as ThemeId) : "chart");
-      }
+      if (localStorage.getItem(V5_GRAPHITE_KEY)) return;
+      localStorage.setItem(V5_GRAPHITE_KEY, "1");
     } catch {
-      /* storage blocked: nothing to put right */
+      return;
     }
+    if (version === "v5" && theme !== "v4") graphite(version);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const options: { id: LayoutVersion; title: string }[] = [
     { id: "v2", title: "Tabs across the top, the journal for home" },
     { id: "v3", title: "A sidebar, and a Today page for home" },
-    { id: "v4", title: "The sidebar stays, in the V4 colours" },
-    { id: "v5", title: "Focus · trading workspace and split journal" },
+    { id: "v4", title: "The sidebar stays, in Graphite" },
+    { id: "v5", title: "Graphite · trading workspace and split journal" },
   ];
   return (
     <div

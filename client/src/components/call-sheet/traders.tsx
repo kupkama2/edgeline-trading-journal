@@ -53,8 +53,8 @@ function Form({ p }: { p: CoachPerf }) {
 /** One reading on the trade's strip: small, as the chart beside it carries the prices. */
 function Stat({ big, what, sub, cls = "", big2 }: { big: React.ReactNode; what: string; sub?: React.ReactNode; cls?: string; big2?: boolean }) {
   return (
-    <div className="flex min-w-[96px] flex-col">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{what}</span>
+    <div className={big2 ? "flex min-w-0 flex-col gap-0.5" : "flex min-w-[96px] flex-col"}>
+      <span className="text-xs font-medium text-muted-foreground">{what}</span>
       <span className={`${big2 ? "text-xl" : "text-sm"} font-semibold tabular-nums ${cls}`}>{big}</span>
       {sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}
     </div>
@@ -543,8 +543,8 @@ function TradeSheet({ onClose, children }: { onClose: () => void; children: Reac
       onClick={(e) => e.target === e.currentTarget && downOutside.current && onClose()}
       data-testid="trade-sheet"
     >
-      <div className="relative mx-auto max-w-6xl rounded-lg border border-border bg-background p-4 shadow-2xl sm:p-5">
-        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-3 top-3 rounded px-2 py-0.5 text-lg leading-none text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="button-trade-close">
+      <div role="dialog" aria-label="Trade details" className="relative mx-auto max-w-6xl rounded-xl border border-border bg-background p-2 shadow-2xl sm:p-5">
+        <button type="button" onClick={onClose} aria-label="Close" className="absolute right-2 top-2 grid h-9 w-9 place-items-center rounded-md text-xl leading-none text-muted-foreground hover:bg-secondary hover:text-foreground" data-testid="button-trade-close">
           ×
         </button>
         {children}
@@ -891,7 +891,7 @@ function TradeDetail({ ctx, t, go, ours, belowChart, inline }: { inline?: boolea
             <Stat
               big={blend && partials.length ? (blend.total != null ? fmtR(blend.total) : "–") : open ? (p?.R != null ? fmtR(p.R) : p ? `${p.d >= 0 ? "+" : "−"}${fmtCallDist(Math.abs(p.d), k)}` : "–") : rText(t.r)}
               cls={blend && partials.length ? tone(blend.total ?? 0) : open ? tone(p?.R ?? p?.d ?? 0) : num(t.r) ? tone(t.r) : ""}
-              what={partials.length ? "whole trade" : open ? "R now" : "result"}
+              what={partials.length ? "whole trade" : open ? (p && p.R == null ? "price change" : "R now") : "result"}
               sub={partials.length && blend ? `${fmtR(blend.banked)} banked · ${blend.openPct}% open` : !open && t.status !== "planned" ? `${stLbl}${mine ? " · by you" : ""}` : undefined}
               big2
             />
