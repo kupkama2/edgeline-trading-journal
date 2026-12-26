@@ -2,7 +2,8 @@
  * The pilot: a paper account that takes every coach trade on the Call Sheet and manages it the way the coach
  * does, so there is a record of what following all of them, mechanically, would have made.
  *
- * - Size is a fixed risk a trade: the full risk when the coach gave the entry and the stop himself (tier 1), half
+ * - Size is a fixed risk a trade, the same for every coach unless the owner set one of his own for him
+ *   (`meta/pilotRisk`): the full risk when the coach gave the entry and the stop himself (tier 1), half
  *   of it when any of entry, stop or target was worked out from his words or his chart (tier 2). The two tiers
  *   are counted apart.
  * - A trade waits at the coach's entry. Price on the far side of it when the pilot meets it (a long above the
@@ -27,6 +28,16 @@ import type { CallDoc, CallItem, CallLevel, CoachTrade } from "./call-sheet-view
 export const PILOT_START = 10_000;
 export const PILOT_RISK = 100;
 export const PILOT_RISK_INFERRED = 50;
+/** What one coach's trades may be set to risk, in dollars, on the paper account. */
+export const COACH_RISK_MIN = 10;
+export const COACH_RISK_MAX = 10_000;
+/** The owner's own size per coach (`meta/pilotRisk`: a coach's id and dollars), or the usual one. Anything that is no such amount is not one. */
+export function coachRisk(sizes: Record<string, unknown> | null | undefined, source: string): number {
+  const x = sizes && Object.prototype.hasOwnProperty.call(sizes, source) ? sizes[source] : null;
+  return typeof x === "number" && x >= COACH_RISK_MIN && x <= COACH_RISK_MAX ? x : PILOT_RISK;
+}
+/** Of a coach's full risk, the part a trade takes: half when something in it was worked out. */
+export const tierRisk = (tier: 1 | 2, full: number): number => (tier === 1 ? full : (full * PILOT_RISK_INFERRED) / PILOT_RISK);
 /** A limit nobody filled is dropped after this long. */
 export const PILOT_WAIT_MS = 7 * 86_400_000;
 /** Trades that never filled kept in the log. One that was in the market is never dropped: the account is their sum. */
@@ -283,8 +294,9 @@ export interface PilotFunding {
  * One trade's position moved on through the bars after the last one read. `pos` null: the pilot has not seen the
  * trade yet. Returns the position as it stands (null when there is nothing to take), never the object passed in.
  * The bars must be over: each is read once. `src` is where they come from, which says what kind of market it is.
+ * `full` is what this coach's trades risk: a trade takes the size it has when it fills and keeps it.
  */
-export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[], from: number, nowMs: number, src?: string, funding: PilotFunding[] = []): PilotPos | null {
+export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[], from: number, nowMs: number, src?: string, funding: PilotFunding[] = [], full = PILOT_RISK): PilotPos | null {
   const t = coachOnly(t0);
   const now = Math.floor(nowMs / 1000);
   let p: PilotPos;
@@ -314,6 +326,8 @@ export function stepPilot(pos: PilotPos | null, t0: CoachTrade, bars: PilotBar[]
       if (plan.side !== p.side) return { ...p, state: "done", how: "cancelled", left: 0, closedAt: now, r: 0 };
       p = { ...p, tier: plan.tier, risk: plan.risk, entry: plan.entry, want: plan.entry, stop0: plan.stop, stop: plan.stop, qty: plan.risk / Math.abs(plan.entry - plan.stop), via: undefined };
     }
+    const risk = tierRisk(p.tier, full);
+    if (p.risk !== risk) p = { ...p, risk, qty: risk / Math.abs(p.entry - p.stop0) };
   }
   // The coach's own target, should he have moved it.
   if (isNum(t.target) && (long ? t.target > p.entry : t.target < p.entry)) p.target = t.target;
