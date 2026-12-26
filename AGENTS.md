@@ -1,5 +1,8 @@
 # Working on Edgeline
 
+Read [CLAUDE.md](CLAUDE.md) in full first: its rules on tests, design and
+waiting apply to every agent.
+
 ## Pull request handoff
 
 For every pull request you open or update, read

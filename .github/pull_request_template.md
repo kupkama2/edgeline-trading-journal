@@ -1,5 +1,6 @@
 <!-- Write for a reviewer who has no chat history. Keep all six headings.
-Use a short sentence when a section does not apply. Omit private data. -->
+Use a short sentence when a section does not apply. This repo is public:
+no account details, real positions, keys or personal data. -->
 
 ## Intent
 
