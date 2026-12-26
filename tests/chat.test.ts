@@ -233,7 +233,7 @@ describe.skipIf(!DB)("the owner's chat", () => {
     // A declined request is re-run on another model inside the same call.
     expect(first.fallbacks).toBe("default");
     expect(first.beta).toContain("server-side-fallback-2026-07-01");
-    expect(first.tools.map((t: any) => t.name)).toEqual(["screener_overview", "screener_coin", "screener_track_record", "open_positions", "trades", "trade_detail", "trading_stats", "price_candles", "show_chart", "coach_rules", "suggest_setup", "propose_orders", "draw_on_chart", "alerts", "set_alerts", "remove_alerts", "coach_trade", "edit_coach_trade", "trading_brain_search", "trading_brain_read", "upcoming_events", "web_search"]);
+    expect(first.tools.map((t: any) => t.name)).toEqual(["screener_overview", "screener_coin", "screener_track_record", "open_positions", "trades", "trade_detail", "trading_stats", "price_candles", "show_chart", "coach_rules", "suggest_setup", "propose_orders", "draw_on_chart", "alerts", "set_alerts", "remove_alerts", "coach_trade", "edit_coach_trade", "propr_account", "propr_act", "trading_brain_search", "trading_brain_read", "upcoming_events", "web_search"]);
     const own = first.tools.filter((t: any) => t.name !== "web_search");
     expect(own.every((t: any) => t.eager_input_streaming === true && t.input_schema.additionalProperties === false)).toBe(true);
     // The web search is Anthropic's own tool, run on its side: declared, with a cap on searches per answer.
@@ -303,7 +303,7 @@ describe.skipIf(!DB)("the owner's chat", () => {
     // The two run together, so they finish in either order.
     const finished = events.filter((e) => e.t === "tool_done");
     expect(finished).toHaveLength(2);
-    expect(finished).toEqual(expect.arrayContaining([{ t: "tool_done", name: "trades", ok: true }, { t: "tool_done", name: "trade_detail", ok: false }]));
+    expect(finished).toEqual(expect.arrayContaining([{ t: "tool_done", id: "toolu_a", name: "trades", ok: true }, { t: "tool_done", id: "toolu_b", name: "trade_detail", ok: false }]));
     // Both results go back in one message, in the order they were asked for.
     const results = asked[before + 1].messages[2].content;
     expect(results.map((r: any) => r.tool_use_id)).toEqual(["toolu_a", "toolu_b"]);

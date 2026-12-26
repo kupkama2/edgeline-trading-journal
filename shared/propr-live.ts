@@ -117,6 +117,8 @@ export interface LiveTrade {
   gone?: number;
   /** The owner's own stop and target, in this market's prices. They stand over the coach's until taken away. */
   mine?: { stop?: number; target?: number };
+  /** It has no target, though it may have been sent with one. "clear": the owner took his away and the coach has none, so what is on the book as one goes. */
+  noTarget?: "clear" | "none";
   /** The price it was filled at, as Propr has the position. */
   fill?: number;
   /** The scale its size was worked out with (1 left out). */
@@ -138,6 +140,10 @@ export interface LiveTrade {
   closeSent?: { at: number; woken?: true };
   /** The owner asked for it to be closed. */
   quit?: true;
+  /** He asked as the cancel of an order: if it turns out to have filled, it is kept, with its stop. */
+  cancelOnly?: true;
+  /** That happened: what had filled stays on, and nothing more of the trade goes out. */
+  noMore?: true;
   /** Why it is being closed or cancelled, and in the end why it ended. */
   how?: string;
   /** Dollars, fees taken off, once done. */
@@ -170,6 +176,8 @@ export interface ProprLive {
   waiting?: { id: string; source: string; instrument: string; side: string; entry: number; off?: number; cond?: string }[];
   /** The owner's scale of a call's risk (1 left out): half, double. Kept by call, so it stands when the order is sent again. */
   scale?: Record<string, number>;
+  /** By call: when the owner took away, on the trade, the target he had given on the call sheet (ms). An order sent again goes without it. */
+  untarget?: Record<string, number>;
   /** Waiting calls seen with price still short of their entry, as they stood then: taken as price goes through it, not on a pullback. */
   broke?: Record<string, { side: string; entry: number }>;
   /** Orders for a breakout that did not fill, by call. */
@@ -458,6 +466,9 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
       if (nowMs - (t.targetSent ?? 0) > STOP_EVERY_MS) out.push({ do: "target", price: want, positionId, qty });
     }
     else if (tps.length > 1) out.push({ do: "cancel", orders: tps.filter((o) => o !== there).map((o) => o.orderId) });
+  } else if (t.noTarget === "clear") {
+    const tps = exits.filter(isTarget);
+    if (tps.length) out.push({ do: "cancel", orders: tps.map((o) => o.orderId) });
   }
   let left = qty;
   // The coach's share is of his whole trade: of ours, less what the owner has already taken off himself.
