@@ -22,7 +22,7 @@ import type { CoachTrade } from "@shared/call-sheet-view";
 import { hlPrice, hlSize, hlWire } from "@shared/hl-orders";
 import { OTHER, otherMarket, shiftCall } from "@shared/propr-other";
 import { BAND_BARS, CLOSE_FROM, CLOSE_MS, closesTf, trendBand, reclaimMet, reclaimSays, type CloseTf, PROPR_FEE, PROPR_LIMITS, SCALE_MAX, SCALE_MIN, closeStop, proprCall, proprHeld, proprJudge, proprLater, proprLeverage, proprOrders, saidSec, triggerHit, triggerOf, ulidMs, ulidOf, waitsFar, withDecision, type ProprMarket } from "@shared/propr";
-import { LIVE_LIMITS, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxOrder } from "@shared/propr-live";
+import { LIVE_LIMITS, closedSeen, dayHolds, emptyLive, isLive, liveBook, livePositions, liveSteps, mineProblem, num, outOrder, outsOf, results, stopOrder, targetOrder, type LiveSend, type LiveTest, type LiveTrade, type PaperTrade, type ProprLive, type PxFill, type PxOrder } from "@shared/propr-live";
 import { callConfidence, pilotPlan, wasFilled, type PilotDoc } from "@shared/pilot";
 import { callSheetStore } from "./storage";
 import { sql } from "./db";
@@ -103,7 +103,7 @@ const coachTrade = (body: string, id: string): CoachTrade | null => {
 };
 
 /** Bring one trade in line. `orders` are its coin's. */
-async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders: PxOrder[], positions: Awaited<ReturnType<typeof propr.positions>>, now: number, off: string | null): Promise<void> {
+async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders: PxOrder[], positions: Awaited<ReturnType<typeof propr.positions>>, now: number, off: string | null, fills: PxFill[] = []): Promise<void> {
   const account = doc.account!;
   const k = t.ticket;
   const name = `${k.coin} ${k.side}`;
@@ -185,6 +185,8 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
     delete t.noStopTold;
   }
   if (pos) t.qty = Math.max(t.qty ?? 0, num(pos.quantity));
+  if (pos) Object.assign(t, { seen: now, outs: outsOf(pos.positionId, fills) });
+  else if (t.state === "open") t.positionId ??= entry?.positionId ?? undefined;
   // A zone worked in parts: the rest goes out once the first order is seen on Propr, and not while that one is being
   // taken back. Each part carries its own stop and target, so none of it is ever on without one.
   if (k.rungs?.length && !t.rungs && entry && (isLive(entry) || entry.status === "filled") && !off && !t.how && !t.sends.length && (t.state === "resting" || pos)) {
@@ -218,7 +220,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
   };
   // An order still on its way is waited for before another is thought of.
   if (!t.sends.length) {
-    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off)) {
+    for (const s of liveSteps(t, c, entry, orders, pos, szDecimals, now, off, closedSeen(t, fills))) {
       const id = () => idOf(account, t.at, t.id, `more${++t.n}`);
       if (s.do === "cancel") {
         if (s.why) t.how = s.why;
@@ -625,7 +627,7 @@ async function pass(now: number): Promise<void> {
         throw err;
       });
       sight.read++;
-      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, orders, positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full);
+      await follow(doc, t, call ? shiftCall(call, t.gap ?? 0) : null, orders, positions, now, (t.quit ? QUIT : null) ?? off ?? early ?? late ?? unfilled ?? resized ?? widen ?? away ?? full, fills);
     } catch (err) {
       // One trade's trouble must not leave the others unwatched.
       console.error(`[propr-live] ${t.ticket.coin}: ${said(err)}`);

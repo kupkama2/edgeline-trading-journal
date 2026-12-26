@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CoachTrade } from "../shared/call-sheet-view";
-import { dayHolds, fillCost, fillTally, liveCurve, liveSteps, mineProblem, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
+import { closedSeen, dayHolds, fillCost, fillTally, liveCurve, liveSteps, mineProblem, results, stopRisk, wantedStop, type LiveTrade, type PxOrder, type PxPosition } from "../shared/propr-live";
 
 // Made-up coach, coin and prices.
 const NOW = Date.parse("2026-03-02T10:00:00Z");
@@ -60,6 +60,17 @@ describe("propr live: what a trade needs", () => {
     expect(steps(live({ gone: 1 }), call({ status: "open" }), filled, [filled, stopAt(95)], null)).toEqual([]);
     expect(steps(live({ gone: 2 }), call({ status: "open" }), filled, [filled, stopAt(95)], null)).toEqual([]);
     expect(steps(live({ gone: 3 }), call({ status: "open" }), filled, [filled, stopAt(95)], null)).toEqual([{ do: "cancel", orders: ["s95"] }, { do: "ended", how: "stop or target" }]);
+    // No fill shows what took it off: the stop stays and the trade is not ended, until one shows or a quarter of an hour is over.
+    const unseen = (x: Partial<LiveTrade>) => liveSteps(live({ gone: 5, seen: NOW, ...x }), call({ status: "open" }), filled, [filled, stopAt(95)], null, 2, NOW + 60_000, null, false);
+    expect(unseen({})).toEqual([]);
+    expect(unseen({ seen: NOW - 15 * 60_000 })).toEqual([{ do: "cancel", orders: ["s95"] }, { do: "ended", how: "stop or target" }]);
+    const out = (pnl: string) => ({ tradeId: `x${pnl}`, positionId: "p1", base: "ABC", realizedPnl: pnl, fee: "1", executedAt: iso(NOW) });
+    expect(closedSeen(live({ positionId: "p1" }), [out("0")])).toBe(false);
+    expect(closedSeen(live({ positionId: "p1" }), [out("0"), out("-9")])).toBe(true);
+    // Part was taken off while it was on: that fill is not the one that closed it.
+    expect(closedSeen(live({ positionId: "p1", outs: 1 }), [out("4")])).toBe(false);
+    expect(closedSeen(live({ positionId: "p1", outs: 1 }), [out("4"), out("-9")])).toBe(true);
+    expect(closedSeen(live(), [out("-9")])).toBe(false);
     // The price is past the target while its limit waits: it stays, the stop stays.
     expect(steps(live(), call({ status: "open" }), filled, [filled, stopAt(95), tp(115)], pos({ markPrice: "115.5" }))).toEqual([]);
     // The owner's target is sent once, then given time to show.
@@ -725,6 +736,31 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).trades[0].state).toBe("open");
     expect(fake.on.filter((o) => o.type === "stop_market")).toHaveLength(1);
   });
+  it("keeps a trade and its stop when Propr lists no positions for minutes, and ends it once a fill shows it was taken off", async () => {
+    await begin();
+    await put(fresh());
+    await tick();
+    fake.fill(fake.entries[0]);
+    await tick();
+    // The list of positions comes back empty, pass after pass, with the position still on.
+    const held = fake.positions;
+    fake.positions = [];
+    for (let i = 0; i < 6; i++) await tick();
+    expect((await doc()).trades[0].state).toBe("open");
+    expect(fake.on.map((o) => o.type)).toEqual(["stop_market", "take_profit_limit"]);
+    fake.positions = held;
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ state: "open", gone: 0 });
+    // Its stop is hit, and the fill is listed late: the trade stays on the books, its risk counted, until the fill is there.
+    fake.fill(fake.on.find((o) => o.type === "stop_market"));
+    const late = fake.fills.pop();
+    for (let i = 0; i < 6; i++) await tick();
+    expect((await doc()).trades[0].state).toBe("open");
+    fake.fills.push(late);
+    await tick();
+    expect((await doc()).trades[0]).toMatchObject({ state: "done", how: "stop or target" });
+    expect(fake.on).toEqual([]);
+  });
   it("keeps the old stop in the record when Propr refuses the new one, and does not close the trade for it", async () => {
     await begin();
     await put(fresh());
@@ -778,6 +814,7 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await tick();
     expect((await doc()).trades[0].state).toBe("open");
     fake.positions = [];
+    fake.fills.push({ ...fake.fills[0], tradeId: "out", positionId: held[0].positionId, realizedPnl: "-9" });
     for (let i = 0; i < 4; i++) await tick();
     expect((await doc()).trades[0].state).toBe("done");
   });

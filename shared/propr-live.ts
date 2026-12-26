@@ -111,6 +111,9 @@ export interface LiveTrade {
   targetSent?: number;
   /** Passes in a row the position was not in Propr's list. */
   gone?: number;
+  /** When the position was last in Propr's list (ms), and how many of its fills had a result then. */
+  seen?: number;
+  outs?: number;
   /** The owner's own stop and target, in this market's prices. They stand over the coach's until taken away. */
   mine?: { stop?: number; target?: number };
   /** The price it was filled at, as Propr has the position. */
@@ -252,6 +255,16 @@ const EPS = 1e-9;
 export const STOP_EVERY_MS = 3 * 60_000;
 /** Passes in a row a position must be missing from Propr's list before it is taken as closed: one bad read must not strip its stop. */
 export const GONE_PASSES = 3;
+/** And how long it is waited for when no fill that took it off is listed either: one of the two lists is behind. */
+export const GONE_WAIT_MS = 15 * 60_000;
+/** How many of a position's fills came with a result: the ones that took some or all of it off. */
+export const outsOf = (positionId: string | null | undefined, fills: PxFill[]): number => (positionId ? fills.filter((f) => f.positionId === positionId && num(f.realizedPnl) !== 0).length : 0);
+/**
+ * Whether Propr's fills show the trade's position taken off: one more fill with a result than it had when the
+ * position was last listed. A position cannot go without one. A fill with a result of exactly nothing does not
+ * count, so such a trade ends after the wait.
+ */
+export const closedSeen = (t: LiveTrade, fills: PxFill[]): boolean => outsOf(t.positionId, fills) > (t.outs ?? 0);
 
 /** Today's result (from midnight UTC, open trades included, as Propr counts it) and the result in all. */
 export function results(fills: PxFill[], positions: PxPosition[], nowMs: number): { day: number; total: number } {
@@ -344,7 +357,7 @@ export function wantedStop(t: LiveTrade, c: CoachTrade | null, nowSec: number, s
  * What one trade needs now. `entry` is the order it began with, `orders` every order of its coin, `off` a reason to
  * take nothing new (switched off, or a loss limit). Steps are carried out in order; the next pass reads again.
  */
-export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null): LiveStep[] {
+export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | null, orders: PxOrder[], pos: PxPosition | null, szDecimals: number, nowMs: number, off: string | null, closed = true): LiveStep[] {
   const out: LiveStep[] = [];
   const mine = orders.filter((o) => o.base === t.ticket.coin && isLive(o));
   // Any part of it: one beyond the first may fill while the first is being taken back.
@@ -380,8 +393,10 @@ export function liveSteps(t: LiveTrade, c: CoachTrade | null, entry: PxOrder | n
   if (drop && resting.length) out.push({ do: "cancel", orders: resting });
 
   if (!pos) {
-    // Just filled, it may not be listed yet, and one read can miss it: gone only when several passes in a row say so.
-    if ((t.gone ?? 0) >= GONE_PASSES) {
+    // Just filled, it may not be listed yet, and one read can miss it: gone only when several passes in a row say so,
+    // and the fills show what took it off (`closed`). Without that, Propr's list of positions or of fills is behind:
+    // the stop stays on the book and the trade's risk stays counted, until the fill shows or the wait is over.
+    if ((t.gone ?? 0) >= GONE_PASSES && (closed || nowMs - (t.seen ?? t.filledAt ?? 0) > GONE_WAIT_MS)) {
       const left = mine.map((o) => o.orderId);
       if (left.length) out.push({ do: "cancel", orders: left });
       out.push({ do: "ended", how: t.how ?? "stop or target" });
