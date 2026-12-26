@@ -462,6 +462,8 @@ interface Waits {
 const QUIT = "closed by you";
 const AWAY = "price went away";
 const FULL = "too much is on";
+/** The trades whose resting orders had no room on the loop's last pass. */
+let tightBefore = new Set<string>();
 /** A resting order taken back for one of these is not a decision: the call is looked at afresh on the next pass. */
 const AGAIN = [AWAY, "the coach is in", "waits for his trigger", FULL, "resized", "the day's loss limit is reached", "did not fill", "the coach changed it", "sent again with its wider stop"];
 /** Of those, the ones that say nothing against the trade itself: an order that filled while being taken back for one is kept. */
@@ -642,7 +644,11 @@ async function pass(now: number): Promise<void> {
     for (const p of paper?.positions ?? []) if (unsure(calls.get(p.id)) && doc.metAs?.[p.id] !== ANEW && calls.get(p.id)!.condBy !== "you" && !calls.get(p.id)!.condBad && !proprHeld(calls.get(p.id)!) && !triggerOf(calls.get(p.id)!)?.close && (wasFilled(p) || (p.state === "waiting" && p.via && p.via !== "trigger"))) (doc.triggered ??= {})[p.id] = now;
   }
   // What is on, to the stops in force, and what rests beside it: an order that could with them end the day past its limit is pulled.
-  const crowded = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
+  // Only when two of the loop's passes in a row say so: as an order fills or a trade is stopped, Propr's lists and the
+  // record may count it twice for a pass, and an order taken back loses its place (the owner's own does not return).
+  const tight = noRoom(doc.size, liveBook(doc, positions, [], fills, now), doc.trades);
+  const crowded = new Set(Array.from(tight).filter((id) => counts && tightBefore.has(id)));
+  if (counts) tightBefore = tight;
   // Whether any running trade's orders were read: a pass that read none of them is one that failed, said at its end.
   const sight = { read: 0, unread: null as unknown };
   for (const t of running()) {

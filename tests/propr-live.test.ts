@@ -179,6 +179,8 @@ describe("propr live: what a trade needs", () => {
     expect(book("-6", [], zone).openRisk).toBeCloseTo(14.15, 5);
     expect(book("-6", [], zone)).toMatchObject({ lost: 0 });
     expect(book("-14", [], zone)).toMatchObject({ openRisk: 18, filled: 14, lost: 0 });
+    // Stopped: only what still rests of it.
+    expect(liveBook(zone, [], [], [booked(-10, NOW, "p1")], NOW)).toMatchObject({ openRisk: 4, filled: 0, lost: -10 });
   });
   it("keeps the resting orders that fit beside what is on, the ones out longest first", () => {
     const rests = (id: string, at: number, risk: number) => live({ id, at, state: "resting", filledAt: undefined, ticket: { ...live().ticket, risk } });
@@ -2522,6 +2524,25 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect((await doc()).trades.find((t) => t.id === "sABC")).toMatchObject({ state: "done" });
     expect((await doc()).trades.filter((t) => t.state === "resting").map((t) => t.ticket.coin)).toEqual(["XRP"]);
     expect(fake.entries).toHaveLength(before);
+  });
+  it("takes nothing back for a loss that is listed a pass before its position goes, but does when it stays", async () => {
+    await begin();
+    for (const coin of ["ABC", "BTC"]) await put(fresh({ id: `w${coin}`, instrument: coin }));
+    for (let i = 0; i < 2; i++) await tick();
+    fake.fill(fake.entries.find((o) => o.base === "ABC")!);
+    for (let i = 0; i < 2; i++) await tick();
+    const resting = () => fake.on.filter((o) => !o.reduceOnly).map((o) => o.base);
+    const row = { tradeId: "W", positionId: "x", base: "ZZZ", realizedPnl: "-95", fee: "0", executedAt: iso(now()) };
+    fake.fills.push(row as never);
+    await tick();
+    expect(resting()).toEqual(["BTC"]);
+    fake.fills = fake.fills.filter((f) => (f as unknown) !== row);
+    await tick();
+    fake.fills.push(row as never);
+    await tick();
+    expect(resting()).toEqual(["BTC"]);
+    await tick();
+    expect(resting()).toEqual([]);
   });
   it("pulls what rests near the end of what the account may lose in all", async () => {
     await begin();
