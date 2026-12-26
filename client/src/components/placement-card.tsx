@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
 import { Card } from "@/components/ui/card";
+import { Fold } from "@/components/fold";
+import { useLayout } from "@/lib/layout";
 import { apiRequest } from "@/lib/queryClient";
 import { applyReplays, invalidateTrades } from "@/lib/data";
 import { replayHold } from "@shared/trade-patch";
 import { computeMetrics, fmtR } from "@shared/metrics";
-import { BREAKEVEN_AT, STOP_WIDTHS, parseReplay, placement, replayable, type Bucket } from "@shared/placement";
+import { BREAKEVEN_AT, STOP_WIDTHS, exitsApart, parseReplay, placement, replayable, type Bucket } from "@shared/placement";
 import type { TradeWithTags } from "@shared/schema";
 
 const tone = (x: number) => (x > 0.05 ? "text-gain" : x < -0.05 ? "text-loss" : "text-muted-foreground");
@@ -63,13 +66,15 @@ const hold = replayHold(applyReplays, invalidateTrades);
  * replayed are asked for a few at a time while the card is open.
  */
 export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
+  const folded = useLayout().version === "v5";
+  const [review, setReview] = useState<"target" | "stop" | null>(null);
   const closed = useMemo(() => trades.filter(replayable), [trades]);
   const rows = useMemo(
     () =>
       closed.flatMap((t) => {
         const f = parseReplay(t.replay);
         const actual = computeMetrics(t).actualR;
-        return f && actual != null ? [{ f, actual, short: t.direction === "short" }] : [];
+        return f && actual != null ? [{ trade:t, f, actual, short: t.direction === "short" }] : [];
       }),
     [closed],
   );
@@ -117,26 +122,52 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
   }, []);
   const waiting = hold.size ? closed.filter((t) => !t.replay && !hold.has(t.id)).length : pending;
 
+  const exits = useMemo(() => ({ target: exitsApart(rows, "target"), stop: exitsApart(rows, "stop") }), [rows]);
+  const examples = review ? exits[review].list : [];
   if (!p && !pending) return null;
   return (
     <Card className="space-y-4 border-card-border bg-card p-4" data-testid="card-placement">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="text-sm font-semibold">Placement</h2>
+        <h2 className="text-sm font-semibold">Plan vs actual</h2>
         <span className="text-xs text-muted-foreground" title="Each closed trade played again on the candles: the plan left alone, tighter and wider stops, and where the entry sat against the day before.">
           {p ? `${p.n} replayed${p.fine < p.n ? ` · ${p.fine} on 5m` : ""}` : ""}
           {waiting ? `${p ? " · " : ""}${waiting} to go` : ""}
         </span>
         {p && (
           <span className="ml-auto text-xs">
-            <span className="text-muted-foreground">plan </span>
+            <span className="text-muted-foreground">Replay </span>
             <R v={p.held} />
-            <span className="text-muted-foreground"> · you </span>
+            <span className="text-muted-foreground"> · Actual </span>
             <R v={p.actual} />
           </span>
         )}
       </div>
       {p && (
         <>
+          <div className="grid grid-cols-2 gap-2">
+            {(["target","stop"] as const).map(kind => {
+              const target = kind === "target";
+              const delta = target ? p.managed.winnersActual-p.managed.winnersHeld : p.managed.losersActual-p.managed.losersHeld;
+              const n = target ? p.winners.n : p.stops.n;
+              const { list: { length: count }, better, worse } = exits[kind];
+              return <button type="button" key={kind} aria-expanded={review === kind} disabled={!count}
+                onClick={() => setReview(review === kind ? null : kind)}
+                className="rounded-lg border border-border bg-secondary/30 p-3 text-left enabled:hover:bg-secondary aria-expanded:border-primary">
+                <span className="block text-xs text-muted-foreground">{target ? "Target hit first" : "Stop hit first"} · {n}</span>
+                <span className="my-1 block text-lg font-semibold">{n ? <R v={delta}/> : "—"} <span className="text-xs font-normal text-muted-foreground">vs replay</span></span>
+                <span className="text-xs">{worse} worse · {better} better{count > 0 && (review === kind ? " ▴" : " ▾")}</span>
+              </button>;
+            })}
+          </div>
+          {review && examples.length > 0 && <div className="max-h-64 overflow-auto text-xs tabular-nums">
+            {examples.map(({trade,actual,f}) => <Link key={trade.id} href={"/trade/"+trade.id} className="flex flex-wrap items-center gap-2 border-t border-border py-2 hover:bg-secondary">
+              <strong>{trade.symbol}</strong><span>{trade.direction}</span><span className="text-muted-foreground">{trade.entryTime.slice(0,10)}</span>
+              <span className="ml-auto">Replay <R v={f.held}/> · Actual <R v={actual}/> ↗</span>
+            </Link>)}
+          </div>}
+          <p className="text-xs text-muted-foreground">Simulated from candles · Missing or invalid targets use 2R. Totals include unresolved plans at the last replay price.</p>
+          <Fold id="stats.placement.stops" title="Stop width, break-even and exits" defaultOpen={!folded}>
+            <div className="mt-3 space-y-4">
           <div>
             <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground" title="Same entry, same target price, same money risked: only the stop's distance changed.">
               Stop width
@@ -203,6 +234,9 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
               </span>
             </div>
           </div>
+            </div>
+          </Fold>
+          <Fold id="stats.placement.entries" title="Entry location, momentum, reward and side" defaultOpen={!folded}>
           <div className="grid gap-x-8 gap-y-4 md:grid-cols-2">
             <Table title="Entry in the prior day's range" hint="Best fifth: longs bought near the day's low, shorts sold near its high. Worst fifth: the reverse." rows={p.position} />
             <Table title="Price over the day before entry" hint="How far price had already moved in the trade's direction over the 24 hours before the entry." rows={p.run} />
@@ -212,6 +246,7 @@ export function PlacementCard({ trades }: { trades: TradeWithTags[] }) {
               <Table title="Side" hint="" rows={p.side} />
             </div>
           </div>
+          </Fold>
         </>
       )}
     </Card>

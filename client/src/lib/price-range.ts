@@ -7,13 +7,13 @@ export interface PriceRange {
 }
 
 /** Favourable moves go right for either side. Include moves beyond a bracket. */
-export function priceRange(levels: PriceRange, short = false) {
-  const values = Object.values(levels).filter((v): v is number => v != null && Number.isFinite(v));
+export function priceRange(levels: PriceRange, short = false, entries: (number|null)[] = []) {
+  const values = [...Object.values(levels), ...entries].filter((v): v is number => v != null && Number.isFinite(v));
   const high = Math.max(...values);
   const low = Math.min(...values);
   if (!(high > low)) return null;
   const x = (price?: number | null) => price == null || !Number.isFinite(price) ? null : (short ? high - price : price - low) / (high - low);
-  return { entry:x(levels.entry), stop:x(levels.stop), target:x(levels.target), mark:x(levels.mark), order:x(levels.order) };
+  return { ...(entries.length ? { entries:entries.map(x) } : {}), entry:x(levels.entry), stop:x(levels.stop), target:x(levels.target), mark:x(levels.mark), order:x(levels.order) };
 }
 
 export function distance(level?: number | null, mark?: number | null) {

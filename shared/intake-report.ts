@@ -21,6 +21,7 @@ export interface IntakeReport {
   cost: number | null;
   delivery: number[];
   completion: number[];
+  week: { saved: number; edited: number; eligible: number };
   candidates: string[];
   available: number;
   drain: boolean;

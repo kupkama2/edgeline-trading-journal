@@ -690,7 +690,7 @@ export function RunningTrades({ sheet, page, go }: { sheet: CallSheet; page: Cal
   return (
     <section className={CARD} data-testid="calls-running">
       <div className="mb-1 flex flex-wrap items-baseline gap-x-3">
-        <h2 className="text-base font-semibold">Running trades</h2>
+        <h2 className="text-base font-semibold">Open trades</h2>
         <span className="text-xs text-muted-foreground">
           {live.length + run.thin.length}
           {run.netR != null && (

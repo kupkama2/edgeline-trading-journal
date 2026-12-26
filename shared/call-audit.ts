@@ -6,6 +6,9 @@ import { PROPR_LIMITS, saidSec } from "./propr";
 
 export type Revision = { at: string; text: string; images: number };
 export type SourcePost = Pick<StoredPost, "author" | "coach" | "attribution" | "channelName" | "postedAt" | "text" | "url" | "model" | "parsedAt" | "result" | "source" | "editedAt"> & {
+  receivedAt?: string;
+  queuedAt?: string;
+  finishedAt?: string;
   edits: Revision[];
   images: number;
   reading?: Pick<ParsedPost, "headline" | "items" | "trades">;
@@ -14,6 +17,11 @@ export type Outcome = {
   status: string;
   detail: string;
   at?: number;
+  recorded?: number;
+  filled?: number;
+  closed?: number;
+  resultR?: number;
+  pnl?: number;
   stop?: number;
   target?: number | null;
 };
@@ -39,6 +47,8 @@ export function pilotOutcome(id: string, t: CoachTrade | undefined, doc: PilotDo
     return {
       status: p.state === "done" ? p.filledAt ? "Closed" : "Unfilled" : p.state === "open" ? "Filled" : "Waiting",
       detail: [reason, via, p.how].filter(Boolean).join(" · "),
+      recorded:p.seenAt && p.seenAt*1000, filled:p.filledAt && p.filledAt*1000, closed:p.closedAt && p.closedAt*1000,
+      resultR:p.state === "done" && p.filledAt ? p.r : undefined,
       at: (p.closedAt ?? p.filledAt ?? p.seenAt) * 1000, stop: p.stop, target: p.target,
     };
   }
@@ -61,6 +71,8 @@ export function proprOutcome(id: string, t: CoachTrade | undefined, doc: ProprLi
   if (trade) return {
     status: trade.state === "done" ? trade.filledAt ? "Closed" : "Unfilled" : trade.state === "open" ? "Filled" : "Order recorded",
     detail: [trade.ticket.market ? "Market" : "Limit", trade.how, trade.mine?.stop != null && "Your stop", trade.mine?.target != null && "Your target", trade.soft && "Candle-close rule"].filter(Boolean).join(" · "),
+    recorded:trade.at, filled:trade.filledAt, closed:trade.closedAt,
+    pnl:trade.state === "done" && trade.filledAt ? trade.pnl : undefined,
     at: trade.closedAt ?? trade.filledAt ?? trade.at,
     stop: trade.mine?.stop ?? trade.stop, target: trade.mine?.target ?? (trade.noTarget ? null : trade.ticket.target),
   };

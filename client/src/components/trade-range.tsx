@@ -1,7 +1,7 @@
 import { priceRange, entryGap, distance, type PriceRange } from "@/lib/price-range";
 
-export function TradeRange({ short, ...levels }: PriceRange & { short?: boolean }) {
-  const x = priceRange(levels, short);
+export function TradeRange({ short, waiting, entries, ...levels }: PriceRange & { short?: boolean; waiting?:boolean; entries?:(number|null)[] }) {
+  const x = priceRange(levels, short, entries);
   if (!x) return <span className="block text-center text-xs text-muted-foreground" title="Insufficient levels">—</span>;
   const description = [
     levels.mark == null && "Current price unavailable",
@@ -21,10 +21,11 @@ export function TradeRange({ short, ...levels }: PriceRange & { short?: boolean 
       {x.stop != null && <span className="text-loss">SL</span>}
       <span className="relative mx-1 h-1 flex-1 rounded-full bg-muted-foreground/25">
         {segment(origin, x.stop, "bg-loss/40")}
-        {segment(origin, x.target, "bg-gain/40")}
-        {segment(origin, x.mark, x.order != null ? "bg-primary" : (x.mark ?? 0) < (origin ?? 0) ? "bg-loss" : "bg-gain")}
+        {segment(origin, x.target, waiting ? "bg-muted-foreground/30" : "bg-gain/40")}
+        {segment(origin, x.mark, waiting ? "bg-foreground/60" : x.order != null ? "bg-primary" : (x.mark ?? 0) < (origin ?? 0) ? "bg-loss" : "bg-gain")}
         {x.stop != null && <span className="absolute -top-0.5 h-2 w-0.5 -translate-x-1/2 bg-loss" style={{left:x.stop*100+"%"}}/>}
         {x.target != null && <span className="absolute -top-0.5 h-2 w-0.5 -translate-x-1/2 bg-gain" style={{left:x.target*100+"%"}}/>}
+        {x.entries?.map((v,i) => v == null || v === x.entry ? null : <span key={i} className="absolute -top-1.5 h-4 w-px bg-foreground" style={{left:v*100+"%"}}/>)}
         {x.entry != null && <span className="absolute -top-1.5 h-4 w-px bg-foreground" style={{left:x.entry*100+"%"}}/>}
         {x.mark != null && <span className="absolute -top-1 h-3 w-3 -translate-x-1/2 rounded-full border-2 border-card bg-foreground" style={{left:x.mark*100+"%"}}/>}
         {x.order != null && <span className="absolute -top-2.5 -translate-x-1/2 border-x-[5px] border-t-[6px] border-x-transparent border-t-primary" style={{left:x.order*100+"%"}}/>}

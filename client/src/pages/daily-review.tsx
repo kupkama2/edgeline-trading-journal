@@ -69,9 +69,9 @@ export default function DailyReview() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold tracking-tight">The day in review</h1>
+          <h1 className="text-xl font-bold tracking-tight">Daily review</h1>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            While you still remember it. Anything gone over here is done for the week too.
+            Counts toward your weekly review.
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -162,7 +162,7 @@ export default function DailyReview() {
 
       {p.trades.length === 0 ? (
         <Card className="border-card-border bg-card p-6 text-center">
-          <p className="text-sm">Nothing finished on this day.</p>
+          <p className="text-sm">No closed trades this day.</p>
           <p className="mt-1 text-xs text-muted-foreground">
             A trade belongs to the day it ENDED — a swing you are still holding will turn up
             here when it closes.
