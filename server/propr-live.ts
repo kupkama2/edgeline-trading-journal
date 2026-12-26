@@ -30,7 +30,7 @@ import { fetchAllMidsNow, readHlCandles } from "./hyperliquid";
 import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
-import { sendTelegram } from "./telegram";
+import { tellPropr as tell } from "./propr-told";
 
 const LOCK = 7_205_512;
 /** Only for an account whose size Propr does not say: it is read from the account otherwise. */
@@ -39,7 +39,6 @@ const enabled = async () => process.env.PROPR_LIVE !== "off" && !!(await proprKe
 const otherOn = (d: ProprLive) => d.testOther?.state === "passed" && process.env.PROPR_OTHER !== "off";
 const said = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 200);
 const usd = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
-const tell = (text: string) => void sendTelegram(`Propr: ${text}`).catch(() => false);
 
 /**
  * The record. `fresh` reads it from the database, not from what this server kept of it for up to a minute: during a
@@ -205,7 +204,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
       return x + left * (Math.abs(k.rungs![i].entry - t.stop) + k.rungs![i].entry * 2 * PROPR_FEE);
     }, 0) * 100) / 100;
     const added = t.rungs.filter((r) => num(at(r.id)?.cumulativeQuantity) > 0).length;
-    if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.rungs.length + 1} parts in`);
+    if (added > (t.added ?? 0) && t.state === "open") tell(`${name} added to, ${added + 1} of ${t.rungs.length + 1} parts in`, t);
     t.added = Math.max(t.added ?? 0, added);
   }
   // How finely its size and prices are cut, kept on the trade once read: a market's does not change, and Hyperliquid's
@@ -227,7 +226,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         for (const o of s.orders) await propr.cancel(account, o);
       } else if (s.do === "opened") {
         Object.assign(t, { state: "open", filledAt: now, positionId: s.positionId ?? undefined, how: undefined, ...(counts ? {} : { filledWoken: true }) });
-        tell(`${name} filled at ${hlWire(k.entry)}, stop ${hlWire(t.stop)}`);
+        tell(`${name} filled at ${hlWire(k.entry)}, stop ${hlWire(t.stop)}`, t);
       } else if (s.do === "stop") {
         if (s.bare && (t.badStop ?? 0) >= 3) {
           t.how = "its stop was refused";
@@ -263,7 +262,7 @@ async function follow(doc: ProprLive, t: LiveTrade, c: CoachTrade | null, orders
         const fills = t.filledAt ? (await propr.fills(account)).filter((f) => f.positionId === t.positionId) : [];
         Object.assign(t, { state: "done", how: s.how, closedAt: now, pnl: Math.round(fills.reduce((x, f) => x + num(f.realizedPnl) - num(f.fee), 0) * 100) / 100 });
         // Only what happened to a trade that was on: stopped, target, or closed and why.
-        if (t.filledAt) tell(s.how === "stop or target" ? `${name} ${(t.pnl ?? 0) < 0 ? "stopped" : "target hit"}, ${usd(t.pnl ?? 0)}` : `${name} closed, ${usd(t.pnl ?? 0)} (${s.how})`);
+        if (t.filledAt) tell(s.how === "stop or target" ? `${name} ${(t.pnl ?? 0) < 0 ? "stopped" : "target hit"}, ${usd(t.pnl ?? 0)}` : `${name} closed, ${usd(t.pnl ?? 0)} (${s.how})`, t);
       }
     }
     if (pos && t.state === "open") t.positionId = pos.positionId;
@@ -472,6 +471,7 @@ const LOST_MS = 6 * 60_000;
 const LOST: Record<string, number> = { "2026-12-25-loma-zec-1": 1798246185198 };
 /** When the account was last read (ms). */
 let readAt = 0;
+export const proprReadAt = (): number => readAt;
 /** One pass. Call it only through `proprLiveTick`, which holds the lock. */
 async function pass(now: number): Promise<void> {
   const kept = await readLive(true);
