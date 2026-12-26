@@ -8,7 +8,7 @@ import CallChart from "./call-chart";
 import { coachColor } from "@/lib/call-sheet";
 import { downColor, upColor } from "@/lib/chart-theme";
 import { parseDrawings, toChartDrawings } from "@shared/call-sheet-drawings";
-import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay } from "./bits";
+import { BiasBadge, CARD, CHIP, CallLink, CoachTag, CopyForTv, LABEL, TerminalLink, LevelLadder, MINI, Plan, biasTone, chartLevels, fmtDay, fmtWhen } from "./bits";
 import { OlderToggle, TradeBrief, type CallPage } from "./chrome";
 
 export interface SectionProps {
@@ -116,7 +116,7 @@ const when = (iso?: unknown): string => {
   if (!Number.isFinite(ms)) return "";
   const m = Math.max(0, Math.round((Date.now() - ms) / 6e4));
   const rel = m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
-  return `${new Date(ms).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" })} · ${rel}`;
+  return `${fmtWhen(ms)} · ${rel}`;
 };
 
 /** What one coach said about the symbol, beside their levels: the read, the plan, when and where they said it. */
