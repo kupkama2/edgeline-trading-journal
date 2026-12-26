@@ -1,5 +1,6 @@
 import { statTrades } from "@/lib/stat-trades";
 import { Why } from "@/components/why";
+import { useLayout } from "@/lib/layout";
 import { Fold } from "@/components/fold";
 import { maskAmount } from "@shared/redact";
 import { managementCurve } from "@shared/management";
@@ -97,7 +98,7 @@ function ChartCard({
   action?: React.ReactNode;
 }) {
   return (
-    <Fold id={`stats.${title}`} title={title}>
+    <Fold defaultOpen={useLayout().version !== "v5"} id={`stats.${title}`} title={title}>
     <Card
       className={`scroll-mt-20 border-card-border bg-card p-4 transition-shadow sm:p-5 ${className}`}
       data-testid={testId}
@@ -271,6 +272,8 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
   const [equityUnitPicked, setEquityUnit] = useState<"R" | "USD">(denom);
   const equityUnit = isPublic ? "R" : equityUnitPicked;
   const usd = equityUnit === "USD";
+  const layoutVersion = useLayout().version;
+  const compact = embedded && layoutVersion === "v5";
   const { data: trades, isLoading } = useTrades();
   const { data: tags = [] } = useMistakeTags();
   const { activeStyleId, scope } = useStyleFilter();
@@ -433,7 +436,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
 
       {/* Account-level on purpose: process discipline doesn't reset when you
           switch books, so this card ignores the style filter. */}
-      <ProgressionCard />
+      {compact ? <Fold id="stats.progress" title="Process streaks and badges" hint="All accounts" defaultOpen={false}><ProgressionCard /></Fold> : <ProgressionCard />}
 
       <DailyGuardCard trades={dayTrades} tags={tags} styleId={activeStyleId} />
 
@@ -446,15 +449,15 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
       <WeeklyInsightsCard trades={all} tags={tags} />
 
       {/* Both books, so the split is the card's to make. */}
-      <Fold id="stats.What tilt costs" title="What tilt costs">
+      <Fold defaultOpen={!compact} id="stats.What tilt costs" title="What tilt costs">
         <TiltCostCard trades={dayTrades} />
       </Fold>
-      <Fold id="stats.The gate" title="The gate">
+      <Fold defaultOpen={!compact} id="stats.The gate" title="Entry checks">
         <GateStatsCard trades={all} />
       </Fold>
 
       {/* stat strip */}
-      <Fold id="stats.strip" title="Headline numbers">
+      <Fold defaultOpen={!compact} id="stats.strip" title="Headline numbers">
       <Card className="border-card-border bg-card p-4" data-testid="card-stat-strip">
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4 lg:grid-cols-8">
           {statStrip.map((s) => (
@@ -570,7 +573,7 @@ export default function Dashboard({ embedded = false }: { embedded?: boolean } =
         )}
       </ChartCard>
 
-      <Fold id="stats.Demon finder" title="Demon finder">
+      <Fold defaultOpen={!compact} id="stats.Demon finder" title="Recurring mistakes">
         <DemonFinderPanel trades={all} tags={tags} />
       </Fold>
 

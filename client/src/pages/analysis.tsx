@@ -304,7 +304,7 @@ export default function Analysis({ embedded = false, overview = false }: { embed
       {!overview && tools}
 
       {/* ---------------------------- the curve ---------------------------- */}
-      <Fold id="stats.Streaks and drawdown" title="Streaks and drawdown">
+      <Fold defaultOpen={!overview} id="stats.Streaks and drawdown" title="Streaks and drawdown">
       <Card className="border-card-border bg-card p-4">
         {!overview && <h2 className="mb-3 text-sm font-semibold tracking-tight">Streaks and drawdown</h2>}
         {!overview && dd.equityR.length >= 2 && (
@@ -386,11 +386,12 @@ export default function Analysis({ embedded = false, overview = false }: { embed
 
       {/* --------------------------- R distribution -------------------------- */}
       {dist && (
+        <Fold defaultOpen={!overview} id="stats.distribution" title="Return distribution">
         <Card
           className="scroll-mt-20 border-card-border bg-card p-4 transition-shadow"
         >
           <div className="mb-3">
-            <h2 className="text-sm font-semibold tracking-tight">The shape of the edge</h2>
+
             <Why>
               Every closed trade sorted into {dist.binSize}R buckets. Expectancy is one number;
               this is the distribution it came from.
@@ -438,12 +439,13 @@ export default function Analysis({ embedded = false, overview = false }: { embed
             </p>
           )}
         </Card>
+        </Fold>
       )}
 
       {/* --------------------- Where the management edge is -------------------- */}
       {/* Sits directly above the travel chart on purpose: that one shows how far
           each trade went, this one says what your decisions did with it. */}
-      <Fold id="stats.Where the management edge is" title="Where the management edge is" tour="stats-management">
+      <Fold defaultOpen={!overview} id="stats.Where the management edge is" title="Exit management" tour="stats-management">
         <EdgeCard trades={scoped} />
       </Fold>
 
@@ -451,29 +453,29 @@ export default function Analysis({ embedded = false, overview = false }: { embed
           what the plan was going to do; this one by how they finished and
           whether you touched them, which is the slice you actually think in
           after a week. They can disagree, and where they do is the finding. */}
-      <Fold id="stats.By how they finished" title="By how they finished">
+      <Fold defaultOpen={!overview} id="stats.By how they finished" title="Outcomes">
         <CohortCard trades={scoped} />
       </Fold>
 
       {/* The third slice of the same trades: not what you did after the entry,
           but how much you had on when you did it. */}
-      <Fold id="stats.By size" title="By size">
+      <Fold defaultOpen={!overview} id="stats.By size" title="By size">
         <SizeCard trades={scoped} />
       </Fold>
 
       {/* How the trade was entered: whether waiting for a limit beats taking the market. */}
-      <Fold id="stats.Limit vs market entries" title="Limit vs market entries">
+      <Fold defaultOpen={!overview} id="stats.Limit vs market entries" title="Limit vs market entries">
         <EntryTypeCard trades={scoped} />
       </Fold>
 
       {/* Not how you managed the exit, but whether one plain target would
           have beaten it — and which. */}
-      <Fold id="stats.A fixed target instead" title="A fixed target instead">
+      <Fold defaultOpen={!overview} id="stats.A fixed target instead" title="A fixed target instead">
         <FixedTargetCard trades={scoped} />
       </Fold>
 
       {/* ------------------------ MAE / MFE excursion ------------------------ */}
-      <Fold id="stats.How far each trade travelled" title="How far each trade travelled" tour="stats-excursion">
+      <Fold defaultOpen={!overview} id="stats.How far each trade travelled" title="Price excursions" tour="stats-excursion">
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3">
           {!overview && <h2 className="text-sm font-semibold tracking-tight">How far each trade travelled</h2>}
@@ -631,7 +633,7 @@ export default function Analysis({ embedded = false, overview = false }: { embed
       </Fold>
 
       {/* -------------------------- the breakdowns -------------------------- */}
-      <Fold id="stats.Breakdowns" title="Breakdowns">
+      <Fold defaultOpen={!overview} id="stats.Breakdowns" title="Breakdowns">
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3 flex flex-wrap items-center gap-1.5">
           {TABS.map((t) => (
@@ -678,7 +680,7 @@ export default function Analysis({ embedded = false, overview = false }: { embed
       </Fold>
 
       {/* --------------------------- monte carlo --------------------------- */}
-      <Fold id="stats.If this edge keeps running" title="If this edge keeps running">
+      <Fold defaultOpen={!overview} id="stats.If this edge keeps running" title="Drawdown simulation">
       <Card className="border-card-border bg-card p-4">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div>
@@ -804,15 +806,15 @@ export default function Analysis({ embedded = false, overview = false }: { embed
           <div className="mb-3 flex items-start gap-2">
             <EyeOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <div>
-              <h2 className="text-sm font-semibold tracking-tight">The ones you didn't take</h2>
+              <h2 className="text-sm font-semibold tracking-tight">Skipped setups</h2>
               <p className="mt-0.5 text-[12px] text-muted-foreground">
                 {missed.resolved} of {missed.count} resolved. Winners priced at their planned R,
-                losers at −1R.
+                losers at −1R.{!missed.resolved && " Mark what they did."}
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {missed.resolved > 0 && <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Stat
               label="Would have won"
               value={`${missed.wouldHaveWon}`}
@@ -827,9 +829,9 @@ export default function Analysis({ embedded = false, overview = false }: { embed
             />
             <Stat
               label="Net"
-              value={fmtR(missed.netR)}
-              hint={missed.netR >= 0 ? "hesitation cost you" : "your filter earned this"}
-              tone={missed.netR > 0 ? "bad" : "good"}
+              value={missed.resolved ? fmtR(missed.netR) : "—"}
+              hint="resolved setups only"
+              tone={!missed.netR ? undefined : missed.netR > 0 ? "bad" : "good"}
               testId="stat-missed-net"
             />
             <Stat
@@ -837,15 +839,7 @@ export default function Analysis({ embedded = false, overview = false }: { embed
               value={`${missed.count - missed.resolved}`}
               hint="mark what they did"
             />
-          </div>
-
-          {missed.resolved > 0 && (
-            <p className="mt-3 text-[12px] leading-snug text-muted-foreground">
-              {missed.netR > 0
-                ? "Skipped setups would have made money. The trades you talk yourself out of are worth more than the ones you avoid."
-                : "Skipped setups would have lost money. Whatever is making you pass is working — the discomfort is the price of a good rule."}
-            </p>
-          )}
+          </div>}
         </Card>
       )}
 

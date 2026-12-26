@@ -10,6 +10,9 @@ no account details, real positions, keys or personal data. -->
 
 <!-- What approach did you choose and why? Explain meaningful trade-offs. -->
 
+<!-- For UI changes, identify repeated chart information removed or explain
+why it must stay visible. Check keyboard, touch and missing-data states. -->
+
 ## Safety boundaries
 
 <!-- What must stay unchanged? Identify side effects and how they are isolated.

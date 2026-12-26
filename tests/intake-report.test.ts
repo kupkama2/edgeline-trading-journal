@@ -39,3 +39,12 @@ it("excludes edited originals from replay, counts measured posts separately and 
     .toMatchObject({posts:2,words:8,measured:1,delivery:[1000,1000],completion:[3000,3000],tokens:30,cost:null,candidates:[row.id]});
   expect(estimate([])).toBeNull();
 });
+
+it("distinguishes no Discord history from edited, unread and older eligible posts", () => {
+  expect(report([],now).week).toEqual({saved:0,edited:0,eligible:0});
+  expect(report([
+    {id:"old",post:{...post,postedAt:at(-2*86400000)}},
+    {id:"edit",post:{...post,editedAt:at(-1)}},
+    {id:"new",post:{...post,status:"new",result:undefined}},
+  ],now)).toMatchObject({posts:2,week:{saved:3,edited:1,eligible:1},candidates:["old"]});
+});

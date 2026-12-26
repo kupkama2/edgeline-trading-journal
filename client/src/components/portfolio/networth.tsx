@@ -32,15 +32,15 @@ export function NetWorthSection() {
     <Card className="border-card-border bg-card p-3 sm:p-4" data-testid="networth">
       <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
         <div>
-          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Everything</p>
-          <p className="font-mono text-3xl font-bold" data-testid="networth-total">
+          <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Total value</p>
+          <p className="tabular-nums text-2xl sm:text-3xl font-bold" data-testid="networth-total">
             {fmtAmount(d.totalUsd, 0)}
           </p>
         </div>
         {known.length > 0 && (
           <div>
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Gain where the cost is known</p>
-            <p className={`font-mono text-lg font-bold leading-tight ${tone(pnl)}`} data-testid="networth-pnl">
+            <p className="text-[11px] uppercase tracking-wide text-muted-foreground">P&L · where known</p>
+            <p className={`tabular-nums text-lg font-bold leading-tight ${tone(pnl)}`} data-testid="networth-pnl">
               {pnl >= 0 ? "+" : "−"}
               {fmtAmount(Math.abs(pnl), 0)}
             </p>
@@ -57,7 +57,7 @@ export function NetWorthSection() {
       )}
       <ul className="mt-2 divide-y divide-border/40 text-xs" data-testid="networth-parts">
         {d.parts.map((p, i) => (
-          <li key={p.id} className="flex items-baseline gap-2 py-1.5" data-testid={`networth-part-${p.id}`}>
+          <li key={p.id} className="flex items-baseline gap-1 py-2 sm:gap-2" data-testid={`networth-part-${p.id}`}>
             <span className="h-2 w-2 shrink-0 self-center rounded-sm" style={{ background: PALETTE[i % PALETTE.length] }} />
             <span className="min-w-0 flex-1 truncate">
               {p.label}
@@ -69,16 +69,16 @@ export function NetWorthSection() {
                 {fmtAmount(Math.abs(p.pnlUsd), 0)}
               </span>
             )}
-            <span className="w-24 text-right font-mono font-semibold">{fmtAmount(p.valueUsd, 0)}</span>
+            <span className="w-20 sm:w-24 text-right font-mono font-semibold">{fmtAmount(p.valueUsd, 0)}</span>
             <span className="w-12 text-right font-mono text-[12px] text-muted-foreground">{d.totalUsd > 0 ? `${((p.valueUsd / d.totalUsd) * 100).toFixed(1)}%` : ""}</span>
           </li>
         ))}
-        {d.parts.length === 0 && <li className="py-1.5 text-muted-foreground">Nothing to add up yet: follow an address, load Sigil Core, or add a position below.</li>}
+        {d.parts.length === 0 && <li className="py-1.5 text-muted-foreground">Add an address or position to track net worth.</li>}
       </ul>
       {d.missing.map((m) => (
         <p key={m} className="mt-1 flex items-start gap-1.5 text-[12px] text-amber-500" data-testid="networth-missing">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-          {m}. The total is short of it.
+          {m}. The total is incomplete.
         </p>
       ))}
       <div className="mt-3">

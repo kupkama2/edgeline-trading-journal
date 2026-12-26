@@ -149,7 +149,7 @@ export function DemonFinderPanel({
       )}
 
       {tagged.length === 0 ? (
-        <div className="flex h-[120px] items-center justify-center rounded-md border border-dashed border-border/70 text-center">
+        <div className="flex py-3 items-center justify-center rounded-md border border-dashed border-border/70 text-center">
           <p className="max-w-[22rem] px-4 text-[12px] leading-snug text-muted-foreground">
             No demons logged yet. Tag the mistake when you close a trade and the strike
             tracker fills in here.
@@ -251,17 +251,15 @@ export function WeeklyReviewCard({
         <div className="min-w-0">
           <h3 className="text-sm font-semibold leading-tight tracking-tight">Weekly review</h3>
           <p className="mt-0.5 text-[12px] leading-snug text-muted-foreground">
-            {range} · {closedCount} closed {closedCount === 1 ? "trade" : "trades"} — celebrate
-            three, fix one.
+            {range} · {closedCount} closed {closedCount === 1 ? "trade" : "trades"}.
           </p>
         </div>
       </div>
 
       {closedCount === 0 ? (
-        <div className="flex h-[120px] items-center justify-center rounded-md border border-dashed border-border/70 text-center">
+        <div className="flex py-3 items-center justify-center rounded-md border border-dashed border-border/70 text-center">
           <p className="max-w-[22rem] px-4 text-[12px] leading-snug text-muted-foreground">
-            Nothing closed this week yet. Your best three trades and the one demon to kill
-            will appear here.
+            No closed trades this week.
           </p>
         </div>
       ) : (

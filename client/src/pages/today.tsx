@@ -206,7 +206,7 @@ function Plan({ day }: { day: string }) {
           ))}
         </div>
       )}
-      <p className="text-[12px] text-muted-foreground">{reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : save.isPending ? "Saving…" : dirty ? "Not saved yet: click away to save." : saved ? "Saved in today's note." : notes ? "Nothing written for today yet." : ""}</p>
+      <p className="text-[12px] text-muted-foreground">{save.isPending ? "Saving…" : dirty ? "Not saved · click away to save" : reading === "busy" ? "Reading the plan…" : reading === "failed" ? "Saved. The plan could not be read just now." : saved ? "Saved in today's note." : notes ? "No note today." : ""}</p>
       {/* The plan's levels live on a chart, never in the text: a price on its own is a number to misread. */}
       {chart}
     </div>
@@ -601,7 +601,7 @@ export default function TodayPage() {
         {b && b.waiting.trades > 0 && (
           <div className="space-y-1 pt-1" data-testid="today-waiting">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Waiting · {b.waiting.trades}</span>
+              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Waiting to fill · {b.waiting.trades}</span>
               <span className="font-mono text-xs">
                 +<span className="text-amber-500">{risk(b.waiting.r)}</span> {b.waiting.dollars > 0 && <span className="text-muted-foreground">({usd(b.waiting.dollars)})</span>} if all fill
                 {b.waiting.unpriced > 0 && <span className="text-amber-500"> · {b.waiting.unpriced} with no stop</span>}
@@ -649,7 +649,7 @@ export default function TodayPage() {
         <Card className="space-y-2 border-card-border bg-card p-4" data-testid="today-needs">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <H2>Needs you · one list, in order</H2>
-            {needs.length === 0 && <span className="text-[11px] text-gain">Nothing is waiting</span>}
+            {needs.length === 0 && <span className="text-[11px] text-gain">Nothing waiting</span>}
           </div>
           {needs.length > 0 && (
             <ul className="space-y-1.5">

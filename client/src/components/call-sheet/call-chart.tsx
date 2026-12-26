@@ -85,6 +85,7 @@ export interface EditLine {
  * behind it reaches the furthest price went its way: the most the trade could have made.
  */
 export interface ChartPosition {
+  frame?: "risk" | "full";
   /** Venue reported the position without a fill time. Anchor on the last bar. */
   latest?: boolean;
   /** Seconds. */
