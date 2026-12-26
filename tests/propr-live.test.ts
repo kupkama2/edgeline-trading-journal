@@ -4175,6 +4175,24 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     await go(96.8);
     expect(fake.entries).toEqual([]);
   });
+  it("waits for the new entry where he moves it after the old one broke", async () => {
+    await begin();
+    const short = { side: "short" as const, entry: 97, stop: 102, target: 70, firstPrice: 101, firstDir: "above" };
+    const go = async (px: number) => {
+      mids.ABC = String(px);
+      fake.mark = px;
+      await tick();
+    };
+    await put(fresh({ id: "mv", ...short } as never));
+    await go(101.5);
+    await go(94.5);
+    expect((await doc()).first!.mv.through).toBe("short 97");
+    await put(fresh({ id: "mv", ...short, entry: 94 } as never));
+    await go(102.5);
+    expect((await doc()).waiting?.[0]).toMatchObject({ id: "mv", cond: "waits for a breakout" });
+    await go(93.8);
+    expect((await doc()).trades[0]).toMatchObject({ id: "mv", ticket: { side: "short", market: true } });
+  });
   it("rests at the entry after a first step short of it, also when the call was waiting for a breakout before", async () => {
     await begin();
     const short = { side: "short" as const, entry: 100, stop: 110, target: 70 };

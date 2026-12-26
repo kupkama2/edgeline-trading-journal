@@ -1260,8 +1260,11 @@ async function pass(now: number): Promise<void> {
         const book = bookOf(doc, positions, seenNow, fills, now);
         const level = his.id.startsWith("lv:");
         const step = doc.first?.[his.id];
+        // Of the entry as it stands: one he moved since has not been broken.
+        const [way, own] = [pilotPlan(c), pilotPlan(his)];
+        const asked = own ? `${own.side} ${own.entry}` : "";
         const judged = (share: number, beyond = false) => {
-          const j = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), share, { beyond, inAt: doc.inAt?.[his.id], through: step?.through });
+          const j = proprJudge(c, market, doc.size, book, now, doc.scale?.[his.id] ?? 1, brokeFor(doc, his), share, { beyond, inAt: doc.inAt?.[his.id], through: !!step?.through && step.through === asked });
           // The coach who is out on a candle's close: on, its stop on the book is the wider one, so what it may lose
           // is counted to there from the start.
           const wide = j.ticket && market && !market.other ? wideStop(c, j.ticket, gap, market.szDecimals) : null;
@@ -1283,8 +1286,7 @@ async function pass(now: number): Promise<void> {
         // No room in the day for a coach's larger size: the usual one, as he had before, not none.
         if (!over && share > 1 && first.why === "could pass the day's limit") first = judged(1, beyond);
         // Through the entry after his first step, in or not: from here the stop ends it.
-        const way = pilotPlan(c);
-        if (step?.at != null && market && way && (way.side === "long" ? market.mid > way.entry : market.mid < way.entry)) step.through = true;
+        if (step?.at != null && market && way && (way.side === "long" ? market.mid > way.entry : market.mid < way.entry)) step.through = asked;
         const { wide } = first;
         let { ticket, why } = first;
         // He is in, and it is seen only now: over if price has been to its stop or its target since, whatever the call
