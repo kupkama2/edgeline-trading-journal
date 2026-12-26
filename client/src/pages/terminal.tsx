@@ -1093,25 +1093,32 @@ function Desk({ view, account, env, hedge, free, quote }: { view: View; account:
     return drawn;
   }, [live, book.data, ticketToo, liveBrackets, entry, stop, targets, entryType, side]);
 
-  const inspectSide = hlSymbol ? planBox?.side : live && !ticketToo ? live.t.direction : numOrNull(entry) ? side : undefined;
-  const inspectEntry = hlSymbol ? planBox?.entry : live && !ticketToo ? live.t.entryPrice : numOrNull(entry) ?? undefined;
+  // The trade a lens looks at: the plan or trade picked, else the only one on.
+  const onBoxes = keptBoxes.filter((b) => b.open);
+  const inspected = planBox ?? (onBoxes.length === 1 ? onBoxes[0] : null);
+  const inspectSide = hlSymbol ? inspected?.side : live && !ticketToo ? live.t.direction : numOrNull(entry) ? side : undefined;
+  const inspectEntry = hlSymbol ? inspected?.entry : live && !ticketToo ? live.t.entryPrice : numOrNull(entry) ?? undefined;
   const swing = useMemo(() => !focusLayout || candlesQ.isPlaceholderData ? null :
     inspectSwing(candles,coach.levels,inspectSide === "short" || inspectSide === "long" ? inspectSide : undefined,inspectEntry),
     [focusLayout,candlesQ.isPlaceholderData,candles,coach.levels,inspectSide,inspectEntry]);
   const chartLines = hlSymbol ? hlLines : levels;
+  // The chart draws its levels anew whenever they change, so they change only when what is shown does, not on every
+  // tick (the swing) or every step of a line being dragged (what is near it).
+  const lensLines = swing && (lens === "Fib" ? swing.lines : lens === "Overlap" ? swing.zones.filter(z => z.names.length).map(z => z.shade) : null);
+  const lensKey = lensLines ? JSON.stringify(lensLines) : "";
+  const nearKey = focusLayout ? onChartLevels.flatMap((l,i) => chartLines.some(t => Math.abs(t.price-l.price) <= t.price * 0.0005) ? [i] : []).join() : "";
   const visibleContext = useMemo(() => {
     if (!focusLayout) return onChartLevels;
-    const base = onChartLevels.flatMap(l => {
+    const near = new Set(nearKey.split(",").filter(Boolean).map(Number));
+    const base = onChartLevels.flatMap((l,i) => {
       if (l.src === "alert") return [l];
       if (clean) return [];
       if (l.src === "watch") return [l];
-      const near = chartLines.some(t => Math.abs(t.price-l.price) <= t.price * 0.0005);
-      return near || l.earlier || lens === "Fib" || lens === "Overlap" ? [{ ...l, fade: Math.min(l.fade,0.22) }] : [l];
+      return near.has(i) || l.earlier || lens === "Fib" || lens === "Overlap" ? [{ ...l, fade: Math.min(l.fade,0.22) }] : [l];
     });
-    if (swing && lens === "Fib") return base.concat(swing.lines);
-    if (swing && lens === "Overlap") return base.concat(swing.zones.filter(z => z.names.length).map(z => z.shade));
-    return base;
-  },[chartLines,onChartLevels,focusLayout,clean,lens,swing]);
+    return lensLines ? base.concat(lensLines) : base;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[nearKey,lensKey,onChartLevels,focusLayout,clean,lens]);
   const hint = useMemo(() => {
     if (candlesQ.isPlaceholderData) return null;
     if (lens === "Trend") return structureRead(candles) || "Waiting for structure";

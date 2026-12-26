@@ -1,3 +1,4 @@
+import { useLayout } from "@/lib/layout";
 import { structureRead } from "@shared/terminal-inspection";
 /**
  * Market Read on the terminal's chart: the owner's TradingView table, in the
@@ -384,12 +385,14 @@ export const MarketRead = memo(function MarketRead({
 
   // What the chart draws for the row under the mouse; with nothing under it, for the pinned tile.
   const weeks = useMemo(() => (d1 ? weeklyBars(d1) : null), [d1]);
+  const focus = useLayout().version === "v5";
   const structureHint = useMemo(() => {
+    if (!focus) return "";
     const index = TILES.findIndex(([tf]) => tf === hover);
     const frames = [m5,m15,h1,h4,d1,weeks];
     const bars = frames[index];
     return bars ? structureRead(bars,frames[index-1]) : "";
-  }, [hover,m5,m15,h1,h4,d1,weeks]);
+  }, [focus,hover,m5,m15,h1,h4,d1,weeks]);
   const overlay = useMemo<ReadOverlay>(() => {
     const atr = d1?.length ? dailyAtrLevels(d1) : null;
     const px = d1?.[d1.length - 1]?.c ?? null;
@@ -483,7 +486,7 @@ export const MarketRead = memo(function MarketRead({
   return (
     <div
       ref={box}
-      className="pointer-events-auto absolute z-10 cursor-grab touch-none select-none w-[336px] rounded border border-[#363A45] font-mono text-[10px] leading-[16px] text-[#F2F3F5] shadow-sm active:cursor-grabbing"
+      className={`pointer-events-auto absolute z-10 cursor-grab touch-none select-none ${focus ? "" : "overflow-hidden "}w-[336px] rounded border border-[#363A45] font-mono text-[10px] leading-[16px] text-[#F2F3F5] shadow-sm active:cursor-grabbing`}
       style={{ visibility: concealed ? "hidden" : undefined, background: mix(PANEL, 1), right: place.right, top: place.top, transform: `scale(${place.zoom})`, transformOrigin: "top right" }}
       onPointerDown={(e) => grab(e, "move")}
       onDoubleClick={home}

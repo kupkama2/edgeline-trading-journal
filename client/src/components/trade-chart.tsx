@@ -785,28 +785,43 @@ export function Candles({
   const exhaustedRef = useRef(false);
   /** Charts already replaced, not yet taken apart. */
   const gone = useRef<IChartApi[]>([]);
-  // Keep manual horizontal pan and zoom per tab for this session. Never carry a price scale between markets.
+  // Keep the owner's zoom per tab for this session, and where a drag left the chart. A wheel zoom moves the latest bar
+  // too, but nobody asked it to: that reopens on the latest candle. Never carry a price scale between markets.
   useEffect(() => {
     const host = hostRef.current;
     if (!zoomKey || !zoomMemory || !host) return;
-    const now = () => api.current?.chart.timeScale().options().barSpacing;
-    let before: number | undefined;
-    let initialOffset: number | undefined;
-    const mark = () => {
-      before ??= now();
-      initialOffset ??= api.current?.chart.timeScale().scrollPosition();
+    const now = () => {
+      const ts = api.current?.chart.timeScale();
+      return ts ? { spacing: ts.options().barSpacing, offset: ts.scrollPosition() } : null;
     };
-    // The wheel, a pinch, or a pull on the time axis.
-    const by = ["wheel", "pointerdown"] as const;
-    for (const e of by) host.addEventListener(e, mark, { capture: true, passive: true });
+    let before: number | undefined;
+    let held: ReturnType<typeof now> = null;
+    let panned = false;
+    const wheel = () => {
+      before ??= now()?.spacing;
+      panned = false;
+    };
+    const down = () => {
+      held = now();
+      before ??= held?.spacing;
+    };
+    const up = () => {
+      const at = now();
+      if (held && at && at.spacing === held.spacing && Math.abs(at.offset - held.offset) > 0.5) panned = true;
+      held = null;
+    };
+    host.addEventListener("wheel", wheel, { capture: true, passive: true });
+    host.addEventListener("pointerdown", down, { capture: true, passive: true });
+    window.addEventListener("pointerup", up, { capture: true, passive: true });
     return () => {
-      for (const e of by) host.removeEventListener(e, mark, { capture: true });
+      host.removeEventListener("wheel", wheel, { capture: true });
+      host.removeEventListener("pointerdown", down, { capture: true });
+      window.removeEventListener("pointerup", up, { capture: true });
       // The chart as it is on leaving: the one of the first market is made after this effect has run.
-      const spacing = now();
-      const offset = api.current?.chart.timeScale().scrollPosition() ?? 0;
-      if (before == null || !spacing || !Number.isFinite(spacing) || !Number.isFinite(offset) || (spacing === before && offset === initialOffset)) return;
+      const at = now();
+      if (before == null || !at || !Number.isFinite(at.spacing) || !Number.isFinite(at.offset) || (at.spacing === before && !panned)) return;
       zoomMemory.delete(zoomKey);
-      zoomMemory.set(zoomKey, {spacing, offset});
+      zoomMemory.set(zoomKey, { spacing: at.spacing, offset: panned ? at.offset : 0 });
       if (zoomMemory.size > 48) zoomMemory.delete(zoomMemory.keys().next().value!);
     };
   }, [zoomKey,zoomMemory]);
@@ -2794,6 +2809,7 @@ export function Candles({
     if (!a) return;
     a.series.priceScale().setAutoScale(true);
     setFreeScale(null);
+    if (zoomKey) zoomMemory?.delete(zoomKey);
     showLatest(a.chart, bars().length);
     askThin();
   };
@@ -2969,7 +2985,7 @@ export function Candles({
   function showHeld() {
     const drag = dragRef.current;
     const line = drag?.moved && drag.price != null ? api.current?.lines[drag.index] : null;
-    line?.applyOptions({ price: drag!.price!, lineVisible: true, axisLabelVisible: true, lineWidth: 2, lineStyle: LineStyle.Dashed, title: drag!.field === "initialStop" ? stopTitle(drag!.price!, levelsRef.current[drag!.index]?.basis) : drag!.field === "initialTarget" ? "TP" : "entry" });
+    line?.applyOptions({ price: drag!.price!, lineVisible: true, axisLabelVisible: true, lineWidth: 2, lineStyle: LineStyle.Dashed, title: drag!.field === "initialStop" ? stopTitle(drag!.price!, levelsRef.current[drag!.index]?.basis, rOnly) : drag!.field === "initialTarget" ? "TP" : "entry" });
   }
 
   // Last of all the effects: what was drawn on a replaced chart has let go of it by now.
@@ -3171,7 +3187,7 @@ export function Candles({
           const y = yOf(e);
           const price = y == null ? null : priceAt(y);
           const boxId = y == null ? null : boxShade.current?.boxAt(e.clientX - host.getBoundingClientRect().left, y) ?? null;
-          if (onMaximize && !e.shiftKey && y != null && y < a.chart.panes()[0].getHeight() && boxId == null &&
+          if (onMaximize && !e.shiftKey && y != null && y < a.chart.panes()[0].getHeight() && boxId == null && !boxShade.current?.onOpen(y) &&
             !grabAt(y) && !hoverLvlRef.current && !onPickRef.current && drawingsRef.current?.hoveredId() == null && !drawingsRef.current?.selection().length) {
             onMaximize();
             return;

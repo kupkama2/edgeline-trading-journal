@@ -121,6 +121,20 @@ export class TradeBoxShade {
     for (const r of this.rects) if (r.id != null && x >= r.x0 && x <= r.x1 && y >= r.top - 4 && y <= r.bottom + 4) return r.id;
     return null;
   }
+  /** Whether a point is on an open position: at one of its lines, or between its entry and the price now. */
+  onOpen(y: number): boolean {
+    const at = (price: number | null | undefined) => (price == null ? null : (this.series?.priceToCoordinate(price) ?? null));
+    const last = at(this.lastPrice());
+    return this.boxes.some((b) => {
+      if (!b.open) return false;
+      const entry = at(b.entry);
+      if (entry != null && last != null && y >= Math.min(entry, last) && y <= Math.max(entry, last)) return true;
+      return [b.entry, b.stop, b.target, ...(b.open.partials ?? []).map((p) => p.price), ...(b.open.stops ?? []).map((p) => p.price)].some((p) => {
+        const line = at(p);
+        return line != null && Math.abs(line - y) <= 10;
+      });
+    });
+  }
   hover(at: { x: number; y: number } | null) {
     const same = at && this.hoverAt ? Math.abs(at.x - this.hoverAt.x) < 1 && Math.abs(at.y - this.hoverAt.y) < 1 : at === this.hoverAt;
     if (same) return;

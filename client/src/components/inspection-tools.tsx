@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { DEFAULT_INDICATORS, IND_KEY, SETUP_VERSION, type Indicators } from "@/lib/chart-setup";
+import { letGo } from "@/components/terminal/watchlist";
 import type { Lens } from "@shared/terminal-inspection";
 
 const help = {
@@ -10,6 +11,7 @@ const help = {
 };
 const button = "rounded px-1.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-1 focus-visible:ring-primary aria-pressed:bg-secondary aria-pressed:text-foreground";
 
+/** What to look at on the chart: shown while the mouse is on it, kept by a click. Clean only by a click: it puts drawing tools down. */
 export function InspectionTools({ pin, setPin, peek, active, caution }: {
   pin: Lens | null; setPin: (l: Lens | null) => void; peek: (l: Lens | null) => void; active: Lens | null; caution: boolean;
 }) {
@@ -17,12 +19,12 @@ export function InspectionTools({ pin, setPin, peek, active, caution }: {
     {(Object.keys(help) as Lens[]).map(l => <button key={l} type="button" className={button}
       title={help[l] + " · click to pin"} aria-pressed={pin === l} data-testid={"inspect-" + l}
       style={active === l ? { color: "hsl(var(--primary))" } : undefined}
-      onPointerEnter={e => { if (e.pointerType === "mouse") peek(l); }}
+      onPointerEnter={e => { if (e.pointerType === "mouse" && l !== "Clean") peek(l); }}
       onPointerLeave={() => peek(null)}
-      onFocus={e => { if (e.currentTarget.matches(":focus-visible")) peek(l); }}
+      onFocus={e => { if (l !== "Clean" && e.currentTarget.matches(":focus-visible")) peek(l); }}
       onBlur={() => peek(null)}
-      onClick={() => { peek(null); setPin(pin === l ? null : l); }}
-      onKeyDown={e => { if (e.key === "Escape") { peek(null); setPin(null); } }}
+      onClick={e => { peek(null); setPin(pin === l ? null : l); if (e.detail) letGo(); }}
+      onKeyDown={e => { if (e.key === "Escape" && pin) { e.preventDefault(); peek(null); setPin(null); } }}
     >{l}{l === "Fib" && caution && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-primary" aria-label="Entry inside opposing pocket" />}</button>)}
   </div>;
 }

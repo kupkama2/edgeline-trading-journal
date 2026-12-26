@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { inspectSwing, pivots, structureRead } from "../shared/terminal-inspection";
-import { stopTitle } from "../client/src/lib/stop-title";
+import { openBasis, stopTitle } from "../client/src/lib/stop-title";
 
 const bars = (values: number[]) => values.map((c,t) => ({t,c,o:c,h:c,l:c}));
 const sample = bars([10,9,8,7,6,5,6,7,8,11,13,15,12,10,9,8,6,5,7,8,9,10,11,12,11,10,9,8,7,6]);
@@ -37,4 +37,13 @@ it("estimates remaining gross P&L with the original stop and omits unavailable r
   expect(stopTitle(100,basis)).toContain("+0.0R");
   expect(stopTitle(100,{...basis,stop:null})).not.toContain("R");
   expect(stopTitle(100)).toBe("SL");
+  expect(stopTitle(105,basis,true)).toBe("SL · +1.0R");
+});
+
+it("counts an open trade from its average entry and what is left, and a waiting one not at all", () => {
+  const t = { status: "open", direction: "long", entryPrice: 100, initialStop: 90, size: 1, sizeUnit: "base", pointValue: null,
+    fills: [{ kind: "add", price: 110, size: 1, time: "2026-01-01T00:00Z" }] } as any;
+  expect(openBasis(t)).toMatchObject({ entry: 105, size: 2, stop: 90, long: true });
+  // Moving a waiting stop on Hyperliquid re-sizes the order to the same risk.
+  expect(openBasis({ ...t, status: "pending" })).toBeUndefined();
 });

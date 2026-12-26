@@ -193,9 +193,9 @@
       });
     });
     if (!text && !images.size) return null;
-    const posted = Date.parse(time?.getAttribute("datetime") ?? "");
-    // A row still loading its timestamp must never make historical text look new.
-    if (!Number.isFinite(posted)) return null;
+    // A row without its time yet must never make old text look new: Discord's message ids carry the time too.
+    const said = Date.parse(time?.getAttribute("datetime") ?? "");
+    const posted = Number.isFinite(said) ? said : Number((BigInt(messageId) >> 22n) + 1420070400000n);
     return {
       source: SOURCE,
       channelId,
