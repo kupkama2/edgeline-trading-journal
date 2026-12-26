@@ -5,6 +5,7 @@
  * whole window to be read from the venue again. With the latest series saved, that chart is drawn at once and
  * only the bars since the save are read behind it.
  */
+import { lastWords } from "./last-words";
 import { restoreSeries, snapshotSeries, type SavedSeries } from "./bar-store";
 import { callSheetStore } from "./stores";
 
@@ -46,7 +47,7 @@ export async function startBarPersistence(): Promise<void> {
   setInterval(() => void save(), EVERY_MS).unref();
   // Render stops the old server with SIGTERM once the new one is up: one last save on the way out.
   process.once("SIGTERM", () => {
-    void save().finally(() => process.exit(0));
+    void Promise.allSettled([save(), ...lastWords.map((say) => say())]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 5_000).unref();
   });
 }

@@ -13,7 +13,7 @@
  * Markets beside crypto (shared/propr-other.ts) are sent once a test of their own passed;
  * `PROPR_OTHER=off` takes nothing new on them.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { HL_TRADFI } from "@shared/call-sheet";
@@ -32,6 +32,7 @@ import { hlMarket, HlExchangeError } from "./hl-trade";
 import { levelCalls, otherReader, type OtherReader } from "./propr-other";
 import { ProprNoAnswer, ProprRefused, propr, proprKey, proprWrites, saveProprKey } from "./propr-api";
 import { tellPropr as tell } from "./propr-told";
+import { lastWords } from "./last-words";
 import type { PxFill } from "@shared/propr-live";
 
 const LOCK = 7_205_512;
@@ -517,8 +518,59 @@ let began = Date.now();
 export const setBegan = (ms: number): void => void (began = ms);
 /** No new trade is sent this soon after the start; what is on is followed as ever. */
 const SETTLE_MS = 3 * 60_000;
-/** Whether the server this one replaces is gone. */
-export const oldGone = (now: number): boolean => now - began > SETTLE_MS;
+/**
+ * Whether the server this one replaces is gone: three minutes after the start, or sooner when that server has said
+ * so itself. Render starts the new server, then stops the old one with SIGTERM: on its way out the old one makes no
+ * more passes and leaves its name (`sayLeft`). A deploy kept every new call, and the owner's own order, waiting the
+ * whole three minutes, however soon the old server was gone: dozens of times on a day with many of them.
+ * Without that word (a server that crashed, or one from before this was built) it is three minutes, as it was.
+ */
+export const oldGone = (now: number): boolean => now - began > SETTLE_MS || beforeLeft;
+/** This server's own name: no two starts share one. */
+const BOOT = `${Date.now().toString(36)}-${randomBytes(6).toString("hex")}`;
+/** The server that made passes before this one, by the name it left; null when none did. Not asked yet when undefined. */
+let before: string | null | undefined;
+/** That server has said it left, and that no server before it was still about. */
+let beforeLeft = false;
+/** This server is on its way out: it makes no more passes. */
+let leaving = false;
+const serverWord = async (id: string): Promise<{ boot?: string; settled?: boolean } | null> => {
+  const [row] = await sql<{ body: string }[]>`SELECT body FROM call_sheet_docs WHERE collection = 'server' AND id = ${id}`;
+  try {
+    return row ? JSON.parse(row.body) : null;
+  } catch {
+    return null;
+  }
+};
+// Not through the Call Sheet's store: these are no documents of the page's, and no page is told of them.
+const sayWord = (id: string, word: object) =>
+  sql`INSERT INTO call_sheet_docs (collection, id, body, version, updated_at) VALUES ('server', ${id}, ${JSON.stringify(word)}, 1, ${new Date().toISOString()})
+    ON CONFLICT (collection, id) DO UPDATE SET body = EXCLUDED.body, version = call_sheet_docs.version + 1, updated_at = EXCLUDED.updated_at`;
+/**
+ * Under the lock, at the start of a pass: who made passes before this server (asked once, and this one's name put in
+ * its place), and, while new trades still wait for it to be gone, whether it has said so.
+ */
+async function whoElse(now: number): Promise<void> {
+  if (before === undefined) {
+    const was = (await serverWord("propr"))?.boot;
+    await sayWord("propr", { boot: BOOT });
+    before = typeof was === "string" && was !== BOOT ? was : null;
+  }
+  if (before == null || oldGone(now)) return;
+  const left = await serverWord("proprLeft");
+  // One that left while it was itself still waiting for the server before it says nothing of that one.
+  if (left?.boot === before && left.settled === true) beforeLeft = true;
+}
+/**
+ * This server's last word, on SIGTERM: no more passes from here on (one under way ends under the lock, which the
+ * next server waits for), then its name, for the server that replaces it. Nothing is said by one that never made a pass.
+ */
+export async function sayLeft(now = Date.now()): Promise<void> {
+  leaving = true;
+  stopProprLive();
+  if (before === undefined) return;
+  await sayWord("proprLeft", { boot: BOOT, settled: oldGone(now) });
+}
 /** The lost ladder waits longer: it is sent again only once. */
 const LOST_MS = 6 * 60_000;
 /**
@@ -541,6 +593,8 @@ const untargeted = (doc: ProprLive, c: CoachTrade): CoachTrade => {
 async function pass(now: number): Promise<void> {
   const kept = await readLive(true);
   if (!kept) return;
+  // Asked for all the same when it fails: it is three minutes then, as without it.
+  await whoElse(now).catch((err) => console.error(`[propr-live] the server before: ${said(err)}`));
   let doc = kept;
   if (doc.test?.state === "running") {
     // The lock is ours, so whoever ran the test is gone: what it left is cleared.
@@ -913,7 +967,7 @@ let wanted: "write" | "press" | null = null;
 let endedAt = 0;
 /** False when another server held the lock, so no pass was made: one of two, for the minute a deploy has both running. */
 export async function proprLiveTick(now = Date.now(), woken = false): Promise<boolean> {
-  if (busy) return true;
+  if (busy || leaving) return true;
   busy = true;
   try {
     counts = !woken;
@@ -1005,6 +1059,7 @@ const loopAnew = () => {
   loop.unref();
 };
 export function startProprLive(everyMs = 20_000): void {
+  if (!lastWords.includes(sayLeft)) lastWords.push(sayLeft);
   looping = true;
   every = everyMs;
   loopAnew();

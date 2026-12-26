@@ -2221,6 +2221,57 @@ describe.skipIf(!process.env.DATABASE_URL)("propr live: against a stand-in for P
     expect(fake.entries.filter((o) => o.base === "BTC")).toHaveLength(1);
     m.setBegan(0);
   });
+  it("sends a new call once the server it replaces has said it left, not three minutes after its own start", async () => {
+    await begin();
+    // The server that is running has made its passes.
+    await tick();
+    const old = m;
+    const server = async () => {
+      vi.resetModules();
+      const next = await import("../server/propr-live");
+      next.setTestWait(1);
+      next.setBegan(now());
+      return next;
+    };
+    // A deploy: the new one starts beside it, and a call comes in.
+    const next = await server();
+    await put(fresh());
+    await next.proprLiveTick(now() + 2000);
+    await next.proprLiveTick(now() + 22_000);
+    expect(fake.entries).toHaveLength(0);
+    // Render stops the old one: it says so, and makes no more passes.
+    await old.sayLeft();
+    const passes = fake.passes;
+    expect(await old.proprLiveTick(now() + 23_000)).toBe(true);
+    expect(fake.passes).toBe(passes);
+    // The new one's next pass sends the call: it is not three minutes since its start.
+    await next.proprLiveTick(now() + 42_000);
+    expect(fake.entries).toHaveLength(1);
+    expect(next.oldGone(now() + 42_000)).toBe(true);
+
+    // The next deploy, and its server is stopped again before the old one has gone (a deploy on the heels of another):
+    // what it says of itself says nothing of the one before it, and the third waits its three minutes.
+    const second = await server();
+    await second.proprLiveTick(now() + 2000);
+    const third = await server();
+    await second.sayLeft();
+    await put(fresh({ id: "t2", instrument: "ETH" }));
+    await third.proprLiveTick(now() + 2000);
+    await third.proprLiveTick(now() + 22_000);
+    expect(fake.entries.some((o) => o.base === "ETH")).toBe(false);
+    expect(third.oldGone(now() + 22_000)).toBe(false);
+    await third.proprLiveTick(now() + 200_000);
+    expect(fake.entries.some((o) => o.base === "ETH")).toBe(true);
+
+    // A server that died without a word: three minutes, as before.
+    const fourth = await server();
+    await put(fresh({ id: "t3", instrument: "SOL" }));
+    await fourth.proprLiveTick(now() + 2000);
+    await fourth.proprLiveTick(now() + 22_000);
+    expect(fake.entries.some((o) => o.base === "SOL")).toBe(false);
+    await fourth.proprLiveTick(now() + 200_000);
+    expect(fake.entries.some((o) => o.base === "SOL")).toBe(true);
+  });
   it("keeps to a candle's close when the coach moves his stop to another one", async () => {
     await begin();
     const his = { id: "mc", source: "haven-loma", entry: 98, entryZone: [96, 100], stop: 92, target: 115, invalidation: "H4 close below 92" };
