@@ -119,7 +119,7 @@ export function EquityCurve({
         <path
           d={path}
           fill="none"
-          className={compact ? "stroke-primary" : "stroke-sky-400"}
+          className="stroke-sky-400"
           strokeWidth={2}
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
@@ -139,7 +139,7 @@ export function EquityCurve({
               cx={geom.x(hover)}
               cy={geom.y(at(h))}
               r={4}
-              className={compact ? "fill-primary stroke-background" : "fill-sky-400 stroke-background"}
+              className="fill-sky-400 stroke-background"
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
             />

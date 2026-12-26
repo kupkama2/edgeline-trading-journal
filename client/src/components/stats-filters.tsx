@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check, SlidersHorizontal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useStyles, useTrades } from "@/lib/data";
@@ -14,7 +14,7 @@ function Choices({ label, items, reset, search = false }: {
   return (
     <fieldset className="min-w-0 space-y-1">
       <legend className="sr-only">{label}</legend>
-      <div className="flex items-center justify-between">
+      <div className="flex min-h-6 items-center justify-between">
         <b className="text-sm">{label}</b>
         {count > 0 && <button type="button" className="px-2 py-1 text-xs hover:underline" onClick={reset}>Clear {count}</button>}
       </div>
@@ -40,6 +40,9 @@ export function StatsFilters({ count }: { count: number }) {
   const { data: trades = [] } = useTrades();
   const { scope, book, setBook, clearStyles, clearAccounts, clearSources, toggleStyle, toggleAccount, toggleSource, evaluationAccounts } = useStyleFilter();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // A style chosen before it was deleted still filters: it is listed so it can be let go.
+  const listed = [...styles, ...scope.styleIds.filter(id => !styles.some(s => s.id === id)).map(id => ({ id, name: "Style " + id }))];
   const accounts = knownAccounts([...trades, ...scope.accounts.map(account => ({ account }))]);
   const sources = knownSources([...trades, ...scope.sources.filter(s => s !== OWN_IDEA).map(source => ({ source }))]);
   const tilt = trades.filter(t => t.tilt).length;
@@ -56,7 +59,7 @@ export function StatsFilters({ count }: { count: number }) {
     <div className="flex min-w-0 items-center gap-1">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={labels.length ? "Filters · " + labels.join(", ") : "Filters"} title={labels.join(", ") || "Filter trades"} className="inline-flex h-9 min-w-0 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary">
+          <button ref={trigger} type="button" aria-label={labels.length ? "Filters · " + labels.join(", ") : "Filters"} title={labels.join(", ") || "Filter trades"} className="inline-flex h-9 min-w-0 items-center gap-2 rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary">
             <SlidersHorizontal className="h-4 w-4 shrink-0" />
             <span className="max-w-32 truncate sm:max-w-40">{labels.length ? labels[0] : "Filters"}</span>
             {labels.length > 1 && <span className="text-muted-foreground">+{labels.length - 1}</span>}
@@ -68,7 +71,7 @@ export function StatsFilters({ count }: { count: number }) {
             <button type="button" disabled={!labels.length} onClick={reset} className="p-2 text-xs hover:underline disabled:opacity-40">Reset filters</button>
           </div>
           <div className="space-y-4 overflow-y-auto overscroll-contain p-4">
-            {!!styles.length && <Choices label="Style" reset={clearStyles} items={styles.map(s => ({ name:s.name, selected:scope.styleIds.includes(s.id), toggle:() => toggleStyle(s.id) }))} />}
+            {!!listed.length && <Choices label="Style" reset={clearStyles} items={listed.map(s => ({ name:s.name, selected:scope.styleIds.includes(s.id), toggle:() => toggleStyle(s.id) }))} />}
             {(accounts.length > 1 || evaluationAccounts.length > 0 || scope.accounts.length > 0) && <div>
               <Choices label="Account" items={names(accounts, scope.accounts, toggleAccount)} reset={clearAccounts} />
               {!!evaluationAccounts.length && <p className="mt-1 text-xs text-muted-foreground">Evaluation accounts are excluded by default.</p>}
@@ -87,7 +90,7 @@ export function StatsFilters({ count }: { count: number }) {
           </div>
         </PopoverContent>
       </Popover>
-      {!!labels.length && !open && <button type="button" aria-label="Reset filters" onClick={reset} className="rounded-md p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"><X className="h-4 w-4" /></button>}
+      {!!labels.length && !open && <button type="button" aria-label="Reset filters" onClick={() => { reset(); trigger.current?.focus(); }} className="rounded-md p-2 text-muted-foreground hover:bg-secondary hover:text-foreground"><X className="h-4 w-4" /></button>}
     </div>
   );
 }

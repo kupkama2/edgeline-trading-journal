@@ -33,16 +33,17 @@ function Factors({ title, rows }: { title: string; rows: Factor[] }) {
 
 export function StatsOverview({ trades, tags }: { trades: TradeWithTags[]; tags: MistakeTag[] }) {
   const a = useMemo(() => statsAnswer(trades, tags), [trades, tags]);
-  const points = useMemo(() => drawdown(trades).equityR, [trades]);
+  const dd = useMemo(() => drawdown(trades), [trades]);
+  const points = dd.equityR;
   const [, navigate] = useLocation();
   const usd = useDenom().denom === "USD";
-  if (!a.trades) return <p className="rounded-xl border p-5 text-sm text-muted-foreground">No closed trades in this view. Check the chapter and filters.</p>;
+  if (!a.trades) return <p data-tour="stats-answer" className="rounded-xl border p-5 text-sm text-muted-foreground">No closed trades in this view. Check the chapter and filters.</p>;
   const total = usd ? points.at(-1)?.cumulativePnL : a.measured ? a.totalR : undefined;
   const factors = !!(a.working.length || a.costing.length);
   const metrics = [
     ["Win rate", a.winRate == null ? "—" : Math.round(a.winRate * 100) + "%"],
     ["Avg win / loss", [a.avgWinR, a.avgLossR].map(x => x == null ? "—" : Math.abs(x).toFixed(1) + "R").join(" / ")],
-    ["Max drawdown", a.drawdown ? fmtR(-a.drawdown.r, 1) : "0R"],
+    ["Max drawdown", usd ? fmtMoney(-dd.maxDrawdownPnL || 0) : a.drawdown ? fmtR(-a.drawdown.r, 1) : "0R"],
   ];
   return (
     <section data-tour="stats-answer" data-testid="card-stats-answer" className={`grid overflow-hidden rounded-xl border border-card-border bg-card ${factors ? "lg:grid-cols-[minmax(0,2fr)_minmax(18rem,1fr)]" : ""}`}>
@@ -52,7 +53,7 @@ export function StatsOverview({ trades, tags }: { trades: TradeWithTags[]; tags:
             {usd ? "Net P&L" : "Net R"}
             <strong className={`text-2xl font-semibold tracking-tight tabular-nums ${total == null ? "" : tone(total)}`}>{usd ? fmtMoney(total) : fmtR(total, 1)}</strong>
           </h2>
-          <span className="text-xs text-muted-foreground">{a.measured < a.trades ? `${a.measured} measured in R · ${a.trades - a.measured} excluded from R` : "Daily equity"}</span>
+          <span className="text-xs text-muted-foreground">{a.measured < a.trades ? `${a.trades - a.measured} without a stop` : "Daily equity"}</span>
         </div>
         {points.length >= 2 && total != null ? <div className="mt-4">
           <EquityCurve compact key={usd ? "usd" : "r"} points={points} onSelect={day => { setJumpDay(day); navigate("/calendar"); }} />
@@ -70,7 +71,7 @@ export function StatsOverview({ trades, tags }: { trades: TradeWithTags[]; tags:
         {!!a.costing.length && <Factors title="What hurt" rows={a.costing} />}
         <details className="text-xs leading-relaxed text-muted-foreground">
           <summary className="cursor-pointer py-1.5 hover:text-foreground">How these are ranked</summary>
-          Win rate and risk metrics use trades with a measurable R. Net P&L includes closed trades without a stop. Groups need at least {ANSWER_MIN_TRADES} measured trades or {ANSWER_MIN_HABIT} for habits, and a gain or loss of at least {ANSWER_MIN_R}R. Groups overlap. Management compares the actual exit with the original plan.
+          Win rate and average win and loss use trades with a measurable R. Net P&L and its drawdown include closed trades without a stop. Groups need at least {ANSWER_MIN_TRADES} measured trades or {ANSWER_MIN_HABIT} for habits, and a gain or loss of at least {ANSWER_MIN_R}R. Groups overlap. Management compares the actual exit with the original plan.
         </details>
       </aside>}
     </section>
