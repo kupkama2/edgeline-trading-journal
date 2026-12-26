@@ -409,7 +409,8 @@ function ReviewForm({ t }: { t: CoachTrade }) {
         <span className="order-last w-full text-xs text-muted-foreground" data-testid="text-review-parts">
           {confidenceSays(conf)}
           {reading.trigger ? ` · Waits for: ${reading.trigger}` : ""}
-          {reading.check ? ` · Checked as: ${reading.check}${reading.fallback ? " (usual timeframe)" : ""}` : reading.trigger && !reading.conditional ? " · Not checked: no price to check" : ""}
+          {reading.check ? ` · Checked as: ${reading.check}${reading.fallback ? " (usual timeframe)" : ""}` : reading.trigger && !reading.conditional ? " · Not checked" : ""}
+          {reading.unread ? " · Your condition does not read" : ""}
         </span>
       </div>
       <textarea className={`${input} min-h-[4rem] w-full font-sans`} placeholder="Comment" value={comment} onChange={(e) => setComment(e.target.value)} data-testid="input-review-comment" />

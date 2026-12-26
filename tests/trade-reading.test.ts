@@ -27,6 +27,10 @@ it("leaves the condition out once the call is filled or done", () => {
   const t = { ...base, trigger: "4h close above 100", triggerPrice: 100, triggerDir: "above", inferred: ["trigger", "tf"] };
   for (const status of ["open", "win"]) expect(tradeReading({ ...t, status })).toMatchObject({ label: "", conditional: false, check: "", trigger: "" });
 });
+it("does not pass the coach's condition off as the one waited for when the owner's does not read", () => {
+  const t = { ...base, trigger: "4h close above 100", triggerPrice: 100, triggerDir: "above", firstPrice: 95, firstDir: "below", inferred: ["trigger"], condBad: true };
+  expect(tradeReading(t)).toMatchObject({ label: "", unread: true, conditional: true, check: "", trigger: "" });
+});
 it("credits the owner's changes to the owner", () => {
   expect(tradeReading(withOwn({ ...base, inferred: ["stop", "target"], own: { stop: 95 } })).label).toBe("Inferred target · Your stop");
 });

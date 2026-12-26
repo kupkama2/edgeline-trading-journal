@@ -18,11 +18,14 @@ export function tradeReading(t: CoachTrade) {
   const edits: string[] = levels.filter((k) => Number.isFinite(own[k]));
   const inferred: string[] = levels.filter((k) => !edits.includes(k) && !missing.includes(k) && !(k === "entry" && given) && isInferred(t, k));
   const flags = Array.isArray(t.inferred) ? t.inferred : [];
-  const trigger = waiting && typeof t.trigger === "string" ? t.trigger.trim() : "";
-  const rule = waiting && !t.condBad ? triggerOf(t) : null;
-  const first = waiting ? firstOf(t) : null;
-  if (waiting && t.condBy === "you") edits.push("condition");
-  else if (waiting) {
+  // His own condition that does not read holds the call: the coach's is not what it waits for.
+  const unread = waiting && !!t.condBad;
+  const asks = waiting && !unread;
+  const trigger = asks && typeof t.trigger === "string" ? t.trigger.trim() : "";
+  const rule = asks ? triggerOf(t) : null;
+  const first = asks ? firstOf(t) : null;
+  if (asks && t.condBy === "you") edits.push("condition");
+  else if (asks) {
     if (flags.includes("trigger") || t.triggerImplied === true) inferred.push("condition");
     if (flags.includes("tf")) inferred.push("timeframe");
   }
@@ -39,7 +42,8 @@ export function tradeReading(t: CoachTrade) {
     trigger,
     check,
     /** Something is waited for before the entry counts. Words alone are not checked: such a call trades as a limit. */
-    conditional: !!(rule || first || (waiting && t.condBad)),
+    conditional: !!(rule || first || unread),
+    unread,
     /** The coach named no timeframe: the rule uses the usual one. */
     fallback: !!rule?.close && t.condBy !== "you" && !namedTf(trigger + " " + (typeof t.tf === "string" ? t.tf : "")),
   };
