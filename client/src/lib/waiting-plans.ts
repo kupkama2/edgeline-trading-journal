@@ -65,3 +65,8 @@ export function stopRisk(row: RiskLeg & {side:string; entries?:RiskLeg[]; exits?
   }
   return Number.isFinite(risk) ? risk : null;
 }
+
+// A journal ladder can be represented by the venue book or its journal fallback.
+export function waitingSetId(account?: string | null, setId?: string | null) {
+  return setId?.trim() ? JSON.stringify(["set",account ?? "",setId]) : undefined;
+}

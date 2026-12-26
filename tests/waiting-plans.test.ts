@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { waitingPlans, stopRisk } from "../client/src/lib/waiting-plans";
+import { waitingPlans, stopRisk, waitingSetId } from "../client/src/lib/waiting-plans";
 import { homePosition } from "../client/src/lib/home-position";
 import { priceRange } from "../client/src/lib/price-range";
 
@@ -37,4 +37,12 @@ it("uses remaining size, side and multiplier and flags incomplete or split prote
   expect(stopRisk({...entry,stop:100})).toBe(0);
   expect(stopRisk({...entry,stop:95,exits:[{...stop,size:.5}]})).toBeNull();
   expect(stopRisk({...entry,stop:95,exits:[stop,{...stop,price:90}]})).toBeNull();
+});
+it("uses the journal ladder within one account and never groups blank IDs", () => {
+  const rung = (key:string, account:string, id:string) => ({
+    ...entry, key, groupId:undefined, tradeId:waitingSetId(account,id), stop:95,
+  });
+  const {plans} = waitingPlans([rung("1","a","zone"),rung("2","a","zone"),rung("3","b","zone"),rung("4","a",""),rung("5","a","")]);
+  expect(plans.map(p => p.entries.length)).toEqual([2,1,1,1]);
+  expect(stopRisk(plans[0])).toBe(10);
 });

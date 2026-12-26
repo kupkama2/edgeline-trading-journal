@@ -1,4 +1,4 @@
-import { waitingPlans, stopRisk } from "@/lib/waiting-plans";
+import { waitingPlans, stopRisk, waitingSetId } from "@/lib/waiting-plans";
 import { usePositionBars, warmRow } from "@/lib/position-bars";
 import { TradeDrawer } from "@/components/trade-drawer";
 import { groupExits } from "@/lib/group-exits";
@@ -223,7 +223,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       const opening = !!pending || (!o.reduceOnly && !o.closePosition && (o.positionSide === "BOTH" ? !pos || (o.side === "BUY") === (pos.side === "long") : (o.positionSide === "LONG") === (o.side === "BUY")));
       const exit = !opening && pos && (o.closePosition || o.reduceOnly)
         && o.side === (pos.side === "long" ? "SELL" : "BUY");
-      orders.push({ parent: exit ? pos.key : undefined, pending: opening,
+      orders.push({ parent: exit ? pos.key : undefined, pending: opening, tradeId:waitingSetId(a.name, pending?.setId),
         extraTargets:armed?.targets.slice(1).map(t => Number(t.stopPrice)).filter(px => px > 0),
         ticker: !pos && !o.reduceOnly && !o.closePosition ? tickerUrl(a.name, o.symbol) : undefined,
         entry:pending?.entryPrice ?? pos?.price, mark:pos?.mark, stop:pending ? Number(armed?.stop.stopPrice) || pending.initialStop : opening ? null : pos?.stop, target:pending ? Number(armed?.targets[0]?.stopPrice) || pending.initialTarget : opening ? null : pos?.target,
@@ -241,7 +241,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
     const mark = marks.data?.[t.id];
     const ledger = t.status === "open" && t.fills?.length ? positionLedger(t) : null;
     const value = t.status === "open" && mark ? standingOf(t,mark.price) : null;
-    (t.status === "open" ? positions : orders).push({ opened:t.status === "open" ? Date.parse(t.entryTime) : undefined, pending:t.status === "pending", entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
+    (t.status === "open" ? positions : orders).push({ opened:t.status === "open" ? Date.parse(t.entryTime) : undefined, pending:t.status === "pending", tradeId:waitingSetId(t.account, t.setId), entry:t.entryPrice, r:value?.currentR, pnl:value?.pnl, mark:t.status === "pending" && (mark?.stale || marks.isError) ? undefined : mark?.price, stop:currentStop(t), target:t.initialTarget, key:"journal-" + t.id, market:t.symbol, side:t.direction, source:t.account ? t.account + " · Journal" : "Journal",
       price:ledger?.avgEntry ?? t.entryPrice, size:ledger?.openQty ?? positionQty(t), multiplier:t.pointValue ?? 1, href:"/trade/" + t.id, kind:"Entry" });
   }
   const personalOpen = positions.length;
@@ -266,7 +266,7 @@ export default function TradingHome({ terminal }: { terminal: boolean }) {
       const pos = own ?? desk.data.positions.find((p) => p.coin === o.coin && p.side === o.side && !!o.trade && p.trade === o.trade);
       const pending = o.kind === "entry";
       const exit = own && !pending;
-      orders.push({ parent: exit ? "p-" + own.id : undefined, groupId:o.groupId, tradeId:pending ? o.trade ?? undefined : undefined, key:"o-"+o.id, href, market:o.coin, side:o.side, source:sourceOf(o.trade), price:o.price, size:o.qty, kind:o.kind,
+      orders.push({ parent: exit ? "p-" + own.id : undefined, groupId:o.groupId, tradeId:pending && o.trade ? JSON.stringify(["propr",o.trade]) : undefined, key:"o-"+o.id, href, market:o.coin, side:o.side, source:sourceOf(o.trade), price:o.price, size:o.qty, kind:o.kind,
         pending, coin:!pos ? o.coin : undefined, entry:pending ? o.price : pos?.entry, mark:pos?.mark,
         stop:pending ? t?.mine?.stop ?? t?.stop : pos?.stop, target:pending ? t?.noTarget ? null : t?.mine?.target ?? t?.ticket.target : pos?.target });
     }
